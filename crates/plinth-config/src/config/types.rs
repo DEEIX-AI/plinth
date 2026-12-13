@@ -474,20 +474,17 @@ pub enum TabStyle {
     Joined,
     /// 胶囊标签：独立的小胶囊排在编辑卡片上方。
     Pill,
-    /// 卡片内标签：标签栏收进编辑卡片内部的第一行。
-    Inside,
 }
 
 impl TabStyle {
     /// 全部选项，顺序与设置中分段控件的顺序一致。
-    pub const ALL: [Self; 3] = [Self::Joined, Self::Pill, Self::Inside];
+    pub const ALL: [Self; 2] = [Self::Joined, Self::Pill];
 
     /// 返回该变体在配置文件里的写法。
     pub fn name(self) -> &'static str {
         match self {
             Self::Joined => "joined",
             Self::Pill => "pill",
-            Self::Inside => "inside",
         }
     }
 }

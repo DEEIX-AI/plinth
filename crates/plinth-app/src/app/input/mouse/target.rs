@@ -99,6 +99,15 @@ impl App {
             }
             return Target::Picker;
         }
+        if self.panels.sidebar.peek
+            && !self.sidebar_open()
+            && l.sidebar.right() > 0.0
+            && (l.sidebar.contains(x, y)
+                || self.in_tree_overflow(x, y)
+                || self.in_result_overflow(x, y))
+        {
+            return self.peek_sidebar_target_at(x, y);
+        }
         if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
             return Target::TreeMore;
         }
@@ -263,36 +272,8 @@ impl App {
         if self.library_home_button().contains(x, y) {
             return Target::Library(crate::app::workspace::library::LibraryTarget::Root);
         }
-        if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
-            let row = self.tree_row_at(y);
-            if self.notebook_sidebar()
-                && l.tree.contains(x, y)
-                && let Some(row) = row
-                && let Some(entry) = self
-                    .editor
-                    .workspace
-                    .as_ref()
-                    .and_then(|ws| ws.rows().get(row))
-                && entry.kind == plinth_editor::EntryKind::Dir
-            {
-                let left = if self.notebook_sidebar() {
-                    l.tree.x
-                        + 10.0
-                        + (entry.depth + self.tree_depth_offset()) as f32
-                            * crate::theme::TREE_INDENT
-                        - self.panels.tree.scroll_x
-                } else {
-                    crate::layout::tree_indent_x(
-                        l.tree.x,
-                        entry.depth + self.tree_depth_offset(),
-                        self.panels.tree.scroll_x,
-                    )
-                };
-                if (left..left + 16.0).contains(&x) {
-                    return Target::TreeDisclosure(row);
-                }
-            }
-            return Target::Tree(row);
+        if let Some(target) = self.tree_target_at(x, y) {
+            return target;
         }
         if self.library_shown() && l.editor.contains(x, y) {
             return hit(&self.hits.library, x, y).map_or(Target::Blocked, Target::Library);
@@ -404,9 +385,94 @@ impl App {
             .is_some_and(|(rect, _)| (rect.y..rect.bottom()).contains(&y))
     }
 
+    /// 返回浮动自动唤出侧栏（peek sheet）内部的命中目标；命中遮罩空白时拦截下层编辑区。
+    fn peek_sidebar_target_at(&self, x: f32, y: f32) -> Target {
+        let l = &self.layout;
+        if l.app_menu_button.contains(x, y) {
+            return Target::AppMenuButton;
+        }
+        if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
+            return Target::SidebarButton;
+        }
+        if self.name_input_rect().is_some_and(|r| r.contains(x, y)) {
+            return Target::Prompt;
+        }
+        if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
+            return Target::TreeMore;
+        }
+        let over_row = self.over_tree_overflow_row(y);
+        let over_result_row = self.over_result_overflow_row(y);
+        if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| {
+            matches!(bar, Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline)
+                && !(over_row && *bar == Scrollbar::Tree)
+                && !(over_result_row && *bar == Scrollbar::Panel)
+        }) {
+            return Target::Scrollbar(bar, grab);
+        }
+        if self.outline_divider().contains(x, y) {
+            return Target::OutlineDivider;
+        }
+        if let Some(hover) = self.panel_hover_at(x, y) {
+            return Target::Panel(hover);
+        }
+        if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
+            return Target::TreeTool(tool);
+        }
+        if self.hits.project.contains(x, y) {
+            return Target::ProjectName;
+        }
+        if let Some(&(_, row, action)) = self
+            .hits
+            .tree_row_actions
+            .iter()
+            .rev()
+            .find(|(rect, _, _)| rect.contains(x, y))
+        {
+            return Target::TreeRowAction(row, action);
+        }
+        if self.library_home_button().contains(x, y) {
+            return Target::Library(crate::app::workspace::library::LibraryTarget::Root);
+        }
+        if let Some(target) = self.tree_target_at(x, y) {
+            return target;
+        }
+        Target::Blocked
+    }
+
+    /// 返回文件树（或浮动溢出全名行）处的命中目标。
+    fn tree_target_at(&self, x: f32, y: f32) -> Option<Target> {
+        let l = &self.layout;
+        if !(l.tree.contains(x, y) || self.in_tree_overflow(x, y)) {
+            return None;
+        }
+        let row = self.tree_row_at(y);
+        if self.notebook_sidebar()
+            && l.tree.contains(x, y)
+            && let Some(row) = row
+            && let Some(entry) = self
+                .editor
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.rows().get(row))
+            && entry.kind == plinth_editor::EntryKind::Dir
+        {
+            let left = l.tree.x
+                + 10.0
+                + (entry.depth + self.tree_depth_offset()) as f32 * crate::theme::TREE_INDENT
+                - self.panels.tree.scroll_x;
+            if (left..left + 16.0).contains(&x) {
+                return Some(Target::TreeDisclosure(row));
+            }
+        }
+        Some(Target::Tree(row))
+    }
+
     /// 返回侧栏顶部切换按钮、页内目录与搜索面板中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         if self.layout.outline.contains(x, y)
+            && !(self.panels.sidebar.peek
+                && !self.panels.sidebar.visible
+                && self.layout.sidebar.contains(x, y))
             && !(self.panels.sidebar.visible
                 && self.layout.sidebar.contains(x, y)
                 && self.layout.splitter.contains(x, y))

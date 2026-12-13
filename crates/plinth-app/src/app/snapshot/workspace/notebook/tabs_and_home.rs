@@ -267,7 +267,7 @@ fn in_document_outline_uses_overlay_in_narrow_window_and_closes_on_click() {
 }
 
 #[test]
-fn writing_card_floats_editor_and_supports_three_tab_styles() {
+fn writing_card_floats_editor_and_supports_two_tab_styles() {
     let (mut app, root) = note_app("writing-card-tabs");
     let mint = root.join("薄荷.md");
     let recipes = root.join("Recipes");
@@ -350,10 +350,21 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     app.new_tab();
     app.open_path(&tea);
+    app.relayout();
+    paint(&mut app);
+    // Main editor header renders ONLY the active document filename (no folder crumb hits).
+    assert_eq!(
+        crate::view::writing_breadcrumb_labels(&app),
+        vec![("茶".to_owned(), None)]
+    );
+    assert!(app.hits.crumbs.is_empty());
+    let vh = app.layout.view_header;
+    app.on_mouse_move(vh.x + 80.0, vh.y + vh.h * 0.5);
+    assert_eq!(app.pointer.hover, Hover::None);
+
     for (style, name) in [
         (plinth_config::TabStyle::Joined, "writing-card-joined"),
         (plinth_config::TabStyle::Pill, "writing-card-pill"),
-        (plinth_config::TabStyle::Inside, "writing-card-inside"),
     ] {
         app.config.ui_tab_style = Some(style);
         app.relayout();
@@ -362,20 +373,27 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         assert!(app.hits.tabs.len() >= 2);
         let card = app.layout.card;
         let tabs = app.layout.tabs;
-        match style {
-            plinth_config::TabStyle::Inside => {
-                assert!(tabs.y >= card.y && tabs.bottom() <= card.bottom());
-            }
-            _ => {
-                assert!(tabs.bottom() <= card.y + 0.5);
-                let sb_cy = app.layout.sidebar_button.y + app.layout.sidebar_button.h * 0.5;
-                let tab = app.hits.tabs[0].tab;
-                let tab_cy = tab.y + tab.h * 0.5;
-                assert!(
-                    (tab_cy - sb_cy).abs() <= 0.5,
-                    "{name}: tab_cy={tab_cy} vs sidebar_button_cy={sb_cy}"
-                );
-            }
+        assert!(tabs.bottom() <= card.y + 0.5);
+        let sb_cy = app.layout.sidebar_button.y + app.layout.sidebar_button.h * 0.5;
+        let tab = app.hits.tabs[0].tab;
+        let tab_cy = tab.y + tab.h * 0.5;
+        assert!(
+            (tab_cy - sb_cy).abs() <= 0.5,
+            "{name}: tab_cy={tab_cy} vs sidebar_button_cy={sb_cy}"
+        );
+        assert!(
+            (tab.x - card.x).abs() <= 0.5,
+            "{name}: tab0.x={} vs card.x={}",
+            tab.x,
+            card.x
+        );
+        if style == plinth_config::TabStyle::Pill {
+            assert!(
+                card.y - tab.bottom() >= 6.0,
+                "{name}: expected breathing gap between pill tabs and card (card.y={}, tab.bottom={})",
+                card.y,
+                tab.bottom()
+            );
         }
         assert!(app.layout.view_header.y >= card.y);
         shoot(&mut app, name);
@@ -555,6 +573,60 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         let partial = renderer.image().unwrap().pixels.clone();
         assert_eq!(partial, full);
         app.frame.renderer = Some(renderer);
+    }
+
+    // Closed-sidebar auto-peek floats as an opaque rounded sheet below the top bar.
+    app.config.status_bar_mode = None;
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    app.update_sidebar_auto_peek(4.0, app.layout.top_bar.bottom() + 40.0);
+    assert!(app.panels.sidebar.peek);
+    paint(&mut app);
+    shoot(&mut app, "writing-card-sidebar-peek");
+    {
+        let sheet = app.layout.sidebar;
+        assert!(sheet.x >= crate::theme::CARD_MARGIN - 0.5);
+        assert!(sheet.y >= app.layout.sidebar_button.bottom() + 4.0);
+        let folder_menu = app.panels.sidebar.navigation.folder_menu;
+        let footer = app.panels.sidebar.navigation.footer;
+        assert!(folder_menu.y >= sheet.y + 8.0);
+        {
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let w = image.width as usize;
+            let sample = |lx: f32, ly: f32| {
+                let px = (lx * SCALE).round() as usize;
+                let py = (ly * SCALE).round() as usize;
+                image.pixels[py * w + px]
+            };
+            let side_bg = crate::view::workspace_sidebar_bg(&app);
+            let want_sheet = 0xff00_0000
+                | ((side_bg.r.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 16
+                | ((side_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 8
+                | ((side_bg.b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+            // Empty interior inside the floating sheet renders pure sheet fill (zero editor bleed-through).
+            assert_eq!(sample(sheet.right() - 24.0, footer.y - 24.0), want_sheet);
+        }
+        // Hovering over the floating peek sheet's header hits FolderMenu instead of underlying editor.
+        app.on_mouse_move(folder_menu.x + 16.0, folder_menu.y + folder_menu.h * 0.5);
+        assert_eq!(
+            app.pointer.hover,
+            Hover::NotebookNav(crate::app::workspace::notebook::SidebarTarget::FolderMenu)
+        );
+        // Hovering empty padding inside the floating sheet does not hit underlying controls.
+        app.on_mouse_move(sheet.right() - 12.0, footer.y - 24.0);
+        assert_eq!(app.pointer.hover, Hover::None);
+        // Clicking workspace switcher on the peek sheet opens the workspace menu instead of hitting underlying header/editor.
+        click(
+            &mut app,
+            (folder_menu.x + 16.0, folder_menu.y + folder_menu.h * 0.5),
+        );
+        assert!(matches!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(crate::app::input::context_menu::MenuTarget::NotebookWorkspaces { .. })
+        ));
+        app.overlays.context_menu = None;
     }
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());

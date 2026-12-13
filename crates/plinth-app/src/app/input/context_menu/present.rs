@@ -114,13 +114,22 @@ impl App {
             self.submit_name_input();
         }
 
-        let document = self
-            .tab_at(x, y)
-            .and_then(|(index, _)| self.editor.documents.get(index));
+        let sidebar_shown = self.panels.sidebar.visible
+            || (self.panels.sidebar.peek && self.layout.sidebar.right() > 0.0);
+        let in_peek_sheet = self.panels.sidebar.peek
+            && !self.panels.sidebar.visible
+            && self.layout.sidebar.right() > 0.0
+            && self.layout.sidebar.contains(x, y);
+        let document = if in_peek_sheet {
+            None
+        } else {
+            self.tab_at(x, y)
+                .and_then(|(index, _)| self.editor.documents.get(index))
+        };
         let target = if let Some(doc) = document {
             MenuTarget::Tab(doc.id)
         } else if self.sidebar_flat_list()
-            && self.panels.sidebar.visible
+            && sidebar_shown
             && self.layout.tree.contains(x, y)
             && self.editor.workspace.is_some()
         {
@@ -130,7 +139,7 @@ impl App {
                 .and_then(|i| self.panels.sidebar.flat_notes.items.get(i))
                 .map(|item| item.path.clone());
             MenuTarget::Tree(path)
-        } else if self.panels.sidebar.visible
+        } else if sidebar_shown
             && self.layout.sidebar.contains(x, y)
             && let Some(path) = self.sidebar_pinned_item_at(x, y)
         {
@@ -140,7 +149,7 @@ impl App {
             }
             self.focus = Focus::Tree;
             MenuTarget::Tree(Some(path))
-        } else if self.panels.sidebar.visible
+        } else if sidebar_shown
             && self.layout.sidebar.contains(x, y)
             && self
                 .notebook_folder_heading()
@@ -151,7 +160,7 @@ impl App {
             }
             self.focus = Focus::Tree;
             MenuTarget::Tree(None)
-        } else if self.panels.sidebar.visible
+        } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
             && self.editor.workspace.is_some()
@@ -179,7 +188,7 @@ impl App {
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
         } else if !self.notebook_sidebar()
-            && self.panels.sidebar.visible
+            && sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && let Some((_, index)) = self
                 .panels
@@ -191,6 +200,8 @@ impl App {
                 .copied()
         {
             MenuTarget::RecentFolder(index)
+        } else if in_peek_sheet {
+            return;
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some(block) = self.terminal_context_target(x, y) {

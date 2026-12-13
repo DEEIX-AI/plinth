@@ -69,6 +69,8 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
+#[cfg(test)]
+pub(crate) use workspace::top_bar::writing_breadcrumb_labels;
 use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
@@ -381,9 +383,39 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_island_corners(app, frame, !covered);
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;
-        let covered = frame.covered(s, 0.0);
-        frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
-        draw_sidebar(app, frame);
+        if app.writing_workspace() {
+            let r = RADIUS_ISLAND;
+            let dark = app.palette.dark;
+            let sheet_bg = workspace_sidebar_bg(app);
+            let covered = frame.covered(s, r);
+            let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
+            let ambient = Color::hex(0x000000).alpha(if dark { 0.38 } else { 0.085 });
+            frame.shadow(s, r, 4.0, 1.0, contact, Some(covered));
+            frame.shadow(s, r, 18.0, 4.0, ambient, Some(covered));
+            frame.rect_clipped(s, sheet_bg, r, app.layout.window);
+            frame.within(s, |frame| {
+                draw_sidebar(app, frame);
+            });
+            let border = if dark {
+                Color::hex(0xFFFFFF).alpha(0.09)
+            } else {
+                Color::hex(0x000000).alpha(0.085)
+            };
+            let outline =
+                icons::rounded_outline(s.x - 0.5, s.y - 0.5, s.w + 1.0, s.h + 1.0, r + 0.5);
+            frame.stroke(&outline, 1.0, border, app.layout.window);
+        } else {
+            let covered = frame.covered(s, 0.0);
+            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
+            frame.rect(s, app.palette.sidebar_bg);
+            draw_sidebar(app, frame);
+            frame.rect(
+                Rect::new(s.right() - 1.0, s.y, 1.0, s.h),
+                app.palette.chrome_border(),
+            );
+            draw_app_menu_button(app, frame);
+            draw_sidebar_button(app, frame);
+        }
     }
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);

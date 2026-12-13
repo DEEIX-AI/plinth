@@ -314,10 +314,18 @@ impl Config {
             "config-tab-bar-mode-invalid",
             name = name
         )),
-        enum_field!("tabStyle", ui_tab_style, TabStyle, |name| t!(
-            "config-tab-style-invalid",
-            name = name
-        )),
+        Field {
+            key: "tabStyle",
+            read: |config, value, name, problems| match value.as_str() {
+                Some("joined" | "inside") => config.ui_tab_style = Some(TabStyle::Joined),
+                Some("pill") => config.ui_tab_style = Some(TabStyle::Pill),
+                _ => {
+                    config.ui_tab_style = None;
+                    problems.push(t!("config-tab-style-invalid", name = name));
+                }
+            },
+            write: |config| config.ui_tab_style.map(|v| Json::String(v.name().into())),
+        },
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
         enum_field!(
             "treeMenuStyle",

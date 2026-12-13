@@ -801,10 +801,9 @@ const TAB_BAR_MODE_LABELS: [Label; 2] = [
     || t!("settings-tab-bar-mode-always-short"),
 ];
 
-const TAB_STYLE_LABELS: [Label; 3] = [
+const TAB_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tab-style-joined"),
     || t!("settings-tab-style-pill"),
-    || t!("settings-tab-style-inside"),
 ];
 
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [

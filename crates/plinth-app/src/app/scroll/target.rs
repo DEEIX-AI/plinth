@@ -113,7 +113,12 @@ impl App {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
-        } else if self.outline_shown() && self.outline_list().contains(x, y) {
+        } else if self.outline_shown()
+            && self.outline_list().contains(x, y)
+            && !(self.panels.sidebar.peek
+                && !self.panels.sidebar.visible
+                && l.sidebar.contains(x, y))
+        {
             ScrollTarget::Outline
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results

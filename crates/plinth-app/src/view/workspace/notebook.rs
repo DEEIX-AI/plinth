@@ -18,8 +18,10 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
-    let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
-    frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+    if clip.y < 0.5 {
+        let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
+        frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+    }
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
 
     if nav.outline.w > 0.0 {
@@ -483,7 +485,16 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let side_bg = crate::view::workspace_sidebar_bg(app);
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
 
-    frame.rect_clipped(footer, side_bg, 0.0, clip);
+    if clip.y > 0.5 {
+        frame.rect_corners(
+            footer,
+            side_bg,
+            [0.0, 0.0, RADIUS_ISLAND, RADIUS_ISLAND],
+            clip,
+        );
+    } else {
+        frame.rect_clipped(footer, side_bg, 0.0, clip);
+    }
     frame.with_opacity(opacity, |frame| {
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {

@@ -164,7 +164,11 @@ impl App {
                 nav.new_note = Rect::default();
                 let header_x = side.x + 10.0;
                 let header_w = (side.w - 20.0).max(0.0);
-                let row1_y = TOP_BAR_END + 2.0;
+                let row1_y = if side.y > 0.5 {
+                    side.y + 10.0
+                } else {
+                    TOP_BAR_END + 2.0
+                };
                 let create_w = if header_w > 64.0 { 30.0 } else { 0.0 };
                 let create_gap = if create_w > 0.0 { 6.0 } else { 0.0 };
                 nav.folder_menu = Rect::new(

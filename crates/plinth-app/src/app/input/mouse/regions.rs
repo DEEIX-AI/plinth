@@ -382,7 +382,11 @@ impl App {
 
     /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
-        if self.layout.outline.contains(x, y) {
+        if self.layout.outline.contains(x, y)
+            && !(self.panels.sidebar.peek
+                && !self.panels.sidebar.visible
+                && self.layout.sidebar.contains(x, y))
+        {
             if self.panels.sidebar.visible
                 && self.layout.sidebar.contains(x, y)
                 && self.layout.splitter.contains(x, y)

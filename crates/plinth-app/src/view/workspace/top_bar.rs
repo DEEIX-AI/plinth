@@ -342,8 +342,6 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     app.note_opened_tabs();
     let strip_bg = if !card {
         p.secondary_bg()
-    } else if style == plinth_config::TabStyle::Inside {
-        p.editor_bg
     } else {
         crate::view::workspace_sidebar_bg(app)
     };
@@ -643,18 +641,6 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
-    if card && style == plinth_config::TabStyle::Inside {
-        let bar = app.layout.top_bar;
-        frame.rect(
-            Rect::new(
-                bar.x + 12.0,
-                bar.bottom() - 1.0,
-                (bar.w - 24.0).max(0.0),
-                1.0,
-            ),
-            p.chrome_border(),
-        );
-    }
 }
 
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
@@ -802,17 +788,16 @@ fn draw_tab(
                 draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, flare_clip);
             }
             plinth_config::TabStyle::Pill => {
+                let left_pad = if app.tabs.scroll <= 0.5 { 8.0 } else { 0.0 };
+                let clip_x = (view.x - left_pad).max(0.0);
+                let clip_bottom = app.layout.card.y.max(app.layout.top_bar.bottom());
                 let shadow_clip = Rect::new(
-                    (view.x - 8.0).max(app.layout.top_bar.x),
-                    app.layout.top_bar.y,
-                    view.w + 16.0,
-                    app.layout.top_bar.h,
-                )
-                .intersect(app.layout.top_bar);
+                    clip_x,
+                    0.0,
+                    (view.right() + 8.0 - clip_x).max(0.0),
+                    clip_bottom,
+                );
                 draw_pill_tab_fill(frame, p, tab, view, shadow_clip);
-            }
-            plinth_config::TabStyle::Inside => {
-                frame.rect_clipped(tab, p.tab_fill, RADIUS_TAB, view);
             }
         }
     } else if marked {
@@ -1228,78 +1213,21 @@ pub(in crate::view) fn writing_breadcrumb_items(app: &App) -> Vec<NavCrumb> {
     let Some(doc) = app.editor.active() else {
         return Vec::new();
     };
-    if doc.reading == Some(plinth_editor::Reading::Library) {
-        return vec![NavCrumb {
-            label: t!("workspace-library-home").to_owned(),
-            crumb_index: None,
-        }];
-    }
-    if doc.reading == Some(plinth_editor::Reading::NewTab) {
-        return vec![NavCrumb {
-            label: doc.name().into_owned(),
-            crumb_index: None,
-        }];
-    }
-    let title = app.note_display_name(&doc.name()).to_owned();
-    let Some(path) = doc.path.as_deref() else {
-        return vec![NavCrumb {
-            label: title,
-            crumb_index: None,
-        }];
+    let label = match doc.reading {
+        Some(plinth_editor::Reading::Library) => t!("workspace-library-home").to_owned(),
+        Some(plinth_editor::Reading::NewTab) => doc.name().into_owned(),
+        _ => app.note_display_name(&doc.name()).to_owned(),
     };
-    let crumbs = app.crumbs();
-    let mut parts = Vec::new();
-    if let Some((_root, rel)) = app
-        .editor
-        .root()
-        .and_then(|r| path.strip_prefix(r).ok().map(|rel| (r, rel)))
-    {
-        if let Some(parent) = rel.parent() {
-            let dirs: Vec<String> = parent
-                .components()
-                .filter_map(|c| c.as_os_str().to_str().map(str::to_owned))
-                .collect();
-            let dir_base = (crumbs.len() > 1).then_some(1);
-            if dirs.len() > 2 {
-                parts.push(NavCrumb {
-                    label: "…".to_owned(),
-                    crumb_index: None,
-                });
-                let last_idx = dirs.len() - 1;
-                parts.push(NavCrumb {
-                    label: dirs[last_idx].clone(),
-                    crumb_index: dir_base
-                        .map(|b| b + last_idx)
-                        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some()),
-                });
-            } else {
-                for (i, dir) in dirs.into_iter().enumerate() {
-                    parts.push(NavCrumb {
-                        label: dir,
-                        crumb_index: dir_base
-                            .map(|b| b + i)
-                            .filter(|&k| crumbs.get(k).and_then(|c| c.path.as_ref()).is_some()),
-                    });
-                }
-            }
-        }
-    } else if let Some(parent_name) = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-    {
-        parts.push(NavCrumb {
-            label: parent_name.to_owned(),
-            crumb_index: None,
-        });
-    }
-    let last_crumb = crumbs
-        .len()
-        .checked_sub(1)
-        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some());
-    parts.push(NavCrumb {
-        label: title,
-        crumb_index: last_crumb,
-    });
-    parts
+    vec![NavCrumb {
+        label,
+        crumb_index: None,
+    }]
+}
+
+#[cfg(test)]
+pub(crate) fn writing_breadcrumb_labels(app: &App) -> Vec<(String, Option<usize>)> {
+    writing_breadcrumb_items(app)
+        .into_iter()
+        .map(|item| (item.label, item.crumb_index))
+        .collect()
 }

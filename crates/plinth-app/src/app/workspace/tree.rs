@@ -289,7 +289,10 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
-        } else if x > self.layout.sidebar.right() + 12.0 && !self.dragging() {
+        } else if x > self.layout.sidebar.right() + 12.0
+            && !self.dragging()
+            && self.overlays.context_menu.is_none()
+        {
             self.panels.sidebar.peek = false;
             self.relayout();
             self.request_redraw();

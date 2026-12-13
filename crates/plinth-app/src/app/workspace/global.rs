@@ -397,12 +397,13 @@ impl App {
     /// 返回侧栏中顶栏以下的区域，搜索面板绘制在这里。
     pub(crate) fn panel_rect(&self) -> Rect {
         let s = self.layout.sidebar;
+        let top = s.y.max(TOP_BAR_END);
         let bottom = if self.notebook_sidebar() {
-            (s.bottom() - super::notebook::FOOTER).max(TOP_BAR_END)
+            (s.bottom() - super::notebook::FOOTER).max(top)
         } else {
             s.bottom()
         };
-        Rect::new(s.x, TOP_BAR_END, s.w, (bottom - TOP_BAR_END).max(0.0))
+        Rect::new(s.x, top, s.w, (bottom - top).max(0.0))
     }
 
     /// 返回当前生效的全局搜索条件（笔记侧栏下按文件名或正文单模切换，启用相关性排序，不使用包含/排除过滤）。

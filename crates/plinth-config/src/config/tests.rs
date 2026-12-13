@@ -278,6 +278,14 @@ fn round_trips_through_json() {
         "{}",
         odd.to_json()
     );
+
+    let (legacy, problems) = Config::parse(r#"{"ui": {"tabStyle": "inside"}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy.ui_tab_style, Some(TabStyle::Joined));
+
+    let (invalid, problems) = Config::parse(r#"{"ui": {"tabStyle": "bogus"}}"#);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(invalid.ui_tab_style, None);
 }
 
 #[test]

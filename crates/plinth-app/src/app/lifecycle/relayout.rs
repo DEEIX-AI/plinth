@@ -158,9 +158,25 @@ impl App {
             && self.panels.sidebar.peek
             && self.panels.sidebar.motion.is_none()
         {
-            self.layout.sidebar.x = 0.0;
-            self.layout.sidebar_header.x = 0.0;
-            self.layout.tree.x = 0.0;
+            if self.writing_workspace() {
+                let sheet_x = CARD_MARGIN;
+                let sheet_top = self.layout.top_bar.bottom().max(TOP_BAR_END) + 4.0;
+                let sheet_bottom = (h - 12.0).max(sheet_top + 120.0).min(h - 4.0);
+                let sheet_w = self.layout.sidebar.w.min((w - sheet_x * 2.0).max(160.0));
+                let sheet_h = (sheet_bottom - sheet_top).max(0.0);
+                self.layout.sidebar = Rect::new(sheet_x, sheet_top, sheet_w, sheet_h);
+                self.layout.sidebar_header = Rect::new(sheet_x, sheet_top, sheet_w, SIDEBAR_HEADER);
+                self.layout.tree = Rect::new(
+                    sheet_x,
+                    self.layout.sidebar_header.bottom(),
+                    sheet_w,
+                    (self.layout.sidebar.bottom() - self.layout.sidebar_header.bottom()).max(0.0),
+                );
+            } else {
+                self.layout.sidebar.x = 0.0;
+                self.layout.sidebar_header.x = 0.0;
+                self.layout.tree.x = 0.0;
+            }
         }
 
         self.place_notebook_search((w, h));
@@ -197,18 +213,17 @@ impl App {
         }
         let tabbed = self.tab_strip_shown();
         let style = self.effective_tab_style();
-        let outer_tabs = tabbed
-            && matches!(
-                style,
-                plinth_config::TabStyle::Joined | plinth_config::TabStyle::Pill
-            );
+        let outer_tabs = tabbed;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
         let (card, top_bar, editor, radius, next_status) = if outer_tabs {
             let m = CARD_MARGIN;
             let x = l.top_bar.x.max(CARD_MARGIN);
             let right = l.window.right() - m;
-            let top_end = OUTER_TAB_BAR_END;
+            let top_end = match style {
+                plinth_config::TabStyle::Joined => OUTER_TAB_BAR_END,
+                plinth_config::TabStyle::Pill => TOP_BAR_END + 2.0,
+            };
             let card_bottom = l.window.bottom() - m;
             let (editor_bottom, next_status) = if l.status.h > 0.0 {
                 let status_y = card_bottom - l.status.h;
@@ -279,11 +294,7 @@ impl App {
         if l.picker.h > 0.0 && !search_dialog {
             l.picker.y = editor.y + 8.0;
         }
-        let inset = if outer_tabs && style == plinth_config::TabStyle::Joined {
-            0.0
-        } else {
-            8.0
-        };
+        let inset = if outer_tabs { 0.0 } else { 8.0 };
         let auto_hide = self.closed_header_tools_auto_hide();
         let share = self.closed_header_tools_share();
         let mut tabs_x = if auto_hide {

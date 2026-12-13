@@ -840,11 +840,10 @@ pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
 
 /// 返回「标签样式」选项 `choice` 的显示文字。
 pub fn tab_style_label(choice: plinth_config::TabStyle) -> &'static str {
-    use plinth_config::TabStyle::{Inside, Joined, Pill};
+    use plinth_config::TabStyle::{Joined, Pill};
     match choice {
         Joined => t!("settings-tab-style-joined"),
         Pill => t!("settings-tab-style-pill"),
-        Inside => t!("settings-tab-style-inside"),
     }
 }
 
