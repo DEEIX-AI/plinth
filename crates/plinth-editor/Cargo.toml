@@ -18,7 +18,6 @@ plinth-i18n.workspace = true
 ropey.workspace = true
 memchr.workspace = true
 regex.workspace = true
-regex-syntax.workspace = true
 fancy-regex.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true

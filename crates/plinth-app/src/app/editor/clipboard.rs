@@ -11,7 +11,10 @@ pub(crate) enum ClipImage {
     #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     Png(Vec<u8>),
     /// RGBA 像素，每像素 4 字节，逐行排列。
-    #[cfg_attr(any(test, target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        any(test, target_os = "macos", target_arch = "wasm32"),
+        allow(dead_code)
+    )]
     Rgba {
         width: usize,
         height: usize,

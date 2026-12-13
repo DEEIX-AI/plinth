@@ -364,7 +364,10 @@ fn release_free_memory() {
     unsafe { libc::malloc_trim(0) };
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(all(target_os = "linux", target_env = "gnu"))
+))]
 fn release_free_memory() {}
 
 #[cfg(test)]

@@ -456,6 +456,7 @@ impl App {
 
     /// 窗口建不起来（系统窗口或渲染器）：还有别的窗口时只放弃这一个（标成关掉，应用层去掉它），
     /// 否则结束。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn give_up_window(&mut self, event_loop: &ActiveEventLoop) {
         if self.settings.standalone || self.link.shared.others() {
             self.window.handle = None;

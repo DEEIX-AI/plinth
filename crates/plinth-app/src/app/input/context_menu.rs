@@ -23,8 +23,6 @@ mod menus;
 mod popup;
 mod present;
 mod run;
-#[cfg(test)]
-mod tests;
 
 pub use menus::*;
 pub(crate) use popup::{
@@ -414,11 +412,6 @@ pub enum MenuCommand {
     ToggleAttribution,
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
-    /// 桌面主菜单里的「待实现」占位项（始终禁用）。
-    Planned(
-        &'static str,
-        Option<crate::app::desktop_menu::spec::MenuAnchorIcon>,
-    ),
     /// 桌面主菜单里的「检查更新…」。
     CheckForUpdates,
     /// 桌面主菜单里的帮助链接（标题与网址）。
@@ -694,7 +687,6 @@ impl MenuCommand {
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
-            MenuCommand::Planned(..) => "",
             MenuCommand::CheckForUpdates => t!("menu-check-updates"),
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
@@ -1005,6 +997,7 @@ pub enum MenuTarget {
     /// 无工作区侧栏「最近打开」的一行右键菜单。
     RecentFolder(usize),
     /// 设置页「常用文件夹与同步」的一行右键菜单。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),

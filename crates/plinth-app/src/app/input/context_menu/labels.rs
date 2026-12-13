@@ -271,9 +271,6 @@ impl App {
                     ..label
                 }
             }
-            MenuCommand::Planned(title, _) => {
-                MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
-            }
             MenuCommand::BaseGroupProperty(i) => {
                 let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
                     Some(MenuTarget::Base(menu)) => {

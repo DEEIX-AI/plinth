@@ -50,7 +50,9 @@ pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, MenuTarget, 
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
-use lifecycle::appearance::{forced_theme, unusable_font};
+#[cfg(not(target_arch = "wasm32"))]
+use lifecycle::appearance::forced_theme;
+use lifecycle::appearance::unusable_font;
 #[cfg(test)]
 pub(crate) use lifecycle::backup::restore_tabs;
 pub(crate) use lifecycle::backup::{
@@ -60,6 +62,7 @@ pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
+#[cfg(not(target_arch = "wasm32"))]
 use lifecycle::window::frame_interval;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
@@ -100,6 +103,7 @@ use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
+#[cfg(not(target_arch = "wasm32"))]
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -134,6 +138,7 @@ pub enum UserEvent {
     #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
     ExtensionFilesChanged,
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
@@ -199,6 +204,7 @@ pub enum UserEvent {
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`plinth -`）。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     StdinRead,
     /// 新启动的 `plinth` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
@@ -245,6 +251,7 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ShellCommandDone(crate::shell_command::Done),
     /// 本机可用 shell 的检测已完成。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     TerminalShells(Vec<terminal::shells::ShellChoice>),
     /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时为真，取消时为假。
     TerminalQuit(bool),

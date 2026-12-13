@@ -5,10 +5,13 @@
     reason = "只读探测本机已安装的 CLI Agent 与 Skill 目录"
 )]
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsStr;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 /// 本机单个 Agent 工具 / Skill 的探测状态。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentToolState {
     #[default]
@@ -28,10 +31,13 @@ pub struct AgentProbe {
     pub cursor: AgentToolState,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const HOOK_MARKER: &str = "plinth-cli attr hook";
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_CONFIG_BYTES: u64 = 128 * 1024;
 
 /// 基于显式目录与环境变量执行纯探测逻辑，便于在测试中隔离验证。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn probe_in(
     home: Option<&Path>,
     path_var: Option<&OsStr>,
@@ -101,6 +107,7 @@ pub(crate) fn probe_host() -> AgentProbe {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn probe_agent(
     config_dir: Option<std::path::PathBuf>,
     path_var: Option<&OsStr>,
@@ -122,6 +129,7 @@ fn probe_agent(
     AgentToolState::Detected
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn has_binary(path_var: Option<&OsStr>, names: &[&str]) -> bool {
     let Some(path_var) = path_var else {
         return false;
@@ -134,6 +142,7 @@ fn has_binary(path_var: Option<&OsStr>, names: &[&str]) -> bool {
     false
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn file_contains(path: &Path, needle: &str) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;

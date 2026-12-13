@@ -28,17 +28,20 @@ impl ApplicationHandler<Envelope> for Plinth {
             }
             // 设置是各窗口同步的，看哪个窗口都一样。
             UserEvent::UpdateTick => {
-                let on = self
-                    .windows
-                    .first()
-                    .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
-                #[cfg(target_os = "macos")]
-                if on {
-                    crate::macos::check_for_updates(false);
-                }
-                #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-                if on {
-                    crate::updates::check();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let on = self
+                        .windows
+                        .first()
+                        .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
+                    #[cfg(target_os = "macos")]
+                    if on {
+                        crate::macos::check_for_updates(false);
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    if on {
+                        crate::updates::check();
+                    }
                 }
             }
             #[cfg(target_os = "macos")]

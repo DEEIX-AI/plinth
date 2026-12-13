@@ -18,8 +18,10 @@ use std::path::{Path, PathBuf};
 use crate::cli::Target;
 
 /// 消息的第一行：协议名和版本。第 1 版不带激活令牌。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const HELLO: &str = "plinth-open 1\n";
 /// 带激活令牌的消息（第 2 版）的第一行，下一行是令牌。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const HELLO_TOKEN: &str = "plinth-open 2\n";
 
 /// 新启动的 plinth 交来的内容。
@@ -50,6 +52,7 @@ pub fn launch_token() -> Option<String> {
 }
 
 /// 激活令牌能否写入消息：非空，且不含换行符和 NUL。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn valid_token(token: &str) -> bool {
     !token.is_empty() && !token.contains(['\n', '\0'])
 }
@@ -124,6 +127,7 @@ fn private_dir(dir: &Path) -> bool {
 ///
 /// 有合法的令牌时以 [`HELLO_TOKEN`] 和令牌一行开头，否则以 [`HELLO`] 开头；之后每项依次为
 /// 路径、行号、列号三个以 NUL 结尾的字段，行号与列号从 0 起，没有指定时字段为空。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn encode(targets: &[Target], token: Option<&str>) -> Vec<u8> {
     let mut out = match token.filter(|token| valid_token(token)) {
         Some(token) => format!("{HELLO_TOKEN}{token}\n").into_bytes(),
@@ -143,6 +147,7 @@ fn encode(targets: &[Target], token: Option<&str>) -> Vec<u8> {
 }
 
 /// 解码 [`encode`] 的结果（第 1 版或第 2 版消息）；格式不对时返回 `None`。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn decode(bytes: &[u8]) -> Option<Launch> {
     let (token, body) = match bytes.strip_prefix(HELLO_TOKEN.as_bytes()) {
         Some(rest) => {
@@ -160,6 +165,7 @@ fn decode(bytes: &[u8]) -> Option<Launch> {
 }
 
 /// 解码消息头之后的目标；格式不对时返回 `None`。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn decode_targets(body: &[u8]) -> Option<Vec<Target>> {
     if body.is_empty() {
         return Some(Vec::new());
@@ -191,6 +197,7 @@ fn decode_targets(body: &[u8]) -> Option<Vec<Target>> {
 ///
 /// `send` 发出一条消息并返回对方答复的一行，对方未答复即断开时为空字符串。带令牌的消息未得到
 /// 答复时，对方是不支持第 2 版的较早版本，改发第 1 版消息；答复 `busy` 时不重发。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn deliver(
     targets: &[Target],
     token: Option<&str>,
@@ -214,7 +221,7 @@ fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
 }
 
 /// 把 [`encode`] 写出的路径字节还原成路径；不是 UTF-8 时返回 `None`。
-#[cfg(not(unix))]
+#[cfg(all(not(unix), any(not(target_arch = "wasm32"), test)))]
 fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }

@@ -75,10 +75,12 @@ pub enum Pick {
     #[cfg(not(target_arch = "wasm32"))]
     DefaultFileLocation,
     /// 在 Markdown 文档中插入图片或媒体文件。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     InsertImage(DocumentId),
     /// 替换 Markdown 文档中指定范围内的图片（文档、版本号、所在块字节起止）。
     ReplaceImage(DocumentId, u64, usize, usize),
     /// 在 Markdown 文档中附加任意文件。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     AttachFile(DocumentId),
 }
 

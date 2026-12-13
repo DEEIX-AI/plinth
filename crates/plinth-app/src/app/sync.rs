@@ -11,7 +11,9 @@ mod s3;
 #[cfg(not(target_arch = "wasm32"))]
 mod webdav;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::sync::{
@@ -20,9 +22,9 @@ use plinth_config::sync::{
 };
 use plinth_i18n::t;
 
+use crate::app::App;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::NoticeKind;
-use crate::app::{App, UserEvent};
+use crate::app::{NoticeKind, UserEvent};
 
 /// 后台工作区同步完成后的结果。
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,34 +117,28 @@ pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
 
 impl App {
     /// 打开或生成 `<config_dir>/sync-profiles.json` 供用户配置 S3 / `WebDAV` / GitHub 同步绑定。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_sync_profiles_file(&mut self) {
-        #[cfg(target_arch = "wasm32")]
+        let Some(path) = plinth_config::sync::sync_profiles_path() else {
+            self.notify(NoticeKind::Error, t!("sync-profiles-unavailable"));
+            return;
+        };
+        if !plinth_backend::fs::exists(&path)
+            && let Err(error) = self.sync_profiles.save_to(&path)
         {
-            self.flash(t!("sync-web-unsupported"));
+            self.notify(
+                NoticeKind::Error,
+                t!("sync-failed", error = error.to_string()),
+            );
+            return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let Some(path) = plinth_config::sync::sync_profiles_path() else {
-                self.notify(NoticeKind::Error, t!("sync-profiles-unavailable"));
-                return;
-            };
-            if !plinth_backend::fs::exists(&path)
-                && let Err(error) = self.sync_profiles.save_to(&path)
-            {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("sync-failed", error = error.to_string()),
-                );
-                return;
-            }
-            if self.settings.standalone {
-                self.link
-                    .shared
-                    .request(crate::plinth::Request::SettingsOpenFile(path));
-            } else {
-                self.close_settings();
-                self.open_path(&path);
-            }
+        if self.settings.standalone {
+            self.link
+                .shared
+                .request(crate::plinth::Request::SettingsOpenFile(path));
+        } else {
+            self.close_settings();
+            self.open_path(&path);
         }
     }
 

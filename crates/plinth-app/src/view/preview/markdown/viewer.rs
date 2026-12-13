@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_preview::image::Source;
-use plinth_render::{Color, FontKind, Frame, Rect, Stroke};
+use plinth_render::{Color, FontKind, Frame, Rect};
 
 use crate::app::App;
 use crate::app::preview::markdown::{
@@ -90,7 +90,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
                     let (w, h) = laid.size;
                     let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
                     let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
-                    draw_items(frame, &laid.items, (left, top), area);
+                    super::decorations::draw_items(frame, &laid.items, (left, top), area, true);
                 }
                 draw_toolbar(app, frame, p, &mut view, area);
             }
@@ -600,74 +600,6 @@ fn lay_diagram(
     cx.diagram_alone(source, zoom, narrow, env)
 }
 
-/// 以 `(left, top)`（窗口坐标）为图的左上角绘制各项，跳过与 `clip` 不相交的项。
-pub(in crate::view) fn draw_items(
-    frame: &mut Frame<'_>,
-    items: &[Item],
-    (left, top): (f32, f32),
-    clip: Rect,
-) {
-    for item in items {
-        let (y0, y1) = item.span_y();
-        if top + y1 < clip.y || top + y0 > clip.bottom() {
-            continue;
-        }
-        match item {
-            Item::Text {
-                x,
-                baseline,
-                text,
-                font,
-                faux,
-                size,
-                color,
-                ..
-            } => {
-                frame.text_faux(
-                    *font,
-                    *faux,
-                    *size,
-                    left + x,
-                    top + baseline,
-                    text,
-                    *color,
-                    clip,
-                );
-            }
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => {
-                let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h);
-                frame.rect_clipped(r, *color, *radius, clip);
-            }
-            Item::Corners { rect, color, radii } => {
-                let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h);
-                frame.rect_corners(r, *color, *radii, clip);
-            }
-            Item::Path {
-                strokes,
-                width,
-                color,
-                ..
-            } => {
-                let moved: Vec<Stroke> = strokes
-                    .iter()
-                    .map(|&s| plinth_typeset::shift(s, left, top))
-                    .collect();
-                frame.stroke(&moved, *width, *color, clip);
-            }
-            Item::Polygon { points, color, .. } => {
-                let moved: Vec<(f32, f32)> =
-                    points.iter().map(|&(x, y)| (x + left, y + top)).collect();
-                frame.polygon(&moved, *color, clip);
-            }
-            _ => {}
-        }
-    }
-}
-
 /// 绘制右上角的工具栏：缩小、当前倍数（点击后恢复适应倍数）、放大、关闭；按钮位置记入
 /// `view.buttons`。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView, area: Rect) {
@@ -753,7 +685,7 @@ pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<
         let (w, h) = laid.size;
         let left = (area.x + (area.w - w) / 2.0).round();
         let top = (area.y + (area.h - h) / 2.0).round();
-        draw_items(frame, &laid.items, (left, top), area);
+        super::decorations::draw_items(frame, &laid.items, (left, top), area, true);
     } else {
         let label = plinth_i18n::t!("preview-mermaid-unsupported");
         let message = Rect::new(area.x + 16.0, area.y + 12.0, (area.w - 32.0).max(0.0), 24.0);

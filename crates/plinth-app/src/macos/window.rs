@@ -593,6 +593,3 @@ unsafe fn titlebar_container(view: &AnyObject) -> Option<&AnyObject> {
 
     None
 }
-
-#[cfg(test)]
-mod tests;

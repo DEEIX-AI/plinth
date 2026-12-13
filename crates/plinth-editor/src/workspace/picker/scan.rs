@@ -5,6 +5,7 @@ use super::*;
 /// 遍历时更换忽略规则匹配器的目录间隔（个）：每列出该数量的目录就换一个新的匹配器。
 ///
 /// 依据见 [`collect`] 的说明。
+#[cfg(not(target_arch = "wasm32"))]
 const MATCHER_DIRS: usize = 1024;
 
 /// 遍历 `root` 和各个附加的目录 `extra`（路径前缀、目录），合成一张文件表。

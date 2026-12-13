@@ -2102,7 +2102,6 @@ dependencies = [
  "rfd",
  "ropey",
  "roxmltree",
- "serde",
  "serde_json",
  "unicode-segmentation",
  "wayland-backend",
@@ -2188,7 +2187,6 @@ dependencies = [
  "plinth-syntax",
  "png",
  "regex",
- "regex-syntax",
  "ropey",
  "web-time",
 ]
@@ -2353,8 +2351,6 @@ version = "0.0.0"
 dependencies = [
  "plinth-app",
  "plinth-backend",
- "plinth-config",
- "plinth-core",
  "plinth-render",
  "wasm-bindgen",
 ]

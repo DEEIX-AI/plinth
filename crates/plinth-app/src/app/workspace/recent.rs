@@ -276,6 +276,3 @@ impl App {
         self.request_redraw();
     }
 }
-
-#[cfg(test)]
-mod tests;

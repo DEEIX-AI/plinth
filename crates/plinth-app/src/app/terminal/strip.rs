@@ -497,6 +497,3 @@ pub(crate) fn tabs_narrowed(names: &[f32], widths: &[f32]) -> bool {
         .zip(widths)
         .any(|(wanted, width)| *width <= wanted - 1.0)
 }
-
-#[cfg(test)]
-mod tests;

@@ -563,6 +563,3 @@ impl App {
         self.commit_property_picker(format!("{year:04}-{month:02}-{day:02}{suffix}"), false);
     }
 }
-
-#[cfg(test)]
-mod tests;

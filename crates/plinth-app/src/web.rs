@@ -4,6 +4,7 @@
 
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
 
 use plinth_i18n::t;

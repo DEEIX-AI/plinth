@@ -18,8 +18,6 @@ pub(crate) enum DesktopEntry {
     Command(Action),
     Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
     Submenu(&'static str, Option<MenuAnchorIcon>, Vec<DesktopEntry>),
-    #[allow(dead_code)]
-    Planned(&'static str, Option<MenuAnchorIcon>),
     Link(&'static str, &'static str),
     ToggleFullscreen,
     Divider,
@@ -211,11 +209,6 @@ impl From<Action> for DesktopEntry {
     fn from(action: Action) -> Self {
         Self::Command(action)
     }
-}
-
-/// Format a planned menu item label with the deferred-implementation suffix.
-pub(crate) fn planned_title(label: &str) -> String {
-    t!("menu-planned-item", label = label)
 }
 
 /// 返回命令在主菜单中的显示标题（去掉命令面板的分类前缀）。

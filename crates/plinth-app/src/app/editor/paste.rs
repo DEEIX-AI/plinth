@@ -12,6 +12,7 @@ use plinth_editor::paste::{self, CopyError, Snippet};
 use plinth_editor::{DocumentId, Workspace, display_name};
 use plinth_i18n::t;
 
+#[cfg(not(target_arch = "wasm32"))]
 mod localize;
 
 use super::*;

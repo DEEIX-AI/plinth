@@ -9,19 +9,25 @@
 //! （`Session::pdf_places`）保存，再次打开时回到原处。
 
 use crate::app::ScrollTarget;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use web_time::Instant;
 
 use plinth_editor::{DocumentId, Unsupported};
 use plinth_preview::image::Pixels;
-use plinth_preview::pdf::{Document, OutlineItem, PageSize};
+#[cfg(not(target_arch = "wasm32"))]
+use plinth_preview::pdf::Document;
+use plinth_preview::pdf::{OutlineItem, PageSize};
 use plinth_render::{Rect, Renderer};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::App;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::app::UserEvent;
 use crate::app::animation::{Clock, PDF_MOTION};
-use crate::app::{App, UserEvent};
 
 mod tools;
 
@@ -111,6 +117,7 @@ pub(crate) struct ZoomMotion {
 }
 
 /// 渲染线程的请求：页号（从 0 起）、位图大小（物理像素），以及是否为缩略图。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct Request {
     page: usize,
     width: u32,
@@ -119,6 +126,7 @@ struct Request {
 }
 
 /// 渲染线程送回的结果，带有打开时的序号：序号与当前序号不同时说明文档已经更换，结果丢弃。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 enum Done {
     /// 打开的结果：各页大小，或失败的原因。
     Opened(u64, Result<Vec<PageSize>, String>),

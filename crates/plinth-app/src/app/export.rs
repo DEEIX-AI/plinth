@@ -58,6 +58,7 @@ pub enum ExportFormat {
 
 impl ExportFormat {
     /// 文件扩展名（不含前导点号）。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const fn extension(self) -> &'static str {
         match self {
             Self::Pdf => "pdf",

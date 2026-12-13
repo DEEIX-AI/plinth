@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use plinth_core::{Change, Selection};
+use plinth_core::Selection;
 use plinth_markdown::{self as markdown, LeafRange, Markdown};
 use ropey::{Rope, RopeSlice};
 
@@ -166,27 +166,6 @@ impl<U: CoordUnit> ChangeMap<U> {
         let start = self.map_pos(range.start, Assoc::Before);
         let end = self.map_pos(range.end, Assoc::After);
         start..end.max(start)
-    }
-}
-
-impl ChangeMap<CharOffset> {
-    /// 从一组顺序应用的 `plinth_core::Change`（字符偏移）构造映射。
-    ///
-    /// 每个 [`Change`] 均基于前一条应用后的文本坐标（与 `Transaction::apply` 一致），
-    /// 返回可按顺序映射单个位置或区间的映射表。
-    pub fn from_char_changes(changes: &[Change]) -> ChangeSeq<CharOffset> {
-        let steps = changes
-            .iter()
-            .filter(|c| !c.removed.is_empty() || !c.inserted.is_empty())
-            .map(|c| {
-                Self::single(
-                    CharOffset(c.start),
-                    c.removed.chars().count(),
-                    c.inserted.chars().count(),
-                )
-            })
-            .collect();
-        ChangeSeq { steps }
     }
 }
 

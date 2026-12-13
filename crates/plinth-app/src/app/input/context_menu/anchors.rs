@@ -60,7 +60,6 @@ pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon
             Some(MenuAnchorIcon::SortDesc)
         }
         MenuCommand::PropertyExportYaml => Some(MenuAnchorIcon::Export),
-        MenuCommand::Planned(_, icon) => icon,
         MenuCommand::DesktopAction(Action::Find) => Some(MenuAnchorIcon::Search),
         MenuCommand::DesktopAction(action) => spec::action_icon(action),
         _ => None,

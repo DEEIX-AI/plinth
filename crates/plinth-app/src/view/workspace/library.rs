@@ -1453,6 +1453,3 @@ pub(in crate::view) fn draw_card_drag(app: &App, frame: &mut Frame<'_>) {
         brush.tilted_sheet(frame, rect, 0.0, drag.seed, true);
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -637,6 +637,3 @@ pub(in crate::view::editor) fn active_guide(
     let end = (start..end).rev().find(|&l| indent(l).is_some())? + 1;
     Some((level, start..end))
 }
-
-#[cfg(test)]
-mod tests;

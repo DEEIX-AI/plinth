@@ -1,8 +1,7 @@
 //! 行内 `$…$` 公式编辑态下的实时同步浮动预览。
 
 use plinth_preview::markdown::math::active_inline_math;
-use plinth_render::{Frame, Rect, Stroke, rounded_outline};
-use plinth_typeset::Item;
+use plinth_render::{Frame, Rect, rounded_outline};
 
 use super::*;
 use crate::ui::{PopoverOptions, place_below_or_above};
@@ -85,76 +84,11 @@ pub(super) fn draw_inline_math_preview(
         area,
     );
     let inner = placed.inset(2.0, 2.0).intersect(area);
-    draw_math_items(
+    super::decorations::draw_items(
         frame,
         &math.items,
-        placed.x + pad_x,
-        placed.y + pad_y + math.asc,
+        (placed.x + pad_x, placed.y + pad_y + math.asc),
         inner,
+        false,
     );
-}
-
-/// 在给定基准点 `(ox, baseline)` 绘制 `plinth_typeset` 产出的行内公式图元。
-pub(super) fn draw_math_items(
-    frame: &mut Frame<'_>,
-    items: &[Item],
-    ox: f32,
-    baseline: f32,
-    clip: Rect,
-) {
-    for item in items {
-        match item {
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => frame.rect_clipped(
-                Rect::new(ox + rect.x, baseline + rect.y, rect.w, rect.h),
-                *color,
-                *radius,
-                clip,
-            ),
-            Item::Text {
-                x,
-                baseline: rel_base,
-                text,
-                font,
-                faux,
-                size,
-                color,
-                ..
-            } => {
-                let _ = frame.text_faux(
-                    *font,
-                    *faux,
-                    *size,
-                    ox + x,
-                    baseline + rel_base,
-                    text,
-                    *color,
-                    clip,
-                );
-            }
-            Item::Path {
-                strokes,
-                width,
-                color,
-                ..
-            } => {
-                let moved: Vec<Stroke> = strokes
-                    .iter()
-                    .map(|&s| plinth_typeset::shift(s, ox, baseline))
-                    .collect();
-                frame.stroke(&moved, *width, *color, clip);
-            }
-            Item::Polygon { points, color, .. } => {
-                let moved: Vec<(f32, f32)> = points
-                    .iter()
-                    .map(|&(x, y)| (ox + x, baseline + y))
-                    .collect();
-                frame.polygon(&moved, *color, clip);
-            }
-            _ => {}
-        }
-    }
 }

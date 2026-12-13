@@ -298,6 +298,7 @@ impl App {
     /// 窗口建好时按现场恢复侧栏的开关：启动时恢复的目录在窗口创建之前打开。
     ///
     /// 侧栏直接到位，没有收起动画。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn restore_sidebar_for_window(&mut self) {
         if self.window.standalone_doc {
             self.panels.sidebar.visible = false;

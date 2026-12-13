@@ -438,16 +438,6 @@ pub fn plan_inline_format_pair_in(
     )
 }
 
-/// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`）。
-pub fn plan_inline_format(
-    rope: &Rope,
-    selection: Selection,
-    live_leaf: Option<&LiveLeaf>,
-    mark: &str,
-) -> Option<EditPlan> {
-    plan_inline_format_in(rope, selection, None, live_leaf, mark, false)
-}
-
 /// 计算单选区覆盖的起止行号；无选区时另返回光标在行中的字节偏移。
 pub fn selected_lines(rope: &Rope, selection: Selection) -> (usize, usize, Option<usize>) {
     let chars = rope.len_chars();

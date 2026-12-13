@@ -139,8 +139,7 @@ menu-toggle-attribution = 切换 AI 归属显示
 menu-open-in-standalone-window = 在独立窗口中打开
 menu-new-base = 新建数据库
 
-## 桌面菜单 P0 扩展与待实现占位
-menu-planned-item = { $label }（待实现）
+## 桌面菜单动作
 menu-move-to-trash = 移到废纸篓
 menu-move-to = 移动到…
 menu-page-setup = 页面设置…

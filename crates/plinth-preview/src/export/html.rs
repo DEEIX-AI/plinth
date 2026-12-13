@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{Event, Parser, Tag, html};
 
 use super::{
-    resolve_local_asset, sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size,
-    sanitize_link_url, split_front_matter,
+    escape_html_attr, resolve_local_asset, sanitize_css_color, sanitize_css_font_stack,
+    sanitize_css_page_size, sanitize_link_url, split_front_matter,
 };
 
 /// HTML 导出沿用的主题配色与排版指标。
@@ -243,7 +243,7 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
     let _ = write!(
         html,
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main>\n{body_html}\n</main>\n</body>\n</html>\n",
-        escape_html_text(title)
+        escape_html_attr(title)
     );
 
     HtmlExportOutput {
@@ -366,20 +366,6 @@ fn encode_base64(input: &[u8]) -> String {
         } else {
             '='
         });
-    }
-    out
-}
-
-fn escape_html_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
     }
     out
 }

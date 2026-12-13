@@ -12,10 +12,8 @@ homepage.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-plinth-app = { path = "../plinth-app" }
+plinth-app.workspace = true
 plinth-backend.workspace = true
-plinth-config.workspace = true
-plinth-core.workspace = true
 plinth-render.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -223,6 +223,7 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Appearance => {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
@@ -402,6 +403,7 @@ impl SettingsPage {
                     ],
                 ),
                 group(t!("settings-section-save-restore"), {
+                    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                     let mut items = vec![
                         Setting::AutoSave,
                         Setting::HotExit,
@@ -470,6 +472,7 @@ impl SettingsPage {
                 ),
             ],
             SettingsPage::Sync => {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut folder_items = Vec::new();
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -609,6 +612,7 @@ impl SettingsPage {
             }
             SettingsPage::Keys => Vec::new(),
             SettingsPage::About => {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut diag = vec![
                     Setting::Version,
                     Setting::ReleaseNotes,

@@ -87,13 +87,6 @@ impl Raw {
         self
     }
 
-    /// Whether ordinary single newlines render as visible breaks when revealing prose.
-    pub fn with_preserve_line_breaks(mut self, preserve: bool) -> Self {
-        self.preserve_line_breaks = preserve;
-        self.parse_options.preserve_line_breaks = preserve;
-        self
-    }
-
     /// 设置实时揭示正文时使用的完整解析配置。
     pub fn with_parse_options(mut self, opts: plinth_markdown::ParseOptions) -> Self {
         self.preserve_line_breaks = opts.preserve_line_breaks;
