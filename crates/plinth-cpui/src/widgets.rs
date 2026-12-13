@@ -1,6 +1,9 @@
-//! 声明式通用基础控件：按钮、勾选框、彩色标签徽章、方向箭头、对话框头尾栏与输入框占位槽。
+//! 声明式与直接绘制双层通用组件库：按钮、卡片/徽标、勾选框、开关、分段控件、下拉选择、
+//! 数值步进器、搜索框及输入框槽位。
 //!
-//! 全部控件仅依赖注入的语义化 [`Theme`] 与底层 CPU 渲染器，不内置具体主题色，也不依赖宿主图标表。
+//! 全部控件仅依赖注入的语义化 [`Theme`] 与底层 `plinth_render`，不内置具体主题色，也不依赖宿主
+//! 图标表；既有声明式 [`Node`] 构建器（供 CPUI 布局树使用），也提供 [`paint_button`]、
+//! [`paint_switch`] 等直接绘制原语（供已自行布局的命令式视图无缝复用）。
 //!
 //! # 示例
 //!
@@ -10,6 +13,7 @@
 //! use plinth_render::{Color, FontKind, Rect, Renderer};
 //!
 //! let theme = Theme {
+//!     dark: false,
 //!     text: Color::hex(0x1e1e1e),
 //!     text_muted: Color::hex(0x666666),
 //!     text_dim: Color::hex(0x999999),
@@ -17,12 +21,19 @@
 //!     accent_fill: Color::hex(0x2563eb),
 //!     text_on_accent: Color::hex(0xffffff),
 //!     error: Color::hex(0xdc2626),
+//!     success: Color::hex(0x16a34a),
 //!     hover: Color::hex(0xe5e7eb),
 //!     selected_inactive: Color::hex(0xd1d5db),
+//!     surface: Color::hex(0xffffff),
+//!     surface_border: Color::hex(0x000000).alpha(0.068),
+//!     divider: Color::hex(0x000000).alpha(0.055),
+//!     switch_off: Color::hex(0xd4d4d8),
+//!     switch_knob: Color::hex(0xffffff),
 //!     control_height: 28.0,
 //!     icon_button_size: 28.0,
 //!     dialog_button_width: 84.0,
 //!     row_radius: 6.0,
+//!     card_radius: 10.0,
 //!     panel_pad: 20.0,
 //! };
 //!
@@ -38,13 +49,34 @@
 //! assert!(hits.rect_of(&"save").is_some());
 //! ```
 
+mod button;
+mod search;
+mod segmented;
+mod select;
+mod stepper;
+mod surface;
+mod switch;
+
 use std::borrow::Cow;
 
 use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 
-use crate::node::{Node, TextAlign, custom, custom_measured, hstack, spacer, text, vstack};
+use crate::node::{Node, custom, custom_measured, hstack, text};
 
-/// 图标描边宽度（逻辑像素）。
+pub use button::{
+    ButtonKind, ButtonSpec, action_button, action_button_with, dialog_footer, dialog_header,
+    paint_button,
+};
+pub use search::{SearchChromeState, paint_search_chrome, search_box};
+pub use segmented::{paint_segment_track, paint_segmented, segmented};
+pub use select::{SelectState, paint_select, select};
+pub use stepper::{StepperParts, StepperState, paint_stepper_chrome, stepper};
+pub use surface::{
+    BadgeTone, badge, card_surface, chip, paint_badge, paint_card_surface, paint_inset_surface,
+};
+pub use switch::{SwitchState, paint_switch, switch, switch_row};
+
+/// 关闭记号描边宽度（逻辑像素）。
 const ICON_STROKE: f32 = 1.25;
 /// 勾选记号描边宽度（逻辑像素）。
 const CHECK_MARK_STROKE: f32 = 1.5;
@@ -52,24 +84,38 @@ const CHECK_MARK_STROKE: f32 = 1.5;
 /// CPUI 组件层所需的语义化视觉设计变量（由宿主应用按当前主题注入）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
+    /// 当前是否为深色外观。
+    pub dark: bool,
     /// 正文文字色。
     pub text: Color,
     /// 次要弱化文字色（用于图标与辅助标签）。
     pub text_muted: Color,
     /// 禁用文字与未勾选边框色。
     pub text_dim: Color,
-    /// 强调色（用于勾选框实底等）。
+    /// 强调色（用于勾选框实底、聚焦环等）。
     pub accent: Color,
-    /// 主操作按钮实底强调色。
+    /// 主操作按钮与开启态开关实底强调色。
     pub accent_fill: Color,
     /// 强调色实底上的高对比度文字与勾选记号色。
     pub text_on_accent: Color,
     /// 错误与危险操作文字色。
     pub error: Color,
+    /// 成功状态文字与徽标前景色。
+    pub success: Color,
     /// 普通按钮底色与悬停背景色。
     pub hover: Color,
     /// 普通按钮悬停态背景色。
     pub selected_inactive: Color,
+    /// 卡片与浮动容器底色。
+    pub surface: Color,
+    /// 卡片与输入框外框的 1 像素轮廓线颜色。
+    pub surface_border: Color,
+    /// 卡片内部行分隔线颜色。
+    pub divider: Color,
+    /// 关闭态开关底槽色。
+    pub switch_off: Color,
+    /// 开关圆形滑块色。
+    pub switch_knob: Color,
     /// 标准操作控件与按钮高度（逻辑像素）。
     pub control_height: f32,
     /// 标准正方形图标按钮边长（逻辑像素）。
@@ -78,38 +124,88 @@ pub struct Theme {
     pub dialog_button_width: f32,
     /// 行与按钮圆角半径（逻辑像素）。
     pub row_radius: f32,
+    /// 分组卡片圆角半径（逻辑像素）。
+    pub card_radius: f32,
     /// 对话框与面板标准水平内边距（逻辑像素）。
     pub panel_pad: f32,
 }
 
-/// 对话框与提示框底部操作按钮的角色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonKind {
-    /// 主按钮：强调色实底、高对比度文字。
-    Primary,
-    /// 普通按钮：浅灰底色。
-    Normal,
-    /// 危险操作按钮：浅灰底色配错误色文字。
-    Destructive,
-}
+impl Theme {
+    /// 将半透明前景 `fg` 混合在不透明底色 `bg` 上，得到不透明颜色。
+    pub fn over(bg: Color, fg: Color) -> Color {
+        let mix = |b: f32, f: f32| b + (f - b) * fg.a;
+        Color {
+            r: mix(bg.r, fg.r),
+            g: mix(bg.g, fg.g),
+            b: mix(bg.b, fg.b),
+            a: 1.0,
+        }
+    }
 
-/// 底部操作按钮的状态配置（供 [`dialog_footer`] 组合使用）。
-#[derive(Debug, Clone)]
-pub struct ButtonSpec<'a, A> {
-    /// 按钮文字。
-    pub label: Cow<'a, str>,
-    /// 按钮角色。
-    pub kind: ButtonKind,
-    /// 是否可点击；禁用时灰底淡字且不响应悬停。
-    pub enabled: bool,
-    /// 鼠标是否悬停在按钮上。
-    pub hovered: bool,
-    /// 点击或命中时对应的动作标识。
-    pub action: A,
+    /// 标准独立控件（下拉选择器、步进器、输入框、按钮）圆角半径。
+    pub fn control_radius(&self) -> f32 {
+        self.row_radius + 1.0
+    }
+
+    /// 返回无边框柔和控件底色（支持常驻与悬停态）。
+    pub fn pill_bg(&self, hovered: bool) -> Color {
+        if self.dark {
+            Color::hex(0xFFFFFF).alpha(if hovered { 0.115 } else { 0.072 })
+        } else {
+            Color::hex(0x000000).alpha(if hovered { 0.082 } else { 0.048 })
+        }
+    }
+
+    /// 返回菜单展开或触发器激活态的柔和加深底色。
+    pub fn pill_bg_active(&self) -> Color {
+        if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.145)
+        } else {
+            Color::hex(0x000000).alpha(0.105)
+        }
+    }
+
+    /// 返回主键、标题栏与激活项的温和稳定文字色。
+    pub fn title_color(&self) -> Color {
+        if self.dark {
+            Self::over(self.text, Color::hex(0xFFFFFF).alpha(0.16))
+        } else {
+            Self::over(self.text, Color::hex(0x000000).alpha(0.25))
+        }
+    }
+
+    /// 返回柔和弱化提示、箭头与分组小标题颜色。
+    pub fn muted_heading_color(&self) -> Color {
+        if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.48)
+        } else {
+            Color::hex(0x000000).alpha(0.44)
+        }
+    }
+
+    /// 返回区域边界或激活输入框的发丝细线颜色。
+    pub fn hairline(&self) -> Color {
+        if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.08)
+        } else {
+            Color::hex(0x000000).alpha(0.075)
+        }
+    }
+
+    /// 根据底槽不透明底色 `track` 计算分段控件凸起滑块的（底色, 细边）。
+    pub fn segment_colors(&self, track: Color) -> (Color, Color) {
+        let white = Color::hex(0xFFFFFF);
+        if self.dark {
+            let raised = Self::over(track, white.alpha(0.09));
+            (raised, Self::over(track, white.alpha(0.14)))
+        } else {
+            (white, Self::over(track, Color::hex(0x000000).alpha(0.08)))
+        }
+    }
 }
 
 /// 绘制居中关闭叉号图标（×），`size` 为叉的边长（逻辑像素）。
-fn draw_close_mark(
+pub(crate) fn draw_close_mark(
     frame: &mut Frame<'_>,
     (cx, cy): (f32, f32),
     size: f32,
@@ -155,158 +251,6 @@ fn draw_checkbox_mark(
     }
 }
 
-/// 构造标准圆角操作按钮（高度与最小宽对齐弹窗规范，文字水平垂直居中）。
-pub fn action_button<'a, A>(
-    theme: &Theme,
-    size: f32,
-    title: impl Into<Cow<'a, str>>,
-    kind: ButtonKind,
-    hovered: bool,
-    action: A,
-) -> Node<'a, A> {
-    action_button_with(theme, size, title, kind, true, hovered, None, action)
-}
-
-/// 构造支持启用/禁用状态和可选固定宽度的圆角操作按钮。
-#[allow(clippy::too_many_arguments)]
-pub fn action_button_with<'a, A>(
-    theme: &Theme,
-    size: f32,
-    title: impl Into<Cow<'a, str>>,
-    kind: ButtonKind,
-    enabled: bool,
-    hovered: bool,
-    fixed_w: Option<f32>,
-    action: A,
-) -> Node<'a, A> {
-    let hovered = enabled && hovered;
-    let ink = match kind {
-        ButtonKind::Destructive => theme.error,
-        _ => theme.text,
-    };
-    let (fill, color) = match (kind == ButtonKind::Primary, enabled, hovered) {
-        (true, false, _) => (theme.hover, theme.text_dim),
-        (true, true, false) => (theme.accent_fill, theme.text_on_accent),
-        (true, true, true) => (theme.accent_fill.alpha(0.85), theme.text_on_accent),
-        (false, false, _) => (theme.hover, theme.text_dim),
-        (false, _, false) => (theme.hover, ink),
-        (false, _, true) => (theme.selected_inactive, ink),
-    };
-
-    let node = hstack()
-        .h(theme.control_height)
-        .items_center()
-        .justify_center()
-        .flex_shrink(0.0)
-        .bg(fill)
-        .rounded(theme.row_radius)
-        .hit(action)
-        .child(
-            text(title)
-                .text_size(size)
-                .line_height(theme.control_height)
-                .color(color)
-                .text_align(TextAlign::Center)
-                .flex_shrink(0.0),
-        );
-
-    match fixed_w {
-        Some(w) => node.w(w),
-        None => node.min_w(theme.dialog_button_width).px(14.0),
-    }
-}
-
-/// 构造对话框标准标题栏：左侧标题文字，右侧悬停高亮的关闭按钮。
-pub fn dialog_header<'a, A>(
-    theme: &Theme,
-    size: f32,
-    title: impl Into<Cow<'a, str>>,
-    close_hovered: bool,
-    close_action: A,
-) -> Node<'a, A> {
-    let close_icon_color = theme.text_muted;
-    let btn_size = theme.icon_button_size;
-    let close_btn = custom((btn_size, btn_size), move |frame, rect, clip| {
-        let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        draw_close_mark(frame, center, 7.0, close_icon_color, clip);
-    })
-    .rounded(theme.row_radius)
-    .when(close_hovered, |n| n.bg(theme.hover))
-    .hit(close_action);
-
-    hstack()
-        .w_full()
-        .h_full()
-        .pl(theme.panel_pad)
-        .pr(12.0)
-        .items_center()
-        .justify_between()
-        .gap(8.0)
-        .child(text(title).min_w(0.0).text_size(size).color(theme.text))
-        .child(close_btn)
-}
-
-/// 构造对话框标准底部操作栏：左侧可选自动折行的错误提示，右侧定宽「取消 + 确认」按钮组。
-pub fn dialog_footer<'a, A>(
-    theme: &Theme,
-    (size, small): (f32, f32),
-    error: Option<Cow<'a, str>>,
-    cancel: ButtonSpec<'a, A>,
-    confirm: ButtonSpec<'a, A>,
-) -> Node<'a, A> {
-    let left = match error {
-        Some(message) => vstack()
-            .flex_1()
-            .min_w(0.0)
-            .h_full()
-            .justify_center()
-            .overflow_hidden()
-            .child(
-                text(message)
-                    .w_full()
-                    .text_size(small)
-                    .line_height(16.0)
-                    .color(theme.error)
-                    .wrap(),
-            ),
-        None => spacer(),
-    };
-
-    let buttons = hstack()
-        .gap(8.0)
-        .flex_shrink(0.0)
-        .items_center()
-        .child(action_button_with(
-            theme,
-            size,
-            cancel.label,
-            cancel.kind,
-            cancel.enabled,
-            cancel.hovered,
-            Some(theme.dialog_button_width),
-            cancel.action,
-        ))
-        .child(action_button_with(
-            theme,
-            size,
-            confirm.label,
-            confirm.kind,
-            confirm.enabled,
-            confirm.hovered,
-            Some(theme.dialog_button_width),
-            confirm.action,
-        ));
-
-    hstack()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_between()
-        .gap(16.0)
-        .child(left)
-        .child(buttons)
-}
-
 /// 构造带左侧复选框图标与右侧标签的勾选项节点；空间受限时文字自动收缩并裁剪，不挤压兄弟节点。
 pub fn checkbox<'a, A>(
     theme: &Theme,
@@ -340,34 +284,6 @@ pub fn checkbox<'a, A>(
                 .text_size(size)
                 .line_height(theme.control_height)
                 .color(text_color),
-        )
-}
-
-/// 构造圆角彩色标签徽章（Chip），常用于属性选项、状态标记和工具标签。
-///
-/// 内部文本超出可用宽度时自动裁剪，不会撑破所在行或遮挡右侧操作图标。
-pub fn chip<'a, A>(
-    label: impl Into<Cow<'a, str>>,
-    fg: Color,
-    bg: Color,
-    size: f32,
-    height: f32,
-) -> Node<'a, A> {
-    hstack()
-        .h(height)
-        .min_w(0.0)
-        .flex_shrink(1.0)
-        .px(7.0)
-        .items_center()
-        .bg(bg)
-        .rounded(4.0)
-        .overflow_hidden()
-        .child(
-            text(label)
-                .min_w(0.0)
-                .text_size(size)
-                .line_height(height)
-                .color(fg),
         )
 }
 

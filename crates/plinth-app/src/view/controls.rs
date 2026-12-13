@@ -6,13 +6,7 @@ use super::*;
 ///
 /// 用于绘制与下层完全相同的底色，以遮盖其上的文本。
 pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
-    let mix = |b: f32, f: f32| b + (f - b) * fg.a;
-    Color {
-        r: mix(bg.r, fg.r),
-        g: mix(bg.g, fg.g),
-        b: mix(bg.b, fg.b),
-        a: 1.0,
-    }
+    plinth_cpui::Theme::over(bg, fg)
 }
 
 /// 分段控件里凸起那一段的底色和细边：浅色配色是白底、淡黑边；深色配色是比底槽 `track` 亮一档的
@@ -20,13 +14,7 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
 ///
 /// 都是不透明色，叠在底槽上不会透出下面。
 pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
-    let white = Color::hex(0xFFFFFF);
-    if p.dark {
-        let raised = over(track, white.alpha(0.09));
-        (raised, over(track, white.alpha(0.14)))
-    } else {
-        (white, over(track, Color::hex(0x000000).alpha(0.08)))
-    }
+    p.cpui_theme().segment_colors(track)
 }
 
 /// 绘制分段控件的底槽 `track` 和其中凸起的一段 `slot`（没有选中项时为 `None`），各段的文字由
@@ -39,13 +27,7 @@ pub(in crate::view) fn segment_track(
     slot: Option<Rect>,
     clip: Rect,
 ) {
-    frame.rect_clipped(track, p.hover, RADIUS_ROW + 2.0, clip);
-    let track_bg = over(under, p.hover);
-    let (raised, edge) = segment_colors(p, track_bg);
-    if let Some(slot) = slot {
-        frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
-    }
+    crate::ui::widgets::paint_segment_track(frame, &p.cpui_theme(), track, under, slot, clip);
 }
 
 /// 侧栏列表、文件树与 Git 视图共用的行外观常量与辅助函数。

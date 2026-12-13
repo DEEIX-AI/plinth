@@ -1,0 +1,143 @@
+//! 多段胶囊选择器（Segmented Control）与段槽背景组件。
+
+use std::borrow::Cow;
+
+use plinth_render::{Color, FontKind, Frame, Rect};
+
+use super::Theme;
+use crate::layout::TextBasis;
+use crate::node::{Node, TextAlign, hstack, text};
+use crate::wrap::truncate_end;
+
+/// 绘制分段控件底槽 `track` 与凸起当前段 `slot`；`under` 为底槽下面已存在的不透明背景色。
+pub fn paint_segment_track(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    track: Rect,
+    under: Color,
+    slot: Option<Rect>,
+    clip: Rect,
+) {
+    if track.w <= 0.0 || track.h <= 0.0 {
+        return;
+    }
+    frame.rect_clipped(track, theme.hover, theme.row_radius + 2.0, clip);
+    let track_bg = Theme::over(under, theme.hover);
+    let (raised, edge) = theme.segment_colors(track_bg);
+    if let Some(slot) = slot {
+        frame.rect_clipped(slot, edge, theme.row_radius, clip);
+        frame.rect_clipped(slot.inset(0.5, 0.5), raised, theme.row_radius - 0.5, clip);
+    }
+}
+
+/// 在 `track` 与各段矩形 `segs` 上绘制完整的胶囊分段控件（含动画滑块覆写、悬停高亮与截断居中标签）。
+#[allow(clippy::too_many_arguments)]
+pub fn paint_segmented(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    basis: TextBasis,
+    track: Rect,
+    segs: &[Rect],
+    labels: &[&str],
+    active: usize,
+    hovered_idx: Option<usize>,
+    slot_override: Option<Rect>,
+    font_size: f32,
+    clip: Rect,
+) {
+    if segs.is_empty() {
+        return;
+    }
+    let slot = slot_override.or_else(|| segs.get(active).copied());
+    let track_tint = if theme.dark {
+        Color::hex(0x000000).alpha(0.28)
+    } else {
+        Color::hex(0x000000).alpha(0.055)
+    };
+    frame.rect_clipped(track, track_tint, theme.row_radius + 2.0, clip);
+    let track_bg = Theme::over(theme.surface, track_tint);
+    let (raised, edge) = theme.segment_colors(track_bg);
+    if let Some(slot) = slot {
+        frame.rect_clipped(slot, edge, theme.row_radius, clip);
+        frame.rect_clipped(slot.inset(0.5, 0.5), raised, theme.row_radius - 0.5, clip);
+    }
+
+    for (i, (&label_text, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
+        let selected = i == active;
+        let hovered = hovered_idx == Some(i);
+        if hovered && !selected {
+            frame.rect_clipped(segment, theme.hover, theme.row_radius, clip);
+        }
+        let color = if selected || hovered {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let label = truncate_end(label_text, (segment.w - 8.0).max(0.0), |s| {
+            frame.measure(FontKind::Ui, font_size, s)
+        });
+        let w = frame.measure(FontKind::Ui, font_size, &label);
+        let x = (segment.x + (segment.w - w) / 2.0).round();
+        let baseline = basis.baseline(segment, font_size);
+        frame.text(FontKind::Ui, font_size, x, baseline, &label, color, clip);
+    }
+}
+
+/// 构造声明式胶囊分段选择器，每段均带独立的点击命中标识。
+pub fn segmented<'a, A>(
+    theme: &Theme,
+    font_size: f32,
+    labels: &[&'a str],
+    active: usize,
+    hovered_idx: Option<usize>,
+    mut make_action: impl FnMut(usize) -> A,
+) -> Node<'a, A> {
+    let track_tint = if theme.dark {
+        Color::hex(0x000000).alpha(0.28)
+    } else {
+        Color::hex(0x000000).alpha(0.055)
+    };
+    let track_bg = Theme::over(theme.surface, track_tint);
+    let (raised, edge) = theme.segment_colors(track_bg);
+    let radius = theme.row_radius;
+
+    let mut row = hstack()
+        .h(theme.control_height)
+        .p(2.0)
+        .gap(2.0)
+        .bg(track_tint)
+        .rounded(radius + 2.0)
+        .items_center();
+
+    for (i, &label) in labels.iter().enumerate() {
+        let selected = i == active;
+        let hovered = hovered_idx == Some(i);
+        let color = if selected || hovered {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let mut cell = hstack()
+            .flex_1()
+            .h_full()
+            .px(8.0)
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .hit(make_action(i));
+        if selected {
+            cell = cell.bg(raised).border(1.0, edge);
+        } else if hovered {
+            cell = cell.bg(theme.hover);
+        }
+        cell = cell.child(
+            text(Cow::Borrowed(label))
+                .text_size(font_size)
+                .line_height(theme.control_height - 4.0)
+                .color(color)
+                .text_align(TextAlign::Center),
+        );
+        row = row.child(cell);
+    }
+    row
+}

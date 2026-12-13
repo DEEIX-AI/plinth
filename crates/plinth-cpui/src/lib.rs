@@ -69,4 +69,4 @@ pub use popover::{
 };
 pub use scroll::{ScrollMetrics, ScrollbarSpec, VisibleWindow, virtual_list};
 pub use widgets::Theme;
-pub use wrap::wrap_text;
+pub use wrap::{fit_text, truncate_end, truncate_middle, wrap_text};

@@ -31,6 +31,21 @@ impl TextBasis {
         let optical = (self.x_height + self.cap_height) * k / 4.0;
         (row.y + row.h / 2.0 + optical).round()
     }
+
+    /// 返回不含小写字母（如数字、快捷键或纯大写标签）在 `row` 内垂直居中的基线 y 坐标；
+    /// 含中日韩字符时退回视觉中心基线 [`Self::baseline`]。
+    pub fn caps_baseline(self, row: Rect, size: f32, text: &str) -> f32 {
+        if text.chars().any(|c| c >= '\u{2E80}') {
+            self.baseline(row, size)
+        } else {
+            let k = if self.ui_size > 0.0 {
+                size / self.ui_size
+            } else {
+                1.0
+            };
+            (row.y + row.h / 2.0 + self.cap_height * k / 2.0).round()
+        }
+    }
 }
 
 /// 布局阶段保留在 `TaffyTree` 上下文之外的节点数据。
