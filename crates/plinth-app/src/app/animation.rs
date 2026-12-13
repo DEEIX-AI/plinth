@@ -372,6 +372,7 @@ impl App {
             self.diff.pulse = None;
         }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
+        let settings_closing = matches!(self.settings.motion, Some((false, _)));
         settle(&mut self.settings.motion, |m| m.1);
         self.overlays.picker.card.settle();
         self.motion.bar_card.settle();
@@ -379,6 +380,9 @@ impl App {
         self.motion.alert_card.settle();
         if self.settings.motion.is_none() {
             self.settings.cache = None;
+            if settings_closing && let Some(renderer) = &mut self.frame.renderer {
+                renderer.clear_preview_fonts();
+            }
         }
         settle(&mut self.settings.segment_slide, |s| s.2);
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);

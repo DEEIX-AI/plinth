@@ -246,6 +246,7 @@ fn list() -> Vec<FontFamily> {
 
     use super::font_path::{exact_font, font_dirs, macos_families, walk};
 
+    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
     let mut families: Vec<FontFamily> = macos_families()
         .into_iter()
         .chain(
@@ -259,9 +260,12 @@ fn list() -> Vec<FontFamily> {
             .into_iter()
             .map(str::to_owned),
         )
-        .filter(|name| !name.starts_with('.'))
+        .filter(|name| !is_rejected_catalog_name(name))
         .filter_map(|name| {
             let file = exact_font(&name)?;
+            if file.path.starts_with("/System/Library/Fonts") || is_single_font_file(&file.path) {
+                seen_paths.insert(file.path.clone());
+            }
             let details = file_details(&file, &name)?;
             if !is_catalog_text_font(&name, details.latin, details.cjk) {
                 return None;
@@ -286,13 +290,26 @@ fn list() -> Vec<FontFamily> {
     for dir in font_dirs() {
         walk(&dir, &mut disk_entries, 0);
     }
-    let disk_paths: Vec<PathBuf> = disk_entries.into_iter().map(|(_, path)| path).collect();
+    let mut disk_paths: Vec<PathBuf> = Vec::with_capacity(disk_entries.len());
+    for (_, path) in disk_entries {
+        if !seen_paths.insert(path.clone()) || is_rejected_font_path(&path) {
+            continue;
+        }
+        disk_paths.push(path);
+    }
     for family in scan(disk_paths.iter()) {
         if seen.insert(normalize(&family.name)) {
             families.push(family);
         }
     }
     families
+}
+
+#[cfg(target_os = "macos")]
+fn is_single_font_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
 }
 
 #[cfg(target_os = "macos")]
@@ -377,7 +394,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 .iter()
                 .any(|known| e.eq_ignore_ascii_case(known))
         });
-        if !is_font {
+        if !is_font || is_rejected_font_path(path) {
             continue;
         }
         let Some(data) = load(path) else {
@@ -385,7 +402,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
         };
         let count = super::face::font_count(&data);
         for (index, font) in super::face::fonts(&data) {
-            let Some(name) = family_name(&font).filter(|n| !n.starts_with('.')) else {
+            let Some(name) = family_name(&font).filter(|n| !is_rejected_catalog_name(n)) else {
                 continue;
             };
             let postscript = super::face::postscript_name(&font);
@@ -464,15 +481,121 @@ fn style_rank(font: &Font) -> u8 {
     }
 }
 
-/// 判断字族是否适合列在字体选择目录中：要求至少覆盖基础拉丁或汉字字形，
-/// 並排除 Emoji、盲文、符号/装饰图标字体与底层兜底字体。
 #[cfg(any(not(target_arch = "wasm32"), test))]
-fn is_catalog_text_font(name: &str, latin: bool, cjk: bool) -> bool {
-    if name.trim().is_empty() || name.starts_with('.') || (!latin && !cjk) {
-        return false;
+const REJECT_SUBSTRS: &[&str] = &[
+    "emoji",
+    "braille",
+    "dingbat",
+    "webdings",
+    "wingdings",
+    "ornament",
+    "lastresort",
+    "bookshelf symbol",
+    "mt extra",
+    "marlett",
+    "mdl2",
+    "fluent icons",
+    "apple symbols",
+    "icon",
+    "nerd font mono only",
+];
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const REJECT_SUPPLEMENTAL_SCRIPTS: &[&str] = &[
+    "abyssinica sil",
+    "al bayan",
+    "al nile",
+    "al tarikh",
+    "baghdad",
+    "bangla mn",
+    "bangla sangam mn",
+    "beirut",
+    "corsiva hebrew",
+    "damascus",
+    "decotype naskh",
+    "devanagari mt",
+    "devanagari sangam mn",
+    "diwan kufi",
+    "diwan thuluth",
+    "euphemia ucas",
+    "farah",
+    "farisi",
+    "galvji",
+    "geeza pro",
+    "gujarati mt",
+    "gujarati sangam mn",
+    "gurmukhi mn",
+    "gurmukhi mt",
+    "gurmukhi sangam mn",
+    "inaimathi",
+    "itf devanagari",
+    "kailasa",
+    "kannada mn",
+    "kannada sangam mn",
+    "kefa",
+    "khmer mn",
+    "khmer sangam mn",
+    "kohinoor bangla",
+    "kohinoor devanagari",
+    "kohinoor gujarati",
+    "kohinoor telugu",
+    "kokonor",
+    "krungthep",
+    "kufistandardgk",
+    "lao mn",
+    "lao sangam mn",
+    "malayalam mn",
+    "malayalam sangam mn",
+    "mishafi",
+    "mshtakan",
+    "mukta mahee",
+    "muna",
+    "myanmar mn",
+    "myanmar sangam mn",
+    "nadeem",
+    "new peninim mt",
+    "oriya mn",
+    "oriya sangam mn",
+    "plantagenet cherokee",
+    "raanana",
+    "sana",
+    "sathu",
+    "shree devanagari 714",
+    "silom",
+    "sinhala mn",
+    "sinhala sangam mn",
+    "sukhumvit set",
+    "tamil mn",
+    "tamil sangam mn",
+    "telugu mn",
+    "telugu sangam mn",
+    "thonburi",
+    "waseem",
+];
+
+/// 在读取字体文件之前按字族名提前过滤明显的 Emoji、符号与冷门单脚本字体。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_rejected_catalog_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.starts_with('.') {
+        return true;
     }
-    let lower = name.to_ascii_lowercase();
-    const REJECT_SUBSTRS: &[&str] = &[
+    let lower = trimmed.to_ascii_lowercase();
+    if REJECT_SUBSTRS.iter().any(|kw| lower.contains(kw)) {
+        return true;
+    }
+    matches!(lower.as_str(), "symbol" | "symbols" | "zapf dingbats")
+        || REJECT_SUPPLEMENTAL_SCRIPTS.contains(&lower.as_str())
+}
+
+/// 在磁盘扫描打开文件之前，按文件名直接跳过大型 Emoji/符号字体与已排除的补充脚本字体。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_rejected_font_path(path: &std::path::Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    const REJECT_STEM_SUBSTRS: &[&str] = &[
         "emoji",
         "braille",
         "dingbat",
@@ -480,92 +603,46 @@ fn is_catalog_text_font(name: &str, latin: bool, cjk: bool) -> bool {
         "wingdings",
         "ornament",
         "lastresort",
-        "bookshelf symbol",
-        "mt extra",
-        "marlett",
-        "mdl2",
-        "fluent icons",
         "apple symbols",
-        "icon",
-        "nerd font mono only",
+        "applesymbols",
     ];
-    if REJECT_SUBSTRS.iter().any(|kw| lower.contains(kw)) {
-        return false;
+    if REJECT_STEM_SUBSTRS.iter().any(|kw| lower.contains(kw)) {
+        return true;
     }
-    const REJECT_SUPPLEMENTAL_SCRIPTS: &[&str] = &[
-        "abyssinica sil",
-        "al bayan",
-        "al nile",
-        "al tarikh",
-        "baghdad",
-        "bangla mn",
-        "bangla sangam mn",
-        "beirut",
-        "corsiva hebrew",
-        "damascus",
-        "decotype naskh",
-        "devanagari mt",
-        "devanagari sangam mn",
-        "diwan kufi",
-        "diwan thuluth",
-        "euphemia ucas",
-        "farah",
-        "farisi",
-        "galvji",
-        "geeza pro",
-        "gujarati mt",
-        "gujarati sangam mn",
-        "gurmukhi mn",
-        "gurmukhi mt",
-        "gurmukhi sangam mn",
-        "inaimathi",
-        "itf devanagari",
-        "kailasa",
-        "kannada mn",
-        "kannada sangam mn",
-        "kefa",
-        "khmer mn",
-        "khmer sangam mn",
-        "kohinoor bangla",
-        "kohinoor devanagari",
-        "kohinoor gujarati",
-        "kohinoor telugu",
-        "kokonor",
-        "krungthep",
-        "kufistandardgk",
-        "lao mn",
-        "lao sangam mn",
-        "malayalam mn",
-        "malayalam sangam mn",
-        "mishafi",
-        "mshtakan",
-        "mukta mahee",
-        "muna",
-        "myanmar mn",
-        "myanmar sangam mn",
-        "nadeem",
-        "new peninim mt",
-        "oriya mn",
-        "oriya sangam mn",
-        "plantagenet cherokee",
-        "raanana",
-        "sana",
-        "sathu",
-        "shree devanagari 714",
-        "silom",
-        "sinhala mn",
-        "sinhala sangam mn",
-        "sukhumvit set",
-        "tamil mn",
-        "tamil sangam mn",
-        "telugu mn",
-        "telugu sangam mn",
-        "thonburi",
-        "waseem",
+    const WEIGHT_SUFFIXES: &[&str] = &[
+        "regular",
+        "bold",
+        "italic",
+        "bolditalic",
+        "medium",
+        "light",
+        "semibold",
+        "thin",
+        "black",
+        "book",
+        "condensed",
+        "narrow",
+        "oblique",
+        "roman",
+        "variable",
+        "vf",
     ];
-    let trimmed = lower.trim();
-    !matches!(trimmed, "symbol" | "symbols" | "zapf dingbats")
-        && !REJECT_SUPPLEMENTAL_SCRIPTS.contains(&trimmed)
+    let norm = normalize(stem);
+    matches!(norm.as_str(), "symbol" | "symbols" | "zapfdingbats")
+        || REJECT_SUPPLEMENTAL_SCRIPTS.iter().any(|name| {
+            let script = normalize(name);
+            norm == script
+                || norm
+                    .strip_prefix(&script)
+                    .is_some_and(|rest| WEIGHT_SUFFIXES.contains(&rest))
+        })
+}
+
+/// 判断字族是否适合列在字体选择目录中：要求至少覆盖基础拉丁或汉字字形，
+/// 並排除 Emoji、盲文、符号/装饰图标字体与底层兜底字体。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_catalog_text_font(name: &str, latin: bool, cjk: bool) -> bool {
+    (latin || cjk) && !is_rejected_catalog_name(name)
 }
 
 /// 判断字体文件路径或核心保留名称是否属于操作系统内置系统字体。

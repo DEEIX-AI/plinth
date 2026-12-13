@@ -238,6 +238,9 @@ impl App {
         self.settings.switch_slide = None;
         self.settings.error = None;
         self.clear_settings_subpages();
+        if let Some(renderer) = &mut self.frame.renderer {
+            renderer.clear_preview_fonts();
+        }
         self.settings.hover = None;
         self.settings.copied = None;
         self.settings.demo_epoch = None;

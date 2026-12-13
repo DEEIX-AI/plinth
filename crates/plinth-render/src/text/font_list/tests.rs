@@ -95,3 +95,36 @@ fn installed_families_report_latin_cjk_traits_and_index_lookup() {
     );
     assert_eq!(find_installed_family("plinth-no-such-font"), None);
 }
+
+#[test]
+fn prefilters_reject_non_text_and_supplemental_fonts_before_loading() {
+    use std::path::Path;
+
+    assert!(is_rejected_catalog_name(".SF NS"));
+    assert!(is_rejected_catalog_name("Apple Color Emoji"));
+    assert!(is_rejected_catalog_name("Abyssinica SIL"));
+    assert!(!is_rejected_catalog_name("PingFang SC"));
+    assert!(!is_rejected_catalog_name("JetBrains Mono"));
+
+    assert!(is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Apple Color Emoji.ttc"
+    )));
+    assert!(is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Supplemental/AbyssinicaSIL.ttf"
+    )));
+    assert!(is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Supplemental/AbyssinicaSIL-Regular.ttf"
+    )));
+    assert!(is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/LastResort.otf"
+    )));
+    assert!(!is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Menlo.ttc"
+    )));
+    assert!(!is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Menlo-Regular.ttf"
+    )));
+    assert!(!is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/PingFangSC-Regular.ttf"
+    )));
+}

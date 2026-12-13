@@ -72,6 +72,8 @@ pub struct Hits {
     /// 上一帧绘制的链接（区域和地址），点击时据此查找。
     pub(crate) markdown_controls:
         std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
+    /// 上一帧绘制的 YAML 属性行背景范围：仅用于滚动搬运前判定光标是否悬停在属性行上。
+    pub(crate) markdown_property_rows: Vec<plinth_render::Rect>,
     pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
     /// Indices in [`Self::markdown_links`] generated from `[TOC]` that jump directly on plain click.
     pub(crate) markdown_direct_links: Vec<usize>,
@@ -193,6 +195,7 @@ impl Hits {
             markdown_links,
             markdown_direct_links,
             markdown_controls,
+            markdown_property_rows,
             markdown_images,
             markdown_pictures,
             markdown_codes,
@@ -246,6 +249,7 @@ impl Hits {
         markdown_links.clear();
         markdown_direct_links.clear();
         markdown_controls.clear();
+        markdown_property_rows.clear();
         markdown_images.clear();
         markdown_pictures.clear();
         markdown_codes.clear();

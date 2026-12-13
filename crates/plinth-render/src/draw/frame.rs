@@ -195,6 +195,25 @@ impl<'a> Frame<'a> {
         result
     }
 
+    /// 返回 `clip` 受当前裁剪框与绘制脏区约束后的物理像素裁剪范围；若基线明显落在脏区上下之外则
+    /// 返回空矩形，便于整行直接跳过字形查找与整形。
+    #[inline]
+    fn text_clip_px(&self, size: f32, baseline: f32, clip: Rect) -> IRect {
+        let clip_px = clip
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region);
+        if clip_px.is_empty() {
+            return clip_px;
+        }
+        let baseline_px = (baseline * self.scale).round() as i32;
+        let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+        if baseline_px + margin < clip_px.y0 || baseline_px - margin > clip_px.y1 {
+            return IRect::new(0, 0, 0, 0);
+        }
+        clip_px
+    }
+
     /// 仅当 `clip` 与当前帧脏区存在交集时才缩窄裁剪框并执行 `paint`。
     pub fn within_damage(&mut self, clip: Rect, paint: impl FnOnce(&mut Self)) {
         self.within(clip, |frame| {
@@ -908,6 +927,22 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        let clip_px = self.text_clip_px(size, baseline, clip);
+        if !advances.is_empty() {
+            let chars = text.chars().count();
+            if advances.len() >= chars {
+                let total: f32 = advances[..chars].iter().sum();
+                if clip_px.is_empty() {
+                    return x + total;
+                }
+                let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+                let left_px = ((x - lead_shift.max(0.0)) * self.scale).floor() as i32 - margin;
+                let right_px = ((x + total) * self.scale).ceil() as i32 + margin;
+                if left_px > clip_px.x1 || right_px < clip_px.x0 {
+                    return x + total;
+                }
+            }
+        }
         if text.chars().any(needs_shaping) {
             return self.directional_text(
                 kind,
@@ -1020,6 +1055,22 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        let clip_px = self.text_clip_px(size, baseline, clip);
+        if !advances.is_empty() {
+            let chars = text.chars().count();
+            if advances.len() >= chars {
+                let total: f32 = advances[..chars].iter().sum();
+                if clip_px.is_empty() {
+                    return x + total;
+                }
+                let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+                let left_px = (x * self.scale).floor() as i32 - margin;
+                let right_px = ((x + total) * self.scale).ceil() as i32 + margin;
+                if left_px > clip_px.x1 || right_px < clip_px.x0 {
+                    return x + total;
+                }
+            }
+        }
         let mut clusters = self
             .glyphs
             .directional_clusters(kind, faux, size, text, rtl);

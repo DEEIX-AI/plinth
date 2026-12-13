@@ -122,7 +122,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    let scroll = app.clamp_markdown_scroll(laid.pending());
+    let scroll = drawn_scroll(app.clamp_markdown_scroll(laid.pending()));
     let origin_y = laid.origin_y(area.y, scroll);
     if let Some((before, slide)) = before {
         let muted = p.text_muted;

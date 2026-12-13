@@ -281,6 +281,7 @@ impl App {
                 md.first_parse_since = None;
                 md.cost = None;
                 md.parse_serial = md.session.parse_serial;
+                md.base_embeds_cache = None;
                 md.find_doc = None;
                 md.motion = None;
                 md.diag_deco_key = None;

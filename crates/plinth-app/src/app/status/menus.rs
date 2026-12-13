@@ -12,36 +12,59 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTar
 use crate::layout::Setting;
 
 impl App {
+    /// 以缓存的当前文档标题列表（按 `(doc.id, doc.revision)` 失效）执行只读回调，
+    /// 避免每帧重复扫描整篇文档并分配向量。
+    fn with_active_headings<R>(&self, f: impl FnOnce(&[Symbol]) -> R) -> R {
+        let Some(doc) = self.editor.active().filter(|d| {
+            !d.is_large() && d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+        }) else {
+            let mut cache = self.status.headings.borrow_mut();
+            cache.key = None;
+            cache.headings.clear();
+            return f(&[]);
+        };
+        let key = (doc.id, doc.revision);
+        {
+            let cache = self.status.headings.borrow();
+            if cache.key == Some(key) {
+                return f(&cache.headings);
+            }
+        }
+        let headings = doc
+            .text()
+            .rope()
+            .map(|rope| {
+                symbols::symbols(rope, doc.highlighter.language())
+                    .into_iter()
+                    .filter(|sym| sym.kind == SymbolKind::Heading || sym.heading > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut cache = self.status.headings.borrow_mut();
+        cache.key = Some(key);
+        cache.headings = headings;
+        f(&cache.headings)
+    }
+
     /// 返回状态栏左侧「标题大纲」或弹出菜单使用的当前文档标题列表。
     pub(crate) fn active_document_headings(&self) -> Vec<Symbol> {
-        let Some(doc) = self.editor.active() else {
-            return Vec::new();
-        };
-        if doc.is_large() || doc.preview_kind() != Some(plinth_editor::PreviewKind::Markdown) {
-            return Vec::new();
-        }
-        let Some(rope) = doc.text().rope() else {
-            return Vec::new();
-        };
-        symbols::symbols(rope, doc.highlighter.language())
-            .into_iter()
-            .filter(|sym| sym.kind == SymbolKind::Heading || sym.heading > 0)
-            .collect()
+        self.with_active_headings(<[Symbol]>::to_vec)
     }
 
     /// 返回当前光标所在（或之前最近）的标题名称与位置下标。
     pub(crate) fn active_heading_summary(&self) -> Option<(usize, String)> {
         let doc = self.editor.active()?;
-        let headings = self.active_document_headings();
-        if headings.is_empty() {
-            return None;
-        }
         let (caret_line, _) = doc.text().pos_to_line_col(doc.selection.head);
-        let idx = headings
-            .iter()
-            .rposition(|h| h.line <= caret_line)
-            .unwrap_or(0);
-        Some((idx, headings[idx].name.clone()))
+        self.with_active_headings(|headings| {
+            if headings.is_empty() {
+                return None;
+            }
+            let idx = headings
+                .iter()
+                .rposition(|h| h.line <= caret_line)
+                .unwrap_or(0);
+            Some((idx, headings[idx].name.clone()))
+        })
     }
 
     /// 返回当前文档的拼写问题数量（未启用或尚未扫描完成时返回 0）。

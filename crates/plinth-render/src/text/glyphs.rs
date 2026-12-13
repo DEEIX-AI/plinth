@@ -387,6 +387,7 @@ impl GlyphCache {
         self.scalers = Scalers::default();
         self.shaper = Shaper::default();
         self.clear();
+        self.preview.clear_all();
         self.advances.clear();
         self.cell_size = 0;
         self.cell_ascii = [[None; 128]; 2];
@@ -397,6 +398,11 @@ impl GlyphCache {
         self.renderings.clear();
         self.last_rendering = None;
         self.revision = next_revision();
+    }
+
+    /// 释放字体目录与预览行持有的临时字体文件、字面和位图缓存。
+    pub(crate) fn clear_preview(&mut self) {
+        self.preview.clear_all();
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。

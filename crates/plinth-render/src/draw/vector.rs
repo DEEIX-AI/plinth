@@ -390,6 +390,22 @@ pub(crate) struct VectorScratch {
     pub(crate) ramp: Vec<Fine>,
 }
 
+impl VectorScratch {
+    /// 释放闲置或遮挡期间不再需要的矢量光栅化峰值缓冲（超过阈值直接释放底层内存）。
+    pub(crate) fn trim(&mut self) {
+        const IDLE_MASK_CAP: usize = 64 * 1024;
+        if self.mask.capacity() > IDLE_MASK_CAP {
+            self.mask = Vec::new();
+        } else {
+            self.mask.clear();
+        }
+        self.verbs.clear();
+        self.points.clear();
+        self.dashes.clear();
+        self.ramp.clear();
+    }
+}
+
 /// 用最多 4 段每段不超过 90° 的三次贝塞尔曲线逼近一段圆弧。
 #[allow(clippy::too_many_arguments)]
 fn push_arc(

@@ -238,7 +238,7 @@ fn ensure_sorted(list: &mut [Decoration]) {
 
 /// 有序装饰集合：将短跨度装饰/点挂件与超长跨度区间（如大段归属高亮）分桶维护，
 /// 按 `(range.start, range.end, id)` 保持有序，支持快速局部查询与随编辑自动映射。
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone)]
 pub struct DecorationSet {
     /// 全部点挂件（`InlineWidget` / `BlockWidget`）及跨度 `<= LONG_SPAN_THRESHOLD` 的区间标记。
     items: Vec<Decoration>,
@@ -248,6 +248,14 @@ pub struct DecorationSet {
     max_short_span: usize,
     /// 当前集合中块级虚拟挂件的数量，用于零开销判断排版是否受装饰影响。
     block_widget_count: usize,
+    /// 单调递增版本号，每次装饰集合内容实际变更时自增。
+    revision: u64,
+}
+
+impl PartialEq for DecorationSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items && self.long_items == other.long_items
+    }
 }
 
 impl DecorationSet {
@@ -259,6 +267,11 @@ impl DecorationSet {
     /// 装饰条目总数。
     pub fn len(&self) -> usize {
         self.items.len() + self.long_items.len()
+    }
+
+    /// 返回当前装饰集合的单调递增版本号（每次增删改装饰后自增）。
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// 指定语义层的装饰条目数量。
@@ -366,6 +379,7 @@ impl DecorationSet {
             let idx = self.items.partition_point(|d| decoration_sort_key(d) < key);
             self.items.insert(idx, decoration);
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 批量替换指定语义层的全部装饰。
@@ -374,9 +388,13 @@ impl DecorationSet {
         layer: DecorationLayer,
         decorations: impl IntoIterator<Item = Decoration>,
     ) {
+        let had = self.items.iter().any(|d| d.layer == layer)
+            || self.long_items.iter().any(|d| d.layer == layer);
         self.items.retain(|d| d.layer != layer);
         self.long_items.retain(|d| d.layer != layer);
+        let mut added = false;
         for d in decorations {
+            added = true;
             if is_long_mark(&d) {
                 self.long_items.push(d);
             } else {
@@ -384,6 +402,9 @@ impl DecorationSet {
             }
         }
         self.rebuild_index();
+        if had || added {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// 按标识移除单条装饰，返回是否命中。
@@ -393,6 +414,7 @@ impl DecorationSet {
         self.long_items.retain(|d| d.id != id);
         if self.len() != before {
             self.recompute_meta();
+            self.revision = self.revision.wrapping_add(1);
             true
         } else {
             false
@@ -406,15 +428,20 @@ impl DecorationSet {
         self.long_items.retain(|d| d.layer != layer);
         if self.len() != before {
             self.recompute_meta();
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
     /// 清空全部装饰。
     pub fn clear(&mut self) {
+        if self.items.is_empty() && self.long_items.is_empty() {
+            return;
+        }
         self.items.clear();
         self.long_items.clear();
         self.max_short_span = 0;
         self.block_widget_count = 0;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 文档发生一次编辑后，把全部装饰的原文范围映射到新文档坐标系。
@@ -427,6 +454,7 @@ impl DecorationSet {
         }
         self.apply_map_step(change);
         self.finalize_after_map();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 依次经过一组编辑步骤映射全部装饰。
@@ -438,6 +466,7 @@ impl DecorationSet {
             self.apply_map_step(step);
         }
         self.finalize_after_map();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 无法获取精确编辑步骤（如磁盘重载或无映射重置）时，把装饰夹紧到最新文档长度和合法字符边界；
@@ -465,6 +494,7 @@ impl DecorationSet {
         self.items.retain_mut(clamp);
         self.long_items.retain_mut(clamp);
         self.finalize_after_map();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// 枚举与字节区间 `query` 相交（含点挂件落入 `query.start..=query.end`）的全部装饰。
@@ -705,5 +735,68 @@ mod tests {
             ByteOffset::range(6..6)
         );
         assert!(set.has_block_widgets());
+    }
+
+    #[test]
+    fn revision_advances_on_mark_and_widget_mutations() {
+        let mut set = DecorationSet::new();
+        assert_eq!(set.revision(), 0);
+
+        set.clear();
+        assert_eq!(set.revision(), 0);
+        assert!(!set.remove(DecorationId(99)));
+        assert_eq!(set.revision(), 0);
+        set.clear_layer(DecorationLayer::SpellCheck);
+        assert_eq!(set.revision(), 0);
+
+        set.upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::SpellCheck,
+            ByteOffset::range(0..4),
+            MarkStyle::SolidUnderline(Color::hex(0xff3333)),
+        ));
+        let rev1 = set.revision();
+        assert!(rev1 > 0);
+
+        set.replace_layer(
+            DecorationLayer::SpellCheck,
+            [Decoration::mark(
+                DecorationId(2),
+                DecorationLayer::SpellCheck,
+                ByteOffset::range(5..9),
+                MarkStyle::SolidUnderline(Color::hex(0xff3333)),
+            )],
+        );
+        let rev2 = set.revision();
+        assert!(rev2 > rev1);
+
+        assert!(set.remove(DecorationId(2)));
+        let rev3 = set.revision();
+        assert!(rev3 > rev2);
+
+        set.upsert(Decoration::block_widget(
+            DecorationId(3),
+            DecorationLayer::Annotation,
+            ByteOffset(2),
+            "w1",
+            24.0,
+            true,
+        ));
+        let rev4 = set.revision();
+        assert!(rev4 > rev3);
+
+        set.clear_layer(DecorationLayer::Annotation);
+        let rev5 = set.revision();
+        assert!(rev5 > rev4);
+
+        set.upsert(Decoration::mark(
+            DecorationId(4),
+            DecorationLayer::Annotation,
+            ByteOffset::range(1..3),
+            MarkStyle::Background(Color::hex(0x3366ff)),
+        ));
+        let rev6 = set.revision();
+        set.clear();
+        assert!(set.revision() > rev6);
     }
 }
