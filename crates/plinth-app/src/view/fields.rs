@@ -363,7 +363,19 @@ pub(in crate::view) fn draw_bar_field(
     placeholder: &str,
     focused: bool,
 ) -> Option<Rect> {
-    let size = app.fonts.ui;
+    draw_bar_field_sized(app, frame, area, field, placeholder, focused, app.fonts.ui)
+}
+
+/// 使用指定界面字号绘制单行输入框（使未聚焦态与聚焦态严格保持同字号、同基线，不产生点击放大跳动）。
+pub(in crate::view) fn draw_bar_field_sized(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    focused: bool,
+    size: f32,
+) -> Option<Rect> {
     let baseline = ui_baseline(app, area, size);
     draw_bar_field_styled(
         app,
@@ -460,7 +472,7 @@ pub(super) fn draw_bar_field_styled(
         ..FieldView::default()
     };
 
-    let caret_h = 16.0_f32.min(area.h.max(1.0));
+    let caret_h = (size * 1.25).round().clamp(12.0, 16.0).min(area.h.max(1.0));
     let caret_y = area.y + (area.h - caret_h) / 2.0;
     let caret_rect = |x: f32| Rect::new(x, caret_y, 2.0, caret_h);
     let draw_caret = |frame: &mut Frame<'_>, x: f32| {

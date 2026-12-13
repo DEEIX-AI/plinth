@@ -1,4 +1,4 @@
-//! 「主题工作室」二级页面的几何布局、吸顶解剖预览、对齐控件栅格与内联拾色器。
+//! 「主题工作室」二级页面的几何布局、极性分段顶栏、对齐控件栅格与悬浮拾色器弹窗。
 
 mod tabs;
 
@@ -15,11 +15,11 @@ use crate::app::settings::theme_studio::{
     ThemeStudioPart, ThemeStudioSection, ThemeStudioState, ThemeStudioTab,
 };
 
-const PREVIEW_H: f32 = 148.0;
 const BAR_H: f32 = 28.0;
 const ROW_H: f32 = 46.0;
 const COMPACT_ROW_H: f32 = 38.0;
-const PICKER_H: f32 = 172.0;
+const POPOVER_W: f32 = 296.0;
+const POPOVER_H: f32 = 264.0;
 const GRID_CARD_H: f32 = 46.0;
 const CONTROL_W: f32 = 196.0;
 const SWATCH_BTN_W: f32 = 28.0;
@@ -27,18 +27,20 @@ const CONTROL_GAP: f32 = 6.0;
 const RESET_SLOT_W: f32 = 24.0;
 const RESET_GAP: f32 = 6.0;
 
-/// 内联交互式拾色器的完整区域几何。
+/// 悬浮交互式拾色器的完整区域几何。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorPickerLayout {
     pub field: ThemeStudioField,
-    pub row: Rect,
     pub card: Rect,
+    pub header_rect: Rect,
+    pub preview_rect: Rect,
     pub sv_rect: Rect,
     pub hue_rect: Rect,
     pub alpha_rect: Rect,
     pub semantic_rects: Vec<(usize, Rect, &'static str)>,
     pub swatch_rects: Vec<(usize, Rect, Color)>,
     pub close_rect: Rect,
+    pub value_label: String,
     pub state: ColorPickerState,
     pub current_color: Color,
 }
@@ -84,7 +86,6 @@ pub enum StudioRow {
         placeholder: String,
         is_custom: bool,
     },
-    ColorPicker(ColorPickerLayout),
     TextField {
         field: ThemeStudioField,
         row: Rect,
@@ -138,8 +139,10 @@ pub enum StudioRow {
 pub struct ThemeStudioLayout {
     pub full_body: Rect,
     pub scroll_body: Rect,
-    pub preview_card: Rect,
-    pub action_buttons: Vec<(ThemeStudioPart, Rect, String, bool)>,
+    pub polarity_track: Rect,
+    pub polarity_rects: [(bool, Rect); 2],
+    /// `(part, rect, label, primary, enabled)`
+    pub action_buttons: Vec<(ThemeStudioPart, Rect, String, bool, bool)>,
     pub tab_track: Rect,
     pub tab_rects: Vec<(ThemeStudioTab, Rect)>,
     pub field_error_rect: Option<Rect>,
@@ -148,6 +151,7 @@ pub struct ThemeStudioLayout {
     pub cards: Vec<Rect>,
     pub separators: Vec<Rect>,
     pub rows: Vec<StudioRow>,
+    pub color_picker: Option<ColorPickerLayout>,
     pub content_h: f32,
 }
 
@@ -164,51 +168,71 @@ impl ThemeStudioLayout {
         let group_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
         let resolved = studio.preview_theme.as_ref().unwrap_or(active_theme);
 
-        // 1. 顶部吸顶双栏解剖预览卡片（固定位置，不随内容滚动）
+        // 1. 顶部吸顶操作行：左侧 [浅色 | 深色] 分段切换，右侧 [随机] [还原] [保存主题]
         let mut sy = body.y + 4.0;
-        let preview_card = Rect::new(x, sy, group_w, PREVIEW_H);
-        sy += PREVIEW_H + 10.0;
+        let light_lbl = t!("settings-theme-light");
+        let dark_lbl = t!("settings-theme-dark");
+        let seg_w = (measure(super::SettingsMeasure::SmallText(light_lbl))
+            .max(measure(super::SettingsMeasure::SmallText(dark_lbl)))
+            + 24.0)
+            .clamp(54.0, 74.0);
+        let polarity_track = Rect::new(x, sy, seg_w * 2.0 + 4.0, SETTINGS_CONTROL_H);
+        let pol_inner = polarity_track.inset(2.0, 2.0);
+        let polarity_rects = [
+            (
+                false,
+                Rect::new(pol_inner.x, pol_inner.y, seg_w, pol_inner.h),
+            ),
+            (
+                true,
+                Rect::new(pol_inner.x + seg_w, pol_inner.y, seg_w, pol_inner.h),
+            ),
+        ];
 
-        // 2. 顶部吸顶动作条（随机 / 保存 / 还原 / 极性 / 在编辑器打开）
-        let mut action_buttons = Vec::new();
-        let mut cx = x;
-        let mut push_btn = |part: ThemeStudioPart, label: &str, primary: bool| {
-            let w = (measure(super::SettingsMeasure::SmallText(label)) + 18.0).max(52.0);
-            if cx + w > x + group_w && cx > x {
-                return;
-            }
-            action_buttons.push((part, Rect::new(cx, sy, w, BAR_H), label.to_owned(), primary));
-            cx += w + 6.0;
-        };
-        push_btn(
+        let can_reset = studio.draft != studio.baseline;
+        let mut specs: Vec<(ThemeStudioPart, &str, bool, bool)> = vec![(
             ThemeStudioPart::Shuffle,
             t!("settings-theme-mix-shuffle"),
             false,
-        );
-        if !cfg!(target_arch = "wasm32") {
-            push_btn(ThemeStudioPart::Save, t!("settings-studio-save"), true);
-        }
-        push_btn(
+            true,
+        )];
+        specs.push((
             ThemeStudioPart::Reset,
             t!("settings-theme-mix-reset"),
             false,
-        );
-        let pol_label = if studio.draft.dark {
-            t!("settings-theme-dark")
-        } else {
-            t!("settings-theme-light")
-        };
-        push_btn(ThemeStudioPart::TogglePolarity, pol_label, false);
+            can_reset,
+        ));
         if !cfg!(target_arch = "wasm32") {
-            push_btn(
-                ThemeStudioPart::OpenInEditor,
-                t!("settings-studio-open-editor"),
-                false,
-            );
+            specs.push((
+                ThemeStudioPart::Save,
+                t!("settings-studio-save"),
+                true,
+                true,
+            ));
         }
-        sy += BAR_H + 10.0;
 
-        // 3. 六分页分段条
+        let mut action_buttons = Vec::new();
+        let mut rx = x + group_w;
+        let min_x = polarity_track.right() + 8.0;
+        for (part, label, primary, enabled) in specs.into_iter().rev() {
+            let w = (measure(super::SettingsMeasure::SmallText(label)) + 20.0).max(56.0);
+            if rx - w < min_x && !action_buttons.is_empty() {
+                break;
+            }
+            let bx = (rx - w).max(min_x);
+            action_buttons.push((
+                part,
+                Rect::new(bx, sy, w, BAR_H),
+                label.to_owned(),
+                primary,
+                enabled,
+            ));
+            rx = bx - 6.0;
+        }
+        action_buttons.reverse();
+        sy += SETTINGS_CONTROL_H + 8.0;
+
+        // 2. 六分页分段条
         let tab_track = Rect::new(x, sy, group_w, SETTINGS_CONTROL_H);
         let inner = tab_track.inset(2.0, 2.0);
         let tab_w = inner.w / ThemeStudioTab::ALL.len() as f32;
@@ -248,6 +272,7 @@ impl ThemeStudioLayout {
             studio,
             resolved,
             zh,
+            picker_anchor: None,
             measure,
         };
 
@@ -260,11 +285,34 @@ impl ThemeStudioLayout {
             ThemeStudioTab::Source => builder.build_source(scroll_body.bottom()),
         }
 
+        let color_picker = if let (Some(cp_state), Some((swatch_rect, field_rect, current_color))) =
+            (studio.color_picker, builder.picker_anchor)
+            && swatch_rect.bottom() >= scroll_body.y
+            && swatch_rect.y <= scroll_body.bottom()
+        {
+            Some(build_floating_picker(
+                body,
+                x,
+                group_w,
+                swatch_rect,
+                field_rect,
+                cp_state,
+                current_color,
+                studio.field_effective(cp_state.field, resolved),
+                studio.draft.dark,
+                zh,
+                builder.measure,
+            ))
+        } else {
+            None
+        };
+
         let content_h = (y + drawn - scroll_body.y + SETTINGS_BOTTOM).max(0.0);
         Self {
             full_body: body,
             scroll_body,
-            preview_card,
+            polarity_track,
+            polarity_rects,
             action_buttons,
             tab_track,
             tab_rects,
@@ -274,6 +322,7 @@ impl ThemeStudioLayout {
             cards,
             separators,
             rows,
+            color_picker,
             content_h,
         }
     }
@@ -289,25 +338,62 @@ impl ThemeStudioLayout {
         })
     }
 
-    /// 根据当前正在点击或拖动的颜色通道，返回拾色器内该通道的几何矩形。
+    /// 根据当前正在点击或拖动的颜色通道，返回悬浮拾色器内该通道的几何矩形。
     pub fn picker_channel_rect(&self, channel: StudioColorChannel) -> Option<Rect> {
-        self.rows.iter().find_map(|row| match row {
-            StudioRow::ColorPicker(cp) => Some(match channel {
-                StudioColorChannel::Sv => cp.sv_rect,
-                StudioColorChannel::Hue => cp.hue_rect,
-                StudioColorChannel::Alpha => cp.alpha_rect,
-            }),
-            _ => None,
+        self.color_picker.as_ref().map(|cp| match channel {
+            StudioColorChannel::Sv => cp.sv_rect,
+            StudioColorChannel::Hue => cp.hue_rect,
+            StudioColorChannel::Alpha => cp.alpha_rect,
         })
     }
 
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
+        // 1. 最高层级：悬浮拾色器弹窗优先拦截卡片内一切事件。
+        if let Some(cp) = &self.color_picker
+            && cp.card.contains(x, y)
+        {
+            if cp.close_rect.contains(x, y) {
+                return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerClose));
+            }
+            if cp.sv_rect.contains(x, y) {
+                return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSv));
+            }
+            if cp.hue_rect.contains(x, y) {
+                return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerHue));
+            }
+            if cp.alpha_rect.contains(x, y) {
+                return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerAlpha));
+            }
+            for (idx, rect, _) in &cp.semantic_rects {
+                if rect.contains(x, y) {
+                    return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSemantic(
+                        *idx,
+                    )));
+                }
+            }
+            for (idx, rect, _) in &cp.swatch_rects {
+                if rect.contains(x, y) {
+                    return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSwatch(
+                        *idx,
+                    )));
+                }
+            }
+            return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerBody));
+        }
+
         if !self.full_body.contains(x, y) {
             return None;
         }
-        // 1. 优先命中顶部吸顶栏，避免滚动到下方的值区透过吸顶区抢事件。
-        for (part, rect, _, _) in &self.action_buttons {
+        // 2. 顶部吸顶栏（极性分段、操作按钮、6 分页）。
+        for &(dark, rect) in &self.polarity_rects {
             if rect.contains(x, y) {
+                return Some(SettingsPart::ThemeStudio(ThemeStudioPart::SetPolarity(
+                    dark,
+                )));
+            }
+        }
+        for (part, rect, _, _, enabled) in &self.action_buttons {
+            if *enabled && rect.contains(x, y) {
                 return Some(SettingsPart::ThemeStudio(*part));
             }
         }
@@ -371,7 +457,6 @@ impl ThemeStudioLayout {
                 }
                 StudioRow::ColorField {
                     field,
-                    row,
                     swatch_rect,
                     field_rect,
                     reset_rect,
@@ -392,41 +477,9 @@ impl ThemeStudioLayout {
                             *field,
                         )));
                     }
-                    if row.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::RowSpot(*field)));
-                    }
-                }
-                StudioRow::ColorPicker(cp) => {
-                    if cp.close_rect.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerClose));
-                    }
-                    if cp.sv_rect.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSv));
-                    }
-                    if cp.hue_rect.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerHue));
-                    }
-                    if cp.alpha_rect.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerAlpha));
-                    }
-                    for (idx, rect, _) in &cp.semantic_rects {
-                        if rect.contains(x, y) {
-                            return Some(SettingsPart::ThemeStudio(
-                                ThemeStudioPart::PickerSemantic(*idx),
-                            ));
-                        }
-                    }
-                    for (idx, rect, _) in &cp.swatch_rects {
-                        if rect.contains(x, y) {
-                            return Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSwatch(
-                                *idx,
-                            )));
-                        }
-                    }
                 }
                 StudioRow::TextField {
                     field,
-                    row,
                     field_rect,
                     reset_rect,
                     ..
@@ -440,9 +493,6 @@ impl ThemeStudioLayout {
                         return Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldEdit(
                             *field,
                         )));
-                    }
-                    if row.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::RowSpot(*field)));
                     }
                 }
                 StudioRow::FontLink {
@@ -463,7 +513,6 @@ impl ThemeStudioLayout {
                 }
                 StudioRow::Stepper {
                     metric,
-                    row,
                     minus,
                     plus,
                     ..
@@ -478,25 +527,10 @@ impl ThemeStudioLayout {
                             *metric, 1,
                         )));
                     }
-                    if row.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricRow(
-                            *metric,
-                        )));
-                    }
                 }
-                StudioRow::Choice {
-                    choice,
-                    row,
-                    button,
-                    ..
-                } => {
+                StudioRow::Choice { choice, button, .. } => {
                     if button.contains(x, y) {
                         return Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceCycle(
-                            *choice,
-                        )));
-                    }
-                    if row.contains(x, y) {
-                        return Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceRow(
                             *choice,
                         )));
                     }
@@ -538,6 +572,7 @@ pub(super) struct SectionBuilder<'a> {
     pub(super) studio: &'a ThemeStudioState,
     pub(super) resolved: &'a Theme,
     pub(super) zh: bool,
+    pub(super) picker_anchor: Option<(Rect, Rect, Color)>,
     pub(super) measure: &'a mut dyn FnMut(super::SettingsMeasure<'_>) -> f32,
 }
 
@@ -644,75 +679,9 @@ impl SectionBuilder<'_> {
         });
         *self.y += ROW_H;
 
-        if let Some(cp_state) = self.studio.color_picker
-            && cp_state.field == field
-        {
-            self.push_color_picker_drawer(cp_state, swatch);
+        if picker_open {
+            self.picker_anchor = Some((swatch_rect, field_rect, swatch));
         }
-    }
-
-    fn push_color_picker_drawer(&mut self, state: ColorPickerState, current_color: Color) {
-        let row = Rect::new(self.x, *self.y, self.group_w, PICKER_H);
-        let card = row.inset(SETTINGS_INSET, 6.0);
-        let pad = 10.0;
-        let inner = card.inset(pad, pad);
-
-        // 左列：2D SV 调色盘
-        let sv_w = (inner.w * 0.44).clamp(130.0, 210.0);
-        let sv_h = inner.h;
-        let sv_rect = Rect::new(inner.x, inner.y, sv_w, sv_h);
-
-        // 右列：关闭按钮、色相条、透明度条、语义 $var 标签、12 个推荐色卡
-        let rx = sv_rect.right() + 12.0;
-        let rw = (inner.right() - rx).max(80.0);
-        let close_rect = Rect::new(inner.right() - 22.0, inner.y - 2.0, 22.0, 22.0);
-        let bar_w = (rw - 28.0).max(60.0);
-        let hue_rect = Rect::new(rx, inner.y + 2.0, bar_w, 16.0);
-        let alpha_rect = Rect::new(rx, hue_rect.bottom() + 8.0, bar_w, 16.0);
-
-        let sem_y = alpha_rect.bottom() + 10.0;
-        let mut sx = rx;
-        let mut semantic_rects = Vec::with_capacity(SEMANTIC_VARS.len());
-        for (i, &(_, zh_label, en_label)) in SEMANTIC_VARS.iter().enumerate() {
-            let label = if self.zh { zh_label } else { en_label };
-            let chip_w = (self.measure_small(label) + 12.0).max(46.0);
-            if sx + chip_w > inner.right() && sx > rx {
-                break;
-            }
-            semantic_rects.push((i, Rect::new(sx, sem_y, chip_w, 22.0), label));
-            sx += chip_w + 4.0;
-        }
-
-        let sw_y = sem_y + 30.0;
-        let sw_size = 18.0;
-        let sw_gap = 6.0;
-        let mut swatch_rects = Vec::new();
-        for (i, &rgb) in curated_swatches(self.studio.draft.dark).iter().enumerate() {
-            let x = rx + i as f32 * (sw_size + sw_gap);
-            if x + sw_size > inner.right() {
-                break;
-            }
-            swatch_rects.push((
-                i,
-                Rect::new(x, sw_y, sw_size, sw_size),
-                plinth_theme::Rgba::hex(rgb),
-            ));
-        }
-
-        self.rows.push(StudioRow::ColorPicker(ColorPickerLayout {
-            field: state.field,
-            row,
-            card,
-            sv_rect,
-            hue_rect,
-            alpha_rect,
-            semantic_rects,
-            swatch_rects,
-            close_rect,
-            state,
-            current_color,
-        }));
-        *self.y += PICKER_H;
     }
 
     pub(super) fn add_text_field(
@@ -858,5 +827,101 @@ impl SectionBuilder<'_> {
             expanded,
         });
         *self.y += COMPACT_ROW_H;
+    }
+}
+
+/// 构造悬浮交互式拾色器浮层，优先在锚点下方展开，底部空间不足时自动向上翻转并保持在卡片安全边距内。
+#[allow(clippy::too_many_arguments)]
+fn build_floating_picker(
+    body: Rect,
+    x: f32,
+    group_w: f32,
+    swatch_rect: Rect,
+    field_rect: Rect,
+    state: ColorPickerState,
+    current_color: Color,
+    value_label: String,
+    dark: bool,
+    zh: bool,
+    measure: &mut dyn FnMut(super::SettingsMeasure<'_>) -> f32,
+) -> ColorPickerLayout {
+    let card_w = POPOVER_W.min(group_w);
+    let card_h = POPOVER_H.min((body.h - 12.0).max(220.0));
+    let px = (field_rect.right() - card_w).clamp(x, (x + group_w - card_w).max(x));
+
+    let below_y = swatch_rect.bottom() + 6.0;
+    let above_y = swatch_rect.y - 6.0 - card_h;
+    let py = if below_y + card_h <= body.bottom() - 8.0 {
+        below_y
+    } else if above_y >= body.y + 4.0 {
+        above_y
+    } else {
+        below_y.clamp(
+            body.y + 4.0,
+            (body.bottom() - card_h - 8.0).max(body.y + 4.0),
+        )
+    };
+
+    let card = Rect::new(px, py, card_w, card_h);
+    let inner = card.inset(12.0, 12.0);
+
+    let header_rect = Rect::new(inner.x, inner.y, inner.w, 20.0);
+    let preview_rect = Rect::new(inner.x, inner.y + 1.0, 18.0, 18.0);
+    let close_rect = Rect::new(inner.right() - 20.0, inner.y, 20.0, 20.0);
+
+    let sv_y = header_rect.bottom() + 8.0;
+    let hue_h = 14.0;
+    let alpha_h = 14.0;
+    let sem_h = 22.0;
+    let sw_size = 18.0;
+    let bottom_needed = 10.0 + hue_h + 8.0 + alpha_h + 10.0 + sem_h + 8.0 + sw_size;
+    let sv_h = (inner.bottom() - sv_y - bottom_needed).clamp(76.0, 132.0);
+    let sv_rect = Rect::new(inner.x, sv_y, inner.w, sv_h);
+
+    let hue_rect = Rect::new(inner.x, sv_rect.bottom() + 10.0, inner.w, hue_h);
+    let alpha_rect = Rect::new(inner.x, hue_rect.bottom() + 8.0, inner.w, alpha_h);
+
+    let sem_y = alpha_rect.bottom() + 10.0;
+    let mut sx = inner.x;
+    let mut semantic_rects = Vec::with_capacity(SEMANTIC_VARS.len());
+    for (i, &(_, zh_label, en_label)) in SEMANTIC_VARS.iter().enumerate() {
+        let label = if zh { zh_label } else { en_label };
+        let chip_w = (measure(super::SettingsMeasure::SmallText(label)) + 10.0).max(36.0);
+        if sx + chip_w > inner.right() && sx > inner.x {
+            break;
+        }
+        semantic_rects.push((i, Rect::new(sx, sem_y, chip_w, sem_h), label));
+        sx += chip_w + 4.0;
+    }
+
+    let sw_y = sem_y + sem_h + 8.0;
+    let sw_gap = 5.0;
+    let mut swatch_rects = Vec::new();
+    for (i, &rgb) in curated_swatches(dark).iter().enumerate() {
+        let sx = inner.x + i as f32 * (sw_size + sw_gap);
+        if sx + sw_size > inner.right() {
+            break;
+        }
+        swatch_rects.push((
+            i,
+            Rect::new(sx, sw_y, sw_size, sw_size),
+            plinth_theme::Rgba::hex(rgb),
+        ));
+    }
+
+    ColorPickerLayout {
+        field: state.field,
+        card,
+        header_rect,
+        preview_rect,
+        sv_rect,
+        hue_rect,
+        alpha_rect,
+        semantic_rects,
+        swatch_rects,
+        close_rect,
+        value_label,
+        state,
+        current_color,
     }
 }

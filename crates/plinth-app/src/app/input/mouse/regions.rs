@@ -62,6 +62,33 @@ impl App {
             }
         }
 
+        if self
+            .settings
+            .theme_studio()
+            .is_some_and(|s| s.color_picker.is_some())
+        {
+            use crate::app::settings::theme_studio::ThemeStudioPart;
+            let keep_picker = matches!(
+                part,
+                Some(SettingsPart::ThemeStudio(
+                    ThemeStudioPart::PickerSv
+                        | ThemeStudioPart::PickerHue
+                        | ThemeStudioPart::PickerAlpha
+                        | ThemeStudioPart::PickerSemantic(_)
+                        | ThemeStudioPart::PickerSwatch(_)
+                        | ThemeStudioPart::PickerClose
+                        | ThemeStudioPart::PickerBody
+                        | ThemeStudioPart::SwatchToggle(_)
+                ))
+            );
+            if !keep_picker {
+                self.theme_studio_close_picker();
+                if part.is_none() {
+                    return;
+                }
+            }
+        }
+
         // 鼠标点击之后不再显示键盘选中的底色。
         self.settings.keyboard = false;
 
@@ -138,7 +165,7 @@ impl App {
                     ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
                     ThemeStudioPart::Save => self.theme_studio_save(),
                     ThemeStudioPart::Reset => self.theme_studio_reset(),
-                    ThemeStudioPart::TogglePolarity => self.theme_studio_toggle_polarity(),
+                    ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
                     ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
                     ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
                     ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
@@ -183,14 +210,12 @@ impl App {
                         self.theme_studio_picker_apply_swatch(idx);
                     }
                     ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
+                    ThemeStudioPart::PickerBody => {}
                     ThemeStudioPart::MetricStep(metric, delta) => {
                         self.theme_studio_step_metric(metric, delta);
                     }
                     ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
                     ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
-                    ThemeStudioPart::RowSpot(_)
-                    | ThemeStudioPart::MetricRow(_)
-                    | ThemeStudioPart::ChoiceRow(_) => {}
                     ThemeStudioPart::SourceEditor => {
                         self.focus = Focus::ThemeStudioSource;
                         self.click_field(x, y);

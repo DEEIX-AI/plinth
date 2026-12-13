@@ -647,8 +647,12 @@ impl App {
             return;
         }
 
-        if self.settings.theme_studio().is_some() {
+        if let Some(studio) = self.settings.theme_studio() {
+            let picker_open = studio.color_picker.is_some();
             match &event.logical_key {
+                Key::Named(NamedKey::Escape) if picker_open => {
+                    self.theme_studio_close_picker();
+                }
                 Key::Named(NamedKey::Escape) => {
                     self.close_theme_studio();
                 }

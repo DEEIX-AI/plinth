@@ -87,7 +87,7 @@ impl App {
                     studio.diagnostics_warnings = diagnostics.warnings;
                     studio.source_error = None;
                     if refresh_source {
-                        studio.source_editor.set_text(&toml);
+                        studio.set_source_toml(&toml);
                         studio.source_dirty = false;
                     }
                 }
@@ -105,7 +105,7 @@ impl App {
                     studio.diagnostics_errors = vec![err.to_string()];
                     studio.diagnostics_warnings.clear();
                     if refresh_source {
-                        studio.source_editor.set_text(&toml);
+                        studio.set_source_toml(&toml);
                         studio.source_dirty = false;
                     }
                 }
@@ -128,7 +128,7 @@ impl App {
             studio.color_picker = None;
             if tab == ThemeStudioTab::Source && !studio.source_dirty {
                 let toml = studio.draft.to_toml();
-                studio.source_editor.set_text(&toml);
+                studio.set_source_toml(&toml);
                 studio.source_error = None;
             }
         }
@@ -220,7 +220,7 @@ impl App {
     pub(crate) fn theme_studio_picker_end_drag(&mut self) {
         if let Some(studio) = self.settings.theme_studio_mut() {
             let toml = studio.draft.to_toml();
-            studio.source_editor.set_text(&toml);
+            studio.set_source_toml(&toml);
             studio.source_dirty = false;
         }
         self.request_redraw();
@@ -380,16 +380,25 @@ impl App {
         self.theme_studio_sync_preview(true);
     }
 
-    pub(crate) fn theme_studio_toggle_polarity(&mut self) {
+    /// 切换主题极性（浅色 / 深色），若已在目标极性则不重置当前草稿。
+    pub(crate) fn theme_studio_set_polarity(&mut self, dark: bool) {
         self.theme_studio_cancel_field();
-        if let Some(studio) = self.settings.theme_studio_mut() {
-            let next_dark = !studio.draft.dark;
-            let entry = &plinth_theme::themes(next_dark)[0];
-            studio.draft.apply_palette(entry.palette);
-            studio.color_picker = None;
-            studio.field_error = None;
+        let changed = if let Some(studio) = self.settings.theme_studio_mut() {
+            if studio.draft.dark == dark {
+                false
+            } else {
+                let entry = &plinth_theme::themes(dark)[0];
+                studio.draft.apply_palette(entry.palette);
+                studio.color_picker = None;
+                studio.field_error = None;
+                true
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.theme_studio_sync_preview(true);
         }
-        self.theme_studio_sync_preview(true);
     }
 
     pub(crate) fn theme_studio_toggle_section(&mut self, section: ThemeStudioSection) {
@@ -791,7 +800,7 @@ impl App {
     pub(crate) fn theme_studio_sync_source_from_draft(&mut self) {
         if let Some(studio) = self.settings.theme_studio_mut() {
             let toml = studio.draft.to_toml();
-            studio.source_editor.set_text(&toml);
+            studio.set_source_toml(&toml);
             studio.source_dirty = false;
             studio.source_error = None;
         }

@@ -1,29 +1,25 @@
-//! 「主题工作室」二级页面的绘制：吸顶解剖预览、6 分页栏、对齐双行表单、交互式拾色器与 TOML 编辑器。
+//! 「主题工作室」二级页面的绘制：极性分段顶栏、6 分页栏、对齐双行表单、悬浮拾色器与 TOML 编辑器。
 
-mod preview;
+mod color_picker;
 
 use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
-use plinth_theme::{Rgba, contrast};
-
-const WHITE: Rgba = Rgba::hex(0xFFFFFF);
 
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
-use crate::app::settings::theme_studio::meta::hsv_to_rgba;
 use crate::app::settings::theme_studio::{ThemeStudioPart, ThemeStudioTab};
 use crate::icons::Direction;
-use crate::layout::theme_studio::{ColorPickerLayout, StudioRow, ThemeStudioLayout};
+use crate::layout::theme_studio::{StudioRow, ThemeStudioLayout};
 use crate::layout::{Setting, SettingsLayout, SettingsPart, settings_thumb};
 
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    _layout: &SettingsLayout,
+    layout: &SettingsLayout,
     sub: &ThemeStudioLayout,
 ) -> Option<Rect> {
-    // 1. 顶部固定吸顶区（实时解剖预览 + 操作按钮 + 6 分页 + 错误提示）
+    // 1. 顶部固定吸顶区（极性分段切换 + 操作按钮 + 6 分页 + 错误提示）
     let sticky_clip = Rect::new(
         sub.full_body.x,
         sub.full_body.y,
@@ -31,7 +27,6 @@ pub(super) fn draw(
         (sub.scroll_body.y - sub.full_body.y).max(0.0),
     );
     frame.within(sticky_clip, |frame| {
-        preview::draw_preview_banner(app, frame, sub.preview_card, sticky_clip);
         draw_top_controls(app, frame, sub, sticky_clip);
     });
     if let Some(div) = sub.sticky_divider {
@@ -53,13 +48,45 @@ pub(super) fn draw(
         let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
         frame.rounded(thumb, color, 2.0);
     }
+
+    // 3. 最顶层悬浮拾色器弹窗（裁剪到设置卡片区域以便阴影自然羽化）
+    if let Some(cp) = &sub.color_picker {
+        let pop_clip = layout.card;
+        frame.within(pop_clip, |frame| {
+            color_picker::draw_popover(app, frame, cp, pop_clip);
+        });
+    }
+
     caret = caret.filter(|r| r.bottom() >= clip.y && r.y <= clip.bottom());
     caret
 }
 
 fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, clip: Rect) {
     let p = &{ app.palette };
-    for (part, rect, label, primary) in &sub.action_buttons {
+    if sub.polarity_track.bottom() >= clip.y && sub.polarity_track.y <= clip.bottom() {
+        let dark = app.settings.theme_studio().is_some_and(|s| s.draft.dark);
+        let hovered_idx = match app.settings.hover {
+            Some(SettingsPart::ThemeStudio(ThemeStudioPart::SetPolarity(d))) => {
+                Some(usize::from(d))
+            }
+            _ => None,
+        };
+        let segs = [sub.polarity_rects[0].1, sub.polarity_rects[1].1];
+        let labels = [t!("settings-theme-light"), t!("settings-theme-dark")];
+        widgets::segmented_pills(
+            app,
+            frame,
+            sub.polarity_track,
+            &segs,
+            &labels,
+            usize::from(dark),
+            hovered_idx,
+            None,
+            clip,
+        );
+    }
+
+    for (part, rect, label, primary, enabled) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
@@ -75,7 +102,7 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
             } else {
                 ButtonRole::Normal
             },
-            true,
+            *enabled,
             hovered,
             clip,
         );
@@ -386,17 +413,16 @@ fn draw_content(
                     clip,
                 );
 
-                // 左侧色块触发器（点击弹出/收起交互式拾色器）
+                // 左侧色块触发器（点击弹出悬浮拾色器；仅半透明色才展示棋盘底纹）
                 let sw_hovered = app.settings.hover
                     == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SwatchToggle(
                         *field,
                     )));
-                draw_checkerboard(frame, *swatch_rect, clip);
-                frame.rect_clipped(*swatch_rect, *swatch, RADIUS_ROW, clip);
+                color_picker::draw_swatch(frame, p, *swatch_rect, *swatch, RADIUS_ROW, clip);
                 let sw_border = if *picker_open || sw_hovered {
                     p.accent
                 } else {
-                    p.border
+                    widgets::card_border(p)
                 };
                 let sw_outline = icons::rounded_outline(
                     swatch_rect.x,
@@ -431,12 +457,6 @@ fn draw_content(
                 if let Some(rr) = reset_rect {
                     draw_reset_btn(app, frame, *field, *rr, clip);
                 }
-            }
-            StudioRow::ColorPicker(cp) => {
-                if cp.row.bottom() < clip.y || cp.row.y > clip.bottom() {
-                    continue;
-                }
-                draw_color_picker(app, frame, cp, clip);
             }
             StudioRow::TextField {
                 field,
@@ -817,15 +837,13 @@ fn draw_inline_text_box(
         app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldEdit(field)));
     let radius = RADIUS_ROW + 1.0;
     if editing_this {
-        frame.rect_clipped(field_rect, widgets::card_bg(p), radius, clip);
-        let outline = icons::rounded_outline(
-            field_rect.x,
-            field_rect.y,
-            field_rect.w,
-            field_rect.h,
-            radius,
+        frame.rect_clipped(
+            field_rect.inset(-1.5, -1.5),
+            p.accent.alpha(0.85),
+            radius + 1.5,
+            clip,
         );
-        frame.stroke(&outline, 1.5, p.accent, clip);
+        frame.rect_clipped(field_rect, widgets::card_bg(p), radius, clip);
     } else {
         frame.rect_clipped(field_rect, widgets::pill_bg(p, hovered), radius, clip);
         let outline = icons::rounded_outline(
@@ -835,7 +853,7 @@ fn draw_inline_text_box(
             field_rect.h,
             radius,
         );
-        frame.stroke(&outline, 1.0, p.border, clip);
+        frame.stroke(&outline, 1.0, widgets::card_border(p), clip);
     }
 
     let text_area = field_rect.inset(8.0, 0.0);
@@ -846,13 +864,14 @@ fn draw_inline_text_box(
             .theme_studio_mut()
             .and_then(|s| s.editing.take())
         {
-            let c = super::super::fields::draw_bar_field(
+            let c = super::super::fields::draw_bar_field_sized(
                 app,
                 frame,
                 text_area,
                 &mut tf,
                 placeholder,
                 focused,
+                app.fonts.ui_small,
             );
             if let Some(s) = app.settings.theme_studio_mut() {
                 s.editing = Some((field, tf));
@@ -897,194 +916,4 @@ fn draw_reset_btn(
         frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
     }
     icons::close(frame, center(rect), 5.5, p.text_muted, clip);
-}
-
-fn draw_checkerboard(frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    let cell = 5.0;
-    let cols = (rect.w / cell).ceil() as usize;
-    let rows = (rect.h / cell).ceil() as usize;
-    let c1 = Rgba::hex(0xCCCCCC);
-    let c2 = Rgba::hex(0x999999);
-    for r in 0..rows {
-        for col in 0..cols {
-            let x = rect.x + col as f32 * cell;
-            let y = rect.y + r as f32 * cell;
-            let w = (rect.right() - x).min(cell);
-            let h = (rect.bottom() - y).min(cell);
-            if w > 0.0 && h > 0.0 {
-                frame.rect_clipped(
-                    Rect::new(x, y, w, h),
-                    if (r + col).is_multiple_of(2) { c1 } else { c2 },
-                    0.0,
-                    clip,
-                );
-            }
-        }
-    }
-}
-
-fn draw_color_picker(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLayout, clip: Rect) {
-    let p = &{ app.palette };
-    frame.rect_clipped(cp.card, widgets::card_bg(p), SETTINGS_CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(
-        cp.card.x,
-        cp.card.y,
-        cp.card.w,
-        cp.card.h,
-        SETTINGS_CARD_RADIUS,
-    );
-    frame.stroke(&outline, 1.0, p.accent.alpha(0.55), clip);
-
-    // 1. 2D 饱和度 × 明度色域格 (20×14 分块采样，零额外缓冲区且顺滑可读)
-    let cols = 20usize;
-    let rows = 14usize;
-    let cw = cp.sv_rect.w / cols as f32;
-    let ch = cp.sv_rect.h / rows as f32;
-    for r in 0..rows {
-        let v = 1.0 - (r as f32 + 0.5) / rows as f32;
-        for c in 0..cols {
-            let s = (c as f32 + 0.5) / cols as f32;
-            let cell = Rect::new(
-                cp.sv_rect.x + c as f32 * cw,
-                cp.sv_rect.y + r as f32 * ch,
-                cw + 0.6,
-                ch + 0.6,
-            );
-            frame.rect_clipped(cell, hsv_to_rgba(cp.state.h, s, v, 1.0), 0.0, clip);
-        }
-    }
-    let svo = icons::rounded_outline(cp.sv_rect.x, cp.sv_rect.y, cp.sv_rect.w, cp.sv_rect.h, 4.0);
-    frame.stroke(&svo, 1.0, p.border, clip);
-    let tx = cp.sv_rect.x + cp.state.s.clamp(0.0, 1.0) * cp.sv_rect.w;
-    let ty = cp.sv_rect.y + (1.0 - cp.state.v.clamp(0.0, 1.0)) * cp.sv_rect.h;
-    let thumb = Rect::new(tx - 5.5, ty - 5.5, 11.0, 11.0);
-    frame.rect_clipped(thumb, cp.current_color.alpha(1.0), 5.5, clip);
-    let to = icons::rounded_outline(thumb.x, thumb.y, thumb.w, thumb.h, 5.5);
-    frame.stroke(&to, 1.6, WHITE, clip);
-
-    // 2. 色相条 (36 段彩虹梯度 + 滑动游标)
-    let h_segs = 36usize;
-    let hsw = cp.hue_rect.w / h_segs as f32;
-    for i in 0..h_segs {
-        let hue = (i as f32 + 0.5) / h_segs as f32 * 360.0;
-        frame.rect_clipped(
-            Rect::new(
-                cp.hue_rect.x + i as f32 * hsw,
-                cp.hue_rect.y,
-                hsw + 0.6,
-                cp.hue_rect.h,
-            ),
-            hsv_to_rgba(hue, 1.0, 1.0, 1.0),
-            0.0,
-            clip,
-        );
-    }
-    let ho = icons::rounded_outline(
-        cp.hue_rect.x,
-        cp.hue_rect.y,
-        cp.hue_rect.w,
-        cp.hue_rect.h,
-        4.0,
-    );
-    frame.stroke(&ho, 1.0, p.border, clip);
-    let hx = cp.hue_rect.x + (cp.state.h / 360.0).clamp(0.0, 1.0) * cp.hue_rect.w;
-    frame.rect_clipped(
-        Rect::new(hx - 2.5, cp.hue_rect.y - 1.5, 5.0, cp.hue_rect.h + 3.0),
-        WHITE,
-        2.5,
-        clip,
-    );
-
-    // 3. 透明度条 (棋盘格底 + 16 段渐变 + 游标)
-    draw_checkerboard(frame, cp.alpha_rect, clip);
-    let a_segs = 16usize;
-    let asw = cp.alpha_rect.w / a_segs as f32;
-    for i in 0..a_segs {
-        let alpha = (i as f32 + 0.5) / a_segs as f32;
-        frame.rect_clipped(
-            Rect::new(
-                cp.alpha_rect.x + i as f32 * asw,
-                cp.alpha_rect.y,
-                asw + 0.6,
-                cp.alpha_rect.h,
-            ),
-            cp.current_color.alpha(alpha),
-            0.0,
-            clip,
-        );
-    }
-    let ao = icons::rounded_outline(
-        cp.alpha_rect.x,
-        cp.alpha_rect.y,
-        cp.alpha_rect.w,
-        cp.alpha_rect.h,
-        4.0,
-    );
-    frame.stroke(&ao, 1.0, p.border, clip);
-    let ax = cp.alpha_rect.x + cp.state.a.clamp(0.0, 1.0) * cp.alpha_rect.w;
-    frame.rect_clipped(
-        Rect::new(ax - 2.5, cp.alpha_rect.y - 1.5, 5.0, cp.alpha_rect.h + 3.0),
-        WHITE,
-        2.5,
-        clip,
-    );
-
-    // 右上角关闭拾色器按钮
-    let close_hov =
-        app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerClose));
-    if close_hov {
-        frame.rect_clipped(cp.close_rect, p.hover, RADIUS_ROW, clip);
-    }
-    icons::close(frame, center(cp.close_rect), 6.0, p.text_muted, clip);
-
-    // 4. 语义变量快捷绑定胶囊 (`$frame`, `$card`, `$text`, ...)
-    for &(idx, rect, label) in &cp.semantic_rects {
-        let hovered = app.settings.hover
-            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSemantic(
-                idx,
-            )));
-        widgets::button_sized(
-            app,
-            frame,
-            rect,
-            label,
-            11.0,
-            ButtonRole::Normal,
-            true,
-            hovered,
-            clip,
-        );
-    }
-
-    // 5. 12 个极性协调快速色板圆点 + 与纸面对比度指示
-    for &(idx, rect, col) in &cp.swatch_rects {
-        let hovered = app.settings.hover
-            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSwatch(
-                idx,
-            )));
-        frame.rect_clipped(rect, col, 4.0, clip);
-        let so = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, 4.0);
-        frame.stroke(
-            &so,
-            if hovered { 1.6 } else { 0.8 },
-            if hovered { p.accent } else { p.border },
-            clip,
-        );
-    }
-    if let Some((_, last_rect, _)) = cp.swatch_rects.last() {
-        let card_c = app
-            .settings
-            .theme_studio()
-            .and_then(|s| s.preview_theme.as_ref())
-            .and_then(|t| t.variant(app.palette.dark))
-            .map_or(p.editor_bg, |v| v.palette.editor_bg);
-        let ratio = contrast(cp.current_color.over(card_c), card_c);
-        let rx = last_rect.right() + 10.0;
-        let rw = (cp.card.right() - 10.0 - rx).max(0.0);
-        if rw > 42.0 {
-            let label = format!("{ratio:.1}:1");
-            let info_rect = Rect::new(rx, last_rect.y, rw, last_rect.h);
-            ui_text_small(frame, app, rx, info_rect, &label, p.text_muted, clip);
-        }
-    }
 }

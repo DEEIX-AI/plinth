@@ -232,9 +232,7 @@ impl App {
                     | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
                 )) => CursorIcon::Crosshair,
                 Some(SettingsPart::ThemeStudio(
-                    crate::app::settings::theme_studio::ThemeStudioPart::RowSpot(_)
-                    | crate::app::settings::theme_studio::ThemeStudioPart::MetricRow(_)
-                    | crate::app::settings::theme_studio::ThemeStudioPart::ChoiceRow(_),
+                    crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
                 Some(
                     SettingsPart::Close

@@ -195,7 +195,7 @@ pub enum StudioColorChannel {
     Alpha,
 }
 
-/// 内联交互式拾色器抽屉状态。
+/// 悬浮拾色器弹窗状态。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorPickerState {
     pub field: ThemeStudioField,
@@ -205,47 +205,6 @@ pub struct ColorPickerState {
     pub a: f32,
 }
 
-/// 顶部双栏解剖预览中的定位高亮区域标识。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StudioSpotlight {
-    Frame,
-    TopBar,
-    Tabs,
-    Sidebar,
-    Folder,
-    HoverRow,
-    SelectedRow,
-    GroupCard,
-    ControlBtn,
-    PrimaryBtn,
-    Switch,
-    Popup,
-    EditorBg,
-    Gutter,
-    Git,
-    CurrentLine,
-    Selection,
-    SearchMatch,
-    Caret,
-    Scrollbar,
-    StatusBar,
-    Heading,
-    BodyText,
-    MutedText,
-    Blockquote,
-    InlineCode,
-    CodeBlock,
-    SyntaxToken,
-    Table,
-    List,
-    Hr,
-    Link,
-    Mark,
-    Alert,
-    Ansi,
-    ErrorWarn,
-}
-
 /// 主题工作室二级页面内的交互控件标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeStudioPart {
@@ -253,7 +212,7 @@ pub enum ThemeStudioPart {
     Shuffle,
     Save,
     Reset,
-    TogglePolarity,
+    SetPolarity(bool),
     OpenInEditor,
     ToggleLock(ThemeDimension),
     RerollLayer(ThemeDimension),
@@ -264,17 +223,15 @@ pub enum ThemeStudioPart {
     SwatchToggle(ThemeStudioField),
     FieldEdit(ThemeStudioField),
     FieldReset(ThemeStudioField),
-    RowSpot(ThemeStudioField),
     PickerSv,
     PickerHue,
     PickerAlpha,
     PickerSemantic(usize),
     PickerSwatch(usize),
     PickerClose,
+    PickerBody,
     MetricStep(ThemeStudioMetric, i8),
-    MetricRow(ThemeStudioMetric),
     ChoiceCycle(ThemeStudioChoice),
-    ChoiceRow(ThemeStudioChoice),
     FontOpen(usize),
     SourceEditor,
     SourceApply,
@@ -318,6 +275,8 @@ impl ThemeStudioState {
     ) -> Self {
         let toml = draft.to_toml();
         let baseline = draft.clone();
+        let mut source_editor = TextField::with_text(&toml, true);
+        source_editor.move_to_edge(false, false);
         Self {
             draft,
             baseline,
@@ -334,7 +293,7 @@ impl ThemeStudioState {
             color_picker: None,
             editing: None,
             field_error: None,
-            source_editor: TextField::with_text(&toml, true),
+            source_editor,
             source_dirty: false,
             source_error: None,
             preview_theme: None,
@@ -367,19 +326,15 @@ impl ThemeStudioState {
         }
     }
 
-    /// 返回当前最应突出显示在解剖预览卡上的区域（悬停优先，其次选色器/编辑框）。
-    pub fn active_spotlight(&self, hover: Option<ThemeStudioPart>) -> Option<StudioSpotlight> {
-        hover
-            .and_then(meta::part_spotlight)
-            .or_else(|| {
-                self.color_picker
-                    .and_then(|cp| meta::field_spotlight(cp.field))
-            })
-            .or_else(|| {
-                self.editing
-                    .as_ref()
-                    .and_then(|(field, _)| meta::field_spotlight(*field))
-            })
+    /// 刷新 `theme.toml` 编辑器文本并将光标归位到文档开头，避免自动全选或滚到底部。
+    pub fn set_source_toml(&mut self, toml: &str) {
+        if self.source_editor.text() == toml {
+            self.source_editor.move_to_edge(false, false);
+            return;
+        }
+        let mut editor = TextField::with_text(toml, true);
+        editor.move_to_edge(false, false);
+        self.source_editor = editor;
     }
 
     /// 读取字段当前显式存储的字符串值（若为派生默认值则返回 `None`）。
