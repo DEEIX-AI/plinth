@@ -510,7 +510,12 @@ fn notebook_note_first_file_menu(
         Item(TreeExport(ExportFormat::Png), can_export),
     ];
     #[cfg(feature = "experimental-modules")]
-    export.push(Item(TreeExport(ExportFormat::Docx), can_export));
+    export.extend([
+        Item(TreeExport(ExportFormat::Docx), can_export),
+        Item(TreeExport(ExportFormat::Epub), can_export),
+        Item(TreeExport(ExportFormat::Latex), can_export),
+        Item(TreeExport(ExportFormat::Rtf), can_export),
+    ]);
     let mut file_ops = Vec::new();
     if !cfg!(target_arch = "wasm32") {
         file_ops.push(Item(OpenDefaultApp, true));

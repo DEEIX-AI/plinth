@@ -1,4 +1,4 @@
-//! 外部 Pandoc 扩展导出器（当前用于 `.docx`）。
+//! 外部 Pandoc 扩展导出器（`.docx` / `.epub` / `.tex` / `.rtf`）。
 //!
 //! 仅通过 `Command::new` 直接拉起可执行文件并管道传入 Markdown 文本，绝不经过 Shell 解析。
 
@@ -12,8 +12,9 @@ use plinth_i18n::t;
 
 const PANDOC_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 使用本机 `pandoc` 将 `source` 转为 Word `.docx` 文档写入 `target`。
-pub(super) fn export_docx(
+/// 使用本机 `pandoc` 将 `source` 转为指定目标格式（如 `docx`、`epub`、`latex`、`rtf`）写入 `target`。
+pub(super) fn export_format(
+    pandoc_format: &str,
     source: &str,
     doc_path: Option<&Path>,
     target: &Path,
@@ -31,7 +32,8 @@ pub(super) fn export_docx(
     }
 
     let mut cmd = Command::new(bin);
-    cmd.args(["-f", "markdown", "-t", "docx", "-o"]).arg(target);
+    cmd.args(["-f", "markdown", "-t", pandoc_format, "-o"])
+        .arg(target);
     if let Some(dir) = doc_path.and_then(Path::parent) {
         cmd.arg("--resource-path").arg(dir);
     }

@@ -104,8 +104,8 @@ impl App {
                         && (self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some()))
                 }
                 Save | SaveAs | SaveAll | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
-                | ExportDocx | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich
-                | CloseTab => doc.is_some(),
+                | ExportDocx | ExportEpub | ExportLatex | ExportRtf | MarkdownCopyPlain
+                | MarkdownCopyHtml | MarkdownCopyRich | CloseTab => doc.is_some(),
                 Print => !cfg!(target_arch = "wasm32") && doc.is_some(),
                 ClearRecent => !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
                 LocalHistory => {

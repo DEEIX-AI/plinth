@@ -38,6 +38,8 @@ impl Setting {
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::TemplatesFolder => t!("settings-templates-folder"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -137,11 +139,15 @@ impl Setting {
             Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
             Setting::CornerQuotes => t!("settings-corner-quotes"),
             Setting::CjkShortcuts => t!("settings-cjk-shortcuts"),
+            Setting::MarkdownSmartQuotes => t!("settings-markdown-smart-quotes"),
+            Setting::MarkdownSmartDashes => t!("settings-markdown-smart-dashes"),
+            Setting::MarkdownTextReplacements => t!("settings-markdown-text-replacements"),
             Setting::MarkdownTypewriterSyncFocus => t!("settings-typewriter-sync-focus"),
             Setting::MarkdownLinkClick => t!("settings-link-click"),
             Setting::MarkdownCopyAsMarkdown => t!("settings-copy-as-markdown"),
             Setting::MarkdownPasteHtmlAsMarkdown => t!("settings-paste-html-as-markdown"),
             Setting::SpellCheck => t!("settings-spell-check"),
+            Setting::SpellAutoCorrect => t!("settings-spell-auto-correct"),
             Setting::SpellCheckDictionary => t!("settings-spell-dict"),
             Setting::MarkdownStrictMode => t!("settings-markdown-strict-mode"),
             Setting::MarkdownBulletMarker => t!("settings-markdown-bullet-marker"),
@@ -176,10 +182,13 @@ impl Setting {
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
+            Setting::DefaultFileName => t!("settings-default-file-name"),
             Setting::FileTreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::ClearRecentFiles => t!("settings-clear-recent"),
             Setting::AutoUpdateLinksOnRename => t!("settings-auto-update-links"),
             Setting::ImageInsertAction => t!("settings-image-insert-action"),
             Setting::ImageRelativePath => t!("settings-image-path-style"),
+            Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
@@ -284,6 +293,10 @@ impl Setting {
             Setting::RememberRecentFiles => Some(t!("settings-remember-recent-files-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::TemplatesFolder => Some(t!("settings-templates-folder-desc")),
+            Setting::TabWidth => Some(t!("settings-tab-width-desc")),
+            Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
@@ -329,6 +342,11 @@ impl Setting {
             Setting::AutoPairCjk => Some(t!("settings-auto-pair-cjk-desc")),
             Setting::CornerQuotes => Some(t!("settings-corner-quotes-desc")),
             Setting::CjkShortcuts => Some(t!("settings-cjk-shortcuts-desc")),
+            Setting::MarkdownSmartQuotes => Some(t!("settings-markdown-smart-quotes-desc")),
+            Setting::MarkdownSmartDashes => Some(t!("settings-markdown-smart-dashes-desc")),
+            Setting::MarkdownTextReplacements => {
+                Some(t!("settings-markdown-text-replacements-desc"))
+            }
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
             Setting::MarkdownTypewriterSyncFocus => Some(t!("settings-typewriter-sync-focus-desc")),
             Setting::MarkdownLinkClick => Some(t!("settings-link-click-desc")),
@@ -337,6 +355,7 @@ impl Setting {
                 Some(t!("settings-paste-html-as-markdown-desc"))
             }
             Setting::SpellCheck => Some(t!("settings-spell-check-desc")),
+            Setting::SpellAutoCorrect => Some(t!("settings-spell-auto-correct-desc")),
             Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
             Setting::MarkdownStrictMode => Some(t!("settings-markdown-strict-mode-desc")),
             Setting::MarkdownBulletMarker => Some(t!("settings-markdown-bullet-marker-desc")),
@@ -377,10 +396,13 @@ impl Setting {
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
+            Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
             Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::ClearRecentFiles => Some(t!("settings-clear-recent-desc")),
             Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
             Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
+            Setting::ImageEscapeUrl => Some(t!("settings-image-escape-url-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
             Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
@@ -472,6 +494,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
+            | Setting::DefaultFileName
             | Setting::AutoUpdateLinksOnRename
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
@@ -542,9 +565,13 @@ impl Setting {
             | Setting::AutoPairCjk
             | Setting::CornerQuotes
             | Setting::CjkShortcuts
+            | Setting::MarkdownSmartQuotes
+            | Setting::MarkdownSmartDashes
+            | Setting::MarkdownTextReplacements
             | Setting::MarkdownCopyAsMarkdown
             | Setting::MarkdownPasteHtmlAsMarkdown
             | Setting::SpellCheck
+            | Setting::SpellAutoCorrect
             | Setting::CheckUpdates
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
@@ -554,6 +581,7 @@ impl Setting {
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
             | Setting::ImageLocalizeRemote
+            | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets
             | Setting::ExportPdfOutline
@@ -611,6 +639,7 @@ impl Setting {
             | Setting::SyncNow
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
+            | Setting::TemplatesFolder
             | Setting::ExportPresetsFile => SettingControl::Button,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => SettingControl::Button,
@@ -620,6 +649,7 @@ impl Setting {
             | Setting::FinderService
             | Setting::WorkspaceConfig
             | Setting::CleanUnusedImages
+            | Setting::ClearRecentFiles
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli

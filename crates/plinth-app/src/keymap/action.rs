@@ -70,6 +70,12 @@ pub enum Action {
     ExportMarkdown,
     /// Export the active document as DOCX via Pandoc.
     ExportDocx,
+    /// Export the active document as EPUB via Pandoc.
+    ExportEpub,
+    /// Export the active document as LaTeX via Pandoc.
+    ExportLatex,
+    /// Export the active document as RTF via Pandoc.
+    ExportRtf,
     /// Synchronize the active workspace with its configured Git/BYOS remote.
     SyncWorkspace,
     /// Open PDF/page size setup for printing and export.
@@ -478,6 +484,9 @@ impl Action {
             ExportImage => t!("cmd-export-image"),
             ExportMarkdown => t!("cmd-export-markdown"),
             ExportDocx => t!("cmd-export-docx"),
+            ExportEpub => t!("cmd-export-epub"),
+            ExportLatex => t!("cmd-export-latex"),
+            ExportRtf => t!("cmd-export-rtf"),
             SyncWorkspace => t!("cmd-sync-workspace"),
             PageSetup => t!("menu-page-setup"),
             Print => t!("menu-print"),
@@ -999,6 +1008,9 @@ impl Action {
                 | Action::ImportDocx
                 | Action::ImportMarkdownFolder
                 | Action::ExportDocx
+                | Action::ExportEpub
+                | Action::ExportLatex
+                | Action::ExportRtf
                 | Action::SyncWorkspace
         )
     }
@@ -1253,6 +1265,9 @@ pub const ACTIONS: &[Action] = {
         ExportImage,
         ExportMarkdown,
         ExportDocx,
+        ExportEpub,
+        ExportLatex,
+        ExportRtf,
         ExportLastSettings,
         OpenExportSettings,
         OpenImageSettings,

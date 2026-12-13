@@ -261,6 +261,8 @@ pub struct Config {
     pub markdown_image_insert_action: Option<ImageInsertAction>,
     /// 插入图片链接时使用的路径风格（相对路径 / `./` 前缀 / 绝对路径），默认为紧凑相对路径。
     pub markdown_image_path_style: Option<ImagePathStyle>,
+    /// 插入图片或附件链接时，是否对空格、`%`、`#`、`()` 等 URL 敏感字符进行百分号编码，默认为否。
+    pub markdown_escape_image_url: Option<bool>,
     /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
     pub markdown_image_localize_remote: Option<bool>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
@@ -348,6 +350,8 @@ pub struct Config {
     pub trash_destination: Option<TrashDestination>,
     /// 新建未命名笔记保存时默认使用的扩展名（`.md` / `.markdown` / `.txt`），默认为 `.md`。
     pub default_file_extension: Option<DefaultNoteExt>,
+    /// 未命名 Markdown 笔记首次保存时的默认文件名策略（`untitled` 或优先取文档标题）。
+    pub default_file_name: Option<DefaultFileName>,
     /// 工作区文件树默认排序方式，默认为名称升序。
     pub file_tree_sort_order: Option<FileTreeSortOrder>,
     /// 重命名或移动笔记时是否更新工作区内的内部链接（始终 / 询问 / 从不），默认为始终。

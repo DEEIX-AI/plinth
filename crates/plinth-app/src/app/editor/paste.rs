@@ -18,7 +18,7 @@ use super::*;
 use crate::app::UserEvent;
 use crate::app::workspace::copying::copy_outcome;
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-use localize::localize_remote_markdown_with_fetcher;
+use localize::localize_remote_markdown_with_options;
 
 pub(crate) struct PasteLocalizeResult {
     doc_id: DocumentId,
@@ -349,6 +349,7 @@ impl App {
         let folder = self.markdown_image_folder();
         let insert_action = self.effective_image_insert_action();
         let path_style = self.effective_image_path_style();
+        let escape_url = self.effective_image_escape_url();
         let targets = match (&doc_dir, &folder) {
             (Some(dir), Some(folder)) => {
                 match paste::bring_images_with_policy(
@@ -385,11 +386,12 @@ impl App {
             .collect();
         // 图片目录可能是新建的，一并刷新。
         copied.extend(folder.filter(|f| !copied.is_empty() && doc_dir.as_ref() != Some(f)));
-        let snippet = paste::markdown_links_with_style(
+        let snippet = paste::markdown_links_with_options(
             doc_dir.as_deref(),
             root.as_deref(),
             &targets,
             path_style,
+            escape_url,
         );
         self.insert_snippet(snippet);
         self.files_created(copied);
@@ -426,11 +428,13 @@ impl App {
             Ok(path) => {
                 let root = self.editor.root().map(Path::to_path_buf);
                 let path_style = self.effective_image_path_style();
-                let snippet = paste::markdown_links_with_style(
+                let escape_url = self.effective_image_escape_url();
+                let snippet = paste::markdown_links_with_options(
                     Some(&dir),
                     root.as_deref(),
                     std::slice::from_ref(&path),
                     path_style,
+                    escape_url,
                 );
                 self.insert_snippet(snippet);
                 let mut created = vec![path];
@@ -548,15 +552,17 @@ impl App {
             }
             let root = self.editor.root().map(Path::to_path_buf);
             let style = self.effective_image_path_style();
+            let escape_url = self.effective_image_escape_url();
             let (tx, rx) = mpsc::channel();
             self.tasks.paste_localize_rxs.push(rx);
             self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
-                let (rewritten, created) = localize_remote_markdown_with_fetcher(
+                let (rewritten, created) = localize_remote_markdown_with_options(
                     &original,
                     &doc_dir,
                     root.as_deref(),
                     &folder,
                     style,
+                    escape_url,
                     &crate::app::import::curl_fetch_image,
                 );
                 let extra_dir = (!created.is_empty() && folder != doc_dir).then_some(folder);

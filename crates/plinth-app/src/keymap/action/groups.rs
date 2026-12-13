@@ -176,6 +176,9 @@ impl Action {
             | ExportImage
             | ExportMarkdown
             | ExportDocx
+            | ExportEpub
+            | ExportLatex
+            | ExportRtf
             | ExportLastSettings
             | OpenExportSettings
             | SyncWorkspace

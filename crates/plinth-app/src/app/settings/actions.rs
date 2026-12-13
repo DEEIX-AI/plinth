@@ -97,12 +97,21 @@ impl App {
                 normal(t!("settings-discarded-drafts-folder-btn"), true)
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::TemplatesFolder => normal(
+                t!("settings-templates-folder-btn"),
+                self.editor.root().is_some(),
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
             Setting::CleanUnusedImages => {
                 let has_scope = self.editor.root().is_some()
                     || self.editor.active().and_then(|d| d.path.as_ref()).is_some();
                 normal(t!("settings-clean-unused-images-btn"), has_scope)
             }
+            Setting::ClearRecentFiles => normal(
+                t!("settings-clear-recent-btn"),
+                !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
+            ),
             Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentCliExamples
@@ -244,6 +253,11 @@ impl App {
                 self.clean_unused_images();
                 return;
             }
+            Setting::ClearRecentFiles => {
+                self.settings.selected = setting;
+                self.clear_recent();
+                return;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => {
                 self.settings.selected = setting;
@@ -272,6 +286,12 @@ impl App {
             Setting::DiscardedDraftsFolder => {
                 self.settings.selected = setting;
                 self.open_discarded_drafts_dir();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::TemplatesFolder => {
+                self.settings.selected = setting;
+                self.open_templates_dir();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

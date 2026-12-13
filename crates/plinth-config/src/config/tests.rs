@@ -175,6 +175,7 @@ fn round_trips_through_json() {
         markdown_image_name: Some("${date}".to_string()),
         markdown_image_insert_action: Some(ImageInsertAction::CopyAlways),
         markdown_image_path_style: Some(ImagePathStyle::DotSlash),
+        markdown_escape_image_url: Some(true),
         markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
@@ -216,6 +217,7 @@ fn round_trips_through_json() {
         confirm_delete: Some(false),
         trash_destination: Some(TrashDestination::WorkspaceTrash),
         default_file_extension: Some(DefaultNoteExt::Markdown),
+        default_file_name: Some(DefaultFileName::FirstHeading),
         file_tree_sort_order: Some(FileTreeSortOrder::ModifiedDesc),
         auto_update_links_on_rename: Some(LinkUpdatePolicy::Ask),
         format_commands: BTreeMap::from([(

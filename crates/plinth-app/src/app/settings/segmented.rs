@@ -39,6 +39,10 @@ impl App {
                 .iter()
                 .position(|&ext| ext == self.default_file_extension())
                 .unwrap_or(0),
+            Setting::DefaultFileName => plinth_config::DefaultFileName::ALL
+                .iter()
+                .position(|&mode| mode == self.default_file_name())
+                .unwrap_or(0),
             Setting::AutoUpdateLinksOnRename => plinth_config::LinkUpdatePolicy::ALL
                 .iter()
                 .position(|&p| p == self.auto_update_links_policy())
@@ -201,6 +205,11 @@ impl App {
             Setting::DefaultFileExtension => {
                 if let Some(&choice) = plinth_config::DefaultNoteExt::ALL.get(index) {
                     self.set_default_file_extension(choice);
+                }
+            }
+            Setting::DefaultFileName => {
+                if let Some(&choice) = plinth_config::DefaultFileName::ALL.get(index) {
+                    self.set_default_file_name(choice);
                 }
             }
             Setting::AutoUpdateLinksOnRename => {

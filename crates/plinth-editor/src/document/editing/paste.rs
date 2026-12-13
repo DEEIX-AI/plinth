@@ -464,6 +464,17 @@ pub fn markdown_links_with_style(
     files: &[PathBuf],
     style: plinth_config::ImagePathStyle,
 ) -> Snippet {
+    markdown_links_with_options(doc_dir, root, files, style, false)
+}
+
+/// 把文件 `files` 写成 Markdown 链接；本地图片按 `style` 格式化路径，`escape_url` 为真时对图片/附件路径做百分号编码。
+pub fn markdown_links_with_options(
+    doc_dir: Option<&Path>,
+    root: Option<&Path>,
+    files: &[PathBuf],
+    style: plinth_config::ImagePathStyle,
+    escape_url: bool,
+) -> Snippet {
     let mut text = String::new();
     let mut placeholder = None;
     for (i, file) in files.iter().enumerate() {
@@ -485,7 +496,9 @@ pub fn markdown_links_with_style(
         placeholder = Some(start..start + label.chars().count());
         text.push_str("](");
         let target = if image {
-            format_link_target(doc_dir, root, file, style)
+            format_link_target_escaped(doc_dir, root, file, style, escape_url)
+        } else if escape_url {
+            percent_encode_link_path(&link_path(doc_dir, root, file))
         } else {
             escape_link_path(&link_path(doc_dir, root, file))
         };
@@ -510,7 +523,67 @@ pub fn format_link_target(
     file: &Path,
     style: plinth_config::ImagePathStyle,
 ) -> String {
-    escape_link_path(&format_link_path(doc_dir, root, file, style))
+    format_link_target_escaped(doc_dir, root, file, style, false)
+}
+
+/// 按路径风格 `style` 格式化图片或附件链接目标；`escape_url` 为真时以 `%XX` 百分号编码敏感字符。
+pub fn format_link_target_escaped(
+    doc_dir: Option<&Path>,
+    root: Option<&Path>,
+    file: &Path,
+    style: plinth_config::ImagePathStyle,
+    escape_url: bool,
+) -> String {
+    let raw = format_link_path(doc_dir, root, file, style);
+    if escape_url {
+        percent_encode_link_path(&raw)
+    } else {
+        escape_link_path(&raw)
+    }
+}
+
+/// 对相对或绝对文件路径中的空格、控制字符及 URL 敏感分隔符做 `%XX` 百分号编码。
+///
+/// 保留 `/`、Windows 盘符中的 `:`、常规 ASCII 路径字符以及非 ASCII 的 UTF-8 字符（如中文文件名），
+/// 避免生成难以阅读的十六进制长串同时确保跨平台 Markdown 解析兼容。
+pub fn percent_encode_link_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let bytes = path.as_bytes();
+    let has_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let mut out = String::with_capacity(path.len());
+    for (byte_idx, ch) in path.char_indices() {
+        if !ch.is_ascii() {
+            out.push(ch);
+            continue;
+        }
+        let b = ch as u8;
+        let keep_drive_colon = has_windows_drive && byte_idx == 1 && b == b':';
+        let encode = b.is_ascii_whitespace()
+            || b.is_ascii_control()
+            || (matches!(
+                b,
+                b'%' | b'#'
+                    | b'?'
+                    | b'('
+                    | b')'
+                    | b'<'
+                    | b'>'
+                    | b'['
+                    | b']'
+                    | b'"'
+                    | b'`'
+                    | b'\\'
+                    | b':'
+            ) && !keep_drive_colon);
+        if encode {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// 按路径风格 `style` 返回原始路径字符串（不含尖括号转义）。

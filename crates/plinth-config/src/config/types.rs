@@ -680,6 +680,29 @@ impl DefaultNoteExt {
     }
 }
 
+/// 未命名笔记首次保存时默认建议的文件名来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultFileName {
+    /// 始终使用默认名（`untitled`，默认）。
+    #[default]
+    Untitled,
+    /// 优先提取文档 YAML `title:`、首个一级/多级标题或首行文字作为建议文件名。
+    FirstHeading,
+}
+
+impl DefaultFileName {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 2] = [Self::Untitled, Self::FirstHeading];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Untitled => "untitled",
+            Self::FirstHeading => "heading",
+        }
+    }
+}
+
 /// 工作区文件树默认排序规则。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileTreeSortOrder {

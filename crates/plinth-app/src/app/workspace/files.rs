@@ -14,8 +14,12 @@ use plinth_i18n::t;
 use super::*;
 use crate::system;
 
+mod naming;
 mod pick;
 mod picker;
+
+#[cfg(test)]
+pub(crate) use naming::suggested_markdown_stem;
 
 /// 写作窗口从第一次修改计时；其他窗口在「停止输入后」从最后一次修改计时。
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -1408,16 +1412,25 @@ impl App {
         }
     }
 
-    /// 另存为沿用已有文件名，未命名的笔记默认加上 `files.defaultExtension` 指定的扩展名。
+    /// 另存为沿用已有文件名，未命名的笔记默认按 `files.defaultFileName` 和 `files.defaultExtension` 生成建议文件名。
     pub(in crate::app) fn save_as_name(&self, id: DocumentId) -> String {
         let default_ext = self.default_file_extension().dot_ext();
+        let naming = self.default_file_name();
         self.editor.document(id).map_or_else(
             || "untitled.txt".into(),
             |doc| {
                 if doc.path.is_none()
                     && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
                 {
-                    format!("untitled{default_ext}")
+                    let stem = if naming == plinth_config::DefaultFileName::FirstHeading {
+                        doc.text()
+                            .rope()
+                            .and_then(|r| naming::suggested_markdown_stem(&r.to_string()))
+                            .unwrap_or_else(|| "untitled".to_owned())
+                    } else {
+                        "untitled".to_owned()
+                    };
+                    format!("{stem}{default_ext}")
                 } else {
                     doc.name().into_owned()
                 }

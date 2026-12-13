@@ -64,6 +64,7 @@ config-bullet-marker-invalid = { $name } must be "-", "*", or "+"; ignored
 config-math-align-invalid = { $name } must be "center" or "left"; ignored
 config-trash-destination-invalid = { $name } must be "system-trash", "workspace-trash", or "permanent"; ignored
 config-default-extension-invalid = { $name } must be "md", "markdown", or "txt"; ignored
+config-default-file-name-invalid = { $name } must be "untitled" or "heading"; ignored
 config-sort-order-invalid = { $name } must be "name-asc", "name-desc", "modified-desc", or "created-desc"; ignored
 config-link-update-policy-invalid = { $name } must be "always", "ask", or "never"; ignored
 config-image-insert-action-invalid = { $name } must be "copy-external", "copy-always", or "keep-path"; ignored

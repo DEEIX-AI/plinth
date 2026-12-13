@@ -48,6 +48,12 @@ pub enum ExportFormat {
     Markdown,
     /// 经由外部 Pandoc 转换的 Word `.docx` 文档。
     Docx,
+    /// 经由外部 Pandoc 转换的 EPUB 电子书。
+    Epub,
+    /// 经由外部 Pandoc 转换的 LaTeX 源码。
+    Latex,
+    /// 经由外部 Pandoc 转换的 RTF 富文本。
+    Rtf,
 }
 
 impl ExportFormat {
@@ -59,6 +65,9 @@ impl ExportFormat {
             Self::Png => "png",
             Self::Markdown => "md",
             Self::Docx => "docx",
+            Self::Epub => "epub",
+            Self::Latex => "tex",
+            Self::Rtf => "rtf",
         }
     }
 
@@ -142,7 +151,29 @@ pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome 
         ),
         ExportFormat::Png => raster::export_png(&snapshot),
         ExportFormat::Pdf => raster::export_pdf(&snapshot),
-        ExportFormat::Docx => pandoc::export_docx(
+        ExportFormat::Docx => pandoc::export_format(
+            "docx",
+            &snapshot.source,
+            snapshot.doc_path.as_deref(),
+            &target,
+            snapshot.pandoc_path.as_deref(),
+        ),
+        ExportFormat::Epub => pandoc::export_format(
+            "epub",
+            &snapshot.source,
+            snapshot.doc_path.as_deref(),
+            &target,
+            snapshot.pandoc_path.as_deref(),
+        ),
+        ExportFormat::Latex => pandoc::export_format(
+            "latex",
+            &snapshot.source,
+            snapshot.doc_path.as_deref(),
+            &target,
+            snapshot.pandoc_path.as_deref(),
+        ),
+        ExportFormat::Rtf => pandoc::export_format(
+            "rtf",
             &snapshot.source,
             snapshot.doc_path.as_deref(),
             &target,

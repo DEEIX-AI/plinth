@@ -124,6 +124,18 @@ impl App {
         self.config.default_file_extension.unwrap_or_default()
     }
 
+    /// 返回未命名 Markdown 笔记首次保存时的默认文件名策略。
+    pub(crate) fn default_file_name(&self) -> plinth_config::DefaultFileName {
+        self.config.default_file_name.unwrap_or_default()
+    }
+
+    /// 设定未命名笔记首次保存时的默认文件名策略。
+    pub(in crate::app) fn set_default_file_name(&mut self, policy: plinth_config::DefaultFileName) {
+        self.config.default_file_name = Some(policy);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 返回工作区文件树排序规则。
     pub(crate) fn file_tree_sort_order(&self) -> plinth_config::FileTreeSortOrder {
         self.config.file_tree_sort_order.unwrap_or_default()
@@ -248,6 +260,20 @@ impl App {
             .localize_remote_images
             .or(self.config.markdown_image_localize_remote)
             == Some(true)
+    }
+
+    /// 返回当前生效的图片链接百分号编码开关（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_escape_url(&self) -> bool {
+        self.panels
+            .project_markdown
+            .escape_image_url
+            .or(self.config.markdown_escape_image_url)
+            == Some(true)
+    }
+
+    /// 返回用户配置中的「图片链接百分号编码」开关。
+    pub(crate) fn image_escape_url(&self) -> bool {
+        self.config.markdown_escape_image_url == Some(true)
     }
 
     /// 返回当前生效的拖入普通文件动作（工作区 `.plinth/config.json` 优先于全局配置）。
@@ -418,6 +444,9 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk != Some(false),
             Setting::CornerQuotes => self.config.markdown_corner_quotes == Some(true),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts != Some(false),
+            Setting::MarkdownSmartQuotes => self.smart_quotes(),
+            Setting::MarkdownSmartDashes => self.smart_dashes(),
+            Setting::MarkdownTextReplacements => self.text_replacements(),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::MarkdownTypewriterSyncFocus => {
                 self.config.markdown_typewriter_sync_focus == Some(true)
@@ -427,6 +456,7 @@ impl App {
                 self.config.markdown_paste_html_as_markdown != Some(false)
             }
             Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
+            Setting::SpellAutoCorrect => self.spell_auto_correct(),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::ConfirmDelete => self.confirm_delete_on(),
@@ -477,6 +507,7 @@ impl App {
                 self.config.terminal_shell_integration != Some(false)
             }
             Setting::ImportLocalizeImages => self.config.import_localize_images != Some(false),
+            Setting::ImageEscapeUrl => self.image_escape_url(),
             Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
             Setting::ExportPdfOutline => self.export_pdf_outline_on(),
@@ -712,6 +743,18 @@ impl App {
                 self.config.markdown_spell_check = Some(on);
                 self.preview.markdown.spell_deco_key = None;
             }
+            Setting::SpellAutoCorrect => {
+                self.config.markdown_spell_auto_correct = Some(on);
+            }
+            Setting::MarkdownSmartQuotes => {
+                self.config.markdown_smart_quotes = Some(on);
+            }
+            Setting::MarkdownSmartDashes => {
+                self.config.markdown_smart_dashes = Some(on);
+            }
+            Setting::MarkdownTextReplacements => {
+                self.config.markdown_text_replacements = Some(on);
+            }
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
@@ -722,6 +765,7 @@ impl App {
             }
             Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
             Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
+            Setting::ImageEscapeUrl => self.config.markdown_escape_image_url = Some(on),
             Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
             Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
