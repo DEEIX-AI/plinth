@@ -167,6 +167,7 @@ impl App {
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
+            ToggleHideMarkdownSyntax => self.markdown_hide_syntax(),
             MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),
             MarkdownFocusParagraph => {
                 self.config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph

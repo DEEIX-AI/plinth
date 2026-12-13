@@ -41,7 +41,7 @@ impl App {
     pub(in crate::app) fn paste(&mut self) {
         self.clear_markdown_trigger();
         match self.focus {
-            focus if focus.is_field() => {
+            focus if focus.is_field() || self.has_seamless_popover() => {
                 if let Some(content) = self.clipboard_text() {
                     self.edit_field(|field| field.insert(&content));
                 }

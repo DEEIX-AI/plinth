@@ -367,12 +367,21 @@ impl Cx<'_, '_> {
         let cell = (!content.is_empty()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
-            let mut inline = plinth_markdown::reveal::reveal_table_cell_with_options(
-                content,
-                caret,
-                preedit,
-                raw.parse_options,
-            );
+            let mut inline = if raw.hide_syntax {
+                plinth_markdown::reveal::reveal_table_cell_hidden(
+                    content,
+                    caret,
+                    preedit,
+                    raw.parse_options,
+                )
+            } else {
+                plinth_markdown::reveal::reveal_table_cell_with_options(
+                    content,
+                    caret,
+                    preedit,
+                    raw.parse_options,
+                )
+            };
             inline.source = start;
             inline
         });

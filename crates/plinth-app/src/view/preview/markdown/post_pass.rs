@@ -153,6 +153,7 @@ pub(super) fn draw_post_overlays(
     draw_broken_links(app, frame, area);
     toolbar::draw_selection_toolbar(app, frame, area);
     math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
+    super::seamless_popover::draw_seamless_popovers(app, frame, area);
 
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);

@@ -1166,6 +1166,8 @@ impl App {
             && self.panels.tree.overflow.is_none()
             && self.panels.global.overflow.is_none()
             && self.preview.markdown.diagram.is_none()
+            && !self.has_seamless_popover()
+            && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
             && !self.animating()

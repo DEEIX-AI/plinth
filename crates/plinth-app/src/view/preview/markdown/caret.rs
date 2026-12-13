@@ -84,6 +84,7 @@ pub(super) fn draw_live_caret_overlay(
     if let Some(((x, y, h), font)) = live_point.filter(|_| {
         app.focus == Focus::Editor
             && app.window.focused
+            && !app.has_seamless_popover()
             && app.active_table_selection().is_none()
             && app.active_block_selection().is_none()
             && (live_selection.is_none() || !app.preedit_at(Focus::Editor).is_empty())

@@ -65,6 +65,9 @@ impl App {
         if self.in_raw_block() {
             return;
         }
+        if !image && self.open_link_popover_for_selection() {
+            return;
+        }
         let url = self.clipboard_text();
         self.run_writing_command(
             true,

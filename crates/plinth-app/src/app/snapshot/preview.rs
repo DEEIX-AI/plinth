@@ -27,6 +27,7 @@ mod performance;
 mod properties;
 mod reading;
 mod reflow;
+mod seamless;
 mod selection;
 mod stage3;
 mod stage4;

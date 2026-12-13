@@ -102,6 +102,7 @@ impl StandaloneHost {
             mermaid_enabled: true,
             math_left_align: false,
             hide_front_matter: false,
+            hide_syntax: false,
             base_embeds_rev: 0,
         }
     }

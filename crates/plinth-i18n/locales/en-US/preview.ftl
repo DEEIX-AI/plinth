@@ -230,3 +230,19 @@ base-view-delete = Delete view
 base-embed-open = Open
 base-embed-not-found = Referenced Base file was not found
 base-embed-more = +{ $count } more notes
+
+## Syntax-hidden writing mode & popovers
+
+preview-syntax-hidden-on = Pure writing mode: Markdown syntax hidden
+preview-syntax-hidden-off = Live preview mode: show syntax at cursor
+popover-link-title = Edit Link
+popover-link-text = Text
+popover-link-url = URL
+popover-link-apply = Apply
+popover-link-copied = Link copied
+popover-link-remove = Unlink
+popover-math-title = Edit Math
+popover-math-latex = LaTeX
+popover-math-placeholder = Enter LaTeX expression…
+popover-math-apply = Apply
+popover-cancel = Cancel

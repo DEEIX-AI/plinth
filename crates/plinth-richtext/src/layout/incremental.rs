@@ -85,6 +85,7 @@ impl Laid {
                 live,
                 parsed.len,
                 parsed.parse_options,
+                key.hide_syntax,
             );
             let table_widths = input.table_widths;
             prepare_memo(input.memo, key);
@@ -273,6 +274,7 @@ impl Laid {
             live,
             parsed.len,
             parsed.parse_options,
+            key.hide_syntax,
         );
         prepare_memo(input.memo, key);
 

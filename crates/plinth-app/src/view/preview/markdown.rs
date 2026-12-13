@@ -29,6 +29,7 @@ mod line_numbers;
 mod math_preview;
 mod post_pass;
 mod resize;
+mod seamless_popover;
 mod selection;
 pub(crate) mod table;
 mod toolbar;

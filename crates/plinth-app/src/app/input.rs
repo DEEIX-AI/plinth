@@ -534,6 +534,7 @@ impl App {
             MarkdownTypewriterMode => {
                 self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             }
+            ToggleHideMarkdownSyntax => self.toggle_markdown_hide_syntax(),
             DeleteLine => editing(self, Command::DeleteLine),
             DeleteAllLeft => editing(self, Command::DeleteToLineStart),
             IndentLines => editing(self, Command::IndentLines),
@@ -830,6 +831,7 @@ impl App {
             | Action::MarkdownFocusParagraph
             | Action::MarkdownFocusSentence
             | Action::MarkdownTypewriterMode
+            | Action::ToggleHideMarkdownSyntax
             | Action::FormatCjkSpacing
             | Action::PasteAsAi
             | Action::PasteEditsFromAi

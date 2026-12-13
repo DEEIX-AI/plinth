@@ -341,6 +341,8 @@ pub enum Action {
     TogglePreview,
     /// 在 Markdown 的排版视图与源码模式之间切换。
     MarkdownSourceMode,
+    /// 在 Markdown 富文本视图中切换是否隐藏语法标记。
+    ToggleHideMarkdownSyntax,
     /// 把当前标签设为只读或恢复为可以编辑。
     ToggleReadOnly,
     /// 把窗口里的全部标签设为只读或恢复。
@@ -736,6 +738,7 @@ impl Action {
             SendToTerminal => t!("cmd-send-to-terminal"),
             TogglePreview => t!("cmd-toggle-preview"),
             MarkdownSourceMode => t!("cmd-markdown-source-mode"),
+            ToggleHideMarkdownSyntax => t!("cmd-toggle-hide-markdown-syntax"),
             ToggleReadOnly => t!("cmd-toggle-read-only"),
             ToggleReadOnlyAll => t!("cmd-toggle-read-only-all"),
         }
@@ -812,6 +815,7 @@ impl Action {
                 | MarkdownClearFormatting
                 | MarkdownFocusMode
                 | MarkdownTypewriterMode
+                | ToggleHideMarkdownSyntax
                 | MarkdownPastePlain
                 | MarkdownCopy
                 | ToggleAttribution
@@ -882,6 +886,7 @@ impl Action {
             | MarkdownImage
             | MarkdownFocusMode
             | MarkdownTypewriterMode
+            | ToggleHideMarkdownSyntax
             | MarkdownPastePlain
             | MarkdownCopy
             | MarkdownCopyPlain
@@ -1096,6 +1101,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownInsertDate,
         MarkdownClearFormatting,
         MarkdownSourceMode,
+        ToggleHideMarkdownSyntax,
         MarkdownFocusMode,
         MarkdownFocusParagraph,
         MarkdownFocusSentence,

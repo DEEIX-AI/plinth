@@ -153,6 +153,9 @@ impl App {
         if let Some(done) = self.live_fenced_backspace() {
             return done;
         }
+        if self.seamless_backspace() {
+            return true;
+        }
         if self.live_inline_pair_backspace() {
             return true;
         }
@@ -261,6 +264,9 @@ impl App {
         if self.live_fenced_delete() {
             return true;
         }
+        if self.seamless_delete() {
+            return true;
+        }
         let leaf = self.live_leaf();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -337,7 +343,10 @@ impl App {
 
     /// 处理行内定界符（`*` / `_` / `` ` `` / `~` / `$`）的跳过或自动配对。
     pub(super) fn live_inline_pair(&mut self, ch: char) -> bool {
-        if !self.markdown_auto_pair() || !self.preedit_at(Focus::Editor).is_empty() {
+        if self.markdown_hide_syntax()
+            || !self.markdown_auto_pair()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
             return false;
         }
         let leaf = self.live_leaf();
@@ -436,6 +445,10 @@ impl App {
 
     /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`、`$`）。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
+        self.parse_markdown_inline();
+        if !self.inline_format_available() || self.seamless_format(mark) {
+            return;
+        }
         self.live_format_with(|rope, selection, parsed, leaf, crlf| {
             commands::plan_inline_format_in(rope, selection, parsed, leaf, mark, crlf)
         });
