@@ -3,20 +3,20 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.0-beta.2</title>
-      <sparkle:version>0.1.0-beta.2</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.2</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.2/Plinth-0.1.0-beta.2-windows-x64-setup.exe" length="5771354" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="AMnutvucW5eEG++Zn8pYXDabO23tNJy4ZyhjhGtS5VJrpQrpwTeOSy+lcJFMhATSCvoUNCEyZ+yP7h1gZV1DAA=="/>
+      <title>0.1.0-beta.3</title>
+      <sparkle:version>0.1.0-beta.3</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.3</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.3/Plinth-0.1.0-beta.3-windows-x64-setup.exe" length="6047165" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="vgj49VYjWw/lTYWw2QgBv1xyz6gQ5koIHVLz93WEVti1J9SHK7k2iTWyhI8NXbj9QeqCH9BG6Wsv7iqusOssAw=="/>
     </item>
     <item>
-      <title>0.1.0-beta.2</title>
-      <sparkle:version>0.1.0-beta.2</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.2</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.2/Plinth-0.1.0-beta.2-windows-x64.msi" length="8106568" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="R1XRL0AC4AxCd0Y/JVIYSiPNdwMFQk+YBxcIvZUt/lFgHn1PwY+pBk4+TxEmgcqY0YyXlYDClw4Acz/kY9WMCQ=="/>
+      <title>0.1.0-beta.3</title>
+      <sparkle:version>0.1.0-beta.3</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.3</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.3/Plinth-0.1.0-beta.3-windows-x64.msi" length="8467016" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="PU8OcEV5wC1G/16YNIKcNuKr4yinMXv2WDaqQzG5LSExKNzPrPBt7vLfrvNi7kMXvwsHSdSB8HEKcPm+z9j/AQ=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: MwdjCMkt0TN2JGfCDUD4zGwZJ4xvZ2fwTDnnSZGhcrWZiTH7sfZ1d5jYTYB59Qyz+sqHWucu5cLfyULJBCyoAw==
+edSignature: VM8BRfrjbvd1pnP9pXuwz6ElG5Z5J1O4R1AC0iU9TDHwOFP6igODNFGobjRWPWbFCEvtmhYnpRxxYEMI+aNFBg==
 length: 1244
 -->
