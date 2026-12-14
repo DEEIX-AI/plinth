@@ -73,11 +73,14 @@ impl App {
         self.pointer.modality = crate::ui::InputModality::Mouse;
         let prev_top = self.pointer.mouse.1 <= TOP_BAR_END + 12.0;
         let prev_header_tools = self.closed_header_tools_present();
+        let prev_terminal_hover = self.terminal_button_present();
         self.pointer.mouse = (x, y);
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        if self.closed_header_tools_present() != prev_header_tools {
+        if self.closed_header_tools_present() != prev_header_tools
+            || self.terminal_button_present() != prev_terminal_hover
+        {
             self.track_modules();
             self.relayout();
             self.request_redraw();
@@ -86,7 +89,9 @@ impl App {
         self.track_pdf_tools(x, y);
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
-        if y >= TOP_BAR_END && self.tabs.width_lock.take().is_some() {
+        if y >= self.layout.top_bar.bottom().max(TOP_BAR_END)
+            && self.tabs.width_lock.take().is_some()
+        {
             self.request_redraw();
         }
 

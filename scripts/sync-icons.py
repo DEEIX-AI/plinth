@@ -125,8 +125,6 @@ MINGCUTE_ICONS: dict[str, str] = {
     "scissors": "design/scissors.svg",
     "search": "files/search.svg",
     "settings": "system/settings_1.svg",
-    "sidebar-close": "design/sidebar_left_close.svg",
-    "sidebar-open": "design/sidebar_left_open.svg",
     "sigma": "editing/formula.svg",
     "square-check": "editing/list_todo.svg",
     "square-chevron-right": "arrow/square_arrow_right.svg",
@@ -291,6 +289,23 @@ def custom_search_svgs() -> dict[str, tuple[str, str]]:
     }
 
 
+def derive_sidebar_toggle_svgs(panel_left_regular: str) -> dict[str, tuple[str, str]]:
+    """Derive sidebar toggle states from MingCute `layout_left` regular SVG:
+    - `sidebar-open` (sidebar collapsed): both panes hollow outline
+    - `sidebar-close` (sidebar expanded): left sidebar strip filled, right pane outline
+    """
+    left_cutout = "M5.006 5.006v13.988L8 19V5Z"
+    if left_cutout not in panel_left_regular:
+        raise RuntimeError(
+            "expected left pane subpath in `regular/panel-left.svg` not found"
+        )
+    filled_left = panel_left_regular.replace(left_cutout, "", 1)
+    return {
+        "sidebar-open": (panel_left_regular, panel_left_regular),
+        "sidebar-close": (filled_left, filled_left),
+    }
+
+
 def validate_svg(name: str, text: str) -> None:
     ET.fromstring(text)
     for forbidden in ("transform=", "clip-path"):
@@ -329,6 +344,8 @@ def main() -> None:
         synced = list(pool.map(sync_one, sorted(MINGCUTE_ICONS.items())))
 
     custom = custom_search_svgs()
+    panel_left_regular = (REGULAR_DIR / "panel-left.svg").read_text(encoding="utf-8")
+    custom.update(derive_sidebar_toggle_svgs(panel_left_regular))
     for stem, (reg_svg, fil_svg) in sorted(custom.items()):
         validate_svg(f"regular/{stem}.svg", reg_svg)
         validate_svg(f"filled/{stem}.svg", fil_svg)
@@ -337,7 +354,7 @@ def main() -> None:
 
     print(
         f"Synced {len(synced)} MingCute {MINGCUTE_VERSION} icons + "
-        f"{len(custom)} custom search glyphs into regular/ and filled/ "
+        f"{len(custom)} custom/derived glyphs into regular/ and filled/ "
         f"({len(synced) + len(custom)} total pairs)."
     )
 

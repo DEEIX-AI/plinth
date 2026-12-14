@@ -410,8 +410,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = app.layout.tabs;
     let card = app.layout.card.w > 0.0;
-    let outer_card = card && area.y < 1.0;
     let style = tab_style(app);
+    let outer_card = card && style == plinth_config::TabStyle::Joined;
+    let inside_card = card && style == plinth_config::TabStyle::Pill;
     let (top, tab_h) = match style {
         plinth_config::TabStyle::Joined => {
             let inset = if outer_card {
@@ -423,13 +424,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             };
             (area.y + inset, (area.h - inset).max(0.0))
         }
-        _ => {
+        plinth_config::TabStyle::Pill => {
             let h = PILL_TAB_H.min(area.h);
-            let y = if outer_card {
-                6.0
-            } else {
-                area.y + (area.h - h) / 2.0
-            };
+            let y = area.y + (area.h - h) * 0.5;
             (y, h)
         }
     };
@@ -440,7 +437,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     app.note_opened_tabs();
-    let strip_bg = if !card {
+    let strip_bg = if inside_card {
+        p.editor_bg
+    } else if !card {
         p.secondary_bg()
     } else {
         crate::view::workspace_sidebar_bg(app)
@@ -591,16 +590,23 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
         let clip = tab.intersect(view);
         frame.with_opacity(opacity, |frame| {
-            if ghost.active && style == plinth_config::TabStyle::Joined {
-                let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
-                draw_connected_tab_fill(
-                    frame,
-                    full,
-                    p.editor_bg,
-                    p.chrome_border(),
-                    clip,
-                    flare_clip,
-                );
+            if ghost.active {
+                match style {
+                    plinth_config::TabStyle::Joined => {
+                        let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
+                        draw_connected_tab_fill(
+                            frame,
+                            full,
+                            p.editor_bg,
+                            p.chrome_border(),
+                            clip,
+                            flare_clip,
+                        );
+                    }
+                    plinth_config::TabStyle::Pill => {
+                        frame.rect_clipped(tab, p.tab_fill, PILL_TAB_RADIUS, clip);
+                    }
+                }
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
             let text_x = draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0;
@@ -627,8 +633,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 竖线跟随右侧标签绘制在其左边的间距正中，让位动画中随标签一起滑动。
-        if style == plinth_config::TabStyle::Joined && index > 0 && plain(index) && plain(index - 1)
-        {
+        if index > 0 && plain(index) && plain(index - 1) {
             let line = Rect::new(
                 left - TAB_GAP / 2.0 - 0.5,
                 top + (tab_h - TAB_DIVIDER) / 2.0,
@@ -764,7 +769,11 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     }
     let p = &app.palette;
     let enabled = app.terminal_enabled();
-    let opacity = app.motion.module_fx.terminal.opacity(enabled);
+    let opacity =
+        app.motion.module_fx.terminal.opacity(enabled) * app.terminal_button_hover_opacity();
+    if opacity <= 0.005 {
+        return;
+    }
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
     let open = app.terminal.open;
     let pressed = enabled && open;
@@ -774,12 +783,13 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     } else {
         disabled_input()
     };
+    let clip = button.intersect(app.layout.window);
     frame.with_opacity(opacity * dim, |frame| {
         draw_cpui_icon_button(
             frame,
             basis,
             button,
-            app.layout.window,
+            clip,
             input,
             pressed.then_some(p.sidebar_selected()),
             enabled.then_some(p.hover),
@@ -792,7 +802,6 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
                 });
             },
         );
-        let clip = button.intersect(app.layout.window);
         let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
         if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
             let dot = if failed { p.error } else { p.accent };
@@ -933,10 +942,12 @@ fn draw_tab(
         tab
     };
 
+    let tab_radius = if joined { RADIUS_TAB } else { PILL_TAB_RADIUS };
+
     if active {
         match style {
             plinth_config::TabStyle::Joined => {
-                let border = if app.layout.card.w > 0.0 {
+                let border = if app.layout.card.w > 0.0 && app.layout.card_radius > 0.25 {
                     Color::hex(0).alpha(0.0)
                 } else {
                     p.chrome_border()
@@ -944,27 +955,23 @@ fn draw_tab(
                 draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, flare_clip);
             }
             plinth_config::TabStyle::Pill => {
-                let left_pad = if app.tabs.scroll <= 0.5 { 8.0 } else { 0.0 };
-                let clip_x = (view.x - left_pad).max(0.0);
-                let clip_bottom = app.layout.card.y.max(app.layout.top_bar.bottom());
-                let shadow_clip = Rect::new(
-                    clip_x,
-                    0.0,
-                    (view.right() + 8.0 - clip_x).max(0.0),
-                    clip_bottom,
-                );
-                draw_pill_tab_fill(frame, p, tab, view, shadow_clip);
+                let fill = if behind {
+                    p.tab_fill.alpha(p.tab_fill.a * 0.65)
+                } else {
+                    p.tab_fill
+                };
+                frame.rect_clipped(tab, fill, PILL_TAB_RADIUS, view);
             }
         }
     } else if marked {
         frame.rect_clipped(
             soft,
             p.tab_fill.alpha(p.tab_fill.a * 0.65),
-            RADIUS_TAB,
+            tab_radius,
             view,
         );
     } else if hovered {
-        frame.rect_clipped(soft, p.tab_strip_hover(), RADIUS_TAB, view);
+        frame.rect_clipped(soft, p.tab_strip_hover(), tab_radius, view);
     }
 
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
@@ -1096,8 +1103,11 @@ fn draw_tab(
     TabHit { index, tab, close }
 }
 
-/// 胶囊样式与卡片内样式中每个标签的高度（逻辑像素）。
-const PILL_TAB_H: f32 = 28.0;
+/// 胶囊样式中每个标签的高度（逻辑像素），在 `38 px` 卡片内顶栏中形成对称的 `6 px` 上下左右留白。
+const PILL_TAB_H: f32 = TAB_HEIGHT;
+
+/// 胶囊样式在 `10 px` 卡片圆角内保持同心感（`6 px` 内边距）的圆角半径（逻辑像素）。
+const PILL_TAB_RADIUS: f32 = 7.0;
 
 /// 当前实际生效的标签样式：只有浮起卡片布局才按设置切换，贴边布局（分屏、传统模式）始终为连体。
 fn tab_style(app: &App) -> plinth_config::TabStyle {
@@ -1106,32 +1116,6 @@ fn tab_style(app: &App) -> plinth_config::TabStyle {
     } else {
         plinth_config::TabStyle::Joined
     }
-}
-
-/// 绘制胶囊样式的当前标签：纸面色圆角底，外侧用高斯柔影表现悬浮层次，不画边框。
-fn draw_pill_tab_fill(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    tab: Rect,
-    clip: Rect,
-    shadow_clip: Rect,
-) {
-    let covered = frame.covered(tab, RADIUS_TAB);
-    let contact = Color::hex(0x000000).alpha(if p.dark { 0.14 } else { 0.020 });
-    let drop = Color::hex(0x000000).alpha(if p.dark { 0.22 } else { 0.032 });
-    let outline = icons::rounded_outline(
-        tab.x - 0.5,
-        tab.y - 0.5,
-        tab.w + 1.0,
-        tab.h + 1.0,
-        RADIUS_TAB + 0.5,
-    );
-    frame.within(shadow_clip, |frame| {
-        frame.shadow(tab, RADIUS_TAB, 2.0, 0.5, contact, Some(covered));
-        frame.shadow(tab, RADIUS_TAB, 5.0, 1.0, drop, Some(covered));
-        frame.stroke(&outline, 1.0, p.floating_card_border(), shadow_clip);
-    });
-    frame.rect_clipped(tab, p.editor_bg, RADIUS_TAB, clip);
 }
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，

@@ -394,7 +394,7 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     frame.stroke(&lines, STROKE, color, clip);
 }
 
-/// 绘制侧栏开关图标（MingCute `sidebar_left_close` / `sidebar_left_open`）。
+/// 绘制侧栏开关图标（MingCute `layout_left`：侧栏展开时左栏实底填充，收起时线框镂空）。
 pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
     let icon = if open {
         UiIcon::SidebarClose

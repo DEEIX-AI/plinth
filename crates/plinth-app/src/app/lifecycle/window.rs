@@ -37,6 +37,7 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         let prev_header_tools = self.closed_header_tools_present();
+        let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
@@ -45,7 +46,9 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
-        if self.closed_header_tools_present() != prev_header_tools {
+        if self.closed_header_tools_present() != prev_header_tools
+            || self.terminal_button_present() != prev_terminal_hover
+        {
             self.track_modules();
             self.relayout();
             self.request_redraw();
@@ -319,17 +322,24 @@ impl App {
     }
 
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
+    ///
+    /// 写作工作区收起侧栏且仅余单个未固定文档时，即使设为「始终显示」也收敛为单行极简顶栏。
     pub(crate) fn tab_strip_shown(&self) -> bool {
         if self.window.standalone_doc || self.editor.tabs().is_empty() {
             return false;
         }
+        let multi_needed = self.editor.tab_count() > 1
+            || self.editor.panes.is_split()
+            || self.editor.tabs().iter().any(|d| d.is_pinned());
         match self.effective_tab_bar_mode() {
-            plinth_config::TabBarMode::Always => true,
-            plinth_config::TabBarMode::MultiOnly => {
-                self.editor.tab_count() > 1
-                    || self.editor.panes.is_split()
-                    || self.editor.tabs().iter().any(|d| d.is_pinned())
+            plinth_config::TabBarMode::Always => {
+                if self.writing_workspace() && !self.sidebar_open() {
+                    multi_needed
+                } else {
+                    true
+                }
             }
+            plinth_config::TabBarMode::MultiOnly => multi_needed,
         }
     }
 
