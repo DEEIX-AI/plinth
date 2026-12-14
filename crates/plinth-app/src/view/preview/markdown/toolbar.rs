@@ -86,7 +86,9 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
             (false, false) => p.text_muted,
         };
         let center = (button.x + BUTTON / 2.0, button.y + BUTTON / 2.0);
-        icons::writing(frame, center, tool.glyph(), color, card);
+        icons::with_emphasized(on, || {
+            icons::writing(frame, center, tool.glyph(), color, card);
+        });
         app.hits.selection_tools.push((button, tool));
         x += BUTTON + GAP;
     }

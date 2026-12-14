@@ -447,7 +447,7 @@ fn draw_level(
             let hovered = level.hover == Some(i);
             let add_folder_action = workspace
                 && !hovered
-                && icon == Some(MenuIcon::Anchor(crate::icons::LucideIcon::FolderPlus));
+                && icon == Some(MenuIcon::Anchor(crate::icons::UiIcon::FolderPlus));
             let (ink, dim) = if hovered && !workspace {
                 band_ink(p)
             } else if add_folder_action {
@@ -503,25 +503,27 @@ fn draw_level(
                         let (w, h) = icon.size();
                         let x = CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0;
                         let at = (row_ref.x + x, cy - h / 2.0);
-                        if let MenuIcon::Anchor(lucide) = icon {
-                            let color = if hovered || (enabled && destructive) {
-                                ink
-                            } else if enabled {
-                                muted_color
+                        icons::with_emphasized(hovered || checked, || {
+                            if let MenuIcon::Anchor(icon) = icon {
+                                let color = if hovered || (enabled && destructive) {
+                                    ink
+                                } else if enabled {
+                                    muted_color
+                                } else {
+                                    dim_color
+                                };
+                                icons::ui(
+                                    frame,
+                                    icon,
+                                    (at.0 + w / 2.0, at.1 + h / 2.0),
+                                    14.0,
+                                    color,
+                                    clip,
+                                );
                             } else {
-                                dim_color
-                            };
-                            icons::lucide(
-                                frame,
-                                lucide,
-                                (at.0 + w / 2.0, at.1 + h / 2.0),
-                                14.0,
-                                color,
-                                clip,
-                            );
-                        } else {
-                            app.draw_menu_icon(frame, icon, at, clip);
-                        }
+                                app.draw_menu_icon(frame, icon, at, clip);
+                            }
+                        });
                     }
                 },
             );
@@ -631,14 +633,16 @@ fn draw_level(
                         move |frame, slot, clip| {
                             let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
                             let cy = icon_center_y(app, row_ref, size);
-                            icons::lucide(
-                                frame,
-                                crate::icons::LucideIcon::Pin,
-                                (slot.right() - 7.0, cy),
-                                12.0,
-                                dim,
-                                clip,
-                            );
+                            icons::with_emphasized(true, || {
+                                icons::ui(
+                                    frame,
+                                    crate::icons::UiIcon::Pin,
+                                    (slot.right() - 7.0, cy),
+                                    12.0,
+                                    dim,
+                                    clip,
+                                );
+                            });
                         },
                     ));
                 } else {
@@ -658,14 +662,16 @@ fn draw_level(
                     move |frame, slot, clip| {
                         let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
                         let cy = icon_center_y(app, row_ref, size);
-                        icons::lucide(
-                            frame,
-                            crate::icons::LucideIcon::Pin,
-                            (slot.right() - 7.0, cy),
-                            12.0,
-                            dim,
-                            clip,
-                        );
+                        icons::with_emphasized(true, || {
+                            icons::ui(
+                                frame,
+                                crate::icons::UiIcon::Pin,
+                                (slot.right() - 7.0, cy),
+                                12.0,
+                                dim,
+                                clip,
+                            );
+                        });
                     },
                 ));
             }

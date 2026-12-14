@@ -4,11 +4,11 @@ use super::*;
 use crate::app::workspace::notebook::SidebarTarget;
 use plinth_i18n::t;
 
-pub(super) fn outline_tab_icon(app: &App) -> icons::LucideIcon {
+pub(super) fn outline_tab_icon(app: &App) -> icons::UiIcon {
     if app.window.app_menu {
-        icons::LucideIcon::ListTree
+        icons::UiIcon::ListTree
     } else {
-        icons::LucideIcon::List
+        icons::UiIcon::List
     }
 }
 
@@ -33,7 +33,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         } else {
             p.chrome_icon()
         };
-        icons::lucide(
+        icons::ui(
             frame,
             outline_tab_icon(app),
             center(outline),
@@ -72,18 +72,20 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
         let cy = center(switcher).1;
         let kind_icon = match app.workspace_menu_icon_kind(root) {
-            crate::app::WorkspaceMenuIcon::Builtin => (icons::LucideIcon::Bookmark, p.accent),
-            crate::app::WorkspaceMenuIcon::Cloud => (icons::LucideIcon::Cloud, p.accent),
-            crate::app::WorkspaceMenuIcon::Local => (icons::LucideIcon::Folder, p.text_muted),
+            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Bookmark, p.accent),
+            crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.accent),
+            crate::app::WorkspaceMenuIcon::Local => (icons::UiIcon::Folder, p.text_muted),
         };
-        icons::lucide(
-            frame,
-            kind_icon.0,
-            (switcher.x + 12.0, cy),
-            14.5,
-            kind_icon.1,
-            switcher,
-        );
+        icons::with_emphasized(true, || {
+            icons::ui(
+                frame,
+                kind_icon.0,
+                (switcher.x + 12.0, cy),
+                14.5,
+                kind_icon.1,
+                switcher,
+            );
+        });
 
         let size = app.fonts.ui;
         let name_x = switcher.x + 25.0;
@@ -132,7 +134,9 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         } else {
             p.chrome_icon()
         };
-        icons::compose_new(frame, center(new_menu), color, new_menu);
+        icons::with_emphasized(new_open, || {
+            icons::compose_new(frame, center(new_menu), color, new_menu);
+        });
     }
 
     let search = nav.search;
@@ -142,9 +146,9 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(search, fill, 8.0, clip);
         let cy = center(search).1;
         let icon_color = if hovered { p.text } else { p.text_dim };
-        icons::lucide(
+        icons::ui(
             frame,
-            icons::LucideIcon::Search,
+            icons::UiIcon::Search,
             (search.x + 14.0, cy),
             13.5,
             icon_color,
@@ -318,23 +322,27 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             }
             let cy = center(*row).1;
             if *is_dir {
-                icons::lucide(
-                    frame,
-                    icons::LucideIcon::Folder,
-                    (row.x + 13.0, cy),
-                    13.5,
-                    p.accent,
-                    *row,
-                );
+                icons::with_emphasized(true, || {
+                    icons::ui(
+                        frame,
+                        icons::UiIcon::Folder,
+                        (row.x + 13.0, cy),
+                        13.5,
+                        p.accent,
+                        *row,
+                    );
+                });
             } else {
                 let icon_color = if active { p.accent } else { p.text_muted };
-                icons::file(
-                    frame,
-                    (row.x + 13.0 - icons::FILE_WIDTH * 0.5, (cy - 7.5).round()),
-                    crate::icons::FileGlyph::Text,
-                    icon_color,
-                    *row,
-                );
+                icons::with_emphasized(active, || {
+                    icons::file(
+                        frame,
+                        (row.x + 13.0 - icons::FILE_WIDTH * 0.5, (cy - 7.5).round()),
+                        crate::icons::FileGlyph::Text,
+                        icon_color,
+                        *row,
+                    );
+                });
             }
             let label_cow = if *is_dir {
                 plinth_editor::display_name(path)
@@ -414,14 +422,14 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             nav.new_folder,
             SidebarTarget::NewFolder,
             false,
-            icons::LucideIcon::FolderPlus,
+            icons::UiIcon::FolderPlus,
             13.5_f32,
         ),
         (
             nav.tree_menu,
             SidebarTarget::TreeMenu,
             tools_open,
-            icons::LucideIcon::ArrowUpNarrowWide,
+            icons::UiIcon::ArrowUpNarrowWide,
             13.5_f32,
         ),
         (
@@ -429,9 +437,9 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             SidebarTarget::ViewModeToggle,
             flat,
             if flat {
-                icons::LucideIcon::FolderTree
+                icons::UiIcon::FolderTree
             } else {
-                icons::LucideIcon::LayoutList
+                icons::UiIcon::LayoutList
             },
             13.5_f32,
         ),
@@ -440,9 +448,9 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             SidebarTarget::CollapseAll,
             false,
             if app.tree_has_expanded_folders() {
-                icons::LucideIcon::ChevronsDownUp
+                icons::UiIcon::ChevronsDownUp
             } else {
-                icons::LucideIcon::ChevronsUpDown
+                icons::UiIcon::ChevronsUpDown
             },
             13.5_f32,
         ),
@@ -460,7 +468,9 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
         } else {
             p.text_dim
         };
-        icons::lucide(frame, icon, center(rect), size, color, rect);
+        icons::with_emphasized(pressed, || {
+            icons::ui(frame, icon, center(rect), size, color, rect);
+        });
     }
 }
 
@@ -494,14 +504,16 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             let hovered = app.shell_hovered(settings, clip);
             draw_button(frame, p, settings, clip, hovered, false);
             let color = if hovered { p.text } else { p.text_muted };
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Settings,
-                (settings.x + 12.0, center(settings).1),
-                14.5,
-                color,
-                settings,
-            );
+            icons::with_emphasized(app.settings.open, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Settings,
+                    (settings.x + 12.0, center(settings).1),
+                    14.5,
+                    color,
+                    settings,
+                );
+            });
             let text_x = settings.x + 24.0;
             let text_w = (settings.right() - 8.0 - text_x).max(0.0);
             let label = ellipsize(frame, t!("settings-title"), app.fonts.ui, text_w);
@@ -532,7 +544,9 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
     let tile_outline = icons::rounded_outline(tile.x, tile.y, tile.w, tile.h, 8.0);
     frame.stroke(&tile_outline, 1.0, p.chrome_border(), clip);
-    icons::folder_small(frame, center(tile), p.accent, clip);
+    icons::with_emphasized(true, || {
+        icons::folder_small(frame, center(tile), p.accent, clip);
+    });
 
     let text = t!("workspace-notebook-open-folder");
     let button = open;

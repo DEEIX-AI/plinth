@@ -7,7 +7,7 @@ use crate::app::preview::markdown::seamless::{
     LinkHoverAction, LinkPopoverAction, LinkPopoverField, MathPopoverAction,
 };
 use crate::app::{App, Focus};
-use crate::icons::{self, LucideIcon};
+use crate::icons::{self, UiIcon};
 use crate::theme::{RADIUS_POPUP, RADIUS_ROW};
 use crate::ui::{PopoverOptions, place_below_or_above};
 use crate::view::fields::draw_bar_field;
@@ -198,11 +198,11 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         frame.rect_clipped(open_rect, p.hover, RADIUS_ROW, card);
     }
     let lead_icon = if hover.url.starts_with('#') || hover.url.starts_with("./") {
-        LucideIcon::Link
+        UiIcon::Link
     } else {
-        LucideIcon::Globe
+        UiIcon::Globe
     };
-    icons::lucide(
+    icons::ui(
         frame,
         lead_icon,
         (open_rect.x + 13.0, open_rect.y + HOVER_ICON_BTN * 0.5),
@@ -285,9 +285,9 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 card,
             );
         }
-        icons::lucide(
+        icons::ui(
             frame,
-            LucideIcon::Trash2,
+            UiIcon::Trash2,
             (
                 unlink_rect.x + HOVER_ICON_BTN * 0.5,
                 unlink_rect.y + HOVER_ICON_BTN * 0.5,

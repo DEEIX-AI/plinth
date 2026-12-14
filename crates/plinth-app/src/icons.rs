@@ -1,14 +1,12 @@
-//! 界面图标：用圆角矩形和描边在运行时绘制，不依赖图片资源。
-//!
-//! 所有图标共用一套线条风格，与顶栏的分段控件、文件树的折叠箭头相同：圆头描边，笔宽
-//! `STROKE`，小图标里的记号用 `GLYPH_STROKE`；只有行号栏的书签（标记）与「外观」的半个圆面
-//! 为实心。
+//! 界面图标：主体采用双变体矢量图标（`MingCute` v1.60 与自定义搜索图标），少数随动画
+//! 连续旋转或按像素对齐绘制的微小几何记号（折叠箭头、进度环、缩放按钮、行号书签）保留
+//! 运行时 `frame.stroke` 绘制。
 //!
 //! 图标尺寸以「宽×高」标注，单位为逻辑像素。多数图标以中心点定位；文件、目录、新建文件与文档
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
-mod lucide;
+mod registry;
 mod search;
 mod settings;
 mod svg;
@@ -16,7 +14,7 @@ mod symbols;
 mod writing;
 
 pub use files::*;
-pub use lucide::{LucideIcon, draw as lucide};
+pub use registry::{UiIcon, draw as ui, draw_semantic as ui_semantic, set_style, with_emphasized};
 pub use search::*;
 pub use settings::*;
 pub use symbols::*;
@@ -33,17 +31,8 @@ pub(crate) use plinth_render::rounded_outline;
 /// 顶栏、目录、新建文件、工具栏图标与文件内的记号共用该笔宽，并排放在同一行时笔画粗细一致。
 /// 取值为调参结果：笔宽在 1.25 逻辑像素时，圆头描边在 1 倍与 2 倍像素密度下都不出现断点。
 const STROKE: f32 = 1.25;
-/// 文件图标纸面上记号的笔宽（逻辑像素），等于 `STROKE`。
+/// 全字匹配托架等描边记号的笔宽（逻辑像素），等于 `STROKE`。
 const GLYPH_STROKE: f32 = STROKE;
-/// 文件图标的记号相对设计稿放大的倍数（无单位）。
-///
-/// 设计稿的格子为 ±3.5 逻辑像素；按该倍数放大后记号约 11 逻辑像素见方，与目录图标的外形尺寸
-/// 相同。取值为调参结果：放大到该倍数时记号在图标纸面内留出约 1 逻辑像素的边距。
-const MARK_SCALE: f32 = 1.55;
-/// 文件图标记号里圆点的直径（逻辑像素）。
-///
-/// 约为 `STROKE` 的两倍：记号按 `MARK_SCALE` 放大后仍能分辨出一个实心圆点。
-const DOT: f32 = 2.4;
 /// 箭头（折叠展开、路径分隔、下拉）的笔宽（逻辑像素）。
 ///
 /// 箭头只有两笔，按 `STROKE` 绘制时视觉重量高于同一行的文字，因此单独取更细的笔宽；取值为
@@ -148,70 +137,39 @@ pub fn collapse(
     frame.stroke(&edge, CHEVRON_STROKE, color, clip);
 }
 
-/// 绘制弹出菜单按钮右端上下排列的一对小箭头，整体宽 6、高 8 逻辑像素。
-pub fn up_down(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (w, h, gap) = (3.0, 2.5, 1.5);
-    let lines = [
-        Stroke::Line(cx - w, cy - gap, cx, cy - gap - h),
-        Stroke::Line(cx, cy - gap - h, cx + w, cy - gap),
-        Stroke::Line(cx - w, cy + gap, cx, cy + gap + h),
-        Stroke::Line(cx, cy + gap + h, cx + w, cy + gap),
-    ];
-    frame.stroke(&lines, CHEVRON_STROKE, color, clip);
+/// 绘制弹出菜单按钮右端上下排列的一对小箭头（MingCute `chevrons_up_down`）。
+pub fn up_down(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::ChevronsUpDown, center, 13.0, color, clip);
 }
 
-/// 绘制外链箭头，9×9：指向右上方的箭头，表示在浏览器中打开。
-pub fn external(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let r = 3.5;
-    let lines = [
-        Stroke::Line(cx - r, cy + r, cx + r, cy - r),
-        Stroke::Line(cx - 1.0, cy - r, cx + r, cy - r),
-        Stroke::Line(cx + r, cy - r, cx + r, cy + 1.0),
-    ];
-    frame.stroke(&lines, CHEVRON_STROKE, color, clip);
+/// 绘制外链箭头（MingCute `external_link`），表示在浏览器中打开。
+pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::ExternalLink, center, 13.5, color, clip);
 }
 
-/// 绘制提醒图标，12×11：三角形内一个感叹号。
-pub fn warning(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (top, bottom, half) = (cy - 5.0, cy + 4.5, 5.5);
-    let edges = [
-        Stroke::Line(cx, top, cx + half, bottom),
-        Stroke::Line(cx + half, bottom, cx - half, bottom),
-        Stroke::Line(cx - half, bottom, cx, top),
-        Stroke::Line(cx, cy - 1.5, cx, cy + 1.0),
-    ];
-    frame.stroke(&edges, GLYPH_STROKE, color, clip);
-    frame.rect_clipped(Rect::new(cx - 0.75, cy + 2.25, 1.5, 1.5), color, 0.75, clip);
+/// 绘制提醒图标（MingCute `warning`）。
+pub fn warning(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui_semantic(frame, UiIcon::Warning, center, 14.0, color, clip);
 }
 
-/// 绘制信息图标（Lucide `info`），与 [`warning`] 同列使用。
+/// 绘制信息图标（MingCute `information`），与 [`warning`] 同列使用。
 pub fn info(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Info, center, 13.5, color, clip);
+    ui(frame, UiIcon::Info, center, 13.5, color, clip);
 }
 
-/// 绘制完成图标，11×11：圆圈内一个勾。
-pub fn done(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let shapes = [
-        Stroke::Circle(cx, cy, RING),
-        Stroke::Line(cx - 2.5, cy + 0.25, cx - 0.75, cy + 2.0),
-        Stroke::Line(cx - 0.75, cy + 2.0, cx + 2.5, cy - 1.75),
-    ];
-    frame.stroke(&shapes, GLYPH_STROKE, color, clip);
+/// 绘制完成图标（MingCute `check_circle`）。
+pub fn done(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui_semantic(frame, UiIcon::CheckCircle, center, 13.5, color, clip);
 }
 
-/// 绘制出错图标，11×11：圆圈内一个感叹号。
-pub fn error(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let shapes = [
-        Stroke::Circle(cx, cy, RING),
-        Stroke::Line(cx, cy - 2.75, cx, cy + 0.5),
-    ];
-    frame.stroke(&shapes, GLYPH_STROKE, color, clip);
-    frame.rect_clipped(Rect::new(cx - 0.75, cy + 1.5, 1.5, 1.5), color, 0.75, clip);
+/// 绘制出错图标（MingCute `close_circle`）。
+pub fn error(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui_semantic(frame, UiIcon::CloseCircle, center, 13.5, color, clip);
 }
 
-/// 绘制关闭图标（×），`size` 是叉的边长。
+/// 绘制关闭图标（MingCute `close`），`size` 是叉的边长。
 pub fn close(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::X, (cx, cy), size * 1.3, color, clip);
+    ui(frame, UiIcon::X, (cx, cy), size * 1.3, color, clip);
 }
 
 /// 绘制窗口的最小化图标：一条横线，`size` 是线长。
@@ -255,14 +213,14 @@ pub fn maximize(
     frame.stroke_snapped(&back, STROKE, color, clip);
 }
 
-/// 绘制加号，`size` 是边长。
+/// 绘制加号，`size` 是边长（MingCute `add`）。
 pub fn plus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Plus, (cx, cy), size * 1.4, color, clip);
+    ui(frame, UiIcon::Plus, (cx, cy), size * 1.4, color, clip);
 }
 
-/// 绘制减号（Lucide `minus`），尺寸按与 [`plus`] 对称的方式缩放。
+/// 绘制减号（MingCute `minimize`），尺寸按与 [`plus`] 对称的方式缩放。
 pub fn minus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Minus, (cx, cy), size * 1.4, color, clip);
+    ui(frame, UiIcon::Minus, (cx, cy), size * 1.4, color, clip);
 }
 
 /// 至多 `N` 个笔画的定长缓冲，用于在栈上拼接一个图标的笔画。
@@ -290,69 +248,42 @@ impl<const N: usize> Strokes<N> {
         }
     }
 
-    fn extend(&mut self, strokes: impl IntoIterator<Item = Stroke>) {
-        strokes.into_iter().for_each(|s| self.push(s));
-    }
-
     fn as_slice(&self) -> &[Stroke] {
         &self.items[..self.len]
     }
 }
 
-/// 把若干组笔画依次接成一组 `N` 个笔画的缓冲。
-fn joined<const N: usize>(parts: &[&[Stroke]]) -> Strokes<N> {
-    let mut out = Strokes::new();
-    for part in parts {
-        out.extend(part.iter().copied());
-    }
-    out
-}
-
-// 文件树工具栏的五个图标都是线条图标：笔宽相同，外形约 12×12，并排放置时粗细和大小一致。
-
 /// 工具栏图标的笔宽（逻辑像素），等于 `STROKE`。
 const RING_STROKE: f32 = STROKE;
-/// 刷新与定位图标中圆的半径（逻辑像素）。
-///
-/// 工具栏其余图标的外形按该圆的直径（11 逻辑像素）确定大小，使并排显示的工具栏图标尺寸一致；
-/// 刷新与历史图标在同一个圆上绘制，路径与箭头按该半径计算。
+/// 进度环与旋转刷新弧的半径（逻辑像素）。
 const RING: f32 = 5.5;
 
-/// 绘制「新建文件」图标（Lucide `file-plus`）。
+/// 绘制「新建文件」图标（MingCute `file_new`）。
 pub fn add_file(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::FilePlus, center, 14.5, color, clip);
+    ui(frame, UiIcon::FilePlus, center, 14.5, color, clip);
 }
 
-/// 绘制「新建目录」图标（Lucide `folder-plus`）。
+/// 绘制「新建目录」图标（MingCute `new_folder`）。
 pub fn add_folder(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::FolderPlus, center, 15.0, color, clip);
+    ui(frame, UiIcon::FolderPlus, center, 15.0, color, clip);
 }
 
-/// 绘制「刷新」图标（Lucide `refresh-cw`）。
+/// 绘制「刷新」图标（MingCute `refresh_2`）。
 pub fn refresh(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::RefreshCw, center, 14.0, color, clip);
+    ui(frame, UiIcon::RefreshCw, center, 14.0, color, clip);
 }
 
 /// 回车图标的宽度（逻辑像素）。
 pub const RETURN_KEY_WIDTH: f32 = 10.0;
 
-/// 绘制回车键（↩）图标，约 10×9：从右上方向下，再折向左，末端为箭头。
-pub fn return_key(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let half = RETURN_KEY_WIDTH / 2.0;
-    let (right, left, top, bottom) = (cx + half, cx - half, cy - 4.5, cy + 2.0);
-    let arm = 2.5;
-    let shapes = [
-        Stroke::Line(right, top, right, bottom),
-        Stroke::Line(right, bottom, left, bottom),
-        Stroke::Line(left, bottom, left + arm, bottom - arm),
-        Stroke::Line(left, bottom, left + arm, bottom + arm),
-    ];
-    frame.stroke_snapped(&shapes, RING_STROKE, color, clip);
+/// 绘制回车键（↩）图标（MingCute `corner_down_left`）。
+pub fn return_key(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::CornerDownLeft, center, 13.5, color, clip);
 }
 
-/// 绘制「下载」图标（Lucide `download`）。
+/// 绘制「下载」图标（MingCute `download_2`）。
 pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Download, center, 13.5, color, clip);
+    ui(frame, UiIcon::Download, center, 13.5, color, clip);
 }
 
 /// 绘制进度环，直径 11，和「刷新」图标的圆一样大：淡色 `track` 的整圆上，从 12 点钟起顺时针
@@ -423,60 +354,34 @@ pub fn refresh_turned(
     frame.stroke_snapped(&shapes, RING_STROKE, color, clip);
 }
 
-/// 绘制「全部折叠」图标（Lucide `chevrons-down-up`）。
+/// 绘制「全部折叠」图标（MingCute `chevrons_down_up`）。
 pub fn collapse_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::ChevronsDownUp, center, 14.5, color, clip);
+    ui(frame, UiIcon::ChevronsDownUp, center, 14.5, color, clip);
 }
 
-/// 绘制「定位当前文件」图标（Lucide `crosshair`）。
+/// 绘制「定位当前文件」图标（MingCute `aiming_2`）。
 pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Crosshair, center, 14.5, color, clip);
+    ui(frame, UiIcon::Crosshair, center, 14.5, color, clip);
 }
 
-/// 绘制「以列表显示」图标（Lucide `list`）。
+/// 绘制「以列表显示」图标（MingCute `list_check_3`）。
 pub fn list_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::List, center, 14.5, color, clip);
+    ui(frame, UiIcon::List, center, 14.5, color, clip);
 }
 
-/// 绘制「更多操作」图标（Lucide `ellipsis`）。
+/// 绘制「更多操作」图标（MingCute `more_1`）。
 pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Ellipsis, center, 15.0, color, clip);
+    ui(frame, UiIcon::Ellipsis, center, 15.0, color, clip);
 }
 
-/// 绘制侧栏「文件」视图图标，约 13×14：线条风格（笔宽 `STROKE`，与顶栏其他图标一致），图形为
-/// 前后叠放的两张纸。前面一张是完整的圆角框，内部两道较短的水平线表示文字行；后面一张错开在
-/// 左上方，只露出上边和左边一段，两端为圆头。
-///
-/// 两张纸相距 2 逻辑像素，文字行短于纸边，因此该图标与笔画数同为两三笔的 `search`、`git` 并排
-/// 时视觉重量相当。
-///
-/// `scale` 是相对原大小的缩放倍数（视图切换中的小号图标传入小于 1 的值），笔宽不变。
-pub fn files(frame: &mut Frame<'_>, (cx, cy): (f32, f32), scale: f32, color: Color, clip: Rect) {
-    let k = scale;
-    let (x, y) = (cx - 6.25 * k, cy - 6.75 * k);
-    let r = 2.0 * k;
-    let (fx, fy, fw, fh) = (x + 4.0 * k, y + 3.5 * k, 8.5 * k, 10.0 * k);
-    let marks = [
-        // 两道长度不同的文字行。
-        Stroke::Line(
-            fx + 2.75 * k,
-            fy + 3.75 * k,
-            fx + fw - 2.75 * k,
-            fy + 3.75 * k,
-        ),
-        Stroke::Line(fx + 2.75 * k, fy + 6.5 * k, fx + fw - 4.0 * k, fy + 6.5 * k),
-        // 后面一张纸：左上角为圆角，上边延伸到前面一张纸的右半部分，左边延伸到其下半部分。
-        Stroke::Arc(x + r, y + r, r, -PI, -FRAC_PI_2),
-        Stroke::Line(x + r, y, fx + fw - 3.5 * k, y),
-        Stroke::Line(x, y + r, x, fy + fh - 3.5 * k),
-    ];
-    let shapes: Strokes<13> = joined(&[&rounded_outline(fx, fy, fw, fh, r), &marks]);
-    frame.stroke_snapped(shapes.as_slice(), STROKE, color, clip);
+/// 绘制侧栏「文件」视图图标（MingCute `documents`），`scale` 是相对原大小的缩放倍数。
+pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
+    ui(frame, UiIcon::Files, center, 15.0 * scale, color, clip);
 }
 
-/// 绘制放大镜图标（Lucide `search`）。
+/// 绘制放大镜图标（MingCute `search`）。
 pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Search, center, 15.0 * scale, color, clip);
+    ui(frame, UiIcon::Search, center, 15.0 * scale, color, clip);
 }
 
 /// 绘制对勾图标，约 `size` 宽：短的一笔向右下，长的一笔向右上，两笔比例与勾选框内的勾一致。
@@ -489,65 +394,42 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     frame.stroke(&lines, STROKE, color, clip);
 }
 
-/// 绘制侧栏开关图标（Lucide `panel-left`）。
+/// 绘制侧栏开关图标（MingCute `sidebar_left_close` / `sidebar_left_open`）。
 pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
+    let icon = if open {
+        UiIcon::SidebarClose
+    } else {
+        UiIcon::SidebarOpen
+    };
     let tint = if open { color } else { color.alpha(0.88) };
-    lucide(frame, LucideIcon::PanelLeft, center, 16.0, tint, clip);
+    ui(frame, icon, center, 16.0, tint, clip);
 }
 
-/// 绘制写作侧栏顶部的书写/新建图标（`SquarePen` 风格：右上开口圆角方框 + 斜向笔身）。
-pub fn compose_new(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let x = (cx - 6.0).round() + 0.5;
-    let y = (cy - 5.5).round() + 0.5;
-    let s = 11.0;
-    let r = 2.2;
-    let frame_strokes = [
-        Stroke::Line(x + r, y, x + 5.6, y),
-        Stroke::Arc(x + r, y + r, r, -PI, -FRAC_PI_2),
-        Stroke::Line(x, y + r, x, y + s - r),
-        Stroke::Arc(x + r, y + s - r, r, FRAC_PI_2, PI),
-        Stroke::Line(x + r, y + s, x + s - r, y + s),
-        Stroke::Arc(x + s - r, y + s - r, r, 0.0, FRAC_PI_2),
-        Stroke::Line(x + s, y + 5.4, x + s, y + s - r),
-    ];
-    frame.stroke_snapped(&frame_strokes, STROKE, color, clip);
-    let pen = [
-        Stroke::Line(x + 4.4, y + 6.6, x + 5.1, y + 4.3),
-        Stroke::Line(x + 5.1, y + 4.3, x + s + 0.7, y - 1.3),
-        Stroke::Arc(x + s + 1.4, y - 0.6, 0.99, -FRAC_PI_2, 0.25 * PI),
-        Stroke::Line(x + s + 2.1, y + 0.1, x + 6.7, y + 5.7),
-        Stroke::Line(x + 6.7, y + 5.7, x + 4.4, y + 6.6),
-    ];
-    frame.stroke(&pen, STROKE, color, clip);
+/// 绘制写作侧栏顶部的书写/新建图标（MingCute `edit_2`）。
+pub fn compose_new(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::ComposeNew, center, 15.0, color, clip);
 }
 
-/// 绘制终端面板位置按钮的图标：与侧栏开关尺寸相同的圆角框；`right` 为 `true` 时在右侧隔出一
-/// 栏，否则在下方隔出一条。
+/// 绘制终端面板位置按钮的图标（MingCute `layout_right` / `layout_bottom`）。
 ///
 /// 调用方传入的是切换后的位置，图标表示按下后终端面板将放置的位置。
-pub fn panel(frame: &mut Frame<'_>, (cx, cy): (f32, f32), right: bool, color: Color, clip: Rect) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let bar = if right {
-        Stroke::Line(x + w - 5.0, y, x + w - 5.0, y + h)
+pub fn panel(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Color, clip: Rect) {
+    let icon = if right {
+        UiIcon::LayoutRight
     } else {
-        Stroke::Line(x, y + h - 4.0, x + w, y + h - 4.0)
+        UiIcon::LayoutBottom
     };
-    let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
-    frame.stroke_snapped(shapes.as_slice(), STROKE, color, clip);
+    ui(frame, icon, center, 15.5, color, clip);
 }
 
-/// 绘制「分栏」图标（Lucide `columns-2`）。
+/// 绘制「分栏」图标（MingCute `columns_2`）。
 pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Columns2, center, 15.0, color, clip);
+    ui(frame, UiIcon::Columns2, center, 15.0, color, clip);
 }
 
-/// 绘制「单栏」图标（Lucide `rows-2`）。
+/// 绘制「单栏」图标（MingCute `rows_2`）。
 pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Rows2, center, 15.0, color, clip);
+    ui(frame, UiIcon::Rows2, center, 15.0, color, clip);
 }
 
 /// 按缩放倍数 `k` 绘制 `split` 图标，用于出现与消失的动画。
@@ -557,12 +439,12 @@ pub fn split_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Co
     if k >= 1.0 {
         return split(frame, center, color, clip);
     }
-    lucide(frame, LucideIcon::Columns2, center, 15.0 * k, color, clip);
+    ui(frame, UiIcon::Columns2, center, 15.0 * k, color, clip);
 }
 
-/// 绘制终端图标（Lucide `square-terminal`）。
+/// 绘制终端图标（MingCute `terminal_box`）。
 pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::SquareTerminal, center, 15.5, color, clip);
+    ui(frame, UiIcon::SquareTerminal, center, 15.5, color, clip);
 }
 
 /// 绘制书签图标，7×11：实心竖条，下端中央有一个宽 2、高 3 逻辑像素的缺口。
@@ -587,57 +469,37 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
     );
 }
 
-/// 绘制「全屏」图标，约 12×12 逻辑像素：从中心分别指向右上角和左下角的两个箭头。
-pub fn expand(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (near, far, head) = (1.5, 5.0, 3.0);
-    let arrow = |s: f32| {
-        let (tx, ty) = (cx + s * far, cy - s * far);
-        [
-            Stroke::Line(cx + s * near, cy - s * near, tx, ty),
-            Stroke::Line(tx - s * head, ty, tx, ty),
-            Stroke::Line(tx, ty, tx, ty + s * head),
-        ]
-    };
-    frame.stroke(&arrow(1.0), STROKE, color, clip);
-    frame.stroke(&arrow(-1.0), STROKE, color, clip);
+/// 绘制「全屏」图标（MingCute `fullscreen_2`）。
+pub fn expand(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::Fullscreen, center, 14.0, color, clip);
 }
 
-/// 绘制「退出全屏」图标，与 [`expand`] 成对：两个箭头从右上角、左下角指向中心。
-pub fn shrink(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (near, far, head) = (1.5, 5.0, 3.0);
-    let arrow = |s: f32| {
-        let (tx, ty) = (cx + s * near, cy - s * near);
-        [
-            Stroke::Line(cx + s * far, cy - s * far, tx, ty),
-            Stroke::Line(tx + s * head, ty, tx, ty),
-            Stroke::Line(tx, ty, tx, ty - s * head),
-        ]
-    };
-    frame.stroke(&arrow(1.0), STROKE, color, clip);
-    frame.stroke(&arrow(-1.0), STROKE, color, clip);
+/// 绘制「退出全屏」图标（MingCute `fullscreen_exit_2`）。
+pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    ui(frame, UiIcon::FullscreenExit, center, 14.0, color, clip);
 }
 
-/// 绘制「复制」图标（Lucide `copy`）。
+/// 绘制「复制」图标（MingCute `copy_2`）。
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Copy, center, 13.5, color, clip);
+    ui(frame, UiIcon::Copy, center, 13.5, color, clip);
 }
 
-/// 绘制「编辑」铅笔图标（Lucide `pencil`）。
+/// 绘制「编辑」铅笔图标（MingCute `pencil`）。
 pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Pencil, center, 14.0, color, clip);
+    ui(frame, UiIcon::Pencil, center, 14.0, color, clip);
 }
 
-/// 绘制「替换」双箭头图标（Lucide `arrow-left-right`）。
+/// 绘制「替换」双箭头图标（MingCute `transfer`）。
 pub fn swap(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::ArrowLeftRight, center, 14.0, color, clip);
+    ui(frame, UiIcon::ArrowLeftRight, center, 14.0, color, clip);
 }
 
-/// 绘制「删除」垃圾桶图标（Lucide `trash-2`）。
+/// 绘制「删除」垃圾桶图标（MingCute `delete_2`）。
 pub fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Trash2, center, 14.0, color, clip);
+    ui(frame, UiIcon::Trash2, center, 14.0, color, clip);
 }
 
-/// 绘制「主菜单」图标（Lucide `menu`）。
+/// 绘制「主菜单」图标（MingCute `menu`）。
 pub fn menu(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Menu, center, 15.0, color, clip);
+    ui(frame, UiIcon::Menu, center, 15.0, color, clip);
 }

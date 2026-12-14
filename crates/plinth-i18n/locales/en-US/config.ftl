@@ -55,6 +55,7 @@ config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "as
 config-layout-preset-invalid = { $name } must be "minimal", "document", or "workbench"; ignored
 config-tab-bar-mode-invalid = { $name } must be "multi-only" or "always"; ignored
 config-tab-style-invalid = { $name } must be "joined" or "pill"; ignored
+config-icon-style-invalid = { $name } must be "smart", "regular", or "filled"; ignored
 config-tree-menu-style-invalid = { $name } must be "note-first" or "file-explorer"; ignored
 config-accent-color-invalid = { $name } must be a #RRGGBB hex color; ignored
 config-word-count-unit-invalid = { $name } must be "words", "characters", or "characters-with-spaces"; ignored

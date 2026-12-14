@@ -240,12 +240,14 @@ fn draw_header(
             None => pane.text.x + DIFF_TEXT_PAD,
         };
         if title.path.is_none() {
-            icons::lock(
-                frame,
-                (x + 4.0, header.y + header.h / 2.0),
-                p.text_dim,
-                clip,
-            );
+            icons::with_emphasized(true, || {
+                icons::lock(
+                    frame,
+                    (x + 4.0, header.y + header.h / 2.0),
+                    p.text_dim,
+                    clip,
+                );
+            });
             x += 15.0;
         }
         // 「HEAD · 7ca683c」「工作区 · 未保存」：前半部分表示版本，用正常字色；

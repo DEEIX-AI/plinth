@@ -582,7 +582,9 @@ pub(in crate::view) fn draw_search_options(
                 ui_text_small(frame, app, cx - w / 2.0, raised, "ab", color, clip);
                 icons::word_bracket(frame, (cx, cy + 6.0), 13.0, color, clip);
             }
-            _ => icons::regex(frame, (cx, cy), color, clip),
+            _ => icons::with_emphasized(on, || {
+                icons::regex(frame, (cx, cy), color, clip);
+            }),
         }
     }
 }

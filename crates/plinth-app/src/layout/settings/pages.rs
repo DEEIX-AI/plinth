@@ -228,6 +228,7 @@ impl SettingsPage {
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
                     Setting::TabStyle,
+                    Setting::IconStyle,
                     Setting::UiZoom,
                     Setting::UiAnimations,
                 ];

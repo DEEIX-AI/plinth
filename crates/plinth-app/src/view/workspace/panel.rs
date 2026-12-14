@@ -84,11 +84,11 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         } else {
             (color, VIEW_ICON, clip)
         };
-        match view {
+        icons::with_emphasized(on, || match view {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
             SidebarView::Outline => {
                 if app.window.app_menu {
-                    icons::lucide(
+                    icons::ui(
                         frame,
                         super::notebook::outline_tab_icon(app),
                         center(rect),
@@ -101,7 +101,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
                 }
             }
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
-        }
+        });
     }
 }
 
@@ -378,7 +378,9 @@ fn draw_panel_inputs(
             || !g.exclude.text().is_empty();
         draw_button(frame, p, button, panel, hovered(button), g.details_open);
         let color = if active { p.accent } else { p.text_muted };
-        icons::filter(frame, center(button), color, panel);
+        icons::with_emphasized(active, || {
+            icons::filter(frame, center(button), color, panel);
+        });
     }
 
     // 展开、收起途中只绘制露出的部分（`replace_band`），并按展开比例淡入淡出。
@@ -457,7 +459,9 @@ fn draw_panel_inputs(
                 let on = g.include_ignored;
                 draw_button(frame, p, button, panel, hovered(button), on);
                 let color = if on { p.accent } else { p.text_muted };
-                icons::ignored_files(frame, center(button), color, panel);
+                icons::with_emphasized(on, || {
+                    icons::ignored_files(frame, center(button), color, panel);
+                });
                 caret
             })
         });

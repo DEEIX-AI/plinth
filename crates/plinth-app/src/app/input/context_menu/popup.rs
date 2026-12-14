@@ -44,8 +44,8 @@ pub(crate) enum MenuIcon {
     Tab(usize),
     /// 目录菜单中的文件：文件类型的记号和它在深色、浅色配色下的颜色（同文件树）。
     File(icons::FileGlyph, [u32; 2]),
-    /// Windows / Linux 窗口内菜单的单色 Lucide 锚点图标。
-    Anchor(crate::icons::LucideIcon),
+    /// Windows / Linux 窗口内菜单的单色矢量锚点图标。
+    Anchor(crate::icons::UiIcon),
 }
 
 impl MenuIcon {
@@ -522,7 +522,7 @@ impl App {
                         (anchor_mode != PopupAnchorMode::None)
                             .then(|| {
                                 super::anchors::command_anchor_icon(*command)
-                                    .map(|a| MenuIcon::Anchor(a.lucide_icon()))
+                                    .map(|a| MenuIcon::Anchor(a.icon()))
                             })
                             .flatten()
                     });
@@ -556,7 +556,7 @@ impl App {
                         .and_then(|c| self.menu_icon_kind(c))
                         .or_else(|| {
                             (anchor_mode == PopupAnchorMode::TopLevelOnly)
-                                .then(|| submenu_icon.map(|a| MenuIcon::Anchor(a.lucide_icon())))
+                                .then(|| submenu_icon.map(|a| MenuIcon::Anchor(a.icon())))
                                 .flatten()
                         });
                     rows.push(PopupRow::Submenu {

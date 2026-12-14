@@ -802,7 +802,9 @@ fn draw_rows(
             hits.push((arrow, OutlineTarget::Arrow(i)));
         }
         let (glyph, color) = symbol_look(p, symbol.kind);
-        icons::symbol(frame, (x + 14.0 + 1.5, cy - 7.5), glyph, color, clip);
+        icons::with_emphasized(highlight == Some(i), || {
+            icons::symbol(frame, (x + 14.0 + 1.5, cy - 7.5), glyph, color, clip);
+        });
 
         let label_x = row.x + LABEL + symbol.depth as f32 * TREE_INDENT;
         let mut right = row.right() - 12.0;
