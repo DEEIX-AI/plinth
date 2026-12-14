@@ -1,14 +1,12 @@
 name: Release · Sync website
 
-# Synchronize plinth-site (public/wasm and fallback release metadata) after a stable GitHub Release
-# is published, without affecting PR or main/dev CI runs.
+# Synchronize plinth-site (public/wasm and fallback release metadata) manually after a stable
+# GitHub Release is published to DEEIX-AI/plinth.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Stable release tag to sync (for example v0.0.6)"
+        description: "Stable release tag to sync (for example v0.1.0)"
         required: true
         type: string
 
@@ -22,13 +20,7 @@ concurrency:
 jobs:
   sync:
     name: Build WASM and sync website
-    if: >-
-      github.repository == 'DEEIX-AI/plinth' &&
-      (github.event_name == 'workflow_dispatch' ||
-        (!github.event.release.draft &&
-         !github.event.release.prerelease &&
-         !contains(github.event.release.tag_name, '+') &&
-         !contains(github.event.release.tag_name, '-')))
+    if: github.repository == 'Loosand/plinth'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -169,7 +161,7 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
+          GH_REPO: DEEIX-AI/plinth
           RELEASE_TAG: ${{ steps.guard.outputs.tag }}
         run: |
           gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json publishedAt,assets > "$RUNNER_TEMP/release.json"

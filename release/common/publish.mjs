@@ -180,7 +180,13 @@ export function formatReleaseChangelog(changelogContent, version) {
   return filtered;
 }
 
-export function releaseNotes(version, { directory = process.cwd(), changelog, zhChangelogUrl } = {}) {
+export function releaseNotes(version, {
+  directory = process.cwd(),
+  changelog,
+  zhChangelog,
+  zhChangelogUrl,
+  embedZhChangelog = false,
+} = {}) {
   const changelogContent = changelog ?? readFileSync(join(directory, "CHANGELOG.md"), "utf8");
   const notes = formatReleaseChangelog(changelogContent, version);
   const links = (platform) => Object.fromEntries(releaseAssets(platform, version)
@@ -191,6 +197,12 @@ export function releaseNotes(version, { directory = process.cwd(), changelog, zh
   const linux = links("linux-x64");
   const windows = links("windows-x64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
+  let zhSection = `[简体中文更新日志](${zhLink})`;
+  if (embedZhChangelog) {
+    const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
+    const zhNotes = formatReleaseChangelog(zhContent, version);
+    zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
+  }
   return `${notes}
 
 ### ⏬ Download
@@ -206,7 +218,7 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}| Windows · x8
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
 
-[简体中文更新日志](${zhLink})
+${zhSection}
 `;
 }
 
@@ -219,7 +231,9 @@ async function main() {
   const tag = value("--tag");
   const sha = value("--sha");
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("--sha must be an immutable Git commit");
-  const repository = process.env.GH_REPO;
+  const releaseRepo = process.env.RELEASE_REPO || process.env.GH_REPO;
+  const sourceRepo = process.env.SOURCE_REPO || releaseRepo;
+  const isCrossRepo = releaseRepo !== sourceRepo;
   const directory = value("--dir");
   const version = workspaceVersion(process.cwd());
   const files = await assembleRelease({ version, tag, directory });
@@ -228,11 +242,21 @@ async function main() {
     console.log(files.join("\n"));
     return;
   }
-  const gh = (args, input) => execFileSync("gh", args, { encoding: "utf8", input, maxBuffer: 16 * 1024 * 1024 });
+  const gh = (cmdArgs, input, token) => execFileSync("gh", cmdArgs, {
+    encoding: "utf8",
+    input,
+    maxBuffer: 16 * 1024 * 1024,
+    env: token ? { ...process.env, GH_TOKEN: token } : process.env,
+  });
+  const sourceToken = process.env.SOURCE_GH_TOKEN || process.env.GH_TOKEN;
   // Resolve the actual tag, including annotated tags, never a same-named branch.
-  const commit = JSON.parse(gh(["api", `repos/${repository}/commits/${encodeURIComponent(`refs/tags/${tag}`)}`]));
+  const commit = JSON.parse(gh(
+    ["api", `repos/${sourceRepo}/commits/${encodeURIComponent(`refs/tags/${tag}`)}`],
+    undefined,
+    sourceToken,
+  ));
   if (commit.sha !== sha) throw new Error(`${tag} moved since the build started (${sha} -> ${commit.sha})`);
-  const pages = JSON.parse(gh(["api", `repos/${repository}/releases?per_page=100`, "--paginate", "--slurp"]));
+  const pages = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"]));
   const allReleases = pages.flat();
   let release = existingDraft(allReleases, tag);
   const unexpected = (release?.assets ?? []).filter(({ name }) => !files.includes(name));
@@ -240,26 +264,28 @@ async function main() {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
   }
   if (!release) {
-    // The tag already exists and was verified above. An explicit target_commitish
-    // can require workflow-write permission, which GITHUB_TOKEN cannot grant.
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify({
+    // The tag already exists on sourceRepo. When publishing cross-repo, the tag does not exist on
+    // releaseRepo yet, so target_commitish uses the default branch ("main") cleanly without touching
+    // releaseRepo's source tree; draft creation then creates the tag on releaseRepo cleanly.
+    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"], JSON.stringify({
       tag_name: tag, name: tag, draft: true,
-      prerelease: isPrerelease(version), body: releaseNotes(version, { directory: process.cwd() }),
+      prerelease: isPrerelease(version),
+      body: releaseNotes(version, { directory: process.cwd(), embedZhChangelog: isCrossRepo }),
     })));
   }
-  gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", repository, "--clobber"]);
+  gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", releaseRepo, "--clobber"]);
   const keepDraft = args.includes("--draft");
   if (!keepDraft) {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
-    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${release.id}`, "--input", "-"], JSON.stringify({
+    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${releaseRepo}/releases/${release.id}`, "--input", "-"], JSON.stringify({
       draft: false,
       make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
     })));
-    const betaBranchSha = betaBranchHead({ gh, repository });
+    const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     if (shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch: Boolean(betaBranchSha) })) {
       const betaResult = syncBetaChannel({
         gh,
-        repository,
+        repository: releaseRepo,
         directory,
         version,
         existingBetaRelease: allReleases.find((item) => item.tag_name === "beta"),

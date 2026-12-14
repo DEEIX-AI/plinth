@@ -1,30 +1,10 @@
-# Build checks: rustfmt, and clippy (warnings fail), the tests, and the documentation build
-# (warnings fail). Pull requests into `dev` default to a fast Linux path (format, Linux/Windows
-# clippy, docs, and Linux tests on affected crates) and skip heavy builds while Draft. Pull
-# requests that change platform-specific paths, build manifests, or carry the `ci: full` label
-# run the full macOS, Linux, and Windows test matrix.
-#
-# Pushes to `dev`, `main`, and `release/*` always run the full three-platform workspace suite and
-# save dependency caches (`release.yml` waits on the push CI status for the approved `main` merge
-# commit). Pull requests into `main` are skipped because `dev` pushes already verified that code.
-#
-# Caches: a pull request can read caches saved by its own branch or by `dev`/`main`, but not by
-# other pull requests. Pushes to `dev` and `main` save the dependency cache and pull requests only
-# restore it, so they recompile little more than the workspace crates.
-#
-# "CI" collects the results. It is the check to require in the branch rules, because skipped jobs
-# do not report the names that a rule expects. Label changes other than `ci: full` use a separate
-# concurrency group and job name (`CI (label change)`) so they do not cancel running checks or
-# overwrite the real "CI" status.
+# Build checks: rustfmt, clippy (warnings fail), tests, and docs (warnings fail).
+# Configured for manual dispatch on the private repository to avoid burning
+# runner minutes on routine commits.
 
 name: CI
 
 on:
-  pull_request:
-    branches: [dev, "release/*"]
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-  push:
-    branches: [dev, main, "release/*"]
   workflow_dispatch:
 
 permissions:

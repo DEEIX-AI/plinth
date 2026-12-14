@@ -1,192 +1,78 @@
-<p align="center">
-  <img src="./crates/plinth-app/assets/icon.svg" alt="Plinth" width="112" />
-</p>
+# Plinth (Private Development Repository)
 
-<h1 align="center">Plinth</h1>
+[简体中文](./README.zh-CN.md)
 
-<p align="center">
-  <b>Fast, calm, local-first Markdown writing—built on a native Rust foundation.</b><br />
-  Real folders on your disk, live formatting, YAML properties, instant search, and built-in reference previews.
-</p>
-
-<p align="center">
-  English · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://plinthwrite.vercel.app">Website</a>
-</p>
-
-<p align="center">
-  <a href="https://plinthwrite.vercel.app">Website</a> ·
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Releases</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest"><img src="./.github/assets/download-en.svg" alt="Download Plinth" width="208" /></a>
-</p>
-
-<p align="center">
-  <a href="./LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-2f6feb" /></a>
-  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
-</p>
-
-<p align="center">
-  <a href="#why-plinth">Why Plinth</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#performance">Performance</a> ·
-  <a href="#get-started">Get Started</a> ·
-  <a href="#license--attribution">License</a>
-</p>
-
-<p align="center">
-  <img src="./.github/assets/readme-home.webp" width="100%" alt="Plinth Home view showing the Sound & Acoustics Lab sidebar tree, stacked paper-card folders (Acoustics & Spectrum, Gear & Audio History, Music Theory & Harmony, Synthesis & DSP, Assets), and flagship note cards." />
-</p>
-
-## Why Plinth
-
-**Your notes stay plain `.md` files.** Open any folder on your computer as a workspace—no accounts, no proprietary vault format, and no cloud lock-in. Every note lives on disk alongside your files, ready for Git, iCloud Drive, or any sync tool you already trust.
-
-**Native Rust rendering.** A CPU rasterizer draws the editor directly and uses `IOSurface` on macOS.
-
-**Write in formatted prose, store clean Markdown.** Headings, callouts, LaTeX math, Mermaid diagrams, tables, and `[[WikiLinks]]` render live in a single editable view—with dependable CJK IME composition and rich HTML/table paste fidelity.
-
-**All your references in one calm workspace.** Inspect images, SVG, PDF, Word (`docx`), spreadsheets (`xlsx` / `csv`), and interactive JSON graphs right inside your library without leaving your folder.
+This private repository (`Loosand/plinth`, remote `origin`) hosts the active source code for Plinth **`v0.1.0+`**.
+The public repository ([DEEIX-AI/plinth](https://github.com/DEEIX-AI/plinth), remote `public`) is archived at `v0.0.8` and remains the public distribution hub for **Releases**, **`update-channels`**, and **Issues**.
 
 ---
 
-## Features
+## Local Development & Verification
 
-### Paper-Card Library & Real Folders
-
-Browse any local directory through a tactile paper-card Home view where subfolders appear as stacked paper decks and notes show live excerpts. Move effortlessly with collapsible sidebars, folder navigation history, and iCloud Drive status badges—without ever importing or duplicating your files.
-
-### Live-Formatted Writing & YAML Properties
-
-<p align="center">
-  <img src="./.github/assets/readme-write.webp" width="100%" alt="Live-formatted Markdown note in Plinth (Sampling, Nyquist & Aliasing) showing YAML frontmatter properties, a note callout, display LaTeX equations, a Mermaid signal-chain flowchart, and a formatted PCM comparison table." />
-</p>
-
-Edit directly in a calm, single-view formatted canvas instead of juggling split panes:
-
-- **Rich Markdown**: Headings, callouts (`NOTE`, `TIP`, `WARNING`, etc.), task lists, code blocks, aligned tables, inline and display LaTeX math, and native Mermaid diagrams (`flowchart`, `timeline`, `xychart-beta`, `radar-beta`, `packet-beta`, and more).
-- **Note Properties**: Collapsible frontmatter panel for text, numbers, dates, checkboxes, and single/multi-select tags—saved cleanly as standard YAML.
-- **WikiLinks & Navigation**: Link across notes with `[[WikiLinks]]` or standard Markdown links, complete with path disambiguation and backlink indexing.
-- **Built for Bilingual Writing**: Smooth CJK IME input composition, automatic CJK-Latin spacing, punctuation squeeze, and formatting-preserving paste from web pages and rich-text tables.
-
-### Instant Search & Built-in Themes
-
-<p align="center">
-  <img src="./.github/assets/readme-search-dark.webp" width="100%" alt="Plinth dark mode with the Cmd+P quick search overlay matching Harmonic across Acoustics, Tuning, and Theory notes alongside a live preview pane." />
-</p>
-
-- **Full-Text Quick Search (`⌘P`)**: Filter across note titles and body content instantaneously with an inline live preview pane.
-- **Six built-in themes** give you three light palettes and three dark palettes. Plinth supports English and Simplified Chinese, trackpad pinch-to-zoom, and touch gestures.
-
-### Built-In Reference Previews
-
-<p align="center">
-  <img src="./.github/assets/readme-reference.webp" width="100%" alt="Plinth displaying studio-rig-routing.json as an interactive JSON structure graph with zoom, pan, and collapsible nodes." />
-</p>
-
-Keep source materials next to your drafts without context-switching to external viewers:
-
-- **Interactive JSON Graph**: Inspect nested configs and studio routing payloads as a zoomable, collapsible node graph—or switch to split source + graph mode on click.
-- **Documents & Media**: Local previews for PNG/JPEG/GIF/WebP images, vector SVG, PDF (macOS / Windows), Word (`docx`), and spreadsheets (`xlsx` / `csv`).
-
-### Optional: Headless CLI (`plinth-cli`) & Experimental Agent Attribution
-
-For workflows that pair local `.md` libraries with external coding agents (Claude Code, Codex, Cursor):
-
-- **Headless CLI (`plinth-cli`)**: List, outline, read, and safely update workspace notes (`--expect-rev` optimistic locking, local write lock, `--dry-run`, `--json`), installable via **Settings › Agent Connector** or [docs/AGENT_INSTALL.md](./docs/AGENT_INSTALL.md).
-- **Agent Skill (`skills/plinth/`)**: Install with `npx skills add DEEIX-AI/plinth` so compatible agents follow the workspace contract.
-- **Experimental AI Attribution (`.plinth/attribution/`)**: Optional sidecars and hooks track AI-contributed spans without adding annotations to `.md` files.
-
----
-
-## Performance
-
-Run `cargo xtask bench` to measure startup, memory, and editing latency. Record the build, sample, and hardware when sharing results.
-
----
-
-## Get Started
-
-### Supported Platforms
-
-| Platform | Requirements |
-| --- | --- |
-| macOS | macOS 11 or later (Apple silicon / Intel) |
-| Linux | x86_64 (X11 / Wayland) |
-| Windows | Windows 10 1809 or later (x86_64) |
-
-Primary development and desktop verification currently target macOS.
-
-### Install and open a folder
-
-Choose an installer from the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest).
-
-- **macOS** — Choose the DMG for Apple silicon or Intel and drag Plinth to Applications.
-- **Windows** — Choose the x64 setup executable for a per-user installation. The release also offers MSI, portable ZIP, and Scoop (`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`; update with `scoop update plinth`).
-- **Linux** — Choose the x86_64 AppImage or use the deb, RPM, or standalone Arch package for your distribution. The deb requires glibc 2.39 or later.
-
-See the release notes for the signing status of the current downloads. Open Plinth, choose **Open Folder**, then open an existing `.md` file or create a note. Save it and reopen it from the same folder. You can also copy or open [./docs/public/example](./docs/public/example) (*Sound & Acoustics Lab*) to explore long-form acoustics, audio hardware history, music theory, Rust DSP, SVG diagrams, JSON rig routing, and 31-band CSV room-sweep previews.
-
-See [privacy and feedback](./docs/public/privacy.md) for network settings and what to share when reporting a problem.
-
-### Build & Run from Source
-
-The Rust toolchain is pinned automatically via `rust-toolchain.toml`:
+Toolchain is pinned via `rust-toolchain.toml`:
 
 ```bash
-cargo run --release                   # build and launch Plinth
-cargo run --release -- <notes-dir>    # open a specific folder or Markdown file
-```
-
-On macOS, launch the isolated local dev app (keeps dev settings and sessions separate from personal notes):
-
-```bash
-python3 scripts/dev.py                # watch, rebuild, and relaunch on save
-python3 scripts/dev.py --once         # build and launch once
-```
-
-<details>
-<summary>For Developers: Workspace Layout, Tests & Benchmarks</summary>
-
-#### Tests & Benchmarks
-
-```bash
-cargo xtask test                      # test crates changed since HEAD
-cargo xtask test --all                # test the entire workspace
+python3 scripts/dev.py                          # macOS hot-reload dev build (isolated dev config/session)
+cargo run --release -- <notes-dir>              # run release build against a workspace
+cargo xtask test                                # run tests for crates changed since HEAD
+cargo xtask test --all                          # full workspace test suite
+cargo xtask bench                               # startup, memory, and scroll latency benchmarks
 cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask bench                     # run startup, memory, and scroll benchmarks
+node release/common/check-release.mjs           # validate VERSION and bilingual changelogs
+node --test release/common/release.test.mjs     # release script unit tests
 ```
 
-#### Workspace Crates
+Note: `.github/workflows/ci.yml` is **`workflow_dispatch` only** on this private repository to avoid consuming runner minutes on regular commits. Merge or squash task branches locally into `dev`.
 
-The UI uses `winit` for windowing and a custom CPU rasterizer (presenting directly to `IOSurface` on macOS):
+---
+
+## Cross-Repo Release Process (`Loosand/plinth` -> `DEEIX-AI/plinth`)
+
+Pushing any SemVer tag (`vX.Y.Z` or `vX.Y.Z-beta.N`) to `origin` triggers `.github/workflows/release.yml`, builds macOS/Linux/Windows installers in private Actions runners, and publishes the GitHub Release + `update-channels` appcasts directly to **`DEEIX-AI/plinth`** without exposing private source commits.
+
+Checklist before tagging:
+
+1. Update root `VERSION` (e.g. `0.1.0-beta.4` or `0.1.0`).
+2. Add matching categorized entries in `CHANGELOG.md` and `CHANGELOG.zh-CN.md`.
+3. Verify release metadata locally:
+   ```bash
+   node release/common/check-release.mjs
+   node --test release/common/release.test.mjs
+   ```
+4. Commit on `dev`, push `origin/dev`, then create and push the annotated tag:
+   ```bash
+   git tag -a "v$(node release/common/version.mjs)" -m "Release v$(node release/common/version.mjs)"
+   git push origin "v$(node release/common/version.mjs)"
+   ```
+5. For stable `vX.Y.Z` releases, optionally run **Release · Sync website** (`workflow_dispatch`) to update `Loosand/plinth-site`.
+
+### Required GitHub Actions Secrets (`Loosand/plinth`)
+
+Configure at `https://github.com/Loosand/plinth/settings/secrets/actions`:
+
+| Secret | Required For | Notes |
+| --- | --- | --- |
+| `PUBLIC_RELEASE_TOKEN` | Cross-repo publish | Fine-grained PAT on `DEEIX-AI/plinth` with **Contents: Read and write** |
+| `PLINTH_UPDATE_PRIVATE_KEY` | Auto-update manifests | Must match the Ed25519 key originally set on `DEEIX-AI/plinth` so `v0.0.8` / `beta` clients keep auto-updating |
+| `PLINTH_SITE_SYNC_TOKEN` | Website sync (optional) | Fine-grained PAT on `Loosand/plinth-site` with **Contents: Read and write** |
+| `APPLE_*` / `SIGN_AND_NOTARIZE_*` | Signed macOS builds (optional) | Same Apple signing secrets if shipping signed/notarized DMGs |
+
+---
+
+## Workspace Crates
 
 | Crate | Responsibility |
 | --- | --- |
-| `plinth-core` | Text buffer (Rope), editing commands, undo stack, and word-level diffing |
-| `plinth-editor` | Document state, file tree, and workspace search |
-| `plinth-preview` | Markdown parsing, note-link indexing, and previews for images, SVG, PDF, docx, spreadsheets, and JSON |
-| `plinth-typeset` | Layout engine for live-formatted Markdown |
-| `plinth-richtext` | Rich-text editor kernel: source mapping, layout geometry, editing session, and structured commands |
-| `plinth-cpui` | CPU-rendered declarative desktop UI layer (layout, hit-testing, surface cache, and widgets) |
+| `plinth-core` | Text buffer (Rope), editing commands, undo stack, word-level diff |
+| `plinth-editor` | Document state, file tree, workspace search |
+| `plinth-preview` | Markdown parser, note links, image/SVG/PDF/docx/spreadsheet/JSON previews |
+| `plinth-typeset` | Live-formatted Markdown layout engine |
+| `plinth-richtext` | Rich-text editor kernel: source mapping, geometry, session, commands |
+| `plinth-cpui` | CPU-rendered declarative desktop UI layer (layout, hit-testing, cache, widgets) |
 | `plinth-render` | Glyph handling, rasterization, and presentation |
 | `plinth-watch` | Local workspace file watching |
-| `plinth-config` | Configuration, themes, and session persistence |
-| `plinth-i18n` | Interface localization (Fluent bundles) |
-| `plinth-app` | Desktop application: windows, events, and views |
+| `plinth-config` | Configuration, themes, and session state persistence |
+| `plinth-i18n` | Interface localization (Fluent bundles in `en-US` / `zh-CN`) |
+| `plinth-app` | Desktop application shell, views, and platform integrations |
 | `plinth` | Binary entry point |
-| `xtask` | Testing, benchmarking, and build automation |
-
-> Note: Several lower-level crates inherited from the upstream code editor (`plinth-syntax`, `plinth-vim`, `plinth-pty`, `plinth-backend`, `plinth-server`) remain in the workspace and are gradually being hidden from the writing UI or trimmed as the roadmap progresses.
-
-</details>
-
----
-
-## License & Attribution
-
-Plinth is licensed under the [Apache License, Version 2.0](LICENSE).
-
-This project is an independent derivative work originally based on [Winc](https://github.com/DEEIX-AI/Winc) (`Copyright 2026 Chenyme and DEEIX AI`). All original license, copyright, and third-party attribution notices are preserved in [LICENSE](LICENSE) and [NOTICE](NOTICE).
+| `xtask` | Testing, benchmarking, icon sync, and packaging utilities |
