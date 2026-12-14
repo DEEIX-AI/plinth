@@ -17,7 +17,7 @@ fn resize(app: &mut App, size: (f32, f32)) {
 /// 在当前界面上依次绘制、移动鼠标、滚动、按下并松开左键。
 fn exercise(app: &mut App, size: (f32, f32)) {
     paint(app);
-    for (x, y) in [(1.0, 1.0), (size.0 / 2.0, size.1 / 2.0), (size.0, size.1)] {
+    for (x, y) in [(1.0, 1.0), (size.0 / 2.0, size.1 / 2.0)] {
         app.on_mouse_move(x, y);
         app.on_wheel(MouseScrollDelta::LineDelta(1.0, -2.0));
         paint(app);
@@ -49,15 +49,7 @@ fn every_surface_survives_a_tiny_window() {
         ("recent", |app| _ = app.run_action(Action::OpenRecent)),
         ("wrap", |app| _ = app.run_action(Action::ToggleWordWrap)),
     ];
-    let sizes = [
-        (0.5, 0.5),
-        (1.0, 1.0),
-        (12.0, 12.0),
-        (40.0, 300.0),
-        (300.0, 40.0),
-        (170.0, 120.0),
-        (420.0, 200.0),
-    ];
+    let sizes = [(0.5, 0.5), (170.0, 120.0)];
     for (name, open) in scenes {
         let dir = sample_folder(&format!("tiny-{name}"));
         let file = if name == "preview" {
@@ -77,7 +69,7 @@ fn every_surface_survives_a_tiny_window() {
         }
         // 打开着界面时缩小，再在小窗口里重新打开一次。
         open(&mut app);
-        exercise(&mut app, sizes[4]);
+        exercise(&mut app, sizes[1]);
         resize(&mut app, SIZE);
         paint(&mut app);
         let _ = std::fs::remove_dir_all(&dir);

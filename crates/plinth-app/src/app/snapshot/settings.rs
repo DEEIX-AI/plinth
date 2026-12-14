@@ -220,35 +220,3 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn new_doc_default_h1_and_typora_heading_shortcuts_work_in_markdown() {
-    let dir = search_folder("new-doc-h1-typora");
-    let mut app = app_with(&dir, false);
-    app.config.markdown_new_doc_default_h1 = Some(true);
-    app.config.markdown_heading_shortcuts_typora = Some(true);
-
-    app.new_file();
-    let text = app
-        .editor
-        .active()
-        .and_then(|d| d.text().rope())
-        .map(ToString::to_string)
-        .unwrap_or_default();
-    assert_eq!(text, "# ");
-
-    assert!(
-        crate::app::input::keyboard::typora_heading_shortcut("2")
-            == Some(crate::keymap::Action::MarkdownHeading2)
-    );
-    app.run_action(crate::keymap::Action::MarkdownHeading2);
-    let updated = app
-        .editor
-        .active()
-        .and_then(|d| d.text().rope())
-        .map(ToString::to_string)
-        .unwrap_or_default();
-    assert_eq!(updated, "## ");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}

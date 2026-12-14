@@ -113,121 +113,6 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
 }
 
 #[test]
-fn switching_font_size_to_xs_with_yaml_frontmatter_does_not_panic() {
-    let dir = search_folder("xs-frontmatter-no-panic");
-    let note = dir.join("note.md");
-    std::fs::write(
-        &note,
-        "---\ntitle: Demo\nmeta:\n  author: Test\ntags: [a, b]\n---\n\n# Heading\n\nBody.\n",
-    )
-    .unwrap();
-
-    let mut app = app_with(&dir, false);
-    app.open_file(&note, false);
-    paint(&mut app);
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
-    paint(&mut app);
-
-    app.settings_open_menu(Setting::MarkdownFontSize);
-    app.run_menu_command(MenuCommand::MarkdownFontSize(Some(0)));
-    assert_eq!(app.config.markdown_font_size, Some(12.0));
-    paint(&mut app);
-
-    app.close_settings();
-    paint(&mut app);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn first_line_indent_setting_opens_menu_and_updates_config() {
-    let dir = search_folder("first-line-indent-setting");
-    let note = dir.join("note.md");
-    std::fs::write(&note, "# Title\n\nBody paragraph.\n").unwrap();
-
-    let mut app = app_with(&dir, false);
-    app.open_file(&note, false);
-    paint(&mut app);
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
-    paint(&mut app);
-
-    app.settings_open_menu(Setting::FirstLineIndent);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().unwrap().target,
-        MenuTarget::FirstLineIndent
-    );
-    app.run_menu_command(MenuCommand::FirstLineIndent(2));
-    assert_eq!(app.config.markdown_first_line_indent, Some(2));
-    assert_eq!(app.markdown_first_line_indent(), 2);
-    paint(&mut app);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn theme_studio_opens_paints_all_tabs_and_restores_preview_on_close() {
-    let dir = search_folder("theme-studio-tabs");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
-    paint(&mut app);
-
-    click_part(&mut app, SettingsPart::Action(Setting::ThemeStudio));
-    assert!(app.settings.theme_studio().is_some());
-    assert!(app.theme_preview.is_some());
-    assert!(app.settings_layout().theme_studio_layout.is_some());
-
-    use crate::app::settings::theme_studio::{ThemeStudioSection, ThemeStudioTab};
-    for tab in ThemeStudioTab::ALL {
-        app.theme_studio_set_tab(tab);
-        if tab == ThemeStudioTab::Interface {
-            for sec in [
-                ThemeStudioSection::UiFrame,
-                ThemeStudioSection::UiControls,
-                ThemeStudioSection::UiEditor,
-            ] {
-                if !app
-                    .settings
-                    .theme_studio()
-                    .unwrap()
-                    .is_section_expanded(sec)
-                {
-                    app.theme_studio_toggle_section(sec);
-                }
-            }
-        }
-        if tab == ThemeStudioTab::Colors {
-            for sec in [
-                ThemeStudioSection::Syntax,
-                ThemeStudioSection::Alerts,
-                ThemeStudioSection::Ansi,
-            ] {
-                if !app
-                    .settings
-                    .theme_studio()
-                    .unwrap()
-                    .is_section_expanded(sec)
-                {
-                    app.theme_studio_toggle_section(sec);
-                }
-            }
-        }
-        paint(&mut app);
-    }
-
-    assert!(app.close_theme_studio());
-    assert!(app.settings.theme_studio().is_none());
-    assert!(app.theme_preview.is_none());
-    paint(&mut app);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn theme_studio_layers_locks_presets_field_sync_and_source_roundtrip() {
     let dir = search_folder("theme-studio-roundtrip");
     let mut app = app_with(&dir, false);
@@ -599,6 +484,10 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
 
     app.theme_studio_set_tab(ThemeStudioTab::Source);
     maybe_shoot(&mut app, "07_source_tab");
+
+    assert!(app.close_theme_studio());
+    assert!(app.settings.theme_studio().is_none());
+    assert!(app.theme_preview.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

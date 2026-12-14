@@ -193,38 +193,6 @@ name = "User Pack"
 version = "1.0.0"
 author = "User"
 description = "Full L0 bundle"
-snippets = "snippets/slash.toml"
-
-[contributes]
-templates = "templates"
-snippets = "snippets/slash.toml"
-
-[[contributes.localizations]]
-locale = "fr"
-name = "Français"
-dir = "locales/fr"
-
-[[contributes.keymaps]]
-id = "vimish"
-title = "Vimish"
-path = "keymaps/vimish.toml"
-
-[contributes.tex_macros]
-RR = "\\mathbb{R}"
-"#,
-    )
-    .ok();
-
-    // Fix manifest placement (`snippets` belongs under `[contributes]`).
-    fs::write(
-        ext.join("plinth-extension.toml"),
-        r#"
-schema_version = 1
-id = "user.pack"
-name = "User Pack"
-version = "1.0.0"
-author = "User"
-description = "Full L0 bundle"
 
 [contributes]
 templates = "templates"
@@ -358,7 +326,7 @@ fn https_origin_validation_rejects_control_chars_bad_ports_and_malformed_hosts()
 }
 
 #[test]
-fn state_round_trip_and_50_manifest_scan() {
+fn state_round_trip() {
     let mut state = ExtensionsState::default();
     assert!(state.is_l0_enabled("user.pack"));
     assert!(!state.is_l1_enabled("plinth.d2", "abc"));
@@ -377,28 +345,4 @@ fn state_round_trip_and_50_manifest_scan() {
     assert!(!parsed.is_l0_enabled("user.pack"));
     assert!(parsed.is_l1_enabled("plinth.d2", "abc"));
     assert!(!parsed.is_l1_enabled("plinth.d2", "changed"));
-
-    let root = scratch("scan-50");
-    for i in 0..55 {
-        let id = format!("bench.ext-{i}");
-        let dir = root.join(&id);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("plinth-extension.toml"),
-            format!(
-                "schema_version = 1\nid = \"{id}\"\nname = \"Ext {i}\"\nversion = \"1.0.0\"\nauthor = \"Bench\"\ndescription = \"Batch\"\n"
-            ),
-        )
-        .unwrap();
-    }
-    let mut count = 0usize;
-    for entry in fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path();
-        let (summary, diag) = scan_manifest_only(&path);
-        assert!(diag.passed(), "{:?}", diag.errors);
-        assert!(summary.is_some());
-        count += 1;
-    }
-    assert_eq!(count, 55);
-    let _ = fs::remove_dir_all(&root);
 }

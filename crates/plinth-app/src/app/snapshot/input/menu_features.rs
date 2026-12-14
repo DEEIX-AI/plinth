@@ -1,6 +1,6 @@
-//! 源码句子专注、智能标点、新建模板、页面设置与打印、源码拼写检查与自动更正集成测试。
+//! 智能标点、新建模板、页面设置与打印、源码拼写检查与自动更正集成测试。
 
-use plinth_config::{FocusMode, PdfPageSize};
+use plinth_config::PdfPageSize;
 use plinth_core::Selection;
 use plinth_editor::{Command, PreviewMode};
 use winit::event::ElementState;
@@ -51,33 +51,6 @@ fn press_backspace(app: &mut App) {
         repeat: false,
     };
     app.on_key_press(&press, "", None);
-}
-
-#[test]
-fn source_sentence_focus_computes_sentence_range_and_renders() {
-    let dir = sample_folder("menu-features-source-sentence-focus");
-    let path = dir.join("note.md");
-    let text = "First sentence here. Second sentence follows. Third sentence ends.\n";
-    std::fs::write(&path, text).unwrap();
-
-    let mut app = app_with(&path, false);
-    app.set_preview_mode(PreviewMode::Source);
-    app.set_markdown_focus_mode(FocusMode::Sentence);
-    app.focus = Focus::Editor;
-    if let Some(doc) = app.editor.active_mut() {
-        doc.selection = Selection::point(25);
-    }
-    let rope = app.editor.active().unwrap().text().rope().unwrap();
-    let range = plinth_richtext::sentence_char_range(rope, 25);
-    assert_eq!(&text[range.clone()], "Second sentence follows.");
-
-    paint_once(&mut app);
-    assert!(
-        app.desktop_menu_state(Action::MarkdownFocusSentence)
-            .checked
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

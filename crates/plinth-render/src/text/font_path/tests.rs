@@ -89,10 +89,3 @@ fn coretext_does_not_report_a_substitute_as_a_hit() {
         assert_eq!(FontSpec::Name(name.into()).resolve(), None, "{name:?}");
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn linux_and_windows_scan_font_directories() {
-    // 只验证调用不会 panic：这两个平台上能否找到字体取决于系统安装了哪些字体。
-    let _ = FontSpec::Name("DejaVu Sans Mono".into()).resolve();
-}

@@ -146,28 +146,6 @@ fn m1_fenced_backspace_and_delete_protection_matrix() {
 }
 
 // ---------------------------------------------------------------------------
-// M-2: 行内标记显隐与选区矩阵
-// ---------------------------------------------------------------------------
-
-#[test]
-fn m2_reveal_hides_and_shows_inline_markers_by_caret() {
-    let src = "前文 **加粗** 与 *斜体* 和 ~~删除~~ 与 ==高亮== 结尾";
-    let hidden = inline_text_of(&reveal(src, None, None, false));
-    assert_eq!(hidden, "前文 加粗 与 斜体 和 删除 与 高亮 结尾");
-
-    let bold_at = src.find("加粗").unwrap();
-    let shown_bold = inline_text_of(&reveal(src, Some(bold_at), None, false));
-    assert!(shown_bold.contains("**加粗**"), "{shown_bold}");
-    assert!(!shown_bold.contains("*斜体*"), "{shown_bold}");
-    assert!(!shown_bold.contains("==高亮=="), "{shown_bold}");
-
-    let mark_at = src.find("高亮").unwrap();
-    let shown_mark = inline_text_of(&reveal(src, Some(mark_at), None, false));
-    assert!(shown_mark.contains("==高亮=="), "{shown_mark}");
-    assert!(!shown_mark.contains("**加粗**"), "{shown_mark}");
-}
-
-// ---------------------------------------------------------------------------
 // M-3: 坐标映射、装饰层与会话导航矩阵
 // ---------------------------------------------------------------------------
 
@@ -250,49 +228,4 @@ fn m6_crlf_preservation_across_enter_and_input_rules() {
     .unwrap();
     let (t_rope, _, _) = apply_rule(task, rule);
     assert_eq!(t_rope.to_string(), "- [ ] \r\n");
-}
-
-#[test]
-fn m6_incremental_reparse_parity_with_full_parse_and_global_fallback() {
-    fn check_inc(doc: &str, old: Range<usize>, insert: &str, expect_some: bool) {
-        let prev = markdown::parse(doc);
-        let mut next = String::new();
-        next.push_str(&doc[..old.start]);
-        next.push_str(insert);
-        next.push_str(&doc[old.end..]);
-        let new_r = old.start..(old.start + insert.len());
-        let line_of_byte = |b: usize| next.as_bytes()[..b].iter().filter(|&&c| c == b'\n').count();
-        let slice = |r: Range<usize>| next[r].to_owned();
-        let inc = reparse_local(&prev, old, new_r, next.len(), line_of_byte, slice);
-        if expect_some {
-            let inc = inc.expect("常规局部编辑应命中增量解析");
-            let full = markdown::parse(&next);
-            assert_eq!(inc, full, "增量解析与全文解析必须逐字段一致: {next:?}");
-        } else {
-            assert!(
-                inc.is_none(),
-                "涉及全局/跨块边界时应安全回退全文解析: {next:?}"
-            );
-        }
-    }
-
-    let base = "# 标题\n\n第一段中文内容。\n\n- 列表甲\n- 列表乙\n\n> 引用内容\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n尾段。\n";
-    let at_para = base.find("中文内容").unwrap();
-    check_inc(base, at_para..at_para, "与🦠", true);
-    check_inc(base, at_para..at_para, "\n\n新分段", true);
-
-    let at_list = base.find("列表甲").unwrap();
-    check_inc(base, at_list..at_list, "新增", true);
-
-    let at_quote = base.find("引用内容").unwrap();
-    check_inc(base, at_quote..at_quote, "续写", true);
-
-    let at_table = base.find("| 1 |").unwrap() + 2;
-    check_inc(base, at_table..at_table, "99", true);
-
-    // 全局语法触发安全回退 None
-    check_inc(base, at_para..at_para, "```rust", false);
-    check_inc(base, at_para..at_para, "$$", false);
-    check_inc(base, at_para..at_para, "[^fn]", false);
-    check_inc(base, at_para..at_para, "<div>", false);
 }

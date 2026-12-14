@@ -5,13 +5,12 @@ Plinth 基于 CPU 渲染的无状态声明式桌面界面层（CPUI 2.0）。
 - **纯 CPU 渲染**：不依赖 GPU、WebView 或系统原生控件，可在桌面端、浏览器 `wasm32` 与离屏测试环境完整布局、绘制并做像素级回归验证。
 - **三阶段零 `hovered` 管线**：每帧执行 `layout（Taffy Flexbox） -> prepaint / 逆序遮挡裁决 -> paint`，由框架统一解析 `.hover()`、`.group()` / `.group_hover()` / `.visible_on_hover()`、`.active()`、`.focus_visible()`（`:focus-visible` 输入模态区分）与 `.occlude()` 浮层遮挡。
 - **跨帧布局复用与局部重绘**：支持非破坏性复用已布局树（`LaidOut::repaint_*`）、视口裁剪剔除、局部脏区重绘（`paint_dirty_with_input` / `repaint_dirty_with_input`）、像素快照复用（`SurfaceCache`）与 $O(\text{visible})$ 虚拟列表（`VisibleWindow` / `virtual_list`）。
-- **无头状态机 + 自动化契约验证**：提供平台无关的 `headless` 交互原语与离屏 `conformance` 校验宏 `assert_widget_conformance!`。
+- **无头状态机**：提供平台无关的 `headless` 交互原语（`ChangeEvent::cancel()` / `ControlFlags` / `ListNavState` / `DismissStack` / `SafePolygon` / `TransitionState` / `FieldState`）。
 
 ## 架构层次
 
 ```text
 应用层（plinth-app / plinth-web）
-  ├── 契约层（conformance）：ConformanceHarness / assert_widget_conformance!
   ├── 无头状态层（headless）：ChangeEvent::cancel() / ControlFlags / ListNavState / DismissStack / SafePolygon / TransitionState / FieldState
   ├── 组件层（widgets）：UiCtx + 语义 Theme + 能力 Trait + 13 组声明式 Builder / 复合组件 + paint_* 底层原语
   ├── 交互层（HitMap / FrameInput / SurfaceCache / popover / scroll）：命中表、输入快照、快照复用、浮层避让与虚拟列表
@@ -46,7 +45,6 @@ cargo test -p plinth-cpui
 | 能力 Trait 与上下文 | `UiCtx`、`Theme`、`Size`、`Elevation`、`ButtonVariant`、`Widget`、`Disableable`、`Sizable`、`Selectable`、`ButtonVariants` |
 | 声明式 Builder 组件 | `Button`、`IconButton`、`Badge`、`Card`、`Checkbox`、`Switch`、`Select`、`Segmented`、`Stepper`、`SearchBox`、`ListItem`、`TabItem`、`TabBar`、`Dialog`、`Popover` |
 | 无头交互原语 | `headless::{ChangeReason, ChangeEvent, ControlFlags, ListNavState, step_index, find_typeahead_match, DismissStack, SafePolygon, TransitionState, place_popup, FieldState}` |
-| 自动化契约校验 | `conformance::ConformanceHarness`、`assert_widget_conformance!` |
 
 ## 依赖边界与跨平台复用
 

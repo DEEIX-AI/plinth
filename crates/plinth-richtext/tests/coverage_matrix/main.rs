@@ -4,10 +4,8 @@
 //! `plinth-richtext` 与 `plinth-preview::markdown` 的结构编辑、行内显隐、坐标映射、
 //! 装饰层、会话导航、输入规则、表格剪贴板以及中文 / Emoji / CRLF / 增量解析契约。
 
-use std::ops::Range;
-
 use plinth_core::{Change, History, LineEnding, Selection};
-use plinth_markdown::{self as markdown, reparse_local, reveal::reveal};
+use plinth_markdown::{self as markdown};
 use plinth_richtext::{
     BackspaceAction, EditPlan, EnterPlan, InputRulePlan, SourceBridge, clipboard, commands,
     input_rules, line_end, visible_position,
@@ -72,15 +70,6 @@ fn enter_at(text: &str, caret: usize, shift: bool, ending: LineEnding) -> Option
         shift,
         ending,
     )
-}
-
-fn inline_text_of(block: &markdown::Block) -> String {
-    match block {
-        markdown::Block::Paragraph(inline) | markdown::Block::Heading(_, inline) => {
-            inline.text.clone()
-        }
-        other => panic!("期望段落或标题块，实际为 {other:?}"),
-    }
 }
 
 mod core;

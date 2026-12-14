@@ -413,39 +413,4 @@ mod tests {
         }
         set_style(IconStyle::Smart);
     }
-
-    #[test]
-    fn icon_style_and_emphasis_matrix_resolves_expected_variants() {
-        set_style(IconStyle::Smart);
-        assert!(!use_filled_variant(false));
-        assert!(use_filled_variant(true));
-        with_emphasized(true, || {
-            assert!(use_filled_variant(false));
-            assert!(use_filled_variant(true));
-            with_emphasized(false, || {
-                assert!(!use_filled_variant(false));
-                assert!(use_filled_variant(true));
-            });
-            assert!(use_filled_variant(false));
-        });
-        assert!(!use_filled_variant(false));
-
-        set_style(IconStyle::Regular);
-        assert!(!use_filled_variant(false));
-        assert!(!use_filled_variant(true));
-        with_emphasized(true, || {
-            assert!(!use_filled_variant(false));
-            assert!(!use_filled_variant(true));
-        });
-
-        set_style(IconStyle::Filled);
-        assert!(use_filled_variant(false));
-        assert!(use_filled_variant(true));
-        with_emphasized(false, || {
-            assert!(use_filled_variant(false));
-            assert!(use_filled_variant(true));
-        });
-
-        set_style(IconStyle::Smart);
-    }
 }

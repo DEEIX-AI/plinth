@@ -1,14 +1,12 @@
 //! 复合组件（`ListItem`、`TabItem`/`TabBar`、`Dialog`/`Popover`）契约测试与 `LaidOut` 跨帧非破坏性重绘测试。
 
-use plinth_cpui::headless::{ChangeEvent, ChangeReason, ListNavState};
 use plinth_cpui::widgets::{
     Button, Dialog, FilterPill, IconButton, Keycap, ListItem, Popover, TabBar, TabItem,
     paint_keycap,
 };
 use plinth_cpui::{
     Disableable, FrameInput, HitMap, InputModality, Selectable, Sizable, SurfaceCache, TextBasis,
-    Theme, UiCtx, Widget, assert_widget_conformance, box_, custom_tinted, hstack, layout,
-    render_with_input, text, vstack,
+    Theme, UiCtx, Widget, box_, custom_tinted, hstack, layout, render_with_input, text, vstack,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
 
@@ -38,112 +36,6 @@ fn setup_renderer(w: f32, h: f32, bg: Color) -> (Renderer, TextBasis) {
         cap_height: m.cap_height,
     };
     (renderer, basis)
-}
-
-#[test]
-fn compound_widgets_pass_standard_conformance_contracts() {
-    assert_widget_conformance! {
-        name: "ListItem",
-        action: CompoundAction::Row(0),
-        size: (240.0, 48.0),
-        enabled: |ctx| ListItem::new("Notebook", CompoundAction::Row(0))
-            .subtitle("12 notes")
-            .build(ctx),
-        controlled: |ctx| {
-            let nav = ListNavState::default();
-            ListItem::new("Notebook", CompoundAction::Row(0))
-                .subtitle("12 notes")
-                .selected(nav.highlighted == Some(0))
-                .build(ctx)
-        },
-        disabled: |ctx| ListItem::new("Notebook", CompoundAction::Row(0))
-            .subtitle("12 notes")
-            .disabled(true)
-            .build(ctx),
-        cancel: || {
-            let mut nav = ListNavState::default();
-            let select = |nav: &mut ListNavState, idx: usize, cancel: bool| {
-                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
-                if cancel {
-                    ev.cancel();
-                }
-                if !ev.is_canceled() {
-                    nav.highlighted = Some(idx);
-                }
-            };
-            select(&mut nav, 0, true);
-            let canceled_unchanged = nav.highlighted.is_none();
-            select(&mut nav, 0, false);
-            (canceled_unchanged, nav.highlighted == Some(0))
-        },
-    };
-
-    assert_widget_conformance! {
-        name: "TabItem",
-        action: CompoundAction::Tab(0),
-        size: (180.0, 44.0),
-        enabled: |ctx| TabItem::new("README.md", CompoundAction::Tab(0)).build(ctx),
-        controlled: |ctx| {
-            let nav = ListNavState::default();
-            TabItem::new("README.md", CompoundAction::Tab(0))
-                .selected(nav.highlighted == Some(0))
-                .build(ctx)
-        },
-        disabled: |ctx| TabItem::new("README.md", CompoundAction::Tab(0))
-            .disabled(true)
-            .build(ctx),
-        cancel: || {
-            let mut nav = ListNavState {
-                highlighted: Some(0),
-                ..ListNavState::default()
-            };
-            let activate = |nav: &mut ListNavState, idx: usize, cancel: bool| {
-                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
-                if cancel {
-                    ev.cancel();
-                }
-                if !ev.is_canceled() {
-                    nav.highlighted = Some(idx);
-                }
-            };
-            activate(&mut nav, 1, true);
-            let canceled_unchanged = nav.highlighted == Some(0);
-            activate(&mut nav, 1, false);
-            (canceled_unchanged, nav.highlighted == Some(1))
-        },
-    };
-
-    assert_widget_conformance! {
-        name: "FilterPill",
-        action: CompoundAction::FilterToggle,
-        size: (180.0, 44.0),
-        enabled: |ctx| FilterPill::new("Title only", CompoundAction::FilterToggle).build(ctx),
-        controlled: |ctx| {
-            let nav = ListNavState::default();
-            FilterPill::new("Title only", CompoundAction::FilterToggle)
-                .active(nav.highlighted == Some(0))
-                .build(ctx)
-        },
-        disabled: |ctx| FilterPill::new("Title only", CompoundAction::FilterToggle)
-            .disabled(true)
-            .build(ctx),
-        cancel: || {
-            let mut active = false;
-            let toggle = |active: &mut bool, cancel: bool| {
-                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
-                if cancel {
-                    ev.cancel();
-                }
-                if !ev.is_canceled() {
-                    *active = !*active;
-                }
-            };
-            toggle(&mut active, true);
-            let canceled_unchanged = !active;
-            toggle(&mut active, false);
-            (canceled_unchanged, active)
-        },
-    };
 }
 
 #[test]

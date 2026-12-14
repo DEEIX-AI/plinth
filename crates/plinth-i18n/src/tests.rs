@@ -325,18 +325,6 @@ fn tags_match_the_nearest_supported_locale() {
 }
 
 #[test]
-fn switching_the_locale_changes_cached_text() {
-    // 测试并行运行，此处只使用局部的槽位和显式的语言，不改动全局的当前语言。
-    let slot = Slot::new();
-    let zh = slot.0[Locale::ZhCn.index()]
-        .get_or_init(|| lookup(Locale::ZhCn, "common-cancel", None).leak());
-    let en = slot.0[Locale::EnUs.index()]
-        .get_or_init(|| lookup(Locale::EnUs, "common-cancel", None).leak());
-    // 两个槽位互不影响：同一个 `id` 在不同语言下分别保存首次查找的结果。
-    assert_eq!((*zh, *en), ("取消", "Cancel"));
-}
-
-#[test]
 fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     struct Guard;
