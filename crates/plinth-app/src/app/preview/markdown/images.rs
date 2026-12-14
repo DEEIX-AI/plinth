@@ -28,6 +28,8 @@ pub(crate) enum ImageSlot {
         pixels: Vec<Arc<Pixels>>,
         /// 正在后台绘制的大小（物理像素）。
         drawing: Vec<(u32, u32)>,
+        /// 最近一次参与绘制或完成绘制时的访问序号（用于文档内 LRU 像素预算淘汰）。
+        last_used: u64,
     },
     /// 无法读取（文件不存在或格式不支持）：显示替代文字。
     Failed,
@@ -36,6 +38,12 @@ pub(crate) enum ImageSlot {
 /// 切换文档时最多保留的本地图片缓存数量与渲染像素总字节上限。
 const RECENT_IMAGE_SLOTS: usize = 12;
 const RECENT_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// 当前活动文档内保留的已绘制图片像素总字节预算（超出后按 LRU 淘汰离屏图片）。
+const ACTIVE_DOC_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+/// 打开文档时同步预探测本地图片头的总时间预算。
+const PREPROBE_BUDGET: web_time::Duration = web_time::Duration::from_millis(6);
+/// 首帧同步解码可见本地图片的最大张数。
+const FIRST_PAINT_WARM_MAX: usize = 4;
 
 impl App {
     pub(in crate::app) fn copy_image_pixels(&mut self, path: PathBuf) {
@@ -101,6 +109,7 @@ impl CachedImage {
             picture: None,
             pixels: self.pixels.clone(),
             drawing: Vec::new(),
+            last_used: 0,
         }
     }
 }
@@ -135,10 +144,14 @@ pub(crate) struct ImagePool {
     recent: VecDeque<CachedImage>,
     /// `recent` 中已渲染像素的总字节数。
     recent_bytes: usize,
-    /// 图片全部作废的计数：联网设置改变或切换文档时递增，触发整份重排。
+    /// 当前图片绘制版本号。
     version: u64,
     /// 图片加载结果或已渲染像素发生变化时递增，用于使像素滚动搬运快照失效。
     paint_rev: u64,
+    /// 单调递增的使用计数，供 `release_unused` 淘汰最久未使用的离屏像素。
+    use_clock: u64,
+    /// 上次绘制时仍缺少像素且正在视口内展示的图片，供后台完成绘制后决定是否请求重绘。
+    visible_missing: HashSet<PathBuf>,
 }
 
 impl ImagePool {
@@ -150,6 +163,16 @@ impl ImagePool {
             .count();
     }
 
+    /// 返回当前图片缓存版本号。
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// 记录本帧视口内仍缺少像素等待绘制的图片集合。
+    pub(crate) fn set_visible_missing(&mut self, paths: HashSet<PathBuf>) {
+        self.visible_missing = paths;
+    }
+
     /// 丢弃已读取的图片并递增版本号（联网设置改变或完全清理缓存时调用）。
     pub(crate) fn forget(&mut self) {
         self.slots.clear();
@@ -159,6 +182,7 @@ impl ImagePool {
         self.loading_count = 0;
         self.recent.clear();
         self.recent_bytes = 0;
+        self.visible_missing.clear();
         self.version += 1;
         self.paint_rev = self.paint_rev.wrapping_add(1);
     }
@@ -238,6 +262,7 @@ impl ImagePool {
         self.loaded.clear();
         self.loaded_since = None;
         self.loading_count = 0;
+        self.visible_missing.clear();
         self.version += 1;
         self.paint_rev = self.paint_rev.wrapping_add(1);
         if seed_recent {
@@ -383,6 +408,7 @@ impl ImagePool {
                 picture: None,
                 pixels: Vec::new(),
                 drawing: Vec::new(),
+                last_used: 0,
             },
             Ok(LoadedImage::Full(picture, stamp)) => ImageSlot::Ready {
                 width: picture.width,
@@ -392,6 +418,7 @@ impl ImagePool {
                 picture: Some(picture),
                 pixels: Vec::new(),
                 drawing: Vec::new(),
+                last_used: 0,
             },
             Err(_) => ImageSlot::Failed,
         };
@@ -427,10 +454,14 @@ impl ImagePool {
         self.loaded_since.map(|t| t + IMAGE_LOAD_COALESCE)
     }
 
-    /// 接收后台按目标尺寸绘制完成的像素缓存。
-    pub(super) fn finish_draw(&mut self, path: &Path, drawn: Arc<Pixels>) {
+    /// 接收后台按目标尺寸绘制完成的像素缓存，返回是否影响了当前视口内可见图片。
+    pub(super) fn finish_draw(&mut self, path: &Path, drawn: Arc<Pixels>) -> bool {
+        let was_visible_missing = self.visible_missing.remove(path);
         if let Some(ImageSlot::Ready {
-            pixels, drawing, ..
+            pixels,
+            drawing,
+            last_used,
+            ..
         }) = self.slots.get_mut(path)
         {
             let size = (drawn.width, drawn.height);
@@ -438,8 +469,13 @@ impl ImagePool {
             pixels.retain(|p| (p.width, p.height) != size);
             pixels.insert(0, drawn);
             pixels.truncate(SIZES);
-            self.paint_rev = self.paint_rev.wrapping_add(1);
+            self.use_clock = self.use_clock.wrapping_add(1);
+            *last_used = self.use_clock;
+            if was_visible_missing {
+                self.paint_rev = self.paint_rev.wrapping_add(1);
+            }
         }
+        was_visible_missing
     }
 
     /// 后台重新读取并绘制失败时清除正在绘制的尺寸记录；若因文件体损坏而读取失败且尚未缓存任何像素，
@@ -452,6 +488,7 @@ impl ImagePool {
         {
             drawing.retain(|&d| d != size);
             if read_failed && pixels.is_empty() {
+                self.visible_missing.remove(path);
                 *slot = ImageSlot::Failed;
                 if !self.loaded.iter().any(|p| p == path) {
                     self.loaded.push(path.to_path_buf());
@@ -533,27 +570,50 @@ impl ImagePool {
         }
     }
 
-    /// 释放这一帧未使用的像素与解码图，内存占用仅与屏幕可见图片相关。
-    fn release_unused(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
+    /// 保留活跃（视口及预取）范围与不超过 [`ACTIVE_DOC_IMAGE_BYTES`] 的已绘制像素，释放多余解码源图与最久未用的离屏像素。
+    fn release_unused(&mut self, active: &[PathBuf], wanted: &[PathBuf]) {
+        self.use_clock = self.use_clock.wrapping_add(1);
+        let now_tick = self.use_clock;
+        let mut total_bytes = 0usize;
+        let mut evictable: Vec<(u64, PathBuf, usize)> = Vec::new();
         for (path, slot) in &mut self.slots {
             let ImageSlot::Ready {
                 picture,
                 pixels,
                 drawing,
+                last_used,
                 ..
             } = slot
             else {
                 continue;
             };
+            let is_active = active.contains(path);
+            if is_active {
+                *last_used = now_tick;
+            }
             // 正在后台绘制的图片保持不变：绘制的结果仍然要采用。
             if !drawing.is_empty() {
                 continue;
             }
-            if !shown.contains(path) {
-                pixels.clear();
+            if !wanted.contains(path) {
                 *picture = None;
-            } else if !wanted.contains(path) {
-                *picture = None;
+            }
+            let bytes: usize = pixels.iter().map(|p| p.rgba.len()).sum();
+            total_bytes += bytes;
+            if !is_active && bytes > 0 {
+                evictable.push((*last_used, path.clone(), bytes));
+            }
+        }
+        if total_bytes > ACTIVE_DOC_IMAGE_BYTES {
+            evictable.sort_unstable_by_key(|(used, ..)| *used);
+            for (_, path, bytes) in evictable {
+                if total_bytes <= ACTIVE_DOC_IMAGE_BYTES {
+                    break;
+                }
+                if let Some(ImageSlot::Ready { pixels, .. }) = self.slots.get_mut(&path) {
+                    pixels.clear();
+                    total_bytes = total_bytes.saturating_sub(bytes);
+                }
             }
         }
     }
@@ -767,6 +827,205 @@ impl App {
         self.preview.markdown.images.release_unused(shown, wanted);
     }
 
+    /// 打开或重新解析文档后，按有限时间预算同步探测本地非云端占位位图的文件头尺寸，
+    /// 使首帧排版即可拿到真实图片尺寸，消除首次打开时 `0×0` 占位导致的跳动与延迟。
+    pub(crate) fn preprobe_markdown_images(&mut self, parsed: &Markdown) {
+        let key = (
+            self.preview.markdown.doc,
+            self.preview.markdown.parse_serial,
+            self.preview.markdown.images.version(),
+        );
+        if self.preview.markdown.preprobed_key == Some(key) {
+            return;
+        }
+        self.preview.markdown.preprobed_key = Some(key);
+
+        let dark = self.palette.dark;
+        let doc_path = self.editor.active().and_then(|d| d.path.clone());
+        let remote_images = self.config.markdown_remote_images != Some(false);
+        let mut urls = Vec::new();
+        collect_inline_images(&parsed.blocks, dark, &mut urls);
+        if urls.is_empty() {
+            return;
+        }
+
+        let deadline = web_time::Instant::now() + PREPROBE_BUDGET;
+        let mut seen = HashSet::new();
+        for url in urls {
+            if is_remote(&url) || is_data_image(&url) {
+                continue;
+            }
+            let Some(path) = image_path(doc_path.as_deref(), &url, remote_images) else {
+                continue;
+            };
+            if !seen.insert(path.clone()) || image::is_svg(&path) {
+                continue;
+            }
+            {
+                let images = &self.preview.markdown.images;
+                if images.slots.contains_key(&path) || images.embedded.contains_key(&path) {
+                    continue;
+                }
+            }
+            let slot = match plinth_backend::fs::metadata(&path) {
+                Ok(meta) if !meta.is_file() => Some(ImageSlot::Failed),
+                Ok(meta) if !meta.cloud_placeholder => {
+                    let stamp = Some((meta.len, meta.modified));
+                    match image::probe(&path) {
+                        Ok(dims) => Some(ImageSlot::Ready {
+                            width: dims.width,
+                            height: dims.height,
+                            density: dims.density,
+                            stamp,
+                            picture: None,
+                            pixels: Vec::new(),
+                            drawing: Vec::new(),
+                            last_used: 0,
+                        }),
+                        Err(_) => Some(ImageSlot::Failed),
+                    }
+                }
+                Ok(_) => None,
+                Err(_) => Some(ImageSlot::Failed),
+            };
+            if let Some(slot) = slot {
+                let images = &mut self.preview.markdown.images;
+                images.slots.insert(path.clone(), slot);
+                images.urls.insert(path, url);
+            }
+            if web_time::Instant::now() >= deadline {
+                break;
+            }
+        }
+    }
+
+    /// 首次绘制当前文档的 Markdown 预览前，同步并行解码首屏可见的本地/内联/内嵌图片（至多 4 张），
+    /// 避免第一次打开文档时第一帧图片区域出现空白。
+    pub(crate) fn warm_first_paint_markdown_images(&mut self, targets: Vec<(PathBuf, (u32, u32))>) {
+        if targets.is_empty() {
+            return;
+        }
+        let mut unique: Vec<(PathBuf, (u32, u32))> = Vec::new();
+        for (path, size) in targets {
+            if size.0 == 0 || size.1 == 0 {
+                continue;
+            }
+            if unique.iter().any(|(p, _)| p == &path) {
+                continue;
+            }
+            let ready_missing = matches!(
+                self.preview.markdown.images.slots.get(&path),
+                Some(ImageSlot::Ready { pixels, drawing, .. })
+                    if drawing.is_empty() && !pixels.iter().any(|p| (p.width, p.height) == size)
+            );
+            if !ready_missing {
+                continue;
+            }
+            let url = self
+                .preview
+                .markdown
+                .images
+                .urls
+                .get(&path)
+                .map(String::as_str)
+                .unwrap_or_default();
+            if is_remote(url) {
+                continue;
+            }
+            let resident = is_data_image(url)
+                || self.preview.markdown.images.embedded.contains_key(&path)
+                || plinth_backend::fs::metadata(&path)
+                    .is_ok_and(|meta| meta.is_file() && !meta.cloud_placeholder);
+            if !resident {
+                continue;
+            }
+            unique.push((path, size));
+            if unique.len() >= FIRST_PAINT_WARM_MAX {
+                break;
+            }
+        }
+        if unique.is_empty() {
+            return;
+        }
+
+        enum SourceJob {
+            Picture(Arc<Picture>),
+            Read(Box<dyn FnOnce() -> Result<Picture, String> + Send>),
+        }
+        let jobs: Vec<(PathBuf, (u32, u32), SourceJob)> = unique
+            .into_iter()
+            .map(|(path, size)| {
+                let pic = match self.preview.markdown.images.slots.get(&path) {
+                    Some(ImageSlot::Ready { picture, .. }) => picture.clone(),
+                    _ => None,
+                };
+                let job = if let Some(picture) = pic {
+                    SourceJob::Picture(picture)
+                } else {
+                    let url = self
+                        .preview
+                        .markdown
+                        .images
+                        .urls
+                        .get(&path)
+                        .cloned()
+                        .unwrap_or_default();
+                    SourceJob::Read(Box::new(self.markdown_image_reader(&path, &url)))
+                };
+                (path, size, job)
+            })
+            .collect();
+
+        let render_job = |(path, size, job): (PathBuf, (u32, u32), SourceJob)| {
+            let res = match job {
+                SourceJob::Picture(picture) => Ok(picture.render(size.0, size.1)),
+                SourceJob::Read(read) => read().map(|pic| pic.render(size.0, size.1)),
+            };
+            (path, size, res)
+        };
+
+        let results: Vec<_> = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if jobs.len() == 1 {
+                    jobs.into_iter().map(render_job).collect()
+                } else {
+                    std::thread::scope(|scope| {
+                        let handles: Vec<_> = jobs
+                            .into_iter()
+                            .map(|item| scope.spawn(move || render_job(item)))
+                            .collect();
+                        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                    })
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                jobs.into_iter().map(render_job).collect()
+            }
+        };
+
+        let mut warmed_any = false;
+        for (path, size, res) in results {
+            match res {
+                Ok(pixels) => {
+                    self.preview
+                        .markdown
+                        .images
+                        .finish_draw(&path, Arc::new(pixels));
+                    warmed_any = true;
+                }
+                Err(_) => {
+                    self.preview.markdown.images.cancel_draw(&path, size, true);
+                }
+            }
+        }
+        if warmed_any {
+            let images = &mut self.preview.markdown.images;
+            images.paint_rev = images.paint_rev.wrapping_add(1);
+        }
+    }
+
     /// 排版前取出图片缓存版本号与待应用的新加载图片列表：输入期间延后应用，未引用的图片直接跳过重排。
     pub(crate) fn begin_markdown_layout(
         &mut self,
@@ -791,6 +1050,55 @@ impl App {
             loaded.clear();
         }
         (version, loaded)
+    }
+}
+
+/// 递归提取 Markdown AST 中所有行内图片地址（匹配当前深浅主题的 `<picture>` 来源）。
+fn collect_inline_images(
+    blocks: &[plinth_preview::markdown::Block],
+    dark: bool,
+    urls: &mut Vec<String>,
+) {
+    use plinth_preview::markdown::Block;
+
+    let push_inline = |inline: &plinth_preview::markdown::Inline, out: &mut Vec<String>| {
+        for img in &inline.images {
+            let url = match &img.dark {
+                Some(d) if dark => d,
+                _ => &img.url,
+            };
+            if !url.is_empty() {
+                out.push(url.clone());
+            }
+        }
+    };
+
+    for block in blocks {
+        match block {
+            Block::Paragraph(inline) | Block::Heading(_, inline) => push_inline(inline, urls),
+            Block::Table(_, rows, _) => {
+                for row in rows {
+                    for cell in row {
+                        push_inline(cell, urls);
+                    }
+                }
+            }
+            Block::Quote(_, inner) | Block::Footnote(_, inner) => {
+                collect_inline_images(inner, dark, urls);
+            }
+            Block::List(_, items) => {
+                for item in items {
+                    collect_inline_images(&item.blocks, dark, urls);
+                }
+            }
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                push_inline(summary, urls);
+                collect_inline_images(blocks, dark, urls);
+            }
+            Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
+        }
     }
 }
 

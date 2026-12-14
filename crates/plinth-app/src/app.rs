@@ -1106,6 +1106,7 @@ impl App {
             && picker_only(self.pointer.hover)
             && !hover.has_tooltip()
             && !self.pointer.hover.has_tooltip();
+        let prev_hover = self.pointer.hover;
         self.pointer.hover = hover;
 
         if hover.has_tooltip() && is_warm {
@@ -1140,6 +1141,15 @@ impl App {
         if overlay_only {
             self.request_overlay_redraw();
         } else {
+            let passive_image_hover = |h: Hover| matches!(h, Hover::None | Hover::MarkdownImage);
+            if !was_shown
+                && !hover.has_tooltip()
+                && self.preview.markdown.image_hover.is_none()
+                && passive_image_hover(hover)
+                && passive_image_hover(prev_hover)
+            {
+                return;
+            }
             self.request_redraw();
         }
     }

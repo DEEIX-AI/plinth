@@ -534,7 +534,9 @@ impl App {
         if !area.contains(mx, my) {
             return true;
         }
-        if self.pointer.hover != Hover::None {
+        let image_passive = self.pointer.hover == Hover::MarkdownImage
+            && self.preview.markdown.image_hover.is_none();
+        if self.pointer.hover != Hover::None && !image_passive {
             return false;
         }
         let touches = |px: f32, py: f32| {
@@ -544,11 +546,12 @@ impl App {
                     .markdown_links
                     .iter()
                     .any(|(r, _)| r.contains(px, py))
-                || self
-                    .hits
-                    .markdown_images
-                    .iter()
-                    .any(|img| img.rect.contains(px, py))
+                || (self.preview.markdown.image_hover.is_some()
+                    && self
+                        .hits
+                        .markdown_images
+                        .iter()
+                        .any(|img| img.rect.contains(px, py)))
                 || self
                     .hits
                     .markdown_tables
@@ -589,7 +592,13 @@ impl App {
         let window_area = self.layout.window;
         let blink_visible = self.blink.visible;
         let editor_focused = self.window.focused && self.focus == Focus::Editor;
-        let hover = self.pointer.hover;
+        let hover = if self.pointer.hover == Hover::MarkdownImage
+            && self.preview.markdown.image_hover.is_none()
+        {
+            Hover::None
+        } else {
+            self.pointer.hover
+        };
         let doc = self.editor.active()?;
         let doc_id = doc.id;
         let revision = doc.revision;

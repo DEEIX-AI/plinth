@@ -153,6 +153,7 @@ pub(super) fn resolve_layout(
         0
     };
     let mut base_resolver = None;
+    app.preprobe_markdown_images(parsed);
     let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
     let hide_front_matter = app.markdown_front_matter_view()
         == plinth_config::FrontMatterView::Hidden

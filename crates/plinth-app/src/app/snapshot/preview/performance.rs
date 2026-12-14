@@ -466,3 +466,217 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn first_open_markdown_note_renders_local_images_on_initial_frame_without_blank_gap() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let dir = sample_folder("md-first-frame-images");
+    let blue_bytes = [20u8, 90, 220, 255].repeat(240 * 140);
+    let green_bytes = [30u8, 170, 70, 255].repeat(240 * 140);
+    let first_png = plinth_editor::paste::encode_png(240, 140, &blue_bytes).unwrap();
+    let second_png = plinth_editor::paste::encode_png(240, 140, &green_bytes).unwrap();
+    let first_path = dir.join("first.png");
+    let second_path = dir.join("second.png");
+    std::fs::write(&first_path, first_png).unwrap();
+    std::fs::write(&second_path, second_png).unwrap();
+
+    let md_path = dir.join("FIRST.md");
+    std::fs::write(
+        &md_path,
+        "# First Frame\n\n![one](first.png)\n\nBetween images.\n\n![two](second.png)\n",
+    )
+    .unwrap();
+
+    let mut app = app_with(&md_path, false);
+    app.panels.sidebar.legacy_chrome = false;
+    let palette = app.palette;
+    app.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        SIZE.0,
+        SIZE.1,
+        SCALE,
+        palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    app.pointer.mouse = (-10.0, -10.0);
+    app.set_preview_mode(PreviewMode::Preview);
+    // Single frame only — no background settle loop.
+    app.redraw();
+
+    assert_eq!(app.hits.markdown_images.len(), 2);
+    for img in &app.hits.markdown_images {
+        assert!(
+            img.rect.w > 50.0 && img.rect.h > 50.0,
+            "expected preprobed image bounds on first frame, got {:?}",
+            img.rect
+        );
+    }
+
+    for path in [&first_path, &second_path] {
+        let canon = plinth_editor::canonical_path(path);
+        assert!(
+            matches!(
+                app.preview.markdown.images.get(&canon),
+                Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
+            ),
+            "expected resident pixels on initial frame for {}",
+            canon.display()
+        );
+    }
+
+    // Verify rendered framebuffer pixels inside both images are blue/green (0xAARRGGBB), not paper background.
+    let renderer = app.frame.renderer.as_ref().unwrap();
+    let frame = renderer.image().unwrap();
+    for (img_idx, (exp_r, exp_g, exp_b)) in [(20u32, 90u32, 220u32), (30, 170, 70)]
+        .into_iter()
+        .enumerate()
+    {
+        let img_rect = app.hits.markdown_images[img_idx].rect;
+        let px = ((img_rect.x + img_rect.w * 0.5) * SCALE).round() as usize;
+        let py = ((img_rect.y + img_rect.h * 0.5) * SCALE).round() as usize;
+        let argb = frame.pixels[py * frame.width as usize + px];
+        let (r, g, b) = ((argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff);
+        assert!(
+            r.abs_diff(exp_r) <= 2 && g.abs_diff(exp_g) <= 2 && b.abs_diff(exp_b) <= 2,
+            "expected first-frame image {img_idx} color ~({exp_r}, {exp_g}, {exp_b}) at ({px}, {py}), got ({r}, {g}, {b}) [0x{argb:08x}]"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scrolling_across_markdown_images_retains_lru_pixels_and_keeps_scroll_blitting_active() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let dir = sample_folder("md-scroll-images-lru");
+    let mut img_paths = Vec::new();
+    for (idx, color) in [
+        [200u8, 60, 60, 255],
+        [60, 180, 75, 255],
+        [50, 120, 215, 255],
+        [190, 140, 40, 255],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let raw = color.repeat(320 * 220);
+        let png = plinth_editor::paste::encode_png(320, 220, &raw).unwrap();
+        let path = dir.join(format!("img_{idx}.png"));
+        std::fs::write(&path, png).unwrap();
+        img_paths.push(plinth_editor::canonical_path(&path));
+    }
+
+    let mut body = String::from("# Scroll Images Test\n\n");
+    for i in 0..16 {
+        body.push_str(&format!(
+            "Paragraph {i} with steady prose for scroll height and stationary cursor coverage.\n\n"
+        ));
+        if i % 4 == 2 {
+            let img_idx = i / 4;
+            body.push_str(&format!("![img_{img_idx}](img_{img_idx}.png)\n\n"));
+        }
+    }
+    let path = dir.join("IMAGES.md");
+    std::fs::write(&path, &body).unwrap();
+
+    let setup = |dir_path: &Path| {
+        let mut app = app_with(dir_path, false);
+        app.panels.sidebar.legacy_chrome = false;
+        let palette = app.palette;
+        app.frame.renderer = Some(
+            Renderer::offscreen_with_glyphs(
+                SIZE.0,
+                SIZE.1,
+                SCALE,
+                palette.frame_bg,
+                shared_default_glyphs(),
+            )
+            .with_buffers(3),
+        );
+        app.set_preview_mode(PreviewMode::Preview);
+        app.wait_for_markdown();
+        app.redraw();
+        app.wait_for_markdown();
+        app.redraw();
+        let area = app.preview.markdown.area;
+        let hover_pt = (area.x + area.w * 0.5, area.y + area.h * 0.5);
+        app.pointer.cursor_inside = true;
+        app.on_mouse_move(hover_pt.0, hover_pt.1);
+        app.redraw();
+        app.wait_for_markdown();
+        app.redraw();
+        app
+    };
+
+    let mut blitted = setup(&path);
+    let mut reference = setup(&path);
+
+    let mut moved_frames = 0usize;
+    let steps = [
+        -90.0f32, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0, -90.0,
+        90.0, 90.0, 90.0, 90.0,
+    ];
+    for (step, delta) in steps.into_iter().enumerate() {
+        blitted.scroll_markdown(delta);
+        blitted.redraw();
+        assert!(
+            matches!(
+                blitted.frame.scroll_snapshot,
+                Some(crate::app::lifecycle::ScrollSnapshot::Markdown(_))
+            ),
+            "expected markdown scroll snapshot across images at step {step}"
+        );
+        let moved = blitted.frame.renderer.as_ref().unwrap().last_frame_moved();
+        if moved {
+            moved_frames += 1;
+        }
+        if step >= 2 {
+            assert!(
+                moved,
+                "expected scroll blit to execute across images on step {step}"
+            );
+        }
+
+        reference.scroll_markdown(delta);
+        reference.frame.renderer.as_mut().unwrap().invalidate();
+        reference.redraw();
+
+        assert_eq!(
+            blitted
+                .frame
+                .renderer
+                .as_ref()
+                .unwrap()
+                .image()
+                .unwrap()
+                .pixels,
+            reference
+                .frame
+                .renderer
+                .as_ref()
+                .unwrap()
+                .image()
+                .unwrap()
+                .pixels,
+            "scroll blit mismatch across images at step {step} delta {delta}"
+        );
+
+        blitted.wait_for_markdown();
+        reference.wait_for_markdown();
+    }
+
+    assert!(
+        moved_frames >= 13,
+        "expected >= 13 moved frames across 16 scroll steps, got {moved_frames}"
+    );
+    assert!(
+        matches!(
+            blitted.preview.markdown.images.get(&img_paths[0]),
+            Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
+        ),
+        "expected LRU-cached pixels retained after scrolling past img_0"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -130,6 +130,22 @@ debug = false
 [profile.dev.package.plinth-render]
 opt-level = 2
 
+# 预览解码/缩放与 Markdown 解析排版均属计算密集型内部 crate，dev 构建同样开优化。
+[profile.dev.package.plinth-preview]
+opt-level = 2
+
+[profile.dev.package.plinth-typeset]
+opt-level = 2
+
+[profile.dev.package.plinth-richtext]
+opt-level = 2
+
+[profile.dev.package.plinth-markdown]
+opt-level = 2
+
+[profile.dev.package.plinth-core]
+opt-level = 2
+
 # 优化级别取 2：与 3 相比滚动、高亮、查找、终端吞吐都在测量误差以内，二进制小约 0.6 MB。
 # 整体按体积（`s`）优化更小，但链接时优化（fat LTO）按整体的级别重新优化全部代码，滚动慢
 # 约 80%、查找慢约 50%，对单个 crate 提高级别也无法弥补，因此不使用。

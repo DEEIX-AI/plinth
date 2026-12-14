@@ -865,6 +865,18 @@ impl App {
             }
         }
 
+        #[cfg(any(target_os = "macos", windows))]
+        if self.frame.dirty
+            && (self.scroll_input_live() || self.scroll.wheel.glide.is_some())
+            && self
+                .frame
+                .display_link
+                .as_ref()
+                .is_some_and(|l| l.is_running())
+        {
+            self.frame.dirty = false;
+        }
+
         if self.frame.dirty
             && !self.unseen()
             && let Some(window) = &self.window.handle
