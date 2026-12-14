@@ -1,0 +1,38 @@
+# Auto-close external pull requests because public source code in DEEIX-AI/plinth
+# is archived at v0.0.8 and active development continues in a private repository.
+
+name: Archive · Auto-close Pull Requests
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  auto-close:
+    name: Close pull request
+    if: github.repository == 'DEEIX-AI/plinth'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const body = [
+              "Thank you for your interest in contributing to Plinth!",
+              "",
+              "As announced in #311, public source code in `DEEIX-AI/plinth` stops at **`v0.0.8`** (Apache-2.0) and active development from `v0.1.0` onward continues in a private repository, so pull requests are no longer accepted here.",
+              "",
+              "- **Latest Downloads**: [Releases](https://github.com/DEEIX-AI/plinth/releases)",
+              "- **Bug Reports & Feature Requests**: [Issues](https://github.com/DEEIX-AI/plinth/issues)",
+              "",
+              "---",
+              "",
+              "感谢关注与支持 Plinth！如 #311 说明，本仓库公开源码停留在 **`v0.0.8`**（Apache-2.0），后续版本已转为独立闭源维护，不再接收 Pull Request。欢迎继续在 [Releases](https://github.com/DEEIX-AI/plinth/releases) 下载最新版本，或在 [Issues](https://github.com/DEEIX-AI/plinth/issues) 提交问题与建议。",
+            ].join("\n");
+            await github.rest.issues.createComment({ owner, repo, issue_number: pull_number, body });
+            await github.rest.pulls.update({ owner, repo, pull_number, state: "closed" });
