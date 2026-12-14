@@ -357,15 +357,31 @@ impl TreeDragFx {
             step_slot_axis(&mut self.slot_y, initial_y, target_slot_y, dt, animate);
             step_slot_axis(&mut self.slot_w, initial_w, target_slot_w, dt, animate);
         } else {
+            // 移入文件夹、拖往编辑区或终端：邻居全部收回原位；单行拖动时原行仍保持「被拿起」，
+            // 在原位留下灰槽，避免原行在悬停目标切换时忽隐忽现。
             for entry in rows {
                 if let Some(spring) = self.shifts.get_mut(&entry.path) {
                     spring.target = 0.0;
                 }
             }
-            self.slot_x = None;
-            self.slot_y = None;
-            self.slot_w = None;
-            self.slot_h = 0.0;
+            let drag_start = ws.row_of(&drag.from);
+            let single_row_drag = drag.paths.len() == 1
+                && drag_start.is_some_and(|s| rows[s].end == s.saturating_add(1));
+            if let Some(ds) = drag_start.filter(|_| single_row_drag) {
+                self.hidden_paths.insert(rows[ds].path.clone());
+                let x = tree.x + 8.0;
+                let y = tree.y + ds as f32 * row_height - scroll + 1.0;
+                let w = (tree.w - 16.0).max(24.0);
+                self.slot_h = (row_height - 2.0).max(16.0);
+                step_slot_axis(&mut self.slot_x, x, x, dt, animate);
+                step_slot_axis(&mut self.slot_y, y, y, dt, animate);
+                step_slot_axis(&mut self.slot_w, w, w, dt, animate);
+            } else {
+                self.slot_x = None;
+                self.slot_y = None;
+                self.slot_w = None;
+                self.slot_h = 0.0;
+            }
         }
 
         self.shifts.retain(|path, spring| {
@@ -470,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_folder_middle_clears_slot_and_resets_shifts() {
+    fn hover_folder_middle_returns_slot_to_origin_and_resets_shifts() {
         let (_dir, ws) = temp_workspace(&["folder/sub.md", "a.md", "b.md"]);
         let rows = ws.rows();
         let mut drag = TreeDrag::new(&ws, 1, (20.0, 50.0));
@@ -485,11 +501,13 @@ mod tests {
         fx.step(Some(&drag), Some(&ws), tree, 0.0, 28.0, false);
         assert!(fx.slot_rect().is_some());
 
-        // Switching to drop-into-folder (`reorder = None`, `target = Some(folder)`) clears slot & shifts.
+        // Drop-into-folder (`reorder = None`): neighbors settle back, origin stays lifted with its slot.
         drag.reorder = None;
         drag.target = Some(rows[0].path.clone());
         fx.step(Some(&drag), Some(&ws), tree, 0.0, 28.0, false);
-        assert!(fx.slot_rect().is_none());
+        let slot = fx.slot_rect().unwrap();
+        assert!((slot.y - (40.0 + 28.0 + 1.0)).abs() < 0.5);
+        assert!(fx.row_hidden(&rows[1].path));
         assert_eq!(fx.row_shift(&rows[2].path), 0.0);
     }
 

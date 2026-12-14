@@ -565,7 +565,8 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     // 当前、悬停和拖动中的标签有自己的底色，两侧不绘制竖线；拖动中的标签离开了原位，原位两侧的
     // 竖线也不绘制。
     let hovered = app.shell_pointer_in(view).and_then(|(px, py)| {
-        if py < top || py >= top + tab_h {
+        // 拖动标签时其他标签不显示悬停底色，只保留让位滑动。
+        if dragged.is_some() || py < top || py >= top + tab_h {
             return None;
         }
         let mut cursor = view.x - scroll;
@@ -623,7 +624,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         // 被拖动的标签跟随鼠标，最后绘制，压在其他标签之上；其他标签刚让位时仍在滑动动画中。
         let left = match dragged {
             Some((id, left)) if id == doc.id => {
-                lifted = Some((index, view.x - scroll + left, slot));
+                lifted = Some((index, view.x - scroll + left));
                 continue;
             }
             _ => slot + app.tab_slide(doc.id),
@@ -695,18 +696,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     hits.sort_by_key(|h| h.index);
 
-    if let Some((index, left, slot)) = lifted {
-        let slot_rect = Rect::new(slot, top, labels[index].width, tab_h);
-        let slot_radius = match style {
-            plinth_config::TabStyle::Joined => 6.0,
-            plinth_config::TabStyle::Pill => PILL_TAB_RADIUS,
-        };
-        frame.rect_clipped(
-            slot_rect.inset(1.0, 2.0),
-            crate::view::drag_slot_fill(p),
-            slot_radius,
-            view,
-        );
+    if let Some((index, left)) = lifted {
         let tab = Rect::new(left, top, labels[index].width, tab_h);
         let lift_radius = match style {
             plinth_config::TabStyle::Joined => 7.0,
@@ -945,7 +935,9 @@ fn draw_tab(
     let p = &app.palette;
     let doc = &app.editor.documents[index];
     let active = app.editor.active == Some(index);
-    let hovered = app.shell_hovered(tab, view);
+    // 拖动标签时只有被拖的标签保持悬停外观，其余标签不随指针亮起。
+    let hovered =
+        app.shell_hovered(tab, view) && app.dragged_tab().is_none_or(|(id, _)| id == doc.id);
     // 多选里不是当前的标签：用圆角胶囊浅标底色，文字用当前标签的颜色。
     let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
     // 不在前台的窗格的当前标签：同样与下方编辑区连通，只用较淡的标题区分焦点的窗格。

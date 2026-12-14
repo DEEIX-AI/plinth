@@ -178,8 +178,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         live_caret,
         live_selection,
     );
-    let table_drag_paint =
-        table_drag::prepare(app, frame, &laid, motion.as_ref(), area, left, origin_y);
+    let table_drag_paint = table_drag::prepare(app, &laid, motion.as_ref(), left, origin_y);
     let selection_color = if app.focus == Focus::Editor && app.window.focused {
         p.selection
     } else {

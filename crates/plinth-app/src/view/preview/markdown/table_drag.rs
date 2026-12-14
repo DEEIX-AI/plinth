@@ -41,6 +41,8 @@ pub(super) struct TableDragPaintPlan {
     pub(super) line_color: Option<Color>,
     pub(super) has_grid_cols: bool,
     pub(super) header_color: Option<Color>,
+    /// 拖动中的占位灰槽（窗口坐标）；归位阶段为 `None`。
+    pub(super) slot: Option<Rect>,
 }
 
 struct TableLayoutInfo {
@@ -161,14 +163,11 @@ fn item_local_center(item: &Item) -> Option<(f32, f32)> {
     }
 }
 
-/// 在块绘制之前推进表格拖拽与归位弹簧，并在表格底层绘制等尺寸占位灰槽。
-#[allow(clippy::too_many_arguments)]
+/// 在块绘制之前推进表格拖拽与归位弹簧，返回本帧表格内各行（列）的位移与占位灰槽计划。
 pub(super) fn prepare(
     app: &mut App,
-    frame: &mut Frame<'_>,
     laid: &Laid,
     motion: Option<&BlockMotion>,
-    area: Rect,
     left: f32,
     origin_y: f32,
 ) -> Option<TableDragPaintPlan> {
@@ -211,12 +210,6 @@ pub(super) fn prepare(
         info.table_local.w,
         info.table_local.h,
     );
-    let table_visible = info
-        .strip_local
-        .map_or(area, |s| {
-            area.intersect(Rect::new(left + s.x, block_top + s.y, s.w, s.h))
-        })
-        .intersect(table_screen);
 
     md.table_drag_fx.step(
         md.table_drag.as_ref(),
@@ -232,17 +225,6 @@ pub(super) fn prepare(
     );
 
     if let Some(drag) = md.table_drag.as_ref().filter(|d| d.dragging) {
-        if let Some(slot) = md.table_drag_fx.slot_rect() {
-            let slot_clip = slot.intersect(table_visible).intersect(area);
-            if slot_clip.w > 0.0 && slot_clip.h > 0.0 {
-                frame.rect_clipped(
-                    slot_clip,
-                    crate::view::drag_slot_fill(&app.palette),
-                    SLOT_RADIUS,
-                    area,
-                );
-            }
-        }
         return Some(TableDragPaintPlan {
             block_index,
             is_row: drag.is_row,
@@ -256,6 +238,7 @@ pub(super) fn prepare(
             line_color: info.line_color,
             has_grid_cols: info.has_grid_cols,
             header_color: info.header_color,
+            slot: md.table_drag_fx.slot_rect(),
         });
     }
 
@@ -285,6 +268,7 @@ pub(super) fn prepare(
             line_color: info.line_color,
             has_grid_cols: info.has_grid_cols,
             header_color: info.header_color,
+            slot: None,
         });
     }
 
@@ -346,38 +330,71 @@ pub(super) fn classify_item(item: &Item, plan: &TableDragPaintPlan) -> TableItem
     }
 }
 
-/// 在表格内部分隔线被跳过后，按当前弹簧位移重绘平滑移动的网格分隔线。
+/// 在表格内部分隔线被跳过后：先画不透明的内缩占位灰槽（盖住穿过它的静态网格线与表头底色），
+/// 再按当前弹簧位移重绘各行（列）的起始分隔线与灰槽两侧边线，使网格始终闭合。
 pub(super) fn draw_displaced_dividers(
     frame: &mut Frame<'_>,
+    p: &Palette,
     plan: &TableDragPaintPlan,
     table_left: f32,
     block_top: f32,
     clip: Rect,
 ) {
+    let table = Rect::new(
+        table_left + plan.table_local.x,
+        block_top + plan.table_local.y,
+        plan.table_local.w,
+        plan.table_local.h,
+    );
+    if let Some(slot) = plan.slot {
+        let inner = slot.intersect(table.inset(1.0, 1.0)).inset(2.0, 2.0);
+        if inner.w > 0.0 && inner.h > 0.0 {
+            let fill = crate::view::workspace::over(p.editor_bg, crate::view::drag_slot_fill(p));
+            frame.rect_clipped(inner, fill, SLOT_RADIUS, clip);
+        }
+    }
     let Some(color) = plan.line_color else {
         return;
     };
     if plan.is_row {
-        let x = table_left + plan.table_local.x + 1.0;
-        let w = (plan.table_local.w - 2.0).max(0.0);
+        let x = table.x + 1.0;
+        let w = (table.w - 2.0).max(0.0);
+        let inside = |y: f32| y > table.y + 1.5 && y < table.bottom() - 1.5;
+        let line = |frame: &mut Frame<'_>, y: f32| {
+            if inside(y) {
+                frame.rect_clipped(Rect::new(x, y.round(), w, 1.0), color, 0.0, clip);
+            }
+        };
         for r in 1..plan.row_ys.len().saturating_sub(1) {
-            if plan.hidden_index == Some(r) || plan.glide_index == Some(r) {
+            if plan.hidden_index == Some(r) {
                 continue;
             }
             let dy = plan.shifts.get(r).copied().unwrap_or(0.0);
-            let y = block_top + plan.row_ys[r] + dy;
-            frame.rect_clipped(Rect::new(x, y, w, 1.0), color, 0.0, clip);
+            line(frame, block_top + plan.row_ys[r] + dy);
+        }
+        if let Some(slot) = plan.slot {
+            line(frame, slot.y);
+            line(frame, slot.bottom());
         }
     } else if plan.has_grid_cols {
-        let y = block_top + plan.table_local.y + 1.0;
-        let h = (plan.table_local.h - 1.0).max(0.0);
-        for c in 1..plan.col_xs.len().saturating_sub(1) {
-            if plan.hidden_index == Some(c) || plan.glide_index == Some(c) {
+        let y = table.y + 1.0;
+        let h = (table.h - 1.0).max(0.0);
+        let inside = |x: f32| x > table.x + 1.5 && x < table.right() - 1.5;
+        let line = |frame: &mut Frame<'_>, x: f32| {
+            if inside(x) {
+                frame.rect_clipped(Rect::new(x.round(), y, 1.0, h), color, 0.0, clip);
+            }
+        };
+        for c in 0..plan.col_xs.len().saturating_sub(1) {
+            if plan.hidden_index == Some(c) {
                 continue;
             }
             let dx = plan.shifts.get(c).copied().unwrap_or(0.0);
-            let x = table_left + plan.col_xs[c] + dx;
-            frame.rect_clipped(Rect::new(x, y, 1.0, h), color, 0.0, clip);
+            line(frame, table_left + plan.col_xs[c] + dx);
+        }
+        if let Some(slot) = plan.slot {
+            line(frame, slot.x);
+            line(frame, slot.right());
         }
     }
 }

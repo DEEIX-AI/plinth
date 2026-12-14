@@ -577,7 +577,9 @@ pub(super) fn draw_blocks(
                 let table_clip = strip.map_or(area, |s| area.intersect(fixed(&s)));
                 let glide_clip = strip.map_or(whole, |s| whole.intersect(fixed(&s)));
                 let table_left = left - off;
-                super::table_drag::draw_displaced_dividers(frame, tp, table_left, top, table_clip);
+                super::table_drag::draw_displaced_dividers(
+                    frame, p, tp, table_left, top, table_clip,
+                );
                 super::table_drag::draw_gliding_row_or_col(
                     frame, p, md, tp, items, table_left, top, glide_clip,
                 );

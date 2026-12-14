@@ -100,7 +100,7 @@ fn draw_horizontal(
         let tab = &app.terminal.tabs[slot];
         let grow = strip.grow(tab.id);
         match dragged {
-            Some((id, at)) if id == tab.id => lifted = Some((slot, at, x)),
+            Some((id, at)) if id == tab.id => lifted = Some((slot, at)),
             _ => {
                 let rect = Rect::new(x + strip.slide(tab.id), y, w, TAB_H);
                 let clip = Rect::new(rect.x, y, w * grow, TAB_H).intersect(area);
@@ -120,14 +120,7 @@ fn draw_horizontal(
         }
         x += (w + TAB_GAP) * grow;
     }
-    if let Some((slot, at, slot_x)) = lifted {
-        let slot_rect = Rect::new(slot_x, y, widths[slot], TAB_H);
-        frame.rect_clipped(
-            slot_rect.inset(1.0, 2.0),
-            crate::view::drag_slot_fill(p),
-            RADIUS_ROW,
-            area,
-        );
+    if let Some((slot, at)) = lifted {
         let rect = Rect::new(at, y, widths[slot], TAB_H);
         let covered = frame.covered(rect, RADIUS_ROW);
         let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });

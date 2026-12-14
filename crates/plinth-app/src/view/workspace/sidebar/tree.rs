@@ -383,14 +383,18 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         let lift = (dx.hypot(dy) / 24.0).clamp(0.0, 1.0);
         if lift > 0.01 {
             let card = Rect::new(
-                moved_row.x + 7.0,
+                moved_row.x + 8.0,
                 moved_row.y + 1.0,
-                (moved_row.w - 14.0).max(24.0),
+                (moved_row.w - 16.0).max(24.0),
                 (moved_row.h - 2.0).max(16.0),
             );
             let radius = if notebook { 6.0 } else { RADIUS_ROW };
+            // 不透明底先盖住被滑过的邻行，颜色随归位从卡片白渐回侧栏底色；阴影与描边同步淡出。
+            let side_bg = crate::view::workspace_sidebar_bg(app);
+            let base = over(side_bg, crate::view::drag_card_bg(p).alpha(lift));
+            frame.rect_clipped(card, base, radius, tree);
             frame.with_opacity(lift, |frame| {
-                crate::view::draw_elevated_drag_card(frame, p, card, radius, 12.0, 3.0, tree);
+                crate::view::draw_elevated_drag_card(frame, p, card, radius, 14.0, 4.0, tree);
             });
         }
         if notebook && active_file_path == Some(entry.path.as_path()) {
@@ -617,21 +621,36 @@ fn draw_tree_entry(
         }
     }
 
-    if let Some(color) = background {
+    // 被拿起的原行（变暗显示时）不画选中底色与焦点环；归位滑行中的行随浮卡淡出逐渐恢复。
+    let lifted = app.tree_dragging().is_some_and(|d| {
+        d.paths
+            .iter()
+            .any(|p| entry.path == *p || entry.path.starts_with(p))
+    });
+    let glide_lift = app
+        .panels
+        .tree
+        .drag_fx
+        .drop_glide
+        .as_ref()
+        .filter(|g| !g.into_folder && g.path == entry.path)
+        .map_or(0.0, |g| (g.dx.pos.hypot(g.dy.pos) / 24.0).clamp(0.0, 1.0));
+    let chrome_alpha = if lifted { 0.0 } else { 1.0 - glide_lift };
+    if let Some(color) = background.filter(|_| chrome_alpha > 0.01) {
         let fill = if notebook {
             over(side_bg, color)
         } else {
             color
         };
-        frame.rect_corners(pill.0, fill, pill.1, clip);
+        frame.rect_corners(pill.0, fill.alpha(fill.a * chrome_alpha), pill.1, clip);
     }
-    if focused_ring && !retracting {
+    if focused_ring && !retracting && chrome_alpha > 0.01 {
         let ring = pill.0.inset(0.625, 0.625);
         let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
         let border = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.15)
+            Color::hex(0xFFFFFF).alpha(0.15 * chrome_alpha)
         } else {
-            Color::hex(0x000000).alpha(0.12)
+            Color::hex(0x000000).alpha(0.12 * chrome_alpha)
         };
         frame.stroke(&outline, 1.25, border, clip);
     }

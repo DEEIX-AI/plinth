@@ -966,8 +966,9 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
     frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
 }
 
-/// 绘制拖动文件树条目时跟随鼠标的浮起卡片：位于侧栏内时以真实行卡形态跟手并带柔影，
-/// 拖入编辑区或终端时平滑过渡为紧凑药丸。
+/// 绘制拖动文件树条目时跟随鼠标的浮起卡片：在文件树内排序时以与原行完全一致的行卡形态
+/// （相同的缩进、箭头与名称位置）跟手并带柔影；移入文件夹或拖入编辑区、终端时平滑收拢为
+/// 指针右下方的紧凑药丸，露出下方的放置目标。
 fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
     let Some(drag) = app.tree_dragging() else {
         return;
@@ -977,9 +978,18 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
     let raw_name = drag.name.clone();
     let origin = drag.origin;
     let grab_y = drag.grab_y;
-    let has_reorder = drag.reorder.is_some();
-    let has_target = drag.target.is_some();
-    let editor_drop = drag.editor_drop.is_some();
+    let row_mode = drag.reorder.is_some();
+    let (depth, expanded) = app
+        .editor
+        .workspace
+        .as_ref()
+        .and_then(|ws| {
+            let i = ws.row_of(&drag.from)?;
+            let e = &ws.rows()[i];
+            Some((e.depth, e.expanded))
+        })
+        .unwrap_or((0, false));
+    let depth = depth + app.tree_depth_offset();
 
     let p = app.palette;
     let window = app.layout.window;
@@ -987,17 +997,16 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
     let (mx, my) = app.mouse();
     let notebook = app.notebook_sidebar();
     let copy = app.pointer.modifiers.alt_key();
-    let in_sidebar =
-        app.layout.sidebar.contains(mx, my) || has_reorder || (has_target && !editor_drop);
 
-    let display_base: String = if count == 1 || in_sidebar {
-        if notebook && kind == EntryKind::File {
-            app.note_display_name(&raw_name).to_owned()
-        } else {
-            raw_name.clone()
-        }
+    let name: String = if notebook && kind == EntryKind::File {
+        app.note_display_name(&raw_name).to_owned()
     } else {
+        raw_name.clone()
+    };
+    let display_base = if count > 1 && !row_mode {
         t!("workspace-tree-drag-items", count = count)
+    } else {
+        name
     };
     let display_text: Cow<'_, str> = if copy {
         Cow::Owned(t!("workspace-tree-drag-copy", name = display_base.as_str()))
@@ -1005,31 +1014,32 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
         Cow::Owned(display_base)
     };
 
-    let count_badge = (count > 1).then(|| format!("{count}"));
+    let count_badge = (count > 1 && row_mode).then(|| format!("{count}"));
     let badge_size = (app.fonts.ui_small - 0.5).max(10.0);
     let badge_reserve = count_badge.as_ref().map_or(0.0, |badge| {
         (frame.measure(FontKind::Ui, badge_size, badge) + 12.0).max(20.0) + 8.0
     });
+    let row_h = app.tree_row_height();
+    let pill_icon = !row_mode && (count == 1 || !notebook);
 
-    let target_rect = if in_sidebar {
-        let row_h = app.tree_row_height().max(26.0);
-        let card_w = (tree.w - 14.0).clamp(132.0, 320.0);
+    let target_rect = if row_mode {
+        // 与 `draw_tree_entry` 的行底色完全同形：横向留 8 逻辑像素、上下各留 1。
         let drift_x = ((mx - origin.0) * 0.16).clamp(-16.0, 16.0);
-        let card_x = (tree.x + 7.0 + drift_x).clamp(
-            window.x + 4.0,
-            (window.right() - card_w - 4.0).max(window.x + 4.0),
-        );
-        let card_y = (my - grab_y).clamp(
+        let row_y = (my - grab_y).clamp(
             window.y + 4.0,
             (window.bottom() - row_h - 4.0).max(window.y + 4.0),
         );
-        Rect::new(card_x, card_y, card_w, row_h)
+        Rect::new(
+            tree.x + 8.0 + drift_x,
+            row_y + 1.0,
+            (tree.w - 16.0).max(48.0),
+            (row_h - 2.0).max(16.0),
+        )
     } else {
-        let has_icon = count == 1 || !notebook;
-        let icon_space = if has_icon { 20.0 } else { 0.0 };
+        let icon_space = if pill_icon { 20.0 } else { 0.0 };
         let compact = ellipsize(frame, &display_text, app.fonts.ui, 220.0);
         let measured = frame.measure(FontKind::Ui, app.fonts.ui, &compact);
-        let w = (10.0 + icon_space + measured + badge_reserve + 10.0).max(56.0);
+        let w = (10.0 + icon_space + measured + 12.0).max(56.0);
         let h = 28.0;
         let card_x = (mx + 12.0).clamp(
             window.x + 6.0,
@@ -1047,56 +1057,69 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
         .panels
         .tree
         .drag_fx
-        .step_card_rect(target_rect, in_sidebar, animate);
-    let radius = if in_sidebar && !notebook {
-        RADIUS_ROW
-    } else {
-        7.0
-    };
+        .step_card_rect(target_rect, row_mode, animate);
+    let radius = if notebook { 6.0 } else { RADIUS_ROW };
     draw_elevated_drag_card(frame, &p, card, radius, 14.0, 4.0, window);
 
-    let cy = center(card).1;
-    let mut text_x = card.x + 12.0;
-    if in_sidebar && notebook {
-        if kind == EntryKind::Dir {
-            icons::chevron_turned(
-                frame,
-                (card.x + 12.0, cy),
-                4.8,
-                0.0,
-                p.text_dim.alpha(0.75),
-                card,
-            );
-            text_x = card.x + 25.0;
-        } else {
-            draw_file_icon(frame, &p, (card.x + 10.0, cy), &raw_name, card);
-            text_x = card.x + 28.0;
-        }
-    } else if count == 1 || !notebook {
-        if kind == EntryKind::Dir {
-            let icon_y = (cy - 6.0).round();
-            if notebook {
-                icons::ui(
-                    frame,
-                    icons::UiIcon::Folder,
-                    (card.x + 17.0, cy),
-                    14.0,
-                    p.folder,
-                    card,
-                );
-            } else {
-                icons::folder(frame, (card.x + 10.0, icon_y), false, p.folder, card);
+    let (text_x, text_row) = if row_mode {
+        // 还原原行的横坐标体系：行左边 = 卡片左边 - 8。
+        let rx = card.x - 8.0;
+        let row = Rect::new(rx, card.y - 1.0, tree.w, row_h);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let open = if expanded { FRAC_PI_2 } else { 0.0 };
+        if notebook {
+            if kind == EntryKind::Dir {
+                let x = rx + 14.0 + depth as f32 * TREE_INDENT;
+                icons::chevron_turned(frame, (x + 5.0, cy), 4.8, open, p.text_muted, card);
             }
-            text_x = card.x + 30.0;
+            (rx + 29.0 + depth as f32 * TREE_INDENT, row)
         } else {
-            draw_file_icon(frame, &p, (card.x + 11.5, cy), &raw_name, card);
-            text_x = card.x + 30.0;
+            let mut x = crate::layout::tree_indent_x(rx, depth, 0.0);
+            if kind == EntryKind::Dir {
+                icons::chevron_turned(frame, (x + 4.0, cy), 6.0, open, p.text_dim, card);
+            }
+            x += 14.0;
+            if kind == EntryKind::Dir {
+                icons::folder(frame, (x, (cy - 6.0).round()), expanded, p.folder, card);
+            } else {
+                draw_file_icon(frame, &p, (x + 1.5, cy), &raw_name, card);
+            }
+            (rx + 48.0 + depth as f32 * TREE_INDENT, row)
         }
-    }
+    } else {
+        let cy = center(card).1;
+        if pill_icon {
+            if kind == EntryKind::Dir {
+                if notebook {
+                    icons::ui(
+                        frame,
+                        icons::UiIcon::Folder,
+                        (card.x + 17.0, cy),
+                        14.0,
+                        p.folder,
+                        card,
+                    );
+                } else {
+                    icons::folder(
+                        frame,
+                        (card.x + 10.0, (cy - 6.0).round()),
+                        false,
+                        p.folder,
+                        card,
+                    );
+                }
+            } else {
+                draw_file_icon(frame, &p, (card.x + 11.5, cy), &raw_name, card);
+            }
+            (card.x + 30.0, card)
+        } else {
+            (card.x + 12.0, card)
+        }
+    };
 
     let text_max = (card.right() - 10.0 - badge_reserve - text_x).max(0.0);
     let label = ellipsize(frame, &display_text, app.fonts.ui, text_max);
-    ui_text(frame, app, text_x, card, &label, p.text, card);
+    ui_text(frame, app, text_x, text_row, &label, p.text, card);
 
     if let Some(badge) = count_badge {
         let tw = frame.measure(FontKind::Ui, badge_size, &badge);
