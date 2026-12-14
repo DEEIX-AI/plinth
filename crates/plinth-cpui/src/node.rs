@@ -50,6 +50,8 @@ pub type MeasureFn<'a> =
 
 /// 自定义绘制回调：参数依次为 `(Frame, 节点绝对矩形, 当前裁剪框)`。
 pub type PaintFn<'a> = Box<dyn FnMut(&mut Frame<'_>, Rect, Rect) + 'a>;
+/// 带动态着色参数的自定义绘制回调：参数依次为 `(Frame, 节点绝对矩形, 当前裁剪框, 前景色)`。
+pub type TintedPaintFn<'a> = Box<dyn FnMut(&mut Frame<'_>, Rect, Rect, Color) + 'a>;
 
 /// 节点的具体内容种类。
 pub(crate) enum NodeKind<'a> {
@@ -61,6 +63,13 @@ pub(crate) enum NodeKind<'a> {
     Custom {
         measure: MeasureFn<'a>,
         paint: PaintFn<'a>,
+    },
+    /// 支持交互前景色覆盖（`.hover` / `.group_hover` `text_color`）的固定尺寸自定义绘制叶节点。
+    TintedCustom {
+        width: f32,
+        height: f32,
+        color: Color,
+        paint: TintedPaintFn<'a>,
     },
 }
 
@@ -276,6 +285,34 @@ pub fn custom_measured<'a, A>(
         paint: PaintStyle::default(),
         kind: NodeKind::Custom {
             measure: Box::new(measure),
+            paint: Box::new(paint),
+        },
+        children: Vec::new(),
+        hit: None,
+        interaction: None,
+    }
+}
+
+/// 创建支持交互前景色（`text_color`）动态着色的固定尺寸自定义绘制叶节点（如随悬停提亮的图标）。
+pub fn custom_tinted<'a, A>(
+    (width, height): (f32, f32),
+    color: Color,
+    paint: impl FnMut(&mut Frame<'_>, Rect, Rect, Color) + 'a,
+) -> Node<'a, A> {
+    Node {
+        style: Style {
+            size: Size {
+                width: Dimension::length(width),
+                height: Dimension::length(height),
+            },
+            flex_shrink: 0.0,
+            ..Style::default()
+        },
+        paint: PaintStyle::default(),
+        kind: NodeKind::TintedCustom {
+            width,
+            height,
+            color,
             paint: Box::new(paint),
         },
         children: Vec::new(),

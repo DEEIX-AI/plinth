@@ -7,8 +7,8 @@ use plinth_cpui::widgets::{
 };
 use plinth_cpui::{
     Disableable, FrameInput, HitMap, InputModality, Selectable, Sizable, SurfaceCache, TextBasis,
-    Theme, UiCtx, Widget, assert_widget_conformance, box_, hstack, layout, render_with_input, text,
-    vstack,
+    Theme, UiCtx, Widget, assert_widget_conformance, box_, custom_tinted, hstack, layout,
+    render_with_input, text, vstack,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
 
@@ -513,5 +513,79 @@ fn filter_pill_nested_clear_precedence_and_keycap_rendering() {
         ),
         Some(&CompoundAction::FilterClear),
         "nested trailing clear button must take hit precedence over outer FilterPill"
+    );
+}
+
+#[test]
+fn custom_tinted_and_icon_button_brighten_on_hover() {
+    let theme = Theme::default_light();
+    let (mut renderer, basis) = setup_renderer(160.0, 60.0, theme.surface);
+    let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+    let area = Rect::new(0.0, 0.0, 160.0, 60.0);
+
+    let pill = FilterPill::new("Folder", CompoundAction::FilterToggle)
+        .leading(
+            custom_tinted((12.0, 26.0), theme.text_dim, |frame, rect, clip, color| {
+                frame.rect_clipped(rect.inset(2.0, 8.0), color, 1.0, clip);
+            })
+            .group_hover("filter-pill", |s| s.text_color(theme.accent)),
+        )
+        .build(ctx);
+    let icon_btn = IconButton::close(CompoundAction::FilterClear)
+        .color(theme.text_dim)
+        .hover_color(theme.accent)
+        .build(ctx);
+    let tree = hstack().p(8.0).gap(12.0).child(pill).child(icon_btn);
+
+    let mut laid = None;
+    let mut hits = HitMap::new();
+    let mut pending = Some(tree);
+    renderer.draw(|frame| {
+        if let Some(tree) = pending.take() {
+            let mut l = layout(frame, basis, (Some(area.w), Some(area.h)), tree);
+            hits = l.repaint_with_input(frame, (0.0, 0.0), area, FrameInput::default());
+            laid = Some(l);
+        }
+    });
+    let mut laid = laid.unwrap();
+    let mut px_idle = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut px_idle);
+
+    let toggle_r = hits.rect_of(&CompoundAction::FilterToggle).unwrap();
+    let clear_r = hits.rect_of(&CompoundAction::FilterClear).unwrap();
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = laid.repaint_with_input(
+            frame,
+            (0.0, 0.0),
+            area,
+            FrameInput::pointer(Some((toggle_r.x + 6.0, toggle_r.y + toggle_r.h * 0.5))),
+        );
+    });
+    let mut px_pill_hover = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut px_pill_hover);
+    assert_ne!(
+        px_idle, px_pill_hover,
+        "hovering FilterPill should repaint custom_tinted leading icon via group_hover"
+    );
+
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        let _ = laid.repaint_with_input(
+            frame,
+            (0.0, 0.0),
+            area,
+            FrameInput::pointer(Some((
+                clear_r.x + clear_r.w * 0.5,
+                clear_r.y + clear_r.h * 0.5,
+            ))),
+        );
+    });
+    let mut px_btn_hover = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut px_btn_hover);
+    assert_ne!(
+        px_idle, px_btn_hover,
+        "hovering IconButton should repaint close mark with hover_color"
     );
 }

@@ -470,6 +470,9 @@ impl<'a, A> LaidOut<'a, A> {
                         NodeKind::Custom { paint, .. } => {
                             paint(frame, rect, leaf_clip);
                         }
+                        NodeKind::TintedCustom { color, paint, .. } => {
+                            paint(frame, rect, leaf_clip, text_override.unwrap_or(*color));
+                        }
                     }
                 }
             }
@@ -807,6 +810,10 @@ fn measure_leaf(
                 height: known.height.unwrap_or(h),
             }
         }
+        NodeKind::TintedCustom { width, height, .. } => Size {
+            width: known.width.unwrap_or(*width),
+            height: known.height.unwrap_or(*height),
+        },
     }
 }
 

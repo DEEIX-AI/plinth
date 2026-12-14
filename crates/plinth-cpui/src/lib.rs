@@ -64,8 +64,8 @@ pub use layout::{
     LaidOut, TextBasis, layout, render, render_dirty, render_dirty_with_input, render_with_input,
 };
 pub use node::{
-    CardFrame, MeasureFn, Node, PaintFn, PaintRefinement, TextAlign, box_, custom, custom_measured,
-    divider, hstack, hstack_rev, spacer, text, vdivider, vstack,
+    CardFrame, MeasureFn, Node, PaintFn, PaintRefinement, TextAlign, TintedPaintFn, box_, custom,
+    custom_measured, custom_tinted, divider, hstack, hstack_rev, spacer, text, vdivider, vstack,
 };
 pub use popover::{
     PointPlacement, PopoverOptions, SubmenuPlacement, clamp_rect, place_at_point,

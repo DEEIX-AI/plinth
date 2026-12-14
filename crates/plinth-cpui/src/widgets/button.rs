@@ -7,7 +7,7 @@ use plinth_render::{Color, FontKind, Frame, Rect, rounded_outline};
 use super::traits::{ButtonVariant, ButtonVariants, Disableable, Sizable, Size, UiCtx, Widget};
 use super::{Theme, draw_close_mark};
 use crate::layout::TextBasis;
-use crate::node::{Node, TextAlign, custom, hstack, spacer, text, vstack};
+use crate::node::{Node, TextAlign, hstack, spacer, text, vstack};
 use crate::wrap::truncate_end;
 
 /// 声明式可交互文本按钮 Builder（零 `hovered: bool` 参数）。
@@ -244,6 +244,7 @@ pub struct IconButton<A> {
     button_size: Option<f32>,
     icon_size: f32,
     color: Option<Color>,
+    hover_color: Option<Color>,
     disabled: bool,
     group_hover_visible: Option<&'static str>,
 }
@@ -257,6 +258,7 @@ impl<A> IconButton<A> {
             button_size: None,
             icon_size: 7.0,
             color: None,
+            hover_color: None,
             disabled: false,
             group_hover_visible: None,
         }
@@ -274,9 +276,15 @@ impl<A> IconButton<A> {
         self
     }
 
-    /// 覆盖图标描边颜色。
+    /// 覆盖图标静态描边颜色。
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// 覆盖指针悬停时的图标描边颜色（默认取 `theme.text`）。
+    pub fn hover_color(mut self, color: Color) -> Self {
+        self.hover_color = Some(color);
         self
     }
 
@@ -314,11 +322,16 @@ impl<'a, A> Widget<'a, A> for IconButton<A> {
         } else {
             self.color.unwrap_or(theme.text_muted)
         };
+        let hover_color = self.hover_color.unwrap_or(theme.text);
         let icon_size = self.icon_size;
-        let mut node = custom((btn_size, btn_size), move |frame, rect, clip| {
-            let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            draw_close_mark(frame, center, icon_size, icon_color, clip);
-        })
+        let mut node = crate::node::custom_tinted(
+            (btn_size, btn_size),
+            icon_color,
+            move |frame, rect, clip, color| {
+                let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                draw_close_mark(frame, center, icon_size, color, clip);
+            },
+        )
         .rounded(theme.row_radius);
 
         if let Some(group) = self.group_hover_visible {
@@ -326,7 +339,7 @@ impl<'a, A> Widget<'a, A> for IconButton<A> {
         }
         if !self.disabled {
             node = node
-                .hover(|s| s.bg(theme.ghost_hover))
+                .hover(move |s| s.bg(theme.ghost_hover).text_color(hover_color))
                 .active(|s| s.bg(theme.ghost_active))
                 .focus_visible(|s| s.border(1.5, theme.border_focused))
                 .hit(self.action);
