@@ -285,6 +285,7 @@ impl App {
                 md.first_parse_since = None;
                 md.cost = None;
                 md.parse_serial = md.session.parse_serial;
+                md.preprobed_key = None;
                 md.base_embeds_cache = None;
                 md.find_doc = None;
                 md.motion = None;
@@ -501,7 +502,11 @@ impl App {
                         continue;
                     }
                 }
-                Done::Drawn(path, drawn) => md.images.finish_draw(&path, drawn),
+                Done::Drawn(path, drawn) => {
+                    if !md.images.finish_draw(&path, drawn) {
+                        continue;
+                    }
+                }
                 Done::Undrawn(path, size, read_failed) => {
                     md.images.cancel_draw(&path, size, read_failed);
                 }

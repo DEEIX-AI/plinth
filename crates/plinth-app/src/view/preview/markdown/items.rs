@@ -357,7 +357,24 @@ pub(super) fn draw_blocks(
                                     frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area);
                                 }
                             }
-                            None => wanted.push((path.clone(), size)),
+                            None => {
+                                wanted.push((path.clone(), size));
+                                if block_in_damage
+                                    && frame.intersects_damage(r)
+                                    && r.w >= 2.0
+                                    && r.h >= 2.0
+                                {
+                                    let placeholder = p
+                                        .text_muted
+                                        .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });
+                                    frame.rect_clipped(
+                                        r,
+                                        placeholder,
+                                        6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
+                                        area,
+                                    );
+                                }
+                            }
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。

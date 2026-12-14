@@ -120,6 +120,10 @@ pub(crate) struct MarkdownPreview {
     recent_memos: VecDeque<(PathBuf, crate::app::preview::markdown::laid::Memo)>,
     /// 图片缓存池（槽位、原始地址、内嵌媒体、待刷新队列和版本号）。
     pub(crate) images: images::ImagePool,
+    /// 当前文档首次进入排版预览绘制阶段，允许为首屏可见本地图片同步解码避免首帧空白。
+    pub(crate) first_paint_pending: bool,
+    /// 已同步预探测过本地图片头的文档键 `(doc, parse_serial, images_version)`。
+    pub(crate) preprobed_key: Option<(Option<DocumentId>, usize, u64)>,
     /// docx、EPUB 读取或转换失败的原因；没有失败时为 `None`。
     pub failed: Option<String>,
     /// EPUB 的目录，在侧栏的大纲中列出；不是 EPUB 或尚未转换完时为 `None`。
@@ -323,6 +327,8 @@ impl Default for MarkdownPreview {
             memo: Default::default(),
             recent_memos: VecDeque::new(),
             images: images::ImagePool::default(),
+            first_paint_pending: true,
+            preprobed_key: None,
             failed: None,
             contents: None,
             book: book::BookPlaces::default(),
@@ -458,6 +464,8 @@ impl MarkdownPreview {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
         if self.doc == Some(id) {
+            self.first_paint_pending = true;
+            self.preprobed_key = None;
             self.table_hover = None;
             self.table_selection = None;
             self.table_drag = None;
@@ -668,6 +676,8 @@ impl MarkdownPreview {
         self.find_doc = None;
         self.motion = None;
         self.images.reset(doc.is_some());
+        self.first_paint_pending = doc.is_some();
+        self.preprobed_key = None;
         self.failed = None;
         self.contents = None;
         self.decorations_revision = None;

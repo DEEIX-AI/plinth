@@ -124,6 +124,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 
     let scroll = drawn_scroll(app.clamp_markdown_scroll(laid.pending()));
     let origin_y = laid.origin_y(area.y, scroll);
+    if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
+        let targets =
+            collect_image_targets_in_band(&laid, origin_y, area.y, area.bottom(), frame.scale());
+        app.warm_first_paint_markdown_images(targets);
+    }
     if let Some((before, slide)) = before {
         let muted = p.text_muted;
         let moves = laid.motion_from(&before, scroll, muted, slide);
@@ -275,6 +280,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (key.base, pad, blank, virtual_tail),
         preedit_cursor,
     );
+    let visible_missing: std::collections::HashSet<_> =
+        drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
+    let prefetch_targets = collect_image_targets_in_band(
+        &laid,
+        origin_y,
+        area.y - area.h,
+        area.bottom() + area.h * 1.5,
+        frame.scale(),
+    );
     app.preview.markdown.session.mount_view(laid);
     app.preview.markdown.motion = motion;
     caret::draw_live_caret_overlay(
@@ -285,11 +299,36 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (left, area, scroll, key.base),
     );
 
-    let missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
-    for (path, size) in drawn.wanted {
-        app.request_markdown_pixels(&path, size);
+    let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
+    app.preview
+        .markdown
+        .images
+        .set_visible_missing(visible_missing);
+    for (path, size) in &drawn.wanted {
+        app.request_markdown_pixels(path, *size);
     }
-    app.release_markdown_images(&drawn.images, &missing);
+    let mut active_images = drawn.images;
+    for (path, size) in prefetch_targets {
+        if !active_images.contains(&path) {
+            active_images.push(path.clone());
+        }
+        let already_wanted = drawn
+            .wanted
+            .iter()
+            .any(|(wanted_path, wanted_size)| wanted_path == &path && *wanted_size == size);
+        if !already_wanted
+            && app
+                .preview
+                .markdown
+                .images
+                .pixels_for(&path, size)
+                .is_none()
+        {
+            all_missing.push(path.clone());
+            app.request_markdown_pixels(&path, size);
+        }
+    }
+    app.release_markdown_images(&active_images, &all_missing);
 
     let laid = app
         .preview
@@ -314,4 +353,41 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         mouse,
         &drawn.bars,
     );
+}
+
+fn collect_image_targets_in_band(
+    laid: &Laid,
+    origin_y: f32,
+    y_min: f32,
+    y_max: f32,
+    scale: f32,
+) -> Vec<(std::path::PathBuf, (u32, u32))> {
+    let mut targets = Vec::new();
+    let mut shown = Vec::new();
+    let first = laid.first_visible_block(origin_y, y_min);
+    for (_i, block_top, block) in laid.iter_blocks().skip(first) {
+        let top = origin_y + block_top;
+        if top > y_max {
+            break;
+        }
+        if top + block.height < y_min {
+            continue;
+        }
+        shown.clear();
+        block.visible(y_min - top, y_max - top, &mut shown);
+        let items = block.items();
+        for &k in &shown {
+            if let Item::Image { rect, path, .. } = &items[k as usize]
+                && rect.w > 0.0
+                && rect.h > 0.0
+            {
+                let size = (
+                    (rect.w * scale).round() as u32,
+                    (rect.h * scale).round() as u32,
+                );
+                targets.push((path.clone(), size));
+            }
+        }
+    }
+    targets
 }

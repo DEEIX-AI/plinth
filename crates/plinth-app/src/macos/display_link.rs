@@ -113,6 +113,11 @@ impl DisplayLink {
         }
     }
 
+    /// 当前显示链接是否处于运行状态（未暂停）。
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
     /// 设置显示链接是否运行：有动画时运行，没有动画时暂停，避免无谓地唤醒界面。
     pub fn set_running(&mut self, running: bool) {
         if running != self.running {

@@ -21,8 +21,8 @@ pub(crate) const PIXELS_MAX: u64 = 100_000_000;
 pub(crate) const FILE_MAX: u64 = 256 << 20;
 /// 缩放时启用多线程的像素数下限（像素）。
 ///
-/// 源图与目标图像素数的较大者达到该值时，才把缩放分给多个线程；经验值，避免小图承担线程开销。
-const PARALLEL_MIN: usize = 256 * 1024;
+/// 源图与目标图像素数的较大者达到该值时，才把缩放分给多个线程；避免并行任务中生成过多嵌套线程争抢核心。
+const PARALLEL_MIN: usize = 2 * 1024 * 1024;
 
 /// 解码后的位图：RGBA8，不预乘 alpha。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -874,13 +874,16 @@ fn kept_size(width: u32, height: u32, max: u32) -> (u32, u32) {
 /// 用多个线程并行处理（最多 8 个）。
 pub fn resize(src: &Pixels, width: u32, height: u32) -> Pixels {
     let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+    if src.width == w as u32 && src.height == h as u32 {
+        return src.clone();
+    }
     let mut rgba = vec![0u8; w * h * 4];
     let row_bytes = w * 4;
     let work = (src.width as usize * src.height as usize).max(w * h);
     let threads = if work < PARALLEL_MIN {
         1
     } else {
-        thread::available_parallelism().map_or(1, |n| n.get().min(8))
+        thread::available_parallelism().map_or(1, |n| n.get().min(4))
     };
     let rows_each = h.div_ceil(threads);
     thread::scope(|scope| {
