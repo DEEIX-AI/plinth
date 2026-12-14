@@ -1,12 +1,13 @@
 name: Release · Sync website
 
-# Synchronize plinth-site (public/wasm and fallback release metadata) manually after a stable
-# GitHub Release is published to DEEIX-AI/plinth.
+# Synchronize plinth-site (public/wasm and fallback release metadata) manually after a Release
+# is published to DEEIX-AI/plinth. Both stable and prerelease tags refresh public/wasm; only stable
+# tags update fallback release metadata in src/lib/releases.ts.
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Stable release tag to sync (for example v0.1.0)"
+        description: "Release tag to sync (for example v0.1.0 or v0.1.0-beta.4)"
         required: true
         type: string
 
@@ -38,13 +39,18 @@ jobs:
           SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
           SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a stable vX.Y.Z release tag, got '$RELEASE_TAG'."
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::Expected a vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N release tag, got '$RELEASE_TAG'."
             exit 1
+          fi
+          is_stable=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            is_stable=true
           fi
           repo="${SITE_REPO:-Loosand/plinth-site}"
           branch="${SITE_BRANCH:-main}"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "is_stable=$is_stable" >> "$GITHUB_OUTPUT"
           echo "site_repo=$repo" >> "$GITHUB_OUTPUT"
           echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
           if [ -z "$SYNC_TOKEN" ]; then
@@ -158,7 +164,7 @@ jobs:
         run: bash scripts/build-web.sh "$GITHUB_WORKSPACE/.website-sync/public/wasm"
 
       - name: Update website fallback release metadata
-        if: steps.guard.outputs.ready == 'true'
+        if: steps.guard.outputs.ready == 'true' && steps.guard.outputs.is_stable == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: DEEIX-AI/plinth
