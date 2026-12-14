@@ -182,6 +182,22 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   assert.match(body, /Plinth-0\.2\.0-macos-arm64\.dmg/);
   assert.match(body, /SHA256SUMS/);
   assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
+
+  const zhSample = [
+    "## 0.2.0 · 2026-12-10",
+    "",
+    "### ✨ 新功能",
+    "",
+    "- 新增分组发布日志",
+  ].join("\n");
+  const embeddedBody = releaseNotes("0.2.0", {
+    changelog: sample,
+    zhChangelog: zhSample,
+    embedZhChangelog: true,
+  });
+  assert.match(embeddedBody, /<details>\n<summary>简体中文更新日志<\/summary>/);
+  assert.match(embeddedBody, /新增分组发布日志/);
+  assert.doesNotMatch(embeddedBody, /blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 });
 
 test("all historical versions in checked-in changelogs pass categorized validation", () => {
