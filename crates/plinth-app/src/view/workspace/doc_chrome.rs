@@ -57,10 +57,12 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
                 p.chrome_icon()
             };
             let icon = match button {
-                DocActionButton::Outline => icons::LucideIcon::List,
-                DocActionButton::More => icons::LucideIcon::Ellipsis,
+                DocActionButton::Outline => icons::UiIcon::List,
+                DocActionButton::More => icons::UiIcon::Ellipsis,
             };
-            icons::lucide(frame, icon, center(rect), 14.5, color, clip);
+            icons::with_emphasized(active, || {
+                icons::ui(frame, icon, center(rect), 14.5, color, clip);
+            });
         }
     });
 }

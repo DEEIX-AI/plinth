@@ -35,6 +35,7 @@ fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
 
 /// 绘制设置浮层：遮罩、卡片、分类栏、标题和当前页的内容。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    icons::set_style(app.effective_icon_style());
     let layout = layout(app, frame);
     if app.settings.motion.is_some() {
         // 动画开头：底下的窗口已绘制完成，保存为快照；再绘制一张原大、不透明的卡片并保存，
@@ -64,6 +65,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 ///
 /// 没有快照，或窗口尺寸、缩放比例已变化时返回 `false`，由调用方完整绘制并重新保存快照。
 pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
+    icons::set_style(app.effective_icon_style());
     if !app.settings_reuses_base(frame.bounds(), frame.scale()) {
         return false;
     }
@@ -116,6 +118,7 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
 /// Draw the same settings controls directly into their native window.
 pub(super) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
+    icons::set_style(app.effective_icon_style());
     let layout = layout(app, frame);
     draw_dialog(app, frame, &layout);
 }
@@ -253,7 +256,7 @@ fn draw_nav_row(
 
     let icon_color = widgets::nav_icon_color(p, current);
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
-    match page {
+    icons::with_emphasized(current, || match page {
         SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
         SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
         SettingsPage::Editor => icons::pencil(frame, icon, icon_color, layout.nav),
@@ -267,7 +270,7 @@ fn draw_nav_row(
         SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
-    }
+    });
     let beta_reserve = if page.is_beta() {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {

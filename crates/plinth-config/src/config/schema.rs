@@ -326,6 +326,10 @@ impl Config {
             },
             write: |config| config.ui_tab_style.map(|v| Json::String(v.name().into())),
         },
+        enum_field!("iconStyle", ui_icon_style, IconStyle, |name| t!(
+            "config-icon-style-invalid",
+            name = name
+        )),
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
         enum_field!(
             "treeMenuStyle",

@@ -79,23 +79,25 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
             let icon_cy = top.y + top.h / 2.0;
             let (kind_icon, icon_color) = if item.managed {
-                (icons::LucideIcon::Bookmark, p.accent)
+                (icons::UiIcon::Bookmark, p.accent)
             } else if item.system_managed {
-                (icons::LucideIcon::Cloud, p.accent)
+                (icons::UiIcon::Cloud, p.accent)
             } else {
                 (
-                    icons::LucideIcon::Folder,
+                    icons::UiIcon::Folder,
                     if item.active { p.accent } else { p.text_muted },
                 )
             };
-            icons::lucide(
-                frame,
-                kind_icon,
-                (left_x + 7.0, icon_cy),
-                14.0,
-                icon_color,
-                clip,
-            );
+            icons::with_emphasized(true, || {
+                icons::ui(
+                    frame,
+                    kind_icon,
+                    (left_x + 7.0, icon_cy),
+                    14.0,
+                    icon_color,
+                    clip,
+                );
+            });
 
             let active_badge = item.active.then(|| t!("settings-workspace-active-badge"));
             let active_w = active_badge.map_or(0.0, |label| {

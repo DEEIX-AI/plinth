@@ -173,7 +173,9 @@ fn draw_search_bar(
         (true, true) => p.accent,
         (true, false) => p.text_muted,
     };
-    icons::filter(frame, center(parts.filter), filter_color, bar);
+    icons::with_emphasized(on, || {
+        icons::filter(frame, center(parts.filter), filter_color, bar);
+    });
     draw_cpui_close_button(
         app,
         frame,
@@ -657,7 +659,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         };
 
         let cy = icon_center_y(app, row, app.fonts.ui);
-        draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+        icons::with_emphasized(app.overlays.picker.selected == i, || {
+            draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+        });
 
         // 查询命中的字用强调色标出，文件名和目录名分别标注。
         let matched = app.picker_matched(i);
@@ -1281,7 +1285,9 @@ fn draw_notice(
         let icon = (slot.x + NOTICE_ICON_X, icon_cy);
         match mark {
             None => icons::refresh_turned(frame, icon, icons::spin_turn(), p.text_muted, clip),
-            Some(NoticeKind::Info) => icons::info(frame, icon, p.accent, clip),
+            Some(NoticeKind::Info) => {
+                icons::with_emphasized(true, || icons::info(frame, icon, p.accent, clip));
+            }
             Some(NoticeKind::Done) => icons::done(frame, icon, p.git_added, clip),
             Some(NoticeKind::Warning) => icons::warning(frame, icon, p.warning, clip),
             Some(NoticeKind::Error) => icons::error(frame, icon, p.error, clip),

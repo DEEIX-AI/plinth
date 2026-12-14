@@ -7,7 +7,7 @@ use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
 
 use super::super::*;
-use crate::icons::LucideIcon;
+use crate::icons::UiIcon;
 use crate::layout::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Setting, SettingDemo, SettingsLayout,
 };
@@ -317,7 +317,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
 
     #[derive(Clone, Copy)]
     enum DemoIcon {
-        Lucide(LucideIcon),
+        Icon(UiIcon),
         Check,
     }
 
@@ -375,7 +375,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut left_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Hash)),
+            Some(DemoIcon::Icon(UiIcon::Hash)),
             t!("settings-status-bar-demo-heading").to_owned(),
             11,
         );
@@ -407,7 +407,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Calendar)),
+            Some(DemoIcon::Icon(UiIcon::Calendar)),
             sample_created,
             1,
         );
@@ -416,7 +416,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Pencil)),
+            Some(DemoIcon::Icon(UiIcon::Pencil)),
             sample_modified,
             2,
         );
@@ -425,7 +425,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Link)),
+            Some(DemoIcon::Icon(UiIcon::Link)),
             "2".to_owned(),
             6,
         );
@@ -462,7 +462,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Eye)),
+            Some(DemoIcon::Icon(UiIcon::Eye)),
             String::new(),
             9,
         );
@@ -471,7 +471,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::Rows2)),
+            Some(DemoIcon::Icon(UiIcon::Rows2)),
             String::new(),
             8,
         );
@@ -480,7 +480,7 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         push_demo(
             &mut right_items,
             frame,
-            Some(DemoIcon::Lucide(LucideIcon::ArrowLeftRight)),
+            Some(DemoIcon::Icon(UiIcon::ArrowLeftRight)),
             app.markdown_text_direction().name().to_uppercase(),
             7,
         );
@@ -559,8 +559,8 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
                     tx + 5.0
                 };
                 match icon {
-                    DemoIcon::Lucide(lucide) => {
-                        icons::lucide(frame, lucide, (cx, cy), 10.0, dim, clip);
+                    DemoIcon::Icon(icon) => {
+                        icons::ui(frame, icon, (cx, cy), 10.0, dim, clip);
                     }
                     DemoIcon::Check => {
                         icons::check(frame, (cx, cy), 3.8, dim, clip);

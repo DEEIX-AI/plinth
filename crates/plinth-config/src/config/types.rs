@@ -489,6 +489,32 @@ impl TabStyle {
     }
 }
 
+/// 界面图标风格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IconStyle {
+    /// 智能混合：常态使用线性图标，激活态、置顶及状态指示自动切换为填充图标。
+    #[default]
+    Smart,
+    /// 全线性图标。
+    Regular,
+    /// 全填充图标。
+    Filled,
+}
+
+impl IconStyle {
+    /// 全部选项，顺序与设置中分段控件的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Smart, Self::Regular, Self::Filled];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Smart => "smart",
+            Self::Regular => "regular",
+            Self::Filled => "filled",
+        }
+    }
+}
+
 /// 侧栏文件树右键菜单风格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TreeMenuStyle {

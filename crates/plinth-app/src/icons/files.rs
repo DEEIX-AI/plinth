@@ -102,68 +102,37 @@ impl FileGlyph {
     ];
 }
 
-/// 绘制目录图标，15×12：线条风格，笔宽 `STROKE`，与顶栏图标一致。
-///
-/// 左上一个标签，下面是圆角的
-/// 夹子。
-///
-/// 打开时前片向前倾倒：后片的右边只画到前片上沿，前片是一个上宽下窄的平行四边形，左下角和
-/// 后片合在一起。
+/// 绘制目录图标，15×12 槽位（MingCute `folder` / `folder_open`）。
 pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Color, clip: Rect) {
-    let h = STROKE / 2.0;
-    // 线画在框里：外沿正好是 15×12。
-    let (l, t, r, b) = (x + h, y + h, x + 15.0 - h, y + 12.0 - h);
-    let c = 2.0;
-    let tab_end = l + 5.0;
-    let lid = t + 2.0;
-    let mut shapes: Strokes<12> = Strokes::new();
-    shapes.extend([
-        // 左边、左上角、标签（上沿到斜口）。
-        Stroke::Line(l, b - c, l, t + c),
-        Stroke::Arc(l + c, t + c, c, -PI, -FRAC_PI_2),
-        Stroke::Line(l + c, t, tab_end, t),
-        Stroke::Line(tab_end, t, tab_end + 1.5, lid),
-        Stroke::Line(tab_end + 1.5, lid, r - c, lid),
-        Stroke::Arc(r - c, lid + c, c, -FRAC_PI_2, 0.0),
-    ]);
-    if open {
-        // 后片的右边只到前片上沿；前片上沿往右伸出去一点，右边斜着收到底。
-        let front = lid + 3.0;
-        shapes.extend([
-            Stroke::Line(r, lid + c, r, front),
-            Stroke::Line(l + 2.75, front, r + 0.25, front),
-            Stroke::Line(r + 0.25, front, r - 2.0, b),
-            Stroke::Line(r - 2.0, b, l + c, b),
-            Stroke::Arc(l + c, b - c, c, FRAC_PI_2, PI),
-            Stroke::Line(l + 2.75, front, l + 0.4, b - 0.75),
-        ]);
+    let icon = if open {
+        UiIcon::FolderOpen
     } else {
-        shapes.extend([
-            Stroke::Line(r, lid + c, r, b - c),
-            Stroke::Arc(r - c, b - c, c, 0.0, FRAC_PI_2),
-            Stroke::Line(r - c, b, l + c, b),
-            Stroke::Arc(l + c, b - c, c, FRAC_PI_2, PI),
-        ]);
-    }
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+        UiIcon::Folder
+    };
+    ui_semantic(
+        frame,
+        icon,
+        (x + FOLDER_WIDTH / 2.0, y + 6.0),
+        15.5,
+        color,
+        clip,
+    );
 }
 
 pub fn cloud_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Cloud, center, 14.0, color, clip);
+    ui(frame, UiIcon::Cloud, center, 14.0, color, clip);
 }
 
-/// 绘制一组目录的图标，15×12，左上角在 `(x, y)`：下面一个圆角矩形，上面两道逐渐变短的横线，
-/// 表示叠在一起的多个目录。
+/// 绘制一组目录的图标（MingCute `folders`），左上角在 `(x, y)`。
 pub fn folders(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
-    let h = STROKE / 2.0;
-    // 矩形高 7.5，贴着下沿；两道横线各比下面一层每侧短 2，相隔 2。
-    let front = rounded_outline(x + h, y + 4.5 + h, 15.0 - STROKE, 7.5 - STROKE, 2.0);
-    let layers = [
-        Stroke::Line(x + 2.0 + h, y + 2.0 + h, x + 13.0 - h, y + 2.0 + h),
-        Stroke::Line(x + 4.0 + h, y + h, x + 11.0 - h, y + h),
-    ];
-    frame.stroke(&front, STROKE, color, clip);
-    frame.stroke(&layers, STROKE, color, clip);
+    ui_semantic(
+        frame,
+        UiIcon::Folders,
+        (x + FOLDER_WIDTH / 2.0, y + 6.0),
+        15.5,
+        color,
+        clip,
+    );
 }
 
 /// 绘制符号链接的角标，以 `(cx, cy)` 为中心：底色 `bg` 的圆片上一个指向右上的箭头。
@@ -185,9 +154,9 @@ pub fn link_badge(
     frame.stroke(&shapes, STROKE, color, clip);
 }
 
-/// 绘制小号目录图标（Lucide `folder`）。
+/// 绘制小号目录图标（MingCute `folder`）。
 pub fn folder_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Folder, center, 14.0, color, clip);
+    ui(frame, UiIcon::Folder, center, 14.0, color, clip);
 }
 
 /// 绘制「新建文件」图标，占 12×15 的位置（左上角 `(x, y)`）：和文件树工具栏的 [`add_file`] 是
@@ -227,319 +196,54 @@ pub fn document(
     frame.stroke(&outline, STROKE, color, clip);
 }
 
-/// 绘制文件图标，占 12×15 的位置：线条风格，只画表示类型的记号，约 11 像素见方，与目录图标
-/// 一样大，笔宽 `STROKE`；文档类（`Text`、`Binary`、`Plain`）在记号外加一张折角的纸。
-///
-/// 记号就是这个图标的全部内容，不套纸的轮廓，否则一列文件里只剩一排相同的灰框，类型反而看不清。
+/// 绘制文件图标，占 12×15 的位置：主流类型采用 `MingCute` 矢量图标，代码语言缩写
+/// （`FileGlyph::Letters`）保留高辨识度线条字形。
 pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: Color, clip: Rect) {
     // 记号居中在 12×15 这块位置里。
     let (cx, cy) = (x + FILE_WIDTH / 2.0, y + 7.5);
-    let k = MARK_SCALE;
-    let line = |x0: f32, y0: f32, x1: f32, y1: f32| {
-        Stroke::Line(cx + x0 * k, cy + y0 * k, cx + x1 * k, cy + y1 * k)
-    };
-    // 文档类（文字、二进制、没认出来的）外面是一张折角的纸，约 10×13。
-    let page = |frame: &mut Frame<'_>| {
-        // 和侧栏开关一样高（12），一行里的图标上下沿齐平。
-        let (w, h) = (9.5, 12.0);
-        document(frame, (cx - w / 2.0, cy - h / 2.0), (w, h), color, clip);
-    };
-
     match glyph {
-        FileGlyph::Code => {
-            let marks = [
-                line(-1.25, -2.5, -3.5, 0.0),
-                line(-3.5, 0.0, -1.25, 2.5),
-                line(1.25, -2.5, 3.5, 0.0),
-                line(3.5, 0.0, 1.25, 2.5),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Text => {
-            // 文档有纸：折角的纸，纸上三行字（最后一行短）。
-            page(frame);
-            let row = |dy: f32, w: f32| Stroke::Line(cx - 2.5, cy + dy, cx - 2.5 + w, cy + dy);
-            let marks = [row(-1.5, 5.0), row(1.0, 5.0), row(3.5, 3.25)];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Data => {
-            // 零长度的线段画出来就是圆点。
-            let keys = [
-                line(-2.75, -1.5, -2.75, -1.5),
-                line(-2.75, 1.75, -2.75, 1.75),
-            ];
-            let values = [line(-0.5, -1.5, 3.0, -1.5), line(-0.5, 1.75, 2.0, 1.75)];
-            frame.stroke(&keys, DOT, color, clip);
-            frame.stroke(&values, STROKE, color, clip);
-        }
-        FileGlyph::Shell => {
-            let marks = [
-                line(-3.25, -2.25, -1.0, 0.0),
-                line(-1.0, 0.0, -3.25, 2.25),
-                line(0.5, 2.25, 3.25, 2.25),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Image => {
-            // 一个圆角的相框，里面山和太阳；山脚落在框的底边上。
-            let frame_outline = rounded_outline(cx - 3.5 * k, cy - 3.25 * k, 7.0 * k, 6.5 * k, 1.5);
-            let mountains = [
-                line(-3.5, 2.5, -1.0, -0.25),
-                line(-1.0, -0.25, 1.0, 1.75),
-                line(1.0, 1.75, 2.0, 0.75),
-                line(2.0, 0.75, 3.5, 2.25),
-            ];
-            let marks: Strokes<12> = joined(&[&frame_outline, &mountains]);
-            frame.stroke(marks.as_slice(), STROKE, color, clip);
-            frame.stroke(&[line(1.5, -1.5, 1.5, -1.5)], DOT - 0.4, color, clip);
-        }
-        FileGlyph::Archive => {
-            // 一个圆角的盒子，中间一条拉链：齿左右交错，下面是拉头。
-            let case = rounded_outline(cx - 3.5 * k, cy - 3.5 * k, 7.0 * k, 7.0 * k, 1.5);
-            let teeth = [
-                line(-0.6, -3.5, 0.0, -3.5),
-                line(-0.6, -2.25, 0.6, -2.25),
-                line(-0.6, -1.0, 0.6, -1.0),
-            ];
-            let marks: Strokes<11> = joined(&[&case, &teeth]);
-            frame.stroke(marks.as_slice(), STROKE, color, clip);
-            let pull = Rect::new(cx - 1.0 * k, cy + 0.5 * k, 2.0 * k, 2.25 * k);
-            frame.rect_corners(pull, color, [0.75; 4], clip);
-        }
-        FileGlyph::Audio => {
-            let marks = [line(0.75, 2.0, 0.75, -3.25), line(0.75, -3.25, 3.0, -2.25)];
-            frame.stroke(&marks, STROKE, color, clip);
-            frame.stroke(&[line(-0.9, 2.25, -0.9, 2.25)], DOT + 1.0, color, clip);
-        }
-        FileGlyph::Video => {
-            // 圆角的画面框，里面一个播放三角。
-            let screen = rounded_outline(cx - 3.5 * k, cy - 3.0 * k, 7.0 * k, 6.0 * k, 1.5);
-            let play = [
-                line(-1.0, -1.5, -1.0, 1.5),
-                line(-1.0, -1.5, 1.75, 0.0),
-                line(1.75, 0.0, -1.0, 1.5),
-            ];
-            let marks: Strokes<11> = joined(&[&screen, &play]);
-            frame.stroke(marks.as_slice(), STROKE, color, clip);
-        }
-        FileGlyph::Font => {
-            let marks = [
-                line(-3.25, 3.0, 0.0, -3.25),
-                line(0.0, -3.25, 3.25, 3.0),
-                line(-1.75, 0.75, 1.75, 0.75),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Binary => {
-            // 折角的纸，纸上两行点，每行三个。零长度的线段画出来就是圆点。
-            page(frame);
-            let dot = |x: f32, y: f32| Stroke::Line(cx + x, cy + y, cx + x, cy + y);
-            let dots = [
-                dot(-2.25, -0.25),
-                dot(0.0, -0.25),
-                dot(2.25, -0.25),
-                dot(-2.25, 2.5),
-                dot(0.0, 2.5),
-                dot(2.25, 2.5),
-            ];
-            frame.stroke(&dots, 1.75, color, clip);
-        }
-        FileGlyph::Lock => {
-            frame.stroke(
-                &[
-                    Stroke::Arc(cx, cy - 1.25 * k, 1.75 * k, -PI, 0.0),
-                    line(-1.75, -1.25, -1.75, 0.0),
-                    line(1.75, -1.25, 1.75, 0.0),
-                ],
-                STROKE,
-                color,
-                clip,
-            );
-            let body = rounded_outline(cx - 3.0 * k, cy, 6.0 * k, 3.75 * k, 1.0);
-            frame.stroke(&body, STROKE, color, clip);
-        }
-        FileGlyph::Json => {
-            // 两个花括号：竖着的一笔中间向外顶出一个尖。
-            let brace = |s: f32| {
-                [
-                    line(s * 1.0, -3.5, s * 2.0, -3.0),
-                    line(s * 2.0, -3.0, s * 2.0, -0.75),
-                    line(s * 2.0, -0.75, s * 3.0, 0.0),
-                    line(s * 3.0, 0.0, s * 2.0, 0.75),
-                    line(s * 2.0, 0.75, s * 2.0, 3.0),
-                    line(s * 2.0, 3.0, s * 1.0, 3.5),
-                ]
-            };
-            frame.stroke(&brace(-1.0), STROKE, color, clip);
-            frame.stroke(&brace(1.0), STROKE, color, clip);
-        }
-        FileGlyph::Markdown => {
-            let page = rounded_outline(cx - 4.5, cy - 6.25, 9.0, 12.5, 1.25);
-            let row = |dy, w| Stroke::Line(cx - 2.5, cy + dy, cx - 2.5 + w, cy + dy);
-            let marks = [row(-3.2, 5.0), row(-1.1, 5.0), row(1.0, 5.0), row(3.1, 3.0)];
-            let lines: Strokes<12> = joined(&[&page, &marks]);
-            frame.stroke(lines.as_slice(), 0.9, color, clip);
-        }
-        FileGlyph::Docker => {
-            // 下面三个、上面两个集装箱（实心小方块），底下一道船身。
-            let box_at = |dx: f32, dy: f32| {
-                let s = 2.0 * k;
-                Rect::new(cx + dx * k - s / 2.0, cy + dy * k - s / 2.0, s, s)
-            };
-            for (dx, dy) in [
-                (-2.4, 0.6),
-                (0.0, 0.6),
-                (2.4, 0.6),
-                (-1.2, -1.8),
-                (1.2, -1.8),
-            ] {
-                frame.rect_clipped(box_at(dx, dy), color, 0.4, clip);
-            }
-            frame.stroke(&[line(-3.5, 3.0, 3.5, 3.0)], STROKE, color, clip);
-        }
-        FileGlyph::Git => {
-            // 和 [`branch_shape`] 同一个图形：主干、两个提交、一道四分之一圆弧。
-            let node = 1.1;
-            let (top, base) = ((2.25, -2.25), (-2.25, 2.25));
-            let p = |(x, y): (f32, f32)| (cx + x * k, cy + y * k);
-            let (tx, ty) = p(top);
-            let (bx, by) = p(base);
-            let (ax, ay) = p((base.0 + node, top.1 + node));
-            let marks = [
-                line(-2.25, -3.75, -2.25, base.1 - node),
-                Stroke::Circle(tx, ty, node * k),
-                Stroke::Circle(bx, by, node * k),
-                Stroke::Arc(ax, ay, (top.0 - base.0 - node) * k, 0.0, FRAC_PI_2),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::License => {
-            let (bx, by) = (cx, cy - 1.0 * k);
-            let marks = [
-                Stroke::Circle(bx, by, 2.25 * k),
-                line(-1.1, 1.0, -1.75, 3.5),
-                line(1.1, 1.0, 1.75, 3.5),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Info => {
-            frame.stroke(&[line(0.0, -3.0, 0.0, -3.0)], DOT, color, clip);
-            let marks = [
-                line(-1.0, -0.75, 0.0, -0.75),
-                line(0.0, -0.75, 0.0, 3.0),
-                line(-1.25, 3.0, 1.25, 3.0),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Key => {
-            let (rx, ry) = (cx - 1.5 * k, cy - 1.5 * k);
-            let marks = [
-                Stroke::Circle(rx, ry, 1.6 * k),
-                line(-0.35, -0.35, 3.0, 3.0),
-                line(1.75, 1.75, 2.75, 0.75),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Package => {
-            let marks = [
-                line(0.0, -3.5, 3.0, -1.75),
-                line(3.0, -1.75, 3.0, 1.75),
-                line(3.0, 1.75, 0.0, 3.5),
-                line(0.0, 3.5, -3.0, 1.75),
-                line(-3.0, 1.75, -3.0, -1.75),
-                line(-3.0, -1.75, 0.0, -3.5),
-                line(-3.0, -1.75, 0.0, 0.0),
-                line(0.0, 0.0, 3.0, -1.75),
-                line(0.0, 0.0, 0.0, 3.5),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Table => {
-            let marks = [
-                line(-3.25, -3.0, 3.25, -3.0),
-                line(3.25, -3.0, 3.25, 3.0),
-                line(3.25, 3.0, -3.25, 3.0),
-                line(-3.25, 3.0, -3.25, -3.0),
-                line(-3.25, -0.75, 3.25, -0.75),
-                line(-3.25, 1.25, 3.25, 1.25),
-                line(-0.5, -3.0, -0.5, 3.0),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
-        }
-        FileGlyph::Database => {
-            // 圆柱：上面一个整椭圆，下面半个，两边两道竖线（中间不再加一圈，小图里太挤）。
-            let (rx, ry) = (3.0, 1.2);
-            // 椭圆弧用 10 段折线逼近。
-            let ellipse = |y: f32, from: f32, to: f32| -> [Stroke; 10] {
-                let at = |t: f32| {
-                    let a = from + (to - from) * t;
-                    (rx * a.cos(), y + ry * a.sin())
-                };
-                std::array::from_fn(|i| {
-                    let (x0, y0) = at(i as f32 / 10.0);
-                    let (x1, y1) = at((i + 1) as f32 / 10.0);
-                    line(x0, y0, x1, y1)
-                })
-            };
-            let sides = [line(-rx, -2.5, -rx, 2.5), line(rx, -2.5, rx, 2.5)];
-            let marks: Strokes<22> = joined(&[
-                &ellipse(-2.5, 0.0, 2.0 * PI),
-                &ellipse(2.5, 0.0, PI),
-                &sides,
-            ]);
-            frame.stroke(marks.as_slice(), STROKE, color, clip);
-        }
         FileGlyph::Letters(text) => {
             frame.stroke(monogram(text, (cx, cy)).as_slice(), STROKE, color, clip);
         }
-        FileGlyph::Java => {
-            // 杯身上宽下窄，右边一个杯把，杯口上方两缕热气。
-            let marks = [
-                line(-3.25, -0.5, 1.75, -0.5),
-                line(-3.25, -0.5, -2.5, 3.0),
-                line(-2.5, 3.0, 1.0, 3.0),
-                line(1.0, 3.0, 1.75, -0.5),
-                Stroke::Arc(cx + 2.0 * k, cy + 0.9 * k, 1.1 * k, -FRAC_PI_2, FRAC_PI_2),
-                line(-1.6, -2.0, -1.0, -3.0),
-                line(-1.0, -3.0, -1.6, -4.0),
-                line(0.3, -2.0, 0.9, -3.0),
-                line(0.9, -3.0, 0.3, -4.0),
-            ];
-            frame.stroke(&marks, STROKE, color, clip);
+        FileGlyph::Text | FileGlyph::Plain => {
+            ui(frame, UiIcon::FileText, (cx, cy), 14.5, color, clip);
         }
-        FileGlyph::Config => {
-            frame.stroke(&gear_shape((cx, cy), (4.1, 5.7, 1.6)), STROKE, color, clip);
+        FileGlyph::Markdown => {
+            ui(frame, UiIcon::Markdown, (cx, cy), 14.5, color, clip);
         }
-        // 没认出来的类型：一张空白的折角的纸。
-        FileGlyph::Plain => page(frame),
+        _ => {
+            let icon = match glyph {
+                FileGlyph::Code => UiIcon::FileCode,
+                FileGlyph::Data => UiIcon::LayoutList,
+                FileGlyph::Shell => UiIcon::Terminal,
+                FileGlyph::Image => UiIcon::Image,
+                FileGlyph::Archive => UiIcon::FileZip,
+                FileGlyph::Audio => UiIcon::FileMusic,
+                FileGlyph::Video => UiIcon::FileVideo,
+                FileGlyph::Font => UiIcon::Font,
+                FileGlyph::Binary => UiIcon::Binary,
+                FileGlyph::Lock => UiIcon::Lock,
+                FileGlyph::Json => UiIcon::Braces,
+                FileGlyph::Config => UiIcon::Settings,
+                FileGlyph::Docker => UiIcon::Box,
+                FileGlyph::Git => UiIcon::GitBranch,
+                FileGlyph::License => UiIcon::Certificate,
+                FileGlyph::Info => UiIcon::Info,
+                FileGlyph::Key => UiIcon::Key,
+                FileGlyph::Package => UiIcon::Package,
+                FileGlyph::Table => UiIcon::FileSpreadsheet,
+                FileGlyph::Database => UiIcon::Database,
+                FileGlyph::Java => UiIcon::Teacup,
+                FileGlyph::Text
+                | FileGlyph::Markdown
+                | FileGlyph::Plain
+                | FileGlyph::Letters(_) => {
+                    unreachable!()
+                }
+            };
+            ui(frame, icon, (cx, cy), 14.0, color, clip);
+        }
     }
-}
-
-/// 齿轮的笔画：齿圈是一条闭合折线，八个梯形的齿，齿根在半径 `root`、齿顶在半径 `tip`，齿顶比
-/// 齿根窄；中间半径 `hub` 的轴孔。
-///
-/// 齿画成梯形而不是径向短线：短线围成一圈时形似放射状的光晕，看不出是齿。
-fn gear_shape((cx, cy): (f32, f32), (root, tip, hub): (f32, f32, f32)) -> [Stroke; 33] {
-    let step = PI / 4.0;
-    let (base, top) = (step * 0.3, step * 0.17);
-    let at = |angle: f32, r: f32| (cx + r * angle.cos(), cy + r * angle.sin());
-    // 每个齿四个点：齿根左、齿顶左、齿顶右、齿根右。
-    let points: [(f32, f32); 32] = std::array::from_fn(|j| {
-        let a = (j / 4) as f32 * step;
-        match j % 4 {
-            0 => at(a - base, root),
-            1 => at(a - top, tip),
-            2 => at(a + top, tip),
-            _ => at(a + base, root),
-        }
-    });
-    std::array::from_fn(|i| match points.get(i) {
-        Some(&p) => {
-            let q = points[(i + 1) % points.len()];
-            Stroke::Line(p.0, p.1, q.0, q.1)
-        }
-        None => Stroke::Circle(cx, cy, hub),
-    })
 }
 
 /// 用线条画的编程语言缩写（`FileGlyph::Letters`），整体居中在 `(cx, cy)`。

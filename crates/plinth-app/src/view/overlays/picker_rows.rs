@@ -434,17 +434,20 @@ pub(super) fn draw_unified_nonfile_row(
     let p = &app.palette;
     let group = UnifiedGroup::of(hit);
     let cy = icon_center_y(app, row, app.fonts.ui);
+    let selected = app.overlays.picker.selected == i;
     let mut right = row.right() - 14.0;
     match hit {
         UnifiedHit::Command(action) => {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Command,
-                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                13.0,
-                p.text_muted,
-                clip,
-            );
+            icons::with_emphasized(selected, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Command,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.text_muted,
+                    clip,
+                );
+            });
             if app.overlays.picker.armed_confirm == Some(i) {
                 right = draw_picker_badge(
                     frame,
@@ -488,14 +491,16 @@ pub(super) fn draw_unified_nonfile_row(
             let Some(tpl) = app.extensions.templates.get(ti) else {
                 return;
             };
-            icons::lucide(
-                frame,
-                icons::LucideIcon::FilePlus,
-                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                13.0,
-                p.text_muted,
-                clip,
-            );
+            icons::with_emphasized(selected, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::FilePlus,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.text_muted,
+                    clip,
+                );
+            });
             let marked = app.palette_matched(&tpl.title);
             let x = marked_label(
                 frame,
@@ -515,14 +520,16 @@ pub(super) fn draw_unified_nonfile_row(
             }
         }
         UnifiedHit::Setting { page, setting } => {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Settings,
-                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                13.0,
-                p.accent,
-                clip,
-            );
+            icons::with_emphasized(selected, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Settings,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.accent,
+                    clip,
+                );
+            });
             if setting.control() == crate::layout::SettingControl::Switch {
                 let on = app.switch_on(setting);
                 let (badge, fg, bg) = if on {

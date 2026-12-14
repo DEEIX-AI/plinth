@@ -320,7 +320,9 @@ fn paint_toolbar(
         };
         match tool {
             PdfTool::Thumbnails => {
-                crate::icons::sidebar(frame, center, strip == Some(true), p.text_muted, body);
+                crate::icons::with_emphasized(strip == Some(true), || {
+                    crate::icons::sidebar(frame, center, strip == Some(true), p.text_muted, body);
+                });
             }
             PdfTool::ZoomOut => crate::icons::minus(frame, center, 10.0, faded(ZOOM_RANGE.0), body),
             PdfTool::ZoomIn => crate::icons::plus(frame, center, 10.0, faded(ZOOM_RANGE.1), body),

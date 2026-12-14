@@ -22,7 +22,9 @@ pub(super) fn draw_home_button(app: &App, frame: &mut Frame<'_>) {
     let hover = app.pointer.hover == Hover::Library(LibraryTarget::Root);
     draw_button(frame, p, r, app.layout.sidebar, hover, on);
     let at = (r.x + 15.0, center(r).1);
-    home_icon(frame, at, if on { p.accent } else { p.text_muted }, r);
+    icons::with_emphasized(on, || {
+        home_icon(frame, at, if on { p.accent } else { p.text_muted }, r);
+    });
     ui_text(
         frame,
         app,
@@ -1384,23 +1386,11 @@ fn rounded_surface(
 
 pub(in crate::view) fn home_icon(
     frame: &mut Frame<'_>,
-    (x, y): (f32, f32),
+    center: (f32, f32),
     color: Color,
     clip: Rect,
 ) {
-    use Stroke::Line;
-    frame.stroke(
-        &[
-            Line(x - 7.0, y - 1.0, x, y - 7.0),
-            Line(x, y - 7.0, x + 7.0, y - 1.0),
-            Line(x - 5.5, y - 2.0, x - 5.5, y + 6.0),
-            Line(x + 5.5, y - 2.0, x + 5.5, y + 6.0),
-            Line(x - 5.5, y + 6.0, x + 5.5, y + 6.0),
-        ],
-        1.4,
-        color,
-        clip,
-    );
+    icons::ui(frame, icons::UiIcon::Home, center, 15.0, color, clip);
 }
 
 pub(in crate::view) fn draw_card_drag(app: &App, frame: &mut Frame<'_>) {

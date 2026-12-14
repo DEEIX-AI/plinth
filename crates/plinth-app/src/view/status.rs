@@ -11,7 +11,7 @@ mod writing;
 
 use super::*;
 use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, StatusRow, indent_label};
-use crate::icons::{Direction, LucideIcon};
+use crate::icons::{Direction, UiIcon};
 
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
 const CRUMB_GAP: f32 = 22.0;
@@ -320,9 +320,9 @@ fn draw_content(
         StatusKey::Update => UPDATE_ICON,
         StatusKey::CreatedDate => {
             let cy = text_icon_center_y(app, bar, size, text);
-            icons::lucide(
+            icons::ui(
                 frame,
-                LucideIcon::Calendar,
+                UiIcon::Calendar,
                 (x + 5.0, cy),
                 10.0,
                 fade(p.text_dim),
@@ -332,9 +332,9 @@ fn draw_content(
         }
         StatusKey::ModifiedDate => {
             let cy = text_icon_center_y(app, bar, size, text);
-            icons::lucide(
+            icons::ui(
                 frame,
-                LucideIcon::Pencil,
+                UiIcon::Pencil,
                 (x + 5.0, cy),
                 10.0,
                 fade(p.text_dim),
@@ -719,10 +719,16 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             bar.h - 8.0,
         );
         let hovered = app.shell_hovered(pill, bar);
-        draw_button(frame, p, pill, bar, hovered, false);
+        draw_button(frame, p, pill, bar, hovered, app.settings.open);
         let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
-        let color = if hovered { p.text } else { p.text_muted };
-        icons::gear(frame, center, color, bar);
+        let color = if app.settings.open || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        icons::with_emphasized(app.settings.open, || {
+            icons::gear(frame, center, color, bar);
+        });
         status_hits.push((pill, item));
     }
 
@@ -746,7 +752,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             p.text_muted
         };
-        icons::status_lock(frame, center, !locked, color, bar);
+        icons::with_emphasized(locked, || {
+            icons::status_lock(frame, center, !locked, color, bar);
+        });
         status_hits.push((pill, item));
     }
 
@@ -830,7 +838,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
-                icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
+                icons::with_emphasized(true, || {
+                    icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
+                });
             }
 
             let x = chip.x + 8.0 + icon_w;

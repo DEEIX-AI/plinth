@@ -19,6 +19,7 @@ impl Setting {
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
             Setting::TabStyle => t!("settings-tab-style"),
+            Setting::IconStyle => t!("settings-icon-style"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -298,6 +299,7 @@ impl Setting {
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
+            Setting::IconStyle => Some(t!("settings-icon-style-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -526,6 +528,7 @@ impl Setting {
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::TabStyle
+            | Setting::IconStyle
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -841,6 +844,16 @@ pub fn tab_style_label(choice: plinth_config::TabStyle) -> &'static str {
     match choice {
         Joined => t!("settings-tab-style-joined"),
         Pill => t!("settings-tab-style-pill"),
+    }
+}
+
+/// 返回「图标风格」选项 `choice` 的显示文字。
+pub fn icon_style_label(choice: plinth_config::IconStyle) -> &'static str {
+    use plinth_config::IconStyle::{Filled, Regular, Smart};
+    match choice {
+        Smart => t!("settings-icon-style-smart"),
+        Regular => t!("settings-icon-style-regular"),
+        Filled => t!("settings-icon-style-filled"),
     }
 }
 

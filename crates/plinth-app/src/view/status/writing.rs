@@ -8,7 +8,7 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::*;
 use crate::app::{StatusItem, StatusKey};
-use crate::icons::LucideIcon;
+use crate::icons::UiIcon;
 
 const FLOAT_MARGIN_X: f32 = 16.0;
 const FLOAT_MARGIN_B: f32 = 12.0;
@@ -31,7 +31,7 @@ struct WritingItem {
 
 #[derive(Clone, Copy)]
 enum StatusIcon {
-    Lucide(LucideIcon),
+    Icon(UiIcon),
     Check,
     Lock,
     Dot,
@@ -163,7 +163,7 @@ fn collect_writing_groups(
                         &mut left,
                         frame,
                         StatusKey::HeadingOutline,
-                        Some(StatusIcon::Lucide(LucideIcon::Hash)),
+                        Some(StatusIcon::Icon(UiIcon::Hash)),
                         text,
                         Some(StatusItem::HeadingOutline),
                         11,
@@ -305,7 +305,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::CreatedDate,
-                    Some(StatusIcon::Lucide(LucideIcon::Calendar)),
+                    Some(StatusIcon::Icon(UiIcon::Calendar)),
                     date,
                     None,
                     1,
@@ -321,7 +321,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::ModifiedDate,
-                    Some(StatusIcon::Lucide(LucideIcon::Pencil)),
+                    Some(StatusIcon::Icon(UiIcon::Pencil)),
                     date,
                     None,
                     2,
@@ -337,7 +337,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::Backlinks,
-                    Some(StatusIcon::Lucide(LucideIcon::Link)),
+                    Some(StatusIcon::Icon(UiIcon::Link)),
                     t!("workspace-status-backlinks", count = count),
                     Some(StatusItem::Backlinks),
                     6,
@@ -404,7 +404,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::FocusMode,
-                    Some(StatusIcon::Lucide(LucideIcon::Eye)),
+                    Some(StatusIcon::Icon(UiIcon::Eye)),
                     String::new(),
                     Some(StatusItem::FocusMode),
                     9,
@@ -419,7 +419,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::TypewriterMode,
-                    Some(StatusIcon::Lucide(LucideIcon::Rows2)),
+                    Some(StatusIcon::Icon(UiIcon::Rows2)),
                     String::new(),
                     Some(StatusItem::TypewriterMode),
                     8,
@@ -435,7 +435,7 @@ fn collect_writing_groups(
                     &mut right,
                     frame,
                     StatusKey::TextDirection,
-                    Some(StatusIcon::Lucide(LucideIcon::ArrowLeftRight)),
+                    Some(StatusIcon::Icon(UiIcon::ArrowLeftRight)),
                     dir.name().to_uppercase(),
                     Some(StatusItem::TextDirection),
                     7,
@@ -712,14 +712,18 @@ fn draw_writing_group(
                 tx + 5.0
             };
             match icon {
-                StatusIcon::Lucide(lucide) => {
-                    icons::lucide(frame, lucide, (cx, cy), 10.0, icon_ink, container);
+                StatusIcon::Icon(icon) => {
+                    icons::with_emphasized(entry.accent || entry.error, || {
+                        icons::ui(frame, icon, (cx, cy), 10.0, icon_ink, container);
+                    });
                 }
                 StatusIcon::Check => {
                     icons::check(frame, (cx, cy), 4.0, icon_ink, container);
                 }
                 StatusIcon::Lock => {
-                    icons::lock(frame, (cx, cy), icon_ink, container);
+                    icons::with_emphasized(entry.accent || entry.error, || {
+                        icons::lock(frame, (cx, cy), icon_ink, container);
+                    });
                 }
                 StatusIcon::Dot => {
                     frame.rounded(Rect::new(cx - 2.5, cy - 2.5, 5.0, 5.0), icon_ink, 2.5);

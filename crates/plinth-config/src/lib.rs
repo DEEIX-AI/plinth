@@ -20,7 +20,7 @@ pub use attribution::AttributionDocument;
 pub use config::{
     AutoSave, Backup, BulletMarker, Config, DefaultEol, DefaultFileName, DefaultNoteExt,
     DropFileAction, ExportAfterAction, ExportImageScale, ExternalFileOpen, FileTreeSortOrder,
-    FileTreeVisibility, FocusMode, FolderDrop, FrontMatterExport, FrontMatterView,
+    FileTreeVisibility, FocusMode, FolderDrop, FrontMatterExport, FrontMatterView, IconStyle,
     ImageInsertAction, ImagePathStyle, LayoutPreset, LinkClickBehavior, LinkUpdatePolicy,
     MathAlign, OptionAsMeta, OutlineSide, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
     StatusBarDateFormat, StatusBarMode, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection,
