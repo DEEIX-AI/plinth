@@ -4,7 +4,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
-pub(crate) const FOOTER: f32 = 46.0;
+pub(crate) const FOOTER: f32 = 38.0;
 pub(crate) const EXPLORER_BAR_H: f32 = 26.0;
 const RECENT_LIMIT: usize = 2;
 /// 写作侧栏分组标题行的高度（逻辑像素）。
@@ -193,12 +193,13 @@ impl App {
                 )
                 .intersect(side);
                 nav.footer = footer;
-                let settings_w = 96.0_f32.min((footer.w - 20.0).max(0.0));
+                let settings_w = (footer.w - 12.0).max(0.0);
+                let settings_h = 28.0_f32.min(footer.h);
                 nav.settings = Rect::new(
-                    footer.x + 10.0,
-                    footer.y + (footer.h - 28.0) / 2.0,
+                    footer.x + 6.0,
+                    (footer.bottom() - 6.0 - settings_h).max(footer.y),
                     settings_w,
-                    28.0,
+                    settings_h,
                 )
                 .intersect(side);
 
@@ -248,7 +249,7 @@ impl App {
                     let tree_h = if collapsed[SidebarSection::Docs.index()] {
                         0.0
                     } else {
-                        (footer.y - 6.0 - tree_top).max(0.0)
+                        (footer.y - 4.0 - tree_top).max(0.0)
                     };
                     self.layout.tree = Rect::new(side.x, tree_top, side.w, tree_h);
                 }

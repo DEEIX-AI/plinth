@@ -1,10 +1,14 @@
 //! 复合组件（`ListItem`、`TabItem`/`TabBar`、`Dialog`/`Popover`）契约测试与 `LaidOut` 跨帧非破坏性重绘测试。
 
 use plinth_cpui::headless::{ChangeEvent, ChangeReason, ListNavState};
-use plinth_cpui::widgets::{Button, Dialog, IconButton, ListItem, Popover, TabBar, TabItem};
+use plinth_cpui::widgets::{
+    Button, Dialog, FilterPill, IconButton, Keycap, ListItem, Popover, TabBar, TabItem,
+    paint_keycap,
+};
 use plinth_cpui::{
     Disableable, FrameInput, HitMap, InputModality, Selectable, Sizable, SurfaceCache, TextBasis,
-    Theme, UiCtx, Widget, assert_widget_conformance, box_, layout, render_with_input, text, vstack,
+    Theme, UiCtx, Widget, assert_widget_conformance, box_, hstack, layout, render_with_input, text,
+    vstack,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
 
@@ -16,6 +20,8 @@ enum CompoundAction {
     TabClose(usize),
     TabAdd,
     DialogClose,
+    FilterToggle,
+    FilterClear,
     PopoverItem(usize),
     BgButton,
     Btn1,
@@ -104,6 +110,38 @@ fn compound_widgets_pass_standard_conformance_contracts() {
             let canceled_unchanged = nav.highlighted == Some(0);
             activate(&mut nav, 1, false);
             (canceled_unchanged, nav.highlighted == Some(1))
+        },
+    };
+
+    assert_widget_conformance! {
+        name: "FilterPill",
+        action: CompoundAction::FilterToggle,
+        size: (180.0, 44.0),
+        enabled: |ctx| FilterPill::new("Title only", CompoundAction::FilterToggle).build(ctx),
+        controlled: |ctx| {
+            let nav = ListNavState::default();
+            FilterPill::new("Title only", CompoundAction::FilterToggle)
+                .active(nav.highlighted == Some(0))
+                .build(ctx)
+        },
+        disabled: |ctx| FilterPill::new("Title only", CompoundAction::FilterToggle)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut active = false;
+            let toggle = |active: &mut bool, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    *active = !*active;
+                }
+            };
+            toggle(&mut active, true);
+            let canceled_unchanged = !active;
+            toggle(&mut active, false);
+            (canceled_unchanged, active)
         },
     };
 }
@@ -400,4 +438,80 @@ fn laid_out_repaint_with_input_updates_hover_and_focus_across_frames_without_rel
     );
     assert_eq!(frame3_hits.rect_of(&CompoundAction::Btn1), Some(r1));
     assert_eq!(frame3_hits.rect_of(&CompoundAction::Btn2), Some(r2));
+}
+
+#[test]
+fn filter_pill_nested_clear_precedence_and_keycap_rendering() {
+    let theme = Theme::default_light();
+    let (mut renderer, basis) = setup_renderer(320.0, 100.0, theme.surface);
+    let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+    let area = Rect::new(0.0, 0.0, 320.0, 100.0);
+
+    let clear_btn = IconButton::close(CompoundAction::FilterClear)
+        .button_size(16.0)
+        .icon_size(5.5)
+        .build(ctx);
+    let pill_active = FilterPill::new("guides", CompoundAction::FilterToggle)
+        .active(true)
+        .trailing(clear_btn)
+        .build(ctx);
+    let pill_inactive = FilterPill::new("Title only", CompoundAction::FilterToggle)
+        .opened(false)
+        .build(ctx);
+
+    let tree = vstack()
+        .w_full()
+        .p(10.0)
+        .gap(8.0)
+        .child(
+            hstack()
+                .gap(8.0)
+                .items_center()
+                .child(pill_inactive)
+                .child(pill_active),
+        )
+        .child(
+            hstack()
+                .gap(6.0)
+                .items_center()
+                .child(Keycap::new("⌘P").small().build(ctx))
+                .child(Keycap::new("↵").build(ctx)),
+        );
+
+    let mut pending_tree = Some(tree);
+    let mut hits = HitMap::new();
+    renderer.draw(|frame| {
+        if let Some(tree) = pending_tree.take() {
+            hits = render_with_input(frame, basis, area, tree, FrameInput::default());
+        }
+        paint_keycap(
+            frame,
+            &theme,
+            basis,
+            Rect::new(220.0, 60.0, 34.0, 18.0),
+            "Esc",
+            11.5,
+            area,
+        );
+    });
+
+    let toggle_rect = hits
+        .rect_of(&CompoundAction::FilterToggle)
+        .expect("FilterPill registers toggle rect");
+    let clear_rect = hits
+        .rect_of(&CompoundAction::FilterClear)
+        .expect("trailing IconButton registers clear rect");
+    assert!(clear_rect.w > 0.0 && clear_rect.h > 0.0);
+    assert!(toggle_rect.contains(
+        clear_rect.x + clear_rect.w * 0.5,
+        clear_rect.y + clear_rect.h * 0.5
+    ));
+    assert_eq!(
+        hits.at(
+            clear_rect.x + clear_rect.w * 0.5,
+            clear_rect.y + clear_rect.h * 0.5
+        ),
+        Some(&CompoundAction::FilterClear),
+        "nested trailing clear button must take hit precedence over outer FilterPill"
+    );
 }

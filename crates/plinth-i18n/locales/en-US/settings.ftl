@@ -882,27 +882,9 @@ settings-collapse-tall-blocks = Collapse Tall Blocks & Media
 settings-collapse-tall-blocks-desc = Cap extra-tall code blocks, images, and diagrams to viewport height with click-to-expand
 settings-heading-shortcuts-typora = Typora Heading Shortcuts (⌘1–⌘6)
 settings-heading-shortcuts-typora-desc = Allow ⌘1–⌘6 (Ctrl+1–6) to apply heading levels even while editing raw Markdown source
-settings-replay-tour = Onboarding Tour
-settings-replay-tour-desc = Replay the 5-step interactive spotlight walkthrough
-settings-replay-tour-btn = Start Tour
 settings-tribute = Acknowledgements
 settings-tribute-desc = Built with inspiration from Winc and CPUI open-source craftsmanship
 settings-tribute-value = Winc & CPUI
-
-tour-skip = Skip
-tour-prev = Back
-tour-next = Next
-tour-done = Finish
-tour-step-1-title = Workspaces & Local Folders
-tour-step-1-desc = Start right away in your Personal workspace, or open any folder on your computer from the top switcher without copying files or leaving hidden folders.
-tour-step-2-title = Live Plain-Text Markdown
-tour-step-2-desc = Edit headings, tables, math, and checklists inline with zero proprietary lock-in — your `.md` files stay pure plain text.
-tour-step-3-title = Unified Command Palette (⌘P)
-tour-step-3-desc = Search files, commands, and settings from a single centered palette — even via Pinyin initials.
-tour-step-4-title = Outline & Auto-Peek Sidebar
-tour-step-4-desc = Browse document structure and pinned workspace notes, or hover the left 5px edge when collapsed to peek.
-tour-step-5-title = Workspaces & Settings (⌘,)
-tour-step-5-desc = Customize theme styles, typography, shortcuts, and per-workspace sync channels anytime.
 
 settings-theme-studio = Customize Theme
 settings-theme-studio-desc = Customize interface colors, typography, element styles, and theme.toml

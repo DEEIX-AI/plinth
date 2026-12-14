@@ -16,7 +16,6 @@ impl Action {
             GoForward => "Go Forward",
             Settings => "Settings",
             ReleaseNotes => "Release Notes",
-            StartTour => "Start Onboarding Tour",
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewFile => "New File",

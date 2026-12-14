@@ -61,7 +61,6 @@ impl App {
             && (self.panels.sidebar.visible
                 || self.settings.open
                 || self.overlays.picker.open
-                || self.tour.active
                 || self.window.standalone_doc
                 || self.is_start_home())
         {

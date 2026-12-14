@@ -240,7 +240,6 @@ impl Setting {
             Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
-            Setting::ReplayTour => t!("settings-replay-tour"),
             Setting::Tribute => t!("settings-tribute"),
         }
     }
@@ -442,7 +441,6 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
-            Setting::ReplayTour => Some(t!("settings-replay-tour-desc")),
             Setting::Tribute => Some(t!("settings-tribute-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
@@ -713,7 +711,6 @@ impl Setting {
             | Setting::SyncProfileForm
             | Setting::SyncFormSave
             | Setting::SyncFormRemove
-            | Setting::ReplayTour
             | Setting::ThemeStudio => SettingControl::Button,
         }
     }

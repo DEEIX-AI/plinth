@@ -174,8 +174,16 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             18.0,
         );
         if badge.x > search.x + 36.0 {
-            frame.rect_clipped(badge, p.tab_strip_hover(), 4.0, search);
-            ui_text_small(frame, app, badge.x + 5.0, badge, &key, p.text_dim, badge);
+            let theme = p.cpui_theme();
+            crate::ui::widgets::paint_keycap(
+                frame,
+                &theme,
+                crate::ui::text_basis(app.fonts.ui, app.metrics.ui),
+                badge,
+                &key,
+                app.fonts.ui_small,
+                search,
+            );
         }
         let text_x = search.x + 28.0;
         let text_max = ((if badge.x > text_x {
@@ -510,13 +518,13 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
                 icons::ui(
                     frame,
                     icons::UiIcon::Settings,
-                    (settings.x + 14.0, center(settings).1),
+                    (settings.x + 12.0, center(settings).1),
                     14.5,
                     color,
                     settings,
                 );
             });
-            let text_x = settings.x + 26.0;
+            let text_x = settings.x + 24.0;
             let text_w = (settings.right() - 8.0 - text_x).max(0.0);
             let label = ellipsize(frame, t!("settings-title"), app.fonts.ui, text_w);
             let base = super::super::text::ui_baseline(app, settings, app.fonts.ui);

@@ -143,45 +143,6 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
 }
 
 #[test]
-fn tour_steps_advance_with_keys_and_settle_cleanly() {
-    let dir = search_folder("tour-steps");
-    let mut app = app_with(&dir, false);
-    assert!(!app.state.tour_seen);
-
-    app.start_tour();
-    assert!(app.tour.active);
-    assert_eq!(app.tour.step, 0);
-
-    assert!(app.tour_key(&winit::keyboard::Key::Named(
-        winit::keyboard::NamedKey::ArrowRight
-    )));
-    assert_eq!(app.tour.step, 1);
-    assert!(app.tour_key(&winit::keyboard::Key::Named(
-        winit::keyboard::NamedKey::ArrowLeft
-    )));
-    assert_eq!(app.tour.step, 0);
-
-    for _ in 0..crate::app::tour::TOUR_STEP_COUNT {
-        assert!(app.tour_key(&winit::keyboard::Key::Named(
-            winit::keyboard::NamedKey::Enter
-        )));
-    }
-    assert!(!app.tour.active);
-    assert!(app.state.tour_seen);
-    assert!(!app.animating());
-
-    // Replaying with Esc finishes cleanly too.
-    app.start_tour();
-    assert!(app.tour.active);
-    assert!(app.tour_key(&winit::keyboard::Key::Named(
-        winit::keyboard::NamedKey::Escape
-    )));
-    assert!(!app.tour.active);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     let dir = search_folder("narrow-window-sidebar-sheet");
     std::fs::create_dir_all(&dir).unwrap();

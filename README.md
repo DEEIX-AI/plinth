@@ -44,7 +44,7 @@
 
 **Your notes stay plain `.md` files.** Start writing immediately in a built-in **Personal** workspace with a starter `Welcome.md`, or open any local folder directly without copying files, creating symlinks, or writing hidden metadata into your folders. Every note remains pure text on disk, ready for Git, iCloud Drive, or any sync tool you trust.
 
-**Native Rust rendering & gliding motion.** A CPU rasterizer draws directly (presenting to `IOSurface` on macOS) with an exponential gliding hardware caret, smooth menu highlight pills, edge auto-peek sidebar, and a 5-step interactive spotlight onboarding tour.
+**Native Rust rendering & gliding motion.** A CPU rasterizer draws directly (presenting to `IOSurface` on macOS) with an exponential gliding hardware caret, smooth menu highlight pills, and collapsible sidebar sheet mode on narrow windows.
 
 **Write in formatted prose, store clean Markdown.** Headings, callouts, LaTeX math, Mermaid diagrams, tables, and `[[WikiLinks]]` render live in a single editable view—with dependable CJK IME composition and rich HTML/table paste fidelity.
 
@@ -56,7 +56,7 @@
 
 ### Personal Workspace & Local Folders
 
-Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown menu—no file copying and no hidden config files inside your folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar with left-edge **auto-peek**, choose compact or comfortable row density, open an in-document collapsible outline beside the prose, and configure per-workspace sync in **Settings › Workspaces**.
+Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown menu—no file copying and no hidden config files inside your folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar (and toggle a floating sheet on narrow windows), choose compact or comfortable row density, open an in-document collapsible outline beside the prose, and configure per-workspace sync in **Settings › Workspaces**.
 
 ### Live-Formatted Writing & YAML Properties
 
@@ -78,7 +78,7 @@ Edit directly in a calm, single-view formatted canvas instead of juggling split 
 </p>
 
 - **Single-Column Unified Palette (`⌘P`)**: Search across files, recent notes, editor commands, and settings from one centered palette—with built-in Chinese Pinyin and initials matching, shortcut keycaps, direct inline switches for boolean settings, and double-Enter safety confirmation for destructive actions.
-- **Themes, Swatches & Live Typography Preview**: Three light and three dark built-in themes with one-click color swatches, a live typography preview strip, optional `⌘1–⌘6` Typora-style heading shortcuts, automatic `# ` H1 on blank Markdown notes, collapsible tall blocks, and an interactive **Onboarding Tour** replayable anytime from **Settings › About**.
+- **Themes, Swatches & Live Typography Preview**: Three light and three dark built-in themes with one-click color swatches, a live typography preview strip, optional `⌘1–⌘6` Typora-style heading shortcuts, automatic `# ` H1 on blank Markdown notes, and collapsible tall blocks.
 
 ### Built-In Reference Previews
 

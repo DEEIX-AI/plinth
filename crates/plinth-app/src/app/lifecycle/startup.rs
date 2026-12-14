@@ -206,7 +206,6 @@ impl App {
                 menu_button: None,
                 tooltip: Default::default(),
             },
-            tour: Default::default(),
             text_content_w: 0.0,
             preview_tab: None,
             clipboard: Default::default(),

@@ -673,8 +673,6 @@ pub enum Setting {
     CopyDiagnostics,
     /// 关于页：打开本地日志与崩溃记录目录。
     OpenLogsDirectory,
-    /// 关于页：重新打开 5 步交互式产品导览。
-    ReplayTour,
     /// 关于页：产品灵感与致谢信息。
     Tribute,
 }

@@ -47,7 +47,6 @@ fn sample() -> State {
         notebook_workspaces: Vec::new(),
         pinned_folders: vec![std::env::temp_dir().join("项目")],
         folderless_session: None,
-        tour_seen: true,
         sessions: vec![
             Session {
                 folder: PathBuf::from("/a/项目"),

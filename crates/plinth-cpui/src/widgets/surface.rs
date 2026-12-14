@@ -79,6 +79,135 @@ impl<'a, A> Widget<'a, A> for Badge<'a> {
     }
 }
 
+/// 声明式快捷键键帽（`⌘P`、`↑↓`、`↵`）Builder。
+pub struct Keycap<'a> {
+    label: Cow<'a, str>,
+    size: Size,
+    height: Option<f32>,
+    px: f32,
+    radius: f32,
+    bg: Option<Color>,
+    text_color: Option<Color>,
+    text_size: Option<f32>,
+}
+
+impl<'a> Keycap<'a> {
+    /// 创建一个紧凑的键帽标签。
+    pub fn new(label: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            label: label.into(),
+            size: Size::Medium,
+            height: None,
+            px: 4.5,
+            radius: 4.0,
+            bg: None,
+            text_color: None,
+            text_size: None,
+        }
+    }
+
+    /// 覆盖键帽高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// 设置水平内边距（逻辑像素，默认 `4.5`）。
+    pub fn px(mut self, px: f32) -> Self {
+        self.px = px;
+        self
+    }
+
+    /// 覆盖圆角半径（逻辑像素，默认 `4.0`）。
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// 覆盖键帽填充底色。
+    pub fn bg(mut self, color: Color) -> Self {
+        self.bg = Some(color);
+        self
+    }
+
+    /// 覆盖键帽文字前景色。
+    pub fn text_color(mut self, color: Color) -> Self {
+        self.text_color = Some(color);
+        self
+    }
+
+    /// 覆盖键帽文字字号（逻辑像素）。
+    pub fn text_size(mut self, size: f32) -> Self {
+        self.text_size = Some(size);
+        self
+    }
+}
+
+impl Sizable for Keycap<'_> {
+    fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Keycap<'a> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = ctx.theme;
+        let height = self.height.unwrap_or(match self.size {
+            Size::Small => 17.0,
+            Size::Medium => 18.0,
+            Size::Large => 20.0,
+        });
+        let font_size = self.text_size.unwrap_or(ctx.font_small);
+        let bg = self.bg.unwrap_or(theme.element_bg);
+        let fg = self.text_color.unwrap_or(theme.text_muted);
+        hstack()
+            .h(height)
+            .min_w(0.0)
+            .px(self.px)
+            .items_center()
+            .justify_center()
+            .flex_shrink(0.0)
+            .bg(bg)
+            .rounded(self.radius)
+            .child(
+                text(self.label)
+                    .text_size(font_size)
+                    .line_height(height)
+                    .color(fg)
+                    .flex_shrink(0.0),
+            )
+    }
+}
+
+/// 直接在 `rect` 内绘制圆角快捷键键帽（供自管理几何视图复用）。
+pub fn paint_keycap(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    basis: TextBasis,
+    rect: Rect,
+    label: &str,
+    font_size: f32,
+    clip: Rect,
+) {
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    frame.rect_clipped(rect, theme.element_bg, 4.0, clip);
+    let w = frame.measure(FontKind::Ui, font_size, label);
+    let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
+    let baseline = basis.baseline(rect, font_size);
+    frame.text(
+        FontKind::Ui,
+        font_size,
+        x,
+        baseline,
+        label,
+        theme.text_muted,
+        clip,
+    );
+}
+
 /// 声明式通用卡片容器 Builder，支持视觉海拔（[`Elevation`]）、内边距与遮挡阻断。
 pub struct Card<'a, A> {
     child: Node<'a, A>,

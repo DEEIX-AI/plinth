@@ -399,9 +399,6 @@ impl App {
         }
         settle(&mut self.settings.switch_slide, |s| s.1);
         settle(&mut self.settings.key_slide, |s| s.1);
-        if self.tour.clock.is_some_and(|c| c.done()) {
-            self.tour.clock = None;
-        }
         {
             let mut pill = self.motion.picker_pill.get();
             pill.settle();
@@ -508,7 +505,6 @@ impl App {
             || self.preview.pdf.tools.motion.is_some()
             || self.overlays.picker.places_in.is_some()
             || self.overlays.picker.places_out.is_some()
-            || self.tour.clock.is_some()
             || self.notice.entering.is_some()
             || self.notice.leaving.is_some()
             || (self.notice.action.as_ref()).is_some_and(|action| action.in_progress())
