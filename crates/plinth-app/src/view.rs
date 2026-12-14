@@ -33,7 +33,6 @@ mod editor;
 mod fields;
 mod note_property;
 mod overlays;
-mod tour;
 #[cfg(all(test, unix))]
 #[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
@@ -498,8 +497,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_modal(app, frame);
         return;
     }
-
-    tour::draw(app, frame);
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。

@@ -147,7 +147,6 @@ impl App {
                 t!("settings-open-logs-dir-btn"),
                 plinth_config::files::logs_dir().is_some(),
             ),
-            Setting::ReplayTour => normal(t!("settings-replay-tour-btn"), true),
             _ => None,
         }
     }
@@ -450,11 +449,6 @@ impl App {
             Setting::TerminalShell => MenuTarget::DefaultShell,
             Setting::NetworkProxy => MenuTarget::NetworkProxy,
             Setting::Updates => return self.settings_check_updates(),
-            Setting::ReplayTour => {
-                self.close_settings();
-                self.start_tour();
-                return;
-            }
             _ => return,
         };
         self.settings.selected = setting;

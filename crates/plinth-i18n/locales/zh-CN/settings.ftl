@@ -873,27 +873,9 @@ settings-collapse-tall-blocks = 折叠过高代码块与多媒体
 settings-collapse-tall-blocks-desc = 为过高的代码块、图片或图表限制最大高度并支持点击展开
 settings-heading-shortcuts-typora = Typora 风格标题快捷键（⌘1–⌘6）
 settings-heading-shortcuts-typora-desc = 在源码编辑态下同样支持通过 ⌘1–⌘6（Ctrl+1–6）快速切换 1–6 级标题
-settings-replay-tour = 新手引导
-settings-replay-tour-desc = 重播 5 步聚光灯交互功能导览
-settings-replay-tour-btn = 开始引导
 settings-tribute = 特别致谢
 settings-tribute-desc = 感谢 Winc 与 CPUI 开源工程美学与交互灵感启发
 settings-tribute-value = Winc & CPUI
-
-tour-skip = 跳过
-tour-prev = 上一步
-tour-next = 下一步
-tour-done = 完成
-tour-step-1-title = 工作区与本地文件夹
-tour-step-1-desc = 首次打开即可在个人工作区直接写作，也可随时从左上角切换或打开电脑上的任意文件夹，不复制文件、不留隐藏目录。
-tour-step-2-title = 纯文本所见即所得写作
-tour-step-2-desc = 所写即标准 Markdown 纯文本，支持实时公式、表格、Callout 与任务列表，无任何专有数据锁定。
-tour-step-3-title = 统一命令面板（⌘P）
-tour-step-3-desc = 单栏居中快速搜索文档、命令与设置项；支持中文拼音与首字母检索（如 `zt`、`sz`）。
-tour-step-4-title = 文档大纲与边缘自动滑出
-tour-step-4-desc = 随处预览章节结构或置顶常用笔记；侧栏收起时贴近窗口左缘 5px 即可自动滑出。
-tour-step-5-title = 工作区管理与外观设置（⌘,）
-tour-step-5-desc = 自由自定义主题、字体排版、快捷键及工作区同步通道。
 
 settings-theme-studio = 自定义主题
 settings-theme-studio-desc = 自定义界面配色、字体排版、元素样式与 theme.toml

@@ -245,9 +245,6 @@ pub fn run() {
         // 若用户首次启动且尚未打开或登记过任何工作区，则自动初始化默认托管「个人工作区」并打开示例 Welcome.md。
         if args.targets.is_empty() {
             app.maybe_bootstrap_personal_workspace();
-            if !app.state.tour_seen && !app.settings.standalone && app.editor.root().is_some() {
-                app.start_tour();
-            }
         }
         // 从命令行打开的目录同样记入「最近打开」。
         app.remember_workspace();

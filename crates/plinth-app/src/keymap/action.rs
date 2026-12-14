@@ -21,8 +21,6 @@ pub enum Action {
     GoForward,
     Settings,
     ReleaseNotes,
-    /// 启动或重播 5 步聚光灯新手引导。
-    StartTour,
     KeyboardShortcuts,
     RecordKeys,
 
@@ -449,7 +447,6 @@ impl Action {
             GoForward => t!("cmd-go-forward"),
             Settings => t!("cmd-settings"),
             ReleaseNotes => t!("cmd-release-notes"),
-            StartTour => t!("cmd-start-tour"),
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
@@ -1325,7 +1322,6 @@ pub const ACTIONS: &[Action] = {
         FocusSidebar,
         KeyboardShortcuts,
         ReleaseNotes,
-        StartTour,
         MarkdownReference,
         RecordKeys,
         InstallShellCommand,

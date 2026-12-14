@@ -131,9 +131,6 @@ impl App {
         if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
             return;
         }
-        if self.tour_key(&event.logical_key) {
-            return;
-        }
         // 表单模态对话框优先级高于设置页（例如从工作区设置页弹出的重命名弹窗）。
         if self.overlays.form_dialog.is_some() {
             self.on_key_dialog(event, base, cmd);

@@ -24,7 +24,6 @@ pub(crate) mod status;
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
-pub(crate) mod tour;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_host;
 pub(crate) mod workspace;
@@ -903,8 +902,6 @@ pub struct App {
     pub(crate) jumps: editor::Jumps,
     /// 覆盖在界面之上的浮层：右键菜单、快速打开、对话框、提示框和悬停提示。
     pub(crate) overlays: input::Overlays,
-    /// 5 步聚光灯新手引导的状态。
-    pub(crate) tour: tour::TourState,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
     /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。

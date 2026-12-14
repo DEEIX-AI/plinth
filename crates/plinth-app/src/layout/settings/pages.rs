@@ -640,7 +640,6 @@ impl SettingsPage {
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 diag.push(Setting::OpenLogsDirectory);
-                diag.push(Setting::ReplayTour);
                 vec![
                     group(t!("settings-section-diagnostics"), diag),
                     group(

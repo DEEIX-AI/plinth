@@ -499,12 +499,12 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             icons::lucide(
                 frame,
                 icons::LucideIcon::Settings,
-                (settings.x + 14.0, center(settings).1),
+                (settings.x + 12.0, center(settings).1),
                 14.5,
                 color,
                 settings,
             );
-            let text_x = settings.x + 26.0;
+            let text_x = settings.x + 24.0;
             let text_w = (settings.right() - 8.0 - text_x).max(0.0);
             let label = ellipsize(frame, t!("settings-title"), app.fonts.ui, text_w);
             let base = super::super::text::ui_baseline(app, settings, app.fonts.ui);

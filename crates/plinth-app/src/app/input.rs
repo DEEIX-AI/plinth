@@ -123,16 +123,15 @@ impl App {
             .with_modality(self.pointer.modality)
     }
 
-    /// 返回主工作区外壳（非弹窗/非设置/非引导浮层）声明式组件使用的只读输入快照。
+    /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。
     ///
-    /// 当对话框、应用内提示、右键菜单、快速打开面板、设置遮罩或新手引导打开时自动屏蔽下层悬停。
+    /// 当对话框、应用内提示、右键菜单、快速打开面板或设置遮罩打开时自动屏蔽下层悬停。
     pub(crate) fn shell_ui_input<A>(&self) -> crate::ui::FrameInput<'static, A> {
         if self.overlays.form_dialog.is_some()
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
             || self.settings.open
-            || self.tour.active
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
         } else {
@@ -199,7 +198,6 @@ impl App {
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.settings.open
-            || self.tour.active
             || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
@@ -222,27 +220,12 @@ impl App {
             .is_some_and(|(x, y)| rect.contains(x, y))
     }
 
-    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker/引导打开时屏蔽悬停）。
+    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker 打开时屏蔽悬停）。
     pub(crate) fn settings_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         if self.overlays.form_dialog.is_some()
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
-            || self.tour.active
-            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
-        {
-            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
-        } else {
-            self.ui_input()
-        }
-    }
-
-    /// 限定在 5 步新手引导卡片 `clip` 内生效的声明式组件输入快照。
-    pub(crate) fn tour_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
-        if !self.tour.active
-            || self.overlays.form_dialog.is_some()
-            || self.overlays.alert.is_some()
-            || self.overlays.context_menu.is_some()
             || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
@@ -404,7 +387,6 @@ impl App {
             GoForward => self.navigate(true),
             Settings => self.open_settings(),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
-            StartTour => self.start_tour(),
             KeyboardShortcuts => self.open_settings_page(Some(SettingsPage::Keys)),
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,

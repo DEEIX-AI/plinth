@@ -318,4 +318,3 @@ cmd-toggle-smart-quotes = 智能标点：智能引号
 cmd-toggle-smart-dashes = 智能标点：智能破折号
 cmd-toggle-text-replacements = 智能标点：文本替换
 cmd-toggle-auto-correct-spelling = 拼写检查：自动更正拼写
-cmd-start-tour = 重播新手引导
