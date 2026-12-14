@@ -91,6 +91,8 @@ pub struct ModuleFx {
     pub browser: Presence,
     /// 单文档收起侧栏时顶部 `[ ◧ ] [ ← ] [ → ]` 三个导航按钮的悬停显隐状态。
     pub closed_header_tools: Presence,
+    /// 写作工作区顶栏右端终端按钮的悬停显隐状态。
+    pub terminal_hover: Presence,
 }
 
 impl ModuleFx {
@@ -100,20 +102,21 @@ impl ModuleFx {
             || self.preview.moving()
             || self.browser.moving()
             || self.closed_header_tools.moving()
+            || self.terminal_hover.moving()
     }
 }
 
 impl App {
-    /// 单文档且侧栏关闭时，左上角的侧栏按钮与后退/前进按钮默认隐藏，仅当鼠标移到顶栏区域时平滑浮现。
+    /// 写作工作区收起侧栏时，左上角的侧栏按钮（单文档模式下连同后退/前进按钮）默认隐藏，
+    /// 仅当鼠标移到顶栏左上角热区时平滑浮现。
     pub(crate) fn closed_header_tools_auto_hide(&self) -> bool {
         self.writing_workspace()
             && !self.window.standalone_doc
             && !self.sidebar_open()
-            && !self.tab_strip_shown()
             && !self.panels.sidebar.peek
     }
 
-    /// 自动隐藏模式下当前是否应显现左上角三个导航按钮（仅响应左上角热区与按钮自身悬停）。
+    /// 自动隐藏模式下当前是否应显现左上角侧栏工具按钮（仅响应左上角热区与按钮自身悬停）。
     pub(crate) fn closed_header_tools_present(&self) -> bool {
         if !self.closed_header_tools_auto_hide() {
             return true;
@@ -121,7 +124,13 @@ impl App {
         let (mx, my) = self.pointer.mouse;
         let sb_x = self.layout.sidebar_button.x;
         let expanded = self.motion.module_fx.closed_header_tools.shown;
-        let hot_right = if expanded {
+        let hot_right = if self.tab_strip_shown() {
+            if expanded {
+                sb_x + SIDEBAR_TRIGGER_W + 10.0
+            } else {
+                sb_x + 14.0
+            }
+        } else if expanded {
             sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
         } else {
             sb_x + SIDEBAR_TRIGGER_W + 80.0
@@ -132,11 +141,15 @@ impl App {
             && my <= self.layout.top_bar.bottom() + 6.0
             && mx >= 0.0
             && mx <= hot_right.min(self.layout.window.right());
-        let hovering_tool = matches!(
-            self.pointer.hover,
-            Hover::SidebarButton | Hover::WorkspaceHistory(_)
-        );
-        in_top_left || hovering_tool
+        let over_tool = self.pointer.cursor_inside
+            && (self.layout.sidebar_button.contains(mx, my)
+                || (!self.tab_strip_shown()
+                    && self
+                        .hits
+                        .workspace_history
+                        .iter()
+                        .any(|r| r.contains(mx, my))));
+        in_top_left || over_tool
     }
 
     /// 返回收起侧栏模式下左上角三按钮的宽度展开比例（`0.0..=1.0`）。
@@ -163,17 +176,92 @@ impl App {
         }
     }
 
+    /// 写作工作区中采用卡片内顶栏（胶囊标签或单文档模式，非分屏且非独立文档窗口）时，
+    /// 顶栏右端的终端按钮默认收起，仅在悬停右上角或终端打开/有未读提示时显示；
+    /// 连体标签模式保持常显。
+    pub(crate) fn terminal_button_auto_hide(&self) -> bool {
+        self.writing_workspace()
+            && !self.window.standalone_doc
+            && !self.editor.panes.is_split()
+            && (!self.tab_strip_shown()
+                || self.effective_tab_style() == plinth_config::TabStyle::Pill)
+    }
+
+    /// 自动隐藏模式下当前是否应显现顶栏右端的终端按钮。
+    pub(crate) fn terminal_button_present(&self) -> bool {
+        if !self.terminal_enabled() {
+            return false;
+        }
+        if !self.terminal_button_auto_hide() {
+            return true;
+        }
+        if self.terminal.open || self.terminal.tabs.iter().any(|t| t.unseen.is_some()) {
+            return true;
+        }
+        let bar = self.layout.top_bar;
+        if bar.w <= 0.0 || bar.h <= 0.0 {
+            return false;
+        }
+        let right_anchor = if self.layout.controls.w > 0.0 && self.layout.controls.x < bar.right() {
+            self.layout.controls.x - TAB_GAP
+        } else {
+            bar.right() - 8.0
+        };
+        let left_pad = if self.motion.module_fx.terminal_hover.shown {
+            92.0
+        } else {
+            80.0
+        };
+        let hot_left = (right_anchor - left_pad).max(bar.x);
+        let hot_right = (right_anchor + 16.0).min(self.layout.window.right());
+        let (mx, my) = self.pointer.mouse;
+        let in_top_right = self.pointer.cursor_inside
+            && mx >= hot_left
+            && mx <= hot_right
+            && my >= 0.0
+            && my <= bar.bottom() + 6.0;
+        let over_button =
+            self.pointer.cursor_inside && self.layout.terminal_button.contains(mx, my);
+        in_top_right || over_button
+    }
+
+    /// 返回顶栏右端终端按钮因悬停显隐而占用的宽度比例（`0.0..=1.0`）。
+    pub(crate) fn terminal_button_hover_share(&self) -> f32 {
+        if !self.terminal_button_auto_hide() {
+            1.0
+        } else {
+            self.motion
+                .module_fx
+                .terminal_hover
+                .share(self.terminal_button_present())
+        }
+    }
+
+    /// 返回顶栏右端终端按钮因悬停显隐产生的不透明度（`0.0..=1.0`）。
+    pub(crate) fn terminal_button_hover_opacity(&self) -> f32 {
+        if !self.terminal_button_auto_hide() {
+            1.0
+        } else {
+            self.motion
+                .module_fx
+                .terminal_hover
+                .opacity(self.terminal_button_present())
+        }
+    }
+
     /// 每帧绘制前调用：与上一帧比较终端开关、预览切换和「在浏览器中打开」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let terminal = self.terminal_enabled();
         let preview = self.preview_switch_available();
         let browser = self.browser_page().is_some();
         let header_tools = self.closed_header_tools_present();
+        let terminal_hover = self.terminal_button_present();
         let fx = &self.motion.module_fx;
         let changed = fx.terminal.shown != terminal
             || fx.preview.shown != preview
             || fx.browser.shown != browser
-            || fx.closed_header_tools.shown != header_tools;
+            || fx.closed_header_tools.shown != header_tools
+            || fx.terminal_hover.shown != terminal_hover;
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
             self.clock(MODULE_FADE)
@@ -185,6 +273,7 @@ impl App {
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
         fx.closed_header_tools.track(header_tools, clock);
+        fx.terminal_hover.track(terminal_hover, clock);
         if !preview && !fx.preview.moving() {
             fx.preview_mode = None;
         }

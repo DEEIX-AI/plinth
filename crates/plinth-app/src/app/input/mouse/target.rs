@@ -254,7 +254,7 @@ impl App {
         if let Some(hit) = hit(&self.hits.terminal, x, y) {
             return Target::TerminalHeader(hit);
         }
-        if y < TOP_BAR_END {
+        if y < TOP_BAR_END || l.top_bar.contains(x, y) {
             return Target::TitleBar;
         }
         if l.terminal.contains(x, y) {

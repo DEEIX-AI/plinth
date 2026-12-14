@@ -577,17 +577,45 @@ pub(in crate::view) fn floating_card_shadows(
 }
 
 /// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
-/// 绕过当前活页标签及反圆角接缝），单文档贴满窗口时 (`card_radius <= 0.25`) 不做处理。
+/// 绕过当前活页标签及反圆角接缝），贴满窗口时 (`card_radius <= 0.25`) 仅在连体标签模式下
+/// 绘制顶栏与编辑区之间的 `1 px` 分隔缝。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     let card = app.layout.card;
     let radius = app.layout.card_radius;
+    let joined_tabs =
+        tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
     if radius <= 0.25 {
+        if joined_tabs {
+            let top_y = (card.y - 1.0).max(0.0);
+            let border = app.palette.chrome_border();
+            let active_tab = app
+                .editor
+                .active
+                .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+                .map(|h| h.tab);
+            if let Some(tab) = active_tab {
+                let r = workspace::top_bar::TAB_FLARE_RADIUS
+                    .min(tab.h * 0.5)
+                    .min(tab.w * 0.5);
+                let gap_left = (tab.x - r).clamp(card.x, card.right());
+                let gap_right = (tab.right() + r).clamp(card.x, card.right());
+                if gap_left > card.x {
+                    frame.rect(Rect::new(card.x, top_y, gap_left - card.x, 1.0), border);
+                }
+                if card.right() > gap_right {
+                    frame.rect(
+                        Rect::new(gap_right, top_y, card.right() - gap_right, 1.0),
+                        border,
+                    );
+                }
+            } else if card.w > 0.0 {
+                frame.rect(Rect::new(card.x, top_y, card.w, 1.0), border);
+            }
+        }
         return;
     }
     let bg = workspace_sidebar_bg(app);
     let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
-    let joined_tabs =
-        tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
     let joined = if joined_tabs {
         app.editor.active.and_then(|active_idx| {
             let doc = app.editor.documents.get(active_idx)?;
@@ -605,8 +633,12 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         None
     };
     let shadows = floating_card_shadows(app.palette.dark, share);
-    let border = app.palette.floating_card_border();
-    let border = border.alpha(border.a * share);
+    let border = if joined_tabs {
+        app.palette.floating_card_border()
+    } else {
+        let base = app.palette.floating_card_border();
+        base.alpha(base.a * share)
+    };
     frame.within(app.layout.window, |frame| {
         frame.finish_card(card, radius, bg, joined, &shadows);
         draw_card_outline(frame, app.layout.window, card, radius, joined, border);
