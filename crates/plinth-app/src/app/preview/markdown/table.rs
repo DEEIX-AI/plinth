@@ -168,6 +168,8 @@ impl App {
         else {
             return false;
         };
+        self.preview.markdown.table_drag_fx.clear();
+        self.preview.markdown.table_drag_fx.pointer = start;
         self.preview.markdown.table_drag = Some(drag);
         self.pointer.drag = crate::app::Drag::TableHandle;
         true
@@ -175,6 +177,7 @@ impl App {
 
     /// 更新表格行或列拖拽的落点指示线与目标下标。
     pub(in crate::app) fn drag_table_handle(&mut self, x: f32, y: f32) {
+        self.preview.markdown.table_drag_fx.pointer = (x, y);
         let Some(mut drag) = self.preview.markdown.table_drag.take() else {
             return;
         };
@@ -183,6 +186,7 @@ impl App {
             .active()
             .is_some_and(|doc| drag.matches(doc.id, doc.revision))
         {
+            self.preview.markdown.table_drag_fx.cancel_drag();
             self.request_redraw();
             return;
         }
@@ -206,19 +210,52 @@ impl App {
             .active()
             .is_some_and(|doc| drag.matches(doc.id, doc.revision))
         {
+            self.preview.markdown.table_drag_fx.cancel_drag();
             return;
         }
         if !drag.dragging {
+            self.preview.markdown.table_drag_fx.cancel_drag();
             self.open_markdown_link(drag.link_index);
             return;
         }
-        if drag.dest != drag.from {
+        let card_origin = self.preview.markdown.table_drag_fx.card_origin(drag.is_row);
+        let animate = self.animations_on();
+        let moved = if drag.dest != drag.from {
             let (row, col, op) = if drag.is_row {
                 (drag.from, 0, format!("move-row-to:{}", drag.dest))
             } else {
                 (0, drag.from, format!("move-col-to:{}", drag.dest))
             };
-            self.run_table_handle_op(drag.range, row, col, &op);
+            self.run_table_handle_op(drag.range, row, col, &op)
+        } else {
+            false
+        };
+        if moved {
+            if let Some(doc) = self.editor.active() {
+                let doc_id = doc.id;
+                let new_rev = doc.revision;
+                self.preview.markdown.table_drag_fx.start_drop_glide(
+                    doc_id,
+                    new_rev,
+                    drag.block,
+                    drag.is_row,
+                    drag.dest,
+                    card_origin,
+                    animate,
+                );
+            } else {
+                self.preview.markdown.table_drag_fx.cancel_drag();
+            }
+        } else {
+            self.preview.markdown.table_drag_fx.start_drop_glide(
+                drag.doc,
+                drag.revision,
+                drag.block,
+                drag.is_row,
+                drag.from,
+                card_origin,
+                animate,
+            );
         }
         self.request_redraw();
     }

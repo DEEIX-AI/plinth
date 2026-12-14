@@ -630,6 +630,7 @@ impl App {
             || md.blocks.drag.is_some()
             || md.blocks.marquee.is_some()
             || md.blocks.fx.animating()
+            || md.table_drag_fx.animating()
             || md.blocks.hover_unit.is_some()
             || md.code_hover.is_some()
             || md.image_hover.is_some()

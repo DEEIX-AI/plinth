@@ -436,6 +436,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         top + (tab_h - BUTTON) / 2.0
     };
 
+    app.step_tab_slides();
     app.note_opened_tabs();
     let strip_bg = if inside_card {
         p.editor_bg
@@ -622,7 +623,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         // 被拖动的标签跟随鼠标，最后绘制，压在其他标签之上；其他标签刚让位时仍在滑动动画中。
         let left = match dragged {
             Some((id, left)) if id == doc.id => {
-                lifted = Some((index, view.x - scroll + left));
+                lifted = Some((index, view.x - scroll + left, slot));
                 continue;
             }
             _ => slot + app.tab_slide(doc.id),
@@ -694,8 +695,30 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     hits.sort_by_key(|h| h.index);
 
-    if let Some((index, left)) = lifted {
+    if let Some((index, left, slot)) = lifted {
+        let slot_rect = Rect::new(slot, top, labels[index].width, tab_h);
+        let slot_radius = match style {
+            plinth_config::TabStyle::Joined => 6.0,
+            plinth_config::TabStyle::Pill => PILL_TAB_RADIUS,
+        };
+        frame.rect_clipped(
+            slot_rect.inset(1.0, 2.0),
+            crate::view::drag_slot_fill(p),
+            slot_radius,
+            view,
+        );
         let tab = Rect::new(left, top, labels[index].width, tab_h);
+        let lift_radius = match style {
+            plinth_config::TabStyle::Joined => 7.0,
+            plinth_config::TabStyle::Pill => PILL_TAB_RADIUS,
+        };
+        let shadow_clip = Rect::new(area.x - 12.0, area.y, area.w + 24.0, area.h + 10.0)
+            .intersect(app.layout.window);
+        let covered = frame.covered(tab, lift_radius);
+        let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
+        frame.within(shadow_clip, |frame| {
+            frame.shadow(tab, lift_radius, 10.0, 2.0, shadow_color, Some(covered));
+        });
         hits.push(draw_tab(
             app,
             frame,

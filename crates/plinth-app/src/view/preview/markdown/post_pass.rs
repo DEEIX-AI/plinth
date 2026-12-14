@@ -143,6 +143,9 @@ pub(super) fn draw_post_overlays(
     draw_table_col_resize_guide(app, frame, area);
     if live {
         draw_table_controls(app, frame, area, mouse);
+        super::table_drag::draw_floating_card(app, frame, area, left, origin_y);
+    } else {
+        app.preview.markdown.table_drag_fx.card_rect = None;
     }
     if let Some(bar) = caret_bar {
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);

@@ -9,71 +9,16 @@ use web_time::Instant;
 
 use super::block_ops::{BlockDrag, BlockHit};
 
-/// 临界阻尼弹簧角频率（rad/s）：约 180–210 ms 内平滑收敛且无过冲。
-const SPRING_OMEGA: f32 = 24.0;
-const POS_EPS: f32 = 0.25;
-const VEL_EPS: f32 = 1.0;
-const MAX_DT: f32 = 0.05;
+pub(crate) use crate::app::animation::DragSpring;
+use crate::app::animation::drag_spring::{DRAG_MAX_DT as MAX_DT, step_slot_axis};
+
+/// 块手柄拖拽期间的悬停显示弹簧参数。
 const REVEAL_OPEN_OMEGA: f32 = 22.0;
 const REVEAL_CLOSE_OMEGA: f32 = 28.0;
 const REVEAL_POS_EPS: f32 = 0.002;
 const REVEAL_VEL_EPS: f32 = 0.01;
 /// 悬浮卡片最大逻辑高度（超出部分在卡片内裁剪，占位槽保持原始高度）。
 pub(crate) const CARD_MAX_HEIGHT: f32 = 360.0;
-
-/// 1D 临界阻尼弹簧，用于位置和矩形尺寸的平滑过渡。
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DragSpring {
-    pub(crate) pos: f32,
-    pub(crate) vel: f32,
-    pub(crate) target: f32,
-}
-
-impl DragSpring {
-    pub(crate) fn new(pos: f32) -> Self {
-        Self {
-            pos,
-            vel: 0.0,
-            target: pos,
-        }
-    }
-
-    pub(crate) fn with_target(pos: f32, target: f32) -> Self {
-        Self {
-            pos,
-            vel: 0.0,
-            target,
-        }
-    }
-
-    pub(crate) fn moving(self) -> bool {
-        (self.pos - self.target).abs() > POS_EPS || self.vel.abs() > VEL_EPS
-    }
-
-    pub(crate) fn step(&mut self, dt: f32, animate: bool) {
-        if !animate {
-            self.pos = self.target;
-            self.vel = 0.0;
-            return;
-        }
-        if !self.moving() {
-            self.pos = self.target;
-            self.vel = 0.0;
-            return;
-        }
-        let dt = dt.clamp(0.0, MAX_DT);
-        let x0 = self.pos - self.target;
-        let v0 = self.vel;
-        let e = (-SPRING_OMEGA * dt).exp();
-        let c2 = v0 + SPRING_OMEGA * x0;
-        self.pos = self.target + (x0 + c2 * dt) * e;
-        self.vel = (c2 - SPRING_OMEGA * (x0 + c2 * dt)) * e;
-        if !self.moving() {
-            self.pos = self.target;
-            self.vel = 0.0;
-        }
-    }
-}
 
 /// 1D 临界阻尼弹簧，用于左侧悬停手柄从零伸展与收回的归一化进度（0.0..=1.0）。
 #[derive(Clone, Copy, Debug)]
@@ -501,18 +446,6 @@ impl BlockDragFx {
         }
         (false, (0.0, 0.0))
     }
-}
-
-fn step_slot_axis(
-    slot: &mut Option<DragSpring>,
-    initial: f32,
-    target: f32,
-    dt: f32,
-    animate: bool,
-) {
-    let s = slot.get_or_insert_with(|| DragSpring::new(initial));
-    s.target = target;
-    s.step(dt, animate);
 }
 
 fn compute_step_height(

@@ -29,6 +29,7 @@ pub(crate) mod block_ops;
 mod book;
 mod decorations;
 mod images;
+pub(crate) mod table_drag_fx;
 pub(crate) use images::image_path;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
@@ -159,6 +160,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) table_hover: Option<TableHover>,
     /// 正在拖动重排表格行/列的状态。
     pub(crate) table_drag: Option<table::TableHandleDrag>,
+    /// 表格行/列拖拽让位、灰槽与松手归位弹簧状态。
+    pub(crate) table_drag_fx: table_drag_fx::TableDragFx,
     /// 可编辑表格中的矩形单元格选区。
     pub(crate) table_selection: Option<TableSelection>,
     /// 左侧块级手柄、块级选区、块拖拽重排及边缘框选状态。
@@ -345,6 +348,7 @@ impl Default for MarkdownPreview {
             image_hover: None,
             table_hover: None,
             table_drag: None,
+            table_drag_fx: table_drag_fx::TableDragFx::default(),
             table_selection: None,
             blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
@@ -469,6 +473,7 @@ impl MarkdownPreview {
             self.table_hover = None;
             self.table_selection = None;
             self.table_drag = None;
+            self.table_drag_fx.clear();
             self.table_col_resize = None;
             self.blocks.clear();
             self.last_table = None;

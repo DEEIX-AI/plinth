@@ -26,10 +26,12 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     if area.w <= 0.0 || area.h <= 0.0 {
         return;
     }
+    let animate = app.animations_on();
     let count = app.terminal.tabs.len();
     let step = TREE_ROW + LIST_GAP;
     let current = app.terminal.tab().map(|tab| (tab.id, count, area.h));
     let strip = &mut app.terminal.strip;
+    strip.step_slides(animate);
     strip.max_scroll = (count as f32 * step - LIST_GAP - area.h).max(0.0);
     let mut scroll = strip.scroll;
     if strip.revealed != current {
@@ -47,17 +49,20 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let mut lifted = None;
     for i in 0..count {
         let id = app.terminal.tabs[i].id;
+        let slot_y = app.terminal.strip.start + i as f32 * step;
         if let Some((_, y)) = dragged.filter(|(dragged, _)| *dragged == id) {
-            lifted = Some((i, y));
+            lifted = Some((i, y, slot_y));
             continue;
         }
-        let y = app.terminal.strip.start + i as f32 * step;
+        let y = slot_y + app.terminal.strip.slide(id);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
         draw_row(app, frame, i, row, clip, rename.as_mut());
     }
-    if let Some((i, y)) = lifted {
+    if let Some((i, y, slot_y)) = lifted {
+        let slot_rect = Rect::new(area.x, slot_y, area.w, TREE_ROW).inset(1.0, 1.0);
+        frame.rect_clipped(slot_rect, crate::view::drag_slot_fill(p), RADIUS_ROW, clip);
         let row = Rect::new(area.x, y, area.w, TREE_ROW);
-        frame.rect_clipped(row, p.editor_bg, RADIUS_ROW, clip);
+        crate::view::draw_elevated_drag_card(frame, p, row, RADIUS_ROW, 10.0, 2.0, clip);
         draw_row(app, frame, i, row, clip, rename.as_mut());
     }
     app.terminal.rename = rename;

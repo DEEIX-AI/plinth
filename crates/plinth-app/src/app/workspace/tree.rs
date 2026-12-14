@@ -1327,6 +1327,8 @@ pub struct TreeState {
     pub(crate) motion: Option<TreeMotion>,
     /// 在文件树中按住的项；拖动该项可移动到其他目录。
     pub(crate) drag: Option<crate::app::workspace::tree_drag::TreeDrag>,
+    /// 文件树拖拽让位、灰槽与松手归位弹簧状态。
+    pub(crate) drag_fx: crate::app::workspace::tree_drag_fx::TreeDragFx,
     /// 正在后台重读的、文件树中被其他程序修改的目录。
     pub(in crate::app) scans: crate::app::workspace::watch::TreeScans,
     /// 正在后台进行的复制（拖入、粘贴）。
@@ -1349,6 +1351,7 @@ impl Default for TreeState {
             typed: None,
             motion: None,
             drag: None,
+            drag_fx: Default::default(),
             scans: Default::default(),
             copies: Default::default(),
             #[cfg(test)]

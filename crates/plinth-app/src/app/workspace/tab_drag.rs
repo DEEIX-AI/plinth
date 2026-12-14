@@ -12,6 +12,8 @@
 use web_time::Instant;
 
 use super::*;
+use crate::app::animation::DragSpring;
+use crate::app::animation::drag_spring::DRAG_MAX_DT;
 use crate::app::workspace::files::TabGhost;
 
 /// 判定为拖动的移动距离（逻辑像素，经验值）：按下后移动不足此距离时仍视为单击。
@@ -42,14 +44,67 @@ pub struct TabDrag {
     grouped: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum TabSlideKind {
+    Clock {
+        from: f32,
+        clock: Clock,
+    },
+    Spring {
+        spring: DragSpring,
+        last: Option<Instant>,
+    },
+}
+
 /// 离开原位置的标签：从距新位置 `from` 处滑向新位置。
 #[derive(Debug, Clone, Copy)]
 pub struct TabSlide {
     /// 滑动的标签对应的文档。
     id: DocumentId,
-    /// 起点相对新位置的横向偏移（逻辑像素），负值表示起点在新位置左侧。
-    from: f32,
-    pub(in crate::app) clock: Clock,
+    kind: TabSlideKind,
+}
+
+impl TabSlide {
+    fn from_clock(id: DocumentId, from: f32, clock: Clock) -> Self {
+        Self {
+            id,
+            kind: TabSlideKind::Clock { from, clock },
+        }
+    }
+
+    fn from_spring(id: DocumentId, from: f32) -> Self {
+        Self {
+            id,
+            kind: TabSlideKind::Spring {
+                spring: DragSpring::with_target(from, 0.0),
+                last: Some(Instant::now()),
+            },
+        }
+    }
+
+    pub(crate) fn offset(&self) -> f32 {
+        match self.kind {
+            TabSlideKind::Clock { from, clock } => clock.between(from, 0.0),
+            TabSlideKind::Spring { spring, .. } => spring.pos,
+        }
+    }
+
+    pub(crate) fn done(&self) -> bool {
+        match self.kind {
+            TabSlideKind::Clock { clock, .. } => clock.done(),
+            TabSlideKind::Spring { spring, .. } => !spring.moving(),
+        }
+    }
+
+    pub(crate) fn step(&mut self, now: Instant, animate: bool) {
+        if let TabSlideKind::Spring { spring, last } = &mut self.kind {
+            let dt = last
+                .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+                .min(DRAG_MAX_DT);
+            spring.step(dt, animate);
+            *last = Some(now);
+        }
+    }
 }
 
 /// 关掉第 `index` 个标签以后，右边每个标签（按关掉前的下标）要从多远滑回来：它关掉前、关掉后
@@ -286,7 +341,20 @@ impl App {
             .slides
             .iter()
             .find(|s| s.id == id)
-            .map_or(0.0, |s| s.clock.between(s.from, 0.0))
+            .map_or(0.0, TabSlide::offset)
+    }
+
+    /// 绘制标签栏前推进所有弹簧滑槽。
+    pub(crate) fn step_tab_slides(&mut self) {
+        if self.tabs.slides.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let animate = self.animations_on();
+        for slide in &mut self.tabs.slides {
+            slide.step(now, animate);
+        }
+        self.tabs.slides.retain(|s| !s.done());
     }
 
     /// 拖动到标签栏两端时自动滚动标签栏，返回下一次需要检查的时刻。
@@ -529,12 +597,11 @@ impl App {
             .map(|(old, from)| (self.editor.documents[old].id, from))
             .collect();
         for (id, from) in moved {
+            let offset = from + self.tab_slide(id);
             self.tabs.slides.retain(|s| s.id != id);
-            self.tabs.slides.push(TabSlide {
-                id,
-                from: from + self.tab_slide(id),
-                clock,
-            });
+            self.tabs
+                .slides
+                .push(TabSlide::from_clock(id, offset, clock));
         }
     }
 
@@ -570,14 +637,70 @@ impl App {
             .map_or(1.0, |(_, c)| c.progress())
     }
 
-    /// 让标签 `id` 从距新位置 `from`（逻辑像素）处滑向新位置。
+    /// 让标签 `id` 从距新位置 `from`（逻辑像素）处通过临界阻尼弹簧滑向新位置。
     ///
-    /// 已有未结束的滑动时，从该滑动当前的偏移处继续，位置不会突变。
+    /// 已有未结束的滑动时保留当前速度并累加偏移，快速来回拖动时手感连续无卡顿。
     fn slide_tab(&mut self, id: DocumentId, from: f32) {
-        let from = from + self.tab_slide(id);
-        self.tabs.slides.retain(|s| s.id != id);
-        if let Some(clock) = self.clock(TAB_SLIDE) {
-            self.tabs.slides.push(TabSlide { id, from, clock });
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.window.handle.is_none() || !self.animations_on() {
+            self.tabs.slides.retain(|s| s.id != id);
+            return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.animations_on() {
+            self.tabs.slides.retain(|s| s.id != id);
+            return;
+        }
+        let now = Instant::now();
+        if let Some(slide) = self.tabs.slides.iter_mut().find(|s| s.id == id) {
+            match &mut slide.kind {
+                TabSlideKind::Spring { spring, last } => {
+                    let dt = last
+                        .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+                        .min(DRAG_MAX_DT);
+                    spring.step(dt, true);
+                    spring.add_offset(from);
+                    *last = Some(now);
+                    return;
+                }
+                TabSlideKind::Clock { .. } => {
+                    let offset = from + slide.offset();
+                    slide.kind = TabSlideKind::Spring {
+                        spring: DragSpring::with_target(offset, 0.0),
+                        last: Some(now),
+                    };
+                    return;
+                }
+            }
+        }
+        if from.abs() > 0.25 {
+            self.tabs.slides.push(TabSlide::from_spring(id, from));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spring_tab_slide_preserves_velocity_and_settles() {
+        let mut slide = TabSlide::from_spring(DocumentId(7), 60.0);
+        let t0 = Instant::now();
+        slide.step(t0 + std::time::Duration::from_millis(16), true);
+        if let TabSlideKind::Spring { spring, .. } = slide.kind {
+            assert!(spring.vel < 0.0);
+        } else {
+            panic!("expected spring slide");
+        }
+        // Reverse jump adds offset cleanly and settles without overshoot.
+        if let TabSlideKind::Spring { spring, .. } = &mut slide.kind {
+            spring.add_offset(-120.0);
+            for _ in 0..40 {
+                spring.step(1.0 / 60.0, true);
+            }
+        }
+        assert!(slide.done());
+        assert_eq!(slide.offset(), 0.0);
     }
 }

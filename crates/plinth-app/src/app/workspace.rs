@@ -39,6 +39,7 @@ pub(crate) mod templates;
 pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(super) mod tree_drag;
+pub(crate) mod tree_drag_fx;
 pub(super) mod tree_label;
 pub(crate) mod unused_images;
 pub(super) mod watch;

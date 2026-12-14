@@ -95,7 +95,13 @@ fn draw_plus_button(frame: &mut Frame<'_>, p: &Palette, rect: Rect, area: Rect) 
     );
 }
 
-fn draw_dots(frame: &mut Frame<'_>, rect: Rect, color: Color, vertical: bool, area: Rect) {
+pub(super) fn draw_dots(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    color: Color,
+    vertical: bool,
+    area: Rect,
+) {
     let cx = rect.x + rect.w / 2.0;
     let cy = rect.y + rect.h / 2.0;
     for d in [-4.0_f32, 0.0, 4.0] {
@@ -108,6 +114,17 @@ fn draw_dots(frame: &mut Frame<'_>, rect: Rect, color: Color, vertical: bool, ar
     }
 }
 
+pub(super) fn draw_row_col_pill_handle(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    pill: Rect,
+    is_row: bool,
+    area: Rect,
+) {
+    let radius = if is_row { pill.w * 0.5 } else { pill.h * 0.5 };
+    frame.rect_clipped(pill, p.accent, radius, area);
+}
+
 /// 绘制当前悬停或弹出菜单关联表格的边缘 `+` 插入线、行列菜单胶囊及左上角表菜单按钮。
 pub(super) fn draw_table_controls(
     app: &mut App,
@@ -116,90 +133,13 @@ pub(super) fn draw_table_controls(
     mouse: (f32, f32),
 ) {
     let p = &app.palette;
-    if let Some(drag) = app
+    if app
         .preview
         .markdown
         .table_drag
         .as_ref()
-        .filter(|d| d.dragging)
-        && let Some(hit) = app
-            .hits
-            .markdown_tables
-            .iter()
-            .find(|t| t.block == drag.block)
-            .cloned()
+        .is_some_and(|d| d.dragging)
     {
-        let xs = col_boundaries(&hit);
-        let ys = row_boundaries(&hit);
-        if drag.is_row {
-            if let (Some(&y0), Some(&y1)) = (ys.get(drag.from), ys.get(drag.from + 1)) {
-                let hl =
-                    Rect::new(hit.visible.x, y0, hit.visible.w, y1 - y0).intersect(hit.visible);
-                if hl.w > 0.0 && hl.h > 0.0 {
-                    frame.rect_clipped(hl, p.accent.alpha(0.12), 3.0, area);
-                    frame.stroke(
-                        &rounded_outline(hl.x, hl.y, hl.w, hl.h, 3.0),
-                        1.0,
-                        p.accent.alpha(0.7),
-                        area,
-                    );
-                }
-                let pill = row_pill_rect(hit.visible.x, (y0 + y1) / 2.0, area);
-                frame.rect_clipped(pill, p.accent, pill.w / 2.0, area);
-                draw_dots(frame, pill, p.text_on_accent, true, area);
-            }
-            if let Some(&by) = ys.get(drag.drop_boundary) {
-                let y = by.clamp(hit.visible.y, hit.visible.bottom());
-                let line = Rect::new(hit.visible.x, y - 1.25, hit.visible.w, 2.5);
-                frame.rect_clipped(line, p.accent, 1.25, area);
-                frame.rect_clipped(
-                    Rect::new(hit.visible.x - 3.5, y - 3.5, 7.0, 7.0),
-                    p.accent,
-                    3.5,
-                    area,
-                );
-                frame.rect_clipped(
-                    Rect::new(hit.visible.right() - 3.5, y - 3.5, 7.0, 7.0),
-                    p.accent,
-                    3.5,
-                    area,
-                );
-            }
-        } else {
-            if let (Some(&x0), Some(&x1)) = (xs.get(drag.from), xs.get(drag.from + 1)) {
-                let hl =
-                    Rect::new(x0, hit.visible.y, x1 - x0, hit.visible.h).intersect(hit.visible);
-                if hl.w > 0.0 && hl.h > 0.0 {
-                    frame.rect_clipped(hl, p.accent.alpha(0.12), 3.0, area);
-                    frame.stroke(
-                        &rounded_outline(hl.x, hl.y, hl.w, hl.h, 3.0),
-                        1.0,
-                        p.accent.alpha(0.7),
-                        area,
-                    );
-                }
-                let pill = col_pill_rect((x0 + x1) / 2.0, hit.rect.y, area);
-                frame.rect_clipped(pill, p.accent, pill.h / 2.0, area);
-                draw_dots(frame, pill, p.text_on_accent, false, area);
-            }
-            if let Some(&bx) = xs.get(drag.drop_boundary) {
-                let x = bx.clamp(hit.visible.x, hit.visible.right());
-                let line = Rect::new(x - 1.25, hit.visible.y, 2.5, hit.visible.h);
-                frame.rect_clipped(line, p.accent, 1.25, area);
-                frame.rect_clipped(
-                    Rect::new(x - 3.5, hit.visible.y - 3.5, 7.0, 7.0),
-                    p.accent,
-                    3.5,
-                    area,
-                );
-                frame.rect_clipped(
-                    Rect::new(x - 3.5, hit.visible.bottom() - 3.5, 7.0, 7.0),
-                    p.accent,
-                    3.5,
-                    area,
-                );
-            }
-        }
         return;
     }
     if let Some(sel) = app.active_table_selection()

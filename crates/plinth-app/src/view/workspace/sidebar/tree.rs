@@ -91,6 +91,15 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 固定在顶部的目录按该滚动位置计算，因此先写回 `app.panels.tree.scroll`。
     app.panels.tree.scroll = scroll;
     let scroll = drawn_scroll(scroll);
+    let animate_drag = app.animations_on();
+    app.panels.tree.drag_fx.step(
+        app.panels.tree.drag.as_ref(),
+        Some(ws),
+        tree,
+        scroll,
+        row_height,
+        animate_drag,
+    );
 
     // 返回按展开后的行序数的第 `v` 行对应的条目，以及该条目在文件树数据中的行号；正在收起的子行
     // 已不在文件树数据中，行号为 `None`。
@@ -166,6 +175,13 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let first = (scroll / row_height).floor().max(0.0) as usize;
     let visible = (tree.h / row_height).ceil() as usize + 1 + (hidden / row_height).ceil() as usize;
     let notebook = app.notebook_sidebar();
+    if let Some(slot) = app.panels.tree.drag_fx.slot_rect() {
+        let slot = slot.intersect(tree);
+        if slot.w > 0.0 && slot.h > 0.0 {
+            let radius = if notebook { 5.0 } else { RADIUS_ROW };
+            frame.rect_clipped(slot, crate::view::drag_slot_fill(p), radius, tree);
+        }
+    }
     let active_file_path = notebook
         .then(|| {
             app.editor
@@ -185,9 +201,20 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 _ => v,
             });
             if active_file_path.is_some_and(|p| p == entry.path.as_path()) {
-                active_slot = Some(tree_row_slot_at_height(
-                    tree, scroll, v, block, hidden, row_height,
-                ));
+                let hidden_by_drag = app.panels.tree.drag_fx.row_hidden(&entry.path)
+                    || app
+                        .panels
+                        .tree
+                        .drag_fx
+                        .drop_glide
+                        .as_ref()
+                        .is_some_and(|g| !g.into_folder && g.path == entry.path);
+                if !hidden_by_drag {
+                    let (mut row, row_clip) =
+                        tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
+                    row.y += app.panels.tree.drag_fx.row_shift(&entry.path);
+                    active_slot = Some((row, row_clip));
+                }
                 break;
             }
         }
@@ -221,9 +248,11 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
     let mut row_actions = Vec::new();
+    let mut gliding_row: Option<(Rect, f32, Option<usize>)> = None;
 
     for v in first..(first + visible).min(total) {
-        let (row, row_clip) = tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
+        let (mut row, row_clip) =
+            tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
 
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
@@ -240,7 +269,32 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             _ => v,
         });
 
+        let dy = app.panels.tree.drag_fx.row_shift(&entry.path);
+        row.y += dy;
+
         if row.bottom() <= row_clip.y || row.y >= row_clip.bottom() {
+            continue;
+        }
+
+        // 正在展开或收起的目录，箭头随动画进度转动。
+        let open = match motion {
+            Some(m) if index == Some(m.parent) => reveal,
+            _ if entry.expanded => 1.0,
+            _ => 0.0,
+        };
+
+        let is_drop_gliding = app
+            .panels
+            .tree
+            .drag_fx
+            .drop_glide
+            .as_ref()
+            .is_some_and(|g| !g.into_folder && g.path == entry.path);
+        if app.panels.tree.drag_fx.row_hidden(&entry.path) {
+            continue;
+        }
+        if is_drop_gliding {
+            gliding_row = Some((row, open, index));
             continue;
         }
 
@@ -250,15 +304,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 .any(|p| entry.path == *p || entry.path.starts_with(p))
         });
 
-        // 正在展开或收起的目录，箭头随动画进度转动。
-        let open = match motion {
-            Some(m) if index == Some(m.parent) => reveal,
-            _ if entry.expanded => 1.0,
-            _ => 0.0,
-        };
         let parts = (row, row_clip, open);
         if is_dragged_row {
-            frame.with_opacity(0.38, |frame| {
+            frame.with_opacity(0.35, |frame| {
                 draw_tree_entry(
                     app,
                     frame,
@@ -289,16 +337,20 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    if let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref()) {
-        let insert_row_idx = if let Some(idx) = reorder.before.as_ref().and_then(|b| ws.row_of(b)) {
-            idx
-        } else if reorder.parent_dir == ws.root {
-            rows.len()
-        } else if let Some(dir_idx) = ws.row_of(&reorder.parent_dir) {
-            rows[dir_idx].end
-        } else {
-            rows.len()
-        };
+    let active_file_path = notebook
+        .then(|| {
+            app.editor
+                .active()
+                .filter(|_| !app.tree_open_pending())
+                .and_then(|d| d.path.as_deref())
+        })
+        .flatten();
+
+    if app.panels.tree.drag_fx.slot_rect().is_none()
+        && let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref())
+    {
+        let insert_row_idx =
+            crate::app::workspace::tree_drag_fx::reorder_insert_row_index(ws, reorder);
         let line_y = (tree.y + insert_row_idx as f32 * row_height - scroll)
             .clamp(tree.y + 1.5, (tree.bottom() - 1.5).max(tree.y + 1.5));
         let depth = if reorder.parent_dir == ws.root {
@@ -321,6 +373,72 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_sticky(app, frame, rows, &mut segments, &mut row_actions);
+
+    if let Some((orig_row, open, index)) = gliding_row
+        && let Some(glide) = app.panels.tree.drag_fx.drop_glide.as_ref()
+        && let Some(entry) = index.and_then(|i| rows.get(i))
+    {
+        let (dx, dy) = (glide.dx.pos, glide.dy.pos);
+        let moved_row = Rect::new(orig_row.x + dx, orig_row.y + dy, orig_row.w, orig_row.h);
+        let lift = (dx.hypot(dy) / 24.0).clamp(0.0, 1.0);
+        if lift > 0.01 {
+            let card = Rect::new(
+                moved_row.x + 7.0,
+                moved_row.y + 1.0,
+                (moved_row.w - 14.0).max(24.0),
+                (moved_row.h - 2.0).max(16.0),
+            );
+            let radius = if notebook { 6.0 } else { RADIUS_ROW };
+            frame.with_opacity(lift, |frame| {
+                crate::view::draw_elevated_drag_card(frame, p, card, radius, 12.0, 3.0, tree);
+            });
+        }
+        if notebook && active_file_path == Some(entry.path.as_path()) {
+            let pill = Rect::new(
+                moved_row.x + 8.0,
+                moved_row.y + 1.0,
+                (moved_row.w - 16.0).max(0.0),
+                (moved_row.h - 2.0).max(0.0),
+            );
+            let active_alpha = if p.dark { 0.17 } else { 0.11 };
+            let side_bg = crate::view::workspace_sidebar_bg(app);
+            frame.rect_clipped(pill, over(side_bg, p.accent.alpha(active_alpha)), 5.0, tree);
+        }
+        draw_tree_entry(
+            app,
+            frame,
+            entry,
+            index,
+            (moved_row, tree, open),
+            &mut segments,
+            &mut row_actions,
+        );
+    } else if let Some(glide) = app
+        .panels
+        .tree
+        .drag_fx
+        .drop_glide
+        .as_ref()
+        .filter(|g| g.into_folder)
+        && let Some(dir_idx) = glide.fallback_dir.as_deref().and_then(|dir| ws.row_of(dir))
+    {
+        let (dx, dy) = (glide.dx.pos, glide.dy.pos);
+        let target_x = tree.x + 8.0;
+        let target_y = tree.y + dir_idx as f32 * row_height - scroll + 1.0;
+        let alpha = (dx.hypot(dy) / 36.0).clamp(0.0, 0.85);
+        if alpha > 0.02 {
+            let card = Rect::new(
+                target_x + dx,
+                target_y + dy,
+                glide.from_card.w,
+                glide.from_card.h,
+            );
+            let radius = if notebook { 6.0 } else { RADIUS_ROW };
+            frame.with_opacity(alpha, |frame| {
+                crate::view::draw_elevated_drag_card(frame, p, card, radius, 10.0, 2.5, tree);
+            });
+        }
+    }
     app.hits.tree_segments = segments;
     app.hits.tree_row_actions = row_actions;
     app.panels.tree.labels.end_frame();

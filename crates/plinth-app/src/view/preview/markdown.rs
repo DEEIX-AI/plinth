@@ -32,6 +32,7 @@ mod resize;
 mod seamless_popover;
 mod selection;
 pub(crate) mod table;
+mod table_drag;
 mod toolbar;
 mod viewer;
 
@@ -177,6 +178,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         live_caret,
         live_selection,
     );
+    let table_drag_paint =
+        table_drag::prepare(app, frame, &laid, motion.as_ref(), area, left, origin_y);
     let selection_color = if app.focus == Focus::Editor && app.window.focused {
         p.selection
     } else {
@@ -249,6 +252,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             md,
             motion: motion.as_ref(),
             drag_paint: drag_paint.as_ref(),
+            table_drag_paint: table_drag_paint.as_ref(),
             search,
             selection,
             live_selection,

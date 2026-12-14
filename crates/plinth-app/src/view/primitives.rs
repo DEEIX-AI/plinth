@@ -344,3 +344,57 @@ pub(in crate::view) fn draw_thumb(
         frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), 3.0);
     }
 }
+
+/// 拖拽让位期间占位灰槽的填充色。
+pub(in crate::view) fn drag_slot_fill(p: &Palette) -> Color {
+    p.text_muted.alpha(if p.dark { 0.13 } else { 0.08 })
+}
+
+/// 拖拽浮卡的背景色。
+pub(in crate::view) fn drag_card_bg(p: &Palette) -> Color {
+    if p.dark { p.popup_bg } else { p.editor_bg }
+}
+
+/// 拖拽浮卡的细描边颜色。
+pub(in crate::view) fn drag_card_border(p: &Palette) -> Color {
+    p.text_muted.alpha(if p.dark { 0.28 } else { 0.16 })
+}
+
+/// 拖拽浮卡的柔和投影颜色。
+pub(in crate::view) fn drag_card_shadow(p: &Palette) -> Color {
+    Color::hex(0x000000).alpha(if p.dark { 0.38 } else { 0.13 })
+}
+
+/// 绘制统一风格的抬起浮卡（阴影 + 背景 + 1px 描边）。
+pub(in crate::view) fn draw_elevated_drag_card(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    blur: f32,
+    offset_y: f32,
+    clip: Rect,
+) {
+    let covered = frame.covered(rect, radius);
+    frame.shadow(
+        rect,
+        radius,
+        blur,
+        offset_y,
+        drag_card_shadow(p),
+        Some(covered),
+    );
+    frame.rect_clipped(rect, drag_card_bg(p), radius, clip);
+    frame.stroke(
+        &icons::rounded_outline(
+            rect.x + 0.5,
+            rect.y + 0.5,
+            (rect.w - 1.0).max(0.0),
+            (rect.h - 1.0).max(0.0),
+            (radius - 0.5).max(1.0),
+        ),
+        1.0,
+        drag_card_border(p),
+        clip,
+    );
+}

@@ -60,6 +60,8 @@ fn draw_horizontal(
     strip.max_scroll = max_scroll;
     app.terminal.strip.sizes.clone_from(&widths);
     app.terminal.strip.start = left - scroll;
+    let animate = app.animations_on();
+    app.terminal.strip.step_slides(animate);
     let dragged = app.dragged_terminal_tab();
     let mut rename = app.terminal.rename.take();
     let mut caret = None;
@@ -98,7 +100,7 @@ fn draw_horizontal(
         let tab = &app.terminal.tabs[slot];
         let grow = strip.grow(tab.id);
         match dragged {
-            Some((id, at)) if id == tab.id => lifted = Some((slot, at)),
+            Some((id, at)) if id == tab.id => lifted = Some((slot, at, x)),
             _ => {
                 let rect = Rect::new(x + strip.slide(tab.id), y, w, TAB_H);
                 let clip = Rect::new(rect.x, y, w * grow, TAB_H).intersect(area);
@@ -118,8 +120,18 @@ fn draw_horizontal(
         }
         x += (w + TAB_GAP) * grow;
     }
-    if let Some((slot, at)) = lifted {
+    if let Some((slot, at, slot_x)) = lifted {
+        let slot_rect = Rect::new(slot_x, y, widths[slot], TAB_H);
+        frame.rect_clipped(
+            slot_rect.inset(1.0, 2.0),
+            crate::view::drag_slot_fill(p),
+            RADIUS_ROW,
+            area,
+        );
         let rect = Rect::new(at, y, widths[slot], TAB_H);
+        let covered = frame.covered(rect, RADIUS_ROW);
+        let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
+        frame.shadow(rect, RADIUS_ROW, 10.0, 2.0, shadow_color, Some(covered));
         let field = rename.as_mut();
         caret = caret.or(draw_terminal_tab(
             app, frame, slot, rect, area, &mut hits, field,

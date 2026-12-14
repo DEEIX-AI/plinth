@@ -966,102 +966,161 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
     frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
 }
 
-/// 绘制拖动文件树条目时跟随鼠标的小卡片，位于鼠标右下方，内容为被拖动条目的图标和名称。
-///
-/// 拖动多项时名称显示为「N 项」，图标取按下的那一项的图标。名称最多占 240 逻辑像素，超出时
-/// 从中间截短；该上限取自调参：常见的文件名在 240 逻辑像素内可以完整显示，更长的名称已难以
-/// 辨认。卡片宽度按图标与内边距（逻辑像素）算出。
-fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
-    let p = &app.palette;
+/// 绘制拖动文件树条目时跟随鼠标的浮起卡片：位于侧栏内时以真实行卡形态跟手并带柔影，
+/// 拖入编辑区或终端时平滑过渡为紧凑药丸。
+fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
     let Some(drag) = app.tree_dragging() else {
         return;
     };
-    if app.notebook_sidebar() {
-        draw_notebook_drag_pill(app, frame, drag);
-        return;
-    }
-    let name = match drag.paths.len() {
-        1 => ellipsize(frame, &drag.name, app.fonts.ui, 240.0),
-        n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
-    };
-    let (card, icon_x, cy) = draw_drag_card(app, frame, name);
-    if drag.kind == EntryKind::Dir {
-        icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, card);
-    } else {
-        draw_file_icon(frame, p, (icon_x + 1.5, cy), &drag.name, card);
-    }
-}
+    let count = drag.paths.len();
+    let kind = drag.kind;
+    let raw_name = drag.name.clone();
+    let origin = drag.origin;
+    let grab_y = drag.grab_y;
+    let has_reorder = drag.reorder.is_some();
+    let has_target = drag.target.is_some();
+    let editor_drop = drag.editor_drop.is_some();
 
-fn draw_notebook_drag_pill(app: &App, frame: &mut Frame<'_>, drag: &crate::app::TreeDrag) {
-    let p = &app.palette;
+    let p = app.palette;
     let window = app.layout.window;
-    let (x, y) = app.mouse();
-    let raw_name: Cow<'_, str> = match drag.paths.len() {
-        1 => {
-            let display = if drag.kind == EntryKind::File {
-                app.note_display_name(&drag.name)
-            } else {
-                drag.name.as_str()
-            };
-            ellipsize(frame, display, app.fonts.ui, 220.0)
+    let tree = app.layout.tree;
+    let (mx, my) = app.mouse();
+    let notebook = app.notebook_sidebar();
+    let copy = app.pointer.modifiers.alt_key();
+    let in_sidebar =
+        app.layout.sidebar.contains(mx, my) || has_reorder || (has_target && !editor_drop);
+
+    let display_base: String = if count == 1 || in_sidebar {
+        if notebook && kind == EntryKind::File {
+            app.note_display_name(&raw_name).to_owned()
+        } else {
+            raw_name.clone()
         }
-        n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
-    };
-    let name = if app.pointer.modifiers.alt_key() {
-        Cow::Owned(t!("workspace-tree-drag-copy", name = raw_name.as_ref()))
     } else {
-        raw_name
+        t!("workspace-tree-drag-items", count = count)
+    };
+    let display_text: Cow<'_, str> = if copy {
+        Cow::Owned(t!("workspace-tree-drag-copy", name = display_base.as_str()))
+    } else {
+        Cow::Owned(display_base)
     };
 
-    let has_folder_icon = drag.paths.len() == 1 && drag.kind == EntryKind::Dir;
-    let pad_left = 10.0;
-    let icon_space = if has_folder_icon { 20.0 } else { 0.0 };
-    let pad_right = 10.0;
-    let h = 28.0;
-    let w = (pad_left + icon_space + frame.measure(FontKind::Ui, app.fonts.ui, &name) + pad_right)
-        .max(48.0);
-    let card_x = (x + 12.0)
-        .min((window.right() - w - 6.0).max(window.x + 6.0))
-        .max(window.x + 6.0);
-    let card_y = (y + 10.0).clamp(
-        window.y + 4.0,
-        (window.bottom() - h - 4.0).max(window.y + 4.0),
-    );
-    let card = Rect::new(card_x, card_y, w, h);
+    let count_badge = (count > 1).then(|| format!("{count}"));
+    let badge_size = (app.fonts.ui_small - 0.5).max(10.0);
+    let badge_reserve = count_badge.as_ref().map_or(0.0, |badge| {
+        (frame.measure(FontKind::Ui, badge_size, badge) + 12.0).max(20.0) + 8.0
+    });
 
-    let radius = 6.0;
-    let covered = frame.covered(card, radius);
-    frame.shadow(card, radius, 10.0, 3.0, p.shadow, Some(covered));
-    frame.rounded(card, p.popup_bg, radius);
-    let outline = icons::rounded_outline(
-        card.x + 0.5,
-        card.y + 0.5,
-        card.w - 1.0,
-        card.h - 1.0,
-        radius,
-    );
-    frame.stroke(&outline, 1.0, p.chrome_border(), card);
+    let target_rect = if in_sidebar {
+        let row_h = app.tree_row_height().max(26.0);
+        let card_w = (tree.w - 14.0).clamp(132.0, 320.0);
+        let drift_x = ((mx - origin.0) * 0.16).clamp(-16.0, 16.0);
+        let card_x = (tree.x + 7.0 + drift_x).clamp(
+            window.x + 4.0,
+            (window.right() - card_w - 4.0).max(window.x + 4.0),
+        );
+        let card_y = (my - grab_y).clamp(
+            window.y + 4.0,
+            (window.bottom() - row_h - 4.0).max(window.y + 4.0),
+        );
+        Rect::new(card_x, card_y, card_w, row_h)
+    } else {
+        let has_icon = count == 1 || !notebook;
+        let icon_space = if has_icon { 20.0 } else { 0.0 };
+        let compact = ellipsize(frame, &display_text, app.fonts.ui, 220.0);
+        let measured = frame.measure(FontKind::Ui, app.fonts.ui, &compact);
+        let w = (10.0 + icon_space + measured + badge_reserve + 10.0).max(56.0);
+        let h = 28.0;
+        let card_x = (mx + 12.0).clamp(
+            window.x + 6.0,
+            (window.right() - w - 6.0).max(window.x + 6.0),
+        );
+        let card_y = (my + 10.0).clamp(
+            window.y + 4.0,
+            (window.bottom() - h - 4.0).max(window.y + 4.0),
+        );
+        Rect::new(card_x, card_y, w, h)
+    };
 
-    if has_folder_icon {
-        let cy = center(card).1;
-        icons::ui(
-            frame,
-            icons::UiIcon::Folder,
-            (card.x + pad_left + 7.0, cy),
-            14.0,
-            p.folder,
+    let animate = app.animations_on();
+    let card = app
+        .panels
+        .tree
+        .drag_fx
+        .step_card_rect(target_rect, in_sidebar, animate);
+    let radius = if in_sidebar && !notebook {
+        RADIUS_ROW
+    } else {
+        7.0
+    };
+    draw_elevated_drag_card(frame, &p, card, radius, 14.0, 4.0, window);
+
+    let cy = center(card).1;
+    let mut text_x = card.x + 12.0;
+    if in_sidebar && notebook {
+        if kind == EntryKind::Dir {
+            icons::chevron_turned(
+                frame,
+                (card.x + 12.0, cy),
+                4.8,
+                0.0,
+                p.text_dim.alpha(0.75),
+                card,
+            );
+            text_x = card.x + 25.0;
+        } else {
+            draw_file_icon(frame, &p, (card.x + 10.0, cy), &raw_name, card);
+            text_x = card.x + 28.0;
+        }
+    } else if count == 1 || !notebook {
+        if kind == EntryKind::Dir {
+            let icon_y = (cy - 6.0).round();
+            if notebook {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Folder,
+                    (card.x + 17.0, cy),
+                    14.0,
+                    p.folder,
+                    card,
+                );
+            } else {
+                icons::folder(frame, (card.x + 10.0, icon_y), false, p.folder, card);
+            }
+            text_x = card.x + 30.0;
+        } else {
+            draw_file_icon(frame, &p, (card.x + 11.5, cy), &raw_name, card);
+            text_x = card.x + 30.0;
+        }
+    }
+
+    let text_max = (card.right() - 10.0 - badge_reserve - text_x).max(0.0);
+    let label = ellipsize(frame, &display_text, app.fonts.ui, text_max);
+    ui_text(frame, app, text_x, card, &label, p.text, card);
+
+    if let Some(badge) = count_badge {
+        let tw = frame.measure(FontKind::Ui, badge_size, &badge);
+        let pill_w = (tw + 12.0).max(20.0);
+        let pill_h = 18.0;
+        let pill = Rect::new(
+            card.right() - pill_w - 6.0,
+            card.y + (card.h - pill_h) * 0.5,
+            pill_w,
+            pill_h,
+        );
+        frame.rect_clipped(pill, p.accent, pill_h * 0.5, card);
+        let tx = pill.x + (pill.w - tw) * 0.5;
+        let ty = ui_baseline(app, pill, badge_size);
+        frame.text(
+            FontKind::Ui,
+            badge_size,
+            tx,
+            ty,
+            &badge,
+            p.text_on_accent,
             card,
         );
     }
-    ui_text(
-        frame,
-        app,
-        card.x + pad_left + icon_space,
-        card,
-        &name,
-        p.text,
-        card,
-    );
 }
 
 /// 绘制拖出标签栏的标签跟随鼠标的小卡片，样式同拖动文件树条目时的卡片。

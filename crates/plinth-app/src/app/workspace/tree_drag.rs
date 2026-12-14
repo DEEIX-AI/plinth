@@ -48,7 +48,7 @@ pub struct TreeDrag {
     /// 否则只有 `from`。
     pub paths: Vec<PathBuf>,
     /// 按下点的窗口坐标（逻辑像素）。
-    origin: (f32, f32),
+    pub origin: (f32, f32),
     /// 按下时所在树行初始矩形。
     pub start_row: Option<Rect>,
     pub grab_y: f32,
@@ -133,10 +133,19 @@ impl App {
     pub(crate) fn track_tree_motion(&mut self) {
         let now = Instant::now();
         let mouse = [self.pointer.mouse.0, self.pointer.mouse.1];
+        let animate = self.animations_on();
         if let Some(drag) = self.panels.tree.drag.as_mut().filter(|d| d.active) {
+            let dt = drag
+                .last
+                .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+                .min(crate::app::animation::drag_spring::DRAG_MAX_DT);
             drag.last = Some(now);
             drag.card_pos.target = mouse;
-            drag.card_pos.snap();
+            if animate {
+                drag.card_pos.step(dt);
+            } else {
+                drag.card_pos.snap();
+            }
         }
     }
 
@@ -358,6 +367,7 @@ impl App {
         };
 
         if !drag.active {
+            self.panels.tree.drag_fx.clear_active();
             if let Some(ws) = &mut self.editor.workspace
                 && ws.multi_selected()
             {
@@ -374,11 +384,21 @@ impl App {
             return;
         }
 
+        let from_card = self.panels.tree.drag_fx.last_card_rect;
+        let animate = self.animations_on();
+        let in_sidebar = self
+            .layout
+            .sidebar
+            .contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            || drag.reorder.is_some()
+            || drag.target.is_some();
+
         if self
             .layout
             .terminal
             .contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
+            self.panels.tree.drag_fx.clear_active();
             // 拖进终端：插入路径，不移动文件。
             if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
                 for path in &drag.paths {
@@ -386,6 +406,7 @@ impl App {
                 }
             }
         } else if let Some((drop, _)) = drag.editor_drop {
+            self.panels.tree.drag_fx.clear_active();
             let files: Vec<PathBuf> = drag
                 .paths
                 .into_iter()
@@ -407,17 +428,57 @@ impl App {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。
             let (x, y) = self.pointer.mouse;
             if let Some(dir) = self.drop_target(&drag.paths, x, y, true) {
-                self.copy_entries_into(drag.paths, dir);
+                let copy_path = drag.from.file_name().map(|n| dir.join(n));
+                self.copy_entries_into(drag.paths, dir.clone());
+                self.panels.tree.drag_fx.start_drop_glide(
+                    copy_path.unwrap_or_else(|| drag.from.clone()),
+                    Some(dir),
+                    from_card,
+                    animate && in_sidebar,
+                );
+            } else {
+                self.panels.tree.drag_fx.start_drop_glide(
+                    drag.from,
+                    None,
+                    from_card,
+                    animate && in_sidebar,
+                );
             }
         } else if let Some(reorder) = drag.reorder.as_ref().filter(|_| drag.target.is_none()) {
             // Same-directory manual reorder.
-            if self.commit_tree_manual_reorder(&drag, reorder) {
-                self.refresh_pointer_hover();
-                self.request_redraw();
-                return;
-            }
+            self.commit_tree_manual_reorder(&drag, reorder);
+            self.panels.tree.drag_fx.start_drop_glide(
+                drag.from,
+                None,
+                from_card,
+                animate && in_sidebar,
+            );
+            self.refresh_pointer_hover();
+            self.request_redraw();
+            return;
         } else if let Some(dir) = drag.target {
-            self.ask_move(drag.paths, dir);
+            let immediate_move =
+                self.config.confirm_drag_and_drop == Some(false) || self.window.handle.is_none();
+            let dest_path = drag.from.file_name().map(|n| dir.join(n));
+            self.ask_move(drag.paths, dir.clone());
+            let (glide_path, fallback) = if immediate_move {
+                (dest_path.unwrap_or_else(|| drag.from.clone()), Some(dir))
+            } else {
+                (drag.from, Some(dir))
+            };
+            self.panels.tree.drag_fx.start_drop_glide(
+                glide_path,
+                fallback,
+                from_card,
+                animate && in_sidebar,
+            );
+        } else {
+            self.panels.tree.drag_fx.start_drop_glide(
+                drag.from,
+                None,
+                from_card,
+                animate && in_sidebar,
+            );
         }
         self.refresh_pointer_hover();
         self.request_redraw();
@@ -500,9 +561,19 @@ impl App {
 
     /// 取消拖动（按下 Esc 或窗口失去焦点），不移动任何文件。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
-        if self.panels.tree.drag.take().is_some_and(|d| d.active) {
-            self.refresh_pointer_hover();
-            self.request_redraw();
+        let from_card = self.panels.tree.drag_fx.last_card_rect;
+        let animate = self.animations_on();
+        if let Some(drag) = self.panels.tree.drag.take() {
+            if drag.active {
+                self.panels
+                    .tree
+                    .drag_fx
+                    .start_drop_glide(drag.from, None, from_card, animate);
+                self.refresh_pointer_hover();
+                self.request_redraw();
+            } else {
+                self.panels.tree.drag_fx.clear_active();
+            }
         }
     }
 

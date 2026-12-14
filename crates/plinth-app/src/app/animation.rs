@@ -425,7 +425,7 @@ impl App {
             self.motion.caret_glide.set(caret);
         }
         self.show_update_notice();
-        self.tabs.slides.retain(|s| !s.clock.done());
+        self.tabs.slides.retain(|s| !s.done());
         self.tabs.closing.retain(|g| !g.clock.done());
         self.tabs.opening.retain(|(_, c)| !c.done());
         self.terminal.strip.settle();
@@ -433,6 +433,8 @@ impl App {
         settle(&mut self.terminal.grow, |c| *c);
         self.status.motion.settle();
         self.preview.markdown.blocks.fx.settle();
+        self.preview.markdown.table_drag_fx.settle();
+        self.panels.tree.drag_fx.settle();
     }
 
     /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。
@@ -529,6 +531,8 @@ impl App {
             || self.scrollbars_animating()
             || self.preview.markdown.motion.is_some()
             || self.preview.markdown.blocks.fx.animating()
+            || self.preview.markdown.table_drag_fx.animating()
+            || self.panels.tree.drag_fx.animating()
             || self.status.motion.moving()
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()
@@ -913,7 +917,10 @@ impl MenuPillGlide {
     }
 }
 
+pub(crate) mod drag_spring;
 pub(crate) mod spring;
+
+pub(crate) use drag_spring::DragSpring;
 
 #[cfg(test)]
 mod tests;

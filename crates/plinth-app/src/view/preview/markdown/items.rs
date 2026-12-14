@@ -40,6 +40,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) md: &'a MarkdownPreview,
     pub(super) motion: Option<&'a BlockMotion>,
     pub(super) drag_paint: Option<&'a super::block_handles::DragPaintPlan>,
+    pub(super) table_drag_paint: Option<&'a super::table_drag::TableDragPaintPlan>,
     pub(super) search: Option<(&'a plinth_editor::Search, Option<(usize, usize)>)>,
     pub(super) selection: Option<(usize, usize)>,
     pub(super) live_selection: Option<(usize, usize)>,
@@ -233,8 +234,9 @@ pub(super) fn draw_blocks(
                 None
             };
             let block_start = laid.block_range(i).map_or(0, |r| r.start);
+            let table_plan = ctx.table_drag_paint.filter(|tp| tp.block_index == i);
             for (k, item) in shown.iter().map(|&k| (k as usize, &items[k as usize])) {
-                let drag_shift = if drag_units.is_empty() {
+                let mut drag_shift = if drag_units.is_empty() {
                     (0.0, 0.0)
                 } else {
                     let unit =
@@ -245,6 +247,18 @@ pub(super) fn draw_blocks(
                     }
                     unit.map_or((0.0, 0.0), |u| u.offset)
                 };
+                if let Some(tp) = table_plan {
+                    match super::table_drag::classify_item(item, tp) {
+                        super::table_drag::TableItemRole::Hidden
+                        | super::table_drag::TableItemRole::SkipDivider
+                        | super::table_drag::TableItemRole::Glide => continue,
+                        super::table_drag::TableItemRole::Shift(dx, dy) => {
+                            drag_shift.0 += dx;
+                            drag_shift.1 += dy;
+                        }
+                        super::table_drag::TableItemRole::Static => {}
+                    }
+                }
                 let (top, area) = match inner {
                     Some((first, d)) if k >= first => (top + d, area),
                     Some((_, d)) => {
@@ -553,6 +567,20 @@ pub(super) fn draw_blocks(
                         }
                     }
                 }
+            }
+            if block_in_damage && let Some(tp) = table_plan {
+                let table_k = items
+                    .iter()
+                    .position(|it| matches!(it, Item::Table { .. }))
+                    .unwrap_or(0);
+                let (off, strip) = laid.shift(i, table_k);
+                let table_clip = strip.map_or(area, |s| area.intersect(fixed(&s)));
+                let glide_clip = strip.map_or(whole, |s| whole.intersect(fixed(&s)));
+                let table_left = left - off;
+                super::table_drag::draw_displaced_dividers(frame, tp, table_left, top, table_clip);
+                super::table_drag::draw_gliding_row_or_col(
+                    frame, p, md, tp, items, table_left, top, glide_clip,
+                );
             }
         });
         for (s, scroller) in block.scrollers().iter().enumerate() {

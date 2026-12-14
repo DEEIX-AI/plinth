@@ -3,9 +3,11 @@
 //! 动画参数与编辑区的标签栏相同。放不下时标签栏沿排列方向滚动；切换标签、
 //! 新建或关闭标签时滚到正在看的标签。
 
+use web_time::Instant;
 use winit::keyboard::{Key, NamedKey};
 
-use super::super::animation::{Clock, EXIT_FADE, MODULE_FADE, Presence, TAB_SLIDE};
+use super::super::animation::drag_spring::DRAG_MAX_DT;
+use super::super::animation::{Clock, DragSpring, EXIT_FADE, MODULE_FADE, Presence, TAB_SLIDE};
 use super::{App, Focus};
 use crate::field::TextField;
 
@@ -23,6 +25,70 @@ pub(crate) const TAB_GAP: f32 = 4.0;
 pub(crate) const LIST_GAP: f32 = 2.0;
 /// 拖动起始距离（逻辑像素），与编辑区标签的拖动阈值相同。
 const THRESHOLD: f32 = 4.0;
+
+#[derive(Clone, Copy, Debug)]
+enum StripSlideKind {
+    #[cfg(test)]
+    Clock { from: f32, clock: Clock },
+    Spring {
+        spring: DragSpring,
+        last: Option<Instant>,
+    },
+}
+
+/// 离开原位的终端标签滑向新位置的动画状态。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StripSlide {
+    pub(crate) id: u16,
+    kind: StripSlideKind,
+}
+
+impl StripSlide {
+    #[cfg(test)]
+    fn from_clock(id: u16, from: f32, clock: Clock) -> Self {
+        Self {
+            id,
+            kind: StripSlideKind::Clock { from, clock },
+        }
+    }
+
+    fn from_spring(id: u16, from: f32) -> Self {
+        Self {
+            id,
+            kind: StripSlideKind::Spring {
+                spring: DragSpring::with_target(from, 0.0),
+                last: Some(Instant::now()),
+            },
+        }
+    }
+
+    fn offset(self) -> f32 {
+        match self.kind {
+            #[cfg(test)]
+            StripSlideKind::Clock { from, clock } => clock.between(from, 0.0),
+            StripSlideKind::Spring { spring, .. } => spring.pos,
+        }
+    }
+
+    fn done(self) -> bool {
+        match self.kind {
+            #[cfg(test)]
+            StripSlideKind::Clock { clock, .. } => clock.done(),
+            StripSlideKind::Spring { spring, .. } => !spring.moving(),
+        }
+    }
+
+    #[cfg_attr(not(test), allow(irrefutable_let_patterns))]
+    fn step(&mut self, now: Instant, animate: bool) {
+        if let StripSlideKind::Spring { spring, last } = &mut self.kind {
+            let dt = last
+                .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+                .min(DRAG_MAX_DT);
+            spring.step(dt, animate);
+            *last = Some(now);
+        }
+    }
+}
 
 /// 刚关闭的标签：内容在原位淡出，之后宽度收起。
 pub(crate) struct Ghost {
@@ -74,8 +140,8 @@ pub(crate) struct Strip {
     opening: Vec<(u16, Clock)>,
     /// 刚关掉、还在原位收窄淡出的标签。
     pub closing: Vec<Ghost>,
-    /// 离开原位的标签：（标签号，起点相对新位置的偏移，时钟）。
-    slides: Vec<(u16, f32, Clock)>,
+    /// 离开原位的标签。
+    slides: Vec<StripSlide>,
     /// 按住的标签；没按住时为 `None`。
     drag: Option<Drag>,
     /// 右侧标签列表的展开、收起；与其他侧栏元素共用显示比例和淡入、淡出曲线。
@@ -140,8 +206,20 @@ impl Strip {
     pub fn slide(&self, id: u16) -> f32 {
         self.slides
             .iter()
-            .find(|s| s.0 == id)
-            .map_or(0.0, |s| s.2.between(s.1, 0.0))
+            .find(|s| s.id == id)
+            .map_or(0.0, |s| s.offset())
+    }
+
+    /// 推进所有弹簧滑槽。
+    pub fn step_slides(&mut self, animate: bool) {
+        if self.slides.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        for slide in &mut self.slides {
+            slide.step(now, animate);
+        }
+        self.slides.retain(|s| !s.done());
     }
 
     /// 是否有出现、消失或滑动的动画还没结束。
@@ -156,7 +234,7 @@ impl Strip {
     pub fn settle(&mut self) {
         self.opening.retain(|(_, c)| !c.done());
         self.closing.retain(|g| !g.clock.done());
-        self.slides.retain(|s| !s.2.done());
+        self.slides.retain(|s| !s.done());
     }
 }
 
@@ -213,7 +291,7 @@ impl App {
         }
         let strip = &mut self.terminal.strip;
         strip.opening.retain(|(id, _)| ids.contains(id));
-        strip.slides.retain(|s| ids.contains(&s.0));
+        strip.slides.retain(|s| ids.contains(&s.id));
         strip.known = Some(ids);
     }
 
@@ -262,7 +340,7 @@ impl App {
         let start = strip.start + strip.slot(index) + strip.slide(tab.id);
         let id = tab.id;
         let strip = &mut self.terminal.strip;
-        strip.slides.retain(|s| s.0 != id);
+        strip.slides.retain(|s| s.id != id);
         strip.drag = Some(Drag {
             id,
             grab: at - start,
@@ -417,17 +495,51 @@ impl App {
         (strip.along(self.pointer.mouse) - grab - strip.start).clamp(0.0, (total - size).max(0.0))
     }
 
-    /// 让标签 `id` 从距新位置 `from` 处滑过去；还在滑时从当前的偏移继续滑动。
+    /// 让标签 `id` 从距新位置 `from` 处通过临界阻尼弹簧滑过去；还在滑时保留速度继续滑动。
     fn slide_terminal_tab(&mut self, id: u16, from: f32) {
-        if self.terminal_tab_list().is_some() {
+        #[cfg(test)]
+        if let Some(at) = self.terminal.strip.frozen {
+            let offset = from + self.terminal.strip.slide(id);
+            let clock = Clock::frozen(at, TAB_SLIDE);
+            let strip = &mut self.terminal.strip;
+            strip.slides.retain(|s| s.id != id);
+            strip.slides.push(StripSlide::from_clock(id, offset, clock));
             return;
         }
-        let from = from + self.terminal.strip.slide(id);
-        let clock = self.strip_clock();
+        #[cfg(not(target_arch = "wasm32"))]
+        let animated = self.window.handle.is_some() && self.animations_on();
+        #[cfg(target_arch = "wasm32")]
+        let animated = self.animations_on();
+        if !animated {
+            self.terminal.strip.slides.retain(|s| s.id != id);
+            return;
+        }
+        let now = Instant::now();
         let strip = &mut self.terminal.strip;
-        strip.slides.retain(|s| s.0 != id);
-        if let Some(clock) = clock {
-            strip.slides.push((id, from, clock));
+        if let Some(slide) = strip.slides.iter_mut().find(|s| s.id == id) {
+            match &mut slide.kind {
+                StripSlideKind::Spring { spring, last } => {
+                    let dt = last
+                        .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+                        .min(DRAG_MAX_DT);
+                    spring.step(dt, true);
+                    spring.add_offset(from);
+                    *last = Some(now);
+                    return;
+                }
+                #[cfg(test)]
+                StripSlideKind::Clock { .. } => {
+                    let offset = from + slide.offset();
+                    slide.kind = StripSlideKind::Spring {
+                        spring: DragSpring::with_target(offset, 0.0),
+                        last: Some(now),
+                    };
+                    return;
+                }
+            }
+        }
+        if from.abs() > 0.25 {
+            strip.slides.push(StripSlide::from_spring(id, from));
         }
     }
 }
@@ -496,4 +608,26 @@ pub(crate) fn tabs_narrowed(names: &[f32], widths: &[f32]) -> bool {
     wanted
         .zip(widths)
         .any(|(wanted, width)| *width <= wanted - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_strip_spring_slide_preserves_velocity_and_settles() {
+        let mut strip = Strip::default();
+        strip.slides.push(StripSlide::from_spring(3, 50.0));
+        if let StripSlideKind::Spring { spring, .. } = &mut strip.slides[0].kind {
+            spring.step(1.0 / 60.0, true);
+            assert!(spring.vel < 0.0);
+            spring.add_offset(-100.0);
+            for _ in 0..40 {
+                spring.step(1.0 / 60.0, true);
+            }
+        }
+        strip.settle();
+        assert!(strip.slides.is_empty());
+        assert_eq!(strip.slide(3), 0.0);
+    }
 }
