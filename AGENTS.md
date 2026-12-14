@@ -6,6 +6,7 @@ This file defines the Git, verification, and cross-repo release rules for workin
 
 - **No GitHub Issue / PR ceremony required on `origin`**: work directly on feature branches or `dev`, squash/merge locally when ready, and push clean commits to `origin/dev`. Do not create unnecessary PRs on `Loosand/plinth`.
 - **Keep `public` (`DEEIX-AI/plinth`) source archived at `v0.0.8`**: never push private `v0.1.0+` source branches, code commits, or tags to `public` manually. Only compiled release installers and `update-channels` manifests belong on `DEEIX-AI/plinth`.
+- **`public` push guard (`.githooks/pre-push`)**: pushes to `DEEIX-AI/plinth` are blocked by default. Only for intentional `v0.0.8` archive maintenance (such as updating `README*` or `bucket/plinth.json`) from a dedicated archive worktree branched off `public/main`, run `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main` (the hook enforces `refs/heads/main`, `VERSION=0.0.8`, `.github/workflows/auto-close-pr.yml`, and no private `origin/dev` ancestry).
 - **macOS proxy note**: in non-login shells on macOS where a system HTTP/HTTPS proxy is active (`scutil --proxy`), pass `HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890` explicitly to `git` and `gh` commands instead of bypassing network configuration.
 
 ## Branches, Commits & CI Policy
