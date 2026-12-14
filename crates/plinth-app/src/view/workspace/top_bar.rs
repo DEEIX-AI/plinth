@@ -247,6 +247,20 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &app.palette;
+    if app.writing_workspace()
+        && [app.layout.doc_actions, app.layout.terminal_button]
+            .into_iter()
+            .any(|r| {
+                r.w > 0.0
+                    && r.h > 0.0
+                    && r.y < app.layout.controls.bottom()
+                    && r.right() < app.layout.controls.x
+            })
+    {
+        let div_x = (app.layout.controls.x - 6.0).round();
+        let div_y = (center(app.layout.controls).1 - 7.0).round();
+        frame.rect(Rect::new(div_x, div_y, 1.0, 14.0), p.chrome_border());
+    }
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let window = app.layout.window;
     let maximized = app.window_maximized();
@@ -412,7 +426,10 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let card = app.layout.card.w > 0.0;
     let style = tab_style(app);
     let outer_card = card && style == plinth_config::TabStyle::Joined;
-    let inside_card = card && style == plinth_config::TabStyle::Pill;
+    let top_bar_inside_card = card
+        && app.layout.top_bar.y >= app.layout.card.y
+        && app.layout.top_bar.bottom() <= app.layout.card.bottom();
+    let inside_card = top_bar_inside_card && style == plinth_config::TabStyle::Pill;
     let (top, tab_h) = match style {
         plinth_config::TabStyle::Joined => {
             let inset = if outer_card {
@@ -1278,7 +1295,12 @@ pub(in crate::view) fn draw_tab_close(
 /// 点击或打开第二个文档后自动展开为完整标签栏。
 fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
-    frame.rect(app.layout.top_bar, p.editor_bg);
+    let strip_bg = if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
+        crate::view::workspace_sidebar_bg(app)
+    } else {
+        p.editor_bg
+    };
+    frame.rect(app.layout.top_bar, strip_bg);
     app.tabs.list = None;
     app.hits.tabs.clear();
 
