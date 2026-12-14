@@ -1,3 +1,64 @@
+## 0.1.0-beta.4 · 2026-12-14
+
+### ✨ 新功能
+
+- 重设计工作区窗口外壳：加入悬浮编辑卡片、顶部工作区切换下拉菜单、正文左侧可收起页内目录抽屉、窄窗侧栏浮动抽屉与单栏居中统一 `⌘P` 搜索命令面板
+- 将 Winc 风格胶囊标签页嵌入编辑卡片内部，优化折叠侧边栏顶栏及右侧悬停显示工具按钮，并对齐紧贴左侧的连体标签页
+- 全工作区与侧边栏全面采用 MingCute 图标库，支持智能模式、线性与填充多风格切换
+- 新增可视化主题定制与同步 TOML 源码编辑器、悬浮取色器、多层和谐随机配色及更多内置预设；升级本地字体发现与筛选（全部 / 推荐 / 系统 / 衬线 / 等宽）、首行缩进与带一键恢复默认的精确数字排版控件
+- 新增双向文本（BiDi）与 RTL 从右到左排版镜像支持，并重设计双模式状态栏（通栏与悬浮胶囊，支持可定制指示芯片与日期格式）（[#294](https://github.com/DEEIX-AI/plinth/issues/294)）
+- 统一文件树、表格与标签页的弹簧拖拽动画及高亮放置槽视觉反馈
+
+### ⚡ 优化与性能
+
+- 显著降低 Beta 版本在实时 Markdown 编辑与工作区视图下的物理内存驻留及逐帧扫描开销
+- 在 Markdown 实时排版预览中启用滚动像素搬移（scroll blitting）与局部脏区裁剪，消除图片空白闪烁并稳定滚动帧率
+- 引入三阶段零悬停 CPUI 交互管线，并将搜索面板、快捷键徽章、筛选胶囊与设置页迁移至可复用统一组件
+
+### 🐛 问题修复
+
+- 修复主题包导入报错本地化问题，并在覆盖已有同名主题包前弹出确认提示
+- 修复编辑卡片外阴影角部叠加偏暗、页内目录点击跳转、标题符号保留与 HTML 标题边距，并移除主页标签前置图标
+- 修复 Linux 与 Windows 平台下侧栏开关的相对坐标定位，并完善 `wasm32` 目标下的原生辅助函数隔离
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.4)
+
+## 0.1.0-beta.3 · 2026-12-13
+
+### ✨ 新功能
+
+- 新增隐藏 Markdown 原始语法的无缝写作模式（[#260](https://github.com/DEEIX-AI/plinth/issues/260)）
+- 新增从模板新建、页面设置与打印支持，以及智能引号、智能破折号、文本替换、拼写自动纠正和源码模式当前句专注高亮（[#275](https://github.com/DEEIX-AI/plinth/issues/275)）
+- 支持测试版用户在切回稳定版通道后直接应用内退回最新正式版（[#283](https://github.com/DEEIX-AI/plinth/issues/283)）
+
+### ⚡ 优化与性能
+
+- 现代化重构渲染引擎，引入并行字形池、局部脏区与滚动像素搬移、HarfRust/Skrifa 文本塑形与 LCD 次像素抗锯齿及矢量渐变基元（[#264](https://github.com/DEEIX-AI/plinth/issues/264), [#265](https://github.com/DEEIX-AI/plinth/issues/265), [#267](https://github.com/DEEIX-AI/plinth/issues/267), [#270](https://github.com/DEEIX-AI/plinth/issues/270)）
+- 将测试版滚动更新源迁至专用 `update-channels` 分支，并统一为先全平台打包验证后再打版本标签（[#281](https://github.com/DEEIX-AI/plinth/issues/281)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.3)
+
+## 0.1.0-beta.2 · 2026-12-13
+
+### ✨ 新功能
+
+- 全面重构设置中心为 13 个以写作为核心的设置域与 4 个专属二级子页面（字体与回退链、状态栏自定义、导出预设管理、同步配置），新增分段胶囊控件与实时交互预览（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重设计整体窗口布局，提供极简沉浸、清透文档、全面工作台三种布局预设，以及紧凑线框侧边栏、底部工作区切换器与文件树原地重命名（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 新增中文写作排版套件（中英文自动空格与两步撤销、中文标点配对与直角引号、全角前缀快捷键、一键整理中英文空格）、实时预览三档专注模式（关 / 当前句 / 当前段）与离线英文拼写检查（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重设计桌面菜单栏与窗口内主菜单，扩展写作、排版、文档与视图命令，并新增已安装主题快速切换面板、多选合并笔记与悬浮微胶囊状态栏（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 新增侧栏笔记本地置顶与标签页固定功能（切换与关闭时自动保护），并支持通过快捷键 `Cmd+/` / `Ctrl+/` 快速切换源码模式（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 新增 Obsidian Bases（`.base`）可视化配置 YAML 写回与 Markdown 嵌入块支持，并为图片灯箱新增底部缩略图条（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
+
+### ⚡ 优化与性能
+
+- 优化 Obsidian Bases 嵌入排版、异步读取与查询性能（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
+
+### 🐛 问题修复
+
+- 修复离线英文拼写检查中否定缩写的识别问题（[#272](https://github.com/DEEIX-AI/plinth/issues/272)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
+
 ## 0.0.8 · 2026-12-12
 
 ### ✨ 新功能

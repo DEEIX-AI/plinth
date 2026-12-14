@@ -1,3 +1,64 @@
+## 0.1.0-beta.4 · 2026-12-14
+
+### ✨ Feature
+
+- Redesign workspace shell with a floating editor card, top workspace switcher dropdown, collapsible in-document outline drawer, narrow-window sidebar sheet, and unified single-column `⌘P` search and command palette
+- Embed Winc-style pill tabs inside the editor card, refine the collapsed sidebar header with hover-to-reveal right tools, and align flush-left joined tabs
+- Adopt the MingCute icon set with smart, regular, and filled styles across the workspace and sidebar
+- Add visual theme customization with synchronized TOML editing, floating color picker, multi-layer harmonious randomizer, expanded built-in presets, improved local font discovery and filters, paragraph first-line indent, and numeric typography controls with one-click Reset Defaults
+- Add BiDi text direction and RTL block mirroring, and redesign the dual-mode status bar (full bar and floating capsules with customizable chips and date formats) ([#294](https://github.com/DEEIX-AI/plinth/issues/294))
+- Unify spring drag-and-drop animations and refined drop-slot visuals across the file tree, tables, and tabs
+
+### ⚡ Optimization
+
+- Reduce Beta memory retention and per-frame scanning across live Markdown editing and workspace views
+- Enable scroll blitting and damage culling in Markdown preview, eliminating blank image flashes and stabilizing scroll frame pacing
+- Introduce a three-phase CPUI interaction pipeline and migrate search dialogs, keycaps, filter pills, and settings views to reusable widgets
+
+### 🐛 Fixed
+
+- Fix theme import error localization and prompt before replacing existing theme packages
+- Fix outer-only editor card shadows, in-document outline clicks, heading marker preservation, HTML heading margins, and omit the leading icon on the Home tab
+- Fix platform-relative sidebar trigger coordinates on Linux and Windows and gate native-only helpers cleanly under `wasm32`
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.4)
+
+## 0.1.0-beta.3 · 2026-12-13
+
+### ✨ Feature
+
+- Add syntax-hidden seamless Markdown writing mode ([#260](https://github.com/DEEIX-AI/plinth/issues/260))
+- Add New from Template, Page Setup, and Print support, plus smart quotes, smart dashes, text replacements, spell auto-correct, and sentence focus dimming in Markdown source mode ([#275](https://github.com/DEEIX-AI/plinth/issues/275))
+- Allow Beta users who switch back to the Stable update channel to downgrade directly to the latest stable release in-app ([#283](https://github.com/DEEIX-AI/plinth/issues/283))
+
+### ⚡ Optimization
+
+- Modernize the rendering engine with a parallel glyph pool, partial damage regions with scroll blitting, HarfRust/Skrifa text shaping with LCD subpixel antialiasing, and vector/gradient primitives ([#264](https://github.com/DEEIX-AI/plinth/issues/264), [#265](https://github.com/DEEIX-AI/plinth/issues/265), [#267](https://github.com/DEEIX-AI/plinth/issues/267), [#270](https://github.com/DEEIX-AI/plinth/issues/270))
+- Move rolling Beta update feeds to the dedicated `update-channels` branch and build all platforms before tagging maintenance releases ([#281](https://github.com/DEEIX-AI/plinth/issues/281))
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.3)
+
+## 0.1.0-beta.2 · 2026-12-13
+
+### ✨ Feature
+
+- Overhaul Settings into 13 writing-focused sections and 4 dedicated subpages (Font Fallback Chains, Status Bar Customization, Export Presets, and Sync Profiles) with segmented controls and live interactive previews ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Redesign the overall window layout with three presets (Minimal, Document, Workbench), a compact wireframe sidebar, a bottom workspace switcher, and inline file-tree rename ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Add a Chinese & CJK writing typography suite (auto-spacing with two-step undo, CJK punctuation pairing and corner quotes, fullwidth prefix shortcuts, and one-click spacing formatter), 3-mode Focus Mode in live preview (Off / Sentence / Paragraph), and offline English spell checking ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Redesign the desktop menu bar and in-window app menu with expanded writing, formatting, document, and view commands, plus a quick installed-theme switcher, multi-select Merge Notes, and a floating micro-capsule status bar ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Add local note pinning in both tree and flat lists, protected pinned tabs, and `Cmd+/` / `Ctrl+/` to toggle Markdown source mode ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Add visual configuration YAML writeback and embedded Markdown blocks for Obsidian Bases (`.base`), plus a bottom thumbnail strip in the image lightbox ([#247](https://github.com/DEEIX-AI/plinth/pull/247))
+
+### ⚡ Optimization
+
+- Optimize Obsidian Bases embedded layout, async I/O, and query evaluation ([#247](https://github.com/DEEIX-AI/plinth/pull/247))
+
+### 🐛 Fixed
+
+- Fix offline English negative contraction recognition in spell checking ([#272](https://github.com/DEEIX-AI/plinth/issues/272))
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
+
 ## 0.0.8 · 2026-12-12
 
 ### ✨ Feature
