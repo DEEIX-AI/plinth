@@ -1,6 +1,52 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+remote_name="${1:-}"
+remote_url="${2:-}"
+
+if [[ "$remote_name" == "public" || "$remote_url" == *"DEEIX-AI/plinth"* ]]; then
+    if [[ "${ALLOW_PUBLIC_PUSH:-0}" != "1" ]]; then
+        echo "Blocked push to DEEIX-AI/plinth to prevent leaking private v0.1.0+ source code." >&2
+        echo "已拦截向公开仓 DEEIX-AI/plinth 的推送，防止误推私有源码。" >&2
+        echo "For intentional v0.0.8 archive updates (README / Scoop), run:" >&2
+        echo "  ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main" >&2
+        exit 1
+    fi
+
+    zero_sha="0000000000000000000000000000000000000000"
+    while read -r local_ref local_sha remote_ref remote_sha; do
+        [[ -n "${remote_ref:-}" ]] || continue
+
+        if [[ "$remote_ref" != "refs/heads/main" ]]; then
+            echo "Blocked push to DEEIX-AI/plinth: only refs/heads/main may be updated (got $remote_ref)." >&2
+            exit 1
+        fi
+
+        if [[ "$local_sha" == "$zero_sha" ]]; then
+            echo "Blocked push to DEEIX-AI/plinth: deleting remote branches is disallowed." >&2
+            exit 1
+        fi
+
+        commit_version="$(git show "${local_sha}:VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ "$commit_version" != "0.0.8" ]]; then
+            echo "Blocked push to DEEIX-AI/plinth: VERSION must be 0.0.8 (got '${commit_version:-missing}')." >&2
+            exit 1
+        fi
+
+        if ! git cat-file -e "${local_sha}:.github/workflows/auto-close-pr.yml" 2>/dev/null; then
+            echo "Blocked push to DEEIX-AI/plinth: commit $local_sha is missing .github/workflows/auto-close-pr.yml (not an archive commit)." >&2
+            exit 1
+        fi
+
+        if git rev-parse --verify --quiet origin/dev >/dev/null && git merge-base --is-ancestor origin/dev "$local_sha" 2>/dev/null; then
+            echo "Blocked push to DEEIX-AI/plinth: commit $local_sha contains private origin/dev history." >&2
+            exit 1
+        fi
+    done
+
+    exit 0
+fi
+
 if git rev-parse --verify --quiet origin/dev >/dev/null && [[ -n "$(git rev-list origin/dev..HEAD)" ]]; then
     bash scripts/check-commits.sh origin/dev HEAD
 fi
