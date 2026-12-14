@@ -290,15 +290,23 @@ pub(super) fn draw_picker_keycap(
     clip: Rect,
 ) -> f32 {
     let p = &app.palette;
-    draw_picker_badge(
+    let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, shortcut);
+    let pill_w = tw + 12.0;
+    let pill_h = 18.0;
+    let pill_x = right - pill_w;
+    let pill_y = row.y + (row.h - pill_h) / 2.0;
+    let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
+    let theme = p.cpui_theme();
+    crate::ui::widgets::paint_keycap(
         frame,
-        app,
-        right,
-        row,
+        &theme,
+        crate::ui::text_basis(app.fonts.ui, app.metrics.ui),
+        pill,
         shortcut,
-        (p.text_muted, p.hover),
+        app.fonts.ui_small,
         clip,
-    )
+    );
+    pill_x
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

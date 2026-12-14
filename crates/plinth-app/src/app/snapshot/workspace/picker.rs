@@ -304,3 +304,120 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 验证产品化 `⌘P` 搜索弹窗经由 `plinth-cpui` `FilterPill`、`IconButton` 与 `ListItem`
+/// 注册筛选胶囊、优先清除按钮及目录下拉列表命中矩形，并通过真实鼠标点击驱动状态切换。
+#[test]
+fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button() {
+    use crate::app::PickerPart;
+
+    let dir = search_folder("product-search-dialog-cpui");
+    let root = dir.join("Garden");
+    let guides = root.join("guides");
+    std::fs::create_dir_all(&guides).unwrap();
+    let welcome = root.join("Welcome.md");
+    let setup = guides.join("setup.md");
+    std::fs::write(&welcome, "# Welcome\nOverview page\n").unwrap();
+    std::fs::write(&setup, "# Setup\nGuide page\n").unwrap();
+
+    let mut app = app_with(&root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&welcome);
+    app.relayout();
+    paint(&mut app);
+
+    app.open_picker();
+    let (send, receive) = std::sync::mpsc::channel();
+    send.send(crate::app::workspace::note_search::index_notes(&root))
+        .unwrap();
+    app.overlays.picker.notebook_cache.root = Some(root.clone());
+    app.overlays.picker.notebook_cache.response = Some(receive);
+    app.overlays.picker.notebook_cache.dirty = false;
+    app.poll_notebook_search();
+    paint(&mut app);
+
+    let title_rect = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::ToggleTitleOnly)
+        .map(|(r, _)| *r)
+        .expect("ToggleTitleOnly FilterPill rect registered");
+    let scope_rect = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::ToggleFolderDropdown)
+        .map(|(r, _)| *r)
+        .expect("ToggleFolderDropdown FilterPill rect registered");
+
+    // 1. 点击 `FilterPill` 开启「仅搜索标题」。
+    app.on_mouse_move(
+        title_rect.x + title_rect.w * 0.5,
+        title_rect.y + title_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.overlays.picker.title_only);
+
+    // 2. 点击目录范围 `FilterPill` 打开下拉列表，再点击 `ListItem` 行选择 `guides`。
+    app.on_mouse_move(
+        scope_rect.x + scope_rect.w * 0.5,
+        scope_rect.y + scope_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    paint(&mut app);
+    assert!(app.overlays.picker.folder_dropdown_open);
+
+    let guides_idx = app
+        .overlays
+        .picker
+        .folder_options
+        .iter()
+        .position(|opt| opt == "guides")
+        .expect("guides option present")
+        + 1;
+    let guides_rect = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::SelectFolderOption(guides_idx))
+        .map(|(r, _)| *r)
+        .expect("ListItem SelectFolderOption rect registered");
+    app.on_mouse_move(
+        guides_rect.x + guides_rect.w * 0.5,
+        guides_rect.y + guides_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    paint(&mut app);
+    assert!(!app.overlays.picker.folder_dropdown_open);
+    assert_eq!(app.overlays.picker.scope_folder.as_deref(), Some("guides"));
+
+    // 3. 选中目录后，内嵌清除按钮 `ClearFolderScope` 优先于外层 `ToggleFolderDropdown`。
+    let clear_pos = app
+        .hits
+        .picker_parts
+        .iter()
+        .position(|(_, part)| *part == PickerPart::ClearFolderScope)
+        .expect("ClearFolderScope rect registered");
+    let dropdown_pos = app
+        .hits
+        .picker_parts
+        .iter()
+        .position(|(_, part)| *part == PickerPart::ToggleFolderDropdown)
+        .expect("ToggleFolderDropdown rect registered");
+    assert!(
+        clear_pos < dropdown_pos,
+        "ClearFolderScope must precede ToggleFolderDropdown in picker_parts"
+    );
+
+    let clear_rect = app.hits.picker_parts[clear_pos].0;
+    app.on_mouse_move(
+        clear_rect.x + clear_rect.w * 0.5,
+        clear_rect.y + clear_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.overlays.picker.scope_folder, None);
+    assert!(!app.overlays.picker.folder_dropdown_open);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
