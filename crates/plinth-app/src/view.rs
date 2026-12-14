@@ -611,6 +611,12 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             } else if card.w > 0.0 {
                 frame.rect(Rect::new(card.x, top_y, card.w, 1.0), border);
             }
+        } else if card.w > 0.0 && app.layout.top_bar.bottom() <= card.y {
+            let top_y = (card.y - 1.0).max(0.0);
+            frame.rect(
+                Rect::new(card.x, top_y, card.w, 1.0),
+                app.palette.chrome_border(),
+            );
         }
         return;
     }

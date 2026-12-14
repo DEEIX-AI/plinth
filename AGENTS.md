@@ -2,9 +2,11 @@
 
 This file defines the Git, verification, and cross-repo release rules for working in the **private** repository (`https://github.com/Loosand/plinth`, remote `origin`), which builds and publishes releases to the **public** distribution repository (`https://github.com/DEEIX-AI/plinth`, remote `public`).
 
-## Solo Private Workflow
+## Private Repository Workflow
 
-- **No GitHub Issue / PR ceremony required on `origin`**: work directly on feature branches or `dev`, squash/merge locally when ready, and push clean commits to `origin/dev`. Do not create unnecessary PRs on `Loosand/plinth`.
+- **Lightweight workflow on `origin` (`Loosand/plinth`)**:
+  - Small changes can be merged directly into `dev` and pushed to `origin/dev`.
+  - Larger features or changes worth reviewing in a diff can open a **lightweight PR** on `origin` — no Issue tracking ceremony, strict splitting, or remote CI gates required (local checks are the gate).
 - **Keep `public` (`DEEIX-AI/plinth`) source archived at `v0.0.8`**: never push private `v0.1.0+` source branches, code commits, or tags to `public` manually. Only compiled release installers and `update-channels` manifests belong on `DEEIX-AI/plinth`.
 - **`public` push guard (`.githooks/pre-push`)**: pushes to `DEEIX-AI/plinth` are blocked by default. Only for intentional `v0.0.8` archive maintenance (such as updating `README*` or `bucket/plinth.json`) from a dedicated archive worktree branched off `public/main`, run `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main` (the hook enforces `refs/heads/main`, `VERSION=0.0.8`, `.github/workflows/auto-close-pr.yml`, and no private `origin/dev` ancestry).
 - **macOS proxy note**: in non-login shells on macOS where a system HTTP/HTTPS proxy is active (`scutil --proxy`), pass `HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890` explicitly to `git` and `gh` commands instead of bypassing network configuration.
@@ -14,7 +16,7 @@ This file defines the Git, verification, and cross-repo release rules for workin
 - **`dev`** is the primary integration branch in `Loosand/plinth`; **`main`** tracks release baselines if desired.
 - **Task branches**: branch from `dev` using `<type>/<topic>` in lowercase English with hyphens (e.g. `feat/workspace-search`, `fix/windows-ci`, `perf/scroll-blit`), and merge/squash locally into `dev` when done.
 - **Commit messages**: keep using Conventional Commits in printable ASCII (`type: subject` or `type(scope): subject`, imperative English summary) for clean release history.
-- **CI/CD runner budget**: `.github/workflows/ci.yml` and `.github/workflows/release-sync-website.yml` are **`workflow_dispatch` only** so routine pushes to private `dev` never burn private macOS/Windows runner minutes.
+- **CI/CD runner budget**: routine pushes and PRs do **not** run remote CI; only `.github/workflows/release.yml` runs automatically when a `v*` tag is pushed to `origin`. `.github/workflows/ci.yml` and `.github/workflows/release-sync-website.yml` are **`workflow_dispatch` only** so routine work never burns private macOS/Windows runner minutes.
 
 ## Local Pre-Merge Verification
 
@@ -33,7 +35,7 @@ cargo check -p plinth-web --target wasm32-unknown-unknown --locked   # optional 
 ## Cross-Repo Release Pipeline (`Loosand/plinth` -> `DEEIX-AI/plinth`)
 
 - Pushing a version tag (`vX.Y.Z` or `vX.Y.Z-beta.N`) to `origin` (`Loosand/plinth`) triggers `.github/workflows/release.yml`.
-- Native runners build macOS, Linux, and Windows packages inside the private repo, then `release/common/publish.mjs` publishes the GitHub Release, checksums, and `update-channels` feeds cross-repo to **`DEEIX-AI/plinth`** using `PUBLIC_RELEASE_TOKEN` (while keeping private source code hidden).
+- Native runners build macOS, Linux, and Windows packages inside the private repo, then `release/common/publish.mjs` publishes the GitHub Release, checksums, and `update-channels` feeds cross-repo to **`DEEIX-AI/plinth`** using `PUBLIC_RELEASE_TOKEN` (while keeping private source code hidden). Cross-repo releases pass `target_commitish: "release-stub"` (an orphan branch on `DEEIX-AI/plinth` containing only a bilingual download `README.md`) so GitHub's auto-generated `Source code` archives never bundle the `v0.0.8` archive tree or confuse users.
 - When `RELEASE_REPO !== SOURCE_REPO`, `releaseNotes()` embeds `CHANGELOG.zh-CN.md` inside a `<details>` block rather than linking to non-existent source blobs on `DEEIX-AI/plinth`.
 - Both `CHANGELOG.md` and `CHANGELOG.zh-CN.md` follow categorized release notes (`### ✨ Feature` / `### ⚡ Optimization` / `### 🐛 Fixed` and `### ✨ 新功能` / `### ⚡ 优化与性能` / `### 🐛 问题修复`) validated by `node release/common/check-release.mjs`.
 

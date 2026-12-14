@@ -64,15 +64,21 @@ impl App {
     ///
     /// 不由应用绘制标题栏时为空矩形。
     pub(in crate::app) fn place_window_controls(&mut self) {
+        let writing = self.writing_workspace();
         let l = &mut self.layout;
         l.controls = Rect::default();
         if !self.window.controls {
             return;
         }
         let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-        let right = l.window.right() - ISLAND_MARGIN - 6.0;
+        let right = if l.card.w > 0.0 && l.card.right() < l.window.right() {
+            l.card.right()
+        } else {
+            l.window.right() - ISLAND_MARGIN - 6.0
+        };
         l.controls = Rect::new(right - WINDOW_CONTROLS_W, top, WINDOW_CONTROLS_W, BUTTON);
-        let end = l.controls.x - TAB_GAP;
+        let gap = if writing { 12.0 } else { TAB_GAP };
+        let end = l.controls.x - gap;
         if l.tabs.right() > end {
             l.tabs.w = (end - l.tabs.x).max(0.0);
         }

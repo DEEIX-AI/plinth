@@ -507,3 +507,78 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
 
     let _ = std::fs::remove_dir_all(parent);
 }
+
+#[test]
+fn windows_custom_title_bar_aligns_controls_above_writing_card() {
+    let prev_lights = crate::layout::traffic_lights_end();
+    crate::layout::set_traffic_lights_end(0.0);
+
+    let (mut app, root) = note_app("win-titlebar-align");
+    let tea = root.join("Recipes/茶.md");
+    let mint = root.join("薄荷.md");
+    app.window.app_menu = true;
+    app.window.controls = true;
+    app.open_path(&tea);
+    for _ in 0..3 {
+        app.wait_for_markdown();
+        paint(&mut app);
+    }
+
+    assert!(!app.tab_strip_shown());
+    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    assert_eq!(app.layout.top_bar.y, 0.0);
+    assert!((app.layout.top_bar.bottom() - app.layout.card.y).abs() <= 0.5);
+    assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
+
+    let center_y = |r: Rect| r.y + r.h * 0.5;
+    let cy = center_y(app.layout.controls);
+    assert!((cy - 20.0).abs() <= 0.5, "controls center y={cy}");
+    assert!((center_y(app.layout.app_menu_button) - cy).abs() <= 0.5);
+    assert!((center_y(app.layout.sidebar_button) - cy).abs() <= 0.5);
+    assert!((center_y(app.layout.doc_actions) - cy).abs() <= 0.5);
+    assert!(
+        app.layout.doc_actions.right() <= app.layout.controls.x - 10.0,
+        "doc_actions={:?}, controls={:?}",
+        app.layout.doc_actions,
+        app.layout.controls
+    );
+    let single_controls = app.layout.controls;
+
+    // Multi-tab Joined mode keeps controls vertically locked at the same row.
+    app.new_tab();
+    app.open_path(&mint);
+    for _ in 0..3 {
+        app.wait_for_markdown();
+        paint(&mut app);
+    }
+    assert!(app.tab_strip_shown());
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.card.y, crate::theme::OUTER_TAB_BAR_END);
+    assert_eq!(app.layout.controls.y, single_controls.y);
+    assert_eq!(app.layout.controls.h, single_controls.h);
+    assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
+
+    // Multi-tab Pill mode places pills in the outer top bar on Windows without shifting controls.
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    assert_eq!(app.layout.controls.y, single_controls.y);
+    assert_eq!(app.layout.controls.h, single_controls.h);
+    assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
+
+    // macOS mode keeps CARD_MARGIN inset for single-doc view.
+    crate::layout::set_traffic_lights_end(prev_lights);
+    app.window.app_menu = false;
+    app.window.controls = false;
+    while app.editor.tabs().len() > 1 {
+        let last = app.editor.tabs().len() - 1;
+        app.close_tab(last);
+    }
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.card.y, crate::theme::CARD_MARGIN);
+    assert_eq!(app.layout.controls.w, 0.0);
+}

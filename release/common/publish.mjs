@@ -14,6 +14,22 @@ import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./ve
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
 // `Get-FileHash <file> -Algorithm SHA256`).
 const CHECKSUMS_FILE = "SHA256SUMS";
+export const RELEASE_STUB_BRANCH = "release-stub";
+
+const RELEASE_STUB_README = `# Plinth Release Downloads
+
+This tag points to a minimal distribution stub generated automatically for closed-source \`v0.1.0+\` releases.
+
+- **Download compiled installers** (macOS, Linux, Windows): <https://github.com/DEEIX-AI/plinth/releases>
+- **Legacy \`v0.0.8\` open-source archive**: <https://github.com/DEEIX-AI/plinth/tree/main>
+
+---
+
+此标签指向用于闭源 \`v0.1.0+\` 跨仓发布的极简分发占位分支（不包含新版本源码）。
+
+- **下载各平台正式安装包**（macOS / Linux / Windows）：<https://github.com/DEEIX-AI/plinth/releases>
+- **查看旧版 \`v0.0.8\` 开源归档代码**：<https://github.com/DEEIX-AI/plinth/tree/main>
+`;
 
 function hashFile(path) {
   return new Promise((resolve, reject) => {
@@ -154,6 +170,54 @@ function syncBetaChannel({ gh, repository, directory, version, existingBetaRelea
   };
 }
 
+export function ensureReleaseStubBranch({ gh, repository }) {
+  try {
+    const ref = JSON.parse(gh(["api", `repos/${repository}/git/ref/heads/${RELEASE_STUB_BRANCH}`]));
+    if (ref?.object?.sha) return RELEASE_STUB_BRANCH;
+  } catch {
+    // Initialize the orphan stub branch once when it does not exist yet.
+  }
+  const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
+    content: Buffer.from(RELEASE_STUB_README, "utf8").toString("base64"),
+    encoding: "base64",
+  })));
+  const tree = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/trees`, "--input", "-"], JSON.stringify({
+    tree: [{
+      path: "README.md",
+      mode: "100644",
+      type: "blob",
+      sha: blob.sha,
+    }],
+  })));
+  const commit = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/commits`, "--input", "-"], JSON.stringify({
+    message: "chore(release): initialize release-stub branch for cross-repo releases",
+    tree: tree.sha,
+    parents: [],
+  })));
+  gh(["api", "--method", "POST", `repos/${repository}/git/refs`, "--input", "-"], JSON.stringify({
+    ref: `refs/heads/${RELEASE_STUB_BRANCH}`,
+    sha: commit.sha,
+  }));
+  return RELEASE_STUB_BRANCH;
+}
+
+export function buildReleasePayload({
+  tag,
+  version,
+  body,
+  isCrossRepo = false,
+  targetCommitish = RELEASE_STUB_BRANCH,
+}) {
+  return {
+    tag_name: tag,
+    name: tag,
+    draft: true,
+    prerelease: isPrerelease(version),
+    body,
+    ...(isCrossRepo && targetCommitish ? { target_commitish: targetCommitish } : {}),
+  };
+}
+
 function existingDraft(releases, tag) {
   const matches = releases.filter((release) => release.tag_name === tag);
   if (matches.length > 1) throw new Error(`${tag} has multiple releases; remove the duplicate drafts before retrying`);
@@ -264,14 +328,21 @@ async function main() {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
   }
   if (!release) {
-    // The tag already exists on sourceRepo. When publishing cross-repo, the tag does not exist on
-    // releaseRepo yet, so target_commitish uses the default branch ("main") cleanly without touching
-    // releaseRepo's source tree; draft creation then creates the tag on releaseRepo cleanly.
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"], JSON.stringify({
-      tag_name: tag, name: tag, draft: true,
-      prerelease: isPrerelease(version),
-      body: releaseNotes(version, { directory: process.cwd(), embedZhChangelog: isCrossRepo }),
-    })));
+    // When publishing cross-repo, point target_commitish at the minimal orphan `release-stub` branch
+    // on releaseRepo so GitHub's auto-generated Source code archives stay tiny instead of bundling the
+    // frozen v0.0.8 archive tree on `main`.
+    const targetCommitish = isCrossRepo
+      ? ensureReleaseStubBranch({ gh, repository: releaseRepo })
+      : undefined;
+    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"], JSON.stringify(
+      buildReleasePayload({
+        tag,
+        version,
+        body: releaseNotes(version, { directory: process.cwd(), embedZhChangelog: isCrossRepo }),
+        isCrossRepo,
+        targetCommitish,
+      }),
+    )));
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", releaseRepo, "--clobber"]);
   const keepDraft = args.includes("--draft");

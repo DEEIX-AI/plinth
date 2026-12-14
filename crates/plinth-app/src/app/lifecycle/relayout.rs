@@ -223,14 +223,19 @@ impl App {
         let tabbed = self.tab_strip_shown();
         let style = self.effective_tab_style();
         let outer_tabs = tabbed && style == plinth_config::TabStyle::Joined;
+        let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
-        let (card, top_bar, editor, radius, next_status) = if outer_tabs {
+        let (card, top_bar, editor, radius, next_status) = if outer_chrome {
             let s = shown.clamp(0.0, 1.0);
             let m = (CARD_MARGIN * s).round();
             let x = l.top_bar.x.max(m);
             let right = l.window.right() - m;
-            let top_end = OUTER_TAB_BAR_END;
+            let top_end = if outer_tabs {
+                OUTER_TAB_BAR_END
+            } else {
+                TOP_BAR_END
+            };
             let card_bottom = l.window.bottom() - m;
             let (editor_bottom, next_status) = if l.status.h > 0.0 {
                 let status_y = card_bottom - l.status.h;
@@ -305,7 +310,7 @@ impl App {
         if l.picker.h > 0.0 && !search_dialog {
             l.picker.y = editor.y + 8.0;
         }
-        let inset = if outer_tabs {
+        let inset = if outer_tabs || (outer_chrome && tabbed) {
             0.0
         } else if tabbed {
             6.0
@@ -396,7 +401,7 @@ impl App {
         let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
             l.terminal_button.x - BUTTON_GAP
         } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
-            l.controls.x - BUTTON_GAP
+            l.controls.x - 12.0
         } else {
             l.top_bar.right() - 8.0
         };
