@@ -1,23 +1,35 @@
-//! Minimal vector SVG parser and stroke renderer for bundled UI icons (Lucide).
+//! Minimal vector SVG parser and renderer for bundled UI icons (`MingCute`).
 //!
-//! Uses `roxmltree` and emits `plinth_render::Stroke` primitives so every SVG icon scales cleanly
-//! at any DPI and recolors dynamically with the active theme.
+//! Uses `roxmltree` and emits `plinth_render` filled vector [`Path`] primitives and stroke
+//! primitives so both filled and stroked SVG icons scale cleanly at any DPI
+//! and recolor dynamically with the active theme.
 
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use plinth_render::{Color, Frame, Rect, Stroke};
+use plinth_render::{Color, FillRule, Frame, Path, Rect, Stroke};
 
 /// Flattening tolerance in icon viewBox units when subdividing cubic/quadratic Beziers.
 const BEZIER_FLATNESS: f32 = 0.05;
 /// Maximum subdivision depth to guard pathological curves.
 const MAX_SUBDIV_DEPTH: u8 = 8;
 
+/// Normalized path command in SVG `viewBox` coordinates for filled vector paths.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PathCmd {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
 /// Parsed vector representation of a single SVG child shape/path element.
 #[derive(Debug, Clone)]
 pub(super) enum SvgElement {
     Circle { cx: f32, cy: f32, r: f32 },
     Polylines(Vec<Vec<(f32, f32)>>),
+    Filled { cmds: Vec<PathCmd>, rule: FillRule },
 }
 
 /// Parsed vector SVG icon normalized around its `viewBox`.
@@ -28,7 +40,7 @@ pub(super) struct SvgIcon {
 }
 
 impl SvgIcon {
-    /// Parses a static SVG string into stroke-ready vector elements.
+    /// Parses a static SVG string into fill- and stroke-ready vector elements.
     pub(super) fn parse(source: &str) -> Result<Self, String> {
         let doc = roxmltree::Document::parse(source).map_err(|e| format!("SVG XML error: {e}"))?;
         let root = doc.root_element();
@@ -36,12 +48,24 @@ impl SvgIcon {
             return Err("root element is not <svg>".to_owned());
         }
         let view_box = parse_view_box(root);
+        let fill = root
+            .attribute("fill")
+            .is_none_or(|v| v != "none" && v != "transparent");
+        let stroke = root
+            .attribute("stroke")
+            .is_some_and(|v| v != "none" && v != "transparent");
+        let rule = if root.attribute("fill-rule") == Some("evenodd") {
+            FillRule::EvenOdd
+        } else {
+            FillRule::NonZero
+        };
         let mut elements = Vec::new();
-        collect_elements(root, &mut elements)?;
+        collect_elements(root, (fill, stroke, rule), &mut elements)?;
         Ok(Self { view_box, elements })
     }
 
-    /// Draws the icon centered at `center` scaled to square `size`, using round-cap strokes.
+    /// Draws the icon centered at `center` scaled to square `size`, filling vector paths and
+    /// snapping stroke elements to round-cap strokes.
     pub(super) fn draw(
         &self,
         frame: &mut Frame<'_>,
@@ -53,14 +77,67 @@ impl SvgIcon {
     ) {
         thread_local! {
             static STROKE_SCRATCH: RefCell<Vec<Stroke>> = const { RefCell::new(Vec::new()) };
+            static PATH_SCRATCH: RefCell<Path> = const { RefCell::new(Path::new()) };
         }
-        STROKE_SCRATCH.with(|cell| {
-            let mut strokes = cell.borrow_mut();
-            self.collect_strokes_into(center, size, &mut strokes);
-            if !strokes.is_empty() {
-                frame.stroke_snapped(&strokes, stroke_width, color, clip);
+        let (vb_x, vb_y, vb_w, vb_h) = self.view_box;
+        let span = vb_w.max(vb_h).max(1.0);
+        let factor = size / span;
+        let origin_x = center.0 - (vb_w * factor) * 0.5 - vb_x * factor;
+        let origin_y = center.1 - (vb_h * factor) * 0.5 - vb_y * factor;
+        let to_screen = |x: f32, y: f32| (origin_x + x * factor, origin_y + y * factor);
+
+        let mut has_strokes = false;
+        PATH_SCRATCH.with(|cell| {
+            let mut path = cell.borrow_mut();
+            for element in &self.elements {
+                match element {
+                    SvgElement::Filled { cmds, rule } => {
+                        path.clear();
+                        for &cmd in cmds {
+                            match cmd {
+                                PathCmd::MoveTo(x, y) => {
+                                    let p = to_screen(x, y);
+                                    path.move_to(p.0, p.1);
+                                }
+                                PathCmd::LineTo(x, y) => {
+                                    let p = to_screen(x, y);
+                                    path.line_to(p.0, p.1);
+                                }
+                                PathCmd::QuadTo(cx, cy, x, y) => {
+                                    let c = to_screen(cx, cy);
+                                    let p = to_screen(x, y);
+                                    path.quad_to(c.0, c.1, p.0, p.1);
+                                }
+                                PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                                    let c1 = to_screen(c1x, c1y);
+                                    let c2 = to_screen(c2x, c2y);
+                                    let p = to_screen(x, y);
+                                    path.cubic_to(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
+                                }
+                                PathCmd::Close => {
+                                    path.close();
+                                }
+                            }
+                        }
+                        if !path.is_empty() {
+                            frame.fill_path(&path, *rule, color, clip);
+                        }
+                    }
+                    SvgElement::Circle { .. } | SvgElement::Polylines(_) => {
+                        has_strokes = true;
+                    }
+                }
             }
         });
+        if has_strokes {
+            STROKE_SCRATCH.with(|cell| {
+                let mut strokes = cell.borrow_mut();
+                self.collect_strokes_into(center, size, &mut strokes);
+                if !strokes.is_empty() {
+                    frame.stroke_snapped(&strokes, stroke_width, color, clip);
+                }
+            });
+        }
     }
 
     pub(super) fn collect_strokes_into(
@@ -88,6 +165,7 @@ impl SvgIcon {
                         emit_polyline(line, &to_screen, strokes);
                     }
                 }
+                SvgElement::Filled { .. } => {}
             }
         }
     }
@@ -129,24 +207,75 @@ fn parse_view_box(root: roxmltree::Node<'_, '_>) -> (f32, f32, f32, f32) {
 
 fn collect_elements(
     parent: roxmltree::Node<'_, '_>,
+    (inherited_fill, inherited_stroke, inherited_rule): (bool, bool, FillRule),
     out: &mut Vec<SvgElement>,
 ) -> Result<(), String> {
     for node in parent.children().filter(|n| n.is_element()) {
-        if node.attribute("stroke") == Some("none") {
+        let tag = node.tag_name().name();
+        if matches!(
+            tag,
+            "defs"
+                | "clipPath"
+                | "mask"
+                | "filter"
+                | "linearGradient"
+                | "radialGradient"
+                | "title"
+                | "desc"
+                | "metadata"
+                | "style"
+        ) || node.attribute("display") == Some("none")
+            || node.attribute("visibility") == Some("hidden")
+        {
             continue;
         }
-        match node.tag_name().name() {
-            "g" => collect_elements(node, out)?,
+        let has_fill = match node.attribute("fill") {
+            Some(v) => v != "none" && v != "transparent",
+            None => inherited_fill,
+        };
+        let has_stroke = match node.attribute("stroke") {
+            Some(v) => v != "none" && v != "transparent",
+            None => inherited_stroke,
+        };
+        let eff_rule = match node.attribute("fill-rule") {
+            Some("evenodd") => FillRule::EvenOdd,
+            Some("nonzero") => FillRule::NonZero,
+            _ => inherited_rule,
+        };
+        if !has_fill && !has_stroke {
+            continue;
+        }
+        match tag {
+            "g" => collect_elements(node, (has_fill, has_stroke, eff_rule), out)?,
             "path" => {
                 let d = node.attribute("d").unwrap_or_default();
-                out.push(SvgElement::Polylines(parse_path_data(d)?));
+                if has_fill {
+                    let cmds = parse_path_commands(d)?;
+                    if !cmds.is_empty() {
+                        out.push(SvgElement::Filled {
+                            cmds,
+                            rule: eff_rule,
+                        });
+                    }
+                }
+                if has_stroke {
+                    out.push(SvgElement::Polylines(parse_path_data(d)?));
+                }
             }
             "circle" => {
                 let cx = attr_f32(node, "cx", 0.0);
                 let cy = attr_f32(node, "cy", 0.0);
                 let r = attr_f32(node, "r", 0.0);
                 if r > 0.0 {
-                    out.push(SvgElement::Circle { cx, cy, r });
+                    if has_fill {
+                        out.push(SvgElement::Filled {
+                            cmds: closed_polygon_cmds(&sample_ellipse(cx, cy, r, r)),
+                            rule: eff_rule,
+                        });
+                    }
+                    if has_stroke {
+                        out.push(SvgElement::Circle { cx, cy, r });
+                    }
                 }
             }
             "ellipse" => {
@@ -155,10 +284,19 @@ fn collect_elements(
                 let rx = attr_f32(node, "rx", 0.0);
                 let ry = attr_f32(node, "ry", 0.0);
                 if rx > 0.0 && ry > 0.0 {
-                    out.push(SvgElement::Polylines(vec![sample_ellipse(cx, cy, rx, ry)]));
+                    let pts = sample_ellipse(cx, cy, rx, ry);
+                    if has_fill {
+                        out.push(SvgElement::Filled {
+                            cmds: closed_polygon_cmds(&pts),
+                            rule: eff_rule,
+                        });
+                    }
+                    if has_stroke {
+                        out.push(SvgElement::Polylines(vec![pts]));
+                    }
                 }
             }
-            "line" => {
+            "line" if has_stroke => {
                 let x1 = attr_f32(node, "x1", 0.0);
                 let y1 = attr_f32(node, "y1", 0.0);
                 let x2 = attr_f32(node, "x2", 0.0);
@@ -166,9 +304,18 @@ fn collect_elements(
                 out.push(SvgElement::Polylines(vec![vec![(x1, y1), (x2, y2)]]));
             }
             "rect" => {
-                out.push(SvgElement::Polylines(vec![build_rounded_rect(node)]));
+                let pts = build_rounded_rect(node);
+                if has_fill {
+                    out.push(SvgElement::Filled {
+                        cmds: closed_polygon_cmds(&pts),
+                        rule: eff_rule,
+                    });
+                }
+                if has_stroke {
+                    out.push(SvgElement::Polylines(vec![pts]));
+                }
             }
-            "polyline" => {
+            "polyline" if has_stroke => {
                 let pts = parse_point_pairs(node.attribute("points").unwrap_or_default());
                 if pts.len() >= 2 {
                     out.push(SvgElement::Polylines(vec![pts]));
@@ -178,13 +325,34 @@ fn collect_elements(
                 let mut pts = parse_point_pairs(node.attribute("points").unwrap_or_default());
                 if pts.len() >= 2 {
                     pts.push(pts[0]);
-                    out.push(SvgElement::Polylines(vec![pts]));
+                    if has_fill {
+                        out.push(SvgElement::Filled {
+                            cmds: closed_polygon_cmds(&pts),
+                            rule: eff_rule,
+                        });
+                    }
+                    if has_stroke {
+                        out.push(SvgElement::Polylines(vec![pts]));
+                    }
                 }
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+fn closed_polygon_cmds(pts: &[(f32, f32)]) -> Vec<PathCmd> {
+    let Some(&first) = pts.first() else {
+        return Vec::new();
+    };
+    let mut cmds = Vec::with_capacity(pts.len() + 1);
+    cmds.push(PathCmd::MoveTo(first.0, first.1));
+    for &(x, y) in &pts[1..] {
+        cmds.push(PathCmd::LineTo(x, y));
+    }
+    cmds.push(PathCmd::Close);
+    cmds
 }
 
 fn attr_f32(node: roxmltree::Node<'_, '_>, name: &str, default: f32) -> f32 {
@@ -368,6 +536,172 @@ impl<'a> PathScanner<'a> {
             .parse::<f32>()
             .ok()
     }
+}
+
+fn parse_path_commands(d: &str) -> Result<Vec<PathCmd>, String> {
+    let mut scan = PathScanner::new(d);
+    let mut cmds = Vec::new();
+    let mut cur = (0.0_f32, 0.0_f32);
+    let mut start = (0.0_f32, 0.0_f32);
+    let mut last_cubic_ctrl: Option<(f32, f32)> = None;
+    let mut last_quad_ctrl: Option<(f32, f32)> = None;
+
+    while let Some(cmd) = scan.consume_command() {
+        let rel = cmd.is_ascii_lowercase();
+        let upper = cmd.to_ascii_uppercase();
+        if upper == b'Z' {
+            cmds.push(PathCmd::Close);
+            cur = start;
+            last_cubic_ctrl = None;
+            last_quad_ctrl = None;
+            continue;
+        }
+
+        let mut first_in_cmd = true;
+        while scan.has_more_numbers() {
+            let eff_cmd = if upper == b'M' && !first_in_cmd {
+                b'L'
+            } else {
+                upper
+            };
+            first_in_cmd = false;
+
+            match eff_cmd {
+                b'M' => {
+                    let nx = scan.next_number().ok_or("bad M x")?;
+                    let ny = scan.next_number().ok_or("bad M y")?;
+                    let target = if rel {
+                        (cur.0 + nx, cur.1 + ny)
+                    } else {
+                        (nx, ny)
+                    };
+                    cur = target;
+                    start = target;
+                    cmds.push(PathCmd::MoveTo(cur.0, cur.1));
+                    last_cubic_ctrl = None;
+                    last_quad_ctrl = None;
+                }
+                b'L' => {
+                    let nx = scan.next_number().ok_or("bad L x")?;
+                    let ny = scan.next_number().ok_or("bad L y")?;
+                    cur = if rel {
+                        (cur.0 + nx, cur.1 + ny)
+                    } else {
+                        (nx, ny)
+                    };
+                    cmds.push(PathCmd::LineTo(cur.0, cur.1));
+                    last_cubic_ctrl = None;
+                    last_quad_ctrl = None;
+                }
+                b'H' => {
+                    let nx = scan.next_number().ok_or("bad H x")?;
+                    cur = (if rel { cur.0 + nx } else { nx }, cur.1);
+                    cmds.push(PathCmd::LineTo(cur.0, cur.1));
+                    last_cubic_ctrl = None;
+                    last_quad_ctrl = None;
+                }
+                b'V' => {
+                    let ny = scan.next_number().ok_or("bad V y")?;
+                    cur = (cur.0, if rel { cur.1 + ny } else { ny });
+                    cmds.push(PathCmd::LineTo(cur.0, cur.1));
+                    last_cubic_ctrl = None;
+                    last_quad_ctrl = None;
+                }
+                b'C' => {
+                    let x1 = scan.next_number().ok_or("bad C x1")?;
+                    let y1 = scan.next_number().ok_or("bad C y1")?;
+                    let x2 = scan.next_number().ok_or("bad C x2")?;
+                    let y2 = scan.next_number().ok_or("bad C y2")?;
+                    let x = scan.next_number().ok_or("bad C x")?;
+                    let y = scan.next_number().ok_or("bad C y")?;
+                    let p1 = if rel {
+                        (cur.0 + x1, cur.1 + y1)
+                    } else {
+                        (x1, y1)
+                    };
+                    let p2 = if rel {
+                        (cur.0 + x2, cur.1 + y2)
+                    } else {
+                        (x2, y2)
+                    };
+                    let p3 = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                    cmds.push(PathCmd::CubicTo(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1));
+                    cur = p3;
+                    last_cubic_ctrl = Some(p2);
+                    last_quad_ctrl = None;
+                }
+                b'S' => {
+                    let p1 = match last_cubic_ctrl {
+                        Some(prev) => (2.0 * cur.0 - prev.0, 2.0 * cur.1 - prev.1),
+                        None => cur,
+                    };
+                    let x2 = scan.next_number().ok_or("bad S x2")?;
+                    let y2 = scan.next_number().ok_or("bad S y2")?;
+                    let x = scan.next_number().ok_or("bad S x")?;
+                    let y = scan.next_number().ok_or("bad S y")?;
+                    let p2 = if rel {
+                        (cur.0 + x2, cur.1 + y2)
+                    } else {
+                        (x2, y2)
+                    };
+                    let p3 = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                    cmds.push(PathCmd::CubicTo(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1));
+                    cur = p3;
+                    last_cubic_ctrl = Some(p2);
+                    last_quad_ctrl = None;
+                }
+                b'Q' => {
+                    let x1 = scan.next_number().ok_or("bad Q x1")?;
+                    let y1 = scan.next_number().ok_or("bad Q y1")?;
+                    let x = scan.next_number().ok_or("bad Q x")?;
+                    let y = scan.next_number().ok_or("bad Q y")?;
+                    let p1 = if rel {
+                        (cur.0 + x1, cur.1 + y1)
+                    } else {
+                        (x1, y1)
+                    };
+                    let p2 = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                    cmds.push(PathCmd::QuadTo(p1.0, p1.1, p2.0, p2.1));
+                    cur = p2;
+                    last_quad_ctrl = Some(p1);
+                    last_cubic_ctrl = None;
+                }
+                b'T' => {
+                    let p1 = match last_quad_ctrl {
+                        Some(prev) => (2.0 * cur.0 - prev.0, 2.0 * cur.1 - prev.1),
+                        None => cur,
+                    };
+                    let x = scan.next_number().ok_or("bad T x")?;
+                    let y = scan.next_number().ok_or("bad T y")?;
+                    let p2 = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                    cmds.push(PathCmd::QuadTo(p1.0, p1.1, p2.0, p2.1));
+                    cur = p2;
+                    last_quad_ctrl = Some(p1);
+                    last_cubic_ctrl = None;
+                }
+                b'A' => {
+                    let rx = scan.next_number().ok_or("bad A rx")?;
+                    let ry = scan.next_number().ok_or("bad A ry")?;
+                    let rot = scan.next_number().ok_or("bad A rot")?;
+                    let large = scan.next_flag().ok_or("bad A large-arc-flag")?;
+                    let sweep = scan.next_flag().ok_or("bad A sweep-flag")?;
+                    let x = scan.next_number().ok_or("bad A x")?;
+                    let y = scan.next_number().ok_or("bad A y")?;
+                    let end = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                    let mut arc_pts = Vec::new();
+                    flatten_arc(cur, rx, ry, rot, large, sweep, end, &mut arc_pts);
+                    for pt in arc_pts {
+                        cmds.push(PathCmd::LineTo(pt.0, pt.1));
+                    }
+                    cur = end;
+                    last_cubic_ctrl = None;
+                    last_quad_ctrl = None;
+                }
+                other => return Err(format!("unsupported SVG path command '{}'", other as char)),
+            }
+        }
+    }
+    Ok(cmds)
 }
 
 fn parse_path_data(d: &str) -> Result<Vec<Vec<(f32, f32)>>, String> {
@@ -702,5 +1036,28 @@ mod tests {
         assert_eq!(paths.len(), 1);
         assert!(paths[0].len() > 8);
         assert_eq!(paths[0].first(), paths[0].last());
+    }
+
+    #[test]
+    fn parses_filled_and_stroked_vector_svgs() {
+        let filled = SvgIcon::parse(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v14c0 .55-.45 1-1 1H5Z"/></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(filled.elements.len(), 1);
+        assert!(matches!(
+            &filled.elements[0],
+            SvgElement::Filled { cmds, rule: FillRule::NonZero }
+                if matches!(cmds.first(), Some(PathCmd::MoveTo(..)))
+                    && matches!(cmds.last(), Some(PathCmd::Close))
+        ));
+
+        let stroked = SvgIcon::parse(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12h14"/><circle cx="12" cy="12" r="3"/></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(stroked.elements.len(), 2);
+        assert!(matches!(stroked.elements[0], SvgElement::Polylines(_)));
+        assert!(matches!(stroked.elements[1], SvgElement::Circle { .. }));
     }
 }

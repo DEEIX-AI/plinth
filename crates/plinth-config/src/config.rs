@@ -59,6 +59,8 @@ pub struct Config {
     pub ui_tab_bar_mode: Option<TabBarMode>,
     /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。
     pub ui_tab_style: Option<TabStyle>,
+    /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
+    pub ui_icon_style: Option<IconStyle>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。

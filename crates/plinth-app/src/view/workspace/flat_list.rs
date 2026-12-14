@@ -164,14 +164,16 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             w + 8.0
         };
         let pin_shift = if item.pinned {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Pin,
-                (text_x + 5.5, meta_row.y + meta_row.h * 0.5),
-                11.0,
-                p.accent.alpha(0.9),
-                tree,
-            );
+            icons::with_emphasized(true, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Pin,
+                    (text_x + 5.5, meta_row.y + meta_row.h * 0.5),
+                    11.0,
+                    p.accent.alpha(0.9),
+                    tree,
+                );
+            });
             15.0
         } else {
             0.0

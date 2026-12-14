@@ -272,6 +272,8 @@ pub enum Setting {
     TabBarMode,
     /// 写作工作区多标签样式（连体 / 胶囊 / 卡片内）。
     TabStyle,
+    /// 界面图标风格（智能 / 线性 / 填充）。
+    IconStyle,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
@@ -960,6 +962,12 @@ const OUTLINE_SIDE_LABELS: [Label; 2] = [
     || t!("settings-outline-side-right"),
 ];
 
+const ICON_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-icon-style-smart"),
+    || t!("settings-icon-style-regular"),
+    || t!("settings-icon-style-filled"),
+];
+
 const CONTENT_WIDTH_LABELS: [Label; 4] = [
     || t!("settings-text-width-narrow"),
     || t!("settings-text-width-standard"),
@@ -976,6 +984,7 @@ impl Setting {
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
+            Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),

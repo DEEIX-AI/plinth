@@ -1173,32 +1173,32 @@ impl App {
     ) {
         match icon {
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
-            MenuIcon::Workspace { kind, .. } => match kind {
-                WorkspaceMenuIcon::Builtin => icons::lucide(
+            MenuIcon::Workspace { kind, .. } => icons::with_emphasized(true, || match kind {
+                WorkspaceMenuIcon::Builtin => icons::ui(
                     frame,
-                    crate::icons::LucideIcon::Bookmark,
+                    crate::icons::UiIcon::Bookmark,
                     (x + 7.5, y + 7.0),
                     14.0,
                     self.palette.accent,
                     clip,
                 ),
-                WorkspaceMenuIcon::Cloud => icons::lucide(
+                WorkspaceMenuIcon::Cloud => icons::ui(
                     frame,
-                    crate::icons::LucideIcon::Cloud,
+                    crate::icons::UiIcon::Cloud,
                     (x + 7.5, y + 7.0),
                     14.0,
                     self.palette.accent,
                     clip,
                 ),
-                WorkspaceMenuIcon::Local => icons::lucide(
+                WorkspaceMenuIcon::Local => icons::ui(
                     frame,
-                    crate::icons::LucideIcon::Folder,
+                    crate::icons::UiIcon::Folder,
                     (x + 7.5, y + 7.0),
                     14.0,
                     self.palette.text_muted,
                     clip,
                 ),
-            },
+            }),
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {
                 let color = plinth_render::Color::hex(if self.palette.dark { dark } else { light });
@@ -1215,10 +1215,10 @@ impl App {
                 // 文件图标 12 × 15。
                 icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
             }
-            MenuIcon::Anchor(lucide) => {
-                icons::lucide(
+            MenuIcon::Anchor(icon) => {
+                icons::ui(
                     frame,
-                    lucide,
+                    icon,
                     (x + 7.0, y + 7.0),
                     14.0,
                     self.palette.text_muted,

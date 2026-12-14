@@ -66,9 +66,9 @@ fn draw_search_bar(
 ) -> Option<Rect> {
     let p = &app.palette;
     let cy = bar.y + bar.h * 0.5;
-    icons::lucide(
+    icons::ui(
         frame,
-        icons::LucideIcon::Search,
+        icons::UiIcon::Search,
         (bar.x + ICON_CENTER_OFFSET, cy),
         16.0,
         p.text_muted,
@@ -210,15 +210,11 @@ fn draw_filter_bar(
         } else {
             p.text_muted
         };
+        let emphasized = scope_active || folder_open;
         let lead_icon = crate::ui::custom((13.0, pill_h), move |frame, slot, clip| {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Folder,
-                center(slot),
-                12.5,
-                fg2,
-                clip,
-            );
+            icons::with_emphasized(emphasized, || {
+                icons::ui(frame, icons::UiIcon::Folder, center(slot), 12.5, fg2, clip);
+            });
         });
         let trailing: crate::ui::Node<'_, PickerPart> = if scope_active {
             crate::ui::widgets::IconButton::close(PickerPart::ClearFolderScope)
@@ -426,16 +422,23 @@ fn draw_file_hit_row(
 
     let cy = icon_center_y(app, row, app.fonts.ui);
     if is_pinned {
-        icons::lucide(
-            frame,
-            icons::LucideIcon::Pin,
-            (row.x + ICON_CENTER_OFFSET, cy),
-            13.5,
-            p.accent,
-            clip,
-        );
+        icons::with_emphasized(true, || {
+            icons::ui(
+                frame,
+                icons::UiIcon::Pin,
+                (row.x + ICON_CENTER_OFFSET, cy),
+                13.5,
+                p.accent,
+                clip,
+            );
+        });
     } else {
-        draw_file_icon(frame, p, (row.x + PAD_X + 2.0, cy), raw_name, clip);
+        icons::with_emphasized(
+            is_current || app.overlays.picker.selected == row_index,
+            || {
+                draw_file_icon(frame, p, (row.x + PAD_X + 2.0, cy), raw_name, clip);
+            },
+        );
     }
 
     let mut right = row.right() - 14.0;
@@ -613,9 +616,9 @@ fn draw_folder_popover(
 
     let search_bar = Rect::new(pop.x, pop.y, pop.w, FOLDER_POPOVER_HEADER_H);
     let cy = search_bar.y + search_bar.h * 0.5;
-    icons::lucide(
+    icons::ui(
         frame,
-        icons::LucideIcon::Search,
+        icons::UiIcon::Search,
         (search_bar.x + 14.0, cy),
         13.0,
         p.text_muted,
@@ -697,7 +700,7 @@ fn draw_folder_popover(
             };
             let (icon, label_text) = if idx == 0 {
                 (
-                    icons::LucideIcon::Globe,
+                    icons::UiIcon::Globe,
                     t!("workspace-search-dialog-scope-all").to_owned(),
                 )
             } else {
@@ -708,7 +711,7 @@ fn draw_folder_popover(
                     .get(idx - 1)
                     .map(String::as_str)
                     .unwrap_or("");
-                (icons::LucideIcon::Folder, dir.to_owned())
+                (icons::UiIcon::Folder, dir.to_owned())
             };
             let row_slot = row.inset(6.0, 1.0);
             let check_w = if is_current { 22.0 } else { 10.0 };
@@ -716,7 +719,9 @@ fn draw_folder_popover(
             let shown = ellipsize(frame, &label_text, app.fonts.ui_small, room).into_owned();
             let icon_color = if is_current { p.accent } else { p.text_muted };
             let leading = crate::ui::custom((14.0, row_slot.h), move |frame, slot, clip| {
-                icons::lucide(frame, icon, center(slot), 13.0, icon_color, clip);
+                icons::with_emphasized(is_current, || {
+                    icons::ui(frame, icon, center(slot), 13.0, icon_color, clip);
+                });
             });
             let mut item = crate::ui::widgets::ListItem::new(shown, part)
                 .small()

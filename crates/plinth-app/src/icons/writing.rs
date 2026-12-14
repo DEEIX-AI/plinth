@@ -1,4 +1,4 @@
-//! Markdown 写作命令与导航按钮的 Lucide 图标：格式工具栏、`/` 命令列表与导航栏使用，
+//! Markdown 写作命令与导航按钮的 `MingCute` 图标：格式工具栏、`/` 命令列表与导航栏使用，
 //! 以中心点定位。
 
 use super::*;
@@ -39,31 +39,31 @@ pub fn writing(
     clip: Rect,
 ) {
     let icon = match glyph {
-        WritingGlyph::Bold => LucideIcon::Bold,
-        WritingGlyph::Italic => LucideIcon::Italic,
-        WritingGlyph::Strike => LucideIcon::Strikethrough,
-        WritingGlyph::Code => LucideIcon::Code,
-        WritingGlyph::Highlight => LucideIcon::Highlighter,
-        WritingGlyph::Link => LucideIcon::Link,
-        WritingGlyph::Heading(1) => LucideIcon::Heading1,
-        WritingGlyph::Heading(2) => LucideIcon::Heading2,
-        WritingGlyph::Heading(_) => LucideIcon::Heading3,
-        WritingGlyph::Bullet => LucideIcon::List,
-        WritingGlyph::Ordered => LucideIcon::ListOrdered,
-        WritingGlyph::Task => LucideIcon::SquareCheck,
-        WritingGlyph::Quote => LucideIcon::Quote,
-        WritingGlyph::Callout => LucideIcon::Info,
-        WritingGlyph::Details => LucideIcon::SquareChevronRight,
-        WritingGlyph::CodeBlock => LucideIcon::CodeXml,
-        WritingGlyph::Math => LucideIcon::Sigma,
-        WritingGlyph::Diagram => LucideIcon::Workflow,
-        WritingGlyph::Table => LucideIcon::Table,
-        WritingGlyph::Divider => LucideIcon::Minus,
-        WritingGlyph::Image => LucideIcon::Image,
-        WritingGlyph::AttachFile => LucideIcon::Paperclip,
-        WritingGlyph::Date => LucideIcon::Calendar,
+        WritingGlyph::Bold => UiIcon::Bold,
+        WritingGlyph::Italic => UiIcon::Italic,
+        WritingGlyph::Strike => UiIcon::Strikethrough,
+        WritingGlyph::Code => UiIcon::Code,
+        WritingGlyph::Highlight => UiIcon::Highlighter,
+        WritingGlyph::Link => UiIcon::Link,
+        WritingGlyph::Heading(1) => UiIcon::Heading1,
+        WritingGlyph::Heading(2) => UiIcon::Heading2,
+        WritingGlyph::Heading(_) => UiIcon::Heading3,
+        WritingGlyph::Bullet => UiIcon::List,
+        WritingGlyph::Ordered => UiIcon::ListOrdered,
+        WritingGlyph::Task => UiIcon::SquareCheck,
+        WritingGlyph::Quote => UiIcon::Quote,
+        WritingGlyph::Callout => UiIcon::Info,
+        WritingGlyph::Details => UiIcon::SquareChevronRight,
+        WritingGlyph::CodeBlock => UiIcon::CodeXml,
+        WritingGlyph::Math => UiIcon::Sigma,
+        WritingGlyph::Diagram => UiIcon::Workflow,
+        WritingGlyph::Table => UiIcon::Table,
+        WritingGlyph::Divider => UiIcon::Minus,
+        WritingGlyph::Image => UiIcon::Image,
+        WritingGlyph::AttachFile => UiIcon::Paperclip,
+        WritingGlyph::Date => UiIcon::Calendar,
     };
-    lucide(frame, icon, center, 14.0, color, clip);
+    ui(frame, icon, center, 14.0, color, clip);
 }
 
 /// 前进 / 后退导航箭头（`forward == false` 为 `←`，`true` 为 `→`）。
@@ -75,9 +75,9 @@ pub fn nav_arrow(
     clip: Rect,
 ) {
     let icon = if forward {
-        LucideIcon::ArrowRight
+        UiIcon::ArrowRight
     } else {
-        LucideIcon::ArrowLeft
+        UiIcon::ArrowLeft
     };
-    lucide(frame, icon, center, 14.5, color, clip);
+    ui(frame, icon, center, 14.5, color, clip);
 }

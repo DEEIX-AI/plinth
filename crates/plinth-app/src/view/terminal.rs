@@ -523,7 +523,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     }
     let center = (maximize.x + BUTTON / 2.0, maximize.y + BUTTON / 2.0);
     if app.terminal.maximized {
-        icons::shrink(frame, center, p.text_muted, header);
+        icons::with_emphasized(true, || {
+            icons::shrink(frame, center, p.text_muted, header);
+        });
     } else {
         icons::expand(frame, center, p.text_muted, header);
     }

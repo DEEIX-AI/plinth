@@ -313,6 +313,11 @@ impl App {
         self.config.ui_tab_style.unwrap_or_default()
     }
 
+    /// 界面图标风格（智能 / 线性 / 填充），默认智能。
+    pub(crate) fn effective_icon_style(&self) -> plinth_config::IconStyle {
+        self.config.ui_icon_style.unwrap_or_default()
+    }
+
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
     pub(crate) fn tab_strip_shown(&self) -> bool {
         if self.window.standalone_doc || self.editor.tabs().is_empty() {

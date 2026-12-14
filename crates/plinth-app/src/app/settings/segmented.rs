@@ -41,6 +41,10 @@ impl App {
                 .iter()
                 .position(|&s| s == self.effective_tab_style())
                 .unwrap_or(0),
+            Setting::IconStyle => plinth_config::IconStyle::ALL
+                .iter()
+                .position(|&s| s == self.effective_icon_style())
+                .unwrap_or(0),
             Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
@@ -229,6 +233,11 @@ impl App {
             Setting::TabStyle => {
                 if let Some(&choice) = plinth_config::TabStyle::ALL.get(index) {
                     self.set_tab_style(choice);
+                }
+            }
+            Setting::IconStyle => {
+                if let Some(&choice) = plinth_config::IconStyle::ALL.get(index) {
+                    self.set_icon_style(choice);
                 }
             }
             Setting::TreeMenuStyle => {

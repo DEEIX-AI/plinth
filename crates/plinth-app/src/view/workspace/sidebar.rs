@@ -89,7 +89,9 @@ pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
     let hovered = app.shell_hovered(button, app.layout.window);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
     draw_button(frame, p, button, app.layout.window, hovered, open);
-    icons::menu(frame, center(button), p.text_muted, button);
+    icons::with_emphasized(open, || {
+        icons::menu(frame, center(button), p.text_muted, button);
+    });
 }
 
 /// 绘制侧栏开关按钮（独立文档窗口绘制常驻大纲图标；普通工作区绘制侧栏收缩图标）。
@@ -120,14 +122,16 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
         p.text_muted
     };
     if standalone {
-        icons::lucide(
-            frame,
-            super::notebook::outline_tab_icon(app),
-            center(button),
-            15.0,
-            color,
-            button,
-        );
+        icons::with_emphasized(open, || {
+            icons::ui(
+                frame,
+                super::notebook::outline_tab_icon(app),
+                center(button),
+                15.0,
+                color,
+                button,
+            );
+        });
     } else {
         icons::sidebar(frame, center(button), open || sheet_open, color, button);
     }

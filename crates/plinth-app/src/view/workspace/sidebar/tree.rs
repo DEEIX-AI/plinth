@@ -542,14 +542,16 @@ fn draw_tree_entry(
             let angle = open * FRAC_PI_2;
             icons::chevron_turned(frame, (x + 5.0, cy), 4.8, angle, chevron_color, clip);
         } else if entry.pinned {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Pin,
-                (x + 5.0, cy),
-                10.5,
-                p.accent.alpha(0.85),
-                clip,
-            );
+            icons::with_emphasized(true, || {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Pin,
+                    (x + 5.0, cy),
+                    10.5,
+                    p.accent.alpha(0.85),
+                    clip,
+                );
+            });
         }
     } else {
         if entry.kind == EntryKind::Dir {
@@ -559,12 +561,14 @@ fn draw_tree_entry(
 
         x += 14.0;
 
-        if entry.kind == EntryKind::Dir {
-            let top = (cy - 6.0).round();
-            icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
-        } else {
-            draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
-        }
+        icons::with_emphasized(selected, || {
+            if entry.kind == EntryKind::Dir {
+                let top = (cy - 6.0).round();
+                icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
+            } else {
+                draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
+            }
+        });
     }
     if entry.symlink {
         let bg = background.map_or(side_bg, |c| over(side_bg, c));
@@ -678,14 +682,16 @@ fn draw_tree_entry(
     }
 
     if show_pin_right {
-        icons::lucide(
-            frame,
-            icons::LucideIcon::Pin,
-            (tree.right() - 18.0, cy),
-            10.5,
-            p.accent.alpha(0.85),
-            clip,
-        );
+        icons::with_emphasized(true, || {
+            icons::ui(
+                frame,
+                icons::UiIcon::Pin,
+                (tree.right() - 18.0, cy),
+                10.5,
+                p.accent.alpha(0.85),
+                clip,
+            );
+        });
     }
 
     if show_actions && let Some(row_idx) = index {
@@ -699,18 +705,18 @@ fn draw_tree_entry(
                 (
                     plus_rect,
                     crate::app::TreeRowAction::NewNote,
-                    icons::LucideIcon::Plus,
+                    icons::UiIcon::Plus,
                 ),
                 (
                     more_rect,
                     crate::app::TreeRowAction::More,
-                    icons::LucideIcon::Ellipsis,
+                    icons::UiIcon::Ellipsis,
                 ),
             ] {
                 let btn_hovered = app.pointer.hover == Hover::TreeRowAction(row_idx, action);
                 draw_button(frame, p, btn_rect, clip, btn_hovered, false);
                 let icon_color = if btn_hovered { p.text } else { p.text_muted };
-                icons::lucide(frame, icon, center(btn_rect), 13.0, icon_color, clip);
+                icons::ui(frame, icon, center(btn_rect), 13.0, icon_color, clip);
                 row_actions.push((btn_rect.intersect(clip), row_idx, action));
             }
         }

@@ -230,7 +230,7 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
         let file_key = entry.icon_file;
         let icon_slot = ui::custom((ICON, band_h), move |frame, rect, clip| {
             let cy = ((basis.baseline(rect, size) - optical) * 2.0).round() / 2.0;
-            match &icon_hit {
+            crate::icons::with_emphasized(is_selected, || match &icon_hit {
                 // 命令使用写作命令的图标。
                 Some(Hit::Command(command)) => {
                     let center = (rect.x + ICON / 2.0, cy);
@@ -276,7 +276,7 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
                     let at = (rect.x + (ICON - iw) / 2.0, cy - ih / 2.0);
                     crate::icons::file(frame, (at.0 + 2.0, at.1 + 0.5), glyph, color, clip);
                 }
-            }
+            });
         });
 
         let mut labels = ui::hstack()
