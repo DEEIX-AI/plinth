@@ -5,8 +5,8 @@
 <h1 align="center">Plinth</h1>
 
 <p align="center">
-  <b>本地优先的 Markdown 写作应用，支持 Rust 原生渲染和实时排版。</b><br />
-  目录即磁盘真实文件夹，所见即所得实时排版，内置 YAML 属性、全文快搜与多格式参考资料预览。
+  <b>本地优先的 Markdown 写作应用，支持 Rust 原生渲染与实时排版。</b><br />
+  自带个人工作区，也支持直接打开本地文件夹，配备统一 <code>⌘P</code> 面板、平滑滑动光标与多格式资料预览。
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="./LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-2f6feb" /></a>
+  <a href="./LICENSE"><img alt="v0.0.8 Source: Apache 2.0" src="https://img.shields.io/badge/v0.0.8%20Source-Apache%202.0-2f6feb" /></a>
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
 </p>
@@ -36,15 +36,20 @@
   <a href="#许可证与致谢">许可证</a>
 </p>
 
+> [!NOTE]
+> **关于开源归档与后续版本说明**
+>
+> 本仓库公开源码停留在 **`v0.0.8`**（遵循 Apache License 2.0 协议），不再接受新的代码 Pull Request。从 `v0.1.0` 起，Plinth 的后续开发已转为独立闭源维护；最新安装包（含 Beta 与正式版）及应用内自动更新仍会持续发布在本仓库的 [Releases](https://github.com/DEEIX-AI/plinth/releases) 页面。欢迎继续通过 [Issues](https://github.com/DEEIX-AI/plinth/issues) 反馈问题与建议。
+
 <p align="center">
   <img src="./.github/assets/zh/readme-home.webp" width="100%" alt="Plinth 主页视图：左侧展示「声音与声学工作台」中文目录树，主区以叠放纸页文件夹与卡片呈现声学、录音史、乐理与 DSP 笔记。" />
 </p>
 
 ## 为什么选择 Plinth
 
-**笔记永远只是普通 `.md` 文件。** 直接打开电脑上的任意本地目录即可开始写作，无需注册账号、不设专有数据库、没有云端锁定。配合 Git、iCloud 云盘或你习惯的任何同步工具，数据所有权始终留在自己手里。
+**笔记永远只是普通 `.md` 文件。** 首次启动即自动准备好自带中文 `Welcome.md` 的**个人工作区**，也可随时直接打开电脑上的任意文件夹开始写作——不复制文件、不迁移数据、不在你的文件夹里留下隐藏配置。配合 Git、iCloud 云盘或任意同步工具，数据始终由你掌控。
 
-**Rust 原生渲染。** 自研 CPU 光栅化引擎直接绘制编辑器，macOS 上使用 `IOSurface`。
+**Rust 原生渲染与跟手微交互。** 自研 CPU 光栅化引擎直接绘制编辑器（macOS 上写入 `IOSurface`），配备指数平滑滑动的硬件级光标、菜单胶囊滑动高亮与窄窗侧栏浮动抽屉切换。
 
 **所见即所得的书写体验，保存标准干净的 Markdown。** 标题、提示块、LaTeX 公式、Mermaid 图表、表格与 `[[WikiLink]]` 双链在同一视图内实时排版；同时针对中文 IME 连续录入和网页表格/富文本粘贴做了深度保真适配。
 
@@ -54,9 +59,9 @@
 
 ## 核心功能
 
-### 纸页式卡片主页与真实文件夹
+### 个人工作区与本地文件夹
 
-打开本地文件夹即自动生成纸页式卡片主页：子目录呈现为可悬停展开的纸页文件夹，单篇笔记展示正文摘要。支持可折叠侧栏、文件夹前进/后退历史导航以及 iCloud 同步状态徽标，无需导入迁移，文件就在原处。
+通过侧栏顶部的下拉菜单在内置**个人工作区**与任意本地文件夹间自由切换，不复制文件、也不往你的目录写入隐藏配置。支持纸页式卡片主页、按工作区隔离的私有置顶笔记、窄窗点击按钮滑出浮动侧栏抽屉、紧凑/舒适双密度排版、正文左侧可收起页内目录，并在**设置 › 工作区**统一管理各目录。
 
 ### 实时排版写作与 YAML 属性面板
 
@@ -71,14 +76,14 @@
 - **双链与跳转**：支持 `[[WikiLink]]` 与标准 Markdown 链接跳转，遇到同名笔记时弹出候选消歧，并维护反链索引。
 - **中文写作友好**：原生适配中文输入法（IME）组字光标定位、中英文自动间距、标点挤压、真粗体与网页表格/富文本高保真粘贴。
 
-### 极速全文检索与内置主题
+### 统一 `⌘P` 命令面板与外观体验
 
 <p align="center">
-  <img src="./.github/assets/zh/readme-search-dark.webp" width="100%" alt="Plinth 深色主题下的 Cmd+P 快速检索弹窗：搜索「泛音」跨目录命中声学、律制与乐理笔记，右侧同步预览命中正文。" />
+  <img src="./.github/assets/zh/readme-search-dark.webp" width="100%" alt="Plinth 深色主题下的 Cmd+P 统一检索面板。" />
 </p>
 
-- **`⌘P` 全文快速检索**：毫秒级搜索笔记标题与正文内容，右侧实时预览命中笔记正文，一键直达。
-- **六套内置主题**，浅色和深色各三套。界面支持简体中文和英文，也支持触控板缩放及触屏手势。
+- **单栏居中统一面板（`⌘P`）**：在一个干净的居中列表内同时搜索文件、最近文档、编辑器命令与设置项；支持中文全拼与拼音首字母模糊匹配、快捷键徽章提示、布尔开关项面板内直切，以及危险操作回车二次确认。
+- **自定义主题与精细排版**：内置多套浅色与深色预设配色，支持可视化主题定制、字体筛选与排版参数实时调节及一键重置；支持新笔记默认 `# ` 一级标题起笔、Typora 风格 `⌘1–⌘6` 标题快捷键以及超长块级内容折叠。
 
 ### 内置多格式参考资料预览
 
@@ -103,7 +108,18 @@
 
 ## 性能实测
 
-运行 `cargo xtask bench` 可测量启动、内存和编辑延迟。公开分享结果时，请附上构建版本、样本和设备信息。
+运行 `cargo xtask bench` 可测量启动、内存和编辑延迟。
+
+macOS（Apple Silicon）Release 构建参考实测：
+
+| 指标 | 实测耗时 / 占用 | 性能预算 |
+| --- | --- | --- |
+| 启动中位数（3.2 MB 文件） | `159.9 ms` | `200 ms` |
+| 实时 Markdown 键入出帧 p95（0.3 MB 长文档） | `1.5 ms`（`p50 1.19 ms`） | `4 ms` |
+| 实时排版滚动单帧 p95（`README.md`） | `1.6 ms` | `3 ms` |
+| 空载物理内存占用（0.3 MB Markdown / 100 MB 纯文本） | `34.0 MB` / `26.0 MB` | `50 MB` |
+
+公开分享结果时，请附上构建版本、样本和设备信息。
 
 ---
 
@@ -129,9 +145,14 @@
 
 当前安装包的签名状态见发行说明。启动 Plinth 后选「打开目录」，打开现有 `.md` 或新建笔记。保存后可直接从原目录再次打开。也可以直接打开或复制[中文示例工作区（声音与声学工作台）](./docs/public/example-zh)到任意本地目录，试用声学长文、录音设备史、乐理分析、Rust DSP 代码、SVG 波谱图、JSON 路由图与 31 段房间实测 CSV 表格。
 
-联网设置和提交反馈前的脱敏说明见[隐私与反馈](./docs/public/privacy.zh-CN.md)。
+联网设置和提交反馈前的脱敏说明见[隐私与反馈](./docs/privacy.zh-CN.md)。
 
-### 从源码构建与运行
+<details>
+<summary>从源码构建与开发者参考（仅适用于 v0.0.8 开源归档版本）</summary>
+
+> 说明：本仓库源码已归档于 `v0.0.8`，不再接受新的代码 Pull Request；以下命令仅适用于编译与运行 `v0.0.8` 归档源码。
+
+#### 构建与运行
 
 工具链版本由 `rust-toolchain.toml` 自动指定：
 
@@ -146,9 +167,6 @@ cargo run --release -- <笔记目录>      # 打开指定文件夹或 Markdown �
 python3 scripts/dev.py                # 监听改动、自动编译并重启开发版应用
 python3 scripts/dev.py --once         # 仅构建并启动一次
 ```
-
-<details>
-<summary>开发者参考：模块结构、测试与性能基准命令</summary>
 
 #### 常用测试与基准命令
 
@@ -187,6 +205,6 @@ cargo xtask bench                     # 运行启动、内存与滚动性能基�
 
 ## 许可证与致谢
 
-Plinth 基于 [Apache License, Version 2.0](LICENSE) 开源许可发布。
+本仓库中 `v0.0.8` 及之前公开的源码基于 [Apache License, Version 2.0](LICENSE) 发布；从 `v0.1.0` 起发布的闭源安装包适用随应用提供的许可条款。
 
 本项目为独立衍生作品，最初基于 [Winc](https://github.com/DEEIX-AI/Winc)（`Copyright 2026 Chenyme and DEEIX AI`）进行开发与演进。所有原始许可、版权及第三方组件归属声明均完整保留在 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 中。
