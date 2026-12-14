@@ -7,7 +7,7 @@ import test from "node:test";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
-import { formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
+import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -348,4 +348,27 @@ test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versi
       `${relPath} must normalize SemVer prerelease hyphens to ~ with tr`,
     );
   }
+});
+
+test("buildReleasePayload sets target_commitish to release-stub only for cross-repo releases", () => {
+  assert.equal(RELEASE_STUB_BRANCH, "release-stub");
+
+  const crossBeta = buildReleasePayload({
+    tag: "v0.1.0-beta.5",
+    version: "0.1.0-beta.5",
+    body: "notes",
+    isCrossRepo: true,
+  });
+  assert.equal(crossBeta.target_commitish, "release-stub");
+  assert.equal(crossBeta.prerelease, true);
+  assert.equal(crossBeta.draft, true);
+
+  const sameRepoStable = buildReleasePayload({
+    tag: "v0.1.0",
+    version: "0.1.0",
+    body: "notes",
+    isCrossRepo: false,
+  });
+  assert.equal("target_commitish" in sameRepoStable, false);
+  assert.equal(sameRepoStable.prerelease, false);
 });
