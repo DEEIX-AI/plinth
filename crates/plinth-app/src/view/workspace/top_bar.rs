@@ -339,7 +339,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
-            let has_icon = !compact || doc.reading == Some(plinth_editor::Reading::Library);
+            let has_icon = !compact && doc.reading != Some(plinth_editor::Reading::Library);
             let chrome = if has_icon {
                 TAB_CHROME
             } else {
@@ -967,15 +967,13 @@ fn draw_tab(
         frame.rect_clipped(soft, p.tab_strip_hover(), RADIUS_TAB, view);
     }
 
-    // 图标按 `tab_icon_name` 取；写作工作区中的普通文档标签省略文件图标。
+    // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
     let icon_name = tab_icon_name(doc);
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-    let cx = icons::with_emphasized(active, || {
-        if doc.reading == Some(plinth_editor::Reading::Library) {
-            let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
-            super::library::home_icon(frame, c, p.accent, view);
-            icon.0 + icons::FILE_WIDTH + 7.0
-        } else if doc.reading == Some(plinth_editor::Reading::NewTab) && !app.writing_workspace() {
+    let cx = if doc.reading == Some(plinth_editor::Reading::Library) || app.writing_workspace() {
+        tab.x + 12.0
+    } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
+        icons::with_emphasized(active, || {
             icons::new_file(
                 frame,
                 (icon.0 + 1.0, icon.1 - 7.5),
@@ -986,13 +984,13 @@ fn draw_tab(
                 },
                 view,
             );
-            icon.0 + icons::FILE_WIDTH + 7.0
-        } else if app.writing_workspace() {
-            tab.x + 12.0
-        } else {
+        });
+        icon.0 + icons::FILE_WIDTH + 7.0
+    } else {
+        icons::with_emphasized(active, || {
             draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
-        }
-    });
+        })
+    };
     let deleted = doc.is_deleted_on_disk();
     let color = if deleted {
         p.warning
