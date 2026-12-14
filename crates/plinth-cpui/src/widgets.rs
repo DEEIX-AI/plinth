@@ -27,6 +27,7 @@
 //! ```
 
 mod button;
+mod filter_pill;
 mod list_item;
 mod overlay;
 mod search;
@@ -48,6 +49,7 @@ pub use button::{
     Button, ButtonKind, ButtonSpec, IconButton, action_button, action_button_with, dialog_footer,
     dialog_header, paint_button,
 };
+pub use filter_pill::FilterPill;
 pub use list_item::ListItem;
 pub use overlay::{Dialog, Popover};
 pub use search::{SearchBox, SearchChromeState, paint_search_chrome, search_box};
@@ -55,8 +57,8 @@ pub use segmented::{Segmented, paint_segment_track, paint_segmented, segmented};
 pub use select::{Select, SelectState, paint_select, select};
 pub use stepper::{Stepper, StepperParts, StepperState, paint_stepper_chrome, stepper};
 pub use surface::{
-    Badge, BadgeTone, Card, badge, card_surface, chip, paint_badge, paint_card_surface,
-    paint_inset_surface,
+    Badge, BadgeTone, Card, Keycap, badge, card_surface, chip, paint_badge, paint_card_surface,
+    paint_inset_surface, paint_keycap,
 };
 pub use switch::{Switch, SwitchState, paint_switch, switch, switch_row};
 pub use tabs::{TabBar, TabItem};
