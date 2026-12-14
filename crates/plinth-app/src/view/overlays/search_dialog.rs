@@ -87,8 +87,10 @@ fn draw_search_bar(
         let btn = crate::ui::widgets::IconButton::close(PickerPart::ClearSearchInput)
             .button_size(22.0)
             .icon_size(6.5)
+            .hover_color(p.text)
             .build(ctx)
             .bg(p.tab_strip_hover())
+            .hover(|s| s.bg(p.hover))
             .rounded(cr.h * 0.5);
         let clear_hits = crate::ui::render_with_input(frame, ctx.basis, cr, btn, clear_input);
         if let Some(hit_rect) = clear_hits.rect_of(&PickerPart::ClearSearchInput) {
@@ -157,6 +159,11 @@ fn draw_filter_bar(
     let title_on = app.overlays.picker.title_only;
     let aa_color = if title_on { p.accent } else { p.text_muted };
     let mut aa_node = crate::ui::text("Aa")
+        .faux(plinth_render::Faux {
+            bold: true,
+            italic: false,
+            weight: None,
+        })
         .text_size(app.fonts.ui_small)
         .line_height(pill_h)
         .color(aa_color)
@@ -210,34 +217,44 @@ fn draw_filter_bar(
         } else {
             p.text_muted
         };
-        let lead_icon = crate::ui::custom((13.0, pill_h), move |frame, slot, clip| {
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Folder,
-                center(slot),
-                12.5,
-                fg2,
-                clip,
-            );
-        });
+        let mut lead_icon =
+            crate::ui::custom_tinted((13.0, pill_h), fg2, move |frame, slot, clip, color| {
+                icons::lucide(
+                    frame,
+                    icons::LucideIcon::Folder,
+                    center(slot),
+                    12.5,
+                    color,
+                    clip,
+                );
+            });
+        if !scope_active && !folder_open {
+            lead_icon = lead_icon.group_hover("filter-pill", |s| s.text_color(p.text));
+        }
         let trailing: crate::ui::Node<'_, PickerPart> = if scope_active {
             crate::ui::widgets::IconButton::close(PickerPart::ClearFolderScope)
                 .button_size(16.0)
                 .icon_size(5.5)
                 .color(fg2)
+                .hover_color(p.text)
                 .build(ctx)
         } else {
-            crate::ui::custom((10.0, pill_h), move |frame, slot, clip| {
-                let c = center(slot);
-                icons::chevron(
-                    frame,
-                    (c.0, c.1 + 0.5),
-                    5.0,
-                    crate::icons::Direction::Down,
-                    fg2,
-                    clip,
-                );
-            })
+            let mut chev =
+                crate::ui::custom_tinted((10.0, pill_h), fg2, move |frame, slot, clip, color| {
+                    let c = center(slot);
+                    icons::chevron(
+                        frame,
+                        (c.0, c.1 + 0.5),
+                        5.0,
+                        crate::icons::Direction::Down,
+                        color,
+                        clip,
+                    );
+                });
+            if !folder_open {
+                chev = chev.group_hover("filter-pill", |s| s.text_color(p.text));
+            }
+            chev
         };
         let pill2_node =
             crate::ui::widgets::FilterPill::new(shown, PickerPart::ToggleFolderDropdown)
@@ -671,16 +688,23 @@ fn draw_folder_popover(
 
     let theme = p.cpui_theme();
     let ctx = app.ui_ctx(&theme);
-    frame.within(list, |frame| {
-        for idx in 0..total_rows {
-            use crate::ui::{Selectable, Sizable, Widget};
+    let first = (scroll / FOLDER_POPOVER_ROW_H).floor().max(0.0) as usize;
+    let end = (((scroll + list.h) / FOLDER_POPOVER_ROW_H).ceil().max(0.0) as usize).min(total_rows);
+    if first < end {
+        use crate::ui::{Selectable, Sizable, Widget};
 
-            let y = list.y + idx as f32 * FOLDER_POPOVER_ROW_H - scroll;
-            let row = Rect::new(list.x, y, list.w, FOLDER_POPOVER_ROW_H);
-            if row.bottom() <= list.y || row.y >= list.bottom() {
-                continue;
-            }
-            let clip = row.intersect(list);
+        let top_y = list.y + first as f32 * FOLDER_POPOVER_ROW_H - scroll;
+        let rows_rect = Rect::new(
+            list.x,
+            top_y,
+            list.w,
+            (end - first) as f32 * FOLDER_POPOVER_ROW_H,
+        );
+        let row_slot_h = FOLDER_POPOVER_ROW_H - 2.0;
+        let row_slot_w = (list.w - 12.0).max(0.0);
+        let mut rows_tree = crate::ui::vstack::<PickerPart>().w(list.w);
+
+        for idx in first..end {
             let part = PickerPart::SelectFolderOption(idx);
             let selected = idx == app.overlays.picker.folder_selected;
             let is_current = match (idx, app.overlays.picker.scope_folder.as_deref()) {
@@ -710,17 +734,16 @@ fn draw_folder_popover(
                     .unwrap_or("");
                 (icons::LucideIcon::Folder, dir.to_owned())
             };
-            let row_slot = row.inset(6.0, 1.0);
             let check_w = if is_current { 22.0 } else { 10.0 };
-            let room = (row_slot.w - check_w - 28.0).max(0.0);
+            let room = (row_slot_w - check_w - 28.0).max(0.0);
             let shown = ellipsize(frame, &label_text, app.fonts.ui_small, room).into_owned();
             let icon_color = if is_current { p.accent } else { p.text_muted };
-            let leading = crate::ui::custom((14.0, row_slot.h), move |frame, slot, clip| {
+            let leading = crate::ui::custom((14.0, row_slot_h), move |frame, slot, clip| {
                 icons::lucide(frame, icon, center(slot), 13.0, icon_color, clip);
             });
             let mut item = crate::ui::widgets::ListItem::new(shown, part)
                 .small()
-                .height(row_slot.h)
+                .height(row_slot_h)
                 .px(8.0)
                 .gap(6.0)
                 .radius(6.0)
@@ -730,27 +753,42 @@ fn draw_folder_popover(
             if is_current {
                 let accent = p.accent;
                 item = item.trailing(crate::ui::custom(
-                    (12.0, row_slot.h),
+                    (12.0, row_slot_h),
                     move |frame, slot, clip| {
                         icons::check(frame, center(slot), 4.0, accent, clip);
                     },
                 ));
             }
-            let item_hits = crate::ui::render_with_input(
+            rows_tree = rows_tree.child(
+                crate::ui::box_()
+                    .w_full()
+                    .h(FOLDER_POPOVER_ROW_H)
+                    .flex_shrink(0.0)
+                    .px(6.0)
+                    .py(1.0)
+                    .child(item.build(ctx)),
+            );
+        }
+
+        let list_hits = frame.within(list, |frame| {
+            crate::ui::render_with_input(
                 frame,
                 ctx.basis,
-                row_slot,
-                item.build(ctx),
-                app.picker_ui_input_in(clip),
-            );
-            if let Some(hit_rect) = item_hits.rect_of(&part) {
+                rows_rect,
+                rows_tree,
+                app.picker_ui_input_in(list),
+            )
+        });
+        for idx in first..end {
+            let part = PickerPart::SelectFolderOption(idx);
+            if let Some(hit_rect) = list_hits.rect_of(&part) {
                 let clipped_hit = hit_rect.intersect(list);
                 if clipped_hit.w > 0.0 && clipped_hit.h > 0.0 {
                     pop_hits.push((clipped_hit, part));
                 }
             }
         }
-    });
+    }
 
     // 下拉框其余区域吸收点击，弹框其余空白处关闭下拉框。
     pop_hits.push((pop, PickerPart::FolderDropdownNoop));

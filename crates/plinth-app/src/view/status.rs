@@ -55,16 +55,12 @@ pub(in crate::view) fn draw_status_pill_alpha(
         return;
     }
     let covered = frame.covered(pill, r);
-    let shadow = Color::hex(0x000000).alpha((if p.dark { 0.18 } else { 0.032 }) * alpha);
+    let shadow = p.floating_pill_shadow(alpha);
     frame.within(clip, |frame| {
         frame.shadow(pill, r, 4.0, 1.0, shadow, Some(covered));
     });
     let bg = p.popup_bg.alpha(0.96 * alpha);
-    let border = if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.085)
-    } else {
-        Color::hex(0x000000).alpha(0.062)
-    };
+    let border = p.floating_pill_border();
     frame.rect_clipped(pill, bg, r, draw_clip);
     let outline = icons::rounded_outline(
         pill.x + 0.5,

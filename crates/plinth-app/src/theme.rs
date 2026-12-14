@@ -214,6 +214,53 @@ impl Palette {
         ink.alpha(if self.dark { 0.085 } else { 0.058 })
     }
 
+    /// 写作侧栏搜索触发胶囊叠在 `side_bg` 之上的柔和叠加底色。
+    pub(crate) fn sidebar_search_bg(&self, hovered: bool) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        let alpha = match (self.dark, hovered) {
+            (true, true) => 0.09,
+            (true, false) => 0.055,
+            (false, true) => 0.056,
+            (false, false) => 0.036,
+        };
+        ink.alpha(alpha)
+    }
+
+    /// 大纲栏纵向缩进引导线（`active = false`）或焦点边框（`active = true`）语义颜色。
+    pub(crate) fn outline_guide(&self, active: bool) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        let alpha = match (self.dark, active) {
+            (true, true) => 0.15,
+            (true, false) => 0.07,
+            (false, true) => 0.12,
+            (false, false) => 0.065,
+        };
+        ink.alpha(alpha)
+    }
+
+    /// 写作状态微胶囊的高斯柔影颜色。
+    pub(crate) fn floating_pill_shadow(&self, alpha: f32) -> Color {
+        Color::hex(0x000000).alpha((if self.dark { 0.18 } else { 0.032 }) * alpha)
+    }
+
+    /// 写作状态微胶囊的外沿 `1 px` 描边颜色。
+    pub(crate) fn floating_pill_border(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.085 } else { 0.062 })
+    }
+
     /// 顶栏、侧栏工具条与文档操作区静息状态下的克制中性图标色（悬停或激活时抬升为 `self.text`）。
     pub(crate) fn chrome_icon(&self) -> Color {
         let ink = if self.dark {

@@ -138,17 +138,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
-        let fill = if p.dark {
-            over(
-                side_bg,
-                Color::hex(0xFFFFFF).alpha(if hovered { 0.09 } else { 0.055 }),
-            )
-        } else {
-            over(
-                side_bg,
-                Color::hex(0x000000).alpha(if hovered { 0.056 } else { 0.036 }),
-            )
-        };
+        let fill = over(side_bg, p.sidebar_search_bg(hovered));
         frame.rect_clipped(search, fill, 8.0, clip);
         let cy = center(search).1;
         let icon_color = if hovered { p.text } else { p.text_dim };
@@ -413,7 +403,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
         t!("workspace-sidebar-documents"),
         max_title_right,
         collapsed,
-        in_exp || app.shell_hovered(exp, clip),
+        in_exp,
     );
     if !show_tools {
         return;

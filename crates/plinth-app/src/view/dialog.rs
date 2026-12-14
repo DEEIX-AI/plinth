@@ -98,7 +98,8 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
 /// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮。
 fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
-    let node = widgets::dialog_header(&app.palette, app.fonts.ui, title, DialogPart::Close);
+    let theme = app.palette.cpui_theme();
+    let node = widgets::dialog_header(&theme, app.fonts.ui, title, DialogPart::Close);
     let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
@@ -145,8 +146,9 @@ fn render_dialog_footer(
         layout.cancel.h,
     );
     let normalized = error.map(|e| Cow::Owned(e.split_whitespace().collect::<Vec<_>>().join(" ")));
+    let theme = app.palette.cpui_theme();
     let node = widgets::dialog_footer(
-        &app.palette,
+        &theme,
         (app.fonts.ui, app.fonts.ui_small),
         normalized,
         ButtonSpec {

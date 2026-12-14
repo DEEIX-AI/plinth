@@ -8,9 +8,9 @@ pub(crate) use plinth_cpui::{
     HitMap, InputModality, LaidOut, Node, PaintRefinement, PointPlacement, PopoverOptions,
     ScrollMetrics, ScrollbarSpec, Selectable, Sizable, Size, SubmenuPlacement, SurfaceCache,
     TextAlign, TextBasis, UiCtx, VisibleWindow, Widget, box_, clamp_rect, custom, custom_measured,
-    divider, fit_text, hstack, hstack_rev, layout, place_at_point, place_below_or_above,
-    place_submenu, render, render_dirty, render_dirty_with_input, render_with_input, spacer, text,
-    truncate_end, truncate_middle, vdivider, virtual_list, vstack,
+    custom_tinted, divider, fit_text, hstack, hstack_rev, layout, place_at_point,
+    place_below_or_above, place_submenu, render, render_dirty, render_dirty_with_input,
+    render_with_input, spacer, text, truncate_end, truncate_middle, vdivider, virtual_list, vstack,
 };
 
 /// 由界面字号与字体度量构造 [`TextBasis`]。
@@ -22,95 +22,15 @@ pub(crate) fn text_basis(ui_size: f32, metrics: plinth_render::Metrics) -> TextB
     }
 }
 
-/// 将应用主题 [`crate::theme::Palette`] 注入到 `plinth-cpui` 通用组件的薄适配封装。
+/// 注入主题后的 `plinth-cpui` 通用组件重导出入口。
 pub(crate) mod widgets {
-    use std::borrow::Cow;
-
-    use crate::theme::Palette;
-    use plinth_cpui::Node;
     #[allow(unused_imports)]
     pub(crate) use plinth_cpui::widgets::{
         Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Card, Checkbox, Dialog, FilterPill,
         IconButton, Keycap, ListItem, Popover, SearchBox, SearchChromeState, Segmented, Select,
         SelectState, Stepper, StepperParts, StepperState, Switch, SwitchState, TabBar, TabItem,
-        chevron, chip, field_slot, paint_badge, paint_button, paint_card_surface,
-        paint_inset_surface, paint_keycap, paint_search_chrome, paint_segment_track,
-        paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
+        chevron, chip, dialog_footer, dialog_header, field_slot, paint_badge, paint_button,
+        paint_card_surface, paint_inset_surface, paint_keycap, paint_search_chrome,
+        paint_segment_track, paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
     };
-
-    /// 构造对话框标准标题栏。
-    pub(crate) fn dialog_header<'a, A>(
-        p: &Palette,
-        size: f32,
-        title: impl Into<Cow<'a, str>>,
-        close_action: A,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::dialog_header(&p.cpui_theme(), size, title, close_action)
-    }
-
-    /// 构造对话框标准底部操作栏。
-    pub(crate) fn dialog_footer<'a, A>(
-        p: &Palette,
-        sizes: (f32, f32),
-        error: Option<Cow<'a, str>>,
-        cancel: ButtonSpec<'a, A>,
-        confirm: ButtonSpec<'a, A>,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::dialog_footer(&p.cpui_theme(), sizes, error, cancel, confirm)
-    }
-
-    /// 构造声明式胶囊状态徽标节点。
-    #[allow(dead_code)]
-    pub(crate) fn badge<'a, A>(
-        p: &Palette,
-        size: f32,
-        height: f32,
-        label: impl Into<Cow<'a, str>>,
-        tone: BadgeTone,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::badge(&p.cpui_theme(), size, height, label, tone)
-    }
-
-    /// 构造声明式卡片底面容器节点。
-    #[allow(dead_code)]
-    pub(crate) fn card_surface<'a, A>(p: &Palette, child: Node<'a, A>) -> Node<'a, A> {
-        plinth_cpui::widgets::card_surface(&p.cpui_theme(), child)
-    }
-
-    /// 构造声明式滑动开关节点。
-    #[allow(dead_code)]
-    pub(crate) fn switch<'a, A>(
-        p: &Palette,
-        width: f32,
-        height: f32,
-        state: SwitchState,
-        action: A,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::switch(&p.cpui_theme(), width, height, state, action)
-    }
-
-    /// 构造声明式胶囊分段选择器。
-    #[allow(dead_code)]
-    pub(crate) fn segmented<'a, A>(
-        p: &Palette,
-        size: f32,
-        labels: &[&'a str],
-        active: usize,
-        hovered: Option<usize>,
-        make_action: impl FnMut(usize) -> A,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::segmented(&p.cpui_theme(), size, labels, active, hovered, make_action)
-    }
-
-    /// 构造声明式下拉选择器 / 子页面触发器节点。
-    #[allow(dead_code)]
-    pub(crate) fn select<'a, A>(
-        p: &Palette,
-        size: f32,
-        width: f32,
-        state: SelectState<'a>,
-        action: A,
-    ) -> Node<'a, A> {
-        plinth_cpui::widgets::select(&p.cpui_theme(), size, width, state, action)
-    }
 }

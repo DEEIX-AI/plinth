@@ -5,7 +5,7 @@
 //! （`view/dialog.rs`）相同。布局与可点击区域由 [`crate::ui`] 自动计算和收集。
 
 use super::*;
-use crate::app::{AlertPart, InAppAlert};
+use crate::app::{AlertLayoutKey, AlertPart, InAppAlert};
 use crate::ui::widgets::{Button, Checkbox};
 use crate::ui::{self, ButtonVariants, FluentBuilder, Node, Widget};
 
@@ -36,11 +36,41 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let max_w = DIALOG_W.min(window.w - 32.0).max(160.0);
     let min_w = MIN_W.min(max_w);
     let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let key = AlertLayoutKey {
+        min_w: min_w.to_bits(),
+        max_w: max_w.to_bits(),
+        checked: alert.checked,
+        dark: p.dark,
+        editor_bg: AlertLayoutKey::color_bits(p.editor_bg),
+        text: AlertLayoutKey::color_bits(p.text),
+        accent: AlertLayoutKey::color_bits(p.accent),
+        hover: AlertLayoutKey::color_bits(p.hover),
+        font_ui: app.fonts.ui.to_bits(),
+        font_small: app.fonts.ui_small.to_bits(),
+        scale: frame.scale().to_bits(),
+    };
+    let cache_hit = alert
+        .layout_cache
+        .as_ref()
+        .is_some_and(|(cached_key, _)| *cached_key == key);
+    if !cache_hit {
+        let tree = build_card(app, alert, min_w, max_w);
+        let laid = ui::layout(frame, basis, (None, None), tree);
+        if let Some(alert) = app.overlays.alert.as_mut() {
+            alert.layout_cache = Some((key, laid));
+            #[cfg(test)]
+            {
+                alert.layout_builds += 1;
+            }
+        }
+    }
 
-    let frame_input: ui::FrameInput<'_, AlertPart> = app.ui_input();
-    let tree = build_card(app, alert, min_w, max_w);
-    let laid = ui::layout(frame, basis, (None, None), tree);
-    let (width, height) = laid.root_size();
+    let (width, height) = app
+        .overlays
+        .alert
+        .as_ref()
+        .and_then(|a| a.layout_cache.as_ref())
+        .map_or((min_w, 120.0), |(_, laid)| laid.root_size());
     let width = width.round();
     let height = height.round();
     let card = Rect::new(
@@ -50,15 +80,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         height,
     );
 
+    let p = &app.palette;
     let fade = match app.motion.alert_card.motion {
         Some((true, clock)) => dialog_curve(true, clock).0,
         _ => 1.0,
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
-        let hits = laid.paint_with_input(frame, (card.x, card.y), window, frame_input);
-        if let Some(alert) = app.overlays.alert.as_mut() {
-            alert.hits = hits;
+        let frame_input: ui::FrameInput<'_, AlertPart> = app.ui_input();
+        if let Some(alert) = app.overlays.alert.as_mut()
+            && let Some((_, laid)) = alert.layout_cache.as_mut()
+        {
+            alert.hits = laid.repaint_with_input(frame, (card.x, card.y), window, frame_input);
         }
     });
 }

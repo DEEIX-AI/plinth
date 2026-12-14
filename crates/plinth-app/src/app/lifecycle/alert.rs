@@ -61,6 +61,28 @@ impl AlertButton {
 /// 不做任何事。
 type AlertDone = Box<dyn Fn(usize, bool) -> Option<UserEvent>>;
 
+/// 提示框卡片 [`crate::ui::LaidOut`] 复用缓存键（覆盖视口限制、勾选状态与主题/字号令牌）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlertLayoutKey {
+    pub min_w: u32,
+    pub max_w: u32,
+    pub checked: bool,
+    pub dark: bool,
+    pub editor_bg: [u32; 4],
+    pub text: [u32; 4],
+    pub accent: [u32; 4],
+    pub hover: [u32; 4],
+    pub font_ui: u32,
+    pub font_small: u32,
+    pub scale: u32,
+}
+
+impl AlertLayoutKey {
+    pub(crate) fn color_bits(c: plinth_render::Color) -> [u32; 4] {
+        [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
+    }
+}
+
 /// 窗口里画出来的提示框（没有系统提示框时）。
 pub(crate) struct InAppAlert {
     /// 粗体的主句。
@@ -75,6 +97,11 @@ pub(crate) struct InAppAlert {
     pub checked: bool,
     /// 本帧声明式绘制产出的可点击命中表。
     pub hits: crate::ui::HitMap<AlertPart>,
+    /// 跨帧复用的声明式布局结果（鼠标悬停帧免重跑 Taffy）。
+    pub layout_cache: Option<(AlertLayoutKey, crate::ui::LaidOut<'static, AlertPart>)>,
+    /// 记录布局重建次数（供单测验证悬停帧零重排）。
+    #[cfg(test)]
+    pub layout_builds: usize,
     done: AlertDone,
 }
 
@@ -201,6 +228,9 @@ impl App {
             suppression: suppression.map(|(text, _)| text.to_owned()),
             checked: suppression.is_some_and(|(_, checked)| checked),
             hits: crate::ui::HitMap::default(),
+            layout_cache: None,
+            #[cfg(test)]
+            layout_builds: 0,
             done: Box::new(done),
         });
         self.set_hover(Hover::None);

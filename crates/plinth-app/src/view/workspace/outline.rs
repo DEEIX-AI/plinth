@@ -340,11 +340,7 @@ fn draw_note_headings(
         .partition_point(|row| row.top + row.height <= scroll);
     let p = &app.palette;
     let items = &app.panels.outline.items;
-    let guide_color = if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.07)
-    } else {
-        Color::hex(0x000000).alpha(0.065)
-    };
+    let guide_color = p.outline_guide(false);
     let focused = app.focus == Focus::Outline;
     let side_bg = if app.in_document_outline() {
         p.editor_bg
@@ -404,11 +400,7 @@ fn draw_note_headings(
                     let ring = pill.inset(0.625, 0.625);
                     let outline_path =
                         icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
-                    let border = if p.dark {
-                        Color::hex(0xFFFFFF).alpha(0.15)
-                    } else {
-                        Color::hex(0x000000).alpha(0.12)
-                    };
+                    let border = p.outline_guide(true);
                     frame.stroke(&outline_path, 1.25, border, list);
                 }
             }

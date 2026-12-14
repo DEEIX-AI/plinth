@@ -557,6 +557,7 @@ fn notebook_workspace_popup_shows_hover_close_and_removes_unused_folder() {
 
     let mut app = app_with(&current.join("note.md"), false);
     app.state.notebook_workspaces = vec![folder_a.clone(), folder_b.clone()];
+    app.state.pinned_folders = vec![folder_a.clone()];
     paint(&mut app);
 
     let btn = app.panels.sidebar.navigation.folder_menu;
@@ -779,6 +780,83 @@ fn peek_sheet_suppresses_underlying_chrome_hover_outside_sheet_only() {
     assert!(
         app.shell_hovered(sb, app.layout.window),
         "peek sheet must keep sidebar_button hoverable"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证提示框在鼠标悬停移动时通过 [`crate::ui::LaidOut::repaint_with_input`] 直接复用布局缓存，
+/// 仅在勾选状态等布局关键字段变化时才重新运行 Taffy 布局。
+#[test]
+fn alert_caches_laid_out_across_hover_and_rebuilds_on_checkbox_toggle() {
+    use crate::app::{AlertButton, AlertPart};
+
+    let dir = search_folder("alert-laidout-cache");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nhello\n").unwrap();
+    let mut app = app_with(&note, false);
+    paint(&mut app);
+
+    assert!(app.present_alert(
+        "Unsaved changes",
+        "Discard edits?",
+        vec![AlertButton::new("Discard"), AlertButton::cancel("Cancel"),],
+        Some(("Don't ask again", false)),
+        |_, _| None,
+    ));
+
+    // 第 1 帧首次构造布局缓存。
+    paint(&mut app);
+    let builds_after_frame1 = app.overlays.alert.as_ref().unwrap().layout_builds;
+    assert_eq!(builds_after_frame1, 1);
+
+    let btn0 = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&AlertPart::Button(0))
+        .expect("alert primary button hit registered");
+    let check_rect = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&AlertPart::Checkbox)
+        .expect("alert checkbox hit registered");
+
+    // 第 2 帧指针悬停到按钮：复用已有 LaidOut，不得触发二次 Taffy 布局。
+    app.on_mouse_move(btn0.x + btn0.w * 0.5, btn0.y + btn0.h * 0.5);
+    paint(&mut app);
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().layout_builds,
+        1,
+        "hover repaint must reuse cached LaidOut without relayout"
+    );
+    assert_eq!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .hits
+            .rect_of(&AlertPart::Button(0)),
+        Some(btn0)
+    );
+
+    // 点击勾选框改变 checked 状态：缓存键失效，触发重建。
+    app.on_mouse_move(
+        check_rect.x + check_rect.w * 0.5,
+        check_rect.y + check_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.overlays.alert.as_ref().unwrap().checked);
+    paint(&mut app);
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().layout_builds,
+        2,
+        "checkbox state change should rebuild alert LaidOut once"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -618,7 +618,41 @@ fn draw_level(
                     );
                 }));
             }
-            if workspace_pinned && !(hovered && remove_idx.is_some()) {
+            if let Some(idx) = remove_idx {
+                let mut tail = ui::hstack()
+                    .w(24.0)
+                    .h_full()
+                    .items_center()
+                    .justify_end()
+                    .flex_shrink(0.0);
+                if workspace_pinned && !hovered {
+                    tail = tail.child(ui::custom(
+                        (16.0, band_title_h),
+                        move |frame, slot, clip| {
+                            let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
+                            let cy = icon_center_y(app, row_ref, size);
+                            icons::lucide(
+                                frame,
+                                crate::icons::LucideIcon::Pin,
+                                (slot.right() - 7.0, cy),
+                                12.0,
+                                dim,
+                                clip,
+                            );
+                        },
+                    ));
+                } else {
+                    let close_btn =
+                        crate::ui::widgets::IconButton::close(PopupHit::RemoveWorkspace(idx))
+                            .small()
+                            .button_size(20.0)
+                            .icon_size(6.5)
+                            .visible_on_group_hover("folder-row")
+                            .build(ctx);
+                    tail = tail.child(close_btn);
+                }
+                band = band.child(tail);
+            } else if workspace_pinned {
                 band = band.child(ui::custom(
                     (16.0, band_title_h),
                     move |frame, slot, clip| {
@@ -634,24 +668,6 @@ fn draw_level(
                         );
                     },
                 ));
-            }
-
-            if let Some(idx) = remove_idx {
-                let close_btn =
-                    crate::ui::widgets::IconButton::close(PopupHit::RemoveWorkspace(idx))
-                        .small()
-                        .button_size(20.0)
-                        .icon_size(6.5)
-                        .visible_on_group_hover("folder-row")
-                        .build(ctx);
-                band = band.child(
-                    ui::hstack()
-                        .h_full()
-                        .pl(4.0)
-                        .items_center()
-                        .flex_shrink(0.0)
-                        .child(close_btn),
-                );
             }
 
             let mut row_node = ui::box_()
