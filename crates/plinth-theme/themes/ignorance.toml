@@ -16,6 +16,8 @@ surface_gap = 0
 sidebar_inset = 8
 sidebar_radius = 14
 tree_radius = 8
+tree_selection_inset = 8
+tree_selection_shadow = false
 tree_row_height = 34
 tree_icons = true
 compact_search = true
@@ -132,6 +134,7 @@ status_bar_bg = "$card"
 border = "$ink.line"
 folder = "$ink.icon"
 selected = "$ink.selected"
+tree_selected_bg = "$ink.selected"
 hover = "$ink.hover"
 caret = "$ink.caret"
 
@@ -143,6 +146,7 @@ status_bar_bg = "$card"
 border = "$ink.line"
 folder = "$ink.icon"
 selected = "$ink.selected"
+tree_selected_bg = "$ink.selected"
 hover = "$ink.hover"
 caret = "$ink.caret"
 

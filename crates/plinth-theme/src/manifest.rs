@@ -458,6 +458,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         ("sidebar_inset", m.layout.sidebar_inset, 32),
         ("sidebar_radius", m.layout.sidebar_radius, 32),
         ("tree_radius", m.layout.tree_radius, 20),
+        ("tree_selection_inset", m.layout.tree_selection_inset, 32),
         ("page_padding", m.layout.page_padding, 100),
     ] {
         bounded(value, &format!("layout.{field}"), 0..=max)?;
@@ -766,12 +767,17 @@ impl Variant {
         };
         let mut palette = Palette::build(tokens);
         let derived_border = palette.border;
+        let mut use_sidebar_bg = false;
+        let mut tree_selected_bg = None;
         let mut tree_selected_text = None;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
             let target = match key.as_str() {
                 "top_bar_bg" => &mut palette.top_bar_bg,
-                "sidebar_bg" => &mut palette.sidebar_bg,
+                "sidebar_bg" => {
+                    use_sidebar_bg = true;
+                    &mut palette.sidebar_bg
+                }
                 "editor_bg" => &mut palette.editor_bg,
                 "status_bar_bg" => &mut palette.status_bar_bg,
                 "tab_fill" => &mut palette.tab_fill,
@@ -787,6 +793,10 @@ impl Variant {
                 "scrim" => &mut palette.scrim,
                 "hover" => &mut palette.hover,
                 "selected" => &mut palette.selected,
+                "tree_selected_bg" => {
+                    tree_selected_bg = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
                 "tree_selected_text" => {
                     tree_selected_text = Some(resolve(value, &field, derived_border)?);
                     continue;
@@ -834,6 +844,8 @@ impl Variant {
         apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
         Ok(ThemeVariant {
             has_inks: !inks.is_empty(),
+            use_sidebar_bg,
+            tree_selected_bg,
             tree_selected_text,
             backdrop,
             palette,

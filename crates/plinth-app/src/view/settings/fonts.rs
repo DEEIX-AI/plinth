@@ -275,12 +275,15 @@ fn draw_catalog_section(
     let caret = widgets::search_field(
         app,
         frame,
-        sub.search,
         &mut search_field,
-        t!("settings-font-search-placeholder"),
-        search_focused,
-        sub.search_clear,
-        sub.search.right() - 8.0,
+        widgets::SearchField {
+            palette: &app.palette,
+            rect: sub.search,
+            placeholder: t!("settings-font-search-placeholder"),
+            focused: search_focused,
+            clear: sub.search_clear,
+            trailing_limit: sub.search.right() - 8.0,
+        },
     );
     if let Some(s) = app.settings.font_subpage_mut() {
         s.search = search_field;

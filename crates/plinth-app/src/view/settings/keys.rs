@@ -56,12 +56,15 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
     let caret = super::widgets::search_field(
         app,
         frame,
-        search,
         &mut field,
-        placeholder,
-        focused,
-        clear,
-        record.x - 4.0,
+        super::widgets::SearchField {
+            palette: &app.palette,
+            rect: search,
+            placeholder,
+            focused,
+            clear,
+            trailing_limit: record.x - 4.0,
+        },
     );
     app.settings.keys_query = field;
 

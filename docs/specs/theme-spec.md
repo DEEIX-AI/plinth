@@ -95,12 +95,48 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 | `tabs_inside` | 布尔值 | 标签置于卡片内，用户指定的标签样式优先 |
 | `sidebar_inset`、`sidebar_radius` | 各 0–32 | Pastel 的侧栏融入背景。Ignorance 的固定文件侧栏内收 8，圆角 14 |
 | `tree_icons` | 布尔值 | 工作区的文件和文件夹显示图标 |
-| `tree_radius` | 0–20 | 选中行取 `chrome.selected` 填色，圆角 10。值为 0 时选中条铺满行宽，`chrome.tree_selected_text` 可独立设置字色 |
+| `tree_radius` | 0–20 | 选中行圆角 10，0 表示直角 |
+| `tree_selection_inset` | 0–32 | 当前文档选中条左右各留 8，0 表示铺满行宽 |
+| `tree_selection_shadow` | 布尔值 | 当前文档选中条显示阴影 |
 | `tree_row_height` | 24–48 | 写作文件树行高 34，紧凑密度优先 |
 | `compact_search` | 布尔值 | 搜索入口放到工作区名称右侧，空间不足时恢复独立搜索框 |
 | `page_padding` | 0–100 | 文稿单侧内边距 48，最大为当前宽度的 12% |
 
 `[elements.table]` 的 `frame = true` 给横线表格加外框。上下内边距 `padding_y` 为 0–2 em，默认 0.5，按表格字号计算。`[elements.link]` 的 `external_icon = false` 去掉外链图标并释放占用的行宽，链接仍可点击。
+
+### 单独设置文件树
+
+文件树可以单独指定当前文档的底色 `tree_selected_bg` 和文字颜色 `tree_selected_text`。工作区优先采用显式指定的 `sidebar_bg`，未指定时使用写作窗口的底色。设置分类栏的配色独立，编辑卡片的 `surface_inset` 只决定卡片位置。
+
+例如，下面的自适应主题使用直角选中条，两侧各留 8 个逻辑像素。只改 `tree_selection_inset` 就能改变行宽，切换渐变背景也不会给选中条增加阴影。
+
+```toml
+[layout]
+tree_radius = 0
+tree_selection_inset = 8
+tree_selection_shadow = false
+
+[light.chrome]
+tree_selected_bg = "#263c57"
+tree_selected_text = "#ffffff"
+
+[dark.chrome]
+tree_selected_bg = "#344965"
+tree_selected_text = "#f2f6fb"
+```
+
+新清单未覆盖这些样式时，选中条默认圆角 5、左右各留 8、无阴影，底色由强调色和侧栏底色生成。仅指定 `tree_radius` 且省略上述两个布局字段与 `tree_selected_bg` 时沿用早期 v1 行为。此时选中条采用 `chrome.selected`，直角铺满行宽，有渐变时带阴影。
+
+### 组件样式与布局的代码入口
+
+| 需要调整的部分 | 决定样式或位置的代码 | 共用该结果的位置 |
+| --- | --- | --- |
+| 编辑卡片与文件选中条 | [WritingSurface 与 TreeSelectionStyle](../../crates/plinth-app/src/theme/workspace.rs) | 编辑卡片展开、选中行绘制与拖动归位 |
+| 文件树各列 | [TreeColumns](../../crates/plinth-app/src/layout/workspace/sidebar.rs) | 文件名、箭头点击区、图标、重命名、拖动预览与长名称浮层 |
+| 正文宽度和留白 | [ReadingColumn](../../crates/plinth-app/src/layout/workspace.rs) | 正文排版、滚动复用和大纲停靠 |
+| 侧栏搜索按钮 | [Navigation::place_header](../../crates/plinth-app/src/app/workspace/notebook.rs) | 切换工作区、搜索、新建按钮和下方分组 |
+| 设置分类栏 | [SettingsNavStyle](../../crates/plinth-app/src/view/settings.rs) | 背景、图标、选中与悬停、搜索输入、徽标 |
+| 配色选择器 | [ColorwayStrip 与 ColorwayParts](../../crates/plinth-app/src/layout/settings/themes.rs) | 控件量宽、下拉按钮、色样绘制和鼠标命中 |
 
 ### 定义渐变和联动颜色
 

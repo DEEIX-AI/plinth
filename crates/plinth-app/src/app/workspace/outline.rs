@@ -220,11 +220,7 @@ impl App {
         let left_margin = if is_source_mode {
             0.0
         } else {
-            let pad_x = self.markdown_horizontal_padding(area.w);
-            let widest = self.markdown_content_width();
-            let content_w = (area.w - pad_x * 2.0).clamp(1.0, widest).floor();
-            let doc_left = (area.x + (area.w - content_w) / 2.0).round();
-            (doc_left - area.x).max(0.0)
+            (self.markdown_column(area).left - area.x).max(0.0)
         };
 
         let dock_w = (left_margin - DOCK_X_INSET - DOCK_HANDLE_CLEARANCE).min(DOCK_MAX_W);

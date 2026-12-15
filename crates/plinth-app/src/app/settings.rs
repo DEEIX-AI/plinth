@@ -531,7 +531,7 @@ impl App {
             SettingsMeasure::Popup(setting) => {
                 measure(self.fonts.ui, &self.settings_popup_label(setting))
                     + if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
-                        self.colorway_strip_width()
+                        self.colorway_strip().width()
                     } else {
                         0.0
                     }

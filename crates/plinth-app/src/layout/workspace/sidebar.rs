@@ -3,6 +3,45 @@
 use super::*;
 use plinth_i18n::t;
 
+/// 文件树行的水平坐标。折叠箭头、可选图标和名称按列排列，重命名与拖动沿用相同的列。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TreeColumns {
+    pub(crate) disclosure_x: f32,
+    pub(crate) disclosure_size: f32,
+    pub(crate) icon_x: Option<f32>,
+    pub(crate) label_x: f32,
+    hit_left: f32,
+}
+
+impl TreeColumns {
+    const LEADING: f32 = 14.0;
+    const DISCLOSURE_WIDTH: f32 = 14.0;
+    const ICON_SLOT: f32 = 20.0;
+    const HIT_WIDTH: f32 = 16.0;
+
+    pub(crate) fn new(left: f32, depth: usize, notebook: bool, icons: bool) -> Self {
+        let start = left + Self::LEADING + depth as f32 * TREE_INDENT;
+        let icon_x = (!notebook || icons).then_some(start + Self::DISCLOSURE_WIDTH);
+        Self {
+            disclosure_x: start + if notebook { 5.0 } else { 4.0 },
+            disclosure_size: if notebook { 4.8 } else { 6.0 },
+            icon_x,
+            label_x: icon_x.map_or(start + Self::DISCLOSURE_WIDTH + 1.0, |x| {
+                x + Self::ICON_SLOT
+            }),
+            hit_left: start - 4.0,
+        }
+    }
+
+    pub(crate) fn hits_disclosure(self, x: f32) -> bool {
+        (self.hit_left..self.hit_left + Self::HIT_WIDTH).contains(&x)
+    }
+
+    pub(crate) fn link_badge_x(self) -> f32 {
+        self.icon_x.unwrap_or(self.disclosure_x - 5.0) + 2.5
+    }
+}
+
 /// 文件树工具栏上的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeTool {
@@ -215,4 +254,19 @@ pub fn view_tabs(
             (rect, view)
         })
         .collect()
+}
+
+#[test]
+fn tree_icons_shift_the_label_but_not_the_disclosure_target() {
+    for depth in [0, 1, 5] {
+        let plain = TreeColumns::new(8.0, depth, true, false);
+        let icons = TreeColumns::new(8.0, depth, true, true);
+        let start = 8.0 + depth as f32 * TREE_INDENT;
+        assert_eq!(plain.disclosure_x, icons.disclosure_x);
+        assert!(icons.hits_disclosure(plain.disclosure_x));
+        assert!(!icons.hits_disclosure(icons.icon_x.unwrap()));
+        assert_eq!(plain.icon_x, None);
+        assert_eq!(plain.label_x, start + 29.0);
+        assert_eq!(icons.label_x, start + 48.0);
+    }
 }

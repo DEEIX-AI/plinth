@@ -890,7 +890,14 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let original = app.theme_variant().backdrop;
     let rev = app.theme_rev;
     let control = app.settings_layout().row(colors).unwrap().control;
-    assert_eq!(app.colorway_swatches(control).len(), 4);
+    assert_eq!(
+        app.colorway_strip()
+            .layout(control)
+            .unwrap()
+            .swatches()
+            .len(),
+        4
+    );
     click(&mut app, (control.x + 10.0, control.y + control.h * 0.5));
     assert!(app.menu_checked(MenuCommand::ThemeOption(Colorway, 0)));
     assert!(
@@ -903,7 +910,13 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
     for index in [2, 1] {
         let control = app.settings_layout().row(colors).unwrap().control;
-        let hit = app.colorway_swatches(control).nth(index).unwrap();
+        let hit = app
+            .colorway_strip()
+            .layout(control)
+            .unwrap()
+            .swatches()
+            .nth(index)
+            .unwrap();
         click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
         assert_eq!(app.theme_option_index(Colorway), index);
     }

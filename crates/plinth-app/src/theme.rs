@@ -7,6 +7,8 @@
 pub(crate) mod install;
 mod kinds;
 pub(crate) mod registry;
+mod workspace;
+pub(crate) use workspace::{TreeSelectionStyle, WritingSurface};
 
 pub use kinds::*;
 pub use plinth_theme::{DiffShade, readable};

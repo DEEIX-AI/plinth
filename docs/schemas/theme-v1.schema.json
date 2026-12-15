@@ -208,6 +208,14 @@
           "minimum": 0,
           "maximum": 32
         },
+        "tree_selection_inset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "tree_selection_shadow": {
+          "type": "boolean"
+        },
         "tree_icons": {
           "type": "boolean"
         },
@@ -556,6 +564,9 @@
           "$ref": "#/$defs/color"
         },
         "hover": {
+          "$ref": "#/$defs/color"
+        },
+        "tree_selected_bg": {
           "$ref": "#/$defs/color"
         },
         "tree_selected_text": {

@@ -13,7 +13,7 @@ use super::overflow::{
 };
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, NameInput, TreeMotion};
-use crate::layout::{tree_indent_x, tree_row_slot_at_height};
+use crate::layout::tree_row_slot_at_height;
 use crate::view::controls::list::{CHAIN_GAP, FADE_FROM, NAME_FADE};
 
 /// 绘制文件树：选中行和悬停行是内缩的圆角块。
@@ -229,8 +229,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 app.animations_on(),
             );
             app.motion.sidebar_pill.set(pill);
-            let pill_rect = Rect::new(row.x + 8.0, py, (row.w - 16.0).max(0.0), ph);
-            draw_active_row(app, frame, pill_rect, row_clip);
+            draw_active_row(app, frame, Rect::new(row.x, py, row.w, ph), row_clip);
         } else {
             let mut pill = app.motion.sidebar_pill.get();
             pill.reset();
@@ -238,7 +237,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
-    let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
     let mut row_actions = Vec::new();
     let mut gliding_row: Option<(Rect, f32, Option<usize>)> = None;
@@ -250,7 +248,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
             if let Some(entry) = name_input.as_mut() {
-                draw_name_input(app, frame, entry, row, row_clip, shift, &mut ime);
+                draw_name_input(app, frame, entry, row, row_clip, &mut ime);
             }
 
             continue;
@@ -391,13 +389,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             });
         }
         if notebook && active_file_path == Some(entry.path.as_path()) {
-            let pill = Rect::new(
-                moved_row.x + 8.0,
-                moved_row.y + 1.0,
-                (moved_row.w - 16.0).max(0.0),
-                (moved_row.h - 2.0).max(0.0),
-            );
-            draw_active_row(app, frame, pill, tree);
+            draw_active_row(app, frame, moved_row.inset(0.0, 1.0), tree);
         }
         draw_tree_entry(
             app,
@@ -461,7 +453,6 @@ fn draw_tree_entry(
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
-    let shift = -app.panels.tree.scroll_x;
     let ws = app.editor.workspace.as_ref();
     let selected = index.is_some_and(|i| ws.is_some_and(|w| w.is_selected(i)));
     let primary_selected = index.is_some_and(|i| ws.is_some_and(|w| w.selected == Some(i)));
@@ -483,7 +474,8 @@ fn draw_tree_entry(
     // 名称放不下时，底色一直铺到侧栏边缘、右侧不留圆角，看起来像被侧栏边缘截断；
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let depth = entry.depth + app.tree_depth_offset();
-    let label_x = tree_label_x(app, row, depth, shift);
+    let columns = app.tree_columns(row.x, depth);
+    let label_x = columns.label_x;
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
     let side_bg = crate::view::workspace_sidebar_bg(app);
     let badge = app
@@ -538,13 +530,11 @@ fn draw_tree_entry(
         !notebook && badge.is_none() && !show_actions && label_overflows(tree, label_end);
     let pill = if notebook {
         (
-            Rect::new(
-                row.x + 8.0,
-                row.y + 1.0,
-                (row.w - 16.0).max(0.0),
-                (row.h - 2.0).max(0.0),
-            ),
-            [app.active_theme.layout.tree_radius.map_or(5.0, f32::from); 4],
+            row.inset(TreeSelectionStyle::ROW_INSET, 1.0),
+            [app.active_theme
+                .layout
+                .tree_radius
+                .map_or(TreeSelectionStyle::DEFAULT_RADIUS, f32::from); 4],
         )
     } else {
         tree_row_pill(row, overflows)
@@ -576,7 +566,6 @@ fn draw_tree_entry(
         row_color(p, selected, focused, hovered)
     };
 
-    let scroll_x = app.panels.tree.scroll_x;
     let cy = icon_center_y(app, row, app.fonts.ui);
 
     if notebook {
@@ -589,8 +578,10 @@ fn draw_tree_entry(
         };
         let rows = ws.map(|w| w.rows());
         for level in 0..entry.depth {
-            let gx =
-                (row.x + 19.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x).round();
+            let gx = app
+                .tree_columns(row.x, level + depth_offset)
+                .disclosure_x
+                .round();
             if gx >= clip.x && gx < clip.right() {
                 let is_first = index
                     .and_then(|i| rows.map(|r| i == 0 || r[i - 1].depth <= level))
@@ -647,12 +638,6 @@ fn draw_tree_entry(
         frame.stroke(&outline, 1.25, border, clip);
     }
 
-    let mut x = if notebook {
-        row.x + 14.0 + (depth as f32 * TREE_INDENT) - scroll_x
-    } else {
-        tree_indent_x(row.x, depth, scroll_x)
-    };
-
     if notebook {
         let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))
             || app
@@ -669,21 +654,27 @@ fn draw_tree_entry(
                 p.text_dim.alpha(0.75)
             };
             let angle = open * FRAC_PI_2;
-            icons::chevron_turned(frame, (x + 5.0, cy), 4.8, angle, chevron_color, clip);
+            icons::chevron_turned(
+                frame,
+                (columns.disclosure_x, cy),
+                columns.disclosure_size,
+                angle,
+                chevron_color,
+                clip,
+            );
         } else if entry.pinned {
             icons::with_emphasized(true, || {
                 icons::ui(
                     frame,
                     icons::UiIcon::Pin,
-                    (x + 5.0, cy),
+                    (columns.disclosure_x, cy),
                     10.5,
                     p.accent.alpha(0.85),
                     clip,
                 );
             });
         }
-        if app.active_theme.layout.tree_icons == Some(true) {
-            x += 14.0;
+        if let Some(x) = columns.icon_x {
             if entry.kind == EntryKind::Dir {
                 icons::folder(
                     frame,
@@ -705,23 +696,36 @@ fn draw_tree_entry(
     } else {
         if entry.kind == EntryKind::Dir {
             let angle = open * FRAC_PI_2;
-            icons::chevron_turned(frame, (x + 4.0, cy), 6.0, angle, p.text_dim, clip);
+            icons::chevron_turned(
+                frame,
+                (columns.disclosure_x, cy),
+                columns.disclosure_size,
+                angle,
+                p.text_dim,
+                clip,
+            );
         }
 
-        x += 14.0;
-
-        icons::with_emphasized(selected, || {
-            if entry.kind == EntryKind::Dir {
-                let top = (cy - 6.0).round();
-                icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
-            } else {
-                draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
-            }
-        });
+        if let Some(x) = columns.icon_x {
+            icons::with_emphasized(selected, || {
+                if entry.kind == EntryKind::Dir {
+                    let top = (cy - 6.0).round();
+                    icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
+                } else {
+                    draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
+                }
+            });
+        }
     }
     if entry.symlink {
         let bg = background.map_or(side_bg, |c| over(side_bg, c));
-        icons::link_badge(frame, (x + 2.5, cy + 4.0), bg, p.text_muted, clip);
+        icons::link_badge(
+            frame,
+            (columns.link_badge_x(), cy + 4.0),
+            bg,
+            p.text_muted,
+            clip,
+        );
     }
 
     // 名字画到哪里为止：留给云盘角标、置顶图标或悬停操作按钮时让出宽度，其余到侧栏边缘。
@@ -966,7 +970,6 @@ fn draw_name_input(
     entry: &mut NameInput,
     row: Rect,
     row_clip: Rect,
-    shift: f32,
     ime: &mut Option<Rect>,
 ) {
     let p = &app.palette;
@@ -977,7 +980,8 @@ fn draw_name_input(
     // 正在输入的这一行铺一层圆角底色（与其他行的底色一样大），可以看出在编辑哪一行；出错时
     // 底色外加一圈红色细线，出错原因写在底色内右侧，与红线连在一起。不另绘制一个输入框：树里
     // 一行很窄，再套一个框显得拥挤。
-    let text_x = tree_label_x(app, row, depth, shift);
+    let columns = app.tree_columns(row.x, depth);
+    let text_x = columns.label_x;
     let focused = app.focus == Focus::Prompt;
     let (pill, radii) = tree_row_pill(row, false);
     if error.is_some() {
@@ -991,18 +995,16 @@ fn draw_name_input(
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
     if app.notebook_sidebar() && kind == EntryKind::Dir {
-        let x = row.x + 14.0 + depth as f32 * TREE_INDENT + shift;
         icons::chevron_turned(
             frame,
-            (x + 5.0, cy),
-            4.8,
+            (columns.disclosure_x, cy),
+            columns.disclosure_size,
             0.0,
             p.text_dim.alpha(0.75),
             row_clip,
         );
     }
-    if !app.notebook_sidebar() || app.active_theme.layout.tree_icons == Some(true) {
-        let x = text_x - 20.0;
+    if let Some(x) = columns.icon_x {
         if kind == EntryKind::Dir {
             icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
         } else {
@@ -1029,19 +1031,6 @@ fn draw_name_input(
     }
 
     *ime = caret;
-}
-
-/// 返回文件树一行内名称起点的 x 坐标：位于缩进、箭头和图标之后，再加上横向滚动偏移
-/// `shift`（为负值）。
-///
-/// 目录和文件的图标同宽。
-pub(super) fn tree_label_x(app: &App, row: Rect, depth: usize, shift: f32) -> f32 {
-    let base = if app.notebook_sidebar() && app.active_theme.layout.tree_icons != Some(true) {
-        29.0
-    } else {
-        48.0
-    };
-    row.x + base + depth as f32 * TREE_INDENT + shift
 }
 
 /// 是否名称末尾 `label_end` 超出了该行圆角底色的右边界。
@@ -1098,36 +1087,19 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
 }
 
 fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
-    let p = &app.palette;
-    let radius = app.active_theme.layout.tree_radius;
-    let fill = if radius.is_some() {
-        p.selected
-    } else if crate::view::sidebar_backdrop_translucent(app) {
-        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-    } else {
-        over(
-            crate::view::workspace_sidebar_bg(app),
-            p.accent.alpha(if p.dark { 0.17 } else { 0.11 }),
-        )
-    };
-    let row = if radius == Some(0) {
-        row.inset(-8.0, 0.0)
-    } else {
-        row
-    };
-    let r = radius.map_or(5.0, f32::from);
-    if radius.is_some() && app.theme_variant().backdrop.is_some() {
+    let style = TreeSelectionStyle::resolve(
+        &app.active_theme.layout,
+        app.theme_variant(),
+        &app.palette,
+        crate::view::workspace_sidebar_bg(app),
+        crate::view::sidebar_backdrop_translucent(app),
+    );
+    let rect = row.inset(style.inset, 0.0);
+    if let Some(shadow) = style.shadow {
         frame.within(clip, |frame| {
-            let covered = frame.covered(row, r);
-            frame.shadow(
-                row,
-                r,
-                4.0,
-                1.0,
-                p.shadow.alpha(if p.dark { 0.25 } else { 0.06 }),
-                Some(covered),
-            );
+            let covered = frame.covered(rect, style.radius);
+            frame.shadow(rect, style.radius, 4.0, 1.0, shadow, Some(covered));
         });
     }
-    frame.rect_clipped(row, fill, r, clip);
+    frame.rect_clipped(rect, style.fill, style.radius, clip);
 }

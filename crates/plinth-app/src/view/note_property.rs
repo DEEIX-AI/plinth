@@ -110,9 +110,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 &mut text,
                 placeholder,
                 focused,
-                inline_font,
-                inline_size,
-                baseline,
+                super::fields::BarFieldStyle {
+                    palette: &app.palette,
+                    font: inline_font,
+                    size: inline_size,
+                    baseline,
+                },
             )
         };
         app.overlays.picker.input = text;

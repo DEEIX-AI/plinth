@@ -18,6 +18,10 @@ pub struct ThemeLayout {
     pub sidebar_radius: Option<u8>,
     /// 文件树当前文档的选中圆角。
     pub tree_radius: Option<u8>,
+    /// 当前文档选中条的左右边距。零值表示铺满文件树。
+    pub tree_selection_inset: Option<u8>,
+    /// 是否在当前文档选中条下绘制阴影。
+    pub tree_selection_shadow: Option<bool>,
     /// 写作文件树在名称前显示文件类型图标。
     pub tree_icons: Option<bool>,
     /// 文件树舒适模式的行高，用户选择紧凑模式时优先使用紧凑行高。
@@ -141,11 +145,12 @@ impl Theme {
     pub(crate) fn requires_snapshot(&self) -> bool {
         !self.options.is_empty()
             || self.layout != crate::ThemeLayout::default()
-            || self
-                .light
-                .iter()
-                .chain(&self.dark)
-                .any(|v| v.backdrop.is_some() || v.tree_selected_text.is_some() || v.has_inks)
+            || self.light.iter().chain(&self.dark).any(|v| {
+                v.backdrop.is_some()
+                    || v.tree_selected_bg.is_some()
+                    || v.tree_selected_text.is_some()
+                    || v.has_inks
+            })
     }
 
     /// 从注册表中的原始主题应用选择。过期的 ID 仅让对应一组回到默认值。

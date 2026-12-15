@@ -55,6 +55,7 @@ pub(crate) enum SidebarTarget {
 pub(crate) struct Navigation {
     pub(crate) files_tab: Rect,
     pub(crate) search: Rect,
+    pub(crate) compact_search: bool,
     pub(crate) explorer_bar: Rect,
     pub(crate) new_note: Rect,
     pub(crate) new_menu: Rect,
@@ -71,6 +72,41 @@ pub(crate) struct Navigation {
     pub(crate) sections: Vec<(Rect, SidebarSection)>,
     /// 置顶条目区域：`(行矩形, 归一化路径, 是否为目录)`。
     pub(crate) pinned_items: Vec<(Rect, PathBuf, bool)>,
+}
+
+impl Navigation {
+    /// 空间足够才将搜索移到首行。绘制、点击与下方分组使用同一次布局的结果。
+    fn place_header(&mut self, side: Rect, floating: bool, prefer_compact: bool) {
+        const INSET: f32 = 10.0;
+        const BUTTON: f32 = 30.0;
+        const CREATE_GAP: f32 = 6.0;
+        const SEARCH_GAP: f32 = 4.0;
+        const MIN_CREATE_WIDTH: f32 = 64.0;
+        const MIN_FOLDER_WIDTH: f32 = 66.0;
+        let x = side.x + INSET;
+        let width = (side.w - INSET * 2.0).max(0.0);
+        let y = if floating {
+            side.y + INSET
+        } else {
+            (side.y + INSET).max(TOP_BAR_END + 2.0)
+        };
+        let create = width > MIN_CREATE_WIDTH;
+        let create_width = if create { BUTTON } else { 0.0 };
+        let gap = if create { CREATE_GAP } else { 0.0 };
+        self.folder_menu =
+            Rect::new(x, y, (width - create_width - gap).max(0.0), BUTTON).intersect(side);
+        self.new_menu =
+            Rect::new(self.folder_menu.right() + gap, y, create_width, BUTTON).intersect(side);
+        self.compact_search =
+            prefer_compact && self.folder_menu.w >= MIN_FOLDER_WIDTH + SEARCH_GAP + BUTTON;
+        self.search = if self.compact_search {
+            self.folder_menu.w -= SEARCH_GAP + BUTTON;
+            Rect::new(self.folder_menu.right() + SEARCH_GAP, y, BUTTON, BUTTON)
+        } else {
+            Rect::new(x, y + BUTTON + CREATE_GAP, width, BUTTON)
+        }
+        .intersect(side);
+    }
 }
 
 pub(crate) fn note_in(root: &Path, path: &Path) -> bool {
@@ -176,40 +212,11 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                // 写作工作区侧栏：顶行（0..40）只留红绿灯与侧栏开关；主栏首行（42..72）左放工作区切换、
-                // 右放方框写字新建按钮；第二行（78..108）放搜索胶囊；底栏左放设置按钮。
-                nav.files_tab = Rect::default();
-                nav.new_note = Rect::default();
-                let header_x = side.x + 10.0;
-                let header_w = (side.w - 20.0).max(0.0);
-                let row1_y = if self.layout.sidebar.y > 0.5 {
-                    side.y + 10.0
-                } else {
-                    (TOP_BAR_END + 2.0).max(side.y + 10.0)
-                };
-                let create_w = if header_w > 64.0 { 30.0 } else { 0.0 };
-                let create_gap = if create_w > 0.0 { 6.0 } else { 0.0 };
-                nav.folder_menu = Rect::new(
-                    header_x,
-                    row1_y,
-                    (header_w - create_w - create_gap).max(0.0),
-                    30.0,
-                )
-                .intersect(side);
-                nav.new_menu =
-                    Rect::new(nav.folder_menu.right() + create_gap, row1_y, create_w, 30.0)
-                        .intersect(side);
-
-                let compact_search = self.active_theme.layout.compact_search == Some(true)
-                    && nav.folder_menu.w >= 100.0;
-                if compact_search {
-                    // 缩短切换按钮，搜索和新建分别保留独立的 30 px 点击区。
-                    nav.folder_menu.w -= 34.0;
-                    nav.search = Rect::new(nav.folder_menu.right() + 4.0, row1_y, 30.0, 30.0)
-                        .intersect(side);
-                } else {
-                    nav.search = Rect::new(header_x, row1_y + 36.0, header_w, 30.0).intersect(side);
-                }
+                nav.place_header(
+                    side,
+                    self.layout.sidebar.y > 0.5,
+                    self.active_theme.layout.compact_search.unwrap_or_default(),
+                );
 
                 let footer = Rect::new(
                     side.x,
@@ -234,7 +241,7 @@ impl App {
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
-                    let mut y = nav.search.bottom() + if compact_search { 0.0 } else { 10.0 };
+                    let mut y = nav.search.bottom() + if nav.compact_search { 0.0 } else { 10.0 };
                     if !pinned_items.is_empty() {
                         let head = Rect::new(row_x, y, row_w, SECTION_H).intersect(side);
                         nav.sections.push((head, SidebarSection::Pinned));
@@ -736,6 +743,25 @@ impl App {
                 self.note_links_changed(false, std::slice::from_ref(&path));
                 self.notebook_search_changed(false, std::slice::from_ref(&path));
             }
+        }
+    }
+}
+
+#[test]
+fn compact_search_yields_to_the_folder_menu_in_a_narrow_sidebar() {
+    let mut nav = Navigation::default();
+    for (width, prefer, compact) in [
+        (250.0, true, true),
+        (155.0, true, false),
+        (250.0, false, false),
+    ] {
+        nav.place_header(Rect::new(8.0, 8.0, width, 600.0), false, prefer);
+        assert_eq!(nav.compact_search, compact);
+        if compact {
+            assert!(nav.search.x >= nav.folder_menu.right());
+            assert!(nav.search.right() <= nav.new_menu.x);
+        } else {
+            assert!(nav.search.y >= nav.folder_menu.bottom());
         }
     }
 }

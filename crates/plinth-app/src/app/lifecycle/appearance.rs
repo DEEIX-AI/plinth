@@ -179,22 +179,12 @@ impl App {
             .unwrap_or(self.theme_variant().style.line_height)
     }
 
-    /// 排版和滚动复用同一份阅读区留白。
-    pub(crate) fn markdown_page_padding(&self, width: f32) -> f32 {
-        use crate::app::preview::markdown::laid::{PAD, PAD_NARROW};
-        self.active_theme.layout.page_padding.map_or_else(
-            || if width >= 600.0 { PAD } else { PAD_NARROW },
-            |v| f32::from(v).min((width * 0.12).floor().max(0.0)),
+    pub(crate) fn markdown_column(&self, area: Rect) -> crate::layout::ReadingColumn {
+        crate::layout::ReadingColumn::compute(
+            area,
+            self.markdown_content_width(),
+            self.active_theme.layout.page_padding,
         )
-    }
-
-    /// 正文排版与大纲停靠共用水平边距，未声明时跟随窗口宽度分档。
-    pub(crate) fn markdown_horizontal_padding(&self, width: f32) -> f32 {
-        if self.active_theme.layout.page_padding.is_some() {
-            self.markdown_page_padding(width)
-        } else {
-            crate::app::preview::markdown::laid::horizontal_pad(width)
-        }
     }
 
     /// 返回 Markdown 编辑窗口正文最大宽度（逻辑像素）；未设置时兼容旧配置或使用主题默认。

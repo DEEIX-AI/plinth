@@ -363,6 +363,10 @@ pub struct ThemeVariant {
     pub(crate) has_inks: bool,
     /// 侧栏和卡片外缘共享的窗口背景。
     pub backdrop: Option<crate::Backdrop>,
+    /// 写作侧栏是否使用主题显式指定的侧栏底色。
+    pub use_sidebar_bg: bool,
+    /// 当前文件行专用底色，独立于文本选区和通用控件选中色。
+    pub tree_selected_bg: Option<Rgba>,
     /// 文件树当前文档的文字颜色，可搭配深色选中底色使用。
     pub tree_selected_text: Option<Rgba>,
     /// 窗口配色。
@@ -395,6 +399,8 @@ impl Default for Theme {
         let variant = |palette| ThemeVariant {
             has_inks: false,
             backdrop: None,
+            use_sidebar_bg: false,
+            tree_selected_bg: None,
             tree_selected_text: None,
             palette,
             colors: DocColors::default(),

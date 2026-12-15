@@ -446,11 +446,8 @@ impl App {
                 .and_then(|ws| ws.rows().get(row))
             && entry.kind == plinth_editor::EntryKind::Dir
         {
-            let left = l.tree.x
-                + 10.0
-                + (entry.depth + self.tree_depth_offset()) as f32 * crate::theme::TREE_INDENT
-                - self.panels.tree.scroll_x;
-            if (left..left + 16.0).contains(&x) {
+            let columns = self.tree_columns(l.tree.x, entry.depth + self.tree_depth_offset());
+            if columns.hits_disclosure(x) {
                 return Some(Target::TreeDisclosure(row));
             }
         }

@@ -226,74 +226,47 @@ impl App {
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
-        let layout = self.active_theme.layout;
         let s = shown.clamp(0.0, 1.0);
-        let m = (layout.surface_inset.map_or(CARD_MARGIN, f32::from) * s).round();
-        let x = l.top_bar.x + (f32::from(layout.surface_gap.unwrap_or(0)) * s).round();
-        let radius = layout.surface_radius.map_or(RADIUS_ISLAND, f32::from) * s;
-        let (card, top_bar, editor, radius, next_status) = if outer_chrome {
-            let x = x.max(m);
-            let right = l.window.right() - m;
-            let top_end = if outer_tabs {
-                OUTER_TAB_BAR_END
-            } else {
-                TOP_BAR_END
-            };
-            let card_bottom = l.window.bottom() - m;
-            let (editor_bottom, next_status) = if l.status.h > 0.0 {
-                let status_y = card_bottom - l.status.h;
-                (
-                    status_y,
-                    Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
-                )
-            } else {
-                (card_bottom, None)
-            };
-            if right - x < 120.0 || editor_bottom < top_end + 80.0 {
-                return;
-            }
-            let w = right - x;
-            let top_bar = Rect::new(x, 0.0, w, top_end);
-            let card = Rect::new(x, top_end, w, (card_bottom - top_end).max(0.0));
-            let editor = Rect::new(x, top_end, w, (editor_bottom - top_end).max(0.0));
-            (card, top_bar, editor, radius, next_status)
+        let surface = WritingSurface::at(&self.active_theme.layout, s);
+        let inset = surface.inset;
+        let mut x = l.top_bar.x + surface.gap;
+        if outer_chrome {
+            x = x.max(inset);
+        }
+        let w = l.window.right() - inset - x;
+        let card_bottom = l.window.bottom() - inset;
+        let editor_bottom = card_bottom - l.status.h.max(0.0);
+        let top_end = if outer_tabs {
+            OUTER_TAB_BAR_END
         } else {
-            let right = l.window.right() - m;
-            let card_bottom = l.window.bottom() - m;
-            let (editor_bottom, next_status) = if l.status.h > 0.0 {
-                let status_y = card_bottom - l.status.h;
-                (
-                    status_y,
-                    Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
-                )
-            } else {
-                (card_bottom, None)
-            };
-            if right - x < 120.0 || editor_bottom < TOP_BAR_END + 80.0 {
-                return;
-            }
-            let w = right - x;
+            TOP_BAR_END
+        };
+        if w < 120.0 || editor_bottom < top_end + 80.0 {
+            return;
+        }
+        if l.status.h > 0.0 {
+            l.status = Rect::new(x, editor_bottom, w, l.status.h);
+        }
+        let (card_top, top_bar) = if outer_chrome {
+            (top_end, Rect::new(x, 0.0, w, top_end))
+        } else {
             let bar_h = if tabbed {
                 (TOP_BAR - 2.0 * s).round()
             } else {
                 TOP_BAR
             };
-            let top_bar = Rect::new(x, m, w, bar_h);
-            let card = Rect::new(x, m, w, (card_bottom - m).max(0.0));
-            let editor = Rect::new(
-                x,
-                top_bar.bottom(),
-                w,
-                (editor_bottom - top_bar.bottom()).max(0.0),
-            );
-            (card, top_bar, editor, radius, next_status)
+            (inset, Rect::new(x, inset, w, bar_h))
         };
-        if let Some(st) = next_status {
-            l.status = st;
-        }
+        let card = Rect::new(x, card_top, w, (card_bottom - card_top).max(0.0));
+        let editor = Rect::new(
+            x,
+            top_bar.bottom(),
+            w,
+            (editor_bottom - top_bar.bottom()).max(0.0),
+        );
         let gutter_w = l.gutter.w;
         l.card = card;
-        l.card_radius = radius;
+        l.card_radius = surface.radius;
         l.top_bar = top_bar;
         l.editor = editor;
         l.gutter = Rect::new(editor.x, editor.y, gutter_w, editor.h);

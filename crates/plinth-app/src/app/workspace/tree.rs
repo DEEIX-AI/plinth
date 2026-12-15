@@ -1259,6 +1259,15 @@ impl App {
         }
     }
 
+    pub(crate) fn tree_columns(&self, left: f32, depth: usize) -> crate::layout::TreeColumns {
+        crate::layout::TreeColumns::new(
+            left - self.panels.tree.scroll_x,
+            depth,
+            self.notebook_sidebar(),
+            self.active_theme.layout.tree_icons.unwrap_or_default(),
+        )
+    }
+
     pub(crate) fn tree_row_height(&self) -> f32 {
         let compact = self.config.ui_sidebar_density == Some(plinth_config::UiDensity::Compact);
         if self.notebook_sidebar() {

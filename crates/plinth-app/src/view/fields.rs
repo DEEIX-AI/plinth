@@ -376,21 +376,29 @@ pub(in crate::view) fn draw_bar_field_sized(
     focused: bool,
     size: f32,
 ) -> Option<Rect> {
-    let baseline = ui_baseline(app, area, size);
-    draw_bar_field_styled(
-        app,
-        frame,
-        area,
-        field,
-        placeholder,
-        focused,
-        FontKind::Ui,
-        size,
-        baseline,
-    )
+    let style = BarFieldStyle::ui(app, area, size, &app.palette);
+    draw_bar_field_styled(app, frame, area, field, placeholder, focused, style)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// 输入条的字形度量和配色。局部控件可独立指定颜色，无需修改窗口主题。
+pub(super) struct BarFieldStyle<'a> {
+    pub(super) palette: &'a Palette,
+    pub(super) font: FontKind,
+    pub(super) size: f32,
+    pub(super) baseline: f32,
+}
+
+impl<'a> BarFieldStyle<'a> {
+    pub(super) fn ui(app: &App, area: Rect, size: f32, palette: &'a Palette) -> Self {
+        Self {
+            palette,
+            font: FontKind::Ui,
+            size,
+            baseline: ui_baseline(app, area, size),
+        }
+    }
+}
+
 pub(super) fn draw_bar_field_styled(
     app: &App,
     frame: &mut Frame<'_>,
@@ -398,11 +406,14 @@ pub(super) fn draw_bar_field_styled(
     field: &mut TextField,
     placeholder: &str,
     focused: bool,
-    font: FontKind,
-    size: f32,
-    baseline: f32,
+    style: BarFieldStyle<'_>,
 ) -> Option<Rect> {
-    let p = &app.palette;
+    let BarFieldStyle {
+        palette: p,
+        font,
+        size,
+        baseline,
+    } = style;
     let preedit = if focused {
         app.ime.field_preedit.as_str()
     } else {

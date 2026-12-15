@@ -123,15 +123,36 @@ pub(super) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
     draw_dialog(app, frame, &layout);
 }
 
+/// 设置分类栏只取当前明暗模式的中性配色，右栏仍展示工作区主题。
+struct SettingsNavStyle {
+    palette: &'static Palette,
+    active: Color,
+    hover: Color,
+}
+
+impl SettingsNavStyle {
+    fn for_dark(dark: bool) -> Self {
+        let ink = if dark {
+            Color::hex(0xffffff)
+        } else {
+            Color::hex(0)
+        };
+        Self {
+            palette: Palette::for_dark(dark),
+            active: ink.alpha(if dark { 0.105 } else { 0.068 }),
+            hover: ink.alpha(if dark { 0.055 } else { 0.038 }),
+        }
+    }
+}
+
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let canvas = widgets::canvas_bg(p);
 
     // 只有独立设置窗口的分类栏能透出系统模糊。浮层仍使用完整的圆角卡片。
-    // 设置分类栏跟随明暗外观。工作区的染色、渐变和自定义强调色只出现在相应控件中。
-    let nav_palette = *Palette::for_dark(p.dark);
-    let nav_bg = widgets::sidebar_bg(&nav_palette);
+    let nav = SettingsNavStyle::for_dark(p.dark);
+    let nav_bg = widgets::sidebar_bg(nav.palette);
     let glass = app.settings.standalone && app.sidebar_vibrancy_active();
     if app.settings.standalone {
         // 设置窗口跳过了整窗预填。即使主题用了半透明编辑器底色，内容区也要完全覆盖旧帧。
@@ -148,13 +169,12 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
     frame.rect(
         Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-        widgets::hairline(&nav_palette),
+        widgets::hairline(nav.palette),
     );
 
-    let workspace_palette = std::mem::replace(&mut app.palette, nav_palette);
     let mut draw_sidebar = |frame: &mut Frame<'_>| {
-        let caret = draw_search(app, frame, layout);
-        draw_nav(app, frame, layout);
+        let caret = draw_search(app, frame, layout, &nav);
+        draw_nav(app, frame, layout, &nav);
         caret
     };
     let search_caret = if glass {
@@ -162,7 +182,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         draw_sidebar(frame)
     };
-    app.palette = workspace_palette;
     draw_header(app, frame, layout);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
@@ -188,7 +207,12 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 ///
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
-fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
+fn draw_search(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    nav: &SettingsNavStyle,
+) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
     let clear = layout.search_clear;
     let placeholder = t!("settings-search-placeholder");
@@ -196,19 +220,22 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
     let caret = widgets::search_field(
         app,
         frame,
-        layout.search,
         &mut field,
-        placeholder,
-        focused,
-        clear,
-        layout.search.right() - 8.0,
+        widgets::SearchField {
+            palette: nav.palette,
+            rect: layout.search,
+            placeholder,
+            focused,
+            clear,
+            trailing_limit: layout.search.right() - 8.0,
+        },
     );
     app.settings.search = field;
     caret
 }
 
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
-fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
     for &(page, row) in &layout.pages {
         // 「终端」一项随模块开关淡入淡出（`App::track_modules`），高度在布局中按显示比例收放；
         // 图标和文字仍按整行的高度居中，不随高度挤压。
@@ -222,12 +249,19 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         };
         let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
         frame.with_opacity(opacity, |frame| {
-            draw_nav_row(app, frame, layout, page, row, full);
+            draw_nav_row(app, frame, layout, page, row, full, nav);
         });
     }
 }
 
-fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
+fn draw_beta_badge(
+    app: &App,
+    palette: &Palette,
+    frame: &mut Frame<'_>,
+    x: f32,
+    row: Rect,
+    clip: Rect,
+) {
     let label = t!("settings-badge-beta");
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let h = 18.0_f32.min((row.h - 4.0).max(14.0));
@@ -236,7 +270,15 @@ fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Re
     if rect.right() > clip.right() {
         return;
     }
-    widgets::badge(app, frame, rect, label, widgets::BadgeTone::Neutral, clip);
+    widgets::badge_with_palette(
+        app,
+        palette,
+        frame,
+        rect,
+        label,
+        widgets::BadgeTone::Neutral,
+        clip,
+    );
 }
 
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
@@ -247,25 +289,16 @@ fn draw_nav_row(
     page: SettingsPage,
     row: Rect,
     full: Rect,
+    nav: &SettingsNavStyle,
 ) {
-    let p = &app.palette;
+    let p = nav.palette;
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
     let hovered = widgets::hovered_rect(app, row, layout.nav, None);
     if current {
-        let active_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.105)
-        } else {
-            Color::hex(0x000000).alpha(0.068)
-        };
-        frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
+        frame.rect_clipped(row, nav.active, RADIUS_ROW, layout.nav);
     } else if hovered {
-        let hover_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.055)
-        } else {
-            Color::hex(0x000000).alpha(0.038)
-        };
-        frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
+        frame.rect_clipped(row, nav.hover, RADIUS_ROW, layout.nav);
     }
 
     let icon_color = widgets::nav_icon_color(p, current);
@@ -315,7 +348,7 @@ fn draw_nav_row(
         )
     };
     if page.is_beta() {
-        draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
+        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, layout.nav);
     }
 }
 
@@ -394,7 +427,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         header,
     );
     if !layout.searching && layout.page.is_beta() {
-        draw_beta_badge(app, frame, end + 10.0, header, header);
+        draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
     }
 
     if !app.settings.standalone {
@@ -583,7 +616,7 @@ fn draw_row(
             let (top, bottom) = two_lines(row.row);
             let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
             if is_beta_setting {
-                draw_beta_badge(app, frame, end + 8.0, top, clip);
+                draw_beta_badge(app, &app.palette, frame, end + 8.0, top, clip);
             } else if let Some(error) = error {
                 let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
@@ -682,25 +715,18 @@ fn draw_row(
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
             if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
-                && app.colorway_swatches(row.control).len() > 0
+                && let Some(parts) = app.colorway_strip().layout(row.control)
             {
-                let first = app.colorway_swatches(row.control).next().unwrap();
-                let button = Rect::new(
-                    row.control.x,
-                    row.control.y,
-                    first.x - row.control.x - 6.0,
-                    row.control.h,
-                );
                 widgets::select(
                     app,
                     frame,
-                    button,
+                    parts.menu,
                     &text,
                     enabled,
                     app.settings_menu_open(row.setting),
                     clip,
                 );
-                draw_colorways(app, frame, row.control, clip);
+                draw_colorways(app, frame, parts, clip);
             } else if row.setting.opens_font_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
@@ -891,11 +917,20 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     )
 }
 
-fn draw_colorways(app: &App, frame: &mut Frame<'_>, control: Rect, clip: Rect) {
+fn draw_colorways(
+    app: &App,
+    frame: &mut Frame<'_>,
+    parts: crate::layout::settings::themes::ColorwayParts,
+    clip: Rect,
+) {
+    const ACTIVE_RADIUS: f32 = 14.0;
+    const RING_INNER: f32 = 12.0;
+    const SWATCH_RADIUS: f32 = 10.0;
+    const BORDER: f32 = 0.5;
     let dark = app.palette.dark;
     let theme = app.themes.select(app.configured_theme(dark), dark);
     let current = app.theme_option_index(plinth_theme::ThemeOption::Colorway);
-    for (i, hit) in app.colorway_swatches(control).enumerate() {
+    for (i, hit) in parts.swatches().enumerate() {
         let Some(variant) = theme.colorway_variant(i, dark) else {
             continue;
         };
@@ -908,15 +943,25 @@ fn draw_colorways(app: &App, frame: &mut Frame<'_>, control: Rect, clip: Rect) {
             )
         };
         if i == current {
-            frame.rect_clipped(circle(14.0), variant.palette.accent, 14.0, clip);
-            frame.rect_clipped(circle(12.0), app.palette.editor_bg, 12.0, clip);
+            frame.rect_clipped(
+                circle(ACTIVE_RADIUS),
+                variant.palette.accent,
+                ACTIVE_RADIUS,
+                clip,
+            );
+            frame.rect_clipped(circle(RING_INNER), app.palette.editor_bg, RING_INNER, clip);
         }
-        frame.rect_clipped(circle(10.5), app.palette.border, 10.5, clip);
-        let inner = circle(10.0);
+        frame.rect_clipped(
+            circle(SWATCH_RADIUS + BORDER),
+            app.palette.border,
+            SWATCH_RADIUS + BORDER,
+            clip,
+        );
+        let inner = circle(SWATCH_RADIUS);
         if let Some(bg) = variant.backdrop {
-            super::backdrop::fill(frame, inner, clip.intersect(inner), bg, 1.0, 10.0);
+            super::backdrop::fill(frame, inner, clip.intersect(inner), bg, 1.0, SWATCH_RADIUS);
         } else {
-            frame.rect_clipped(inner, variant.palette.accent, 10.0, clip);
+            frame.rect_clipped(inner, variant.palette.accent, SWATCH_RADIUS, clip);
         }
     }
 }

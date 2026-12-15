@@ -21,6 +21,10 @@ fn rejects_unknown_fields_tokens_and_variant_geometry() {
         ("\n[chrome]\nunknown = \"#123456\"", "chrome.unknown"),
         ("\n[syntax]\nkeyword = \"$unknown\"", "syntax.keyword"),
         ("\n[elements.h2]\nscale = 5", "elements.h2.scale"),
+        (
+            "\n[layout]\ntree_selection_inset = 33",
+            "layout.tree_selection_inset",
+        ),
         ("\n[elements.underline]", "elements.underline"),
         ("\n[typography]\nfont_size = inf", "typography.font_size"),
     ] {
@@ -37,6 +41,20 @@ fn rejects_unknown_fields_tokens_and_variant_geometry() {
             .contains("variant overrides")
     );
     assert!(parse_manifest(&MINIMAL.replace("schema_version", "unknown")).is_err());
+}
+
+#[test]
+fn sidebar_colors_are_independent_of_editor_insets_and_control_selections() {
+    let source = format!(
+        "{MINIMAL}\n[chrome]\nsidebar_bg = \"#314151\"\ntree_selected_bg = \"#243546\"\nselected = \"#123456\""
+    );
+    let theme = resolve_theme(parse_manifest(&source).unwrap()).unwrap();
+    let light = theme.variant(false).unwrap();
+    assert!(light.use_sidebar_bg);
+    assert_eq!(light.palette.sidebar_bg, Rgba::hex(0x314151));
+    assert_eq!(light.tree_selected_bg, Some(Rgba::hex(0x243546)));
+    assert_eq!(light.palette.selected, Rgba::hex(0x123456));
+    assert_eq!(theme.layout.surface_inset, None);
 }
 
 #[test]

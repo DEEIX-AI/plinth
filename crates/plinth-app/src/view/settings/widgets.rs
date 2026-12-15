@@ -344,10 +344,22 @@ pub(super) fn badge(
     tone: BadgeTone,
     clip: Rect,
 ) {
+    badge_with_palette(app, &app.palette, frame, rect, label, tone, clip);
+}
+
+pub(super) fn badge_with_palette(
+    app: &App,
+    palette: &Palette,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    tone: BadgeTone,
+    clip: Rect,
+) {
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     paint_badge(
         frame,
-        &app.palette.cpui_theme(),
+        &palette.cpui_theme(),
         basis,
         rect,
         label,
@@ -865,19 +877,30 @@ pub(super) fn stepper(
     None
 }
 
-/// 绘制统一搜索框（带左侧放大镜、聚焦强调环、嵌入式输入框及右侧可选清除钮），返回光标矩形。
-#[allow(clippy::too_many_arguments)]
+/// 搜索框的底色、图标、输入文字、选区和光标必须使用同一个局部调色板。
+pub(super) struct SearchField<'a> {
+    pub palette: &'a Palette,
+    pub rect: Rect,
+    pub placeholder: &'a str,
+    pub focused: bool,
+    pub clear: Option<Rect>,
+    pub trailing_limit: f32,
+}
+
 pub(super) fn search_field(
     app: &App,
     frame: &mut Frame<'_>,
-    search: Rect,
     field: &mut TextField,
-    placeholder: &str,
-    focused: bool,
-    clear: Option<Rect>,
-    trailing_limit: f32,
+    search: SearchField<'_>,
 ) -> Option<Rect> {
-    let p = &app.palette;
+    let SearchField {
+        palette: p,
+        rect: search,
+        placeholder,
+        focused,
+        clear,
+        trailing_limit,
+    } = search;
     let icon_color = nav_icon_color(p, false);
     let clear_hovered = clear.is_some_and(|r| hovered_rect(app, r, search, None));
     paint_search_chrome(
@@ -896,5 +919,6 @@ pub(super) fn search_field(
     let text_x = search.x + 26.0;
     let right_limit = clear.map_or(trailing_limit, |r| r.x - 4.0);
     let area = Rect::new(text_x, search.y, (right_limit - text_x).max(0.0), search.h);
-    draw_bar_field(app, frame, area, field, placeholder, focused)
+    let style = fields::BarFieldStyle::ui(app, area, app.fonts.ui, p);
+    fields::draw_bar_field_styled(app, frame, area, field, placeholder, focused, style)
 }

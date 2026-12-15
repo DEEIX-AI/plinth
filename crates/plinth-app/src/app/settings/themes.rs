@@ -65,38 +65,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// 为色样和当前值下拉框预留独立的点击区域，窄窗口只保留下拉框。
-    pub(super) fn colorway_strip_width(&self) -> f32 {
-        let count = self
+    pub(crate) fn colorway_strip(&self) -> crate::layout::settings::themes::ColorwayStrip {
+        let alternatives = self
             .active_theme
             .options
             .labels(ThemeOption::Colorway)
             .len();
-        if count == 0 {
-            0.0
-        } else {
-            (count + 1) as f32 * 30.0
-        }
-    }
-
-    pub(crate) fn colorway_swatches(
-        &self,
-        control: plinth_render::Rect,
-    ) -> impl ExactSizeIterator<Item = plinth_render::Rect> {
-        let width = self.colorway_strip_width();
-        let count = if control.w < width + 68.0 {
-            0
-        } else {
-            (width / 30.0) as usize
-        };
-        (0..count).map(move |i| {
-            plinth_render::Rect::new(
-                control.right() - width + i as f32 * 30.0,
-                control.y,
-                30.0,
-                control.h,
-            )
-        })
+        crate::layout::settings::themes::ColorwayStrip::new(alternatives)
     }
 
     /// 当前生效主题的选项。菜单索引 0 保留给主题默认值。

@@ -266,7 +266,9 @@ impl App {
                 ),
             )) => {
                 if let Some(index) = layout.row(setting).and_then(|r| {
-                    self.colorway_swatches(r.control)
+                    self.colorway_strip()
+                        .layout(r.control)?
+                        .swatches()
                         .position(|hit| hit.contains(x, y))
                 }) {
                     self.select_theme_option(kind, index, self.theme_rev);

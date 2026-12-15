@@ -23,6 +23,7 @@ mod wrap;
 pub use dialog::*;
 pub use overlays::*;
 pub use settings::*;
+pub(crate) use workspace::ReadingColumn;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
 pub(crate) use wrap::fit_text;
@@ -286,10 +287,6 @@ pub fn drawn_scroll(scroll: f32) -> f32 {
 pub fn drawn_scroll_line(line: f64, lh: f32) -> f64 {
     let lh = f64::from(lh);
     (line * lh).round() / lh
-}
-
-pub(crate) fn tree_indent_x(left: f32, depth: usize, scroll_x: f32) -> f32 {
-    left + 14.0 + depth as f32 * TREE_INDENT - scroll_x
 }
 
 /// 返回文件树第 `v` 行（从 0 起）的位置和裁剪范围；动画中行序按展开后的状态计算。

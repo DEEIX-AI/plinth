@@ -76,7 +76,7 @@ fn tab_strip_shown(app: &App) -> bool {
 }
 
 pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
-    if app.writing_workspace() && app.active_theme.layout.surface_inset.is_none() {
+    if app.writing_workspace() && !app.theme_variant().use_sidebar_bg {
         app.palette.secondary_bg()
     } else {
         app.palette.sidebar_bg
@@ -93,12 +93,14 @@ fn vibrancy_tint(app: &App, base: Color) -> Color {
     base.alpha(f32::from(100 - app.sidebar_transparency()) / 100.0)
 }
 
-/// 固定侧栏当前是否正绘制在原生毛玻璃底衬之上（浮出的 `peek` 抽屉仍保持不透明）。
+/// 底面由窗口统一绘制时，顶栏和页脚不可再次铺色。
+fn sidebar_has_custom_surface(app: &App) -> bool {
+    app.sidebar_card().is_some() || app.theme_variant().backdrop.is_some()
+}
+
+/// 固定侧栏当前是否正绘制在原生毛玻璃底衬之上（浮出的抽屉仍保持不透明）。
 pub(crate) fn sidebar_backdrop_translucent(app: &App) -> bool {
-    app.sidebar_vibrancy_active()
-        && !app.panels.sidebar.peek
-        && app.sidebar_card().is_none()
-        && app.theme_variant().backdrop.is_none()
+    app.sidebar_vibrancy_active() && !app.panels.sidebar.peek && !sidebar_has_custom_surface(app)
 }
 
 fn editor_sheet(l: &crate::layout::Layout) -> Rect {
@@ -1144,25 +1146,26 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
         let row = Rect::new(rx, card.y - 1.0, tree.w, row_h);
         let cy = icon_center_y(app, row, app.fonts.ui);
         let open = if expanded { FRAC_PI_2 } else { 0.0 };
-        if notebook {
-            if kind == EntryKind::Dir {
-                let x = rx + 14.0 + depth as f32 * TREE_INDENT;
-                icons::chevron_turned(frame, (x + 5.0, cy), 4.8, open, p.text_muted, card);
-            }
-            (rx + 29.0 + depth as f32 * TREE_INDENT, row)
-        } else {
-            let mut x = crate::layout::tree_indent_x(rx, depth, 0.0);
-            if kind == EntryKind::Dir {
-                icons::chevron_turned(frame, (x + 4.0, cy), 6.0, open, p.text_dim, card);
-            }
-            x += 14.0;
+        let columns = app.tree_columns(rx, depth);
+        if kind == EntryKind::Dir {
+            let ink = if notebook { p.text_muted } else { p.text_dim };
+            icons::chevron_turned(
+                frame,
+                (columns.disclosure_x, cy),
+                columns.disclosure_size,
+                open,
+                ink,
+                card,
+            );
+        }
+        if let Some(x) = columns.icon_x {
             if kind == EntryKind::Dir {
                 icons::folder(frame, (x, (cy - 6.0).round()), expanded, p.folder, card);
             } else {
                 draw_file_icon(frame, &p, (x + 1.5, cy), &raw_name, card);
             }
-            (rx + 48.0 + depth as f32 * TREE_INDENT, row)
         }
+        (columns.label_x, row)
     } else {
         let cy = center(card).1;
         if pill_icon {
