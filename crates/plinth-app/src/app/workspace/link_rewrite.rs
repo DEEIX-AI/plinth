@@ -221,7 +221,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::workspace::relocate::rewrite_relocated_note_text;
+    use plinth_preview::relocate::rewrite_relocated_note_text;
 
     #[test]
     fn rewrites_wikilinks_embeds_and_relative_md_links_preserving_fences_and_aliases() {

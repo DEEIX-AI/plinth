@@ -26,7 +26,7 @@ pub const MAX_SIDECAR_BYTES: usize = 4 * 1024 * 1024;
 ///
 /// 仅在 `.plinth/.gitignore` 不存在时写入一次；用户后续修改或删除均不再覆盖。
 pub const DEFAULT_GITIGNORE: &str =
-    "# Plinth: 本机缓存与临时文件，不进 git\ncache/\n*.tmp\n*.bak\n.DS_Store\n";
+    "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
 
 /// 工作区 `.plinth/` 目录布局与安全路径解析器。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +69,21 @@ impl WorkspaceLayout {
     /// 返回本机可丢弃缓存目录 `.plinth/cache/` 的路径。
     pub fn cache_dir(&self) -> PathBuf {
         self.plinth_dir().join("cache")
+    }
+
+    /// 返回工作区轻量版本历史目录 `.plinth/history/` 的路径。
+    pub fn history_dir(&self) -> PathBuf {
+        self.plinth_dir().join("history")
+    }
+
+    /// 返回工作区历史内容寻址对象目录 `.plinth/history/objects/` 的路径。
+    pub fn history_objects_dir(&self) -> PathBuf {
+        self.history_dir().join("objects")
+    }
+
+    /// 返回工作区按设备分片的历史事件日志目录 `.plinth/history/events/` 的路径。
+    pub fn history_events_dir(&self) -> PathBuf {
+        self.history_dir().join("events")
     }
 
     /// 返回用于 `diff` 重映射的本机基线目录 `.plinth/cache/baselines/` 的路径。

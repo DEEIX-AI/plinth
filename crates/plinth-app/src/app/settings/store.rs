@@ -273,6 +273,92 @@ impl App {
             ),
         }
     }
+
+    /// 当外部工具或用户直接修改全局 `config.json` 时，启动目录监听器以便即时热重载。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ensure_config_watcher(&mut self) {
+        if self.store.config_watcher.is_some() {
+            return;
+        }
+        let Some(config_path) = self.store.config_path.clone() else {
+            return;
+        };
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        let Some(parent) = config_path.parent().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        if plinth_backend::fs::create_dir_all(&parent).is_err() {
+            return;
+        }
+        self.store.config_watcher = watch_config_file(parent, config_path, proxy);
+    }
+
+    /// 从磁盘重新读取全局 `config.json`；若相对上次读/写确有变化，则即时采纳并同步到其他窗口。
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    pub(in crate::app) fn reload_external_config(&mut self) {
+        let Some(path) = self.store.config_path.clone() else {
+            return;
+        };
+        let (loaded, problems) = Config::load_from(&path);
+        if loaded == self.store.saved_config && loaded == self.config {
+            return;
+        }
+        self.store.saved_config = loaded.clone();
+        self.adopt_config(loaded);
+        self.store.config_rev += 1;
+        if let Some(first) = problems.first() {
+            self.notify(NoticeKind::Warning, first);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn watch_config_file(
+    parent: PathBuf,
+    config_path: PathBuf,
+    proxy: crate::plinth::WindowProxy,
+) -> Option<notify::RecommendedWatcher> {
+    use notify::{Event, RecursiveMode, Watcher};
+    use std::{sync::mpsc, time::Duration};
+
+    let target_name = config_path.file_name().map(|n| n.to_os_string());
+    let (send, receive) = mpsc::sync_channel(1);
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+        let matches = match event {
+            Err(_) => true,
+            Ok(ev) => {
+                !ev.kind.is_access()
+                    && (ev.paths.is_empty()
+                        || ev.paths.iter().any(|p| {
+                            p == &config_path
+                                || (target_name.is_some()
+                                    && p.file_name() == target_name.as_deref())
+                        }))
+            }
+        };
+        if matches {
+            let _ = send.try_send(());
+        }
+    })
+    .ok()?;
+    watcher.watch(&parent, RecursiveMode::NonRecursive).ok()?;
+    std::thread::Builder::new()
+        .name("plinth-config-watch".to_owned())
+        .spawn(move || {
+            while receive.recv().is_ok() {
+                while receive.recv_timeout(Duration::from_millis(150)).is_ok() {}
+                if proxy
+                    .send_event(crate::app::UserEvent::ConfigFileChanged)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some(watcher)
 }
 
 /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
@@ -288,4 +374,44 @@ pub(crate) struct Store {
     pub state_path: Option<PathBuf>,
     /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
     pub(crate) config_rev: u64,
+    /// 全局 `config.json` 文件监视器（接收外部 Agent / 文本编辑器的热重载修改）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) config_watcher: Option<notify::RecommendedWatcher>,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reload_external_config_adopts_changes_without_self_loop() {
+        let dir = std::env::temp_dir().join(format!(
+            "plinth-config-reload-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        std::fs::write(&cfg_path, "{}\n").unwrap();
+
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.store.config_path = Some(cfg_path.clone());
+        let initial_rev = app.store.config_rev;
+
+        // No-op when file matches saved_config
+        app.reload_external_config();
+        assert_eq!(app.store.config_rev, initial_rev);
+
+        // External edit sets firstLineIndent = 4
+        std::fs::write(&cfg_path, r#"{"markdown": {"firstLineIndent": 4}}"#).unwrap();
+        app.reload_external_config();
+        assert_eq!(app.config.markdown_first_line_indent, Some(4));
+        assert_eq!(app.store.saved_config.markdown_first_line_indent, Some(4));
+        assert_eq!(app.store.config_rev, initial_rev + 1);
+
+        // Calling again with same disk content is a no-op
+        app.reload_external_config();
+        assert_eq!(app.store.config_rev, initial_rev + 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

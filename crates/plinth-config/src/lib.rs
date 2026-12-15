@@ -9,6 +9,7 @@ mod config;
 pub mod export_presets;
 pub mod files;
 mod font;
+pub mod history;
 mod json;
 mod state;
 pub mod sync;
@@ -18,17 +19,23 @@ pub mod workspaces;
 
 pub use attribution::AttributionDocument;
 pub use config::{
-    AutoSave, Backup, BulletMarker, Config, DefaultEol, DefaultFileName, DefaultNoteExt,
-    DropFileAction, ExportAfterAction, ExportImageScale, ExternalFileOpen, FileTreeSortOrder,
-    FileTreeVisibility, FocusMode, FolderDrop, FrontMatterExport, FrontMatterView, IconStyle,
-    ImageInsertAction, ImagePathStyle, LayoutPreset, LinkClickBehavior, LinkUpdatePolicy,
-    MathAlign, OptionAsMeta, OutlineSide, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
-    StatusBarDateFormat, StatusBarMode, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection,
-    TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle, UiDensity, UpdateChannel,
-    WordCountUnit, config_path,
+    AutoSave, Backup, BulletMarker, Config, ConfigEditError, ConfigEditResult, ConfigFieldMeta,
+    ConfigValueKind, DefaultEol, DefaultFileName, DefaultNoteExt, DropFileAction,
+    ExportAfterAction, ExportImageScale, ExternalFileOpen, FileTreeSortOrder, FileTreeVisibility,
+    FocusMode, FolderDrop, FrontMatterExport, FrontMatterView, IconStyle, ImageInsertAction,
+    ImagePathStyle, LayoutPreset, LinkClickBehavior, LinkUpdatePolicy, MathAlign, OptionAsMeta,
+    OutlineSide, PdfPageSize, RenderWhitespace, Saved, StartupBehavior, StatusBarDateFormat,
+    StatusBarMode, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection, TextWidth, ThemeChoice,
+    TrashDestination, TreeMenuStyle, UiDensity, UpdateChannel, WordCountUnit, config_json_schema,
+    config_path, config_schema_entries,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
+pub use history::{
+    HISTORY_SPEC_VERSION, HistoryAuthorKind, HistoryEvent, HistoryMeta, HistoryOp, LineBlame,
+    MAX_HISTORY_BLOB_BYTES, RevertFileAction, RevertPlan, RevertTarget, WorkspaceHistory,
+    sha256_hex,
+};
 pub use json::Json;
 pub use state::{
     BADGE_COLORS, MAX_COMMIT_MESSAGES, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode,

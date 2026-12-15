@@ -35,9 +35,12 @@
 │   └── draft.md                 # 唯一事实来源：100% 纯净 Markdown
 └── .plinth/
     ├── .gitignore               # 首次初始化一次性生成，保护用户后续自定义修改
-    ├── config.json              # 工作区配置（JSONC，支持 format 与 attribution）
+    ├── config.json              # 工作区配置（JSONC，支持 format、attribution 与局部 markdown）
     ├── attribution/             # [可迁移伴生数据] 按文档分片的 AI 归属记录
     │   └── <doc-id>.json        # doc-id = 归一化 POSIX 相对路径的 64 位 FNV-1a 十六进制（16 字符）
+    ├── history/                 # [轻量版本历史，已默认 .gitignore] 内容寻址对象与按设备分片事件日志
+    │   ├── objects/<2>/<62>.txt # 不可变文本对象（SHA-256），同步盘零冲突
+    │   └── events/<device>.jsonl# 按设备分片的追加事件流（含 author / agent / model / batch_id）
     └── cache/                   # [可丢弃本机缓存] 已被 .plinth/.gitignore 忽略
         └── baselines/
             └── <doc-id>.txt     # 供 diff 重映射使用的最近基线文本快照
@@ -45,8 +48,9 @@
 
 各文件规则：
 
-- **`.plinth/.gitignore`**：首次在工作区创建 `.plinth/` 时，仅当 `.plinth/.gitignore` 不存在时写入一次默认规则（忽略 `cache/`、`*.tmp`、`*.bak`、`.DS_Store`）。此后若用户手动修改或删除该文件，Plinth 不再覆盖或重建，尊重用户的 Git 管理意图。
-- **`.plinth/config.json`**：项目级 JSONC 配置，当前支持 `format` 与 `attribution` 两节；非项目级配置键（如 `editor`、`ui`、`terminal`）报告后忽略，防止打开陌生仓库时意外篡改用户全局界面设置。
+- **`.plinth/.gitignore`**：首次在工作区创建 `.plinth/` 时，仅当 `.plinth/.gitignore` 不存在时写入一次默认规则（忽略 `cache/`、`history/`、`*.tmp`、`*.bak`、`.DS_Store`）。此后若用户手动修改或删除该文件，Plinth 不再覆盖或重建，尊重用户的 Git 管理意图。
+- **`.plinth/config.json`**：项目级 JSONC 配置，当前支持 `format`、`attribution` 与部分 `markdown` 附件设置（以及可选顶层 `$schema`）；非项目级配置键（如 `editor`、`ui`、`terminal`）报告后忽略，防止打开陌生仓库时意外篡改用户全局界面设置。全局用户配置 `config.json` 的完整校验规则与中英文语义说明由 [`docs/schemas/config-v1.schema.json`](../schemas/config-v1.schema.json) 定义。
+- **`.plinth/history/`**：记录人类保存（`human`）、Hook/CLI 外部 Agent 编辑（`ai`，含 `agent`/`model`/`batch_id`）及未挂 Hook 的外部直写（`external`）。对象文件不可变，事件按设备分片追加，支持跨设备随工作区迁移且支持 `history revert --batch` 按三方合并整批撤回。
 - **`.plinth/attribution/<doc-id>.json`**：`<doc-id>` 由相对工作区根路径归一化（统一 `/` 分隔、去除 `./`、拒绝 `..` 与工作区外路径）后的 UTF-8 字节计算 64 位 FNV-1a 哈希得到（16 位小写十六进制）。按文档独立成片，互不争抢同一文件。
 - **`.plinth/cache/baselines/<doc-id>.txt`**：仅对含非空归属记录的文档保存最近一次基线正文，用于在外部工具直接改写 `.md` 时配合 [`crates/plinth-core/src/diff.rs`](../../crates/plinth-core/src/diff.rs) 精确计算位置重映射。
 

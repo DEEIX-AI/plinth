@@ -545,6 +545,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeFilesChanged => self.reload_themes(),
             #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ConfigFileChanged => self.reload_external_config(),
+            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),

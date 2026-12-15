@@ -193,6 +193,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         };
 
         screen.draw_current_lines(frame);
+        screen.draw_jump_pulse(frame);
         screen.draw_selections(frame);
 
         // 动画中变化的行：位置不变，只显示动画已展开的部分；起始行的箭头随进度旋转。
@@ -492,6 +493,25 @@ impl Screen<'_> {
         let y = self.part_y(line, part);
         let row = Rect::new(editor.x + 6.0, y, editor.w - 12.0, self.lh);
         frame.rect_clipped(row, self.app.palette.current_line, RADIUS_ROW, editor);
+    }
+
+    /// 外部唤起跳转定位时在目标行绘制淡出的强调色脉冲底纹。
+    fn draw_jump_pulse(&self, frame: &mut Frame<'_>) {
+        let Some((doc_id, line, clock)) = self.app.motion.jump_pulse else {
+            return;
+        };
+        if doc_id != self.doc.id || !self.shown(line) {
+            return;
+        }
+        let parts = self.doc.rows_of(line).max(1);
+        let editor = self.editor;
+        let accent = self.app.palette.accent;
+        let color = accent.alpha(accent.a * 0.22 * clock.fade_out());
+        for part in 0..parts {
+            let y = self.part_y(line, part);
+            let row = Rect::new(editor.x + 6.0, y, editor.w - 12.0, self.lh);
+            frame.rect_clipped(row, color, RADIUS_ROW, editor);
+        }
     }
 
     /// 绘制主选区和其余选区。

@@ -64,6 +64,8 @@ impl App {
                 config_path: None,
                 state_path: None,
                 config_rev: 0,
+                #[cfg(not(target_arch = "wasm32"))]
+                config_watcher: None,
             },
             config,
             #[cfg(any(test, target_arch = "wasm32"))]
@@ -160,6 +162,7 @@ impl App {
                 module_fx: Default::default(),
                 fold_motion: None,
                 diff_fold: None,
+                jump_pulse: None,
                 caret_glide: Default::default(),
                 picker_pill: Default::default(),
                 popup_pill: Default::default(),

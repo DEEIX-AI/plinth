@@ -167,7 +167,7 @@ impl App {
             }
             self.note_opened_file(&target.path);
             if let Some(line) = target.line {
-                self.jump_to(line, target.col.unwrap_or(0), 0);
+                self.jump_to_with_pulse(line, target.col.unwrap_or(0), 0);
             }
         }
         if opened_file && self.active_is_markdown() && self.outline_view_available() {

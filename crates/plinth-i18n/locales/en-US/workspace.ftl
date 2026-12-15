@@ -649,6 +649,8 @@ workspace-local-history-count =
         [1] 1 version
        *[other] { $count } versions
     }
+workspace-history-author-human = You
+workspace-history-author-external = External
 
 workspace-drop-file-ask = Insert “{ $name }” as a link or open it?
 workspace-drop-file-ask-detail = You can change the default behavior in Settings → Workspace → Dropping Files Into Prose.

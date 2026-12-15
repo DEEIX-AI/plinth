@@ -1,10 +1,15 @@
 //! `plinth-cli`：Plinth 工作区无 GUI 命令行入口。
 
 mod commands;
+mod config_cmd;
 mod disk;
+mod history_cmd;
 mod identity;
 mod import;
+mod mv_cmd;
+mod open_cmd;
 mod outline;
+mod props_cmd;
 mod theme;
 mod workspace_fs;
 

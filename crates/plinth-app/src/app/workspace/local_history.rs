@@ -20,6 +20,12 @@ pub(crate) struct HistorySnapshot {
     pub(crate) time_label: String,
     pub(crate) size_label: String,
     pub(crate) preview: String,
+    /// 工作区 `.plinth/history/` 来源的作者/模型展示标签（如「你」「claude-code · claude-sonnet-4-5」）。
+    pub(crate) author_label: Option<String>,
+    /// 若来自工作区 `.plinth/history/`，记录对应的内容对象 SHA-256。
+    pub(crate) blob_hash: Option<String>,
+    /// 若来自工作区 `.plinth/history/`，记录所属工作区根目录。
+    pub(crate) workspace_root: Option<PathBuf>,
 }
 
 fn path_bucket(path: &Path) -> String {
@@ -154,6 +160,9 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
                 time_label: format_timestamp(timestamp_ms),
                 size_label: format_size(bytes.len() as u64),
                 preview: preview_snippet(&bytes),
+                author_label: None,
+                blob_hash: None,
+                workspace_root: None,
             })
         })
         .collect()
@@ -161,14 +170,23 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
 
 /// 读取快照的文本内容；文件不可读或非有效 UTF-8 时返回 `None`。
 pub(crate) fn read_snapshot(entry: &HistorySnapshot) -> Option<String> {
+    if let (Some(root), Some(hash)) = (&entry.workspace_root, &entry.blob_hash) {
+        let layout = plinth_config::WorkspaceLayout::new(root);
+        return plinth_config::WorkspaceHistory::read_blob(&layout, hash);
+    }
     plinth_backend::fs::read_to_string(&entry.path).ok()
 }
 
 fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
-    [entry.time_label.as_str(), entry.preview.as_str()]
-        .into_iter()
-        .filter_map(|text| rate(needle, text))
-        .min()
+    [
+        Some(entry.time_label.as_str()),
+        entry.author_label.as_deref(),
+        Some(entry.preview.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|text| rate(needle, text))
+    .min()
 }
 
 impl App {
@@ -179,12 +197,60 @@ impl App {
             .or_else(plinth_config::files::local_history_dir)
     }
 
-    /// 在文档保存完成后，为其写入一条本地版本历史快照。
+    /// 在文档保存完成后，为其写入一条本地版本历史快照（同时写入工作区 `.plinth/history/` 人类记录）。
     pub(in crate::app) fn record_local_history(&self, id: DocumentId) {
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let Some(path) = doc.path.as_deref() else {
+            return;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let text = rope.to_string();
+
+        if let Some(ws_root) = self.editor.root()
+            && self.agent_enabled()
+            && self.attribution_enabled()
+        {
+            let layout = plinth_config::WorkspaceLayout::new(ws_root);
+            if let Some(rel) = layout.normalize_relative(path) {
+                let before_text = plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel)
+                    .and_then(|hash| plinth_config::WorkspaceHistory::read_blob(&layout, &hash));
+                let _ = plinth_config::WorkspaceHistory::record_edit(
+                    &layout,
+                    &rel,
+                    before_text.as_deref(),
+                    Some(&text),
+                    plinth_config::HistoryMeta::human(),
+                );
+            }
+        }
+
         if cfg!(target_arch = "wasm32") && self.history.local_history_root.is_none() {
             return;
         }
         let Some(root) = self.local_history_root() else {
+            return;
+        };
+        let now_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        record_snapshot(&root, path, text.as_bytes(), now_ms);
+    }
+
+    /// 检测到工作区文档在磁盘上被外部程序修改并重载后，若内容尚未被 Hook/CLI 记入 `.plinth/history/`，
+    /// 则诚实补记一条 `external` 历史事件。
+    pub(in crate::app) fn record_external_workspace_history(
+        &self,
+        id: DocumentId,
+        before_text: Option<&str>,
+    ) {
+        if !self.agent_enabled() || !self.attribution_enabled() {
+            return;
+        }
+        let Some(ws_root) = self.editor.root() else {
             return;
         };
         let Some(doc) = self.editor.document(id) else {
@@ -196,14 +262,31 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let now_ms = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let text = rope.to_string();
-        record_snapshot(&root, path, text.as_bytes(), now_ms);
+        let after_text = rope.to_string();
+        let layout = plinth_config::WorkspaceLayout::new(ws_root);
+        let Some(rel) = layout.normalize_relative(path) else {
+            return;
+        };
+        let after_hash = plinth_config::sha256_hex(after_text.as_bytes());
+        if plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel).as_deref()
+            == Some(after_hash.as_str())
+        {
+            return;
+        }
+        let prev = before_text.map(str::to_owned).or_else(|| {
+            plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel)
+                .and_then(|hash| plinth_config::WorkspaceHistory::read_blob(&layout, &hash))
+        });
+        let _ = plinth_config::WorkspaceHistory::record_edit(
+            &layout,
+            &rel,
+            prev.as_deref(),
+            Some(&after_text),
+            plinth_config::HistoryMeta::external(),
+        );
     }
 
-    /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地保存快照。
+    /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。
     pub(in crate::app) fn open_local_history(&mut self) {
         let Some(doc) = self.editor.active() else {
             self.flash(plinth_i18n::t!("workspace-local-history-no-file"));
@@ -214,9 +297,52 @@ impl App {
             return;
         };
         let doc_id = doc.id;
-        let entries = self
+        let mut entries = Vec::new();
+        let mut seen_hashes = std::collections::HashSet::new();
+
+        if let Some(ws_root) = self.editor.root() {
+            let layout = plinth_config::WorkspaceLayout::new(ws_root);
+            if let Some(rel) = layout.normalize_relative(&path) {
+                let human_label = plinth_i18n::t!("workspace-history-author-human");
+                let ext_label = plinth_i18n::t!("workspace-history-author-external");
+                for ev in plinth_config::WorkspaceHistory::file_events(&layout, &rel) {
+                    let Some(hash) = ev.after_blob.clone() else {
+                        continue;
+                    };
+                    let Some(text) = plinth_config::WorkspaceHistory::read_blob(&layout, &hash)
+                    else {
+                        continue;
+                    };
+                    seen_hashes.insert(hash.clone());
+                    let bytes = text.as_bytes();
+                    entries.push(HistorySnapshot {
+                        timestamp_ms: ev.ts,
+                        size_bytes: bytes.len() as u64,
+                        path: path.clone(),
+                        time_label: format_timestamp(ev.ts),
+                        size_label: format_size(bytes.len() as u64),
+                        preview: preview_snippet(bytes),
+                        author_label: Some(ev.display_author(human_label, ext_label)),
+                        blob_hash: Some(hash),
+                        workspace_root: Some(ws_root.to_path_buf()),
+                    });
+                }
+            }
+        }
+
+        let legacy = self
             .local_history_root()
             .map_or_else(Vec::new, |root| list_snapshots(&root, &path));
+        for item in legacy {
+            if !seen_hashes.is_empty()
+                && let Ok(bytes) = plinth_backend::fs::read(&item.path)
+                && seen_hashes.contains(&plinth_config::sha256_hex(&bytes))
+            {
+                continue;
+            }
+            entries.push(item);
+        }
+        entries.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
 
         self.finish_name_input();
         self.overlays.picker.places = None;

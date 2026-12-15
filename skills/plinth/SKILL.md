@@ -1,11 +1,13 @@
 ---
 name: plinth
-description: Read, outline, safely edit Markdown workspaces and track AI content attribution using `plinth-cli` without polluting `.md` files. Use when working inside a Plinth Markdown workspace or configuring Claude Code / Codex / Cursor attribution hooks.
+description: Assist users with Plinth Markdown workspaces and app settings using `plinth-cli`: answer "can Plinth do X?" and live-edit settings via config schema, jump the desktop app directly to edited headings/lines, safely edit YAML front matter, move notes without breaking wikilinks, audit authorship, and batch-revert agent edits.
 ---
 
-# Plinth CLI (`plinth-cli`)
+# Plinth Agent Guide (`plinth-cli`)
 
-`plinth-cli` lets AI agents and scripts inspect and edit local Markdown workspaces safely while storing AI attribution metadata in `.plinth/attribution/` (keeping `.md` files 100% pure plain text).
+Plinth keeps notes as **100% pure plain-text Markdown** on disk. You do **not** need `plinth-cli` for ordinary reading or editing of `.md` files—use your own native `Read` / `Edit` / `Write` / search tools directly. With Plinth's Agent Hooks wired, those edits are automatically tracked in `.plinth/attribution/` and `.plinth/history/`.
+
+Use `plinth-cli` for everything plain file tools cannot do safely or cleanly on their own.
 
 ## Check availability
 
@@ -13,36 +15,74 @@ description: Read, outline, safely edit Markdown workspaces and track AI content
 plinth-cli --version
 ```
 
-## Core workspace commands
+---
+
+## 1. Answer feature questions & live-edit settings (`config`)
+
+When a user asks whether Plinth supports a setting or asks you to change an app preference (for example: *"Can Plinth indent the first line of paragraphs by 4 spaces? Turn it on."*):
 
 ```sh
-plinth-cli init [--workspace DIR]
-plinth-cli ls [SUBDIR] [--json]
-plinth-cli outline FILE [--json]
-plinth-cli read FILE [--lines START-END] [--json]
-plinth-cli write FILE (--text STR | --stdin | --from PATH) [--expect-rev REV] [--dry-run] [--source human|ai|quote|mixed] [--agent NAME] [--model ID] [--json]
-plinth-cli guide
+plinth-cli config schema --query "缩进" --json      # search English/Chinese descriptions, types, ranges, defaults
+plinth-cli config schema --section markdown --json  # browse a specific section
+plinth-cli config get markdown.firstLineIndent --json
+plinth-cli config set markdown.firstLineIndent 4 --json
+plinth-cli config unset markdown.firstLineIndent --json
+plinth-cli config path --json
 ```
 
-### Safe editing rules for agents
+- Always inspect `config schema` before guessing key names or value formats.
+- Pass `--dry-run` to preview changes without modifying `config.json`.
+- Plinth watches its global `config.json` and hot-reloads changes immediately without restarting.
 
-1. **Read before writing**: run `plinth-cli outline FILE` or `plinth-cli read FILE --json` first to capture the file's `rev`.
-2. **Prevent concurrent overwrites**: pass `--expect-rev REV` on `write`; exit code `4` (`conflict`) means the file changed on disk since you read it — re-read and retry instead of overwriting blindly.
-3. **Preview large edits**: pass `--dry-run` on `write` to inspect line hunks before touching disk.
-4. **Never hand-edit `.plinth/`**: let `plinth-cli` manage `.plinth/attribution/` and `.plinth/cache/baselines/` under the machine-local write lock.
+---
 
-## Attribution commands
+## 2. Jump the Plinth desktop window to what you edited (`open`)
+
+After editing a note or finding a relevant section, reveal it right in the user's Plinth window with a highlight pulse on the target line:
 
 ```sh
-plinth-cli attr status FILE [--json]
-plinth-cli attr mark FILE (--lines START-END | --chars START-END | --all) [--source ai|quote|mixed] [--agent NAME] [--model ID]
-plinth-cli attr record FILE [--before PATH] [--source ai|quote|mixed] [--agent NAME] [--model ID]
-plinth-cli attr clear FILE [--lines START-END | --chars START-END | --all]
+plinth-cli open path/to/note.md --heading "Summary"
+plinth-cli open path/to/note.md --match "firstLineIndent"
+plinth-cli open path/to/note.md:42:1
+plinth-cli open path/to/note.md --line 42 --dry-run --json
 ```
 
-## Automatic Agent Hooks (Claude Code / Codex / Cursor)
+---
 
-When an agent uses its built-in file editing tools directly on `.md` files, configure `PreToolUse` and `PostToolUse` hooks to automatically snapshot the pre-edit baseline and diff-attribute the changes:
+## 3. Authorship audit & batch rollback (`.plinth/history/`)
+
+Every human save, Hook-tracked agent edit, and `plinth-cli` write is recorded in `.plinth/history/` with `author`, `agent`, `model`, and `batch_id`:
+
+```sh
+plinth-cli history log [FILE] [--by claude|human] [--batch ID] [--limit 20] [--json]
+plinth-cli history show <EVENT_ID|@0> [--json]
+plinth-cli history diff <FILE> [FROM [TO]] [--json]
+plinth-cli history blame <FILE> [--json]
+plinth-cli history revert (<EVENT_ID|@0> | --batch <BATCH_ID>) [--take FILE]... [--dry-run] [--json]
+```
+
+- `history revert --batch <BATCH_ID>` cleanly undoes an entire agent round while preserving later human edits via 3-way line merge (conflicting files are skipped unless passed with `--take FILE`).
+
+---
+
+## 4. Safe YAML Front Matter (`props`) & link-safe move (`mv`)
+
+```sh
+plinth-cli props note.md --json
+plinth-cli props note.md --set status=published --add tags=rust,notes --expect-rev REV --dry-run --json
+plinth-cli props note.md --rename old_key=new_key --unset draft
+
+plinth-cli mv notes/Old.md archive/New.md [--no-update-links] [--dry-run] [--json]
+```
+
+- `props` patches only the changed YAML lines, preserving comments, key order, and formatting.
+- `mv` updates all `[[WikiLinks]]` and relative Markdown links across the workspace and migrates `.plinth/attribution/` sidecars.
+
+---
+
+## 5. Automatic Agent Hooks & optional guarded `read`/`write`
+
+Wire `PreToolUse` and `PostToolUse` hooks so your native `Edit` / `Write` tools automatically record both `.plinth/attribution/` and `.plinth/history/`:
 
 ### Claude Code (`.claude/settings.json` or `~/.claude/settings.json`)
 
@@ -65,14 +105,24 @@ When an agent uses its built-in file editing tools directly on `.md` files, conf
 }
 ```
 
-### OpenAI Codex (`$CODEX_HOME/hooks.json`) & Cursor (`.cursor/hooks.json`)
+### Codex (`$CODEX_HOME/hooks.json`), Cursor (`.cursor/hooks.json`), or custom harness
 
-Use `plinth-cli attr hook --harness codex --event pre|post` or `plinth-cli attr hook --harness cursor --event pre|post` with the same `PreToolUse`/`PostToolUse` payload piped on `stdin`.
+Use `plinth-cli attr hook --harness <codex|cursor|NAME> --event pre|post`.
 
-## Exit codes
+For optimistic concurrency (`--expect-rev`), line-sliced reads, or manual attribution queries:
 
-- `0`: success
-- `1`: I/O or internal error (`io`)
-- `2`: usage or invalid argument (`usage` / `bad_args`)
-- `3`: file or workspace not found (`not_found`)
-- `4`: revision conflict (`conflict`, e.g. `--expect-rev` mismatch)
+```sh
+plinth-cli init [--workspace DIR]
+plinth-cli ls [SUBDIR] [--json]
+plinth-cli outline FILE [--json]
+plinth-cli read FILE [--lines START-END] [--json]
+plinth-cli write FILE (--text STR | --stdin | --from PATH) [--expect-rev REV] [--dry-run] [--source human|ai|quote|mixed] [--agent NAME] [--model ID] [--json]
+plinth-cli attr status|mark|record|clear FILE ...
+plinth-cli guide
+```
+
+### Rules of thumb
+
+1. **Never hand-edit `.plinth/`**: let `plinth-cli` and Plinth manage `.plinth/attribution/` and `.plinth/history/` under the machine-local write lock.
+2. **Preview risky changes**: pass `--dry-run` on `config set`, `props`, `mv`, `history revert`, and `write`.
+3. **Always verify exit codes**: `0` success, `1` I/O/internal, `2` usage/validation, `3` not found, `4` revision conflict (`--expect-rev`).

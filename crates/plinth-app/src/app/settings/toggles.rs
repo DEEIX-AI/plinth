@@ -468,9 +468,9 @@ impl App {
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
-            Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
+            Setting::AttributionEnabled => self.config.attribution_enabled != Some(false),
             Setting::AttributionShowHighlights => {
-                self.config.attribution_show_highlights != Some(false)
+                self.config.attribution_show_highlights == Some(true)
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::NewDocDefaultH1 => self.config.markdown_new_doc_default_h1 == Some(true),
