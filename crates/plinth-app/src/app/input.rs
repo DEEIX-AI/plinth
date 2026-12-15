@@ -719,7 +719,9 @@ impl App {
                 self.settings_toggle(crate::layout::Setting::MarkdownTextReplacements);
             }
             ToggleInsertFinalNewline => {
-                self.settings_toggle(crate::layout::Setting::InsertFinalNewline);
+                self.settings_toggle(crate::layout::Setting::FileSwitch(
+                    crate::layout::FileSwitch::InsertFinalNewline,
+                ));
             }
             ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
             ToggleAutoCorrectSpelling => {

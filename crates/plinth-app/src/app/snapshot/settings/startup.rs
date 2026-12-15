@@ -29,11 +29,15 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     app.editor.new_untitled();
     assert_eq!(app.editor.active().unwrap().line_ending, LineEnding::CrLf);
 
-    assert!(!app.switch_on(Setting::InsertFinalNewline));
-    app.settings_toggle(Setting::InsertFinalNewline);
+    let newline = Setting::FileSwitch(crate::layout::FileSwitch::InsertFinalNewline);
+    assert!(!app.switch_on(newline));
+    app.settings_toggle(newline);
     assert_eq!(app.config.insert_final_newline, Some(true));
-    app.settings_toggle(Setting::InsertFinalNewline);
+    let action = crate::keymap::Action::ToggleInsertFinalNewline;
+    assert!(app.desktop_menu_state(action).checked);
+    assert!(app.run_action(action));
     assert_eq!(app.config.insert_final_newline, Some(false));
+    assert!(!app.desktop_menu_state(action).checked);
 
     app.settings_start_editing(Setting::FilesExclude);
     app.settings

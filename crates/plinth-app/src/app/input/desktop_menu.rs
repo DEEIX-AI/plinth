@@ -183,7 +183,9 @@ impl App {
             ToggleSmartQuotes => self.smart_quotes(),
             ToggleSmartDashes => self.smart_dashes(),
             ToggleTextReplacements => self.text_replacements(),
-            ToggleInsertFinalNewline => self.switch_on(crate::layout::Setting::InsertFinalNewline),
+            ToggleInsertFinalNewline => self.switch_on(crate::layout::Setting::FileSwitch(
+                crate::layout::FileSwitch::InsertFinalNewline,
+            )),
             ToggleSpellCheck => self.switch_on(crate::layout::Setting::SpellCheck),
             ToggleAutoCorrectSpelling => self.spell_auto_correct(),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),

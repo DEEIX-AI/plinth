@@ -370,20 +370,14 @@ pub enum Setting {
     TabWidth,
     /// 自动保存。
     AutoSave,
-    /// 热退出：退出时不逐个询问是否保存，下次打开时恢复未保存的修改。
-    HotExit,
-    /// 关闭窗口或退出前先确认。
-    ConfirmClose,
-    /// 是否将打开过的文件夹与外部文件记入最近列表。
-    RememberRecentFiles,
+    /// 只读写单个布尔配置的文件开关。带额外副作用的选项单独处理。
+    FileSwitch(FileSwitch),
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,
     /// 打开当前工作区新建笔记的自定义模板目录。
     #[cfg(not(target_arch = "wasm32"))]
     TemplatesFolder,
-    /// 保存时自动在末尾补充换行符。
-    InsertFinalNewline,
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
@@ -1022,4 +1016,37 @@ impl Setting {
             _ => None,
         }
     }
+}
+
+// 简单开关只登记一次键名、默认值和双语文案。页面仍决定呈现顺序。
+macro_rules! file_switches {
+    ($($name:ident => $field:ident, $default:literal, $label:literal, $desc:literal;)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum FileSwitch { $($name,)* }
+
+        impl FileSwitch {
+            pub(super) fn label(self) -> &'static str {
+                match self { $(Self::$name => t!($label),)* }
+            }
+
+            pub(super) fn description(self) -> &'static str {
+                match self { $(Self::$name => t!($desc),)* }
+            }
+
+            pub(crate) fn enabled(self, config: &plinth_config::Config) -> bool {
+                match self { $(Self::$name => config.$field.unwrap_or($default),)* }
+            }
+
+            pub(crate) fn set(self, config: &mut plinth_config::Config, on: bool) {
+                match self { $(Self::$name => config.$field = Some(on),)* }
+            }
+        }
+    };
+}
+
+file_switches! {
+    HotExit => hot_exit, true, "settings-hot-exit", "settings-hot-exit-desc";
+    ConfirmClose => confirm_close, false, "settings-confirm-close", "settings-confirm-close-desc";
+    RememberRecentFiles => remember_recent_files, true, "settings-remember-recent-files", "settings-remember-recent-files-desc";
+    InsertFinalNewline => insert_final_newline, false, "settings-insert-final-newline", "settings-insert-final-newline-desc";
 }

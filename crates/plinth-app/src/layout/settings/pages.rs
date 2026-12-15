@@ -416,7 +416,7 @@ impl SettingsPage {
                         Setting::StartupBehavior,
                         Setting::DefaultFileLocation,
                         Setting::OpenFolder,
-                        Setting::RememberRecentFiles,
+                        Setting::FileSwitch(FileSwitch::RememberRecentFiles),
                         Setting::ClearRecentFiles,
                     ],
                 ),
@@ -424,12 +424,12 @@ impl SettingsPage {
                     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                     let mut items = vec![
                         Setting::AutoSave,
-                        Setting::HotExit,
-                        Setting::ConfirmClose,
+                        Setting::FileSwitch(FileSwitch::HotExit),
+                        Setting::FileSwitch(FileSwitch::ConfirmClose),
                         Setting::DefaultFileExtension,
                         Setting::DefaultFileName,
                         Setting::DefaultLineEnding,
-                        Setting::InsertFinalNewline,
+                        Setting::FileSwitch(FileSwitch::InsertFinalNewline),
                     ];
                     #[cfg(not(target_arch = "wasm32"))]
                     {

@@ -44,7 +44,7 @@ pub(super) fn draw(
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
         ScrollArea::Settings,
-        Setting::ThemeStudio as u64,
+        Setting::ThemeStudio.scroll_key(),
         app.settings.scroll,
         thumb.map(|_| clip),
     );

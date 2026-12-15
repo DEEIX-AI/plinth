@@ -5,6 +5,14 @@ use plinth_i18n::t;
 use super::{Setting, SettingControl};
 
 impl Setting {
+    /// 子页面滚动条的会话内标识，无需依赖枚举的内存布局。
+    pub(crate) fn scroll_key(self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        self.hash(&mut key);
+        key.finish()
+    }
+
     /// 返回设置项左侧显示的名称。
     pub fn label(self) -> &'static str {
         match self {
@@ -83,10 +91,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
-            Setting::HotExit => t!("settings-hot-exit"),
-            Setting::ConfirmClose => t!("settings-confirm-close"),
-            Setting::RememberRecentFiles => t!("settings-remember-recent-files"),
-            Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
+            Setting::FileSwitch(item) => item.label(),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
             Setting::WordWrap => t!("settings-word-wrap"),
@@ -303,9 +308,7 @@ impl Setting {
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
-            Setting::HotExit => Some(t!("settings-hot-exit-desc")),
-            Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
-            Setting::RememberRecentFiles => Some(t!("settings-remember-recent-files-desc")),
+            Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
             #[cfg(not(target_arch = "wasm32"))]
@@ -313,7 +316,6 @@ impl Setting {
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
-            Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
@@ -570,11 +572,8 @@ impl Setting {
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
-            | Setting::HotExit
-            | Setting::ConfirmClose
+            | Setting::FileSwitch(_)
             | Setting::ConfirmDelete
-            | Setting::RememberRecentFiles
-            | Setting::InsertFinalNewline
             | Setting::CompactFolders
             | Setting::WordWrap
             | Setting::Outline
