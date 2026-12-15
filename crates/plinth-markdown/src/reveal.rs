@@ -119,9 +119,8 @@ fn reveal_table_cell_with(
     // first character at an inline boundary. Exclude the prefix from every map.
     const PREFIX: &str = "x ";
     let wrapped = format!("{PREFIX}{text}");
-    let cmark_opts = parse_options.cmark_options();
     let events = || {
-        super::source_events(&wrapped, cmark_opts).filter_map(|(event, range)| {
+        super::source_events_with(&wrapped, parse_options).filter_map(|(event, range)| {
             let event = match event {
                 Event::Text(value) if range.start < PREFIX.len() => {
                     let body = value.get(PREFIX.len() - range.start..)?;
@@ -169,8 +168,9 @@ pub fn include_hidden_paragraph_markers(
     text: &str,
     selection: Range<usize>,
     revealed_at: Option<usize>,
+    options: super::ParseOptions,
 ) -> Range<usize> {
-    Lines::strip(text, false).include_hidden_markers(selection, revealed_at)
+    Lines::strip(text, false).include_hidden_markers(selection, revealed_at, options)
 }
 
 /// 带标记的行内元素在 `plain` 中的字节范围。
@@ -222,15 +222,6 @@ fn elements<'a>(
                 .into_iter()
                 .map(|[open, close]| open.start..close.end),
         );
-    }
-    if eff.super_sub {
-        for marker in ['^', '~'] {
-            elements.extend(
-                super::mark::script_pairs(plain, marker, inside)
-                    .into_iter()
-                    .map(|[open, close]| open.start..close.end),
-            );
-        }
     }
     if eff.comments {
         elements.extend(super::comment::pairs(plain, inside));
@@ -752,12 +743,14 @@ impl Lines {
         &self,
         selection: Range<usize>,
         revealed_at: Option<usize>,
+        options: super::ParseOptions,
     ) -> Range<usize> {
         let selected = self.to_plain(selection.start)..self.to_plain(selection.end);
         let expanded = super::clipboard::include_hidden_markers(
             &self.plain,
             selected.clone(),
             revealed_at.map(|at| self.to_plain(at)),
+            options,
         );
         let start = if expanded.start < selected.start {
             self.to_text(expanded.start)

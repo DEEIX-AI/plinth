@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{Event, Parser, Tag, html};
+use pulldown_cmark::{Event, Tag, html};
 
 use super::{
     escape_html_attr, resolve_local_asset, sanitize_css_color, sanitize_css_font_stack,
@@ -92,8 +92,8 @@ pub fn render_html(
 
     let effective_opts = options.parse_options.effective();
     let preserve_line_breaks = options.preserve_line_breaks || effective_opts.preserve_line_breaks;
-    let parser = Parser::new_ext(body, options.parse_options.cmark_options());
-    let events = parser.map(|mut event| {
+    let parser = crate::markdown::source_events_with(body, effective_opts);
+    let events = parser.map(|(mut event, _)| {
         match &mut event {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 if !sanitize_link_url(dest_url) {

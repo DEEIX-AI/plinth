@@ -169,6 +169,30 @@ mod tests {
     }
 
     #[test]
+    fn compact_scripts_never_cross_literal_or_link_boundaries() {
+        let source = "x^`abc`^ x^[a](url)^ x^$abc$^ https://a.test/x^2^ <https://b.test/H~2~O>";
+        let doc = parse_with_options(source, ParseOptions::default());
+        let Block::Paragraph(line) = &doc.blocks[0] else {
+            panic!()
+        };
+        assert!(line.text.starts_with("x^abc^ x^a^ x^"), "{}", line.text);
+        assert!(
+            line.text
+                .ends_with("https://a.test/x^2^ https://b.test/H~2~O")
+        );
+        assert!(
+            !line
+                .runs()
+                .any(|(_, style)| style.has(Style::SUP) || style.has(Style::SUB))
+        );
+        let Block::Paragraph(active) = crate::reveal::reveal("x^`abc`^", Some(4), None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(active.text, "x^`abc`^");
+    }
+
+    #[test]
     fn highlight_and_super_sub_and_strict_mode_toggle_cleanly() {
         let doc = parse_with_options("==高亮== ~2~ ^2^", ParseOptions::default());
         let Block::Paragraph(inline) = &doc.blocks[0] else {

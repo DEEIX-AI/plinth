@@ -79,7 +79,8 @@ pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
     })
 }
 
-pub(crate) use math_source::{source_events, source_events_with};
+pub(crate) use math_source::source_events;
+pub use math_source::source_events_with;
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -576,11 +577,7 @@ impl Builder<'_> {
             autolink::autolink(&mut inline);
         }
         if self.options.highlight {
-            mark::apply(&mut inline, self.source, "==", Style::MARK);
-        }
-        if self.options.super_sub {
-            mark::apply(&mut inline, self.source, "^", Style::SUP);
-            mark::apply(&mut inline, self.source, "~", Style::SUB);
+            mark::apply(&mut inline, self.source);
         }
         if self.options.comments {
             comment::apply(&mut inline, self.source);
@@ -1430,6 +1427,7 @@ mod incremental;
 pub use incremental::{reparse_local, reparse_local_bounded, reparse_local_in_place};
 mod mark;
 pub mod properties;
+mod scripts;
 mod shrink;
 mod transient;
 pub use html::named_entity;

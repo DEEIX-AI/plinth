@@ -25,6 +25,45 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
 }
 
 #[test]
+fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
+    let theme = sample_theme();
+    let style = RichStyle {
+        fg: theme.fg,
+        muted: theme.muted,
+        accent: theme.accent,
+        code_bg: theme.code_bg,
+        quote_bg: theme.quote_bg,
+        border: theme.border,
+        body_font: theme.body_font,
+        code_font: theme.code_font,
+    };
+    let source = "x^2^ H~2~O";
+    for (strict_mode, expected) in [(false, "x<sup>2</sup> H<sub>2</sub>O"), (true, source)] {
+        let parse_options = crate::markdown::ParseOptions {
+            strict_mode,
+            ..Default::default()
+        };
+        let html = render_html(
+            source,
+            "out",
+            &HtmlExportOptions {
+                title: "",
+                source_dir: None,
+                inline_assets: false,
+                preserve_line_breaks: false,
+                parse_options,
+                theme: sample_theme(),
+            },
+        )
+        .html;
+        let (_, rich) =
+            super::rich_html::render_rich_html_with_options(source, &style, parse_options);
+        assert!(html.contains(expected), "{html}");
+        assert!(rich.contains(expected), "{rich}");
+    }
+}
+
+#[test]
 fn html_export_supports_inline_base64_and_external_asset_dir() {
     let dir = std::env::temp_dir().join(format!("plinth-export-html-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

@@ -50,11 +50,12 @@ fn only_the_touched_element_shows_its_markers() {
 fn expanding_selection_across_a_quote_continuation_uses_source_offsets() {
     let source = "前 **甲\r\n> 乙** 后";
     let selected = source.find('甲').unwrap()..source.find("** 后").unwrap();
-    let expanded = include_hidden_paragraph_markers(source, selected.clone(), None);
+    let expanded =
+        include_hidden_paragraph_markers(source, selected.clone(), None, Default::default());
     assert_eq!(&source[expanded], "**甲\r\n> 乙**");
     let caret = Some(source.find('甲').unwrap());
     assert_eq!(
-        include_hidden_paragraph_markers(source, selected.clone(), caret),
+        include_hidden_paragraph_markers(source, selected.clone(), caret, Default::default()),
         selected
     );
 }

@@ -241,17 +241,18 @@ pub(crate) fn source_events(
 }
 
 /// 按显式 [`ParseOptions`] 生成 Markdown 事件流，供全量解析与局部揭示共用。
-pub(crate) fn source_events_with(
+pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let eff = opts.effective();
-    source_events_inner(
+    let events = source_events_inner(
         text,
         eff.cmark_options(),
         eff.math_single_dollar,
         eff.math_latex_delimiters,
-    )
+    );
+    super::scripts::expand(text, events, eff.super_sub)
 }
 
 fn source_events_inner(
