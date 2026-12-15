@@ -15,6 +15,7 @@ use crate::keymap::Action;
 fn test_app() -> App {
     let config = Config {
         experimental_agent: Some(true),
+        attribution_enabled: Some(true),
         ..Config::default()
     };
     let mut app = App::new(Editor::default(), None, Bench::from_env(), config);
@@ -299,12 +300,32 @@ fn attribution_byte_ranges_refresh_on_same_char_len_utf8_edit_and_annotation_sur
 }
 
 #[test]
-fn attribution_defaults_track_in_background_with_highlights_off_and_hint_on_ai_load() {
+fn attribution_defaults_off_with_zero_writes_and_hints_when_opted_in() {
     let dir = temp_dir("a2-defaults");
     let note = dir.join("note.md");
     let body = "Human intro. AI generated paragraph.";
     std::fs::write(&note, body).unwrap();
 
+    // Even before opt-in, editing & saving under Config::default() must write ZERO .plinth/ files.
+    let mut default_app = App::new(
+        Editor::default(),
+        None,
+        Bench::from_env(),
+        Config::default(),
+    );
+    default_app.focus = Focus::Editor;
+    default_app.open_path(&dir);
+    default_app.open_path(&note);
+    let def_id = default_app.editor.active().unwrap().id;
+    assert!(!default_app.attribution_enabled());
+    assert!(!default_app.attribution_highlights_visible(def_id));
+    assert!(default_app.notice.text.is_none());
+    default_app.record_local_history(def_id);
+    default_app.save_document_attribution(def_id, None);
+    assert!(!dir.join(".plinth/history").exists());
+    assert!(!dir.join(".plinth/attribution").exists());
+
+    // Simulate an opted-in sidecar on disk and verify opt-in behavior + A2 hint.
     let layout = WorkspaceLayout::new(&dir);
     let mut map = plinth_core::attribution::AttributionMap::default();
     map.record_external_diff(
@@ -321,12 +342,32 @@ fn attribution_defaults_track_in_background_with_highlights_off_and_hint_on_ai_l
     );
     AttributionDocument::save_for_file(&layout, "note.md", body, &map).unwrap();
 
+    // Unconfigured app still ignores sidecar and stays silent when attribution is OFF.
+    let mut silent_app = App::new(
+        Editor::default(),
+        None,
+        Bench::from_env(),
+        Config::default(),
+    );
+    silent_app.open_path(&dir);
+    silent_app.open_path(&note);
+    let silent_id = silent_app.editor.active().unwrap().id;
+    assert!(
+        silent_app
+            .editor
+            .document(silent_id)
+            .unwrap()
+            .attribution
+            .is_empty()
+    );
+    assert!(silent_app.notice.text.is_none());
+
+    // Opted-in app tracks in background with highlights OFF by default and shows gentle hint.
     let mut app = test_app();
     app.open_path(&dir);
     app.open_path(&note);
     let doc_id = app.editor.active().unwrap().id;
 
-    // Background recording is ON by default, visual dimming is OFF by default.
     assert!(app.attribution_enabled());
     assert!(!app.attribution_highlights_visible(doc_id));
     assert!(

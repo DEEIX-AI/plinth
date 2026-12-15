@@ -462,7 +462,7 @@ impl App {
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
-            Setting::AttributionEnabled => self.config.attribution_enabled != Some(false),
+            Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
             Setting::AttributionShowHighlights => {
                 self.config.attribution_show_highlights == Some(true)
             }

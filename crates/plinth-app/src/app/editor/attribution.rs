@@ -125,14 +125,14 @@ impl App {
         self.config.experimental_agent != Some(false)
     }
 
-    /// 当前是否启用了 AI 归属记录与能力（默认开启；可通过项目或全局配置显式关闭）。
+    /// 当前是否启用了 AI 归属记录与能力（默认关闭，需用户在设置中显式开启；项目配置优先于用户配置）。
     pub(crate) fn attribution_enabled(&self) -> bool {
         self.agent_enabled()
             && self
                 .attribution
                 .project_enabled
                 .or(self.config.attribution_enabled)
-                .unwrap_or(true)
+                .unwrap_or(false)
     }
 
     /// 文档 `id` 当前是否应绘制 AI 归属视觉标记（默认关闭，检测到 AI 改动时提示用户按需开启）。
@@ -146,9 +146,9 @@ impl App {
             && !self.attribution.doc_hidden.contains(&id)
     }
 
-    /// 为文档 `id` 从工作区 `.plinth/attribution/` 加载并重映射归属数据。
+    /// 为文档 `id` 从工作区 `.plinth/attribution/` 加载并重映射归属数据（未显式开启时不读写、不提示）。
     pub(in crate::app) fn load_document_attribution(&mut self, id: DocumentId) {
-        if !self.agent_enabled() {
+        if !self.attribution_enabled() {
             return;
         }
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {

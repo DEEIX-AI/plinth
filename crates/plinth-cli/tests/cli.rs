@@ -17,6 +17,12 @@ fn temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+fn opt_in_attribution(ws: &Path) {
+    let cfg = ws.join(".plinth/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(cfg, r#"{"attribution":{"enabled":true}}"#).unwrap();
+}
+
 fn run_cli(
     workspace: &Path,
     lock_dir: &Path,
@@ -29,6 +35,10 @@ fn run_cli(
         .arg(workspace)
         .args(args)
         .env("PLINTH_LOCK_DIR", lock_dir)
+        .env(
+            "PLINTH_CONFIG_PATH",
+            workspace.join(".plinth-test-global-config.json"),
+        )
         .env_remove("CLAUDECODE")
         .env_remove("ANTHROPIC_MODEL")
         .env_remove("CODEX_MODEL")
@@ -75,6 +85,7 @@ fn init_ls_outline_read_and_write_with_expect_rev_conflict() {
     let init = run_cli(&ws, &locks, &["init", "--json"], None, &[]);
     assert!(init.status.success());
     assert!(ws.join(".plinth/.gitignore").is_file());
+    opt_in_attribution(&ws);
 
     let ls = run_cli(&ws, &locks, &["ls", "--json"], None, &[]);
     assert!(ls.status.success());
@@ -246,6 +257,7 @@ fn claude_hook_and_env_sniffing_track_external_edits() {
     let ws = temp_dir("hook");
     let locks = ws.join("_locks");
     let target = ws.join("draft.md");
+    opt_in_attribution(&ws);
     std::fs::write(&target, "Human intro.\n").unwrap();
 
     // 1. PreToolUse 记录基线。
@@ -838,6 +850,7 @@ fn hook_records_history_blame_and_batch_revert_preserves_human_edits() {
     let ws = temp_dir("history-hook");
     let locks = ws.join("_locks");
     let note = ws.join("draft.md");
+    opt_in_attribution(&ws);
     std::fs::write(&note, "# Note\nLine A\nLine B\n").unwrap();
 
     // Pre-hook snapshot before external agent edit
@@ -916,6 +929,7 @@ fn props_and_mv_update_front_matter_and_wikilinks() {
     let ws = temp_dir("props-mv");
     let locks = ws.join("_locks");
     std::fs::create_dir_all(ws.join("notes")).unwrap();
+    opt_in_attribution(&ws);
     std::fs::write(ws.join("notes/Old.md"), "# Old\nBody\n").unwrap();
     std::fs::write(
         ws.join("Index.md"),
@@ -955,6 +969,76 @@ fn props_and_mv_update_front_matter_and_wikilinks() {
     assert!(ws.join("notes/New.md").is_file());
     let index_text = std::fs::read_to_string(ws.join("Index.md")).unwrap();
     assert_eq!(index_text, "Link [[New]] and [rel](notes/New.md).\n");
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn attribution_and_history_default_off_writes_nothing() {
+    let ws = temp_dir("default-off");
+    let locks = ws.join("_locks");
+    let target = ws.join("notes/doc.md");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, "# Hello\nInitial text.\n").unwrap();
+    std::fs::write(ws.join("Index.md"), "See [[doc]].\n").unwrap();
+
+    // 1. attr hook pre/post without opt-in must be a no-op with zero .plinth/ creation.
+    let payload = serde_json::json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "sess-off",
+        "model": "claude-sonnet-4-5",
+        "tool_input": { "file_path": target.to_string_lossy() }
+    })
+    .to_string();
+    let pre = run_cli(
+        &ws,
+        &locks,
+        &["attr", "hook", "--harness", "claude", "--event", "pre"],
+        Some(&payload),
+        &[],
+    );
+    assert!(pre.status.success());
+    let post = run_cli(
+        &ws,
+        &locks,
+        &["attr", "hook", "--harness", "claude", "--event", "post"],
+        Some(&payload),
+        &[],
+    );
+    assert!(post.status.success());
+    assert!(!ws.join(".plinth").exists());
+
+    // 2. write / props / mv still succeed on .md files while writing ZERO .plinth/ files.
+    let wr = run_cli(
+        &ws,
+        &locks,
+        &["write", "notes/doc.md", "--text", "# Hello\nUpdated.\n"],
+        None,
+        &[],
+    );
+    assert!(wr.status.success(), "{:?}", wr);
+    let pr = run_cli(
+        &ws,
+        &locks,
+        &["props", "notes/doc.md", "--set", "status=draft"],
+        None,
+        &[],
+    );
+    assert!(pr.status.success(), "{:?}", pr);
+    let mv = run_cli(
+        &ws,
+        &locks,
+        &["mv", "notes/doc.md", "notes/renamed.md"],
+        None,
+        &[],
+    );
+    assert!(mv.status.success(), "{:?}", mv);
+    assert!(ws.join("notes/renamed.md").is_file());
+    assert_eq!(
+        std::fs::read_to_string(ws.join("Index.md")).unwrap(),
+        "See [[renamed]].\n"
+    );
+    assert!(!ws.join(".plinth").exists());
 
     let _ = std::fs::remove_dir_all(&ws);
 }

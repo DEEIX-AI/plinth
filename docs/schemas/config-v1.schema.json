@@ -12,8 +12,8 @@
       "description": "AI content attribution tracking and highlight visibility. AI 内容归属记录与视觉高亮设置。",
       "properties": {
         "enabled": {
-          "default": true,
-          "description": "Track AI/external agent edits in .plinth/attribution/ and .plinth/history/. 启用 AI 内容归属追踪与记录。",
+          "default": false,
+          "description": "Opt in to track AI/external agent edits and workspace history in .plinth/ (default false; zero writes until enabled). 启用 AI 内容归属与历史追踪（默认关闭，开启前零写入）。",
           "type": "boolean"
         },
         "showHighlights": {

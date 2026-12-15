@@ -413,7 +413,7 @@ pub struct Config {
     ///
     /// 没写的语言自动选择工具。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用 AI 内容归属记录与展示，默认为是（可显式设为 `false` 关闭）。
+    /// 是否启用 AI 内容归属与历史追踪记录；默认关闭（仅在用户显式开启时写入 `.plinth/attribution/` 与 `.plinth/history/`）。
     pub attribution_enabled: Option<bool>,
     /// 启用 AI 内容归属时，是否在编辑区淡化显示归属视觉标记；默认为否。
     pub attribution_show_highlights: Option<bool>,
@@ -538,6 +538,21 @@ impl Config {
                 vec![t!("config-read-failed", error = e.to_string())],
             ),
         }
+    }
+
+    /// 计算指定工作区下生效的 AI 内容归属追踪开关状态。
+    ///
+    /// 默认关闭（`false`），仅当用户显式开启全局或项目 `attribution.enabled` 且未关闭 `experimental.agent` 时返回 `true`；
+    /// 项目级 `.plinth/config.json` 优先级高于全局配置。
+    pub fn effective_attribution_enabled(workspace: &Path, global_path: Option<&Path>) -> bool {
+        let global = global_path
+            .map(|p| Config::load_from(p).0)
+            .unwrap_or_default();
+        if global.experimental_agent == Some(false) {
+            return false;
+        }
+        let project = Config::load_project(workspace).and_then(|(p, _)| p.attribution_enabled);
+        project.or(global.attribution_enabled).unwrap_or(false)
     }
 
     /// 读取项目配置（`root` 下的 `.plinth/config.json`），支持 `format` 与 `attribution` 两节，

@@ -559,3 +559,60 @@ fn dot_path_get_set_and_unset_validate_and_preserve_neighbors() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn effective_attribution_enabled_defaults_off_and_honors_global_and_project_overrides() {
+    let dir = std::env::temp_dir().join(format!(
+        "plinth-cfg-attr-eff-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let global = dir.join("global-config.json");
+
+    // 1. Default without config files is strictly false.
+    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
+
+    // 2. Enabling global config turns it on.
+    Config::set_value_in_file(
+        &global,
+        "attribution.enabled",
+        Some(Json::Bool(true)),
+        false,
+    )
+    .unwrap();
+    assert!(Config::effective_attribution_enabled(&ws, Some(&global)));
+
+    // 3. Project override can disable it even when global is true.
+    let project_cfg = ws.join(".plinth/config.json");
+    Config::set_value_in_file(
+        &project_cfg,
+        "attribution.enabled",
+        Some(Json::Bool(false)),
+        false,
+    )
+    .unwrap();
+    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
+
+    // 4. Disabling experimental.agent overrides even project true.
+    Config::set_value_in_file(
+        &project_cfg,
+        "attribution.enabled",
+        Some(Json::Bool(true)),
+        false,
+    )
+    .unwrap();
+    assert!(Config::effective_attribution_enabled(&ws, Some(&global)));
+    Config::set_value_in_file(
+        &global,
+        "experimental.agent",
+        Some(Json::Bool(false)),
+        false,
+    )
+    .unwrap();
+    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
