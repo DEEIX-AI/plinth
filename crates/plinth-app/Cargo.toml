@@ -21,7 +21,7 @@ plinth-config.workspace = true
 plinth-core.workspace = true
 plinth-cpui.workspace = true
 plinth-syntax.workspace = true
-plinth-render.workspace = true
+plinth-render = { workspace = true, features = ["window"] }
 plinth-editor.workspace = true
 plinth-preview.workspace = true
 plinth-richtext.workspace = true

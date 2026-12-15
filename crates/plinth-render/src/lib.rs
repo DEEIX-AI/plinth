@@ -9,16 +9,17 @@ mod cache;
 mod draw;
 mod font_system;
 mod parallel;
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 mod present;
 mod region;
 mod text;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
@@ -42,7 +43,7 @@ use draw::canvas::{Canvas, IRect};
 use draw::frame::Pending;
 use draw::stroke_cache::StrokeCache;
 use draw::vector::VectorScratch;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 use present::Presenter;
 use region::{Change, HISTORY, Move, Region};
 use text::font::Fonts;
@@ -371,7 +372,7 @@ pub type SharedGlyphs = FontSystem;
 
 /// 绘制目标：窗口，或内存中的一组离屏图像（用于测试截图与多缓冲模拟，无需创建窗口）。
 enum Target {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
     Window(Arc<Window>, Presenter),
     Image(Images),
 }
@@ -442,7 +443,7 @@ impl Renderer {
     ///
     /// 字体文件不存在、无法读取或格式不支持时返回错误描述；
     /// 创建平台呈现缓冲失败时同样返回错误描述。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
     pub fn new(
         window: Arc<Window>,
         background: Color,
@@ -458,7 +459,7 @@ impl Renderer {
     /// # Errors
     ///
     /// 创建平台呈现缓冲失败时返回错误描述。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
     pub fn with_font_system(
         window: Arc<Window>,
         background: Color,
@@ -501,7 +502,7 @@ impl Renderer {
     /// # Errors
     ///
     /// 创建平台呈现缓冲失败时返回错误描述。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
     pub fn with_glyphs(
         window: Arc<Window>,
         background: Color,
@@ -516,7 +517,7 @@ impl Renderer {
     ///
     /// # Errors
     ///
-    /// 与 [`Renderer::new`] 相同：字体加载失败时返回错误描述。
+    /// 字体加载失败时返回错误描述。
     pub fn offscreen(
         width: f32,
         height: f32,
@@ -617,7 +618,7 @@ impl Renderer {
                 });
                 images.drawn = vec![0; images.images.len()];
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
             Target::Window(..) => {}
         }
         self
@@ -657,7 +658,7 @@ impl Renderer {
     /// 离屏渲染时返回最近绘制完成的一帧；呈现到窗口时返回 `None`。
     pub fn image(&self) -> Option<&Image> {
         match &self.target {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
             Target::Window(..) => None,
             Target::Image(images) => Some(&images.images[images.last]),
         }
@@ -824,7 +825,7 @@ impl Renderer {
     /// 不同缩放的结果互不冲突；字形缓存由各窗口共用，按旧缩放光栅化的条目不再使用后按代淘汰。
     /// 离屏渲染时不做处理。
     pub fn resize(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(window, presenter) = &mut self.target {
             let size = window.inner_size();
             let scale = window.scale_factor();
@@ -856,7 +857,7 @@ impl Renderer {
                 images.drawn.fill(0);
                 self.stale = true;
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
             Target::Window(..) => {}
         }
     }
@@ -867,7 +868,7 @@ impl Renderer {
     /// 停止绘制后可能不再绘制新的一帧，因此调用方按该时刻安排唤醒，到时调用
     /// [`Self::make_idle_purgeable`]。
     pub fn purgeable_at(&self) -> Option<web_time::Instant> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &self.target {
             return presenter.purgeable_at();
         }
@@ -886,7 +887,7 @@ impl Renderer {
 
     /// 当前窗口呈现路径是否支持逐像素透明通道（例如 Linux Wayland 下的 `Argb8888`）。
     pub fn supports_window_alpha(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &self.target {
             return presenter.supports_window_alpha();
         }
@@ -896,7 +897,7 @@ impl Renderer {
     /// 切换硬件光标层的显隐（macOS 窗口呈现器下直接切换 `CALayer.hidden`，无需重画画面）。
     pub fn set_hardware_caret_visible(&mut self, visible: bool) {
         self.caret_visible = visible;
-        #[cfg(target_os = "macos")]
+        #[cfg(all(feature = "window", target_os = "macos"))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.set_caret_visible(visible);
         }
@@ -916,7 +917,7 @@ impl Renderer {
         self.seam = Vec::new();
         self.row = Vec::new();
         self.vector.trim();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.make_idle_purgeable();
         }
@@ -924,7 +925,7 @@ impl Renderer {
 
     /// 返回上次调用之后取用时内容已被系统收回的呈现缓冲的块数，并清零；仅 macOS 不为 0。
     pub fn take_reclaimed(&mut self) -> u32 {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &mut self.target {
             return presenter.take_reclaimed();
         }
@@ -935,11 +936,11 @@ impl Renderer {
     ///
     /// 转入后台时立即把当前显示的缓冲以外的呈现缓冲标记为可清除。
     pub fn set_foreground(&mut self, foreground: bool) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.set_foreground(foreground);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(not(feature = "window"), target_arch = "wasm32"))]
         let _ = foreground;
     }
 
@@ -954,18 +955,18 @@ impl Renderer {
             self.row = Vec::new();
             self.vector.trim();
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
         if let Target::Window(_, presenter) = &mut self.target {
             self.stale |= presenter.set_occluded(occluded);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(not(feature = "window"), target_arch = "wasm32"))]
         let _ = occluded;
     }
 
     /// 返回窗口（离屏渲染时为图像）的尺寸（逻辑像素）。
     pub fn logical_size(&self) -> (f32, f32) {
         let (w, h) = match &self.target {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
             Target::Window(_, presenter) => presenter.size(),
             Target::Image(images) => (images.images[0].width, images.images[0].height),
         };
@@ -1030,12 +1031,16 @@ impl Renderer {
     /// [`Self::draw`] 与 [`Self::draw_timed`] 的共同实现；`timed` 为假时不触发时钟读取。
     fn draw_inner(
         &mut self,
-        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] timed: bool,
+        #[cfg_attr(
+            any(not(feature = "window"), target_arch = "wasm32"),
+            allow(unused_variables)
+        )]
+        timed: bool,
         mut paint: impl FnMut(&mut Frame<'_>),
     ) -> Option<std::time::Duration> {
         // 画面内容未变化且呈现系统保留了上一帧时直接跳过重绘与提交。
         let retained = match &self.target {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
             Target::Window(_, presenter) => presenter.retains(),
             Target::Image(_) => true,
         };
@@ -1164,7 +1169,7 @@ impl Renderer {
         let zoom = self.zoom;
         let caret_visible = self.caret_visible;
         let present = match &mut self.target {
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "window", target_os = "macos"))]
             Target::Window(window, presenter) => presenter.frame(
                 timed,
                 &mut collected_carets,
@@ -1176,7 +1181,11 @@ impl Renderer {
                     painted
                 },
             ),
-            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            #[cfg(all(
+                feature = "window",
+                not(target_os = "macos"),
+                not(target_arch = "wasm32")
+            ))]
             Target::Window(window, presenter) => presenter.frame(timed, |canvas, age| {
                 let painted = paint_frame(canvas, age, None);
                 window.pre_present_notify();
@@ -1199,11 +1208,11 @@ impl Renderer {
             self.history[0] = requested.map(|damage| Change { damage, moved });
             self.stale = false;
             self.last_frame_moved = moved_this_frame;
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "window", target_os = "macos"))]
             {
                 self.has_hardware_carets = !collected_carets.is_empty();
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(all(feature = "window", target_os = "macos")))]
             {
                 let _ = &mut collected_carets;
                 let _ = (zoom, caret_visible);

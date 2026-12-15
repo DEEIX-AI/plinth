@@ -16,7 +16,7 @@ plinth-config = { path = "crates/plinth-config" }
 plinth-core = { path = "crates/plinth-core" }
 plinth-emoji = { path = "crates/plinth-emoji" }
 plinth-syntax = { path = "crates/plinth-syntax" }
-plinth-render = { path = "crates/plinth-render" }
+plinth-render = { path = "crates/plinth-render", default-features = false }
 plinth-editor = { path = "crates/plinth-editor" }
 plinth-preview = { path = "crates/plinth-preview" }
 plinth-pty = { path = "crates/plinth-pty" }
