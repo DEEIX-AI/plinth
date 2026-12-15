@@ -266,6 +266,8 @@ pub enum MenuCommand {
     ThemeBuiltin(usize),
     /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
     ThemeCustom(usize),
+    /// 当前主题选项，0 表示清单默认值。
+    ThemeOption(plinth_theme::ThemeOption, usize),
     /// 设置外观页中「强调色」菜单的「自动（跟随主题）」。
     AccentColorDefault,
     /// 设置外观页中「强调色」菜单的一项预置颜色（下标指向 `ACCENT_PRESETS`）。
@@ -672,6 +674,7 @@ impl MenuCommand {
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
+            | MenuCommand::ThemeOption(..)
             | MenuCommand::ExportPreset(_)
             | MenuCommand::ExportSubpagePreset(_) => "",
             MenuCommand::AccentColorDefault
@@ -996,6 +999,8 @@ pub enum MenuTarget {
     LightTheme,
     /// 设置外观页中的「深色主题」。
     DarkTheme,
+    /// 主题选项菜单绑定打开时的主题版本。
+    ThemeOption(plinth_theme::ThemeOption, u64),
     /// 设置外观页中的「强调色」。
     AccentColor,
     /// 设置外观页中的「字数统计单位」。

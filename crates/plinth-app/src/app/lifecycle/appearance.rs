@@ -179,6 +179,15 @@ impl App {
             .unwrap_or(self.theme_variant().style.line_height)
     }
 
+    /// 排版和滚动复用同一份阅读区留白。
+    pub(crate) fn markdown_page_padding(&self, width: f32) -> f32 {
+        use crate::app::preview::markdown::laid::{PAD, PAD_NARROW};
+        self.active_theme.layout.page_padding.map_or_else(
+            || if width >= 600.0 { PAD } else { PAD_NARROW },
+            |v| f32::from(v).min((width * 0.12).floor().max(0.0)),
+        )
+    }
+
     /// 返回 Markdown 编辑窗口正文最大宽度（逻辑像素）；未设置时兼容旧配置或使用主题默认。
     pub(crate) fn markdown_content_width(&self) -> f32 {
         if let Some(px) = self.config.markdown_content_width {
@@ -417,7 +426,18 @@ impl App {
             .as_ref()
             .filter(|preview| preview.variant(dark).is_some())
             .cloned()
-            .unwrap_or_else(|| self.themes.select(self.configured_theme(dark), dark));
+            .unwrap_or_else(|| {
+                let base = self.themes.select(self.configured_theme(dark), dark);
+                let colorway = self.config.theme_colorways.get(&base.meta.id);
+                let rhythm = self.config.theme_rhythms.get(&base.meta.id);
+                if colorway.is_none() && rhythm.is_none() {
+                    base
+                } else {
+                    std::sync::Arc::new(
+                        base.customized(colorway.map(String::as_str), rhythm.map(String::as_str)),
+                    )
+                }
+            });
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
@@ -496,6 +516,9 @@ impl App {
             && let Err(error) = self.apply_fonts()
         {
             self.flash(error);
+        }
+        if previous.layout != self.active_theme.layout {
+            self.relayout();
         }
         self.terminal_theme_changed();
 

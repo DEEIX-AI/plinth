@@ -127,7 +127,12 @@ pub(super) fn control_rect(
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
             let label_w = measure(SettingsMeasure::UiText(setting.label()));
-            return popup_rect(row, value_w, label_w);
+            let extra = if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
+                17.0
+            } else {
+                0.0
+            };
+            return popup_rect(row, value_w + extra, label_w);
         }
         SettingControl::Command => {
             if editing {

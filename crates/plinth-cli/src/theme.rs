@@ -111,16 +111,12 @@ fn list(json_output: bool) -> Result<String> {
             "builtin": builtin, "status": status, "errors": diagnostics.errors, "warnings": diagnostics.warnings,
         }));
     };
-    for entry in plinth_theme::LIGHT_THEMES
-        .iter()
-        .chain(&plinth_theme::DARK_THEMES)
-    {
-        let theme = Theme::builtin(entry);
-        let mut diagnostics = plinth_theme::validate(&theme);
+    for theme in plinth_theme::builtin_themes() {
+        let mut diagnostics = plinth_theme::validate(theme);
         diagnostics
             .warnings
             .retain(|warning| !warning.starts_with("description:"));
-        add(&theme.meta.id, Some(&theme), true, diagnostics);
+        add(&theme.meta.id, Some(theme), true, diagnostics);
     }
     if let Some(root) = plinth_config::files::themes_dir() {
         let paths = match fs::read_dir(&root) {

@@ -18,6 +18,9 @@ impl App {
         match setting {
             Setting::LightTheme => *target == MenuTarget::LightTheme,
             Setting::DarkTheme => *target == MenuTarget::DarkTheme,
+            Setting::ThemeOption(kind) => {
+                matches!(target, MenuTarget::ThemeOption(k, _) if *k == kind)
+            }
             Setting::AccentColor => *target == MenuTarget::AccentColor,
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
@@ -114,6 +117,9 @@ impl App {
         let label = match setting {
             Setting::LightTheme => return Cow::Owned(self.theme_dropdown_label(false)),
             Setting::DarkTheme => return Cow::Owned(self.theme_dropdown_label(true)),
+            Setting::ThemeOption(kind) => {
+                self.theme_option_name(kind, self.theme_option_index(kind))
+            }
             Setting::AccentColor => match self.configured_accent_color() {
                 Some(color) => {
                     if let Some(&(id, _)) = crate::app::settings::themes::ACCENT_PRESETS

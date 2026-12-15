@@ -40,6 +40,36 @@ macro_rules! string_field {
     };
 }
 
+/// 选项可来自未安装的主题，实际应用时再按当前清单匹配 ID。
+macro_rules! theme_options_field {
+    ($key:literal, $field:ident) => {
+        Field {
+            key: $key,
+            read: |config, value, name, problems| {
+                let Some(map) = value.as_object() else {
+                    problems.push(t!("config-not-object", name = name));
+                    return;
+                };
+                for (theme, option) in map {
+                    if let Some(id) = read_string(option, &format!("{name}.{theme}"), problems) {
+                        config.$field.insert(theme.clone(), id);
+                    }
+                }
+            },
+            write: |config| {
+                (!config.$field.is_empty()).then(|| {
+                    Json::object(
+                        config
+                            .$field
+                            .iter()
+                            .map(|(id, value)| (id.as_str(), Json::String(value.clone()))),
+                    )
+                })
+            },
+        }
+    };
+}
+
 /// 枚举设置的 [`Field`]：按 `ALL` 与 `name()` 做精确字符串读写，不匹配时调用 `$err(name)` 生成错误文案。
 macro_rules! enum_field {
     ($key:literal, $field:ident, $ty:ty, $err:expr) => {
@@ -198,6 +228,8 @@ impl Config {
         }),
         string_field!("lightTheme", light_theme),
         string_field!("darkTheme", dark_theme),
+        theme_options_field!("themeColorways", theme_colorways),
+        theme_options_field!("themeRhythms", theme_rhythms),
         Field {
             key: "language",
             read: |config, value, name, problems| {

@@ -10,14 +10,11 @@ use std::sync::{Arc, LazyLock};
 use plinth_theme::Theme;
 
 static BUILTINS: LazyLock<[Vec<Arc<Theme>>; 2]> = LazyLock::new(|| {
-    [
-        plinth_theme::LIGHT_THEMES.as_slice(),
-        plinth_theme::DARK_THEMES.as_slice(),
-    ]
-    .map(|entries| {
-        entries
+    [false, true].map(|dark| {
+        plinth_theme::builtin_themes()
             .iter()
-            .map(|entry| Arc::new(Theme::builtin(entry)))
+            .filter(|theme| theme.variant(dark).is_some())
+            .cloned()
             .collect()
     })
 });
@@ -107,7 +104,12 @@ impl ThemeRegistry {
         {
             return Arc::clone(theme);
         }
-        Arc::clone(&BUILTINS[usize::from(dark)][plinth_theme::theme_index(dark, id)])
+        let builtins = Self::builtins(dark);
+        let selected = builtins
+            .iter()
+            .find(|t| Some(t.meta.id.as_str()) == id)
+            .unwrap_or_else(|| &builtins[plinth_theme::theme_index(dark, id)]);
+        Arc::clone(selected)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

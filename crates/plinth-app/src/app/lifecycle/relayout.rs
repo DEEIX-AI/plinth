@@ -226,10 +226,13 @@ impl App {
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
+        let layout = self.active_theme.layout;
+        let s = shown.clamp(0.0, 1.0);
+        let m = (layout.surface_inset.map_or(CARD_MARGIN, f32::from) * s).round();
+        let x = l.top_bar.x + (f32::from(layout.surface_gap.unwrap_or(0)) * s).round();
+        let radius = layout.surface_radius.map_or(RADIUS_ISLAND, f32::from) * s;
         let (card, top_bar, editor, radius, next_status) = if outer_chrome {
-            let s = shown.clamp(0.0, 1.0);
-            let m = (CARD_MARGIN * s).round();
-            let x = l.top_bar.x.max(m);
+            let x = x.max(m);
             let right = l.window.right() - m;
             let top_end = if outer_tabs {
                 OUTER_TAB_BAR_END
@@ -253,11 +256,8 @@ impl App {
             let top_bar = Rect::new(x, 0.0, w, top_end);
             let card = Rect::new(x, top_end, w, (card_bottom - top_end).max(0.0));
             let editor = Rect::new(x, top_end, w, (editor_bottom - top_end).max(0.0));
-            (card, top_bar, editor, RADIUS_ISLAND * s, next_status)
+            (card, top_bar, editor, radius, next_status)
         } else {
-            let s = shown.clamp(0.0, 1.0);
-            let m = (CARD_MARGIN * s).round();
-            let x = l.top_bar.x;
             let right = l.window.right() - m;
             let card_bottom = l.window.bottom() - m;
             let (editor_bottom, next_status) = if l.status.h > 0.0 {
@@ -286,7 +286,7 @@ impl App {
                 w,
                 (editor_bottom - top_bar.bottom()).max(0.0),
             );
-            (card, top_bar, editor, RADIUS_ISLAND * s, next_status)
+            (card, top_bar, editor, radius, next_status)
         };
         if let Some(st) = next_status {
             l.status = st;

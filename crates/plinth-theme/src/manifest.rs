@@ -54,6 +54,60 @@ pub struct Manifest {
     pub(crate) elements: BTreeMap<String, Table>,
     #[serde(default)]
     pub(crate) fonts: Vec<Font>,
+    #[serde(default)]
+    pub(crate) layout: crate::ThemeLayout,
+    default_colorway_name: Option<String>,
+    default_colorway_name_zh: Option<String>,
+    #[serde(default)]
+    colorways: Vec<RawColorway>,
+    #[serde(default)]
+    rhythms: Vec<RawRhythm>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawColorway {
+    id: String,
+    name: String,
+    name_zh: Option<String>,
+    light: Option<RawPalette>,
+    dark: Option<RawPalette>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRhythm {
+    id: String,
+    name: String,
+    name_zh: Option<String>,
+    line_height: f32,
+    paragraph_gap: f32,
+    content_width: Option<u16>,
+}
+
+fn option_label(
+    field: &str,
+    id: String,
+    name: String,
+    name_zh: Option<String>,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<crate::OptionLabel> {
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if id.len() > 32
+        || !id.bytes().next().is_some_and(alnum)
+        || !id.bytes().all(|b| alnum(b) || b == b'-')
+        || !seen.insert(id.clone())
+    {
+        return Err(invalid(
+            field,
+            "expected a unique lowercase option ID of 1–32 characters",
+        ));
+    }
+    validate_text(&name, field, 48, true)?;
+    if let Some(zh) = &name_zh {
+        validate_text(zh, field, 48, true)?;
+    }
+    Ok(crate::OptionLabel { id, name, name_zh })
 }
 
 #[derive(Deserialize)]
@@ -70,6 +124,9 @@ pub(crate) struct Variant {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawPalette {
+    backdrop: Option<RawBackdrop>,
+    #[serde(default)]
+    inks: BTreeMap<String, String>,
     pub(crate) frame: String,
     pub(crate) card: String,
     pub(crate) text: String,
@@ -354,17 +411,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         (Scheme::Auto, None, Some(light), Some(dark))
             if m.chrome.is_none() && m.syntax.is_none() && m.ansi.is_none() =>
         {
-            (
-                Some(
-                    light
-                        .resolve(false, style, &m.elements)
-                        .map_err(|e| invalid("light", &e.0))?,
-                ),
-                Some(
-                    dark.resolve(true, style, &m.elements)
-                        .map_err(|e| invalid("dark", &e.0))?,
-                ),
-            )
+            (Some(light), Some(dark))
         }
         (Scheme::Auto, ..) => {
             return Err(invalid(
@@ -373,16 +420,14 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
             ));
         }
         (mode, Some(palette), None, None) => {
-            let dark = mode == Scheme::Dark;
             let variant = Variant {
                 palette,
                 chrome: m.chrome,
                 syntax: m.syntax,
                 ansi: m.ansi,
                 elements: BTreeMap::new(),
-            }
-            .resolve(dark, style, &m.elements)?;
-            if dark {
+            };
+            if mode == Scheme::Dark {
                 (None, Some(variant))
             } else {
                 (Some(variant), None)
@@ -395,8 +440,85 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
             ));
         }
     };
+    let build = |base: &Option<Variant>, palette: Option<&RawPalette>, dark, field: &str| {
+        base.as_ref()
+            .map(|v| {
+                v.resolve(palette.unwrap_or(&v.palette), dark, style, &m.elements)
+                    .map_err(|e| invalid(field, &e.0))
+            })
+            .transpose()
+    };
+    if m.colorways.len() > 8 || m.rhythms.len() > 8 {
+        return Err(invalid("options", "at most 8 choices per group"));
+    }
+    for (field, value, max) in [
+        ("surface_inset", m.layout.surface_inset, 32),
+        ("surface_radius", m.layout.surface_radius, 32),
+        ("surface_gap", m.layout.surface_gap, 32),
+        ("tree_radius", m.layout.tree_radius, 20),
+        ("page_padding", m.layout.page_padding, 100),
+    ] {
+        bounded(value, &format!("layout.{field}"), 0..=max)?;
+    }
+    bounded(m.layout.tree_row_height, "layout.tree_row_height", 24..=48)?;
+    let mut options = crate::ThemeOptions::default();
+    if let Some(name) = m.default_colorway_name {
+        if m.colorways.is_empty() {
+            return Err(invalid("default_colorway_name", "requires colorways"));
+        }
+        options.base_colorway = Some(option_label(
+            "default_colorway_name",
+            "base".into(),
+            name,
+            m.default_colorway_name_zh,
+            &mut Default::default(),
+        )?);
+    } else if m.default_colorway_name_zh.is_some() {
+        return Err(invalid(
+            "default_colorway_name_zh",
+            "requires default_colorway_name",
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for c in m.colorways {
+        let label = option_label("colorways", c.id, c.name, c.name_zh, &mut seen)?;
+        if (c.light.is_some(), c.dark.is_some()) != (light.is_some(), dark.is_some()) {
+            return Err(invalid(
+                "colorways",
+                "provide exactly the light/dark palettes supported by the theme",
+            ));
+        }
+        options.colorways.push(crate::options::Colorway {
+            light: build(
+                &light,
+                c.light.as_ref(),
+                false,
+                &format!("colorways.{}.light", label.id),
+            )?,
+            dark: build(
+                &dark,
+                c.dark.as_ref(),
+                true,
+                &format!("colorways.{}.dark", label.id),
+            )?,
+            label,
+        });
+    }
+    seen.clear();
+    for r in m.rhythms {
+        let label = option_label("rhythms", r.id, r.name, r.name_zh, &mut seen)?;
+        bounded(Some(r.line_height), "rhythms.line_height", 1.1..=2.4)?;
+        bounded(Some(r.paragraph_gap), "rhythms.paragraph_gap", 0.3..=2.5)?;
+        options.rhythms.push(crate::options::Rhythm {
+            label,
+            line_height: r.line_height,
+            paragraph_gap: r.paragraph_gap,
+            content_width: bounded(r.content_width, "rhythms.content_width", 480..=1600)?,
+        });
+    }
     Ok((
         Theme {
+            layout: m.layout,
             meta: ThemeMeta {
                 id: m.id,
                 name: m.name,
@@ -405,9 +527,10 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
                 description: m.description,
                 scheme: m.color_scheme,
             },
-            light,
-            dark,
+            light: build(&light, None, false, "light")?,
+            dark: build(&dark, None, true, "dark")?,
             fonts,
+            options: options.into(),
         },
         m.fonts,
     ))
@@ -495,6 +618,36 @@ fn list<const N: usize>(raw: &[String; N], field: &str) -> Result<[Rgba; N]> {
     Ok(result)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackdrop {
+    stops: [String; 3],
+    angle: Option<f32>,
+    middle: Option<f32>,
+    glow: Option<String>,
+    reach: Option<f32>,
+}
+
+impl RawBackdrop {
+    fn resolve(&self) -> Result<crate::Backdrop> {
+        let stops = list(&self.stops, "backdrop.stops")?;
+        if stops.iter().any(|c| c.a < 1.0) {
+            return Err(invalid("backdrop.stops", "expected opaque colors"));
+        }
+        Ok(crate::Backdrop {
+            stops,
+            angle: bounded(self.angle, "backdrop.angle", 0.0..=360.0)?.unwrap_or(180.0),
+            middle: bounded(self.middle, "backdrop.middle", 0.01..=0.99)?.unwrap_or(0.5),
+            glow: self
+                .glow
+                .as_deref()
+                .map(|s| literal(s, "backdrop.glow"))
+                .transpose()?,
+            reach: bounded(self.reach, "backdrop.reach", 0.01..=1.0)?.unwrap_or(1.0),
+        })
+    }
+}
+
 impl RawPalette {
     fn resolve(&self, dark: bool) -> Result<Tokens> {
         let base = if dark {
@@ -571,11 +724,44 @@ impl RawPalette {
 impl Variant {
     fn resolve(
         &self,
+        palette: &RawPalette,
         dark: bool,
         mut style: TypesetStyle,
         shared: &BTreeMap<String, Table>,
     ) -> Result<ThemeVariant> {
-        let tokens = self.palette.resolve(dark)?;
+        let tokens = palette.resolve(dark)?;
+        let backdrop = palette
+            .backdrop
+            .as_ref()
+            .map(RawBackdrop::resolve)
+            .transpose()?;
+        if palette.inks.len() > 64 {
+            return Err(invalid("palette.inks", "at most 64 named colors"));
+        }
+        let mut inks = BTreeMap::new();
+        for (key, val) in &palette.inks {
+            if key.is_empty()
+                || key.len() > 32
+                || !key
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            {
+                return Err(invalid(
+                    "palette.inks",
+                    "expected a name of 1–32 lowercase letters, digits or underscores",
+                ));
+            }
+            inks.insert(key.as_str(), literal(val, &format!("palette.inks.{key}"))?);
+        }
+        let resolve = |value: &str, field: &str, border| {
+            if let Some(name) = value.strip_prefix("$ink.") {
+                return inks
+                    .get(name)
+                    .copied()
+                    .ok_or_else(|| invalid(field, "unknown palette ink"));
+            }
+            semantic(value, field, &tokens, border)
+        };
         let mut palette = Palette::build(tokens);
         let derived_border = palette.border;
         for (key, value) in self.chrome.iter().flatten() {
@@ -614,7 +800,7 @@ impl Variant {
                 "scrollbar_active" => &mut palette.scrollbar_active,
                 _ => return Err(invalid(&field, "unknown field")),
             };
-            *target = semantic(value, &field, &tokens, derived_border)?;
+            *target = resolve(value, &field, derived_border)?;
         }
         for (key, value) in self.syntax.iter().flatten() {
             let field = format!("syntax.{key}");
@@ -630,16 +816,18 @@ impl Variant {
                 "property" => &mut palette.syntax_property,
                 _ => return Err(invalid(&field, "unknown field")),
             };
-            *target = semantic(value, &field, &tokens, palette.border)?;
+            *target = resolve(value, &field, palette.border)?;
         }
         if let Some(ansi) = &self.ansi {
             palette.ansi = list(ansi, "ansi")?;
         }
         let mut colors = DocColors::default();
-        let parse = |value: &str, field: &str| semantic(value, field, &tokens, palette.border);
+        let parse = |value: &str, field: &str| resolve(value, field, palette.border);
         apply_elements(shared, false, &mut style, &mut colors, parse)?;
         apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
         Ok(ThemeVariant {
+            has_inks: !inks.is_empty(),
+            backdrop,
             palette,
             colors,
             style,
@@ -792,6 +980,15 @@ fn apply_elements(
                     }
                 }
                 ("table", "scale") => style.table_scale = number(0.6..=1.2)?,
+                ("table", "frame") => {
+                    geom()?;
+                    style.table_frame = v.as_bool().ok_or_else(bad)?;
+                }
+                ("table", "padding_y") => style.table_padding_y = Some(number(0.0..=2.0)?),
+                ("link", "external_icon") => {
+                    geom()?;
+                    style.external_icon = v.as_bool().ok_or_else(bad)?;
+                }
                 ("table", "radius") => style.table_radius = dim()?,
                 ("table", "header_bg") => colors.table_head = color()?,
                 ("table", "header_color") => colors.table_head_text = color()?,

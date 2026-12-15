@@ -96,6 +96,9 @@ impl App {
                     tooltip: Some(full),
                 }
             }
+            MenuCommand::ThemeOption(kind, index) => {
+                MenuLabel::plain(self.theme_option_name(kind, index))
+            }
             MenuCommand::ThemeBuiltin(i) => {
                 let dark = matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),

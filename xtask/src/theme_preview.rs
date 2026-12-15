@@ -53,6 +53,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     };
     let mut output = None;
     let mut sample = None;
+    let mut colorway = None;
+    let mut rhythm = None;
     let (pairs, remainder) = args[1..].as_chunks::<2>();
     if !remainder.is_empty() {
         return Err(usage());
@@ -61,12 +63,36 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         match pair[0].as_str() {
             "--out" if output.is_none() => output = Some(Path::new(&pair[1])),
             "--sample" if sample.is_none() => sample = Some(Path::new(&pair[1])),
+            "--colorway" if colorway.is_none() => colorway = Some(pair[1].as_str()),
+            "--rhythm" if rhythm.is_none() => rhythm = Some(pair[1].as_str()),
             _ => return Err(usage()),
         }
     }
     let output = output.ok_or_else(usage)?;
-    let (theme, diagnostics) = plinth_theme::load_dir(Path::new(dir));
-    let theme = theme.ok_or_else(|| diagnostics.errors.join("\n"))?;
+    let theme = if let Some(id) = dir.strip_prefix("builtin:") {
+        plinth_theme::builtin_themes()
+            .iter()
+            .find(|theme| theme.meta.id == id)
+            .ok_or_else(|| format!("unknown built-in theme {id}"))?
+            .clone()
+    } else {
+        let (theme, diagnostics) = plinth_theme::load_dir(Path::new(dir));
+        theme.ok_or_else(|| diagnostics.errors.join("\n"))?.into()
+    };
+    for (kind, selected) in [
+        (plinth_theme::ThemeOption::Colorway, colorway),
+        (plinth_theme::ThemeOption::Rhythm, rhythm),
+    ] {
+        if let Some(id) = selected
+            && !theme.options.labels(kind).any(|label| label.id == id)
+        {
+            return Err(format!(
+                "unknown {kind:?} option {id} for {}",
+                theme.meta.id
+            ));
+        }
+    }
+    let theme = theme.customized(colorway, rhythm);
     let sample = sample
         .map(fs::read_to_string)
         .transpose()
@@ -81,7 +107,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "用法：cargo xtask theme-preview DIR --out PNG [--sample MD]".to_owned()
+    "用法：cargo xtask theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID]".to_owned()
 }
 
 fn render(
@@ -103,6 +129,9 @@ fn render(
     renderer.set_fonts(
         FontSet {
             mono: &mono,
+            mono_cjk: &specs(&theme.fonts.mono_cjk, false),
+            body_cjk: &specs(&theme.fonts.body_cjk, false),
+            heading_cjk: &specs(&theme.fonts.heading_cjk, false),
             body: &body,
             heading: &heading,
             emphasis: &emphasis,

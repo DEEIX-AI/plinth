@@ -677,17 +677,44 @@ fn draw_row(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
-            if row.setting.opens_font_subpage() {
+            if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
+                && app.colorway_swatches(row.control).len() > 0
+            {
+                let first = app.colorway_swatches(row.control).next().unwrap();
+                let button = Rect::new(
+                    row.control.x,
+                    row.control.y,
+                    first.x - row.control.x - 6.0,
+                    row.control.h,
+                );
+                widgets::select(
+                    app,
+                    frame,
+                    button,
+                    &text,
+                    enabled,
+                    app.settings_menu_open(row.setting),
+                    clip,
+                );
+                draw_colorways(app, frame, row.control, clip);
+            } else if row.setting.opens_font_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 let open = app.settings_menu_open(row.setting);
-                if row.setting == Setting::AccentColor {
+                let swatch = match row.setting {
+                    Setting::AccentColor => Some(p.accent),
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+                        Some(app.theme_variant().palette.accent)
+                    }
+                    _ => None,
+                };
+                if let Some(swatch) = swatch {
                     widgets::select_with_swatch(
                         app,
                         frame,
                         row.control,
                         &text,
-                        p.accent,
+                        swatch,
                         enabled,
                         open,
                         clip,
@@ -858,4 +885,34 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         },
         clip,
     )
+}
+
+fn draw_colorways(app: &App, frame: &mut Frame<'_>, control: Rect, clip: Rect) {
+    let dark = app.palette.dark;
+    let theme = app.themes.select(app.configured_theme(dark), dark);
+    let current = app.theme_option_index(plinth_theme::ThemeOption::Colorway);
+    for (i, hit) in app.colorway_swatches(control).enumerate() {
+        let Some(variant) = theme.colorway_variant(i, dark) else {
+            continue;
+        };
+        let circle = |r: f32| {
+            Rect::new(
+                hit.x + hit.w * 0.5 - r,
+                hit.y + hit.h * 0.5 - r,
+                r * 2.0,
+                r * 2.0,
+            )
+        };
+        if i == current {
+            frame.rect_clipped(circle(14.0), variant.palette.accent, 14.0, clip);
+            frame.rect_clipped(circle(12.0), app.palette.editor_bg, 12.0, clip);
+        }
+        frame.rect_clipped(circle(10.5), app.palette.border, 10.5, clip);
+        let inner = circle(10.0);
+        if let Some(bg) = variant.backdrop {
+            super::backdrop::fill(frame, inner, clip.intersect(inner), bg, 1.0, 10.0);
+        } else {
+            frame.rect_clipped(inner, variant.palette.accent, 10.0, clip);
+        }
+    }
 }

@@ -35,14 +35,6 @@ impl App {
         if let Some(recipe) = &self.settings.theme_mixer.recipe {
             draft = recipe.draft.clone();
             draft.id = plinth_theme::custom_theme_id(&format!("mix-{:04x}", recipe.seed & 0xFFFF));
-        } else if !plinth_theme::installable_id(&source_theme.meta.id) {
-            draft.id = plinth_theme::custom_theme_id(
-                source_theme
-                    .meta
-                    .id
-                    .strip_prefix("plinth.")
-                    .unwrap_or(&source_theme.meta.name),
-            );
         }
 
         let seed = self.next_theme_mix_seed();

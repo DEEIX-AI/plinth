@@ -530,6 +530,11 @@ impl App {
             SettingsMeasure::UiText(text) => measure(self.fonts.ui, text),
             SettingsMeasure::Popup(setting) => {
                 measure(self.fonts.ui, &self.settings_popup_label(setting))
+                    + if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
+                        self.colorway_strip_width()
+                    } else {
+                        0.0
+                    }
             }
             SettingsMeasure::Button(setting) => self
                 .settings_button_spec(setting)
@@ -618,8 +623,12 @@ impl App {
 
     /// 返回当前设置页各功能模块的启用状态。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
+        let has_options =
+            |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
+            theme_colorways: has_options(plinth_theme::ThemeOption::Colorway),
+            theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }
     }
 

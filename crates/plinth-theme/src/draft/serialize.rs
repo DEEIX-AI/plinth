@@ -334,6 +334,12 @@ impl ThemeDraft {
             if let Some(v) = self.table.scale {
                 let _ = writeln!(out, "scale = {v:.2}");
             }
+            if let Some(v) = self.table.frame {
+                let _ = writeln!(out, "frame = {v}");
+            }
+            if let Some(v) = self.table.padding_y {
+                let _ = writeln!(out, "padding_y = {v:.2}");
+            }
             if let Some(v) = self.table.radius {
                 let _ = writeln!(out, "radius = {v:.1}");
             }
@@ -385,6 +391,9 @@ impl ThemeDraft {
 
         if self.link != LinkDraft::default() {
             let _ = writeln!(out, "\n[elements.link]");
+            if let Some(v) = self.link.external_icon {
+                let _ = writeln!(out, "external_icon = {v}");
+            }
             if let Some(v) = self.link.underline {
                 let label = match v {
                     LinkUnderline::Always => "always",

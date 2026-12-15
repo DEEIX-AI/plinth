@@ -141,6 +141,10 @@ pub struct CodeBlockDraft {
 /// `[elements.table]` 可编辑草稿。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableDraft {
+    /// 横线表格外框。
+    pub frame: Option<bool>,
+    /// 单元格垂直留白（em）。
+    pub padding_y: Option<f32>,
     /// 表格框线与斑马纹样式。
     pub style: Option<TableStyle>,
     /// 相对正文的字号比例。
@@ -186,6 +190,8 @@ pub struct HrDraft {
 /// `[elements.link]` 可编辑草稿。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinkDraft {
+    /// 是否显示外链图标。
+    pub external_icon: Option<bool>,
     /// 下划线显示策略。
     pub underline: Option<LinkUnderline>,
     /// 链接文字颜色。
@@ -454,8 +460,17 @@ impl ThemeDraft {
         let c = &variant.colors;
         let s = &variant.style;
         let actual_dark = p.dark;
-        let editable_id = if crate::installable_id(&theme.meta.id) {
+        // 工作室只编辑当前外观的快照，不能将其直接覆盖到带备选项的源包。
+        let editable = !theme.requires_snapshot() && crate::installable_id(&theme.meta.id);
+        let editable_id = if editable {
             theme.meta.id.clone()
+        } else if theme.requires_snapshot() && crate::installable_id(&theme.meta.id) {
+            let id = custom_theme_id(&format!("{}-copy", theme.meta.id));
+            if id == theme.meta.id {
+                "custom.snapshot".into()
+            } else {
+                id
+            }
         } else {
             custom_theme_id(
                 theme
@@ -465,7 +480,7 @@ impl ThemeDraft {
                     .unwrap_or(&theme.meta.name),
             )
         };
-        let editable_name = if crate::installable_id(&theme.meta.id) {
+        let editable_name = if editable {
             theme.meta.name.clone()
         } else {
             format!("{} Custom", theme.meta.name)
@@ -580,6 +595,8 @@ impl ThemeDraft {
             },
             table: TableDraft {
                 style: Some(s.table),
+                frame: s.table_frame.then_some(true),
+                padding_y: s.table_padding_y,
                 scale: Some(s.table_scale),
                 radius: Some(s.table_radius),
                 header_bg: opt_color(c.table_head),
@@ -600,6 +617,7 @@ impl ThemeDraft {
                 color: opt_color(c.hr),
             },
             link: LinkDraft {
+                external_icon: (!s.external_icon).then_some(false),
                 underline: (s.link_underline != LinkUnderline::Default).then_some(s.link_underline),
                 color: opt_color(c.link),
             },
@@ -620,15 +638,20 @@ impl ThemeDraft {
         }
     }
 
-    /// 从任意合法的 `theme.toml` 源文本解析草稿（支持单极性与 `auto` 清单）。
+    /// 从不带备选项的 `theme.toml` 解析单模式或 `auto` 草稿。
     ///
     /// # Errors
     ///
-    /// 当 `source` 不是合法的 `theme.toml` 清单或包含非法字段值时返回 [`ManifestError`]。
+    /// 当清单无效或包含工作室无法保留的配色、节奏选项时返回 [`ManifestError`]。
     pub fn from_toml(source: &str, dark: bool) -> Result<Self, ManifestError> {
         let manifest = parse_manifest(source)?;
         // 先经由标准解析器校验全部字段范围与语法合法性。
-        let _ = parse_manifest(source).and_then(resolve_theme)?;
+        let resolved = parse_manifest(source).and_then(resolve_theme)?;
+        if resolved.requires_snapshot() {
+            return Err(ManifestError::from_msg(
+                "Theme Studio edits one variant. Install the manifest to keep its layout, named colors, colorways and rhythms.",
+            ));
+        }
         Self::from_manifest(manifest, dark)
     }
 
@@ -904,6 +927,8 @@ impl ThemeDraft {
                                 }
                             }
                             "scale" => self.table.scale = num(v),
+                            "frame" => self.table.frame = v.as_bool(),
+                            "padding_y" => self.table.padding_y = num(v),
                             "radius" => self.table.radius = num(v),
                             "header_bg" => self.table.header_bg = text(v),
                             "header_color" => self.table.header_color = text(v),
@@ -953,6 +978,7 @@ impl ThemeDraft {
                                     _ => None,
                                 }
                             }
+                            "external_icon" => self.link.external_icon = v.as_bool(),
                             "color" => self.link.color = text(v),
                             _ => {}
                         }
@@ -1113,6 +1139,8 @@ impl ThemeDraft {
         };
         self.table = TableDraft {
             style: Some(s.table),
+            frame: s.table_frame.then_some(true),
+            padding_y: s.table_padding_y,
             scale: Some(s.table_scale),
             radius: Some(s.table_radius),
             header_bg: None,
@@ -1133,6 +1161,7 @@ impl ThemeDraft {
             color: None,
         };
         self.link = LinkDraft {
+            external_icon: (!s.external_icon).then_some(false),
             underline: (s.link_underline != LinkUnderline::Default).then_some(s.link_underline),
             color: None,
         };

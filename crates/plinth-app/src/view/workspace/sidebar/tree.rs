@@ -230,14 +230,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             );
             app.motion.sidebar_pill.set(pill);
             let pill_rect = Rect::new(row.x + 8.0, py, (row.w - 16.0).max(0.0), ph);
-            let fill = if crate::view::sidebar_backdrop_translucent(app) {
-                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-            } else {
-                let side_bg = crate::view::workspace_sidebar_bg(app);
-                let active_alpha = if p.dark { 0.17 } else { 0.11 };
-                over(side_bg, p.accent.alpha(active_alpha))
-            };
-            frame.rect_clipped(pill_rect, fill, 5.0, row_clip);
+            draw_active_row(app, frame, pill_rect, row_clip);
         } else {
             let mut pill = app.motion.sidebar_pill.get();
             pill.reset();
@@ -404,14 +397,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 (moved_row.w - 16.0).max(0.0),
                 (moved_row.h - 2.0).max(0.0),
             );
-            let fill = if crate::view::sidebar_backdrop_translucent(app) {
-                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
-            } else {
-                let active_alpha = if p.dark { 0.17 } else { 0.11 };
-                let side_bg = crate::view::workspace_sidebar_bg(app);
-                over(side_bg, p.accent.alpha(active_alpha))
-            };
-            frame.rect_clipped(pill, fill, 5.0, tree);
+            draw_active_row(app, frame, pill, tree);
         }
         draw_tree_entry(
             app,
@@ -558,7 +544,7 @@ fn draw_tree_entry(
                 (row.w - 16.0).max(0.0),
                 (row.h - 2.0).max(0.0),
             ),
-            [5.0; 4],
+            [app.active_theme.layout.tree_radius.map_or(5.0, f32::from); 4],
         )
     } else {
         tree_row_pill(row, overflows)
@@ -651,7 +637,8 @@ fn draw_tree_entry(
     }
     if focused_ring && !retracting && chrome_alpha > 0.01 {
         let ring = pill.0.inset(0.625, 0.625);
-        let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
+        let outline =
+            icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, (pill.1[0] - 0.625).max(0.0));
         let border = if p.dark {
             Color::hex(0xFFFFFF).alpha(0.15 * chrome_alpha)
         } else {
@@ -1082,4 +1069,34 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
     } else {
         color
     }
+}
+
+fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
+    let p = &app.palette;
+    let radius = app.active_theme.layout.tree_radius;
+    let fill = if radius.is_some() {
+        p.selected
+    } else if crate::view::sidebar_backdrop_translucent(app) {
+        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+    } else {
+        over(
+            crate::view::workspace_sidebar_bg(app),
+            p.accent.alpha(if p.dark { 0.17 } else { 0.11 }),
+        )
+    };
+    let r = radius.map_or(5.0, f32::from);
+    if radius.is_some() {
+        frame.within(clip, |frame| {
+            let covered = frame.covered(row, r);
+            frame.shadow(
+                row,
+                r,
+                4.0,
+                1.0,
+                p.shadow.alpha(if p.dark { 0.25 } else { 0.06 }),
+                Some(covered),
+            );
+        });
+    }
+    frame.rect_clipped(row, fill, r, clip);
 }

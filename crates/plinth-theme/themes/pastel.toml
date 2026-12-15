@@ -1,0 +1,345 @@
+schema_version = 1
+id = "plinth.pastel"
+name = "Pastel"
+version = "1.0.0"
+author = "Plinth"
+description = "Native study of Typora 2 Pastel with a shared gradient and inset paper."
+color_scheme = "auto"
+default_colorway_name = "Lavender"
+default_colorway_name_zh = "薰衣草"
+
+[layout]
+surface_inset = 8
+surface_radius = 8
+surface_gap = 8
+tree_radius = 10
+tree_row_height = 34
+compact_search = true
+tabs_inside = true
+page_padding = 48
+
+[typography]
+body_latin_font = ["Helvetica Neue", "Segoe UI", "Noto Sans"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["Helvetica Neue", "Segoe UI", "Noto Sans"]
+heading_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 17
+line_height = 1.7
+letter_spacing = -0.015
+content_width = 780
+paragraph_gap = 1.34
+
+[elements.headings]
+color = "$ink.heading"
+weight = 600
+
+[elements.h1]
+scale = 1.93
+margin_bottom = 0.6
+
+[elements.h2]
+scale = 1.4
+margin_top = 2.75
+margin_bottom = 1.2
+
+[elements.h3]
+scale = 1.17
+
+[elements.inline_code]
+color = "$ink.code"
+bg = "$ink.inline"
+border = "$ink.inline"
+radius = 4
+scale = 0.85
+
+[elements.code_block]
+line_height = 1.25
+style = "flat"
+bg = "$ink.block"
+radius = 12
+scale = 0.85
+
+[elements.blockquote]
+style = "bar"
+color = "$ink.quote"
+bar_color = "$ink.bar"
+bar_width = 4
+indent = 22
+
+[elements.table]
+style = "horizontal"
+frame = true
+padding_y = 0.69
+header_bg = "$ink.surface"
+header_color = "$text"
+border = "$ink.line"
+line = "$ink.line"
+radius = 10
+scale = 1.0
+
+[elements.list]
+bullet = "disc"
+color = "$ink.marker"
+indent = 1.5
+gap = 0.28
+
+[elements.link]
+external_icon = false
+underline = "always"
+
+[elements.hr]
+height = 1
+color = "$ink.line"
+margin = 2.3
+
+[light.chrome]
+caret = "$ink.caret"
+folder = "$ink.icon"
+border = "$ink.line"
+selected = "$card"
+hover = "#FFFFFF55"
+sidebar_bg = "$frame"
+[light.elements.link]
+color = "#526CA7"
+
+[dark.chrome]
+caret = "$ink.caret"
+folder = "$ink.icon"
+border = "$ink.line"
+selected = "$card"
+hover = "#FFFFFF0F"
+sidebar_bg = "$frame"
+[dark.elements.link]
+color = "#94A9DD"
+
+[light.palette]
+frame = "#e7dff4"
+card = "#ffffff"
+text = "#414047"
+text_muted = "#695F70"
+text_dim = "#99919e"
+accent = "#ac83b9"
+selection = "#d9c8e580"
+[light.palette.backdrop]
+stops = ["#f1deed", "#f9e5e3", "#ffecd4"]
+angle = 155
+middle = 0.58
+glow = "#e7dff4"
+reach = 0.65
+[light.palette.inks]
+heading = "#34323b"
+marker = "#99919e"
+code = "#a577b3"
+inline = "#f6f0f8"
+block = "#faf8fc"
+quote = "#8c7d94"
+bar = "#d6bfe2"
+surface = "#f8f4fa"
+line = "#eee8ef"
+caret = "#8e639e"
+icon = "#a99aae"
+
+[dark.palette]
+frame = "#2f2840"
+card = "#211e26"
+text = "#d8d2dd"
+text_muted = "#ABA0B2"
+text_dim = "#8f8696"
+accent = "#c29dd0"
+selection = "#9a78b04d"
+[dark.palette.backdrop]
+stops = ["#2c2233", "#30242a", "#322a22"]
+angle = 155
+middle = 0.58
+glow = "#2f2840"
+reach = 0.65
+[dark.palette.inks]
+heading = "#ece6f0"
+marker = "#8f8696"
+code = "#cda5db"
+inline = "#342d3b"
+block = "#27232c"
+quote = "#a597ad"
+bar = "#5d4b68"
+surface = "#2a2630"
+line = "#38323e"
+caret = "#c9a3d8"
+icon = "#85788c"
+
+[[colorways]]
+id = "mint"
+name = "Mint"
+name_zh = "薄荷"
+
+[colorways.light]
+frame = "#d7eee3"
+card = "#ffffff"
+text = "#414047"
+text_muted = "#695F70"
+text_dim = "#8d9a94"
+accent = "#6fa892"
+selection = "#bfe0d280"
+[colorways.light.backdrop]
+stops = ["#dcefe6", "#e6f3df", "#f6f2d6"]
+angle = 155
+middle = 0.58
+glow = "#d7eee3"
+reach = 0.65
+[colorways.light.inks]
+heading = "#34323b"
+marker = "#8d9a94"
+code = "#5c9680"
+inline = "#ebf5f0"
+block = "#f7fbf9"
+quote = "#7b8c84"
+bar = "#b4d8c9"
+surface = "#f2f8f5"
+line = "#e4eee9"
+caret = "#4d8a73"
+icon = "#94aaa0"
+
+[colorways.dark]
+frame = "#23362e"
+card = "#1d2321"
+text = "#d8d2dd"
+text_muted = "#ABA0B2"
+text_dim = "#84918b"
+accent = "#7fbca4"
+selection = "#6fa8924d"
+[colorways.dark.backdrop]
+stops = ["#1f302a", "#243026", "#2e2e22"]
+angle = 155
+middle = 0.58
+glow = "#23362e"
+reach = 0.65
+[colorways.dark.inks]
+heading = "#ece6f0"
+marker = "#84918b"
+code = "#8cc8b0"
+inline = "#28332e"
+block = "#212825"
+quote = "#93a49c"
+bar = "#3f5a4f"
+surface = "#242b28"
+line = "#2f3a35"
+caret = "#8fd0b6"
+icon = "#73867d"
+
+[[colorways]]
+id = "sky"
+name = "Sky"
+name_zh = "晴空"
+
+[colorways.light]
+frame = "#d8e6f6"
+card = "#ffffff"
+text = "#414047"
+text_muted = "#695F70"
+text_dim = "#8f97a5"
+accent = "#7c9bc9"
+selection = "#c5d6ec80"
+[colorways.light.backdrop]
+stops = ["#dde8f5", "#deedf5", "#e9f3ea"]
+angle = 155
+middle = 0.58
+glow = "#d8e6f6"
+reach = 0.65
+[colorways.light.inks]
+heading = "#34323b"
+marker = "#8f97a5"
+code = "#688ac0"
+inline = "#edf2f9"
+block = "#f8fafd"
+quote = "#7f8a9a"
+bar = "#bccfe6"
+surface = "#f3f6fb"
+line = "#e6ebf2"
+caret = "#5a7cae"
+icon = "#99a6b9"
+
+[colorways.dark]
+frame = "#233046"
+card = "#1d2027"
+text = "#d8d2dd"
+text_muted = "#ABA0B2"
+text_dim = "#8890a0"
+accent = "#8eabd8"
+selection = "#7c9bc94d"
+[colorways.dark.backdrop]
+stops = ["#222b3a", "#22303a", "#263129"]
+angle = 155
+middle = 0.58
+glow = "#233046"
+reach = 0.65
+[colorways.dark.inks]
+heading = "#ece6f0"
+marker = "#8890a0"
+code = "#94b2e0"
+inline = "#2a303b"
+block = "#22262e"
+quote = "#97a1b1"
+bar = "#45546b"
+surface = "#252a33"
+line = "#323845"
+caret = "#9dbbe8"
+icon = "#76839a"
+
+[[colorways]]
+id = "rose"
+name = "Rose"
+name_zh = "玫瑰"
+
+[colorways.light]
+frame = "#f6dee7"
+card = "#ffffff"
+text = "#414047"
+text_muted = "#695F70"
+text_dim = "#a0919a"
+accent = "#c58a9f"
+selection = "#eccbd780"
+[colorways.light.backdrop]
+stops = ["#f7e0e6", "#fbe3df", "#ffeed8"]
+angle = 155
+middle = 0.58
+glow = "#f6dee7"
+reach = 0.65
+[colorways.light.inks]
+heading = "#34323b"
+marker = "#a0919a"
+code = "#b5728c"
+inline = "#f9eff2"
+block = "#fdf9fa"
+quote = "#94808a"
+bar = "#e6c2cf"
+surface = "#fbf5f7"
+line = "#f1e7ea"
+caret = "#a8627d"
+icon = "#b39ca8"
+
+[colorways.dark]
+frame = "#3a2630"
+card = "#241e21"
+text = "#d8d2dd"
+text_muted = "#ABA0B2"
+text_dim = "#9a8a92"
+accent = "#d69fb3"
+selection = "#c58a9f4d"
+[colorways.dark.backdrop]
+stops = ["#36252c", "#3a2826", "#3a3024"]
+angle = 155
+middle = 0.58
+glow = "#3a2630"
+reach = 0.65
+[colorways.dark.inks]
+heading = "#ece6f0"
+marker = "#9a8a92"
+code = "#dca6ba"
+inline = "#362b30"
+block = "#2a2226"
+quote = "#ab979f"
+bar = "#664b56"
+surface = "#2d2529"
+line = "#3e3439"
+caret = "#e0a8bd"
+icon = "#8c7782"

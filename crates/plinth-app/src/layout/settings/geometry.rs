@@ -484,7 +484,7 @@ impl SettingsLayout {
         } else if searching {
             search_sections(query, modules)
         } else {
-            page.sections()
+            page.visible_sections(modules)
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()

@@ -35,6 +35,8 @@ pub enum SettingsPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modules {
     pub terminal: bool,
+    pub theme_colorways: bool,
+    pub theme_rhythms: bool,
 }
 
 /// 嵌在设置卡片顶部的交互式动画/实时模拟演示类型。
@@ -180,6 +182,25 @@ impl SettingsPage {
         self.sections_for_platform(cfg!(target_os = "macos"))
     }
 
+    /// 控件、搜索结果与键盘导航共用实际可见分组。
+    pub fn visible_sections(self, modules: Modules) -> Vec<Section> {
+        let mut sections = self.sections();
+        if self == Self::Appearance {
+            for section in &mut sections {
+                section.items.retain(|setting| match setting {
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+                        modules.theme_colorways
+                    }
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
+                        modules.theme_rhythms
+                    }
+                    _ => true,
+                });
+            }
+        }
+        sections
+    }
+
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
         let group = |title, items| Section {
             title: Some(title),
@@ -236,6 +257,8 @@ impl SettingsPage {
                     Setting::Theme,
                     Setting::LightTheme,
                     Setting::DarkTheme,
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
+                    Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
                     Setting::AccentColor,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
@@ -760,7 +783,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
                 items: vec![Setting::KeySearch],
             }]
         } else {
-            page.sections()
+            page.visible_sections(modules)
         };
         let mut inherited_title: Option<&'static str> = None;
         for mut section in sections {

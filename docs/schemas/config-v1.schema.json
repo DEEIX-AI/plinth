@@ -1072,6 +1072,20 @@
       ],
       "type": "string"
     },
+    "themeColorways": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Colorway ID by theme ID. 按主题记忆的配色。",
+      "type": "object"
+    },
+    "themeRhythms": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Reading rhythm ID by theme ID. 按主题记忆的阅读节奏。",
+      "type": "object"
+    },
     "tree": {
       "additionalProperties": false,
       "description": "Sidebar file tree interaction preferences. 侧栏文件树交互设置。",

@@ -41,6 +41,7 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
     let real = super::members(&root()).unwrap();
     for (file, consumer) in [
         ("CHANGELOG.zh-CN.md", "plinth-app"),
+        ("testdata/theme-reading.md", "plinth-app"),
         ("skills/plinth/SKILL.md", "plinth-cli"),
         ("docs/public/example-zh/声学与波谱/示例.md", "plinth-web"),
         ("examples/themes/plinth.ash/theme.toml", "plinth-app"),

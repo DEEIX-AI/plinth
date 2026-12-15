@@ -810,3 +810,106 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn theme_options_follow_the_active_theme_and_persist_independently() {
+    use crate::theme::registry::ThemeRegistry;
+    use plinth_theme::ThemeOption::{Colorway, Rhythm};
+
+    let path = sample_folder("theme-options").join("config.json");
+    let mut app = blank_app(false);
+    app.store.config_path = Some(path.clone());
+    app.config.ui_animations = Some(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let colors = Setting::ThemeOption(Colorway);
+    let rhythm = Setting::ThemeOption(Rhythm);
+    assert!(app.settings_layout().row(colors).is_none());
+    assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
+    let index = |id: &str, dark| {
+        ThemeRegistry::builtins(dark)
+            .iter()
+            .position(|theme| theme.meta.id == id)
+            .unwrap()
+    };
+    let pastel = index("plinth.pastel", false);
+    click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    app.run_menu_command(MenuCommand::ThemeBuiltin(pastel));
+    assert_eq!(app.active_theme.meta.id, "plinth.pastel");
+    assert!(Setting::found(colors.label(), app.settings_modules()).contains(&colors));
+    assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
+    let original = app.theme_variant().backdrop;
+    let rev = app.theme_rev;
+    let control = app.settings_layout().row(colors).unwrap().control;
+    assert_eq!(app.colorway_swatches(control).len(), 4);
+    click(&mut app, (control.x + 10.0, control.y + control.h * 0.5));
+    assert!(app.menu_checked(MenuCommand::ThemeOption(Colorway, 0)));
+    assert!(
+        app.menu_icon_kind(MenuCommand::ThemeOption(Colorway, 1))
+            .is_some()
+    );
+    app.run_menu_command(MenuCommand::ThemeOption(Colorway, 1));
+    assert_ne!(app.theme_variant().backdrop, original);
+    assert!(app.theme_rev > rev);
+    assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
+    for index in [2, 1] {
+        let control = app.settings_layout().row(colors).unwrap().control;
+        let hit = app.colorway_swatches(control).nth(index).unwrap();
+        click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
+        assert_eq!(app.theme_option_index(Colorway), index);
+    }
+    shoot(&mut app, "pastel-settings");
+
+    // 同一主题包添加阅读节奏后以新 ID 安装。菜单、持久化和复位均按主题隔离。
+    let source = include_str!("../../../../../plinth-theme/themes/pastel.toml")
+        .replace("plinth.pastel", "demo.reading")
+        + "\n[[rhythms]]\nid='relaxed'\nname='Relaxed'\nline_height=1.95\nparagraph_gap=1.3\ncontent_width=624";
+    let external = std::sync::Arc::new(
+        plinth_theme::parse_manifest(&source)
+            .and_then(plinth_theme::resolve_theme)
+            .unwrap(),
+    );
+    app.themes.set_extension_themes(vec![external.clone()]);
+    let custom = app
+        .themes
+        .custom_entries(false)
+        .find(|(_, t)| t.meta.id == "demo.reading")
+        .unwrap()
+        .0;
+    app.select_custom_theme(false, custom);
+    assert_eq!(app.theme_option_index(Colorway), 0);
+    assert_eq!(app.theme_option_index(Rhythm), 0);
+    app.select_theme_option(Colorway, 2, rev);
+    assert_eq!(app.theme_option_index(Colorway), 0, "stale menu");
+    app.select_theme_option(Colorway, 2, app.theme_rev);
+    click_part(&mut app, SettingsPart::Action(rhythm));
+    app.run_menu_command(MenuCommand::ThemeOption(Rhythm, 1));
+    assert_eq!(app.markdown_line_height(), 1.95);
+    assert_eq!(app.markdown_content_width(), 624.0);
+    app.select_builtin_theme(false, pastel);
+    assert_eq!(app.theme_option_index(Colorway), 1);
+    app.select_custom_theme(true, custom);
+    app.set_theme_choice(ThemeChoice::Dark);
+    assert!(app.palette.dark);
+    assert_eq!(app.theme_option_index(Colorway), 2);
+    assert_eq!(app.markdown_line_height(), 1.95);
+    let (config, errors) = Config::load_from(&path);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(config.theme_colorways["demo.reading"], "sky");
+    assert_eq!(config.theme_rhythms["demo.reading"], "relaxed");
+    let mut other = blank_app(false);
+    other.themes.set_extension_themes(vec![external]);
+    other.adopt_config(config);
+    assert_eq!(other.active_theme, app.active_theme);
+    other.config.markdown_line_height = Some(1.7);
+    other.config.markdown_content_width = Some(750);
+    other.config.markdown_paragraph_spacing = Some(0.6);
+    assert_eq!(other.markdown_line_height(), 1.7);
+    assert_eq!(other.markdown_content_width(), 750.0);
+    assert_eq!(other.markdown_paragraph_gap(), 0.6);
+    app.select_theme_option(Colorway, 0, app.theme_rev);
+    assert!(!app.config.theme_colorways.contains_key("demo.reading"));
+    assert_eq!(app.theme_option_index(Rhythm), 1);
+    app.select_builtin_theme(true, 0);
+    assert!(app.settings_layout().row(colors).is_none());
+    assert!(!Setting::found(rhythm.label(), app.settings_modules()).contains(&rhythm));
+}

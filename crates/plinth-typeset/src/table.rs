@@ -22,7 +22,10 @@ impl Cx<'_, '_> {
         // 表格的字号比正文小一级（正文 16 时为 14），表格内信息密度更高；内边距和行高随之缩放。
         let base = (self.base * self.style.table_scale).round();
         let first_item = out.items.len();
-        let (pad_x, pad_y) = (self.base.round(), (base * 0.5).round());
+        let (pad_x, pad_y) = (
+            self.base.round(),
+            (base * self.style.table_padding_y.unwrap_or(0.5)).round(),
+        );
         let cols = rows
             .iter()
             .map(Vec::len)
@@ -143,6 +146,12 @@ impl Cx<'_, '_> {
                     radius: 0.0,
                 });
             }
+        }
+        if matches!(
+            self.style.table,
+            plinth_theme::TableStyle::Grid | plinth_theme::TableStyle::GridStriped
+        ) || (self.style.table == plinth_theme::TableStyle::Horizontal && self.style.table_frame)
+        {
             out.items.push(Item::path(
                 rounded_frame(
                     Rect::new(x, y, total, top - y + 1.0),

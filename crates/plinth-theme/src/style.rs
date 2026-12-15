@@ -267,6 +267,12 @@ pub struct TypesetStyle {
     pub table_scale: f32,
     /// 表格圆角。
     pub table_radius: f32,
+    /// 仅横线表格是否也绘制圆角外框。
+    pub table_frame: bool,
+    /// 表格单元格的上下内边距（em）。
+    pub table_padding_y: Option<f32>,
+    /// 网页链接是否在末尾显示外链图标。
+    pub external_icon: bool,
     /// 列表首层项目符号样式。
     pub list_bullet: ListBullet,
     /// 列表缩进倍数（em）；空值使用引擎默认值 2.0。
@@ -314,6 +320,9 @@ impl TypesetStyle {
         table: TableStyle::Grid,
         table_scale: 0.875,
         table_radius: 6.0,
+        table_frame: false,
+        table_padding_y: None,
+        external_icon: true,
         list_bullet: ListBullet::Disc,
         list_indent: None,
         list_gap: None,
@@ -346,6 +355,9 @@ impl Default for TypesetStyle {
 /// 单个明暗变体解析后的颜色与排版参数。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeVariant {
+    pub(crate) has_inks: bool,
+    /// 侧栏和卡片外缘共享的窗口背景。
+    pub backdrop: Option<crate::Backdrop>,
     /// 窗口配色。
     pub palette: Palette,
     /// Markdown 配色覆盖。
@@ -357,6 +369,8 @@ pub struct ThemeVariant {
 /// 可供多种渲染器消费的已解析主题。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// 外观明暗切换时保持不变的窗口几何。
+    pub layout: crate::ThemeLayout,
     /// 主题元信息。
     pub meta: ThemeMeta,
     /// 浅色变体。
@@ -365,6 +379,8 @@ pub struct Theme {
     pub dark: Option<ThemeVariant>,
     /// 变体共用的字体。
     pub fonts: ThemeFonts,
+    /// 明暗变体共用的可选配色和阅读节奏。
+    pub options: std::sync::Arc<crate::ThemeOptions>,
 }
 
 impl Theme {
@@ -372,6 +388,8 @@ impl Theme {
     pub fn builtin(entry: &ThemeEntry) -> Self {
         let dark = entry.palette.dark;
         let variant = ThemeVariant {
+            has_inks: false,
+            backdrop: None,
             palette: *entry.palette,
             colors: DocColors::default(),
             style: TypesetStyle::BUILTIN,
@@ -392,7 +410,9 @@ impl Theme {
             },
             light,
             dark: night,
+            layout: Default::default(),
             fonts: ThemeFonts::default(),
+            options: Default::default(),
         }
     }
 

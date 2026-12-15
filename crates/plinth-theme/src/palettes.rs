@@ -104,3 +104,21 @@ pub fn theme_index(dark: bool, id: Option<&str>) -> usize {
         _ => 0,
     }
 }
+
+/// 供应用、预览工具和 CLI 共用的完整内置主题目录。自适应主题只注册一次。
+pub fn builtin_themes() -> &'static [std::sync::Arc<Theme>] {
+    use std::sync::{Arc, LazyLock};
+    static THEMES: LazyLock<Vec<Arc<Theme>>> = LazyLock::new(|| {
+        let pastel = parse_manifest(include_str!("../themes/pastel.toml"))
+            .and_then(resolve_theme)
+            .expect("valid embedded theme");
+        LIGHT_THEMES
+            .iter()
+            .chain(&DARK_THEMES)
+            .map(Theme::builtin)
+            .chain([pastel])
+            .map(Arc::new)
+            .collect()
+    });
+    &THEMES
+}

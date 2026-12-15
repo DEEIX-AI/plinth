@@ -27,6 +27,8 @@ impl App {
             || old.terminal_size != new.terminal_size;
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme
+            || old.theme_colorways != new.theme_colorways
+            || old.theme_rhythms != new.theme_rhythms
             || old.ui_accent_color != new.ui_accent_color;
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)

@@ -148,6 +148,8 @@ fn round_trips_through_json() {
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
         dark_theme: Some("ember".to_string()),
+        theme_colorways: BTreeMap::from([("plinth.pastel".into(), "rose".into())]),
+        theme_rhythms: BTreeMap::from([("demo.reading".into(), "dense".into())]),
         language: Some(LocaleChoice::Fixed(plinth_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),

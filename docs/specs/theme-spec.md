@@ -19,9 +19,8 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 总长不超过 64 字符，并与目录名完全一致。`plinth.*` 保留给内置主题和随仓发布的
 `plinth.han`、`plinth.ash`。既有内置主题 ID 在旧配置中仍可用。
 
-固定为浅色或深色时，只能打开对应的主题选择器。主题列表按自适应、浅色和深色分组，
-悬停或用方向键移动时可预览。确认选中单模式主题会立即切换到相应外观。自适应主题遵循
-当前外观模式，深色可选择「与浅色相同」，复用浅色主题的深色变体。
+固定为浅色或深色时，只能打开对应的主题选择器。在「自动」模式下，可以分别指定浅色主题和深色主题。
+要让同一款自适应主题随系统切换明暗，在两栏里选择同一名称。
 
 从外观设置可以安装随应用提供的示例，或选择已解包的主题清单进行安装。导入同 ID 主题包时，界面会询问是否替换现有包；取消则保留原包，确认后会先校验新包再原子替换。更新文件后，桌面应用重新检查目录。已加载的主题在清单编辑出错时继续使用最近一次有效版本，
 并在状态栏提示。安装目录中缺少所选主题时使用当前外观的默认内置主题。
@@ -49,7 +48,7 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
   （`letter_spacing`，单位 em）、段距和最大正文宽度。除 `ui_font` / `body_font` / `heading_font` /
   `mono_font` 外，也可分别声明 `*_latin_font` 与 `*_cjk_font` 显式拆分西文和中日韩文字族；
   字族可以写成一个字符串或按优先级排列的数组。外部主题的默认字号、行高、段距和内容宽度
-  分别为 16、1.5、1.0 em 和 720 逻辑像素。
+  分别为 16、1.5、0.5 em 和 720 逻辑像素。
 - `[elements]` 配置标题、引用、行内代码、代码块、表格、列表、分割线、链接、加粗、强调、
   高亮和提示块。`[elements.headings]` 提供各级标题的共同参数（含 `align = "left" | "center"`），
   `[elements.h1]` 至 `[elements.h6]` 可覆盖 `scale`、`weight`、`line_height`、`align`、
@@ -65,6 +64,72 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 引擎默认值依次被主题和用户的显式设置覆盖。Markdown 的「自定义字号」开关决定用户自定义
 字号是否启用。配置中只写了字号时视为启用，显式关闭时恢复主题字号。已有的正文宽度模式
 也会覆盖主题宽度。
+
+## 工作区、配色与阅读节奏
+
+[Pastel](../../crates/plinth-theme/themes/pastel.toml) 是一个可以直接查看源码的内置主题。在「设置 → 外观」为浅色和深色分别选择 Pastel。点圆形色样可切换薰衣草、薄荷、晴空和玫瑰，点名称可用菜单选择。窗口较窄、放不下全部色样时只显示菜单。未声明备选项的主题不会增加设置行。
+
+### 调整窗口和文档
+
+`[layout]` 的长度均用逻辑像素，同一主题的明暗变体共用。所有字段可省略，缺省时沿用应用布局。写作工作区采用单栏且展开侧栏时能看到完整卡片。收起侧栏后卡片贴边。独立文档、分栏和过窄的窗口使用宿主布局。
+
+| 字段 | 可用值 | Pastel 的处理 |
+| --- | --- | --- |
+| `surface_inset`、`surface_radius`、`surface_gap` | 各 0–32 | 编辑卡片距窗口边缘 8，圆角 8，距侧栏 8 |
+| `tabs_inside` | 布尔值 | 标签置于卡片内，用户指定的标签样式优先 |
+| `tree_radius` | 0–20 | 选中行取 `chrome.selected` 填色，圆角 10 |
+| `tree_row_height` | 24–48 | 写作文件树行高 34，紧凑密度优先 |
+| `compact_search` | 布尔值 | 搜索入口放到工作区名称右侧，空间不足时恢复独立搜索框 |
+| `page_padding` | 0–100 | 文稿单侧内边距 48，最大为当前宽度的 12% |
+
+`[elements.table]` 的 `frame = true` 给横线表格加外框。上下内边距 `padding_y` 为 0–2 em，默认 0.5，按表格字号计算。`[elements.link]` 的 `external_icon = false` 去掉外链图标并释放占用的行宽，链接仍可点击。
+
+### 定义渐变和联动颜色
+
+下例摘取 Pastel 的浅色基础配色字段。主题的其余基础色仍按上文填写。
+
+```toml
+[light.palette.backdrop]
+stops = ["#f1deed", "#f9e5e3", "#ffecd4"]
+angle = 155
+middle = 0.58
+glow = "#e7dff4"
+reach = 0.65
+
+[light.palette.inks]
+heading = "#34323b"
+bar = "#d6bfe2"
+
+[elements.headings]
+color = "$ink.heading"
+
+[elements.blockquote]
+bar_color = "$ink.bar"
+```
+
+- `backdrop` 在侧栏与编辑卡片外沿共享窗口坐标。必填 `stops` 提供三个不透明颜色。`angle` 从正上方顺时针计 0–360°，默认 180°。`middle` 为 0.01–0.99，默认 0.5。可选 `glow` 从左上向外渐隐，`reach` 为 0.01–1，默认 1。开启系统毛玻璃后实际颜色会受背后窗口影响。
+- 每套 `palette.inks` 最多定义 64 个颜色字面量，键由 1–32 个小写英文字母、数字或下划线组成。`chrome`、`syntax` 和文档元素可通过 `$ink.键名` 引用它们。每个使用该规则的明暗变体和配色都要定义对应键。
+- 每个 `[[colorways]]` 都提供完整色表。自适应包使用 `[colorways.light]` 和 `[colorways.dark]`，单模式只写相应一侧。变体的背景与命名色写在 `[colorways.light.backdrop]`、`[colorways.light.inks]` 等表内。引用的语义色会重新求值，固定颜色保持不变。加载时校验全部配色。
+- 顶层 `default_colorway_name` 和 `default_colorway_name_zh` 可为基础色表命名。Pastel 的默认配色为薰衣草，三个备选 ID 分别为 `mint`、`sky` 和 `rose`。
+
+### 添加可选的阅读节奏
+
+可在主题清单末尾追加一组排版值。下例允许用户将正文切为紧凑排版。
+
+```toml
+[[rhythms]]
+id = "compact"
+name = "Compact"
+name_zh = "紧凑"
+line_height = 1.5
+paragraph_gap = 0.52
+content_width = 792
+```
+
+- 每组最多 8 个备选项。组内 `id` 唯一，长度为 1–32 个字符，仅用小写英文字母、数字和连字符，以字母或数字开头。`name` 必填，`name_zh` 可选，均为非空名称，最多 48 个字符。
+- 行高范围为 1.1–2.4，段距为 0.3–2.5 em。最大栏宽可选，范围为 480–1600 逻辑像素。全局显式设置逐项优先，恢复自动即可继续跟随主题。
+- 配置文件的 `themeColorways` 和 `themeRhythms` 分别按主题 ID 记忆选择。例如 `"themeColorways": {"plinth.pastel": "rose"}`。同一主题明暗模式共用选项，找不到旧 ID 时仅对应组恢复默认。
+- 主题工作室将具备这些扩展字段的主题另存为当前外观的单份草稿。需要保留布局、命名色和备选项时，用「导入主题包」加载原清单。旧版本会拒绝不认识的字段。
 
 ## 校验和审阅
 
@@ -86,4 +151,10 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 `plinth-cli theme list --json` 列出内置主题和已安装包的校验状态。内置主题的配色保留各自的设计，内置预设也可提供
 字族和排版默认值。列表会标出低于外部主题 v1 对比度门槛的颜色组合。
 源码环境可运行 `cargo xtask theme-preview DIR --out preview.png [--sample document.md]`。
-自动主题会在同一张样张中并排渲染明暗变体。
+自适应主题会在同一张样张中并排渲染明暗变体。目录和内置主题都支持用 ID 指定配色与节奏。
+省略参数使用主题默认值，传入不存在的 ID 会报错。
+
+```sh
+cargo xtask theme-preview builtin:plinth.pastel --sample testdata/theme-reading.md --out lavender.png
+cargo xtask theme-preview builtin:plinth.pastel --colorway rose --sample testdata/theme-reading.md --out rose.png
+```

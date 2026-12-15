@@ -443,6 +443,11 @@ impl App {
                     _ => {}
                 }
             }
+            MenuTarget::ThemeOption(kind, rev) => {
+                if let MenuCommand::ThemeOption(_, index) = command {
+                    self.select_theme_option(kind, index, rev);
+                }
+            }
             MenuTarget::AccentColor => match command {
                 MenuCommand::AccentColorDefault => self.set_accent_color(None),
                 MenuCommand::AccentColorPreset(i) => {

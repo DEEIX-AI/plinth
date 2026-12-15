@@ -260,6 +260,20 @@ impl App {
             Some(SettingsPart::StatusBarChip(chip)) => {
                 self.toggle_status_bar_chip(chip);
             }
+            Some(SettingsPart::Action(
+                setting @ crate::layout::Setting::ThemeOption(
+                    kind @ plinth_theme::ThemeOption::Colorway,
+                ),
+            )) => {
+                if let Some(index) = layout.row(setting).and_then(|r| {
+                    self.colorway_swatches(r.control)
+                        .position(|hit| hit.contains(x, y))
+                }) {
+                    self.select_theme_option(kind, index, self.theme_rev);
+                } else {
+                    self.settings_open_menu(setting);
+                }
+            }
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(

@@ -74,6 +74,23 @@ pub fn validate(theme: &Theme) -> Diagnostics {
             validate_variant(&mut result, name, variant);
         }
     }
+    for c in &theme.options.colorways {
+        for (name, variant) in [("light", &c.light), ("dark", &c.dark)] {
+            if let Some(variant) = variant {
+                let mut report = Diagnostics::default();
+                validate_variant(&mut report, name, variant);
+                let prefix = |s: String| format!("colorways.{}.{s}", c.label.id);
+                result.errors.extend(report.errors.into_iter().map(prefix));
+                result
+                    .warnings
+                    .extend(report.warnings.into_iter().map(prefix));
+                for mut ratio in report.contrast_ratios {
+                    ratio.pair = prefix(ratio.pair);
+                    result.contrast_ratios.push(ratio);
+                }
+            }
+        }
+    }
     if theme
         .meta
         .description

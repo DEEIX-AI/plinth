@@ -1238,6 +1238,14 @@ pub(super) fn top_level_specs() -> Vec<Spec> {
             Some("ember"),
             "Theme ID/name used in dark appearance. 深色外观使用的主题名称。",
         ),
+        map(
+            "themeColorways",
+            "Colorway ID by theme ID. 按主题记忆的配色。",
+        ),
+        map(
+            "themeRhythms",
+            "Reading rhythm ID by theme ID. 按主题记忆的阅读节奏。",
+        ),
         e(
             "language",
             Some("auto"),

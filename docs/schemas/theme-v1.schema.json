@@ -164,6 +164,68 @@
           "src"
         ]
       }
+    },
+    "colorways": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/colorway"
+      }
+    },
+    "rhythms": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/rhythm"
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "surface_inset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "surface_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "surface_gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "tree_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "page_padding": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "tabs_inside": {
+          "type": "boolean"
+        },
+        "tree_row_height": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 48
+        },
+        "compact_search": {
+          "type": "boolean"
+        }
+      }
+    },
+    "default_colorway_name": {
+      "$ref": "#/$defs/option_name"
+    },
+    "default_colorway_name_zh": {
+      "$ref": "#/$defs/option_name"
     }
   },
   "required": [
@@ -208,6 +270,16 @@
           ]
         }
       ]
+    },
+    "properties": {
+      "colorways": {
+        "items": {
+          "required": [
+            "light",
+            "dark"
+          ]
+        }
+      }
     }
   },
   "else": {
@@ -227,6 +299,45 @@
           ]
         }
       ]
+    },
+    "if": {
+      "properties": {
+        "color_scheme": {
+          "const": "light"
+        }
+      }
+    },
+    "then": {
+      "properties": {
+        "colorways": {
+          "items": {
+            "required": [
+              "light"
+            ],
+            "not": {
+              "required": [
+                "dark"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "else": {
+      "properties": {
+        "colorways": {
+          "items": {
+            "required": [
+              "dark"
+            ],
+            "not": {
+              "required": [
+                "light"
+              ]
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -258,6 +369,10 @@
         {
           "type": "string",
           "pattern": "^\\$(?:frame|card|popup|text|text_muted|text_dim|accent|accent_fill|border)$"
+        },
+        {
+          "type": "string",
+          "pattern": "^\\$ink\\.[a-z0-9_]{1,32}$"
         }
       ]
     },
@@ -314,6 +429,58 @@
           "minItems": 4,
           "maxItems": 4,
           "items": {
+            "$ref": "#/$defs/literal"
+          }
+        },
+        "backdrop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stops"
+          ],
+          "properties": {
+            "stops": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/literal"
+                  },
+                  {
+                    "pattern": "^(?:#[0-9a-fA-F]{6}(?:[fF]{2})?|rgba\\(.*?,\\s*1(?:\\.0*)?\\s*\\))$"
+                  }
+                ]
+              }
+            },
+            "angle": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "middle": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 0.99
+            },
+            "glow": {
+              "$ref": "#/$defs/literal"
+            },
+            "reach": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 1
+            }
+          }
+        },
+        "inks": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]{1,32}$"
+          },
+          "maxProperties": 64,
+          "additionalProperties": {
             "$ref": "#/$defs/literal"
           }
         }
@@ -574,12 +741,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -631,12 +792,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -688,12 +843,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -745,12 +894,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -802,12 +945,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -859,12 +996,6 @@
               "type": "number",
               "minimum": 0,
               "maximum": 8
-            },
-            "align": {
-              "enum": [
-                "left",
-                "center"
-              ]
             }
           }
         },
@@ -999,6 +1130,14 @@
               "type": "number",
               "minimum": 0,
               "maximum": 128
+            },
+            "padding_y": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "frame": {
+              "type": "boolean"
             }
           }
         },
@@ -1060,6 +1199,9 @@
                 "hover",
                 "none"
               ]
+            },
+            "external_icon": {
+              "type": "boolean"
             }
           }
         },
@@ -1352,6 +1494,88 @@
               "$ref": "#/$defs/color"
             }
           }
+        }
+      }
+    },
+    "option_id": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "option_name": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "\\S"
+    },
+    "colorway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/option_id"
+        },
+        "name": {
+          "$ref": "#/$defs/option_name"
+        },
+        "name_zh": {
+          "$ref": "#/$defs/option_name"
+        },
+        "light": {
+          "$ref": "#/$defs/palette"
+        },
+        "dark": {
+          "$ref": "#/$defs/palette"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "rhythm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/option_id"
+        },
+        "name": {
+          "$ref": "#/$defs/option_name"
+        },
+        "name_zh": {
+          "$ref": "#/$defs/option_name"
+        },
+        "line_height": {
+          "$ref": "#/properties/typography/properties/line_height"
+        },
+        "paragraph_gap": {
+          "$ref": "#/properties/typography/properties/paragraph_gap"
+        },
+        "content_width": {
+          "$ref": "#/properties/typography/properties/content_width"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "line_height",
+        "paragraph_gap"
+      ]
+    }
+  },
+  "dependentRequired": {
+    "default_colorway_name": [
+      "colorways"
+    ],
+    "default_colorway_name_zh": [
+      "default_colorway_name"
+    ]
+  },
+  "dependentSchemas": {
+    "default_colorway_name": {
+      "properties": {
+        "colorways": {
+          "minItems": 1
         }
       }
     }

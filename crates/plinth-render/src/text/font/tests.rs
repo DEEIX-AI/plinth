@@ -620,3 +620,20 @@ fn system_fallback_negative_cache_throttles_misses_and_dedups_files() {
     assert_eq!(fresh_fonts.system_fallbacks.len(), 1);
     assert!(fresh_fonts.fallback_loaded_files.contains(&valid_file));
 }
+
+#[test]
+fn weighted_headings_map_each_character_in_the_selected_face() {
+    let heading = [FontSpec::Name("Helvetica Neue".into())];
+    let mut fonts = Fonts::load_set(
+        crate::FontSet {
+            heading: &heading,
+            ..crate::FontSet::default()
+        },
+        400,
+    )
+    .unwrap();
+    for ch in "· Field Notes".chars() {
+        let (slot, glyph) = fonts.resolve_weight(FontKind::Heading, ch, 600);
+        assert_eq!(fonts.face(slot).unwrap().glyph(ch), glyph, "{ch}");
+    }
+}

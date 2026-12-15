@@ -406,6 +406,9 @@ impl App {
                 }
                 entries
             }
+            MenuTarget::ThemeOption(kind, _) => (0..=self.active_theme.options.labels(*kind).len())
+                .map(|index| MenuEntry::Item(MenuCommand::ThemeOption(*kind, index), true))
+                .collect(),
             MenuTarget::AccentColor => accent_color_menu(),
             MenuTarget::WordCountUnit => word_count_unit_menu(),
             MenuTarget::Zoom => crate::app::settings::ZOOM_STEPS
@@ -925,6 +928,7 @@ impl App {
             MenuTarget::TabList
                 | MenuTarget::LightTheme
                 | MenuTarget::DarkTheme
+                | MenuTarget::ThemeOption(..)
                 | MenuTarget::AccentColor
                 | MenuTarget::WordCountUnit
                 | MenuTarget::MarkdownFontSize
@@ -956,6 +960,7 @@ impl App {
         let control = match target {
             MenuTarget::LightTheme => Some(Setting::LightTheme),
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
+            MenuTarget::ThemeOption(kind, _) => Some(Setting::ThemeOption(kind)),
             MenuTarget::AccentColor => Some(Setting::AccentColor),
             MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
             MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
@@ -1172,6 +1177,15 @@ impl App {
         clip: Rect,
     ) {
         match icon {
+            MenuIcon::Colorway(index) => {
+                let dark = self.palette.dark;
+                let base = self.themes.select(self.configured_theme(dark), dark);
+                if let Some(accent) = base.colorway_accent(index, dark) {
+                    frame.within(clip, |f| {
+                        f.rounded(Rect::new(x + 2.0, y + 0.5, 11.0, 11.0), accent, 5.5)
+                    });
+                }
+            }
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
             MenuIcon::Workspace { kind, .. } => icons::with_emphasized(true, || match kind {
                 WorkspaceMenuIcon::Builtin => icons::ui(

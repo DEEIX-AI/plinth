@@ -5,7 +5,7 @@ use std::sync::Arc;
 use plinth_i18n::t;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_theme::Scheme;
-use plinth_theme::{ThemeLocks, ThemeRecipe};
+use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 
 use super::*;
 use crate::theme::registry::ThemeRegistry;
@@ -63,6 +63,92 @@ impl App {
         self.select_theme(self.palette.dark);
         self.save_config();
         self.request_redraw();
+    }
+
+    /// 为色样和当前值下拉框预留独立的点击区域，窄窗口只保留下拉框。
+    pub(super) fn colorway_strip_width(&self) -> f32 {
+        let count = self
+            .active_theme
+            .options
+            .labels(ThemeOption::Colorway)
+            .len();
+        if count == 0 {
+            0.0
+        } else {
+            (count + 1) as f32 * 30.0
+        }
+    }
+
+    pub(crate) fn colorway_swatches(
+        &self,
+        control: plinth_render::Rect,
+    ) -> impl ExactSizeIterator<Item = plinth_render::Rect> {
+        let width = self.colorway_strip_width();
+        let count = if control.w < width + 68.0 {
+            0
+        } else {
+            (width / 30.0) as usize
+        };
+        (0..count).map(move |i| {
+            plinth_render::Rect::new(
+                control.right() - width + i as f32 * 30.0,
+                control.y,
+                30.0,
+                control.h,
+            )
+        })
+    }
+
+    /// 当前生效主题的选项。菜单索引 0 保留给主题默认值。
+    pub(crate) fn theme_option_index(&self, kind: ThemeOption) -> usize {
+        let options = match kind {
+            ThemeOption::Colorway => &self.config.theme_colorways,
+            ThemeOption::Rhythm => &self.config.theme_rhythms,
+        };
+        let theme = &self.active_theme;
+        options
+            .get(&theme.meta.id)
+            .and_then(|id| theme.options.labels(kind).position(|label| &label.id == id))
+            .map_or(0, |i| i + 1)
+    }
+
+    pub(in crate::app) fn theme_option_name(&self, kind: ThemeOption, index: usize) -> &str {
+        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+        let options = &self.active_theme.options;
+        let choice = match (index, kind) {
+            (0, ThemeOption::Colorway) => options.base_colorway.as_ref(),
+            (0, ThemeOption::Rhythm) => None,
+            (i, _) => options.labels(kind).nth(i - 1),
+        };
+        choice.map_or(t!("settings-theme-option-default"), |label| {
+            label.display_name(zh)
+        })
+    }
+
+    /// 重载清单或切换外观后，旧菜单中的下标可能已经指向另一项。
+    pub(in crate::app) fn select_theme_option(
+        &mut self,
+        kind: ThemeOption,
+        index: usize,
+        rev: u64,
+    ) {
+        if self.theme_rev != rev || self.theme_preview.is_some() {
+            return;
+        }
+        let theme = &self.active_theme;
+        let options = match kind {
+            ThemeOption::Colorway => &mut self.config.theme_colorways,
+            ThemeOption::Rhythm => &mut self.config.theme_rhythms,
+        };
+        if index == 0 {
+            options.remove(&theme.meta.id);
+        } else if let Some(label) = theme.options.labels(kind).nth(index - 1) {
+            options.insert(theme.meta.id.clone(), label.id.clone());
+        } else {
+            return;
+        }
+        self.apply_theme(self.theme_choice);
+        self.save_config();
     }
 
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
@@ -523,12 +609,12 @@ impl App {
         if self.active_custom_theme_index(row.dark).is_some() {
             return false;
         }
-        let configured = if row.dark {
-            self.config.dark_theme.as_deref()
-        } else {
-            self.config.light_theme.as_deref()
-        };
-        row.builtin_index == Some(plinth_theme::theme_index(row.dark, configured))
+        row.id
+            == self
+                .themes
+                .select(self.configured_theme(row.dark), row.dark)
+                .meta
+                .id
     }
 
     /// Applies the selected theme row and closes the quick-picker.

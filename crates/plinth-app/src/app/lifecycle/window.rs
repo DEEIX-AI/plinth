@@ -339,7 +339,13 @@ impl App {
 
     /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
-        self.config.ui_tab_style.unwrap_or_default()
+        self.config.ui_tab_style.unwrap_or_else(|| {
+            if self.active_theme.layout.tabs_inside == Some(true) {
+                plinth_config::TabStyle::Pill
+            } else {
+                plinth_config::TabStyle::default()
+            }
+        })
     }
 
     /// 界面图标风格（智能 / 线性 / 填充），默认智能。

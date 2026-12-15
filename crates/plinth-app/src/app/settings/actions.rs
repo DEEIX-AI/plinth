@@ -431,6 +431,7 @@ impl App {
                 }
                 MenuTarget::DarkTheme
             }
+            Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
             Setting::AccentColor => MenuTarget::AccentColor,
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,

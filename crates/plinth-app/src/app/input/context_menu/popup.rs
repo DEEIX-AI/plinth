@@ -46,6 +46,8 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// Windows / Linux 窗口内菜单的单色矢量锚点图标。
     Anchor(crate::icons::UiIcon),
+    /// 配色选择器的强调色色样。
+    Colorway(usize),
 }
 
 impl MenuIcon {
@@ -53,7 +55,7 @@ impl MenuIcon {
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder | MenuIcon::Folders => MENU_ICON,
+            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Colorway(_) => MENU_ICON,
             MenuIcon::Workspace { .. } => (15.0, 14.0),
             MenuIcon::Anchor(_) => (14.0, 14.0),
         }
@@ -1216,6 +1218,7 @@ impl App {
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
             }
+            MenuCommand::ThemeOption(kind, index) => self.theme_option_index(kind) == index,
             MenuCommand::ThemeBuiltin(i) => {
                 let dark = matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -1411,6 +1414,9 @@ impl App {
                 } else {
                     MenuIcon::Folder
                 })
+            }
+            MenuCommand::ThemeOption(plinth_theme::ThemeOption::Colorway, i) => {
+                Some(MenuIcon::Colorway(i))
             }
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),

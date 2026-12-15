@@ -475,7 +475,10 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         crate::view::workspace_sidebar_bg(app)
     };
     // 卡片外的磨砂底色已在 view::draw 中铺好。专注模式仅淡化其上的控件。
-    if inside_card || !card || !app.sidebar_vibrancy_active() {
+    if inside_card
+        || !card
+        || (!app.sidebar_vibrancy_active() && app.theme_variant().backdrop.is_none())
+    {
         frame.rect(app.layout.top_bar, strip_bg);
     }
 

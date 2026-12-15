@@ -70,6 +70,10 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
+            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+                t!("settings-theme-colorway")
+            }
+            Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
             Setting::AccentColor => t!("settings-accent-color"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -455,6 +459,12 @@ impl Setting {
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
+            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+                Some(t!("settings-theme-colorway-desc"))
+            }
+            Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
+                Some(t!("settings-theme-rhythm-desc"))
+            }
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -566,7 +576,9 @@ impl Setting {
             | Setting::UpdateChannel
             | Setting::SidebarDensity
             | Setting::OutlineSide => SettingControl::Segmented,
-            Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
+            Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
+                SettingControl::Choice
+            }
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::StatusBarShowSelection

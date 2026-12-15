@@ -3,6 +3,7 @@
 mod draft;
 pub mod generator;
 mod manifest;
+mod options;
 mod palettes;
 mod plinth;
 mod style;
@@ -14,6 +15,7 @@ pub use generator::{
     FontCandidate, FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary,
 };
 pub use manifest::*;
+pub use options::*;
 pub use palettes::*;
 pub use plinth::*;
 pub use style::*;

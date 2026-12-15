@@ -182,8 +182,16 @@ impl App {
                     Rect::new(nav.folder_menu.right() + create_gap, row1_y, create_w, 30.0)
                         .intersect(side);
 
-                let search_y = row1_y + 36.0;
-                nav.search = Rect::new(header_x, search_y, header_w, 30.0).intersect(side);
+                let compact_search = self.active_theme.layout.compact_search == Some(true)
+                    && nav.folder_menu.w >= 100.0;
+                if compact_search {
+                    // 缩短切换按钮，搜索和新建分别保留独立的 30 px 点击区。
+                    nav.folder_menu.w -= 34.0;
+                    nav.search = Rect::new(nav.folder_menu.right() + 4.0, row1_y, 30.0, 30.0)
+                        .intersect(side);
+                } else {
+                    nav.search = Rect::new(header_x, row1_y + 36.0, header_w, 30.0).intersect(side);
+                }
 
                 let footer = Rect::new(
                     side.x,
@@ -208,7 +216,7 @@ impl App {
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
-                    let mut y = nav.search.bottom() + 10.0;
+                    let mut y = nav.search.bottom() + if compact_search { 0.0 } else { 10.0 };
                     if !pinned_items.is_empty() {
                         let head = Rect::new(row_x, y, row_w, SECTION_H).intersect(side);
                         nav.sections.push((head, SidebarSection::Pinned));

@@ -718,7 +718,7 @@ impl App {
             let page_title = page.title();
             let page_lower = page_title.to_lowercase();
             let mut item_i = 0usize;
-            for section in page.sections() {
+            for section in page.visible_sections(self.settings_modules()) {
                 let group_lower = section.title.unwrap_or_default().to_lowercase();
                 for setting in section.items {
                     item_i += 1;

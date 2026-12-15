@@ -26,6 +26,7 @@ use crate::layout::{SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thum
 use crate::theme::*;
 
 mod alert;
+mod backdrop;
 mod controls;
 mod dialog;
 mod diff;
@@ -308,7 +309,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.hits.clear();
     let layout = app.layout;
-    if app.sidebar_vibrancy_active() {
+    if let Some(bg) = app.theme_variant().backdrop {
+        backdrop::paint(app, frame, bg);
+    } else if app.sidebar_vibrancy_active() {
         let tint = sidebar_vibrancy_tint(app);
         if layout.card.w > 0.0 && layout.card.h > 0.0 {
             let win = layout.window;
@@ -712,7 +715,26 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         base.alpha(base.a * share)
     };
     frame.within(app.layout.window, |frame| {
-        frame.finish_card(card, radius, bg, joined, &shadows);
+        if let Some(gradient) = app.theme_variant().backdrop {
+            let win = app.layout.window;
+            let mid_x = (win.w * 0.5).floor();
+            let mid_y = (win.h * 0.5).floor();
+            for (x, w, cx) in [(0.0, mid_x, card.x), (mid_x, win.w - mid_x, card.right())] {
+                for (y, h, cy) in [(0.0, mid_y, card.y), (mid_y, win.h - mid_y, card.bottom())] {
+                    let color = backdrop::corner(gradient, win, cx, cy);
+                    let outer = if app.sidebar_vibrancy_active() {
+                        color.alpha(0.45)
+                    } else {
+                        color
+                    };
+                    frame.within(Rect::new(x, y, w, h), |f| {
+                        f.finish_card(card, radius, outer, joined, &shadows)
+                    });
+                }
+            }
+        } else {
+            frame.finish_card(card, radius, bg, joined, &shadows);
+        }
         draw_card_outline(frame, app.layout.window, card, radius, joined, border);
     });
 }

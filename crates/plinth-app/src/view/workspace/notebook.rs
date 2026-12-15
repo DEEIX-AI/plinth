@@ -146,6 +146,18 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
+        if search.w <= 30.0 {
+            draw_button(frame, p, search, clip, hovered, false);
+            icons::ui(
+                frame,
+                icons::UiIcon::Search,
+                center(search),
+                15.0,
+                if hovered { p.text } else { p.text_muted },
+                search,
+            );
+            return;
+        }
         let fill = if crate::view::sidebar_backdrop_translucent(app) {
             p.sidebar_search_bg(hovered)
         } else {
@@ -507,6 +519,8 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             [0.0, 0.0, RADIUS_ISLAND, RADIUS_ISLAND],
             clip,
         );
+    } else if app.theme_variant().backdrop.is_some() {
+        // 文件列表止于页脚上方，保留窗口底面的连续渐变。
     } else if crate::view::sidebar_backdrop_translucent(app) {
         frame.clear_rect_clipped(footer, crate::view::sidebar_vibrancy_tint(app), clip);
         frame.rect_clipped(

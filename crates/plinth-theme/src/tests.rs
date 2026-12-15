@@ -53,6 +53,12 @@ fn schema_element_contract_matches_resolver() {
                 let source = format!("{MINIMAL}\n[elements.{section}]\n{key} = {literal}\n");
                 parse_manifest(&source).and_then(resolve_theme)
             };
+            if field["type"] == "boolean" {
+                test("true").unwrap();
+                test("false").unwrap();
+                assert!(test("123").is_err());
+                continue;
+            }
             if let Some(enum_values) = field["enum"].as_array() {
                 for value in enum_values {
                     test(&value.to_string()).unwrap();
@@ -247,4 +253,97 @@ fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
     for id in StylePresetId::ALL {
         assert_eq!(style_preset(id).id, id);
     }
+}
+
+#[test]
+fn backdrop_choices_resolve_all_document_inks_and_keep_geometry() {
+    let base = builtin_themes()
+        .iter()
+        .find(|t| t.meta.id == "plinth.pastel")
+        .unwrap();
+    let report = validate(base);
+    assert!(report.passed(), "{:?}", report.errors);
+    assert_eq!(base.meta.scheme, Scheme::Auto);
+    assert_eq!(base.options.labels(ThemeOption::Colorway).len(), 3);
+    assert_eq!(base.options.labels(ThemeOption::Rhythm).len(), 0);
+    assert_eq!(&base.customized(Some("removed"), None), base.as_ref());
+    for c in base.options.labels(ThemeOption::Colorway) {
+        let theme = base.customized(Some(&c.id), None);
+        for dark in [false, true] {
+            let v = theme.variant(dark).unwrap();
+            let old = base.variant(dark).unwrap();
+            assert_ne!(v.backdrop, old.backdrop);
+            assert_ne!(v.palette.folder, old.palette.folder);
+            assert_ne!(v.palette.selection, old.palette.selection);
+            assert_ne!(v.colors.quote_bar, old.colors.quote_bar);
+            assert_ne!(v.colors.inline_code_text, old.colors.inline_code_text);
+            assert_ne!(v.colors.code_bg, old.colors.code_bg);
+            assert_eq!(v.style, old.style);
+            assert!(v.palette.text.contrast(v.palette.editor_bg) >= 7.0);
+        }
+    }
+}
+
+#[test]
+fn option_ids_ranges_schemes_and_hidden_colors_are_checked() {
+    let source = include_str!("../themes/pastel.toml");
+    for change in [
+        source.replace("sky", "mint"),
+        source.replace("mint", "Bad ID"),
+        source.replace("晴空", "晴\u{202e}空"),
+        source.replace("surface_inset = 8", "surface_inset = 90"),
+        source.replace("tree_row_height = 34", "tree_row_height = 23"),
+        source.replace("angle = 155", "angle = nan"),
+        source.replace("reach = 0.65", "reach = 0.0"),
+        source.replace("middle = 0.58", "middle = 1.0"),
+        source.replace("$ink.inline", "$ink.missing"),
+        source.replace("[colorways.dark]", "[colorways.unknown]"),
+        source.split("[colorways.dark]").next().unwrap().to_owned(),
+        format!("{MINIMAL}\n[[rhythms]]\nid='read'\nname='R'\nline_height=1.3\nparagraph_gap=2.6"),
+        format!(
+            "{MINIMAL}\n[[rhythms]]\nid='read'\nname='R'\nline_height=1.3\nparagraph_gap=0.6\ncontent_width=40"
+        ),
+        format!(
+            "{MINIMAL}{}",
+            (0..9)
+                .map(|i| format!(
+                    "\n[[rhythms]]\nid='r{i}'\nname='R'\nline_height=1.6\nparagraph_gap=1.0\n"
+                ))
+                .collect::<String>()
+        ),
+    ] {
+        assert!(
+            parse_manifest(&change).and_then(resolve_theme).is_err(),
+            "{change}"
+        );
+    }
+    let low = source.replace("#414047", "#ffffff");
+    let report = validate(&parse_manifest(&low).and_then(resolve_theme).unwrap());
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.starts_with("colorways.mint.light.text/editor_bg"))
+    );
+}
+
+#[test]
+fn a_single_mode_package_can_offer_one_group_and_studio_forks_the_selection() {
+    let source = format!(
+        "{MINIMAL}\n[[rhythms]]\nid='reading'\nname='Read'\nline_height=1.8\nparagraph_gap=1.2"
+    );
+    let base = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    assert_eq!(base.options.labels(ThemeOption::Colorway).len(), 0);
+    let selected = base.customized(Some("old"), Some("reading"));
+    assert!(selected.dark.is_none());
+    let style = selected.variant(false).unwrap().style;
+    assert_eq!(
+        style.content_width,
+        base.variant(false).unwrap().style.content_width
+    );
+    assert_eq!(style.line_height, 1.8);
+    let draft = ThemeDraft::from_theme(&selected, false);
+    assert_ne!(draft.id, selected.meta.id);
+    assert_eq!(draft.line_height, Some(1.8));
+    assert!(ThemeDraft::from_toml(&source, false).is_err());
 }

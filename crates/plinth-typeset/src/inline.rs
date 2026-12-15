@@ -236,7 +236,9 @@ impl Cx<'_, '_> {
         let mut images = inline.images.iter();
         for (range, style) in inline.runs() {
             let st = self.style_of(style, para);
-            end_web_link(&mut atoms, &mut runs, inline, st.link);
+            if self.style.external_icon {
+                end_web_link(&mut atoms, &mut runs, inline, st.link);
+            }
             let run = runs.len();
             runs.push(st);
             if style.has(Style::MATH) {
@@ -379,7 +381,9 @@ impl Cx<'_, '_> {
                 });
             }
         }
-        end_web_link(&mut atoms, &mut runs, inline, 0);
+        if self.style.external_icon {
+            end_web_link(&mut atoms, &mut runs, inline, 0);
+        }
         // 图片后面可以换行，但外链图标应跟随链接。
         for i in 1..atoms.len() {
             if !matches!(atoms[i].kind, AtomKind::ExternalLink)

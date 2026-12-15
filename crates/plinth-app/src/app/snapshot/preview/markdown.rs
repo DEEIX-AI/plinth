@@ -250,3 +250,75 @@ fn a_fence_with_a_literal_quote_marker_is_not_empty() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection() {
+    use plinth_theme::ThemeOption::Colorway;
+    let sample = include_str!("../../../../../../testdata/theme-reading.md");
+    let root = sample_folder("pastel-workspace").join("主题试读");
+    for name in ["参考资料", "样稿"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let path = root.join("外观检验样稿.md");
+    std::fs::write(&path, sample).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(false);
+    app.config.ui_hide_markdown_extension = Some(false);
+    app.config.light_theme = Some("plinth.pastel".into());
+    app.config.dark_theme = app.config.light_theme.clone();
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(900.0, 1048.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.apply_theme(ThemeChoice::Light);
+    app.open_path(&root);
+    app.open_path(&path);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.panels.sidebar.width = 250.0;
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    settle(&mut app);
+    let selection = app.editor.active().unwrap().selection;
+    let initial_height = app.preview.markdown.height;
+    let card = app.layout.card;
+    shoot(&mut app, "pastel-lavender");
+    let nav = &app.panels.sidebar.navigation;
+    assert_eq!(nav.search.y, nav.folder_menu.y);
+    assert!(nav.search.x >= nav.folder_menu.right() && nav.search.right() <= nav.new_menu.x);
+    assert!(
+        app.notebook_sidebar_at(nav.search.x + 15.0, nav.search.y + 15.0)
+            .is_some()
+    );
+    assert_eq!(app.tree_row_height(), 34.0);
+    app.config.ui_sidebar_density = Some(plinth_config::UiDensity::Compact);
+    assert_eq!(app.tree_row_height(), 23.0);
+    app.config.ui_sidebar_density = None;
+    assert_eq!(card.x, app.layout.sidebar.right() + 8.0);
+    assert_eq!(card.y, 8.0);
+    assert_eq!(card.right(), 892.0);
+    assert_eq!(card.bottom(), 1040.0);
+    assert_eq!(app.layout.card_radius, 8.0);
+    assert!(app.layout.editor.x >= card.x && app.layout.editor.right() <= card.right());
+    for (index, name) in [(1, "mint"), (2, "sky"), (3, "rose")] {
+        app.select_theme_option(Colorway, index, app.theme_rev);
+        settle(&mut app);
+        assert_eq!(app.layout.card, card);
+        assert_eq!(app.preview.markdown.height, initial_height);
+        shoot(&mut app, &format!("pastel-{name}"));
+    }
+    app.apply_theme(ThemeChoice::Dark);
+    settle(&mut app);
+    shoot(&mut app, "pastel-rose-dark");
+    app.select_theme_option(Colorway, 0, app.theme_rev);
+    settle(&mut app);
+    shoot(&mut app, "pastel-lavender-dark");
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    settle(&mut app);
+    assert_eq!(app.layout.card, app.layout.window);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    assert_eq!(doc_text(&app), sample);
+}
