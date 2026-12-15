@@ -171,6 +171,9 @@ foreach ($kind in @('nsis', 'msi')) {
     }
     if (Test-Path -LiteralPath "$classes\plinth") { throw "${kind}: uninstall left the URL scheme behind" }
     if (Test-Path -LiteralPath (Join-Path $menu 'Plinth.lnk')) { throw "${kind}: uninstall left the Start menu shortcut behind" }
+    if ($kind -eq 'msi') {
+        & "$PSScriptRoot/verify-msi-migration.ps1" -Setup $setup -Work $work -Directory $directory
+    }
 }
 Expand-Archive "$bundle/portable/Plinth-$version-windows-x64-portable.zip" "$work/portable" -Force
 if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }

@@ -629,6 +629,15 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
                 .map(str::trim)
         };
         let version = text("shortVersionString").or_else(|| text("version"))?;
+        // 切回稳定通道可能降级。旧 MSI 与 Winc 共用 UpgradeCode，运行它会卸载 Winc，
+        // 也无法替换已迁移到独立 UpgradeCode 的 Plinth。允许退回修复后的稳定版。
+        if installer == Some("msi")
+            && (plinth_config::compare_versions(version, "0.0.8").is_le()
+                || (version.starts_with("0.1.0-beta.")
+                    && plinth_config::compare_versions(version, "0.1.0-beta.4").is_le()))
+        {
+            return None;
+        }
         let enclosure = node.children().find(|c| {
             c.has_tag_name("enclosure")
                 && c.attribute((SPARKLE, "os")) == Some(platform::OS)

@@ -334,6 +334,22 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
   );
 });
 
+test("Plinth keeps an independent MSI family and only detects the shared legacy family", () => {
+  const source = readFileSync(join(root, "release/windows/installer.wxs"), "utf8");
+  const product = source.match(/<Product\b[^>]*\bUpgradeCode="([^"]+)"/)?.[1];
+  assert.equal(product, "613AD7CC-CBDD-5750-8C4F-4BEA3E98D506");
+
+  const upgrades = [...source.matchAll(/<Upgrade\s+Id="([^"]+)">([\s\S]*?)<\/Upgrade>/g)];
+  assert.equal(upgrades.length, 1);
+  const [, family, rules] = upgrades[0];
+  assert.equal(family, "00FDC6A5-D527-59AE-B4A5-E051B25222F3");
+  const rows = rules.match(/<UpgradeVersion\b[^>]*>/g);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0], /\bOnlyDetect="yes"/);
+  assert.match(rows[0], /\bMigrateFeatures="no"/);
+  assert.doesNotMatch(rows[0], /\bProperty="WIX_UPGRADE_DETECTED"/);
+});
+
 test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
   for (const relPath of ["release/linux/package.sh", "release/linux/rpm/package.sh"]) {
     const script = readFileSync(join(root, relPath), "utf8");

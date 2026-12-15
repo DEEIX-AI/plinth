@@ -583,7 +583,11 @@ impl SettingsPage {
                 Section {
                     title: Some(t!("settings-section-agent-cli")),
                     demo: None,
-                    items: vec![Setting::AgentInstallCli, Setting::AgentCliExamples],
+                    items: vec![
+                        Setting::AgentInstallCli,
+                        Setting::AgentCliExamples,
+                        Setting::AgentConfigPrompt,
+                    ],
                 },
                 Section {
                     title: Some(t!("settings-section-attribution")),

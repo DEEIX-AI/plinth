@@ -107,6 +107,7 @@ impl Setting {
             Setting::AgentInstallGuide => t!("settings-agent-install-guide"),
             Setting::AgentInstallCli => t!("settings-agent-install-cli"),
             Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
+            Setting::AgentConfigPrompt => t!("settings-agent-config-prompt"),
             Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
             Setting::AgentRescan => t!("settings-agent-rescan"),
             Setting::Outline => t!("settings-outline"),
@@ -334,6 +335,7 @@ impl Setting {
             Setting::AgentSetupPrompt => Some(t!("settings-agent-setup-prompt-desc")),
             Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
             Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
+            Setting::AgentConfigPrompt => Some(t!("settings-agent-config-prompt-desc")),
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
             Setting::AgentRescan => Some(t!("settings-agent-rescan-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
@@ -697,6 +699,7 @@ impl Setting {
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli
             | Setting::AgentCliExamples
+            | Setting::AgentConfigPrompt
             | Setting::AgentHookCommand
             | Setting::AgentRescan
             | Setting::CopyDiagnostics

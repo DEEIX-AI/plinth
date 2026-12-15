@@ -136,6 +136,25 @@ fn installation_type_selects_its_own_payload() {
     assert!(newest_for_installer(&xml, "x86_64", Some("inno")).is_none());
 }
 
+#[test]
+fn msi_channel_switch_cannot_reinstall_the_shared_winc_family() {
+    let sig = encode_base64(&[1; 64]);
+    let tagged = |version, kind| {
+        item_xml(version, "x86_64", "https://x/setup", 42, &sig)
+            .replace(" arch=", &format!(" installer=\"{kind}\" arch="))
+    };
+    for version in ["0.0.7", "0.0.8", "0.1.0-beta.2", "0.1.0-beta.4"] {
+        let xml = appcast(&[tagged(version, "msi"), tagged(version, "nsis")]);
+        assert!(newest_for_installer(&xml, "x86_64", Some("msi")).is_none());
+        assert!(newest_for_installer(&xml, "x86_64", Some("nsis")).is_some());
+    }
+    for version in ["0.0.9", "0.1.0-beta.5", "0.1.0"] {
+        let xml = appcast(&[tagged("0.1.0-beta.4", "msi"), tagged(version, "msi")]);
+        let candidate = newest_for_installer(&xml, "x86_64", Some("msi")).unwrap();
+        assert_eq!(candidate.version, version);
+    }
+}
+
 /// 下载签名正确的文件替换原来的 AppImage，保留可执行；签名或大小不对时原文件不动，也不留下
 /// 下载到一半的文件。
 #[cfg(unix)]

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Registration-only fixtures for a disposable Windows runner. No MajorUpgrade here:
+     the test needs both Plinth and an unrelated product in the old family at once. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.Code)" Name="Plinth test $(var.Label)" Language="1033"
+           Version="$(var.Version)" Manufacturer="Plinth"
+           UpgradeCode="00FDC6A5-D527-59AE-B4A5-E051B25222F3">
+    <Package InstallerVersion="500" InstallScope="perMachine" Platform="x64"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Component Id="Marker" Guid="*" Win64="yes">
+          <RegistryValue Root="HKLM" Key="Software\Plinth\InstallerTests" Name="$(var.Label)"
+                         Type="integer" Value="1" KeyPath="yes"/>
+          <?if $(var.Label) = "Stable" ?>
+          <!-- Opt into other file types and opt out of Markdown, opposite to a clean install. -->
+          <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Types"
+                         Type="integer" Value="1"/>
+          <?endif?>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="Marker"/></Feature>
+  </Product>
+</Wix>
