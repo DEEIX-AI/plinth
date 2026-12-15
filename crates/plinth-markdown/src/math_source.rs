@@ -240,7 +240,8 @@ pub(crate) fn source_events(
     source_events_inner(text, options, true, true)
 }
 
-/// 按显式 [`ParseOptions`] 生成 Markdown 事件流，供全量解析与局部揭示共用。
+/// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
+/// 解析、光标揭示、选区和导出共用这些范围，紧排上下标的起止事件覆盖完整标记。
 pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
