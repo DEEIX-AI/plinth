@@ -500,6 +500,7 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
 
     write_confined_bytes(&layout, &file, &disk_path, &norm, final_text.as_bytes())?;
 
+    let track_attribution = crate::config_cmd::attribution_enabled_for_workspace(&opts.workspace);
     let identity = explicit_source
         .unwrap_or(Some(ContributorKind::Ai))
         .map(|kind| {
@@ -515,57 +516,65 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
                 None,
             )
         });
-    let ai_identity = identity
-        .as_ref()
-        .filter(|id| explicit_source.is_some() || id.detected_ai_agent);
-    let existing = AttributionDocument::load_for_file(&layout, &norm, old_str).map(|doc| doc.map);
-    let updated = if let Some(identity) = ai_identity {
-        let mut map = existing.unwrap_or_default();
-        map.record_external_diff(
-            old_str,
-            &final_text,
-            identity.contributor.clone(),
-            identity.conversation_id.clone(),
-            Some(now_utc_iso8601()),
-        );
-        Some(map)
-    } else {
-        existing.map(|mut map| {
-            map.remap_from_baseline(old_str, &final_text);
-            map
-        })
-    };
-    let tracked_spans = if let Some(map) = updated {
-        AttributionDocument::save_for_file(&layout, &norm, &final_text, &map).map_err(|error| {
-            let mut failure = CliError::io(error);
-            failure.message = format!(
-                "文件 {norm} 已写入（rev:{new_rev}），但归属记录保存失败：{}",
-                failure.message
+    let tracked_spans = if track_attribution {
+        let ai_identity = identity
+            .as_ref()
+            .filter(|id| explicit_source.is_some() || id.detected_ai_agent);
+        let existing =
+            AttributionDocument::load_for_file(&layout, &norm, old_str).map(|doc| doc.map);
+        let updated = if let Some(identity) = ai_identity {
+            let mut map = existing.unwrap_or_default();
+            map.record_external_diff(
+                old_str,
+                &final_text,
+                identity.contributor.clone(),
+                identity.conversation_id.clone(),
+                Some(now_utc_iso8601()),
             );
-            failure
-        })?;
-        map.spans().len()
+            Some(map)
+        } else {
+            existing.map(|mut map| {
+                map.remap_from_baseline(old_str, &final_text);
+                map
+            })
+        };
+        let spans = if let Some(map) = updated {
+            AttributionDocument::save_for_file(&layout, &norm, &final_text, &map).map_err(
+                |error| {
+                    let mut failure = CliError::io(error);
+                    failure.message = format!(
+                        "文件 {norm} 已写入（rev:{new_rev}），但归属记录保存失败：{}",
+                        failure.message
+                    );
+                    failure
+                },
+            )?;
+            map.spans().len()
+        } else {
+            0
+        };
+
+        let hist_meta = match identity {
+            Some(ref id) if explicit_source.is_some() || id.detected_ai_agent => {
+                id.to_history_meta(false, None)
+            }
+            _ => {
+                let mut m = HistoryMeta::human();
+                m.batch_id = identity.and_then(|id| id.conversation_id);
+                m
+            }
+        };
+        let _ = WorkspaceHistory::record_edit(
+            &layout,
+            &norm,
+            old_text.as_deref(),
+            Some(&final_text),
+            hist_meta,
+        );
+        spans
     } else {
         0
     };
-
-    let hist_meta = match identity {
-        Some(ref id) if explicit_source.is_some() || id.detected_ai_agent => {
-            id.to_history_meta(false, None)
-        }
-        _ => {
-            let mut m = HistoryMeta::human();
-            m.batch_id = identity.and_then(|id| id.conversation_id);
-            m
-        }
-    };
-    let _ = WorkspaceHistory::record_edit(
-        &layout,
-        &norm,
-        old_text.as_deref(),
-        Some(&final_text),
-        hist_meta,
-    );
 
     if opts.json {
         let out = Json::object([
@@ -924,6 +933,9 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         return Ok(String::new());
     };
     let layout = WorkspaceLayout::new(&opts.workspace);
+    if !crate::config_cmd::attribution_enabled_for_workspace(&opts.workspace) {
+        return Ok(String::new());
+    }
     let Ok((norm, disk_path)) = resolve_workspace_file(&layout, raw_file) else {
         // 工作区外部文件直接安静跳过，绝不报错打断 Agent。
         return Ok(String::new());

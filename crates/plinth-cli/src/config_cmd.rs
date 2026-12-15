@@ -26,7 +26,7 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     }
 }
 
-fn resolved_config_path() -> Result<PathBuf> {
+pub(crate) fn resolved_config_path() -> Result<PathBuf> {
     if let Ok(over) = std::env::var("PLINTH_CONFIG_PATH") {
         let clean = over.trim();
         if !clean.is_empty() {
@@ -39,6 +39,12 @@ fn resolved_config_path() -> Result<PathBuf> {
             "无法确定当前用户的 Plinth 配置目录",
         ))
     })
+}
+
+/// 读取当前命令可见的全局与工作区配置，判断 AI 内容归属与 `.plinth/history/` 记录是否已启用。
+pub(crate) fn attribution_enabled_for_workspace(workspace: &std::path::Path) -> bool {
+    let global = resolved_config_path().ok();
+    Config::effective_attribution_enabled(workspace, global.as_deref())
 }
 
 fn cmd_path(opts: &GlobalOpts, args: &[String]) -> Result<String> {

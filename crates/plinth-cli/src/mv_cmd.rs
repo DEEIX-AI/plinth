@@ -115,12 +115,15 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
 
     let mut skipped = std::collections::BTreeSet::new();
     if !dry_run {
+        let track_history = crate::config_cmd::attribution_enabled_for_workspace(&opts.workspace);
         let moved_content = read_regular_utf8(&from_disk, &from_norm).ok();
         if let Some(parent) = to_disk.parent() {
             std::fs::create_dir_all(parent).map_err(CliError::io)?;
         }
         std::fs::rename(&from_disk, &to_disk).map_err(CliError::io)?;
-        let _ = AttributionDocument::relocate_path(&layout, &from_norm, &to_norm);
+        if track_history || layout.attribution_dir().is_dir() {
+            let _ = AttributionDocument::relocate_path(&layout, &from_norm, &to_norm);
+        }
 
         let batch_id = conv_arg
             .clone()
@@ -166,13 +169,15 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             }
             m
         };
-        let _ = WorkspaceHistory::record_rename(
-            &layout,
-            &from_norm,
-            &to_norm,
-            moved_content.as_deref(),
-            hist_meta(true),
-        );
+        if track_history {
+            let _ = WorkspaceHistory::record_rename(
+                &layout,
+                &from_norm,
+                &to_norm,
+                moved_content.as_deref(),
+                hist_meta(true),
+            );
+        }
 
         for (note_norm, note_disk, old_text, next_text, _) in &link_edits {
             let (target_norm, target_disk) = if note_norm == &from_norm {
@@ -184,19 +189,23 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
                 skipped.insert(target_norm.to_owned());
                 continue;
             }
-            if let Some(mut map) =
-                AttributionDocument::load_for_file(&layout, target_norm, old_text).map(|d| d.map)
-            {
-                map.remap_from_baseline(old_text, next_text);
-                let _ = AttributionDocument::save_for_file(&layout, target_norm, next_text, &map);
+            if track_history {
+                if let Some(mut map) =
+                    AttributionDocument::load_for_file(&layout, target_norm, old_text)
+                        .map(|d| d.map)
+                {
+                    map.remap_from_baseline(old_text, next_text);
+                    let _ =
+                        AttributionDocument::save_for_file(&layout, target_norm, next_text, &map);
+                }
+                let _ = WorkspaceHistory::record_edit(
+                    &layout,
+                    target_norm,
+                    Some(old_text),
+                    Some(next_text),
+                    hist_meta(false),
+                );
             }
-            let _ = WorkspaceHistory::record_edit(
-                &layout,
-                target_norm,
-                Some(old_text),
-                Some(next_text),
-                hist_meta(false),
-            );
         }
     }
 

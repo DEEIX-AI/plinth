@@ -127,9 +127,10 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     let hunks = line_hunks(&old_text, &next_text);
     let new_rev = AttributionMap::fingerprint(&next_text);
 
-    if !dry_run && next_text != old_text {
-        write_confined_bytes(&layout, &file, &disk_path, &norm, next_text.as_bytes())?;
-
+    if !dry_run
+        && next_text != old_text
+        && crate::config_cmd::attribution_enabled_for_workspace(&opts.workspace)
+    {
         let explicit_source = match source_arg.as_deref() {
             None => None,
             Some("human") => Some(None),
@@ -186,6 +187,10 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         };
         let _ =
             WorkspaceHistory::record_edit(&layout, &norm, Some(&old_text), Some(&next_text), meta);
+    }
+
+    if !dry_run && next_text != old_text {
+        write_confined_bytes(&layout, &file, &disk_path, &norm, next_text.as_bytes())?;
     }
 
     render_props_output(

@@ -51,7 +51,7 @@ plinth-cli open path/to/note.md --line 42 --dry-run --json
 
 ## 3. Authorship audit & batch rollback (`.plinth/history/`)
 
-Every human save, Hook-tracked agent edit, and `plinth-cli` write is recorded in `.plinth/history/` with `author`, `agent`, `model`, and `batch_id`:
+Every human save, Hook-tracked agent edit, and `plinth-cli` write is recorded in `.plinth/history/` with `author`, `agent`, `model`, and `batch_id` **once the user opts in** (`attribution.enabled = true`, default **OFF** with zero writes until enabled):
 
 ```sh
 plinth-cli history log [FILE] [--by claude|human] [--batch ID] [--limit 20] [--json]
@@ -82,7 +82,7 @@ plinth-cli mv notes/Old.md archive/New.md [--no-update-links] [--dry-run] [--jso
 
 ## 5. Automatic Agent Hooks & optional guarded `read`/`write`
 
-Wire `PreToolUse` and `PostToolUse` hooks so your native `Edit` / `Write` tools automatically record both `.plinth/attribution/` and `.plinth/history/`:
+Wire `PreToolUse` and `PostToolUse` hooks so your native `Edit` / `Write` tools automatically record `.plinth/attribution/` and `.plinth/history/` whenever the user has opted in (`attribution.enabled = true`, global or `.plinth/config.json`; when disabled, hooks are a zero-write no-op):
 
 ### Claude Code (`.claude/settings.json` or `~/.claude/settings.json`)
 

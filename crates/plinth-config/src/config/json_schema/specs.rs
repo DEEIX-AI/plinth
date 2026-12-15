@@ -1093,8 +1093,8 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
             vec![
                 b(
                     "enabled",
-                    true,
-                    "Track AI/external agent edits in .plinth/attribution/ and .plinth/history/. 启用 AI 内容归属追踪与记录。",
+                    false,
+                    "Opt in to track AI/external agent edits and workspace history in .plinth/ (default false; zero writes until enabled). 启用 AI 内容归属与历史追踪（默认关闭，开启前零写入）。",
                 ),
                 b(
                     "showHighlights",

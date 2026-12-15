@@ -50,8 +50,8 @@
 
 - **`.plinth/.gitignore`**：首次在工作区创建 `.plinth/` 时，仅当 `.plinth/.gitignore` 不存在时写入一次默认规则（忽略 `cache/`、`history/`、`*.tmp`、`*.bak`、`.DS_Store`）。此后若用户手动修改或删除该文件，Plinth 不再覆盖或重建，尊重用户的 Git 管理意图。
 - **`.plinth/config.json`**：项目级 JSONC 配置，当前支持 `format`、`attribution` 与部分 `markdown` 附件设置（以及可选顶层 `$schema`）；非项目级配置键（如 `editor`、`ui`、`terminal`）报告后忽略，防止打开陌生仓库时意外篡改用户全局界面设置。全局用户配置 `config.json` 的完整校验规则与中英文语义说明由 [`docs/schemas/config-v1.schema.json`](../schemas/config-v1.schema.json) 定义。
-- **`.plinth/history/`**：记录人类保存（`human`）、Hook/CLI 外部 Agent 编辑（`ai`，含 `agent`/`model`/`batch_id`）及未挂 Hook 的外部直写（`external`）。对象文件不可变，事件按设备分片追加，支持跨设备随工作区迁移且支持 `history revert --batch` 按三方合并整批撤回。
-- **`.plinth/attribution/<doc-id>.json`**：`<doc-id>` 由相对工作区根路径归一化（统一 `/` 分隔、去除 `./`、拒绝 `..` 与工作区外路径）后的 UTF-8 字节计算 64 位 FNV-1a 哈希得到（16 位小写十六进制）。按文档独立成片，互不争抢同一文件。
+- **`.plinth/history/`**：**默认关闭（零写入）**，仅在用户显式开启 `attribution.enabled = true`（全局 `config.json` 或工作区 `.plinth/config.json`）后才创建并写入。开启后记录人类保存（`human`）、Hook/CLI 外部 Agent 编辑（`ai`，含 `agent`/`model`/`batch_id`）及未挂 Hook 的外部直写（`external`）。对象文件不可变，事件按设备分片追加，支持跨设备随工作区迁移且支持 `history revert --batch` 按三方合并整批撤回。
+- **`.plinth/attribution/<doc-id>.json`**：同样遵循 `attribution.enabled` 开关（默认关闭，开启前零写入）。`<doc-id>` 由相对工作区根路径归一化（统一 `/` 分隔、去除 `./`、拒绝 `..` 与工作区外路径）后的 UTF-8 字节计算 64 位 FNV-1a 哈希得到（16 位小写十六进制）。按文档独立成片，互不争抢同一文件。
 - **`.plinth/cache/baselines/<doc-id>.txt`**：仅对含非空归属记录的文档保存最近一次基线正文，用于在外部工具直接改写 `.md` 时配合 [`crates/plinth-core/src/diff.rs`](../../crates/plinth-core/src/diff.rs) 精确计算位置重映射。
 
 ### 2.2 本机写锁（绝不放入 `.plinth/`）
