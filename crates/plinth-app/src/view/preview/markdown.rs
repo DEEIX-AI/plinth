@@ -351,8 +351,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (left, origin_y, scroll, pad),
         key,
         live,
-        live_caret,
-        live_selection,
         caret,
         mouse,
         &drawn.bars,

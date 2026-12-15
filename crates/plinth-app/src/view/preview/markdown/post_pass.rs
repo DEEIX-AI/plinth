@@ -1,16 +1,15 @@
-//! Markdown 块循环后的后置叠加层：装饰挂件、表格控件、图片把手、标题徽标与滚动条。
+//! Markdown 块循环后的后置叠加层：装饰挂件、表格控件、图片把手与滚动条。
 
-use plinth_render::{FontKind, Frame, Rect};
-use plinth_typeset::Item;
+use plinth_render::{Frame, Rect};
 
 use crate::app::preview::markdown::{BlockMotion, TableBar};
-use crate::app::{App, Focus, ScrollArea};
+use crate::app::{App, ScrollArea};
 
 use super::decorations::{
     WidgetDrawCtx, draw_broken_links, draw_decoration_widgets, draw_empty_search_matches,
 };
 use super::items::TableBarEntry;
-use super::line_numbers::{draw_source_numbers, number_room};
+use super::line_numbers::draw_source_numbers;
 use super::table::{
     draw_table_col_resize_guide, draw_table_controls, draw_table_fades, draw_table_scrollbar,
 };
@@ -29,8 +28,6 @@ pub(super) fn draw_post_overlays(
     (left, origin_y, scroll, pad): (f32, f32, f32, f32),
     key: Key,
     live: bool,
-    live_caret: Option<usize>,
-    live_selection: Option<(usize, usize)>,
     caret: Option<Point>,
     mouse: (f32, f32),
     bars: &[TableBarEntry],
@@ -151,7 +148,6 @@ pub(super) fn draw_post_overlays(
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }
     draw_source_numbers(app, frame, area);
-    draw_heading_badges(app, frame, area, left, origin_y, live_caret, live_selection);
     block_handles::draw_overlays(app, frame, area, left, origin_y);
     draw_broken_links(app, frame, area);
     toolbar::draw_selection_toolbar(app, frame, area);
@@ -170,96 +166,4 @@ pub(super) fn draw_post_overlays(
         scroll,
         content,
     );
-}
-
-/// 光标聚焦或选区覆盖某标题时，在其左侧空白处绘制轻量的 `h1`–`h6` 层级标识。
-fn draw_heading_badges(
-    app: &App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    left: f32,
-    origin_y: f32,
-    live_caret: Option<usize>,
-    live_selection: Option<(usize, usize)>,
-) {
-    const BADGE_W: f32 = 22.0;
-    const BADGE_H: f32 = 17.0;
-    const BADGE_GAP: f32 = 8.0;
-    if !app.markdown_live() || app.focus != Focus::Editor {
-        return;
-    }
-    let (Some(parsed), Some(laid)) = (
-        app.preview.markdown.session.parsed.as_ref(),
-        app.preview.markdown.session.layout.as_ref(),
-    ) else {
-        return;
-    };
-    let reserved = if app.markdown_line_numbers_on() {
-        number_room(app, frame)
-    } else {
-        0.0
-    };
-    let badge_x = (left - BADGE_W - BADGE_GAP - reserved).round();
-    if badge_x < area.x + 2.0 {
-        return;
-    }
-    let p = &{ app.palette };
-    let label_size = (app.fonts.ui_small - 1.5).max(10.0);
-    let fallback_offset = app.markdown_base_size() * 0.7;
-    for (b, block) in parsed.blocks.iter().enumerate() {
-        let plinth_preview::markdown::Block::Heading(level, _) = block else {
-            continue;
-        };
-        let Some(range) = parsed.ranges.get(b) else {
-            continue;
-        };
-        let active = match (live_selection, live_caret) {
-            (Some((sel_a, sel_b)), _) => sel_a < range.end && sel_b > range.start,
-            (None, Some(caret)) => {
-                range.start <= caret && caret <= range.end && laid.blank_point(caret).is_none()
-            }
-            (None, None) => false,
-        };
-        if !active {
-            continue;
-        }
-        // 当竖向胶囊手柄正在该标题左侧显示或收展动画进行中时隐藏 `h1..h6` 徽章，避免边距重叠。
-        let blocks = &app.preview.markdown.blocks;
-        if blocks.fx.handle_reveal(range) > 0.01
-            || (blocks.handle_hover_ready() && blocks.hover_unit.as_ref() == Some(range))
-        {
-            continue;
-        }
-        let offset = app
-            .preview
-            .markdown
-            .motion
-            .as_ref()
-            .map_or(0.0, |m| m.offset(b));
-        let block_top = origin_y + laid.top(b) + offset;
-        let center_y = laid
-            .block_at(b)
-            .and_then(|lb| {
-                lb.items().iter().find_map(|item| match item {
-                    Item::Text { baseline, size, .. } => Some(block_top + baseline - size * 0.36),
-                    _ => None,
-                })
-            })
-            .unwrap_or(block_top + fallback_offset);
-        let rect = Rect::new(
-            badge_x,
-            (center_y - BADGE_H * 0.5).round(),
-            BADGE_W,
-            BADGE_H,
-        );
-        if rect.bottom() < area.y || rect.y > area.bottom() {
-            continue;
-        }
-        frame.rect_clipped(rect, p.text_muted.alpha(p.text_muted.a * 0.35), 3.0, area);
-        frame.rect_clipped(rect.inset(1.0, 1.0), p.editor_bg, 2.0, area);
-        let label = format!("h{level}");
-        let tx = rect.x + (rect.w - frame.measure(FontKind::Ui, label_size, &label)) * 0.5;
-        let ty = crate::view::ui_baseline(app, rect, label_size);
-        frame.text(FontKind::Ui, label_size, tx, ty, &label, p.text_muted, area);
-    }
 }
