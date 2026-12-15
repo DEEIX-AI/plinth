@@ -156,19 +156,22 @@ impl Cx<'_, '_> {
     }
 
     /// 排一个仅包含原文的可编辑块（如全空白文档的占位行），返回完整的 [`LaidBlock`]。
-    pub fn layout_raw(&mut self, raw: Raw, width: f32) -> LaidBlock {
+    pub fn layout_raw(&mut self, raw: Raw, width: f32, options: BlockLayoutOptions) -> LaidBlock {
         self.raw = Some(raw);
-        let mut items = Vec::new();
+        let mut out = Out {
+            options,
+            ..Default::default()
+        };
         self.memo.take_touched();
-        let flow = self.raw(0.0, 0.0, width, &mut items);
+        let flow = self.raw_into(0.0, 0.0, width, false, &mut out);
         self.raw = None;
-        LaidBlock::new(
+        LaidBlock::from_layout(
             flow.height,
-            items,
-            Vec::new(),
+            out,
             "".into(),
             0,
             self.memo.take_touched(),
+            false,
         )
     }
 }

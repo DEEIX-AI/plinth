@@ -536,15 +536,8 @@ impl Cx<'_, '_> {
             && self.raw.as_ref().is_some_and(|r| {
                 matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex" | "math" | "base"))
             });
-        let flow = if can_patch {
-            if let Some(RawKind::Fenced(lang)) = self.raw.as_ref().map(|r| r.kind.clone()) {
-                self.raw_box_into(&lang, x, y, width, true, out)
-            } else {
-                self.raw(x, y, width, &mut out.items)
-            }
-        } else {
-            self.raw(x, y, width, &mut out.items)
-        };
+        // 嵌套块不能增量更新，但应继承当前窗格的排版选项。
+        let flow = self.raw_into(x, y, width, can_patch, out);
         let boxed = self
             .raw
             .as_ref()
@@ -649,18 +642,25 @@ impl Cx<'_, '_> {
 
     /// 排版光标所在叶子块的原文（见 [`Raw`]）。
     ///
-    /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
+    /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box_into`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
-    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
+    pub(super) fn raw_into(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        record_patch: bool,
+        out: &mut Out,
+    ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow::default();
         };
         match &raw.kind {
             RawKind::Fenced(lang) => {
                 let lang = lang.clone();
-                return self.raw_box(&lang, x, y, width, out);
+                return self.raw_box_into(&lang, x, y, width, record_patch, out);
             }
-            RawKind::Html => return self.raw_box("html", x, y, width, out),
+            RawKind::Html => return self.raw_box_into("html", x, y, width, false, out),
             RawKind::Prose | RawKind::Plain => {}
         }
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
@@ -684,7 +684,7 @@ impl Cx<'_, '_> {
             start += line.len() + 1;
             let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
-            self.paste(&piece, x, top, source, out);
+            self.paste(&piece, x, top, source, &mut out.items);
             top += piece.height;
         }
         Flow {
@@ -779,23 +779,6 @@ impl Cx<'_, '_> {
     /// 代码框的底色、边距、字号与排版后的代码块相同；框后光标所在的空行排在框外。围栏行只在
     /// 光标位于其上时显示，并以较淡的颜色绘制。因此点击进入代码块时外观不变、文字不移动；
     /// 用 ←→ 移出内容首尾时显示围栏，可以修改语言标识。
-    pub(super) fn raw_box(
-        &mut self,
-        lang: &str,
-        x: f32,
-        y: f32,
-        width: f32,
-        out: &mut Vec<Item>,
-    ) -> Flow {
-        let mut tmp = Out {
-            items: std::mem::take(out),
-            ..Out::default()
-        };
-        let flow = self.raw_box_into(lang, x, y, width, false, &mut tmp);
-        *out = tmp.items;
-        flow
-    }
-
     pub(super) fn raw_box_into(
         &mut self,
         lang: &str,
@@ -854,8 +837,7 @@ impl Cx<'_, '_> {
         let record = record_patch
             && self.style.code == plinth_theme::CodeStyle::Flat
             && self.colors.elements.code_border.is_none()
-            && fenced
-            && !matches!(lang, "mermaid" | "latex")
+            && has_tools
             && count >= block::HUGE_CODE_LINES
             && blanks.is_empty();
         let mut line_spans = if record {
