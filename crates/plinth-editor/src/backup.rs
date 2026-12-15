@@ -93,6 +93,8 @@ pub struct Backup {
     body: u64,
     /// 写备份时磁盘文件的修改时间。
     pub mtime: Option<Stamp>,
+    /// 原文件的指纹，旧版备份没有此字段。
+    base_sha256: Option<String>,
     /// 备份时的选区，恢复后光标回到原处。
     pub selection: Selection,
     /// 备份时的标签序号（从 0 起）；备份头中缺失时为 `usize::MAX`。
@@ -258,6 +260,9 @@ impl Backups {
                 Json::Number(f64::from(stamp.nanos)),
             ];
             fields.push(("mtime".to_owned(), Json::Array(mtime)));
+        }
+        if let Some(base) = doc.disk_revision {
+            fields.push(("baseSha256".to_owned(), Json::String(base.hex())));
         }
         if doc.in_conflict() {
             fields.push(("conflict".to_owned(), Json::Bool(true)));
@@ -453,9 +458,20 @@ impl Editor {
 
         if let Some(index) = index {
             let doc = &mut self.documents[index];
-            if let Some(conflict) =
-                doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)
-            {
+            // Reopening has already adopted the current disk file. Only the backup
+            // can tell us if it was the version from which the draft was edited.
+            let unverified = doc.disk_revision.is_some_and(|base| {
+                backup
+                    .base_sha256
+                    .as_ref()
+                    .is_none_or(|saved| *saved != base.hex())
+            });
+            if let Some(conflict) = doc.restore_unsaved(
+                &text,
+                backup.mtime,
+                backup.selection,
+                backup.conflict || unverified,
+            ) {
                 restore_format(doc, backup);
                 return Some((index, conflict));
             }
@@ -526,6 +542,10 @@ fn read_header(file: &Path) -> Option<Backup> {
         untitled_markdown: header.get("untitledMarkdown").and_then(Json::as_bool) == Some(true),
         body: first.len() as u64,
         mtime,
+        base_sha256: header
+            .get("baseSha256")
+            .and_then(Json::as_str)
+            .map(str::to_owned),
         selection: Selection::new(count("anchor")?, count("head")?),
         tab: count("tab").unwrap_or(usize::MAX),
         conflict: header

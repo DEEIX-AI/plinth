@@ -16,6 +16,7 @@ plinth-config.workspace = true
 plinth-preview.workspace = true
 plinth-i18n.workspace = true
 ropey.workspace = true
+sha2.workspace = true
 memchr.workspace = true
 regex.workspace = true
 fancy-regex.workspace = true

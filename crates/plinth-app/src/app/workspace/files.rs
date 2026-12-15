@@ -1252,7 +1252,8 @@ impl App {
                 continue;
             }
             self.deleted_told.remove(&id);
-            if candidate && doc.can_save_quietly() {
+            // 这里仅看元数据。拿到锁后由 write_document_with 核对原文，避免重复读盘。
+            if candidate && doc.can_attempt_auto_save() {
                 self.write_document_with(id, None, true, true);
             }
         }
@@ -1346,11 +1347,11 @@ impl App {
         };
         let saved_as = to.is_some();
         // 所有保存都经过这里：磁盘上的文件已被其他程序修改、用户还没选择保留哪一边时不写，
-        // 切到该标签，由冲突卡片决定。关闭时选「保存」、保存时格式化期间才发现冲突，都在这里拦下。
+        // 主动保存时切到该标签。自动保存发现冲突时保留当前焦点。
         if !saved_as && doc.check_overwrite() {
             drop(lock);
             let name = doc.name().into_owned();
-            if let Some(index) = self.editor.index_of(id) {
+            if !quiet && let Some(index) = self.editor.index_of(id) {
                 self.activate_tab(index);
             }
             self.notify(

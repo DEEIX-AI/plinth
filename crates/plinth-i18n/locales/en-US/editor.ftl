@@ -197,6 +197,7 @@ editor-disk-conflict-compare = Compare
 editor-disk-conflict-take-disk = Use Version on Disk
 editor-disk-conflict-keep-mine = Keep My Changes
 editor-disk-conflict-keep-both = Keep Both
+editor-disk-conflict-review-again = Saving paused. The file may have changed again. Compare the versions before saving.
 editor-disk-conflict-kept-mine = Kept your changes; the next save will overwrite the version on disk
 editor-disk-conflict-kept-both = Saved your changes to “{ $name }” and reloaded the disk version
 editor-disk-conflict-keep-both-failed = Could not save conflict copy: { $error }

@@ -173,3 +173,18 @@ fn publish_check_protects_a_file_created_while_the_temporary_file_is_written() {
     assert_eq!(names(&dir), ["note.txt"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_rejected_in_place_save_never_truncates_the_file() {
+    let dir = scratch("guard-in-place");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "external").unwrap();
+    let options = SaveOptions {
+        prefer_in_place: true,
+        before_publish: Some(&|_| Err(io::Error::other("changed"))),
+        ..in_memory()
+    };
+    assert!(save(&path, &options, |out| out.write_all(b"ours")).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
+    std::fs::remove_dir_all(dir).unwrap();
+}

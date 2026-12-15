@@ -20,7 +20,7 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
     // 临时文件新建时只有所有者可读写，写入完成后改为原文件的权限。
-    write_atomic(&path, false, true, |out| {
+    write_atomic(&path, false, true, None, |out| {
         let tmp = fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -264,8 +264,10 @@ fn sync_reloads_clean_and_flags_dirty() {
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "xtwo\n");
-    // 已提示过冲突，自动保存仍不能覆盖磁盘内容；用户手动保存后冲突解除。
+    // 已提示过冲突，只有明确选择保留本地版本后才能覆盖。
     assert!(!doc.can_save_quietly());
+    assert!(doc.save().is_err());
+    assert!(doc.keep_mine());
     doc.save().unwrap();
     assert!(doc.can_save_quietly());
     fs::remove_dir_all(&dir).unwrap();
@@ -677,5 +679,44 @@ fn background_save_preserves_external_changes_to_a_transcoded_large_file() {
     doc.finish_save(accepted.run()).unwrap();
     assert!(!doc.is_dirty() && !doc.in_conflict());
     assert!(fs::read(&path).unwrap().starts_with(b"local edit "));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn same_stamp_rewrite_and_a_second_change_require_separate_decisions() {
+    let dir = scratch("reviewed-revision");
+    let path = dir.join("note.md");
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let put = |body: &str| {
+        fs::write(&path, body).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    put("one\n");
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("my ".into()), 20, 4);
+    put("two\n");
+    assert!(!doc.can_save_quietly());
+    assert!(doc.check_overwrite());
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
+
+    // The response to the first alert cannot approve a later, even equal-sized, version.
+    put("new\n");
+    doc.keep_mine();
+    assert!(doc.in_conflict() && doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap(), "my one\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+    assert!(!doc.keep_mine());
+    assert_eq!(doc.compare_disk_text().unwrap(), "new\n");
+    assert!(doc.keep_mine());
+    assert!(!doc.check_overwrite());
+    doc.save().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "my one\n");
+    assert!(doc.can_save_quietly());
     fs::remove_dir_all(dir).unwrap();
 }

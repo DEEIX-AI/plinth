@@ -327,3 +327,54 @@ fn encoding_and_line_endings_survive_a_restore() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn restore_checks_the_pre_exit_file_even_if_its_timestamp_survives() {
+    let dir = scratch("backup-base");
+    let path = dir.join("note.md");
+    let backups = Backups::new(&dir.join("backups"), None);
+    fs::write(&path, "one\n").unwrap();
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut editor = Editor::default();
+    editor.open(&path);
+    type_into(&mut editor.documents[0], 0, "my ");
+    let snapshot = backups.snapshot(&editor.documents[0], "", 0).unwrap();
+    snapshot.write().unwrap();
+    drop(editor);
+    fs::write(&path, "longer\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let mut restored = Editor::default();
+    let (i, conflict) = restored.restore_backup(&backups.read_all()[0]).unwrap();
+    let doc = &mut restored.documents[i];
+    assert!(conflict && !doc.can_save_quietly() && doc.check_overwrite());
+    assert_eq!(doc.text().rope().unwrap(), "my one\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "longer\n");
+
+    // Older v1 headers contain only a timestamp. Recover the text without assuming
+    // the existing on-disk file is still the original.
+    let mut old = snapshot;
+    let Json::Object(mut fields) = Json::parse(old.header()).unwrap() else {
+        panic!("expected a backup header");
+    };
+    assert!(fields.remove("baseSha256").is_some());
+    old.header = Json::Object(fields).compact();
+    old.write().unwrap();
+    fs::write(&path, "one\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let mut legacy = Editor::default();
+    let (i, conflict) = legacy.restore_backup(&backups.read_all()[0]).unwrap();
+    assert!(conflict);
+    assert_eq!(legacy.documents[i].text().rope().unwrap(), "my one\n");
+    assert!(!legacy.documents[i].can_save_quietly());
+    fs::remove_dir_all(dir).unwrap();
+}

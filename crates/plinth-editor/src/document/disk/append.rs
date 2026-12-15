@@ -179,6 +179,10 @@ impl Document {
         self.whole.forget();
         match appended {
             Appended::Rope { rope, len, mtime } => {
+                self.disk_revision = Some(FileRevision::utf8(
+                    &rope,
+                    self.encoding == Encoding::Utf8Bom,
+                ));
                 self.disk_base = Some(rope.to_string());
                 self.text = Content::Rope(rope);
                 (self.disk_len, self.disk_mtime) = (len, mtime);

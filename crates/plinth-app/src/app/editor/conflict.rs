@@ -164,6 +164,18 @@ impl App {
         false
     }
 
+    fn keep_reviewed_version(&mut self, id: DocumentId) -> bool {
+        let Some(doc) = self.editor.document_mut(id) else {
+            return false;
+        };
+        if !doc.keep_mine() {
+            self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
+            return false;
+        }
+        self.auto_save_watch.tried.retain(|(d, _)| *d != id);
+        true
+    }
+
     /// 对当前文档执行冲突卡片上的操作 `action`。
     pub(in crate::app) fn resolve_conflict(&mut self, action: ConflictAction) {
         let Some(id) = self.editor.active().map(|d| d.id) else {
@@ -173,9 +185,7 @@ impl App {
             ConflictAction::Compare => self.compare_with_disk(id),
             ConflictAction::TakeDisk => self.take_disk_version(id),
             ConflictAction::KeepMine => {
-                if let Some(doc) = self.editor.document_mut(id) {
-                    doc.keep_mine();
-                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
+                if self.keep_reviewed_version(id) {
                     self.flash(t!("editor-disk-conflict-kept-mine"));
                 }
             }
@@ -214,11 +224,11 @@ impl App {
     ///
     /// 两边内容相同时（例如别的程序写入的正是这些内容）不打开标签，直接解除冲突。
     fn compare_with_disk(&mut self, id: DocumentId) {
-        let Some(doc) = self.editor.document(id) else {
+        let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
         let name = doc.name().into_owned();
-        let disk = match doc.disk_text() {
+        let disk = match doc.compare_disk_text() {
             Ok(text) => text,
             Err(e) => {
                 let error = e.to_string();
@@ -432,11 +442,9 @@ impl App {
                 self.compare_with_disk(id);
             }
             OverwriteChoice::Overwrite => {
-                if let Some(doc) = self.editor.document_mut(id) {
-                    doc.keep_mine();
-                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
+                if self.keep_reviewed_version(id) {
+                    self.save_by_id(id);
                 }
-                self.save_by_id(id);
             }
             OverwriteChoice::Cancel => {}
         }

@@ -48,6 +48,7 @@ harfrust = "0.16.2"
 skrifa = "0.50"
 winit = "0.30"
 memmap2 = "0.9"
+sha2 = "0.10"
 memchr = "2"
 # Windows API，各 crate 共用一个版本（与 `softbuffer` 相同）。
 windows-sys = "0.59"

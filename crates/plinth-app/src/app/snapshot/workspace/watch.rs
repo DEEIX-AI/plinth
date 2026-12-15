@@ -593,3 +593,51 @@ fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reloa
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn overwrite_choices_do_not_authorize_a_newer_disk_version() {
+    for card in [true, false] {
+        let dir = sample_folder("conflict-stale-choice");
+        let path = dir.join("note.md");
+        std::fs::write(&path, "one\n").unwrap();
+        let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let mut app = app_with(&path, false);
+        let id = app.editor.active().unwrap().id;
+        app.run(Command::Insert("my ".into()));
+        std::fs::write(&path, "two\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        if card {
+            app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+            app.auto_save(&[id]);
+            assert!(app.editor.document(id).unwrap().in_conflict());
+        } else {
+            assert!(app.confirm_overwrite(id));
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        if card {
+            app.resolve_conflict(ConflictAction::Compare);
+            let diff = app.editor.active().unwrap().diff.as_deref().unwrap();
+            assert_eq!(diff.old.text.to_string(), "two\n");
+            app.open_path(&path);
+        }
+        std::fs::write(&path, "third\n").unwrap();
+        if card {
+            app.resolve_conflict(ConflictAction::KeepMine);
+            app.save_active();
+        } else {
+            app.answer_overwrite(id, crate::app::OverwriteChoice::Overwrite);
+        }
+        let doc = app.editor.document(id).unwrap();
+        assert!(doc.in_conflict() && doc.is_dirty());
+        assert_eq!(doc.text().rope().unwrap(), "my one\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "third\n");
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

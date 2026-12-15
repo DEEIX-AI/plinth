@@ -587,12 +587,16 @@ pub struct Document {
     pub(crate) byte_change_steps: ByteStepLog,
     /// 文档的文本：`rope`，或按需读取磁盘的大文件。
     pub(crate) text: Content,
-    /// 最近一次读写时磁盘文件的修改时间。
+    /// 最近观察到的元数据，用于合并重复通知。冲突期间它可以领先于编辑基线。
     disk_mtime: Option<Stamp>,
     /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
     disk_len: u64,
     /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
     disk_base: Option<String>,
+    /// 最近接受的磁盘原始字节。仅用于整份读入的文本。
+    pub(crate) disk_revision: Option<disk::FileRevision>,
+    /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
+    reviewed: Option<disk::FileRevision>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -614,6 +618,7 @@ pub struct Document {
 /// 从磁盘读出的内容。
 struct Loaded {
     text: Content,
+    disk_revision: Option<disk::FileRevision>,
     /// 检测到的编码。
     encoding: Encoding,
     /// 检测到的换行风格。
@@ -693,6 +698,8 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             disk_base: None,
+            disk_revision: None,
+            reviewed: None,
             conflict: false,
             disk_deleted: false,
             pending: false,
@@ -1182,7 +1189,7 @@ impl Document {
             && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0)
     }
 
-    /// 最近一次读写时磁盘文件的修改时间。
+    /// 最近观察到的修改时间。冲突时它可能比编辑基线新。
     pub fn disk_mtime(&self) -> Option<Stamp> {
         self.disk_mtime
     }
@@ -1217,6 +1224,9 @@ impl Document {
 
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
+            self.reviewed = self.disk_revision;
+            // A restored draft did not start from the file just opened.
+            self.disk_base = None;
             self.conflict = true;
         }
         Some(changed && self.is_dirty())

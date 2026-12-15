@@ -173,6 +173,7 @@ editor-disk-conflict-compare = 比较
 editor-disk-conflict-take-disk = 使用磁盘版本
 editor-disk-conflict-keep-mine = 保留当前修改
 editor-disk-conflict-keep-both = 保留两份
+editor-disk-conflict-review-again = 无法确认磁盘文件仍是刚才的版本。已暂停保存，请重新比较。
 editor-disk-conflict-kept-mine = 已保留当前修改，下次保存时将覆盖磁盘上的版本
 editor-disk-conflict-kept-both = 已将当前修改另存为「{ $name }」，并重新加载磁盘版本
 editor-disk-conflict-keep-both-failed = 无法保存冲突副本：{ $error }

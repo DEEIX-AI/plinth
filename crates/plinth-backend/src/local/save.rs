@@ -35,7 +35,7 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
-    /// Validate the destination just before publishing an atomic save, including a new file.
+    /// Validate just before replacement, creation, or truncation for an in-place save.
     pub before_publish: Option<BeforePublish<'a>>,
 }
 
@@ -112,11 +112,11 @@ pub(crate) fn save_local(
     }
     let in_place = options.in_memory && existing.is_some();
     if in_place && options.prefer_in_place {
-        return Ok(write_in_place(path, options.bom, write)?);
+        return Ok(write_in_place(path, options, write)?);
     }
     if existing.as_ref().is_some_and(rename_changes_identity) {
         if options.in_memory {
-            return Ok(write_in_place(path, options.bom, write)?);
+            return Ok(write_in_place(path, options, write)?);
         }
         return Err(SaveError::IdentityWouldChange);
     }
@@ -127,7 +127,7 @@ pub(crate) fn save_local(
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
         // 目录不可写而文件可写：无法创建临时文件，改为原地写入。
         Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
-            return Ok(write_in_place(path, options.bom, write)?);
+            return Ok(write_in_place(path, options, write)?);
         }
         Err(e) => return Err(e.into()),
     };
@@ -199,15 +199,16 @@ fn write_content(
 #[cfg(not(target_arch = "wasm32"))]
 fn write_in_place(
     path: &Path,
-    bom: bool,
+    options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Metadata> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)?;
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    if let Some(validate) = options.before_publish {
+        validate(path)?;
+    }
+    file.set_len(0)?;
     // 关闭之后再取文件信息，原因见 [`save_local`] 中的说明。
-    drop(write_content(file, bom, write)?);
+    drop(write_content(file, options.bom, write)?);
     Ok(Metadata::from(&std::fs::metadata(path)?))
 }
 

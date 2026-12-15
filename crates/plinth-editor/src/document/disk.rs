@@ -12,7 +12,9 @@ mod append;
 #[cfg(not(target_arch = "wasm32"))]
 mod legacy_large;
 mod save_job;
+mod version;
 pub use save_job::{HandedSave, SaveJob, Saved};
+pub use version::FileRevision;
 
 /// 自动三方合并磁盘改动的尝试结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,9 +217,13 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 文档没有路径或只读、文本含当前编码无法表示的字符、大文件的原文件在打开后被其他程序
+    /// 文档没有路径或只读、文本含当前编码无法表示的字符、原文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
+        self.save_current(true)
+    }
+
+    fn save_current(&mut self, same_file: bool) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -231,7 +237,14 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let written = self.write_content(&target)?;
+        let guarded = same_file && !self.is_large();
+        let result = self.write_content(&target, guarded);
+        if guarded && result.is_err() {
+            self.check_overwrite();
+        }
+        let (written, revision) = result?;
+        self.disk_revision = revision;
+        self.reviewed = None;
         self.history.mark_saved();
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.disk_base = match &self.text {
@@ -254,13 +267,33 @@ impl Document {
     pub fn write_copy(&self, path: &Path) -> io::Result<()> {
         let target =
             plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target).map(drop)
+        self.write_content(&target, false).map(drop)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-    fn write_content(&self, target: &Path) -> io::Result<Metadata> {
+    fn write_content(
+        &self,
+        target: &Path,
+        guarded: bool,
+    ) -> io::Result<(Metadata, Option<FileRevision>)> {
         let written = match &self.text {
-            Content::Rope(rope) => write_rope(target, rope, self.encoding)?,
+            Content::Rope(rope) => {
+                let expected = if guarded {
+                    self.save_guard(target)?
+                } else {
+                    None
+                };
+                let validate = |path: &Path| match expected {
+                    Some(revision) if FileRevision::read(path, self.disk_len)? == revision => {
+                        Ok(())
+                    }
+                    None if SaveDestination::read(path)?.0.is_none() => Ok(()),
+                    _ => Err(version::changed()),
+                };
+                let (written, revision) =
+                    write_rope(target, rope, self.encoding, guarded.then_some(&validate))?;
+                return Ok((written, Some(revision)));
+            }
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -275,7 +308,7 @@ impl Document {
                 // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
             }
         };
-        Ok(written)
+        Ok((written, None))
     }
 
     /// 另存为：换成新路径（语言按新文件名重新识别）并保存。
@@ -292,8 +325,11 @@ impl Document {
             self.editorconfig.clone(),
         );
         let mode = self.preview_mode();
+        let same_file = self.path.as_ref().is_some_and(|original| {
+            *original == path || crate::canonical_path(original) == crate::canonical_path(&path)
+        });
         self.set_path(path);
-        let result = self.save();
+        let result = self.save_current(same_file);
         if result.is_ok() {
             self.disk_deleted = false;
             self.show_markdown_after_path_change();
@@ -314,14 +350,20 @@ impl Document {
     /// 磁盘文件已被修改即为冲突，需要用户决定保留哪一边；已被删除的文件不会自动写回
     /// （[`Document::deleted_on_disk`]），用户手动保存时由 [`Document::save`] 提示。
     pub fn can_save_quietly(&self) -> bool {
-        if self.conflict || self.deleted_on_disk() {
-            return false;
-        }
-        let Some(path) = &self.path else {
-            return false;
-        };
-        plinth_backend::fs::metadata(path)
-            .is_ok_and(|metadata| !metadata.readonly && !self.disk_differs(&metadata))
+        self.can_attempt_auto_save()
+            && self
+                .path
+                .as_deref()
+                .is_some_and(|path| self.matches_saved_bytes(path))
+    }
+
+    /// 仅筛选适合发起自动保存的文档。实际写入前仍需在工作区锁内核对正文。
+    pub fn can_attempt_auto_save(&self) -> bool {
+        !self.conflict
+            && self.path.as_deref().is_some_and(|path| {
+                plinth_backend::fs::metadata(path)
+                    .is_ok_and(|metadata| !metadata.readonly && !self.disk_differs(&metadata))
+            })
     }
 
     /// 文件在最近一次读写时还在，现在磁盘上没有了（被其他程序删除、移动、重命名，或切换分支）。
@@ -374,35 +416,17 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        let Ok(metadata) = plinth_backend::fs::metadata(path) else {
-            return false;
-        };
-        if self.disk_differs(&metadata) {
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
-            self.conflict = true;
+        match plinth_backend::fs::metadata(path) {
+            Ok(metadata) if self.disk_differs(&metadata) || !self.matches_saved_bytes(path) => {
+                self.mark_conflict(&metadata);
+            }
+            Err(error) if !plinth_backend::fs::is_absent(&error) => {
+                self.reviewed = None;
+                self.conflict = true;
+            }
+            _ => {}
         }
         self.conflict
-    }
-
-    /// 读出磁盘上的当前内容（按文档的编码解码，换行统一为 `\n`），用于和未保存的内容比较。
-    ///
-    /// # Errors
-    ///
-    /// 没有路径、读取失败、文件变成二进制、超过大小上限，或是按需读取的大文件时返回 [`OpenError`]。
-    pub fn disk_text(&self) -> Result<String, OpenError> {
-        let path = self
-            .path
-            .as_deref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, t!("editor-file-no-path")))?;
-        let too_large = || io::Error::other(t!("editor-large-cannot-compare")).into();
-        // 大文件读入时要先把整个文件扫一遍建索引，无法逐行比较，因此先按大小排除。
-        if plinth_backend::fs::metadata(path)?.len > LARGE_FILE {
-            return Err(too_large());
-        }
-        match load_with(path, false, self.encoding, None)?.text {
-            Content::Rope(rope) => Ok(rope.to_string()),
-            Content::Large(_) => Err(too_large()),
-        }
     }
 
     /// 解决冲突：换成磁盘上的内容，放弃未保存的修改。
@@ -477,6 +501,8 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.disk_revision = loaded.disk_revision;
+        self.reviewed = None;
         self.disk_base = match &self.text {
             Content::Rope(rope) if !matches!(self.encoding, Encoding::Lossy | Encoding::Binary) => {
                 Some(rope.to_string())
@@ -507,13 +533,9 @@ impl Document {
         let Some(mine) = self.text.rope().map(Rope::to_string) else {
             return Ok(AutoMergeOutcome::Unavailable);
         };
-        let disk = self.disk_text()?;
-        let meta = self
-            .path
-            .as_deref()
-            .and_then(|p| plinth_backend::fs::metadata(p).ok());
+        let disk = self.disk_snapshot()?;
 
-        match diff::merge3(&base, &mine, &disk) {
+        match diff::merge3(&base, &mine, &disk.text) {
             diff::Merge3Result::Clean(merged) => {
                 let changes = if mine == merged {
                     Vec::new()
@@ -532,29 +554,11 @@ impl Document {
                     self.readonly = readonly;
                     self.selection = after.clamped(self.text.end_pos());
                 }
-                if let Some(meta) = meta {
-                    (self.disk_mtime, self.disk_len) = (meta.modified, meta.len);
-                }
-                self.disk_base = Some(disk);
-                self.conflict = false;
+                self.accept_disk_base(disk);
                 Ok(AutoMergeOutcome::Merged)
             }
             diff::Merge3Result::Conflict { .. } => Ok(AutoMergeOutcome::Conflict),
         }
-    }
-
-    /// 解决冲突：保留未保存的修改，下次保存时覆盖磁盘上的内容（之后自动保存也仍然进行）。
-    pub fn keep_mine(&mut self) {
-        if let Some(path) = &self.path
-            && let Ok(metadata) = plinth_backend::fs::metadata(path)
-        {
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
-        }
-        if let Ok(disk) = self.disk_text() {
-            self.disk_base = Some(disk);
-        }
-        self.revision += 1;
-        self.conflict = false;
     }
 
     /// 检查磁盘文件是否被其他程序修改；文档没有未保存的修改时直接重新加载。
@@ -571,12 +575,10 @@ impl Document {
         }
     }
 
-    /// 和 [`Document::sync_with_disk`] 一样检查磁盘文件，但不读文件内容：要读时返回
-    /// [`DiskSync::Reread`]，调用方在后台 [`Reread::read`]，读好后交给
-    /// [`Document::apply_reread`]。
+    /// 根据元数据判断是否需要重读。需要重读时，调用方在后台执行
+    /// [`Reread::read`]，再交给 [`Document::apply_reread`]。
     ///
-    /// 其余情况（没变、冲突、图片、xlsx 工作簿、docx、PDF）只看文件的元数据，就地处理完。元数据在
-    /// 调用的线程上读；界面线程上在后台读好元数据，再调用 [`Document::check_disk_with`]。
+    /// 普通文本首次出现冲突时读取磁盘指纹，后续通知不能改变用户正在确认的版本。
     pub fn check_disk(&mut self) -> DiskSync {
         let metadata = (self.path.as_ref()).and_then(|p| plinth_backend::fs::metadata(p).ok());
         self.check_disk_with(metadata.as_ref())
@@ -637,8 +639,7 @@ impl Document {
 
         if self.is_dirty() {
             // 记录新的修改时间和大小，使同一次外部修改只提示一次。
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
-            self.conflict = true;
+            self.mark_conflict(metadata);
             return DiskSync::Done(DiskChange::Conflict);
         }
 
@@ -972,6 +973,8 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.disk_revision = loaded.disk_revision;
+        self.reviewed = None;
         self.disk_base = match &self.text {
             Content::Rope(rope) if !self.readonly => Some(rope.to_string()),
             _ => None,
@@ -1041,6 +1044,7 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
         encoding: if damaged { Encoding::Lossy } else { encoding },
         mtime,
         len: bytes.len() as u64,
+        disk_revision: Some(FileRevision::of(&bytes)),
     })
 }
 
@@ -1131,8 +1135,10 @@ fn load_with(
             ))
         }
     };
+    let disk_revision;
     let (rope, encoding) = match read {
         Ok(mut rope) => {
+            disk_revision = FileRevision::utf8(&rope, false);
             let bom = head.starts_with(&UTF8_BOM);
             if bom {
                 rope.remove(..1);
@@ -1147,6 +1153,7 @@ fn load_with(
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
             let mut bytes = Vec::with_capacity(size as usize);
             opened.reader()?.read_to_end(&mut bytes)?;
+            disk_revision = FileRevision::of(&bytes);
             // 二进制文件以文本方式打开：不检测编码，非法字节显示为 U+FFFD。
             if binary {
                 (
@@ -1176,6 +1183,7 @@ fn load_with(
         line_ending,
         mtime,
         len: size,
+        disk_revision: Some(disk_revision),
     })
 }
 
@@ -1192,11 +1200,13 @@ pub(super) fn write_atomic(
     path: &Path,
     bom: bool,
     in_memory: bool,
+    before_publish: Option<plinth_backend::fs::BeforePublish<'_>>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Metadata> {
     let options = SaveOptions {
         bom,
         in_memory,
+        before_publish,
         ..SaveOptions::default()
     };
     save_with_options(path, &options, write)
@@ -1237,6 +1247,7 @@ fn loaded_large(large: LargeText, encoding: Encoding, mtime: Option<Stamp>, len:
     };
     Loaded {
         text: Content::Large(Box::new(large)),
+        disk_revision: None,
         encoding,
         line_ending,
         mtime,
@@ -1291,12 +1302,19 @@ fn write_large(
 ///
 /// 非 UTF-8 编码（GBK、UTF-16 等）按原编码写回；遇到该编码无法表示的字符时不写入，并在错误
 /// 信息中指出该字符。
-fn write_rope(target: &Path, rope: &Rope, encoding: Encoding) -> io::Result<Metadata> {
+fn write_rope(
+    target: &Path,
+    rope: &Rope,
+    encoding: Encoding,
+    validate: Option<plinth_backend::fs::BeforePublish<'_>>,
+) -> io::Result<(Metadata, FileRevision)> {
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-        return write_atomic(target, encoding == Encoding::Utf8Bom, true, |out| {
+        let bom = encoding == Encoding::Utf8Bom;
+        let written = write_atomic(target, bom, true, validate, |out| {
             rope.chunks()
                 .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
-        });
+        })?;
+        return Ok((written, FileRevision::utf8(rope, bom)));
     }
     let bytes = charset::encode(&rope.to_string(), encoding).map_err(|c| {
         let (char, encoding) = (c.to_string(), encoding.label());
@@ -1307,5 +1325,6 @@ fn write_rope(target: &Path, rope: &Rope, encoding: Encoding) -> io::Result<Meta
         );
         io::Error::other(message)
     })?;
-    write_atomic(target, false, true, |out| out.write_all(&bytes))
+    let written = write_atomic(target, false, true, validate, |out| out.write_all(&bytes))?;
+    Ok((written, FileRevision::of(&bytes)))
 }
