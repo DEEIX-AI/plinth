@@ -645,7 +645,7 @@ impl Renderer {
         self.glyphs.borrow().revision()
     }
 
-    /// 返回本渲染器的字体和字形缓存，供之后新建的窗口共用（[`Renderer::with_glyphs`]）。
+    /// 返回本渲染器的字体和字形缓存，启用 `window` 时可通过 `Renderer::with_glyphs` 与新窗口共用。
     pub fn shared_glyphs(&self) -> SharedGlyphs {
         self.font_system()
     }
