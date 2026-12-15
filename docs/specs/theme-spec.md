@@ -5,16 +5,14 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 
 ## 内置主题
 
-外观设置、主题工作室与命令行共用下面七个自适应主题。默认主题沿用 Plinth 原有的浅色和深色配色、排版与工作区布局。快速选择器只列出当前外观的七个内置选项。用户主题包和扩展提供的主题另计。
+外观设置、主题工作室与命令行共用下面五个自适应主题。默认主题沿用 Plinth 原有的浅色和深色配色、排版与工作区布局。快速选择器按当前外观展示每个内置主题。用户主题包和扩展提供的主题另计。
 
 | 名称 | ID | 主要特征 |
 | --- | --- | --- |
 | 默认 | `plinth.default` | 沿用 Plinth 的默认文件树、编辑卡片和文稿排版 |
 | [GitHub](../../crates/plinth-theme/themes/github.toml) | `plinth.github` | 一二级标题下划线、网格与隔行底色 |
-| [Gothic](../../crates/plinth-theme/themes/gothic.toml) | `plinth.gothic` | 一二级标题居中，英文字母大写，红色链接 |
 | [Newsprint](../../crates/plinth-theme/themes/newsprint.toml) | `plinth.newsprint` | 窄栏、暖纸色、衬线字体 |
 | [Pastel](../../crates/plinth-theme/themes/pastel.toml) | `plinth.pastel` | 四组渐变背景，编辑区内收 |
-| [Pixyll](../../crates/plinth-theme/themes/pixyll.toml) | `plinth.pixyll` | 大号正文、粗黑标题、横线表格 |
 | [Ignorance](../../crates/plinth-theme/themes/ignorance.toml) | `plinth.ignorance` | 八组配色、内收文件侧栏、双圆点列表和紧凑阅读节奏 |
 
 工作区文件树跟随主题。设置窗口的分类栏、搜索框、图标和选中态只跟随浅色或深色外观。右侧的主题色样与控件仍可反映当前配色。

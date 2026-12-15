@@ -258,16 +258,17 @@ fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
     assert_eq!(
         themes
             .iter()
-            .map(|t| t.meta.name.as_str())
+            .map(|t| {
+                let colorways = 1 + t.options.labels(ThemeOption::Colorway).len();
+                (t.meta.name.as_str(), colorways)
+            })
             .collect::<Vec<_>>(),
         [
-            "Default",
-            "GitHub",
-            "Gothic",
-            "Newsprint",
-            "Pastel",
-            "Pixyll",
-            "Ignorance"
+            ("Default", 1),
+            ("GitHub", 1),
+            ("Newsprint", 1),
+            ("Pastel", 4),
+            ("Ignorance", 8),
         ]
     );
     assert_eq!(themes[0].variant(false).unwrap().palette, PLINTH_DAY);

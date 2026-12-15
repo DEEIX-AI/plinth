@@ -250,6 +250,8 @@ fn retired_themes_fall_back_to_default_in_both_modes() {
             Some("plinth.ink"),
             Some("plinth.night"),
             Some("plinth-day"),
+            Some("plinth.gothic"),
+            Some("plinth.pixyll"),
         ] {
             assert_eq!(
                 registry.select(id, dark).meta.id,

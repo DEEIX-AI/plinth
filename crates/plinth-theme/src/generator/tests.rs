@@ -130,7 +130,11 @@ fn locking_individual_dimensions_preserves_locked_layers_across_rerolls() {
 
 #[test]
 fn draft_round_trips_through_toml_and_style_presets() {
-    let mut draft = ThemeDraft::from_theme(&crate::builtin_themes()[3], true);
+    let newsprint = crate::builtin_themes()
+        .iter()
+        .find(|theme| theme.meta.id == "plinth.newsprint")
+        .unwrap();
+    let mut draft = ThemeDraft::from_theme(newsprint, true);
     draft.apply_style_preset(crate::StylePresetId::Academic);
     let toml = draft.to_toml();
     let parsed = ThemeDraft::from_toml(&toml, true).expect("round-trip TOML parses");

@@ -546,7 +546,6 @@ mod tests {
 
     #[test]
     fn all_builtin_states_remain_readable_after_composition_and_quantization() {
-        let mut combinations = 0;
         for theme in builtin_themes() {
             let variants = 1 + theme.options.labels(ThemeOption::Colorway).len();
             let report = crate::validate(theme);
@@ -589,11 +588,9 @@ mod tests {
                             check_control(colors, surface);
                         }
                     }
-                    combinations += 1;
                 }
             }
         }
-        assert_eq!(combinations, 34);
     }
 
     #[test]

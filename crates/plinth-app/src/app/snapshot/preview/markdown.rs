@@ -420,9 +420,13 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
     let rows = app.overlays.picker.theme_rows();
     assert_eq!(
         rows.iter()
-            .filter(|row| row.builtin_index.is_some())
-            .count(),
-        7
+            .filter_map(|row| row.builtin_index.map(|i| (i, row.id.as_str())))
+            .collect::<Vec<_>>(),
+        plinth_theme::builtin_themes()
+            .iter()
+            .map(|theme| theme.meta.id.as_str())
+            .enumerate()
+            .collect::<Vec<_>>()
     );
 }
 

@@ -11,10 +11,8 @@ pub fn builtin_themes() -> &'static [Arc<Theme>] {
     static THEMES: LazyLock<Vec<Arc<Theme>>> = LazyLock::new(|| {
         let packages = [
             include_str!("../themes/github.toml"),
-            include_str!("../themes/gothic.toml"),
             include_str!("../themes/newsprint.toml"),
             include_str!("../themes/pastel.toml"),
-            include_str!("../themes/pixyll.toml"),
             include_str!("../themes/ignorance.toml"),
         ];
         std::iter::once(Theme::default())
