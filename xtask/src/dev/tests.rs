@@ -38,6 +38,22 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
         ["plinth-app", "plinth-core", "plinth-editor", "xtask"]
     );
     assert!(affected(&["docs/GIT.md"]).is_empty());
+    let real = super::members(&root()).unwrap();
+    for (file, consumer) in [
+        ("CHANGELOG.zh-CN.md", "plinth-app"),
+        ("skills/plinth/SKILL.md", "plinth-cli"),
+        ("docs/public/example-zh/声学与波谱/示例.md", "plinth-web"),
+        ("examples/themes/plinth.ash/theme.toml", "plinth-app"),
+        ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
+        ("docs/schemas/config-v1.schema.json", "plinth-config"),
+    ] {
+        assert!(
+            super::affected(&real, &[PathBuf::from(file)])
+                .iter()
+                .any(|p| p == consumer),
+            "{file}"
+        );
+    }
     // 根目录的 `Cargo.lock`、`VERSION` 变了时全部 5 个包都要测。
     assert_eq!(affected(&["Cargo.lock"]).len(), 5);
     assert_eq!(affected(&["VERSION"]).len(), 5);

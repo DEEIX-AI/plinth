@@ -8,17 +8,16 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-CODE_MD_PREFIXES = (
-    "crates/",
-    "testdata/",
-    "docs/public/example/",
-    "docs/public/example-zh/",
-)
-CODE_MD_FILES = {
-    "CHANGELOG.md",
-    "CHANGELOG.zh-CN.md",
-    "skills/plinth/SKILL.md",
-}
+EMBEDDED_INPUTS = [
+    line.split(" ", 1)
+    for line in (ROOT / "xtask/embedded-inputs.txt").read_text(encoding="utf-8").splitlines()
+]
+
+
+def embedded_owners(path: str) -> set[str]:
+    return {owner for owner, name in EMBEDDED_INPUTS if path == name or path.startswith(name + "/")}
+
+
 IGNORED_FILES = {
     "LICENSE",
     "NOTICE",
@@ -65,7 +64,7 @@ def is_doc_only_file(path: str) -> bool:
     if path in IGNORED_FILES or any(path.startswith(p) for p in IGNORED_PREFIXES):
         return True
     if path.endswith(".md"):
-        if path in CODE_MD_FILES or any(path.startswith(p) for p in CODE_MD_PREFIXES):
+        if path.startswith(("crates/", "testdata/")) or embedded_owners(path):
             return False
         return True
     return False
@@ -83,7 +82,9 @@ def compute_test_args(
 
     chosen: set[str] = set()
     for path in code_files:
-        matched = False
+        owners = embedded_owners(path)
+        chosen.update(owners)
+        matched = bool(owners)
         for name, prefix, _, _ in members:
             if path.startswith(prefix):
                 chosen.add(name)
@@ -110,11 +111,11 @@ def compute_test_args(
 
 def git_changed_files(root: Path, base: str, head: str) -> list[str]:
     output = subprocess.check_output(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
+        ["git", "diff", "-z", "--no-renames", "--name-only", f"{base}...{head}"],
         cwd=root,
         text=True,
     )
-    return [line.strip() for line in output.splitlines() if line.strip()]
+    return [name for name in output.split("\0") if name]
 
 
 def run_self_test() -> None:
@@ -138,6 +139,8 @@ def run_self_test() -> None:
     assert "plinth-cli" not in render_crates
     assert "plinth-core" not in render_crates
 
+    for owner, path in EMBEDDED_INPUTS:
+        assert owner in compute_test_args(members, [path]).split(), path
     assert compute_test_args(members, ["Cargo.toml"]) == "--workspace"
     assert compute_test_args(members, [".github/workflows/ci.yml"]) == "--workspace"
     assert compute_test_args(members, ["crates/plinth-cli/src/main.rs", "README.md"]) == "-p plinth-cli"

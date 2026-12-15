@@ -1,0 +1,8 @@
+plinth-app CHANGELOG.md
+plinth-app CHANGELOG.zh-CN.md
+plinth-cli skills/plinth/SKILL.md
+plinth-web docs/public/example
+plinth-web docs/public/example-zh
+plinth-theme docs/schemas/theme-v1.schema.json
+plinth-theme examples/themes
+plinth-config docs/schemas/config-v1.schema.json

@@ -325,21 +325,17 @@ fn tree_row_center(app: &App, index: usize) -> (f32, f32) {
     )
 }
 
-/// 绘制一帧并保存为 `{name}.png`，并将文件路径输出到标准错误。
-///
-/// 目录取环境变量 `PLINTH_SNAPSHOT_DIR`；未设置时使用系统临时目录下的 `plinth-snapshots`。
+/// 始终绘制以更新布局和命中区域。仅在指定导出目录时编码诊断图片。
 fn shoot(app: &mut App, name: &str) {
     paint(app);
-    let renderer = app.frame.renderer.take().unwrap();
-
-    let dir = std::env::var_os("PLINTH_SNAPSHOT_DIR").map_or_else(
-        || std::env::temp_dir().join("plinth-snapshots"),
-        PathBuf::from,
-    );
+    let Some(dir) = std::env::var_os("PLINTH_SNAPSHOT_DIR").filter(|dir| !dir.is_empty()) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let renderer = app.frame.renderer.as_ref().unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.png"));
     write_png(&path, renderer.image().unwrap()).unwrap();
-    app.frame.renderer = Some(renderer);
     eprintln!("{}", path.display());
 }
 

@@ -12,7 +12,7 @@
 //! cargo xtask dmg --app 路径    把签好名的 plinth.app 原样做成 dmg，不重新构建、不重新签名
 //!     [--output 路径]           指定最终 dmg 的路径
 //! cargo xtask icons 目录        从应用的 SVG 生成打包用的 PNG 和 ICO
-//! cargo xtask test             只测和 HEAD 相比改动涉及的 crate，测完清理过时的目标文件
+//! cargo xtask test             只测和 HEAD 相比改动涉及的 crate，定期清理过时的目标文件
 //!     [--all] [--base 提交] [-- 测试名过滤等 cargo test 参数]
 //! cargo xtask tidy             删除 target/debug/deps 中没有程序引用的 .rcgu.o
 //! ```

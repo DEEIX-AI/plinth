@@ -311,14 +311,29 @@ fn changed_files(root: &Path, base: Option<&str>) -> Result<Vec<PathBuf>, String
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
     let mut files: BTreeSet<PathBuf> = BTreeSet::new();
-    let diff = git(&["diff", "--name-only", base.unwrap_or("HEAD"), "--"])?;
-    let untracked = git(&["ls-files", "--others", "--exclude-standard"])?;
-    for line in diff.lines().chain(untracked.lines()) {
+    let diff = git(&[
+        "diff",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        base.unwrap_or("HEAD"),
+        "--",
+    ])?;
+    let untracked = git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+    for line in diff.split('\0').chain(untracked.split('\0')) {
         if !line.is_empty() {
             files.insert(PathBuf::from(line));
         }
     }
     Ok(files.into_iter().collect())
+}
+
+/// Rust 源码用 include! 系列宏直接嵌入的包外输入，和 scripts/affected-crates.py 共用。
+fn embedded_owners(path: &Path) -> impl Iterator<Item = &'static str> {
+    include_str!("../embedded-inputs.txt")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(move |(owner, input)| path.starts_with(input).then_some(owner))
 }
 
 /// 返回要测的包：改动的文件所在的包，以及直接、间接依赖这些包的包。
@@ -344,6 +359,9 @@ fn affected(members: &[Member], changed: &[PathBuf]) -> Vec<String> {
         .filter(|m| changed.iter().any(|f| f.starts_with(&m.dir)))
         .map(|m| m.name.as_str())
         .collect();
+    for owner in changed.iter().flat_map(|path| embedded_owners(path)) {
+        chosen.insert(owner);
+    }
     // 反复把依赖了已选包的包加进来，直到不再变化，得到依赖链上的全部包。
     loop {
         let before = chosen.len();
@@ -365,7 +383,7 @@ fn affected(members: &[Member], changed: &[PathBuf]) -> Vec<String> {
 
 /// `cargo xtask test [--all] [--base <提交>] [-- 传给 cargo test 的参数]`。
 ///
-/// 只测改动涉及的包，测完清理过时的目标文件；`--` 之后的参数原样交给 `cargo test`，例如测试名的
+/// 只测改动涉及的包，定期清理过时的目标文件；`--` 之后的参数原样交给 `cargo test`，例如测试名的
 /// 过滤条件。
 ///
 /// # Errors
@@ -416,10 +434,15 @@ pub fn test(args: &[String]) -> Result<bool, String> {
             violations.join("、")
         ));
     }
+    let changes = if all {
+        Vec::new()
+    } else {
+        changed_files(&root, base)?
+    };
     let packages = if all {
         members.iter().map(|m| m.name.clone()).collect()
     } else {
-        affected(&members, &changed_files(&root, base)?)
+        affected(&members, &changes)
     };
     if packages.is_empty() {
         println!("没有改动涉及任何 crate（只改了文档之类），不用测试。要全部测试用 --all。");
@@ -440,7 +463,38 @@ pub fn test(args: &[String]) -> Result<bool, String> {
         .map_err(|e| format!("无法运行 cargo：{e}"))?
         .success();
 
-    if let Err(e) = tidy() {
+    let mut passed = passed;
+    // Web 样例只在 wasm32 下编译，宿主测试无法发现缺失的文件。
+    if changes
+        .iter()
+        .any(|path| embedded_owners(path).any(|p| p == "plinth-web"))
+    {
+        passed &= Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .current_dir(&root)
+            .args([
+                "check",
+                "-p",
+                "plinth-web",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--locked",
+            ])
+            .status()
+            .map_err(|e| format!("无法检查 Web 样例：{e}"))?
+            .success();
+    }
+    if changes
+        .iter()
+        .any(|path| embedded_owners(path).any(|p| p == "plinth-app"))
+    {
+        passed &= Command::new("node")
+            .current_dir(&root)
+            .arg("release/common/check-release.mjs")
+            .status()
+            .map_err(|e| format!("无法校验发版说明：{e}"))?
+            .success();
+    }
+    if let Err(e) = tidy_objects(false) {
         eprintln!("xtask：清理目标文件失败：{e}");
     }
     Ok(passed)
@@ -455,6 +509,10 @@ pub fn test(args: &[String]) -> Result<bool, String> {
 ///
 /// 读不了目录、`nm` 无法运行时返回原因。
 pub fn tidy() -> Result<(), String> {
+    tidy_objects(true)
+}
+
+fn tidy_objects(force: bool) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
@@ -475,6 +533,16 @@ pub fn tidy() -> Result<(), String> {
             executables.push(path);
         }
     }
+    // 热跑没有新增多少对象时不必每次对所有可执行文件执行 nm。手动 tidy 总是完整检查。
+    let stamp = debug.join(".plinth-tidy-count");
+    let previous = std::fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(0);
+    if !force && objects.len() < previous.saturating_add(4096) {
+        return Ok(());
+    }
+    let total = objects.len();
     for dir in [debug.clone(), debug.join("examples")] {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             if is_executable(&entry.path()) {
@@ -490,6 +558,12 @@ pub fn tidy() -> Result<(), String> {
             .arg(exe)
             .output()
             .map_err(|e| format!("无法运行 nm：{e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "无法读取 {} 的调试映射，保留目标文件",
+                exe.display()
+            ));
+        }
         // 调试映射里每个目标文件一行：`… OSO /…/deps/plinth-….rcgu.o`。
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if let Some((_, path)) = line.split_once(" OSO ") {
@@ -507,6 +581,8 @@ pub fn tidy() -> Result<(), String> {
             }
         }
     }
+    std::fs::write(stamp, (total - removed).to_string())
+        .map_err(|e| format!("记录清理进度失败：{e}"))?;
     if removed > 0 {
         println!(
             "清理了 {removed} 个过时的目标文件（{:.1} MB）",
