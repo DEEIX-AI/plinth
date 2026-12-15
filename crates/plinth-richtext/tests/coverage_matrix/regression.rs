@@ -493,6 +493,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        code_toolbar: false,
         code_word_wrap: true,
         table_horizontal_scroll: true,
         task_strikethrough: true,

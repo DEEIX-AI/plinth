@@ -231,6 +231,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         numbers,
         tall: f32::INFINITY,
         horizontal_scroll: false,
+        code_toolbar: false,
         code_word_wrap: snapshot.code_word_wrap,
         table_horizontal_scroll: false,
         task_strikethrough: snapshot.task_strikethrough,

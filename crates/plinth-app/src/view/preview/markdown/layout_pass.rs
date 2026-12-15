@@ -184,6 +184,7 @@ pub(super) fn resolve_layout(
             f32::INFINITY
         },
         horizontal_scroll: true,
+        code_toolbar: true,
         code_word_wrap: app.markdown_code_word_wrap_on(),
         table_horizontal_scroll: app.markdown_table_horizontal_scroll_on(),
         task_strikethrough: app.markdown_task_strikethrough_on(),

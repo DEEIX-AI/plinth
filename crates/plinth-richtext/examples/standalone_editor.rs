@@ -98,6 +98,7 @@ impl StandaloneHost {
             numbers: false,
             tall: 400.0,
             horizontal_scroll: true,
+            code_toolbar: false,
             code_word_wrap: true,
             table_horizontal_scroll: true,
             task_strikethrough: true,

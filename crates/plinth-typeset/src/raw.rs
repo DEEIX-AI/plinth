@@ -847,7 +847,9 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         });
-        let (mut top, mut first_baseline) = (y + pad, None);
+        let has_tools = fenced && !matches!(lang, "mermaid" | "latex");
+        let first_row = y + code::top_padding(pad, has_tools && out.options.code_toolbar);
+        let (mut top, mut first_baseline) = (first_row, None);
         let mut start = leaf.start;
         let record = record_patch
             && self.style.code == plinth_theme::CodeStyle::Flat
@@ -954,7 +956,7 @@ impl Cx<'_, '_> {
             let divider = code_x - m.cell * 0.5;
             let idx = out.items.len() as u32;
             out.items.push(Item::path(
-                vec![Stroke::Line(divider, y + pad, divider, top)],
+                vec![Stroke::Line(divider, first_row, divider, top)],
                 1.0,
                 self.colors.border,
             ));
@@ -971,7 +973,7 @@ impl Cx<'_, '_> {
         };
         // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码（直接按字节切片，避免拷贝整块行表）。
         let mut code_item = None;
-        if fenced && !matches!(lang, "mermaid" | "latex") {
+        if has_tools {
             let body = block::fenced_body(text);
             code_item = Some(out.items.len() as u32);
             out.items.push(Item::Code {

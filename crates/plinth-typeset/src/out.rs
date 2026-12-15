@@ -5,6 +5,8 @@ use super::*;
 /// 由设置与文档上下文共同决定的单个顶层块排版开关（无需扩大 [`Cx`] 字段集合）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockLayoutOptions {
+    /// 是否给语言选择和复制按钮留出独立空间。导出时关闭。
+    pub code_toolbar: bool,
     /// 代码块是否自动软折行；为 `false` 时长行保留单行并可横向滚动。
     pub code_word_wrap: bool,
     /// 超宽表格是否保留可读列宽并启用横向滚动。
@@ -20,6 +22,7 @@ pub struct BlockLayoutOptions {
 impl Default for BlockLayoutOptions {
     fn default() -> Self {
         Self {
+            code_toolbar: false,
             code_word_wrap: true,
             table_horizontal_scroll: true,
             task_strikethrough: true,

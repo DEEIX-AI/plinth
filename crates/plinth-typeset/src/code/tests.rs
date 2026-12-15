@@ -309,3 +309,50 @@ fn huge_fenced_code_block_patch_preserves_line_numbers() {
         },
     );
 }
+
+#[test]
+fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
+    let source = "```html\n<span style=\"color:red\">正文</span>\n```";
+    let parsed = plinth_markdown::parse(source);
+    let raw = Raw::new(
+        source.into(),
+        0..source.len(),
+        source.len(),
+        10,
+        false,
+        None,
+    );
+    crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.line_numbers = true;
+        for active in [None, Some(&raw)] {
+            let laid = cx.layout_block_with_options(
+                &parsed.blocks[0],
+                220.0,
+                env,
+                active,
+                BlockLayoutOptions {
+                    code_toolbar: true,
+                    ..Default::default()
+                },
+            );
+            let toolbar = laid
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Code { rect, .. } => Some(code_copy_button(*rect)),
+                    _ => None,
+                })
+                .unwrap();
+            let first = laid
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { baseline, size, .. } => Some(baseline - size),
+                    _ => None,
+                })
+                .min_by(f32::total_cmp)
+                .unwrap();
+            assert!(first >= toolbar.bottom(), "{first} vs {}", toolbar.bottom());
+        }
+    });
+}

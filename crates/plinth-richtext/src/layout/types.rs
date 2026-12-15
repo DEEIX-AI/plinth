@@ -152,6 +152,8 @@ pub struct Key {
     pub tall: f32,
     /// Whether wide elements can scroll independently in this view.
     pub horizontal_scroll: bool,
+    /// 是否给语言选择和复制按钮留出独立空间。导出时关闭。
+    pub code_toolbar: bool,
     /// 代码块是否自动软折行；为 `false` 时长行可横向滚动。
     pub code_word_wrap: bool,
     /// 超宽表格是否允许横向滚动（关闭时压缩折行）。
@@ -174,6 +176,7 @@ impl Key {
     /// 提取传给块级排版器的行为选项。
     pub fn block_options(&self) -> plinth_typeset::BlockLayoutOptions {
         plinth_typeset::BlockLayoutOptions {
+            code_toolbar: self.code_toolbar,
             code_word_wrap: self.code_word_wrap,
             table_horizontal_scroll: self.table_horizontal_scroll,
             task_strikethrough: self.task_strikethrough,
@@ -323,6 +326,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.first_line_indent.hash(h);
         key.text_direction.hash(h);
         key.numbers.hash(h);
+        key.code_toolbar.hash(h);
         key.code_word_wrap.hash(h);
         key.table_horizontal_scroll.hash(h);
         key.task_strikethrough.hash(h);
