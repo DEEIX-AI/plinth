@@ -801,7 +801,10 @@ impl Cx<'_, '_> {
         let m = self.frame.metrics(FontKind::Mono, size);
         let count = text.split('\n').count();
         let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
-        let has_close = fenced && count > 1 && is_fence(text.rsplit('\n').next().unwrap_or(""));
+        let depth = if fenced { raw.quote_depth } else { 0 };
+        let prefix = |line: &str| plinth_markdown::enter::quote_prefix_bytes(line, depth);
+        let last = text.rsplit('\n').next().unwrap_or_default();
+        let has_close = fenced && count > 1 && is_fence(&last[prefix(last)..]);
         let body_lines = if fenced && count > 1 {
             count.saturating_sub(1 + usize::from(has_close)).max(1)
         } else {
@@ -850,12 +853,14 @@ impl Cx<'_, '_> {
         let mut body_line_num: u32 = 0;
         let number_color = self.colors.muted.alpha(self.colors.muted.a * 0.6);
         for (i, line) in text.split('\n').enumerate() {
-            let source = u32::try_from(start).unwrap_or(0);
+            // 引用标记属于外层，不参与代码着色。光标和源码范围仍以未剥离的原行为准。
+            let skip = prefix(line);
+            let source = u32::try_from(start + skip).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
             start += line.len() + 1;
-            // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
-            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(line)));
+            let line = &line[skip..];
+            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && has_close));
             let body_line = if fence {
                 0
             } else {

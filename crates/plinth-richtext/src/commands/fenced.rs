@@ -13,22 +13,6 @@ fn fence_quote_depth(rope: &Rope, fenced: &Fenced) -> usize {
     first_line[..quote].bytes().filter(|&b| b == b'>').count()
 }
 
-fn quote_prefix_bytes(line: &str, depth: usize) -> usize {
-    let bytes = line.as_bytes();
-    let mut at = 0usize;
-    for _ in 0..depth {
-        let spaces = bytes[at..].iter().take_while(|&&b| b == b' ').count();
-        if spaces > 3 || bytes.get(at + spaces) != Some(&b'>') {
-            break;
-        }
-        at += spaces + 1;
-        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
-            at += 1;
-        }
-    }
-    at
-}
-
 /// 规划围栏块内容区内的回车：沿用当前行的引用前缀与前导缩进，不损坏闭合围栏行。
 pub fn plan_fenced_enter(
     rope: &Rope,
@@ -50,7 +34,7 @@ pub fn plan_fenced_enter(
 
     let quote_depth = fence_quote_depth(rope, fenced);
     let line = line_text(rope, from_line);
-    let q_len = quote_prefix_bytes(&line, quote_depth);
+    let q_len = enter::quote_prefix_bytes(&line, quote_depth);
     let from_byte = (rope.char_to_byte(from) - rope.line_to_byte(from_line)).min(line.len());
 
     let quote_slice = if from_byte >= q_len {
@@ -107,7 +91,7 @@ pub fn plan_fenced_indent(
     let quote_depth = fence_quote_depth(rope, fenced);
     if sel.is_empty() && !outdent {
         let text = line_text(rope, first);
-        let q_len = quote_prefix_bytes(&text, quote_depth);
+        let q_len = enter::quote_prefix_bytes(&text, quote_depth);
         let line_start = rope.line_to_byte(first);
         let at = (rope.char_to_byte(sel.head) - line_start).clamp(q_len, text.len());
         let at_char = rope.byte_to_char(line_start + at);
@@ -140,7 +124,7 @@ pub fn plan_fenced_indent(
 
     for l in first..=last {
         let text = line_text(rope, l);
-        let q_len = quote_prefix_bytes(&text, quote_depth);
+        let q_len = enter::quote_prefix_bytes(&text, quote_depth);
         let q_chars = text[..q_len].chars().count();
         let tail = &text[q_len..];
         if !outdent {

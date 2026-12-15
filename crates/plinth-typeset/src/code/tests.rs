@@ -316,6 +316,7 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
         "```html\n<span style=\"color:red\">正文</span>\n```",
         "- list\n\n  ```html\n  <span style=\"color:red\">正文</span>\n  ```",
         "> ```html\n> <span style=\"color:red\">正文</span>\n> ```",
+        "> > ```txt\n> > > color\n> > ```",
     ] {
         let parsed = plinth_markdown::parse(source);
         let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
@@ -360,6 +361,14 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
                     .min_by(f32::total_cmp)
                     .unwrap();
                 assert!(first >= toolbar.bottom(), "{first} vs {}", toolbar.bottom());
+                if source.starts_with('>') {
+                    let expected = if source.starts_with("> >") {
+                        "> color"
+                    } else {
+                        r#"<span style="color:red">正文</span>"#
+                    };
+                    assert_eq!(laid.text().trim(), expected);
+                }
             }
         });
     }

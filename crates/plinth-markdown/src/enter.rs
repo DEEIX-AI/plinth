@@ -422,6 +422,23 @@ fn continuation_lines<S: AsRef<str>>(
     last
 }
 
+/// 围栏正文行中属于外层引用的前缀字节数。最多移除 `depth` 层，保留代码本身的 `>`。
+pub fn quote_prefix_bytes(line: &str, depth: usize) -> usize {
+    let bytes = line.as_bytes();
+    let mut at = 0usize;
+    for _ in 0..depth {
+        let spaces = bytes[at..].iter().take_while(|&&b| b == b' ').count();
+        if spaces > 3 || bytes.get(at + spaces) != Some(&b'>') {
+            break;
+        }
+        at += spaces + 1;
+        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
+            at += 1;
+        }
+    }
+    at
+}
+
 /// 返回 `line` 开头引用标记（`>`）的长度和其后缩进的长度（字节）。
 pub fn margins(line: &str) -> (usize, usize) {
     let p = parse(line);
