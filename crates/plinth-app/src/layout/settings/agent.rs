@@ -24,15 +24,48 @@ pub(crate) const TOGGLE_ROW_H: f32 = 40.0;
 
 pub(crate) const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
 pub(crate) const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
-pub(crate) const CLI_EXAMPLES_TEXT: &str = "plinth-cli ls\nplinth-cli outline notes/draft.md\nplinth-cli read notes/draft.md --json\nplinth-cli guide";
+pub(crate) const CLI_EXAMPLES_TEXT: &str = "plinth-cli open notes/draft.md --heading \"Summary\"\nplinth-cli props notes/draft.md --set status=published\nplinth-cli mv notes/Old.md archive/New.md\nplinth-cli history blame notes/draft.md";
 const CLI_EXAMPLES: [&str; 4] = [
-    "plinth-cli ls",
-    "plinth-cli outline notes/draft.md",
-    "plinth-cli read notes/draft.md --json",
-    "plinth-cli guide",
+    "plinth-cli open notes/draft.md --heading \"Summary\"",
+    "plinth-cli props notes/draft.md --set status=published",
+    "plinth-cli mv notes/Old.md archive/New.md",
+    "plinth-cli history blame notes/draft.md",
 ];
-pub(crate) const HOOK_COMMAND: &str =
-    "plinth-cli attr hook --workspace . --harness claude --event post --json";
+pub(crate) const CONFIG_EXAMPLES_TEXT: &str = "plinth-cli config schema --query indent\nplinth-cli config set markdown.firstLineIndent 4\nplinth-cli config path";
+const CONFIG_EXAMPLES: [&str; 3] = [
+    "plinth-cli config schema --query indent",
+    "plinth-cli config set markdown.firstLineIndent 4",
+    "plinth-cli config path",
+];
+pub(crate) const HOOK_COMMAND: &str = "plinth-cli attr hook --harness claude --event pre\nplinth-cli attr hook --harness claude --event post";
+const HOOK_COMMANDS: [&str; 2] = [
+    "plinth-cli attr hook --harness claude --event pre",
+    "plinth-cli attr hook --harness claude --event post",
+];
+const ATTR_PREVIEW_AI_BADGE: &str = "claude-code · claude-sonnet-4-5";
+const ATTR_PREVIEW_HEADER_H: f32 = 30.0;
+const ATTR_PREVIEW_ROW_PAD_Y: f32 = 8.0;
+
+/// AI 归属卡片顶部的效果实时演示区几何（对比人类/AI 段落渲染与开关状态提示）。
+pub(crate) struct AttributionPreviewGeom {
+    pub(crate) rect: Rect,
+    pub(crate) header_sep_y: f32,
+    pub(crate) file_name: &'static str,
+    pub(crate) file_rect: Rect,
+    pub(crate) status_label: &'static str,
+    pub(crate) status_rect: Rect,
+    pub(crate) status_tone: ProbeBadgeTone,
+    pub(crate) human_lines: Vec<String>,
+    pub(crate) human_top: f32,
+    pub(crate) human_badge: (&'static str, Rect),
+    pub(crate) ai_lines: Vec<String>,
+    pub(crate) ai_top: f32,
+    pub(crate) ai_badge: (&'static str, Rect),
+    pub(crate) dim_ai: bool,
+    pub(crate) foot_sep_y: f32,
+    pub(crate) foot_lines: Vec<String>,
+    pub(crate) foot_top: f32,
+}
 
 pub(crate) struct SnippetBox {
     pub(crate) rect: Rect,
@@ -66,6 +99,7 @@ pub(crate) struct CardGeom {
     pub(crate) desc_top: f32,
     pub(crate) toggles: Vec<ToggleItem>,
     pub(crate) toggle_group: Option<Rect>,
+    pub(crate) preview: Option<AttributionPreviewGeom>,
     pub(crate) snippet: SnippetBox,
 }
 
@@ -274,7 +308,31 @@ pub(crate) fn compute(
     y = cli_card.rect.bottom() + CARD_GAP;
     cards.push(cli_card);
 
-    // 4. AI 内容归属与 Hooks
+    // 4. 让 Agent 查改 Plinth 设置（Schema + 热重载）
+    let config_card = build_snippet_card(
+        CardBuildArgs {
+            x,
+            y,
+            card_w,
+            inner_w,
+            ui_size,
+            small_size,
+            title: t!("settings-agent-card-config-title"),
+            badge: None,
+            header_link: None,
+            header_button: None,
+            desc: t!("settings-agent-card-config-desc"),
+            snippet_lines: &CONFIG_EXAMPLES,
+            snippet_font: FontKind::Mono,
+            setting: Setting::AgentConfigPrompt,
+        },
+        measure,
+    );
+    collect_card_parts(&config_card, &mut parts);
+    y = config_card.rect.bottom() + CARD_GAP;
+    cards.push(config_card);
+
+    // 5. AI 内容归属与工作区历史（含效果演示）
     let attr_card = build_attribution_card(app, Rect::new(x, y, card_w, 0.0), measure);
     collect_card_parts(&attr_card, &mut parts);
     y = attr_card.rect.bottom();
@@ -548,7 +606,129 @@ fn build_snippet_card(
         desc_top,
         toggles: Vec::new(),
         toggle_group: None,
+        preview: None,
         snippet,
+    }
+}
+
+fn build_attribution_preview(
+    app: &App,
+    (x, top, w): (f32, f32, f32),
+    small_size: f32,
+    measure: &mut dyn FnMut(FontKind, f32, &str) -> f32,
+) -> AttributionPreviewGeom {
+    let enabled = app.switch_on(Setting::AttributionEnabled);
+    let show_highlights = app.switch_on(Setting::AttributionShowHighlights);
+    // 默认关闭状态下预览直接展示开启淡化后的视觉效果，方便用户决定是否手动开启。
+    let dim_ai = !enabled || show_highlights;
+    let (status_label, status_tone, foot_key) = if !enabled {
+        (
+            t!("settings-agent-attr-preview-status-off"),
+            ProbeBadgeTone::NotFound,
+            t!("settings-agent-attr-preview-foot-off"),
+        )
+    } else if show_highlights {
+        (
+            t!("settings-agent-attr-preview-status-dim"),
+            ProbeBadgeTone::Ready,
+            t!("settings-agent-attr-preview-foot-dim"),
+        )
+    } else {
+        (
+            t!("settings-agent-attr-preview-status-track"),
+            ProbeBadgeTone::Detected,
+            t!("settings-agent-attr-preview-foot-track"),
+        )
+    };
+
+    let pad_x = SNIPPET_PAD_X;
+    let file_name = t!("settings-agent-attr-preview-file");
+    let file_w = measure(FontKind::Mono, small_size, file_name);
+    let file_rect = Rect::new(x + pad_x, top, file_w, ATTR_PREVIEW_HEADER_H);
+    let status_w = measure(FontKind::Ui, small_size, status_label) + 14.0;
+    let status_rect = Rect::new(
+        x + w - pad_x - status_w,
+        top + (ATTR_PREVIEW_HEADER_H - PILL_H) / 2.0,
+        status_w,
+        PILL_H,
+    );
+    let header_sep_y = top + ATTR_PREVIEW_HEADER_H;
+
+    let human_label = t!("settings-agent-attr-preview-human-label");
+    let human_badge_w = measure(FontKind::Ui, small_size, human_label) + 14.0;
+    let ai_badge_w = measure(FontKind::Mono, small_size, ATTR_PREVIEW_AI_BADGE) + 14.0;
+    let badge_col_w = human_badge_w.max(ai_badge_w);
+    let text_room = (w - pad_x * 2.0 - badge_col_w - 10.0).max(80.0);
+
+    let human_lines: Vec<String> = wrap_text(
+        t!("settings-agent-attr-preview-human-sample"),
+        text_room,
+        |s| measure(FontKind::Ui, small_size, s),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let human_top = header_sep_y + ATTR_PREVIEW_ROW_PAD_Y;
+    let human_h = ((human_lines.len().max(1) as f32) * SNIPPET_LINE_H).max(PILL_H);
+    let human_badge = (
+        human_label,
+        Rect::new(
+            x + w - pad_x - human_badge_w,
+            human_top + (SNIPPET_LINE_H - PILL_H) / 2.0,
+            human_badge_w,
+            PILL_H,
+        ),
+    );
+
+    let ai_lines: Vec<String> = wrap_text(
+        t!("settings-agent-attr-preview-ai-sample"),
+        text_room,
+        |s| measure(FontKind::Ui, small_size, s),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let ai_top = human_top + human_h + 6.0;
+    let ai_h = ((ai_lines.len().max(1) as f32) * SNIPPET_LINE_H).max(PILL_H);
+    let ai_badge = (
+        ATTR_PREVIEW_AI_BADGE,
+        Rect::new(
+            x + w - pad_x - ai_badge_w,
+            ai_top + (SNIPPET_LINE_H - PILL_H) / 2.0,
+            ai_badge_w,
+            PILL_H,
+        ),
+    );
+
+    let foot_sep_y = ai_top + ai_h + ATTR_PREVIEW_ROW_PAD_Y;
+    let foot_lines: Vec<String> = wrap_text(foot_key, (w - pad_x * 2.0).max(80.0), |s| {
+        measure(FontKind::Ui, small_size, s)
+    })
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let foot_top = foot_sep_y + 7.0;
+    let foot_h = (foot_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
+    let rect = Rect::new(x, top, w, (foot_top + foot_h + 8.0) - top);
+
+    AttributionPreviewGeom {
+        rect,
+        header_sep_y,
+        file_name,
+        file_rect,
+        status_label,
+        status_rect,
+        status_tone,
+        human_lines,
+        human_top,
+        human_badge,
+        ai_lines,
+        ai_top,
+        ai_badge,
+        dim_ai,
+        foot_sep_y,
+        foot_lines,
+        foot_top,
     }
 }
 
@@ -572,7 +752,7 @@ fn build_attribution_card(
         header_link: None,
         header_button: None,
         desc: t!("settings-agent-card-attr-desc"),
-        snippet_lines: &[HOOK_COMMAND],
+        snippet_lines: &HOOK_COMMANDS,
         snippet_font: FontKind::Mono,
         setting: Setting::AgentHookCommand,
     };
@@ -609,7 +789,10 @@ fn build_attribution_card(
     let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
 
     let group_x = x + CARD_PAD_X;
-    let group_top = desc_top + desc_h + 12.0;
+    let preview_top = desc_top + desc_h + 12.0;
+    let preview =
+        build_attribution_preview(app, (group_x, preview_top, inner_w), small_size, measure);
+    let group_top = preview.rect.bottom() + 12.0;
     let mut toggles = Vec::with_capacity(2);
     for (idx, (setting, label)) in [
         (
@@ -644,7 +827,7 @@ fn build_attribution_card(
     let snippet = build_snippet_box(
         (x, snippet_top, inner_w),
         small_size,
-        &[HOOK_COMMAND],
+        &HOOK_COMMANDS,
         FontKind::Mono,
         Setting::AgentHookCommand,
         measure,
@@ -660,6 +843,7 @@ fn build_attribution_card(
         desc_top,
         toggles,
         toggle_group: Some(toggle_group),
+        preview: Some(preview),
         snippet,
     }
 }
@@ -677,4 +861,60 @@ fn collect_card_parts(card: &CardGeom, parts: &mut Vec<(Rect, SettingsPart)>) {
     let part = SettingsPart::Action(card.snippet.setting);
     parts.push((card.snippet.copy_btn, part));
     parts.push((card.snippet.rect, part));
+}
+
+#[cfg(test)]
+mod tests {
+    use plinth_config::Config;
+    use plinth_editor::Editor;
+
+    use super::*;
+    use crate::bench::Bench;
+
+    #[test]
+    fn agent_layout_includes_config_card_and_attribution_preview_states() {
+        let body = Rect::new(0.0, 0.0, 680.0, 900.0);
+        let mut measure = |_: FontKind, size: f32, s: &str| s.chars().count() as f32 * size * 0.55;
+
+        // 1. Default OFF: preview shows dimmed demo sample with neutral Off status.
+        let app_off = App::new(
+            Editor::default(),
+            None,
+            Bench::from_env(),
+            Config::default(),
+        );
+        let layout_off = compute(&app_off, body, &mut measure);
+        assert_eq!(layout_off.cards.len(), 5);
+        assert_eq!(
+            layout_off.cards[3].snippet.setting,
+            Setting::AgentConfigPrompt
+        );
+        let prev_off = layout_off.cards[4].preview.as_ref().unwrap();
+        assert!(prev_off.dim_ai);
+        assert_eq!(prev_off.status_tone, ProbeBadgeTone::NotFound);
+
+        // 2. Enabled + highlights OFF: preview shows full-contrast AI text.
+        let cfg_track = Config {
+            attribution_enabled: Some(true),
+            attribution_show_highlights: Some(false),
+            ..Config::default()
+        };
+        let app_track = App::new(Editor::default(), None, Bench::from_env(), cfg_track);
+        let layout_track = compute(&app_track, body, &mut measure);
+        let prev_track = layout_track.cards[4].preview.as_ref().unwrap();
+        assert!(!prev_track.dim_ai);
+        assert_eq!(prev_track.status_tone, ProbeBadgeTone::Detected);
+
+        // 3. Enabled + highlights ON: preview shows dimmed AI text with Ready pill.
+        let cfg_dim = Config {
+            attribution_enabled: Some(true),
+            attribution_show_highlights: Some(true),
+            ..Config::default()
+        };
+        let app_dim = App::new(Editor::default(), None, Bench::from_env(), cfg_dim);
+        let layout_dim = compute(&app_dim, body, &mut measure);
+        let prev_dim = layout_dim.cards[4].preview.as_ref().unwrap();
+        assert!(prev_dim.dim_ai);
+        assert_eq!(prev_dim.status_tone, ProbeBadgeTone::Ready);
+    }
 }

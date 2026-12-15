@@ -479,6 +479,8 @@ pub enum Setting {
     AgentInstallCli,
     /// 「连接 Agent」页：复制常用 `plinth-cli` 示例命令。
     AgentCliExamples,
+    /// 「连接 Agent」页：复制通过 Schema 查改设置的示例命令。
+    AgentConfigPrompt,
     /// 「连接 Agent」页：复制 Agent Hook 接入命令。
     AgentHookCommand,
     /// 「连接 Agent」页：重新扫描本机 CLI Agent 与 Skill 安装状态。

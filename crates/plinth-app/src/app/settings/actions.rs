@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::layout::settings::agent::{
-    AGENT_PROMPT, CLI_EXAMPLES_TEXT, HOOK_COMMAND, SKILL_COMMAND,
+    AGENT_PROMPT, CLI_EXAMPLES_TEXT, CONFIG_EXAMPLES_TEXT, HOOK_COMMAND, SKILL_COMMAND,
 };
 use crate::ui::widgets::ButtonKind;
 
@@ -118,6 +118,7 @@ impl App {
             Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentCliExamples
+            | Setting::AgentConfigPrompt
             | Setting::AgentHookCommand
             | Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
             Setting::ExportPresetsManager => {
@@ -206,6 +207,10 @@ impl App {
             }
             Setting::AgentCliExamples => {
                 copy_and_mark(self, CLI_EXAMPLES_TEXT);
+                return;
+            }
+            Setting::AgentConfigPrompt => {
+                copy_and_mark(self, CONFIG_EXAMPLES_TEXT);
                 return;
             }
             Setting::AgentHookCommand => {

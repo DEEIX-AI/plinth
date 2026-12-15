@@ -8,9 +8,9 @@ use plinth_render::{Faux, FontKind, Frame, Rect};
 use super::widgets::{self, BadgeTone};
 use super::*;
 use crate::layout::settings::agent::{
-    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, EnvCardGeom, HeaderAction, ProbeBadgeTone,
-    SNIPPET_LINE_H, SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H,
-    compute,
+    AttributionPreviewGeom, BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, EnvCardGeom,
+    HeaderAction, ProbeBadgeTone, SNIPPET_LINE_H, SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS,
+    SnippetBox, TOGGLE_ROW_H, compute,
 };
 use crate::layout::{Setting, SettingsPage, settings_thumb};
 
@@ -208,6 +208,10 @@ fn draw_card(
         ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 
+    if let Some(preview) = &card.preview {
+        draw_attribution_preview(app, frame, preview, clip);
+    }
+
     if let Some(group) = card.toggle_group {
         widgets::inset_surface(frame, p, group, SNIPPET_RADIUS, clip);
         let sep_y = group.y + TOGGLE_ROW_H;
@@ -251,6 +255,132 @@ fn draw_card(
         clip,
         copied_setting == Some(card.snippet.setting),
     );
+}
+
+fn draw_attribution_preview(
+    app: &App,
+    frame: &mut Frame<'_>,
+    preview: &AttributionPreviewGeom,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    widgets::inset_surface(frame, p, preview.rect, SNIPPET_RADIUS, clip);
+
+    let size = app.fonts.ui_small;
+    let mono_metrics = frame.metrics(FontKind::Mono, size);
+    frame.text(
+        FontKind::Mono,
+        size,
+        preview.file_rect.x,
+        baseline_in(preview.file_rect, mono_metrics.ascent, mono_metrics.descent),
+        preview.file_name,
+        widgets::desc_color(p),
+        clip,
+    );
+
+    let tone = match preview.status_tone {
+        ProbeBadgeTone::Ready => BadgeTone::Success,
+        ProbeBadgeTone::Detected => BadgeTone::Accent,
+        ProbeBadgeTone::NotFound => BadgeTone::Neutral,
+    };
+    widgets::badge(
+        app,
+        frame,
+        preview.status_rect,
+        preview.status_label,
+        tone,
+        clip,
+    );
+
+    let div_x = preview.rect.x + SNIPPET_PAD_X;
+    let div_w = (preview.rect.w - SNIPPET_PAD_X * 2.0).max(0.0);
+    frame.rect_clipped(
+        Rect::new(div_x, preview.header_sep_y, div_w, 1.0),
+        widgets::row_divider(p),
+        0.0,
+        clip,
+    );
+
+    let ui_metrics = frame.metrics(FontKind::Ui, size);
+    draw_preview_sample_lines(
+        frame,
+        (div_x, preview.human_top, div_w),
+        size,
+        (ui_metrics.ascent, ui_metrics.descent),
+        &preview.human_lines,
+        p.text,
+        clip,
+    );
+    widgets::badge(
+        app,
+        frame,
+        preview.human_badge.1,
+        preview.human_badge.0,
+        BadgeTone::Neutral,
+        clip,
+    );
+
+    let ai_color = if preview.dim_ai {
+        p.text.alpha(p.text.a * 0.42)
+    } else {
+        p.text
+    };
+    draw_preview_sample_lines(
+        frame,
+        (div_x, preview.ai_top, div_w),
+        size,
+        (ui_metrics.ascent, ui_metrics.descent),
+        &preview.ai_lines,
+        ai_color,
+        clip,
+    );
+    widgets::badge(
+        app,
+        frame,
+        preview.ai_badge.1,
+        preview.ai_badge.0,
+        BadgeTone::Accent,
+        clip,
+    );
+
+    frame.rect_clipped(
+        Rect::new(div_x, preview.foot_sep_y, div_w, 1.0),
+        widgets::row_divider(p),
+        0.0,
+        clip,
+    );
+    for (i, line) in preview.foot_lines.iter().enumerate() {
+        let row = Rect::new(
+            div_x,
+            preview.foot_top + i as f32 * SETTINGS_DESC_LINE,
+            div_w,
+            SETTINGS_DESC_LINE,
+        );
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
+    }
+}
+
+fn draw_preview_sample_lines(
+    frame: &mut Frame<'_>,
+    (x, top, w): (f32, f32, f32),
+    size: f32,
+    (ascent, descent): (f32, f32),
+    lines: &[String],
+    color: plinth_render::Color,
+    clip: Rect,
+) {
+    for (i, line) in lines.iter().enumerate() {
+        let row = Rect::new(x, top + i as f32 * SNIPPET_LINE_H, w, SNIPPET_LINE_H);
+        frame.text(
+            FontKind::Ui,
+            size,
+            row.x,
+            baseline_in(row, ascent, descent),
+            line,
+            color,
+            clip,
+        );
+    }
 }
 
 fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, clip: Rect) {
