@@ -343,8 +343,22 @@ impl App {
     }
 
     fn step_bench_after_present(&mut self, phases: crate::frame_log::FramePhases) {
-        match self.frame.bench.on_present(self.frame.presented, phases) {
+        let live_ready = self.frame.bench.silent()
+            && self.markdown_live()
+            && self
+                .preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|laid| !laid.pending());
+        match self
+            .frame
+            .bench
+            .on_present(self.frame.presented, phases, live_ready)
+        {
             Next::Continue => {}
+            Next::Redraw => self.request_redraw(),
             // 应用层看到以后结束事件循环（测量时只有一个窗口）。
             Next::Exit => self.closing.quit_requested = true,
             // 当前显示 Markdown 预览时滚动预览，到达末尾后回到开头。

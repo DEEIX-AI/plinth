@@ -73,6 +73,8 @@ enum Mode {
 pub enum Next {
     /// 不执行动作，继续正常运行。
     Continue,
+    /// 预览还在准备，只请求下一帧，不滚动也不发键。
+    Redraw,
     /// 滚动测量：调用方向下滚动一段并请求下一帧。
     Scroll,
     /// 按键测量：调用方键入下一个字符并请求下一帧；值是已采集的帧数，用于轮换按键。
@@ -110,6 +112,8 @@ pub struct Bench {
     frame_times: Vec<FramePhases>,
     /// 按键测量中最近一次按键的处理耗时，计入随后一帧。
     key_time: Duration,
+    /// 请求切到可编辑预览的时间。首个完整排版单独计时，随后才发送第一键。
+    live_wait: Option<Instant>,
     /// 查找、高亮测量开始的时刻，当时进程已用的 CPU 时间，以及此后绘制的帧数。
     progress: Option<(Instant, Duration, usize)>,
     /// 滚轮测量的进度；只在 [`Mode::Wheel`] 下、首帧呈现之后存在。
@@ -143,6 +147,7 @@ impl Bench {
             mode: Mode::Off,
             frame_times: Vec::new(),
             key_time: Duration::ZERO,
+            live_wait: None,
             progress: None,
             wheel: None,
             command: None,
@@ -184,11 +189,7 @@ impl Bench {
 
         Self {
             mode,
-            frame_times: Vec::new(),
-            key_time: Duration::ZERO,
-            progress: None,
-            wheel: None,
-            command: None,
+            ..Self::off()
         }
     }
 
@@ -213,7 +214,12 @@ impl Bench {
     ///
     /// `presented` 是包括当前帧在内的累计呈现次数，从 1 起；第 1 帧绘制在尚未显示的窗口上，
     /// 因此以第 2 帧作为首次呈现，滚动测量也从第 3 帧起采样。`phases` 是当前帧的分阶段耗时。
-    pub fn on_present(&mut self, presented: usize, mut phases: FramePhases) -> Next {
+    pub fn on_present(
+        &mut self,
+        presented: usize,
+        mut phases: FramePhases,
+        live_ready: bool,
+    ) -> Next {
         if self.mode == Mode::Off {
             return Next::Continue;
         }
@@ -246,7 +252,9 @@ impl Bench {
                         return Next::Preview;
                     }
                 }
-                Mode::Preview | Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves => {
+                Mode::Preview => return Next::Preview,
+                Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves => {
+                    self.live_wait = Some(Instant::now());
                     return Next::Preview;
                 }
                 Mode::Terminal(command) => {
@@ -269,16 +277,21 @@ impl Bench {
             return Next::Continue;
         }
 
-        // 切换到预览之后的第一帧排版整篇，不计入按键的耗时。
-        let first = if matches!(
-            self.mode,
-            Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves
-        ) {
-            3
-        } else {
-            2
-        };
-        if presented > first {
+        // 长文档异步解析可能跨越数百帧。空白帧不能冒充输入耗时。
+        if let Some(start) = self.live_wait {
+            if !live_ready {
+                if start.elapsed() >= Duration::from_secs(30) {
+                    eprintln!("PLINTH live preview did not become ready within 30 seconds");
+                    return Next::Exit;
+                }
+                return Next::Redraw;
+            }
+            println!(
+                "PLINTH live_ready_frame={presented} live_ready_ms={:.2}",
+                start.elapsed().as_secs_f64() * 1000.0,
+            );
+            self.live_wait = None;
+        } else if presented > 2 {
             phases.total += std::mem::take(&mut self.key_time);
             self.frame_times.push(phases);
         }
@@ -482,4 +495,21 @@ fn epoch_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}
+
+#[test]
+fn live_typing_waits_for_layout_before_sending_or_timing_keys() {
+    let mut bench = Bench::live_typing();
+    let frame = FramePhases::default();
+    assert!(matches!(bench.on_present(2, frame, false), Next::Preview));
+    assert!(matches!(bench.on_present(3, frame, false), Next::Redraw));
+    assert!(matches!(
+        bench.on_present(17, frame, true),
+        Next::Key { step: 0, .. }
+    ));
+    // 输入引发的后续重排仍需计入耗时，即使当帧尚未完成排版。
+    assert!(matches!(
+        bench.on_present(18, frame, false),
+        Next::Key { step: 1, .. }
+    ));
 }
