@@ -273,9 +273,6 @@ impl App {
             })) if plinth_backend::fs::is_file(path) => {
                 self.open_dropped_in_split(path, pane, edge);
                 self.note_opened_file(path);
-                if self.active_is_markdown() && self.outline_view_available() {
-                    self.open_sidebar_outline_for_markdown();
-                }
                 return;
             }
             DropZone::Open(drop) => {
@@ -344,9 +341,7 @@ impl App {
                 });
             }
             self.note_opened_file(path);
-            if !is_dir && self.active_is_markdown() && self.outline_view_available() {
-                self.open_sidebar_outline_for_markdown();
-            } else if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+            if self.editor.workspace.is_none() && self.panels.sidebar.visible {
                 self.set_sidebar(false);
             }
             return;

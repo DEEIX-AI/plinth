@@ -196,9 +196,9 @@ impl App {
         self.update_state(|state| state.panel_width = Some(width));
     }
 
-    /// 当前场景是否允许在侧栏中显示大纲视图。
+    /// 当前场景是否允许在文档内显示 Markdown 大纲。
     pub(in crate::app) fn outline_view_available(&self) -> bool {
-        self.writing_workspace() && (self.notebook_sidebar() || self.config.outline != Some(false))
+        self.markdown_outline_eligible()
     }
 
     /// 记录侧栏的默认视图偏好（大纲或目录），供后续新窗口与再次打开文件时沿用。
@@ -226,17 +226,17 @@ impl App {
             && self.editor.documents.is_empty()
     }
 
-    /// 顶栏左侧的侧栏/大纲开关按钮是否显示（仅起始主页隐藏；独立文档窗口常驻展示大纲切换按钮）。
+    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页与独立文档窗口隐藏）。
     pub(crate) fn sidebar_button_shown(&self) -> bool {
-        !self.is_start_home()
+        !self.is_start_home() && !self.window.standalone_doc
     }
 
-    /// 将当前窗口标记为默认纯净的独立文档窗口（仅大纲可按需展开，无工作区目录栏）。
+    /// 将当前窗口标记为默认纯净的独立文档窗口（无工作区目录栏）。
     pub(crate) fn init_standalone_doc(&mut self) {
         self.window.standalone_doc = true;
         self.window.standalone_status_bar = false;
         self.panels.sidebar.visible = false;
-        self.panels.sidebar.view = SidebarView::Outline;
+        self.panels.sidebar.view = SidebarView::Files;
     }
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
@@ -361,7 +361,7 @@ impl App {
     pub(in crate::app) fn restore_sidebar_for_window(&mut self) {
         if self.window.standalone_doc {
             self.panels.sidebar.visible = false;
-            self.panels.sidebar.view = SidebarView::Outline;
+            self.panels.sidebar.view = SidebarView::Files;
             self.panels.sidebar.motion = None;
             return;
         }
@@ -379,7 +379,6 @@ impl App {
         }
         if self.editor.workspace.is_none()
             && !self.is_start_home()
-            && !self.panels.sidebar.quick_open_outline
             && let Some(open) = self.state.draft_sidebar_open
         {
             self.panels.sidebar.visible = open;
@@ -389,16 +388,8 @@ impl App {
             }
             return;
         }
-        if !self.is_start_home() && self.state.sidebar_outline && self.outline_view_available() {
+        if !self.is_start_home() && self.state.sidebar_outline {
             self.restore_sidebar_view();
-            if self.editor.workspace.is_none() && self.active_is_markdown() {
-                self.panels.sidebar.visible = true;
-                self.panels.sidebar.motion = None;
-            }
-        }
-        if std::mem::take(&mut self.panels.sidebar.quick_open_outline) {
-            self.open_sidebar_outline_for_markdown();
-            self.panels.sidebar.motion = None;
         }
     }
 
@@ -565,15 +556,6 @@ impl App {
             return;
         }
         if self.window.standalone_doc {
-            self.panels.sidebar.view = SidebarView::Outline;
-            let opening = !self.panels.sidebar.visible;
-            self.set_sidebar(opening);
-            if opening {
-                self.sync_outline(web_time::Instant::now());
-                self.focus = Focus::Outline;
-            } else {
-                self.focus = Focus::Editor;
-            }
             return;
         }
         if self.panels.sidebar.peek {
@@ -588,7 +570,6 @@ impl App {
             self.focus = match self.panels.sidebar.view {
                 SidebarView::Files if self.editor.workspace.is_some() => Focus::Tree,
                 SidebarView::Files => Focus::Editor,
-                SidebarView::Outline => Focus::Outline,
                 SidebarView::Search => Focus::GlobalQuery,
             };
             return;
@@ -601,7 +582,6 @@ impl App {
         self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
             (true, SidebarView::Files) if self.editor.workspace.is_some() => Focus::Tree,
             (true, SidebarView::Files) => Focus::Editor,
-            (true, SidebarView::Outline) => Focus::Outline,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (false, _) if self.focus == Focus::Terminal => Focus::Terminal,
             (false, _) => Focus::Editor,

@@ -583,8 +583,6 @@ pub enum Setting {
     HeadingShortcutsTypora,
     /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
     SidebarDensity,
-    /// 文件与工作区页：大纲面板停靠位置（左侧栏 / 右侧停靠）。
-    OutlineSide,
     /// 文件与工作区页：删除文件或目录前先弹出二次确认。
     ConfirmDelete,
     /// 文件与工作区页：删除后的回收站去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
@@ -961,11 +959,6 @@ const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
     || t!("settings-sidebar-density-comfortable"),
 ];
 
-const OUTLINE_SIDE_LABELS: [Label; 2] = [
-    || t!("settings-outline-side-left"),
-    || t!("settings-outline-side-right"),
-];
-
 const ICON_STYLE_LABELS: [Label; 3] = [
     || t!("settings-icon-style-smart"),
     || t!("settings-icon-style-regular"),
@@ -1022,7 +1015,6 @@ impl Setting {
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
             Setting::SidebarDensity => Some(&SIDEBAR_DENSITY_LABELS),
-            Setting::OutlineSide => Some(&OUTLINE_SIDE_LABELS),
             _ => None,
         }
     }

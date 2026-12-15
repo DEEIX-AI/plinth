@@ -36,8 +36,8 @@ fn a_found_update_shows_in_the_status_bar_and_the_setting_turns_checks_off() {
 
 #[test]
 fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
+    use crate::app::StatusItem;
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
-    use crate::app::{OutlineMode, OutlineTarget, SidebarView, StatusItem};
 
     let dir = sample_folder("status-words-zoom-backlinks");
     std::fs::write(dir.join("target.md"), "# Target\n\nBody text here.\n").unwrap();
@@ -89,23 +89,6 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
         Some(&MenuTarget::Zoom)
     );
     assert!(app.menu_checked(MenuCommand::ZoomPercent(125)));
-
-    app.open_status_menu(StatusItem::Backlinks);
-    assert!(app.panels.outline.open);
-    assert!(app.in_document_outline());
-    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
-    assert_eq!(app.panels.outline.mode, OutlineMode::Backlinks);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.backlinks.len(), 1);
-    app.press_outline(OutlineTarget::Backlink(0));
-    assert_eq!(
-        app.editor
-            .active()
-            .and_then(|d| d.path.as_deref())
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str()),
-        Some("linker.md")
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

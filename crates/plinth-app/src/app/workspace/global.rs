@@ -565,7 +565,6 @@ impl App {
             return;
         }
         self.set_sidebar_view(SidebarView::Files);
-        self.remember_sidebar_outline(false);
 
         if self.writing_workspace() {
             self.ensure_sidebar_open();

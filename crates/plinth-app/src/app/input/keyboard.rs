@@ -567,11 +567,7 @@ impl App {
     fn leave_panel(&mut self) {
         self.ime.field_preedit.clear();
         if self.notebook_sidebar() {
-            if self.state.sidebar_outline && self.outline_view_available() {
-                self.show_outline();
-            } else {
-                self.show_files();
-            }
+            self.show_files();
             return;
         }
         self.focus = if self.editor.active.is_some() {

@@ -354,8 +354,7 @@ impl App {
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
-        settle(&mut self.panels.outline.motion, |m| m.1);
-        settle(&mut self.panels.outline.fold, |f| f.clock);
+        settle(&mut self.panels.outline.popover_motion, |m| m.1);
         self.preview.markdown.settle_animations();
         self.library.settle_animations();
         settle(&mut self.panels.global.field_motion, |m| m.2);
@@ -488,8 +487,7 @@ impl App {
             || (self.library_shown() && self.library.loading_visual() && self.animations_on())
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()
-            || self.panels.outline.motion.is_some()
-            || self.panels.outline.fold.is_some()
+            || self.panels.outline.popover_motion.is_some()
             || self.preview.markdown.animating()
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()

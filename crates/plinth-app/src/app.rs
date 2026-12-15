@@ -79,10 +79,8 @@ pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::{
-    BACKLINK_ROW_H, OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
-};
-pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineMode, OutlineState, OutlineTarget};
+pub(crate) use workspace::outline::{OUTLINE_PAD_Y, OUTLINE_ROW_H};
+pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
 pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
@@ -438,7 +436,7 @@ impl Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
     None,
-    /// 文件视图底部大纲里的一处（符号行、行首箭头、标题行及其右端的按钮）。
+    /// Markdown 文档大纲里的一处（标题行、固定/取消固定按钮）。
     Outline(OutlineTarget),
     /// 编辑区右侧的缩略图。
     Minimap,
@@ -499,8 +497,6 @@ pub enum Hover {
     Splitter,
     /// 编辑区和终端面板之间的间距（拖动可调整面板大小）。
     TerminalDivider,
-    /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
-    OutlineDivider,
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
     SplitDivider,
     /// 编辑区窗格之间的第几道分隔线（拖动可调整两侧的大小）。
@@ -587,7 +583,6 @@ impl Hover {
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::FilesTab
                         | workspace::notebook::SidebarTarget::Search
-                        | workspace::notebook::SidebarTarget::OutlineToggle
                         | workspace::notebook::SidebarTarget::NewNote
                         | workspace::notebook::SidebarTarget::NewFolder
                         | workspace::notebook::SidebarTarget::CollapseAll
@@ -595,7 +590,7 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::Settings
                 )
-                | Hover::Outline(OutlineTarget::FoldAll | OutlineTarget::Close)
+                | Hover::Outline(OutlineTarget::Pin)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
                 | Hover::ImageAction(_)
@@ -700,11 +695,6 @@ enum Drag {
     ///
     /// 面板位于下方时为纵坐标和高度，位于右侧时为横坐标和宽度。
     TerminalDivider {
-        start: f32,
-        size: f32,
-    },
-    /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
-    OutlineDivider {
         start: f32,
         size: f32,
     },

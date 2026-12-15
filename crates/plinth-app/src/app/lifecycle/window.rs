@@ -57,6 +57,7 @@ impl App {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
+        self.clear_outline_hover();
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
@@ -188,17 +189,10 @@ impl App {
                 self.jump_to_with_pulse(line, target.col.unwrap_or(0), 0);
             }
         }
-        if opened_file && self.active_is_markdown() && self.outline_view_available() {
-            self.open_sidebar_outline_for_markdown();
-            self.panels.sidebar.motion = None;
-        } else if self.state.sidebar_outline && self.outline_view_available() {
-            if self.panels.sidebar.view == crate::layout::SidebarView::Files {
-                self.restore_sidebar_view();
-            }
-            if self.editor.workspace.is_none() && self.active_is_markdown() {
-                self.set_sidebar(true);
-            }
-        } else if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+        if self.state.sidebar_outline {
+            self.restore_sidebar_view();
+        }
+        if !opened_file && self.editor.workspace.is_none() && self.panels.sidebar.visible {
             self.set_sidebar(false);
         }
         self.raise();

@@ -188,6 +188,15 @@ impl App {
         )
     }
 
+    /// 正文排版与大纲停靠共用水平边距，未声明时跟随窗口宽度分档。
+    pub(crate) fn markdown_horizontal_padding(&self, width: f32) -> f32 {
+        if self.active_theme.layout.page_padding.is_some() {
+            self.markdown_page_padding(width)
+        } else {
+            crate::app::preview::markdown::laid::horizontal_pad(width)
+        }
+    }
+
     /// 返回 Markdown 编辑窗口正文最大宽度（逻辑像素）；未设置时兼容旧配置或使用主题默认。
     pub(crate) fn markdown_content_width(&self) -> f32 {
         if let Some(px) = self.config.markdown_content_width {

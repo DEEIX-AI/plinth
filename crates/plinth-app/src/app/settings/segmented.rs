@@ -184,10 +184,6 @@ impl App {
                 plinth_config::UiDensity::Compact => 0,
                 plinth_config::UiDensity::Comfortable => 1,
             },
-            Setting::OutlineSide => match self.config.ui_outline_side.unwrap_or_default() {
-                plinth_config::OutlineSide::Left => 0,
-                plinth_config::OutlineSide::Right => 1,
-            },
             _ => 0,
         }
     }
@@ -386,17 +382,6 @@ impl App {
                     plinth_config::UiDensity::Compact
                 };
                 self.config.ui_sidebar_density = Some(density);
-                self.save_config();
-                self.relayout();
-                self.request_redraw();
-            }
-            Setting::OutlineSide => {
-                let side = if index == 1 {
-                    plinth_config::OutlineSide::Right
-                } else {
-                    plinth_config::OutlineSide::Left
-                };
-                self.config.ui_outline_side = Some(side);
                 self.save_config();
                 self.relayout();
                 self.request_redraw();

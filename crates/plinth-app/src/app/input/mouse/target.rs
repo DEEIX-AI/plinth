@@ -120,10 +120,6 @@ impl App {
         {
             return Target::Scrollbar(bar, grab);
         }
-        // 大纲标题行的上沿跨在文件树和大纲之间，先于两者判定。
-        if self.outline_divider().contains(x, y) {
-            return Target::OutlineDivider;
-        }
         if let Some(hover) = self.panel_hover_at(x, y) {
             return Target::Panel(hover);
         }
@@ -188,9 +184,6 @@ impl App {
         // 关闭终端模块后，按钮收起的动画过程中不响应点击。
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
-        }
-        if l.doc_outline_toggle.contains(x, y) && self.in_document_outline() {
-            return Target::DocAction(crate::app::workspace::doc_chrome::DocActionButton::Outline);
         }
         if l.doc_actions.contains(x, y) {
             if let Some((_, button)) = self
@@ -408,9 +401,6 @@ impl App {
                 && !(over_result_row && *bar == Scrollbar::Panel)
         }) {
             return Target::Scrollbar(bar, grab);
-        }
-        if self.outline_divider().contains(x, y) {
-            return Target::OutlineDivider;
         }
         if let Some(hover) = self.panel_hover_at(x, y) {
             return Target::Panel(hover);
@@ -702,8 +692,6 @@ pub(super) enum Target {
     Terminal,
     /// 编辑区与终端面板之间的间距。
     TerminalDivider,
-    /// 文件视图中大纲标题行的上沿。
-    OutlineDivider,
     /// 分栏预览中间的分隔线。
     SplitDivider,
     /// 编辑区窗格之间的第几道分隔线。

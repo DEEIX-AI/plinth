@@ -204,7 +204,6 @@ impl Setting {
             Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
-            Setting::OutlineSide => t!("settings-outline-side"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
@@ -458,7 +457,6 @@ impl Setting {
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
-            Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 Some(t!("settings-theme-colorway-desc"))
             }
@@ -574,8 +572,7 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
-            | Setting::SidebarDensity
-            | Setting::OutlineSide => SettingControl::Segmented,
+            | Setting::SidebarDensity => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
                 SettingControl::Choice
             }

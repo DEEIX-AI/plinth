@@ -86,20 +86,6 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         };
         icons::with_emphasized(on, || match view {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
-            SidebarView::Outline => {
-                if app.window.app_menu {
-                    icons::ui(
-                        frame,
-                        super::notebook::outline_tab_icon(app),
-                        center(rect),
-                        14.5 * scale,
-                        color,
-                        clip,
-                    );
-                } else {
-                    icons::list_view(frame, center(rect), color, clip);
-                }
-            }
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
         });
     }

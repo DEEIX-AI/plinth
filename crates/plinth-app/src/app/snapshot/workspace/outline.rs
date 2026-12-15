@@ -1,119 +1,234 @@
-//! 文件视图底部大纲的测试：展开、收起与调整高度，符号树与层级、光标所在符号的高亮、收起与
-//! 展开符号、收起状态的记忆、点击与键盘跳转、编辑后的延迟刷新，以及没有符号时的说明。
+//! Linear 风格 Markdown 大纲的测试：仅对 Markdown 生效、默认极简刻度条、悬停浮出圆角卡片、
+//! 固定停靠为无边框边栏而不挤压正文、点击跳转标题，以及窄屏自动回退为刻度条或边缘触发。
+
+use web_time::{Duration, Instant};
 
 use super::*;
-use crate::app::OutlineTarget;
+use crate::app::{OutlineDisplay, OutlineTarget};
 use crate::keymap::Action;
 
-/// 一个类带两个方法，后面是两个顶层函数；方法的行号分别是 1、4，函数是 8、12。
-const PYTHON: &str = "class Path:
-    def resolve(self):
-        pass
-
-    def parent(self):
-        pass
-
-
-def load_config():
-    pass
-
-
-def main():
-    pass
-";
-
-/// 打开写有 [`PYTHON`] 的 `tool.py`，按 `⌘7` 展开大纲。
-fn outline_app(name: &str, dark: bool) -> (App, PathBuf) {
-    let dir = sample_folder(name);
-    let file = dir.join("tool.py");
-    std::fs::write(&file, PYTHON).unwrap();
-    let mut app = app_with(&file, dark);
-    app.run_action(Action::ShowOutline);
-    paint(&mut app);
-    (app, dir)
+fn settle(app: &mut App) {
+    for _ in 0..8 {
+        app.wait_for_markdown();
+        paint(app);
+    }
 }
 
-/// 各行的符号名，按列出的顺序。
-fn row_names(app: &App) -> Vec<String> {
-    let rows = app.outline_rows();
-    rows.iter()
-        .map(|&i| app.panels.outline.items[i].name.clone())
-        .collect()
+fn hit_rect(app: &App, target: OutlineTarget) -> Rect {
+    app.hits
+        .outline
+        .iter()
+        .find(|(_, t)| *t == target)
+        .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
+        .0
 }
 
-/// 符号按层级排成树，方法在类下面；光标所在的符号高亮，移动光标后高亮跟着变。
 #[test]
-fn the_outline_lists_symbols_as_a_tree_and_follows_the_caret() {
-    let (mut app, dir) = outline_app("outline-tree", false);
-    assert_eq!(app.focus, Focus::Outline);
-    let tree: Vec<(&str, usize)> = (app.panels.outline.items.iter())
-        .map(|s| (s.name.as_str(), s.depth))
-        .collect();
-    assert_eq!(
-        tree,
-        [
-            ("Path", 0),
-            ("resolve", 1),
-            ("parent", 1),
-            ("load_config", 0),
-            ("main", 0)
-        ]
-    );
-    assert_eq!(row_names(&app).len(), 5);
+fn outline_only_renders_for_markdown_files_with_headings() {
+    let dir = sample_folder("outline-markdown-only");
+    let py = dir.join("tool.py");
+    let json = dir.join("data.json");
+    let empty_md = dir.join("empty.md");
+    let md = dir.join("note.md");
+    std::fs::write(&py, "class Path:\n    def resolve(self):\n        pass\n").unwrap();
+    std::fs::write(&json, "{\"a\": 1}\n").unwrap();
+    std::fs::write(&empty_md, "Just a plain paragraph without headings.\n").unwrap();
+    std::fs::write(
+        &md,
+        "# Top Heading\n\nIntro paragraph.\n\n## Sub Section\n\nBody.\n",
+    )
+    .unwrap();
 
-    // 光标在 `parent` 的方法体里：高亮 `parent`。
-    app.go_to(5, 4, 0);
+    let mut app = app_with(&py, false);
     paint(&mut app);
-    let rows = app.outline_rows();
-    assert_eq!(app.outline_highlight(&rows), Some(2));
-    // 收起 `Path` 后，光标所在的方法被挡住，高亮落在 `Path` 上。
-    app.press_outline(OutlineTarget::Arrow(0));
-    assert_eq!(row_names(&app), ["Path", "load_config", "main"]);
-    app.panels.outline.selected = None;
-    let rows = app.outline_rows();
-    assert_eq!(app.outline_highlight(&rows), Some(0));
+    assert!(!app.markdown_outline_eligible());
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+    assert!(app.panels.outline.items.is_empty());
+    assert_eq!(app.layout.outline.w, 0.0);
+    assert_eq!(app.layout.outline_rail.w, 0.0);
+
+    app.open_path(&json);
+    paint(&mut app);
+    assert!(!app.markdown_outline_eligible());
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+    assert_eq!(app.layout.outline.w, 0.0);
+    assert_eq!(app.layout.outline_rail.w, 0.0);
+
+    app.open_path(&empty_md);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle(&mut app);
+    assert!(app.markdown_outline_eligible());
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+    assert!(app.panels.outline.items.is_empty());
+    assert_eq!(app.layout.outline.w, 0.0);
+    assert_eq!(app.layout.outline_rail.w, 0.0);
+
+    app.open_path(&md);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle(&mut app);
+    assert!(app.markdown_outline_eligible());
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    assert_eq!(app.panels.outline.items.len(), 2);
+    assert!(app.layout.outline_rail.w > 0.0);
+    assert_eq!(app.layout.outline.w, 0.0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 点击一行跳转到该符号并选中名字，焦点交给编辑区；点击箭头只收起、展开；标题行右端的按钮
-/// 全部折叠或全部展开。
 #[test]
-fn clicking_the_outline_jumps_and_folds() {
-    let (mut app, dir) = outline_app("outline-click", false);
-    let find = |app: &App, target| {
-        app.hits
-            .outline
-            .iter()
-            .find(|(_, t)| *t == target)
-            .unwrap()
-            .0
-    };
+fn markdown_outline_hover_popover_pin_dock_jump_and_responsive_fallback() {
+    let dir = sample_folder("outline-linear-flow");
+    let md = dir.join("guide.md");
+    std::fs::write(
+        &md,
+        "# Overview\n\nParagraph 1.\n\n## Details\n\nParagraph 2.\n\n### Deep Dive\n\nParagraph 3.\n",
+    )
+    .unwrap();
 
-    let row = find(&app, OutlineTarget::Row(3));
-    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&md);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle(&mut app);
+
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    assert!(!app.panels.outline.pinned);
+    assert!(app.panels.outline.can_dock);
+    let editor_before = (app.layout.editor.x, app.layout.editor.w);
+
+    // 1. 悬停左侧刻度线，浮出圆角目录卡片（不挤压正文宽度）。
+    let rail = app.layout.outline_rail;
+    assert!(rail.w > 0.0);
+    app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+    app.panels.outline.popover_motion = None;
     paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+    assert!(app.layout.outline.w > 0.0);
+    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
+
+    // 2. 点击右上角固定按钮，切换为无边框停靠模式，正文位置仍然不动。
+    let pin = hit_rect(&app, OutlineTarget::Pin);
+    click(&mut app, (pin.x + pin.w * 0.5, pin.y + pin.h * 0.5));
+    paint(&mut app);
+    assert!(app.panels.outline.pinned);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+    assert!(app.layout.outline.w > 0.0);
+    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
+
+    // 3. 点击标题行跳转到对应标题位置。
+    let row1 = hit_rect(&app, OutlineTarget::Row(1));
+    click(&mut app, (row1.x + row1.w * 0.5, row1.y + row1.h * 0.5));
+    settle(&mut app);
     assert_eq!(app.focus, Focus::Editor);
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 8);
-    let (from, to) = (doc.selection.anchor, doc.selection.head);
-    assert_eq!(
-        doc.text_range(from.min(to), from.max(to)).as_deref(),
-        Some("load_config")
+    assert!(doc.text().pos_to_line_col(doc.selection.head).0 >= 4);
+
+    // 4. 窄屏下自动回退为刻度线或边缘触发，不遮挡正文。
+    app.frame.renderer =
+        Some(Renderer::offscreen(760.0, 700.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.relayout();
+    paint(&mut app);
+    assert!(!app.panels.outline.can_dock);
+    assert_ne!(app.panels.outline.display, OutlineDisplay::Docked);
+
+    // 5. 恢复宽屏自动还原停靠；取消固定并在鼠标离开延迟后收回到刻度线。
+    app.frame.renderer =
+        Some(Renderer::offscreen(1280.0, 820.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+
+    app.on_mouse_move(
+        app.layout.outline.x + app.layout.outline.w * 0.5,
+        app.layout.outline.y + 16.0,
     );
-
-    let arrow = find(&app, OutlineTarget::Arrow(0));
-    click(&mut app, (arrow.x + arrow.w / 2.0, arrow.y + arrow.h / 2.0));
     paint(&mut app);
-    assert_eq!(row_names(&app), ["Path", "load_config", "main"]);
-    assert_eq!(app.focus, Focus::Outline);
-
-    // 唯一有下级的符号已收起，按钮是「全部展开」。
-    assert!(!app.outline_any_expanded());
-    let fold = find(&app, OutlineTarget::FoldAll);
-    click(&mut app, (fold.x + fold.w / 2.0, fold.y + fold.h / 2.0));
+    let unpin = hit_rect(&app, OutlineTarget::Pin);
+    click(&mut app, (unpin.x + unpin.w * 0.5, unpin.y + unpin.h * 0.5));
     paint(&mut app);
-    assert_eq!(row_names(&app).len(), 5);
-    app.press_outline(OutlineTarget::FoldAll);
-    assert_eq!(row_names(&app), ["Path", "load_config", "main"]);
+    assert!(!app.panels.outline.pinned);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+
+    // 鼠标移入正文区域并等待 leave_at 到期后平滑收起回刻度线。
+    app.on_mouse_move(
+        app.layout.editor.right() - 40.0,
+        app.layout.editor.y + 120.0,
+    );
+    let _ = app.outline_hover_tick(Instant::now() + Duration::from_millis(200));
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+
+    // 6. 快捷键 ShowOutline 在宽屏切换固定停靠。
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert!(app.panels.outline.pinned);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn narrow_edge_only_outline_trigger_matches_card_y_and_hides_pin() {
+    let dir = sample_folder("outline-narrow-edge");
+    let md = dir.join("guide.md");
+    let filler = "Paragraph filler line.\n\n".repeat(16);
+    std::fs::write(
+        &md,
+        format!("# Overview\n\n## Details\n\n{filler}Bottom paragraph.\n"),
+    )
+    .unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&md);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.panels.outline.pinned = true;
+    app.frame.renderer =
+        Some(Renderer::offscreen(500.0, 800.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.relayout();
+    settle(&mut app);
+
+    assert!(!app.panels.outline.can_dock);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::EdgeOnly);
+    let rail = app.layout.outline_rail;
+    let bar_x_before = app
+        .preview
+        .markdown
+        .blocks
+        .hits
+        .last()
+        .map(|h| h.bar_x)
+        .expect("block hits");
+
+    // 1. Hovering below the card's vertical range near the left edge must NOT open the outline.
+    app.on_mouse_move(rail.x + 4.0, rail.bottom() + 60.0);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::EdgeOnly);
+    assert!(!app.panels.outline.popover_open);
+
+    // 2. Hovering within edge_rail opens the popover without Pin and without shifting bar_x.
+    app.on_mouse_move(rail.x + 4.0, rail.y + 16.0);
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+    assert!(app.panels.outline.popover_open);
+    assert!(
+        !app.hits
+            .outline
+            .iter()
+            .any(|(_, t)| *t == OutlineTarget::Pin),
+        "Pin button must stay hidden when outline cannot dock"
+    );
+    let bar_x_after = app
+        .preview
+        .markdown
+        .blocks
+        .hits
+        .last()
+        .map(|h| h.bar_x)
+        .expect("block hits");
+    assert_eq!(bar_x_before, bar_x_after);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

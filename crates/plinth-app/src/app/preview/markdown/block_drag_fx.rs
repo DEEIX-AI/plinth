@@ -165,10 +165,6 @@ impl BlockDragFx {
         self.handle_reveals.get(range).map_or(0.0, |s| s.pos)
     }
 
-    pub(crate) fn any_handle_visible(&self) -> bool {
-        self.handle_reveals.values().any(|s| s.pos > 0.1)
-    }
-
     pub(crate) fn step_handle_reveals(
         &mut self,
         active: Option<&Range<usize>>,

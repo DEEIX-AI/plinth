@@ -2,14 +2,9 @@
 
 use crate::app::input::context_menu::MenuCommand;
 use crate::keymap::Action;
-use crate::layout::SidebarView;
 use crate::plinth::Request;
 
 use super::*;
-
-fn center(rect: Rect) -> (f32, f32) {
-    (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
-}
 
 #[test]
 fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
@@ -53,47 +48,28 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     assert_eq!(requests, [Request::OpenStandaloneFile(second.clone())]);
 
     // 验证独立文档窗口（`window.standalone_doc = true`）默认保持纯净：隐藏侧栏、标签栏、终端按钮与状态栏，
-    // 但常驻保留左上角大纲切换图标与右上角 `⋮`。
+    // 保留右上角 `⋮` 与 Markdown 页内左侧大纲刻度条。
     let mut solo = blank_app(false);
     solo.panels.sidebar.legacy_chrome = false;
     solo.init_standalone_doc();
     solo.config.status_bar = Some(true);
     solo.config.terminal_enabled = Some(true);
     solo.open_path(&second);
+    solo.set_preview_mode(plinth_editor::PreviewMode::Preview);
     solo.relayout();
     paint(&mut solo);
 
     assert!(!solo.sidebar_open());
-    assert!(solo.sidebar_button_shown());
-    assert!(solo.layout.sidebar_button.w > 0.0);
+    assert!(!solo.sidebar_button_shown());
     assert!(!solo.status_bar_shown());
     assert_eq!(solo.layout.terminal_button, Rect::default());
     assert_eq!(solo.layout.sidebar.right(), 0.0);
     assert!(solo.hits.tabs.is_empty());
     assert_eq!(solo.tabs.new_tab, Rect::default());
     assert!(solo.layout.doc_actions.w > 0.0);
-
-    // 点击常驻大纲图标可在独立窗口中展开纯大纲侧栏，同时隐藏工作区目录切换。
-    let outline_btn = center(solo.layout.sidebar_button);
-    click(&mut solo, outline_btn);
-    paint(&mut solo);
-    assert!(solo.sidebar_open());
-    assert!(solo.sidebar_button_shown());
-    assert_eq!(solo.panels.sidebar.view, SidebarView::Outline);
-    assert_eq!(solo.panels.sidebar.navigation.files_tab, Rect::default());
-    assert!(solo.layout.outline.h > 100.0);
-    assert!(solo.outline_list().h > 100.0);
     assert_eq!(solo.panels.outline.items.len(), 1);
-    assert_eq!(solo.hits.outline.len(), 1);
+    assert!(solo.layout.outline_rail.w > 0.0);
     assert!(!solo.run_action(Action::ShowFiles));
-    assert_eq!(solo.panels.sidebar.view, SidebarView::Outline);
-
-    // 再次点击常驻大纲图标收起大纲侧栏，图标仍保持可见。
-    let outline_btn = center(solo.layout.sidebar_button);
-    click(&mut solo, outline_btn);
-    paint(&mut solo);
-    assert!(!solo.sidebar_open());
-    assert!(solo.sidebar_button_shown());
 
     // `ToggleStatusBar` 在独立窗口内独立生效，不改写全局 `config.status_bar`。
     let saved_global_status = solo.config.status_bar;

@@ -34,7 +34,6 @@ impl SidebarSection {
 pub(crate) enum SidebarTarget {
     FilesTab,
     Search,
-    OutlineToggle,
     NewNote,
     NewMenu,
     NewFolder,
@@ -56,7 +55,6 @@ pub(crate) enum SidebarTarget {
 pub(crate) struct Navigation {
     pub(crate) files_tab: Rect,
     pub(crate) search: Rect,
-    pub(crate) outline: Rect,
     pub(crate) explorer_bar: Rect,
     pub(crate) new_note: Rect,
     pub(crate) new_menu: Rect,
@@ -156,11 +154,10 @@ impl App {
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
-            (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
+            (true, SidebarView::Files | SidebarView::Search) => {
                 // 写作工作区侧栏：顶行（0..40）只留红绿灯与侧栏开关；主栏首行（42..72）左放工作区切换、
                 // 右放方框写字新建按钮；第二行（78..108）放搜索胶囊；底栏左放设置按钮。
                 nav.files_tab = Rect::default();
-                nav.outline = Rect::default();
                 nav.new_note = Rect::default();
                 let header_x = side.x + 10.0;
                 let header_w = (side.w - 20.0).max(0.0);
@@ -262,42 +259,30 @@ impl App {
                     self.layout.tree = Rect::new(side.x, tree_top, side.w, tree_h);
                 }
             }
-            (false, SidebarView::Files | SidebarView::Outline) => {
+            (false, SidebarView::Files) => {
                 if self.window.standalone_doc {
                     self.layout.tree.h = 0.0;
                     return;
                 }
-                use crate::theme::BUTTON_GAP;
-                let toggle = self.layout.sidebar_button;
-                let x = (side.right() - 10.0 - toggle.w).max(toggle.right() + BUTTON_GAP);
-                if self.config.outline != Some(false)
-                    && x >= toggle.right() + BUTTON_GAP
-                    && x + toggle.w + 8.0 <= side.right()
-                {
-                    nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h).intersect(side);
+                let width = (side.w - 44.0).clamp(0.0, 212.0);
+                let x = side.x + (side.w - width) / 2.0;
+                let recent = (0..self.state.recent.len())
+                    .take(RECENT_LIMIT)
+                    .collect::<Vec<_>>();
+                let top = header.bottom();
+                let height = 64.0 + ROW * (recent.len() + 2) as f32;
+                let mut y = top + ((side.bottom() - top - height) * 0.46).max(0.0) + 56.0;
+                let clipped = |y| Rect::new(x, y, width, ROW).intersect(side);
+                let button_width = 133.0_f32.min(width);
+                nav.open_folder = Rect::new(x + (width - button_width) / 2.0, y, button_width, ROW)
+                    .intersect(side);
+                y += ROW + 14.0;
+                for i in recent {
+                    nav.recent.push((clipped(y), i));
+                    y += ROW;
                 }
-                if self.panels.sidebar.view == SidebarView::Files {
-                    let width = (side.w - 44.0).clamp(0.0, 212.0);
-                    let x = side.x + (side.w - width) / 2.0;
-                    let recent = (0..self.state.recent.len())
-                        .take(RECENT_LIMIT)
-                        .collect::<Vec<_>>();
-                    let top = header.bottom();
-                    let height = 64.0 + ROW * (recent.len() + 2) as f32;
-                    let mut y = top + ((side.bottom() - top - height) * 0.46).max(0.0) + 56.0;
-                    let clipped = |y| Rect::new(x, y, width, ROW).intersect(side);
-                    let button_width = 133.0_f32.min(width);
-                    nav.open_folder =
-                        Rect::new(x + (width - button_width) / 2.0, y, button_width, ROW)
-                            .intersect(side);
-                    y += ROW + 14.0;
-                    for i in recent {
-                        nav.recent.push((clipped(y), i));
-                        y += ROW;
-                    }
-                    nav.more = clipped(y);
-                    self.layout.tree.h = 0.0;
-                }
+                nav.more = clipped(y);
+                self.layout.tree.h = 0.0;
             }
             _ => {}
         }
@@ -421,7 +406,7 @@ impl App {
         self.notebook_sidebar()
             && matches!(
                 self.panels.sidebar.view,
-                SidebarView::Files | SidebarView::Outline | SidebarView::Search
+                SidebarView::Files | SidebarView::Search
             )
             && (self.panels.sidebar.visible || self.panels.sidebar.peek)
     }
@@ -502,7 +487,6 @@ impl App {
         [
             (nav.files_tab, SidebarTarget::FilesTab),
             (nav.search, SidebarTarget::Search),
-            (nav.outline, SidebarTarget::OutlineToggle),
             (nav.new_note, SidebarTarget::NewNote),
             (nav.new_folder, SidebarTarget::NewFolder),
             (nav.view_mode, SidebarTarget::ViewModeToggle),
@@ -561,20 +545,9 @@ impl App {
                 if self.notebook_sidebar() {
                     self.open_picker();
                 } else if self.panels.sidebar.view == SidebarView::Search {
-                    if self.state.sidebar_outline && self.outline_view_available() {
-                        self.show_outline();
-                    } else {
-                        self.show_files();
-                    }
-                } else {
-                    self.focus_global_search(false, None);
-                }
-            }
-            SidebarTarget::OutlineToggle => {
-                if self.panels.sidebar.view == SidebarView::Outline {
                     self.show_files();
                 } else {
-                    self.show_outline();
+                    self.focus_global_search(false, None);
                 }
             }
             SidebarTarget::NewNote => self.new_file(),

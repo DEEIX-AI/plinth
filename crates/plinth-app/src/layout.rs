@@ -42,12 +42,10 @@ pub struct Layout {
     pub sidebar_header: Rect,
     /// 侧栏中的文件树区域，位于项目名所在行之下；文件视图里不含底部的大纲。
     pub tree: Rect,
-    /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
+    /// Markdown in-document outline card or docked list bounds (empty when collapsed to ticks or hidden).
     pub outline: Rect,
-    /// 页内目录当前是否以浮层模式滑入编辑区之上（窄窗时避免挤压正文）。
-    pub outline_overlay: bool,
-    /// 页内目录完全展开时的目标宽度，用于在展开/收起动画中锁定排版宽度避免文字逐帧重排。
-    pub outline_full_w: f32,
+    /// Collapsed Markdown outline tick rail / left-edge hover trigger bounds.
+    pub outline_rail: Rect,
     /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
     pub card: Rect,
     /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
@@ -65,8 +63,6 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
-    /// 文档正文右上/左上浮动操作按钮（展开页内目录）。
-    pub doc_outline_toggle: Rect,
     /// 顶栏右端的浮动文档操作胶囊（`ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
     pub doc_actions: Rect,
     /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
@@ -215,8 +211,7 @@ impl Layout {
             sidebar_header,
             tree,
             outline: Rect::default(),
-            outline_overlay: false,
-            outline_full_w: 0.0,
+            outline_rail: Rect::default(),
             card: Rect::default(),
             card_radius: 0.0,
             splitter,
@@ -225,7 +220,6 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
-            doc_outline_toggle: Rect::default(),
             doc_actions: Rect::default(),
             view_header: Rect::default(),
             tabs,

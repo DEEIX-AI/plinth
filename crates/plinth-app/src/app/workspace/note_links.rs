@@ -436,6 +436,7 @@ impl App {
     }
 
     /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.
+    #[allow(dead_code)]
     pub(crate) fn active_backlinks(&self) -> Option<Vec<BacklinkEntry>> {
         let (root, target) = self.note_links_target_path()?;
         let index = self.note_links.index.as_ref()?;
@@ -480,6 +481,7 @@ impl App {
 }
 
 /// Summary row for one linking note in the sidebar backlinks list.
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BacklinkEntry {
     pub(crate) path: PathBuf,

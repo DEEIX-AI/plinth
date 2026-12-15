@@ -54,7 +54,15 @@ fn notebook_defaults_to_home_tab_and_returns_to_home_tab_on_last_doc_close() {
 
 #[test]
 fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
-    use crate::app::{OutlineMode, OutlineTarget};
+    use crate::app::{OutlineDisplay, OutlineTarget};
+    use crate::keymap::Action;
+
+    fn settle(app: &mut App) {
+        for _ in 0..8 {
+            app.wait_for_markdown();
+            paint(app);
+        }
+    }
 
     let (mut app, root) = note_app("in-doc-toc");
     let doc_path = root.join("toc-demo.md");
@@ -64,24 +72,22 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     )
     .unwrap();
     app.open_path(&doc_path);
-    app.panels.outline.open = false;
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    settle(&mut app);
+
+    assert!(app.markdown_outline_eligible());
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    let rail = app.layout.outline_rail;
+    assert!(rail.w > 0.0 && app.layout.outline.w == 0.0);
+
+    // 1. Wide window: hovering rail opens floating popover, pinning docks cleanly without shifting editor.
+    let editor_before = (app.layout.editor.x, app.layout.editor.w);
+    app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+    app.panels.outline.popover_motion = None;
     paint(&mut app);
-
-    assert!(app.in_document_outline());
-    let toggle = app.layout.doc_outline_toggle;
-    assert!(toggle.w > 0.0 && app.layout.outline.w == 0.0);
-
-    // 1. Wide window: clicking the toggle opens side-by-side TOC, switches tabs, jumps to heading, and closes.
-    press(&mut app, toggle);
-    for _ in 0..40 {
-        paint(&mut app);
-        if app.panels.outline.items.len() >= 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.panels.outline.open && !app.layout.outline_overlay);
-    assert!(app.layout.outline.w > 0.0 && app.layout.outline.x < app.layout.editor.x);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
 
     let hit_rect = |app: &App, target: OutlineTarget| -> Rect {
         app.hits
@@ -91,43 +97,38 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
             .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
             .0
     };
-    let backlinks = hit_rect(&app, OutlineTarget::Tab(OutlineMode::Backlinks));
-    press(&mut app, backlinks);
+    let pin = hit_rect(&app, OutlineTarget::Pin);
+    press(&mut app, pin);
     paint(&mut app);
-    assert_eq!(app.panels.outline.mode, OutlineMode::Backlinks);
-
-    let outline = hit_rect(&app, OutlineTarget::Tab(OutlineMode::Outline));
-    press(&mut app, outline);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.mode, OutlineMode::Outline);
+    assert!(app.panels.outline.pinned);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
+    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
 
     let row1 = hit_rect(&app, OutlineTarget::Row(1));
     press(&mut app, row1);
-    for _ in 0..3 {
-        app.wait_for_markdown();
-        paint(&mut app);
-    }
+    settle(&mut app);
     let doc = app.editor.active().unwrap();
     assert!(doc.text().pos_to_line_col(doc.selection.head).0 > 0);
 
-    let close_rect = hit_rect(&app, OutlineTarget::Close);
-    assert_eq!(close_rect, toggle);
-    press(&mut app, close_rect);
-    app.panels.outline.motion = None;
+    let unpin = hit_rect(&app, OutlineTarget::Pin);
+    press(&mut app, unpin);
+    app.dismiss_outline_popover();
+    app.panels.outline.popover_motion = None;
     paint(&mut app);
-    assert!(!app.panels.outline.open && app.layout.outline.w == 0.0);
+    assert!(!app.panels.outline.pinned);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
 
-    // 2. Narrow window: outline floats as an overlay and dismisses when clicking outside on the canvas.
+    // 2. Narrow window: ShowOutline opens forced popover and dismisses when clicking outside on the canvas.
     app.frame.renderer =
         Some(Renderer::offscreen(800.0, 700.0, SCALE, app.palette.frame_bg, None, None).unwrap());
     app.relayout();
     paint(&mut app);
-    let narrow_toggle = app.layout.doc_outline_toggle;
-    let editor_before = (app.layout.editor.x, app.layout.editor.w);
-    press(&mut app, narrow_toggle);
+    let editor_narrow = (app.layout.editor.x, app.layout.editor.w);
+    app.run_action(Action::ShowOutline);
+    app.panels.outline.popover_motion = None;
     paint(&mut app);
-    assert!(app.panels.outline.open && app.layout.outline_overlay);
-    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
+    assert!(app.panels.outline.popover_open && !app.panels.outline.can_dock);
+    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_narrow);
 
     let outside = Rect::new(
         app.layout.outline.right() + 24.0,
@@ -136,8 +137,9 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
         20.0,
     );
     press(&mut app, outside);
+    app.panels.outline.popover_motion = None;
     paint(&mut app);
-    assert!(!app.panels.outline.open && app.layout.outline.w == 0.0);
+    assert!(!app.panels.outline.popover_open && app.layout.outline.w == 0.0);
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
