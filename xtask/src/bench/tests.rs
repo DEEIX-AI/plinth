@@ -104,6 +104,17 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     append_history(&path, &current).expect("应成功追加第二条记录");
     assert_eq!(read_latest(&path).unwrap(), Some(current.clone()));
 
+    let mut repeated = current.clone();
+    repeated.commit.clone_from(&baseline.commit);
+    assert!(
+        compare_records(&baseline, &repeated)
+            .iter()
+            .all(|d| !d.regressed)
+    );
+    repeated.commit.push_str("-dirty");
+    let mut dirty = baseline.clone();
+    dirty.commit.clone_from(&repeated.commit);
+    assert!(compare_records(&dirty, &repeated)[0].regressed);
     let diffs = compare_records(&baseline, &current);
     assert_eq!(diffs.len(), 3);
     assert!(diffs[0].regressed, "超出 +15% 且 >0.25ms 应标记退化");

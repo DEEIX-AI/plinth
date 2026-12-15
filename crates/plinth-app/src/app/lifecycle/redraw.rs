@@ -441,7 +441,7 @@ impl App {
         if self.frame.bench.on_progress(done) {
             self.closing.quit_requested = true;
         }
-        let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
+        let scroll = self.bench_scroll_pixels();
         if self.frame.bench.on_wheel_frame(scroll) {
             self.closing.quit_requested = true;
         }
@@ -713,6 +713,16 @@ impl App {
         })
     }
 
+    fn bench_scroll_pixels(&self) -> f64 {
+        if self.markdown_shown_area().is_some() {
+            f64::from(self.preview.markdown.scroll())
+        } else {
+            self.editor.active().map_or(0.0, |doc| {
+                doc.scroll_line * f64::from(self.fonts.line_height)
+            })
+        }
+    }
+
     /// 滚轮测量：到达送出时刻时，在编辑区上送出一格向下的鼠标滚轮滚动；返回之后需要唤醒的时刻。
     ///
     /// 文件尚未读完时不送出：总行数未定，滚动会停在已读到的末尾。
@@ -720,11 +730,28 @@ impl App {
         let (send, next) = self.frame.bench.wheel_due(now);
         let loading = self.editor.active().is_some_and(|doc| doc.is_pending());
         if send && !loading {
-            let text = self.layout.text;
+            let preview = self.markdown_shown_area();
+            let text = preview.unwrap_or(self.layout.text);
             self.pointer.mouse = (text.x + text.w / 2.0, text.y + text.h / 2.0);
-            let lines = self.wheel_step().1 / self.fonts.line_height;
-            self.frame.bench.wheel_sent(lines);
+            let limit = if preview.is_some() {
+                f64::from(self.preview.markdown.max_scroll())
+            } else {
+                self.max_scroll_line() * f64::from(self.fonts.line_height)
+            };
+            self.frame
+                .bench
+                .wheel_sent(self.bench_scroll_pixels(), self.wheel_step().1, limit);
             self.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+            self.request_redraw();
+        }
+        if let Some(deadline) = self.frame.bench.wheel_deadline() {
+            if now >= deadline {
+                if self.frame.bench.on_wheel_frame(self.bench_scroll_pixels()) {
+                    self.closing.quit_requested = true;
+                }
+                return None;
+            }
+            return Some(deadline);
         }
         next
     }

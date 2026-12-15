@@ -172,7 +172,11 @@ pub fn read_latest(path: &Path) -> Result<Option<BenchRecord>, String> {
 pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<TrendDiff> {
     let mut diffs = Vec::new();
     for cur in &current.metrics {
-        let Some(base) = baseline.metrics.iter().find(|m| m.key == cur.key) else {
+        let Some(base) = baseline
+            .metrics
+            .iter()
+            .find(|m| m.key == cur.key && m.unit == cur.unit)
+        else {
             continue;
         };
         let delta = cur.value - base.value;
@@ -186,7 +190,11 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
             "MB" => 2.0,
             _ => 0.1,
         };
-        let regressed = pct > REGRESSION_PCT && delta > noise_floor;
+        // 同一个提交的重复测量用于展示波动，预算超限仍由 bench 独立判定。
+        let same_commit = baseline.commit == current.commit
+            && baseline.commit != "unknown"
+            && !baseline.commit.ends_with("-dirty");
+        let regressed = !same_commit && pct > REGRESSION_PCT && delta > noise_floor;
         diffs.push(TrendDiff {
             key: cur.key.clone(),
             unit: cur.unit.clone(),

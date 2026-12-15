@@ -320,7 +320,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
 
     // 快速转动鼠标滚轮：帧间隔、画面落后于滚轮的格数、最后一格之后画面停止的耗时。只列出，
     // 不对照预算。
-    let wheel = wheel_once(&exe, &large)?;
+    let wheel = wheel_once(&exe, &large, "wheel")?;
     for (name, key, unit) in [
         (
             "滚轮帧间隔 p50（large.rs，仅供参考）",
@@ -346,6 +346,21 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     ] {
         let value = field(&wheel, key).unwrap_or(f64::NAN);
         println!("{name:<34} {value:>8.2}{unit}");
+    }
+
+    let preview_wheel = wheel_once(&exe, &long_md, "wheel-preview")?;
+    for (key, unit) in [
+        ("interval_p95_ms", "ms"),
+        ("lag_p95_notches", "notches"),
+        ("settle_ms", "ms"),
+    ] {
+        if let Some(value) = field(&preview_wheel, key).filter(|v| v.is_finite()) {
+            let metric = format!("wheel_long_md_{key}");
+            println!("{metric:<34} {value:>8.2}{unit}");
+            push_metric(&metric, value, unit, None);
+        } else {
+            eprintln!("long.md 滚轮未能取得 {key}，请检查滚动目标或超时。");
+        }
     }
 
     // 分帧完成的任务：大文件查找（每帧一个时间片）、跳到末尾后推算高亮。只列出，不对照预算。
@@ -429,7 +444,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
 
 /// 返回当前工作区的 git 短提交哈希，不可用时返回 `"unknown"`。
 fn git_short_head() -> String {
-    Command::new("git")
+    let head = Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .current_dir(root())
         .stderr(Stdio::null())
@@ -438,7 +453,15 @@ fn git_short_head() -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_owned())
+        .unwrap_or_else(|| "unknown".to_owned());
+    match Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(root())
+        .output()
+    {
+        Ok(out) if out.status.success() && out.stdout.is_empty() => head,
+        _ => format!("{head}-dirty"),
+    }
 }
 
 fn report(name: &str, value: f64, budget: f64, unit: &str) -> bool {
@@ -505,10 +528,10 @@ fn scroll_once(exe: &Path, file: &Path, mode: &str) -> Result<FrameStats, String
 /// # Errors
 ///
 /// 进程启动失败，或输出里缺少滚轮测量的结果时返回错误描述。
-fn wheel_once(exe: &Path, file: &Path) -> Result<String, String> {
+fn wheel_once(exe: &Path, file: &Path, mode: &str) -> Result<String, String> {
     let output = Command::new(exe)
         .arg(file)
-        .env("PLINTH_BENCH", "wheel")
+        .env("PLINTH_BENCH", mode)
         .stderr(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;

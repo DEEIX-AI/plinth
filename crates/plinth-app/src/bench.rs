@@ -3,7 +3,7 @@
 //! 环境变量的值决定测量模式：`startup` 在首帧呈现后退出；`scroll`、`preview`、`terminal:<命令>`
 //! 分别在滚动文本、滚动预览、终端输出期间统计帧耗时；`typing`、`live-typing` 逐帧执行
 //! 键入字符或在可编辑的预览中键入字符，统计按键处理加出帧的耗时；`wheel` 按
-//! 固定间隔送出鼠标滚轮滚动并统计帧间隔和画面的跟随情况；`search:<内容>`、`picker` 完成后保持
+//! 固定间隔送出鼠标滚轮滚动，`wheel-preview` 强制切换到 Markdown 预览；`search:<内容>`、`picker` 完成后保持
 //! 运行；`find:<内容>`、`highlight` 输出耗时、帧数和 CPU 时间后退出；其他值只输出时间戳并保持
 //! 运行。保持运行的模式由外部进程采样内存；未设置时不测量。
 
@@ -58,7 +58,7 @@ enum Mode {
     /// 帧由终端的输出触发：命令必须持续输出，否则采集不满，进程不会退出。
     Terminal(String),
     /// 按 [`WHEEL_INTERVAL`] 送出 [`WHEEL_NOTCHES`] 格鼠标滚轮滚动，画面停止后输出统计并退出。
-    Wheel,
+    Wheel { preview: bool },
     /// 首帧呈现后在打开的目录里搜索给定的内容，之后保持运行。
     Search(String),
     /// 首帧呈现后打开快速打开面板，之后保持运行。
@@ -124,9 +124,9 @@ struct WheelRun {
     next: Instant,
     /// 已送出的格数。
     sent: usize,
-    /// 已送出的各格合计应滚动的行数。
+    /// 本次测量在目标视图中的预期滚动位置（逻辑像素）。
     target: f64,
-    /// 一格滚动的行数，用于把落后的行数换算为格数。
+    /// 每格的逻辑像素数，将滞后距离换算为格数。
     notch: f32,
     /// 最后一格的送出时刻。
     last: Option<Instant>,
@@ -160,7 +160,8 @@ impl Bench {
             Ok("live-list-typing") => Mode::LiveListTyping,
             Ok("live-moves") => Mode::LiveMoves,
             Ok("preview") => Mode::Preview,
-            Ok("wheel") => Mode::Wheel,
+            Ok("wheel") => Mode::Wheel { preview: false },
+            Ok("wheel-preview") => Mode::Wheel { preview: true },
             Ok("picker") => Mode::QuickOpen,
             Ok("highlight") => Mode::Highlight,
             Ok(value) => match (value.strip_prefix("search:"), value.strip_prefix("find:")) {
@@ -224,7 +225,7 @@ impl Bench {
                     self.progress = Some((Instant::now(), cpu_time(), 0));
                     return Next::Highlight;
                 }
-                Mode::Wheel => {
+                Mode::Wheel { preview } => {
                     self.wheel = Some(WheelRun {
                         next: Instant::now(),
                         sent: 0,
@@ -233,6 +234,9 @@ impl Bench {
                         last: None,
                         frames: Vec::new(),
                     });
+                    if *preview {
+                        return Next::Preview;
+                    }
                 }
                 Mode::Preview | Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves => {
                     return Next::Preview;
@@ -305,6 +309,27 @@ impl Bench {
             pick(|p| p.draw, 0.95),
             pick(|p| p.present, 0.95),
         );
+        // 单独报告最慢一帧的组成，避免拿各阶段不同帧的 P95 猜尖峰来源。
+        if let Some((index, frame)) = self
+            .frame_times
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, f)| f.total)
+        {
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+            let other = frame
+                .total
+                .saturating_sub(frame.parse + frame.layout + frame.draw + frame.present);
+            println!(
+                "PLINTH peak_frame={} peak_parse_ms={:.2} peak_layout_ms={:.2} peak_draw_ms={:.2} peak_present_ms={:.2} peak_other_ms={:.2}",
+                index + 1,
+                ms(frame.parse),
+                ms(frame.layout),
+                ms(frame.draw),
+                ms(frame.present),
+                ms(other)
+            );
+        }
         Next::Exit
     }
 }
@@ -333,19 +358,30 @@ impl Bench {
         }
     }
 
-    /// 记录已送出一格滚轮滚动，该格应滚动 `lines` 行。
-    pub fn wheel_sent(&mut self, lines: f32) {
+    /// 记录一格的目标位置。短文档到达末尾后不再累计无法实际滚动的距离。
+    pub fn wheel_sent(&mut self, start: f64, step: f32, limit: f64) {
         if let Some(run) = &mut self.wheel {
             let now = Instant::now();
             run.next = run.next.max(now) + WHEEL_INTERVAL;
+            if run.sent == 0 {
+                run.target = start;
+            }
             run.sent += 1;
-            run.target += f64::from(lines);
-            run.notch = lines;
+            run.target = (run.target + f64::from(step)).min(limit);
+            run.notch = step;
             run.last = Some(now);
         }
     }
 
-    /// 滚轮测量中记录一次呈现，`scroll` 是画面滚动到的行；返回测量是否已完成。
+    /// 最后一格没有产生新帧时也要按时收尾。
+    pub fn wheel_deadline(&self) -> Option<Instant> {
+        let run = self.wheel.as_ref()?;
+        run.last
+            .filter(|_| run.sent == WHEEL_NOTCHES)
+            .map(|last| last + WHEEL_SETTLE_LIMIT)
+    }
+
+    /// 滚轮测量中记录一次呈现，`scroll` 是画面滚动到的逻辑像素；返回测量是否已完成。
     ///
     /// 送完全部格数且画面停在目标位置时，或最后一格之后超过 [`WHEEL_SETTLE_LIMIT`] 时，输出
     /// 帧间隔的 p50、p95，画面落后格数的 p95 和最大值，以及最后一格之后画面停止的耗时。
