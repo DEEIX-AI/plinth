@@ -307,13 +307,8 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
     if picker.hits.is_empty() || picker.selected >= picker.hits.len() {
         return;
     }
-    let special_mode = picker.folders
-        || picker.local_history
-        || picker.templates
-        || picker.languages
-        || picker.themes
-        || app.picker_lists_commands()
-        || app.picker_lists_symbols();
+    let special_mode =
+        !picker.is_search() || app.picker_lists_commands() || app.picker_lists_symbols();
     if !special_mode
         && picker.unified.is_empty()
         && (app.editor.root().is_none() || app.picker_indexing())
@@ -321,15 +316,15 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
         return;
     }
 
-    let mode_key: u64 = if picker.folders {
+    let mode_key: u64 = if picker.is_folders() {
         1
-    } else if picker.local_history {
+    } else if picker.is_local_history() {
         2
-    } else if picker.templates {
+    } else if picker.is_templates() {
         3
-    } else if picker.languages {
+    } else if picker.is_languages() {
         4
-    } else if picker.themes {
+    } else if picker.is_themes() {
         5
     } else if app.picker_lists_commands() {
         6
@@ -402,22 +397,22 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let cy = bar.y + bar.h / 2.0;
         icons::magnifier(frame, (x, cy), p.text_dim, bar);
 
-        let total = if app_mut.overlays.picker.folders {
+        let total = if app_mut.overlays.picker.is_folders() {
             t!("workspace-picker-folders-new-window").to_owned()
-        } else if app_mut.overlays.picker.local_history {
+        } else if app_mut.overlays.picker.is_local_history() {
             t!(
                 "workspace-local-history-count",
                 count = app_mut.overlays.picker.hits.len()
             )
-        } else if app_mut.overlays.picker.templates {
+        } else if app_mut.overlays.picker.is_templates() {
             t!(
                 "workspace-template-picker-count",
                 count = app_mut.overlays.picker.hits.len()
             )
-        } else if app_mut.overlays.picker.languages {
+        } else if app_mut.overlays.picker.is_languages() {
             let count = plinth_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
-        } else if app_mut.overlays.picker.themes {
+        } else if app_mut.overlays.picker.is_themes() {
             t!(
                 "workspace-picker-themes",
                 count = app_mut.overlays.picker.hits.len()
@@ -471,15 +466,15 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     let text_w = (hint_x - 12.0 - text_x).min(bar.w - PICKER_TEXT_X - 100.0);
     let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
 
-    let placeholder = if app.overlays.picker.folders {
+    let placeholder = if app.overlays.picker.is_folders() {
         t!("workspace-picker-folders-placeholder")
-    } else if app.overlays.picker.local_history {
+    } else if app.overlays.picker.is_local_history() {
         t!("workspace-local-history-placeholder")
-    } else if app.overlays.picker.templates {
+    } else if app.overlays.picker.is_templates() {
         t!("workspace-template-picker-placeholder")
-    } else if app.overlays.picker.languages {
+    } else if app.overlays.picker.is_languages() {
         t!("workspace-picker-languages-placeholder")
-    } else if app.overlays.picker.themes {
+    } else if app.overlays.picker.is_themes() {
         t!("workspace-picker-themes-placeholder")
     } else {
         t!("workspace-picker-placeholder")
@@ -510,23 +505,23 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     );
     draw_picker_selected_pill(app, frame, &parts);
 
-    if app.overlays.picker.folders {
+    if app.overlays.picker.is_folders() {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.local_history {
+    if app.overlays.picker.is_local_history() {
         draw_local_history_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.templates {
+    if app.overlays.picker.is_templates() {
         draw_template_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.languages {
+    if app.overlays.picker.is_languages() {
         draw_language_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.themes {
+    if app.overlays.picker.is_themes() {
         draw_theme_rows(app, frame, &parts);
         return;
     }

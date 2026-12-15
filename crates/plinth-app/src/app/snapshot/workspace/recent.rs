@@ -19,7 +19,7 @@ fn recent_folders_are_listed_filtered_and_opened_from_the_keyboard() {
 
     // 列出当前目录以外的目录，按最近列表的顺序；第一条是上一次打开的目录，回车即可切回。
     app.run_action(Action::OpenRecent);
-    assert!(app.overlays.picker.open && app.overlays.picker.folders);
+    assert!(app.overlays.picker.open && app.overlays.picker.is_folders());
     assert_eq!(app.focus, Focus::Picker);
     assert_eq!(app.overlays.picker.hits, [1, 2]);
     assert_eq!(app.overlays.picker.selected, 0);
@@ -46,21 +46,21 @@ fn recent_folders_are_listed_filtered_and_opened_from_the_keyboard() {
     // 输入 `>`、`@` 不会换成命令或符号列表。
     app.overlays.picker.input.set_text(">");
     app.picker_refresh();
-    assert!(app.overlays.picker.folders && !app.picker_lists_commands());
+    assert!(app.overlays.picker.is_folders() && !app.picker_lists_commands());
     app.overlays.picker.input.set_text("@");
     app.picker_refresh();
-    assert!(app.overlays.picker.folders && !app.picker_lists_symbols());
+    assert!(app.overlays.picker.is_folders() && !app.picker_lists_symbols());
 
     // `⌘P` 换成文件列表，`⌃R` 再换回来。
     app.run_action(Action::QuickOpen);
-    assert!(app.overlays.picker.open && !app.overlays.picker.folders);
+    assert!(app.overlays.picker.open && !app.overlays.picker.is_folders());
     app.run_action(Action::OpenRecent);
-    assert!(app.overlays.picker.folders);
+    assert!(app.overlays.picker.is_folders());
     assert!(app.overlays.picker.input.text().is_empty());
 
     // 回车在此窗口打开选中的目录，面板关闭。
     app.picker_accept();
-    assert!(!app.overlays.picker.open && !app.overlays.picker.folders);
+    assert!(!app.overlays.picker.open && !app.overlays.picker.is_folders());
     assert_eq!(app.editor.root(), Some(canonical(&charlie).as_path()));
 
     let _ = std::fs::remove_dir_all(&alpha);

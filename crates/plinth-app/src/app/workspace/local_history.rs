@@ -294,7 +294,6 @@ impl App {
             self.flash(plinth_i18n::t!("workspace-local-history-no-file"));
             return;
         };
-        let doc_id = doc.id;
         let mut entries = Vec::new();
         let mut seen_hashes = std::collections::HashSet::new();
 
@@ -342,23 +341,7 @@ impl App {
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
 
-        self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.notebook = None;
-        self.overlays.picker.property = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.recent_only = false;
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.local_history = true;
-        self.overlays.picker.history_entries = entries;
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = Some(doc_id);
-        self.overlays.picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::History(entries));
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -367,7 +350,7 @@ impl App {
 
     pub(in crate::app) fn local_history_picker_refresh(&mut self) {
         let needle = needle(self.overlays.picker.input.text());
-        let entries = &self.overlays.picker.history_entries;
+        let entries = self.overlays.picker.history_entries();
         if needle.is_empty() {
             self.overlays.picker.hits = (0..entries.len()).collect();
             return;
@@ -388,7 +371,7 @@ impl App {
             .picker
             .hits
             .get(row)
-            .and_then(|&i| self.overlays.picker.history_entries.get(i))
+            .and_then(|&i| self.overlays.picker.history_entries().get(i))
             .filter(|_| !needle.is_empty())
         else {
             return (Vec::new(), Vec::new());
@@ -405,7 +388,7 @@ impl App {
         let Some(&idx) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
         };
-        let Some(entry) = self.overlays.picker.history_entries.get(idx).cloned() else {
+        let Some(entry) = self.overlays.picker.history_entries().get(idx).cloned() else {
             return;
         };
         let Some(content) = read_snapshot(&entry) else {

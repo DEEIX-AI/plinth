@@ -14,11 +14,7 @@ impl App {
             && p.property.is_none()
             && p.notebook.is_none()
             && p.places.is_none()
-            && !p.folders
-            && !p.local_history
-            && !p.templates
-            && !p.languages
-            && !p.themes
+            && p.is_search()
     }
 
     /// 搜索框下方是否显示「仅搜索标题 / 范围目录」两枚筛选胶囊（在 `>` / `@` / `#` 模式下自动隐藏）。

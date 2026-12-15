@@ -77,7 +77,7 @@ pub(super) fn draw_theme_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerPa
         let Some(&hit) = app.overlays.picker.hits.get(i) else {
             continue;
         };
-        let Some(theme) = app.overlays.picker.theme_rows.get(hit) else {
+        let Some(theme) = app.overlays.picker.theme_rows().get(hit) else {
             continue;
         };
         let row = parts.row(i, scroll);
@@ -145,7 +145,7 @@ pub(super) fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &
             .picker
             .hits
             .get(i)
-            .and_then(|&idx| app.overlays.picker.history_entries.get(idx))
+            .and_then(|&idx| app.overlays.picker.history_entries().get(idx))
         else {
             continue;
         };
@@ -221,7 +221,7 @@ pub(super) fn draw_template_rows(app: &App, frame: &mut Frame<'_>, parts: &Picke
             .picker
             .hits
             .get(i)
-            .and_then(|&idx| app.overlays.picker.template_entries.get(idx))
+            .and_then(|&idx| app.overlays.picker.template_entries().get(idx))
         else {
             continue;
         };

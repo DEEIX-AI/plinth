@@ -140,16 +140,25 @@ fn new_from_template_picker_lists_filters_excludes_themes_and_creates_note() {
 
     let mut app = app_with(&seed, false);
     assert!(app.run_action(Action::SwitchInstalledTheme));
-    assert!(app.overlays.picker.themes);
+    assert!(app.overlays.picker.is_themes());
 
     assert!(app.desktop_menu_state(Action::NewFromTemplate).enabled);
     assert!(app.run_action(Action::NewFromTemplate));
     assert!(app.overlays.picker.open);
-    assert!(app.overlays.picker.templates);
-    assert!(!app.overlays.picker.themes);
-    assert!(app.overlays.picker.theme_rows.is_empty());
+    assert!(app.overlays.picker.is_templates());
+    assert!(!app.overlays.picker.is_themes());
+    assert!(app.overlays.picker.theme_rows().is_empty());
     assert_eq!(app.focus, Focus::Picker);
-    assert!(app.overlays.picker.template_entries.len() >= 6);
+    assert!(app.overlays.picker.template_entries().len() >= 6);
+    app.open_local_history();
+    app.overlays.picker.input.set_text(">draft");
+    assert!(!app.picker_lists_commands());
+    app.open_palette();
+    assert!(app.picker_lists_commands());
+    app.open_picker();
+    assert!(app.overlays.picker.is_search());
+    assert!(!app.picker_lists_commands());
+    app.open_template_picker();
     paint_once(&mut app);
 
     app.edit_field(|f| {
@@ -161,7 +170,7 @@ fn new_from_template_picker_lists_filters_excludes_themes_and_creates_note() {
     app.picker_accept();
 
     assert!(!app.overlays.picker.open);
-    assert!(!app.overlays.picker.templates);
+    assert!(!app.overlays.picker.is_templates());
     let created = doc_text(&app);
     assert!(created.starts_with("# sprint-retro · "));
     assert!(!created.contains("{{date}}"));

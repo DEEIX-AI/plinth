@@ -32,20 +32,9 @@ impl App {
             self.flash(t!("editor-no-open-file"));
             return;
         }
-        self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.notebook = None;
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Search);
         self.overlays.picker.input.set_text("@");
         self.overlays.picker.input.set_caret(1, false);
-        self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -56,9 +45,7 @@ impl App {
     pub(crate) fn picker_lists_symbols(&self) -> bool {
         self.overlays.picker.places.is_none()
             && self.overlays.picker.property.is_none()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.themes
+            && self.overlays.picker.is_search()
             && self.overlays.picker.input.text().starts_with('@')
     }
 

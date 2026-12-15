@@ -125,23 +125,9 @@ impl App {
             &self.extensions.templates,
             self.extensions_enabled(),
         );
-        self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.notebook = None;
-        self.overlays.picker.property = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.recent_only = false;
-        self.overlays.picker.local_history = false;
-        self.overlays.picker.history_entries.clear();
-        self.overlays.picker.templates = true;
-        self.overlays.picker.template_entries = entries;
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
-        self.overlays.picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Templates(
+            entries,
+        ));
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -150,7 +136,7 @@ impl App {
 
     pub(in crate::app) fn template_picker_refresh(&mut self) {
         let needle = needle(self.overlays.picker.input.text());
-        let entries = &self.overlays.picker.template_entries;
+        let entries = self.overlays.picker.template_entries();
         if needle.is_empty() {
             self.overlays.picker.hits = (0..entries.len()).collect();
             return;
@@ -171,7 +157,7 @@ impl App {
             .picker
             .hits
             .get(row)
-            .and_then(|&i| self.overlays.picker.template_entries.get(i))
+            .and_then(|&i| self.overlays.picker.template_entries().get(i))
             .filter(|_| !needle.is_empty())
         else {
             return (Vec::new(), Vec::new());
@@ -188,7 +174,7 @@ impl App {
         let Some(&idx) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
         };
-        let Some(entry) = self.overlays.picker.template_entries.get(idx).cloned() else {
+        let Some(entry) = self.overlays.picker.template_entries().get(idx).cloned() else {
             return;
         };
         self.close_picker();

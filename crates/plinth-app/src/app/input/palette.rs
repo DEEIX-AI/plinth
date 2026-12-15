@@ -126,23 +126,10 @@ impl App {
     ///
     /// 命令面板即预填 `>` 的快速打开；删除 `>` 后回到文件列表。
     pub(in crate::app) fn open_palette(&mut self) {
-        self.overlays.picker.notebook = None;
-        self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Search);
         self.overlays.picker.input.set_text(">");
         // 光标放在 `>` 之后，输入的字符作为命令查询，而不是替换 `>`。
         self.overlays.picker.input.set_caret(1, false);
-        self.overlays.picker.selected = 0;
-        self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -163,9 +150,7 @@ impl App {
         self.overlays.picker.notebook.is_none()
             && self.overlays.picker.property.is_none()
             && self.overlays.picker.places.is_none()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.themes
+            && self.overlays.picker.is_search()
             && self.overlays.picker.input.text().starts_with('>')
     }
 

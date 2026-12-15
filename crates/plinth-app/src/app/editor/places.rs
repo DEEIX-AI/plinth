@@ -82,16 +82,9 @@ impl App {
         };
         let anchor = movement::word_at(doc.text(), doc.selection.head).0;
         let origin = self.relative_name();
-        self.finish_name_input();
-        self.overlays.picker.places_out = None;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Search);
         self.overlays.picker.places_wheel = 0.0;
         self.overlays.picker.places_in = self.clock(POPUP_IN);
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
         self.overlays.picker.places = Some(Places {
             kind,
             items,
@@ -99,10 +92,6 @@ impl App {
             anchor,
             widest_label: Default::default(),
         });
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
-        self.overlays.picker.input.set_text("");
-        self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
         self.reset_blink();

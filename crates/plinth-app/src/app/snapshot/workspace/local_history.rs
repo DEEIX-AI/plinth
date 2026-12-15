@@ -43,7 +43,7 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     // Open Local History picker and inspect entries (newest first).
     assert!(app.run_action(Action::LocalHistory));
     assert!(app.overlays.picker.open);
-    assert!(app.overlays.picker.local_history);
+    assert!(app.overlays.picker.is_local_history());
     assert_eq!(app.overlays.picker.hits.len(), 2);
     paint(&mut app);
 

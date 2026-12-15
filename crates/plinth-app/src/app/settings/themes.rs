@@ -414,7 +414,6 @@ impl App {
     pub(in crate::app) fn open_theme_picker(&mut self) {
         use crate::app::workspace::picker::ThemePickerRow;
 
-        self.finish_name_input();
         let mut rows = Vec::new();
         for dark in [self.palette.dark, !self.palette.dark] {
             for (index, theme) in ThemeRegistry::builtins(dark).iter().enumerate() {
@@ -442,28 +441,16 @@ impl App {
                 });
             }
         }
-        let picker = &mut self.overlays.picker;
-        picker.places = None;
-        picker.notebook = None;
-        picker.property = None;
-        picker.folders = false;
-        picker.languages = false;
-        picker.recent_only = false;
-        picker.local_history = false;
-        picker.history_entries.clear();
-        picker.templates = false;
-        picker.template_entries.clear();
-        picker.theme_rows = rows;
-        picker.themes = true;
-        picker.open = true;
-        picker.doc = self.editor.active().map(|d| d.id);
-        picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Themes(rows));
         self.picker_refresh();
         if let Some(at) = self.overlays.picker.hits.iter().position(|&hit| {
-            self.overlays.picker.theme_rows.get(hit).is_some_and(|row| {
-                row.dark == self.palette.dark && self.theme_picker_is_active(row)
-            })
+            self.overlays
+                .picker
+                .theme_rows()
+                .get(hit)
+                .is_some_and(|row| {
+                    row.dark == self.palette.dark && self.theme_picker_is_active(row)
+                })
         }) {
             self.overlays.picker.selected = at;
         }
@@ -478,12 +465,12 @@ impl App {
 
         let query = needle(self.overlays.picker.input.text());
         if query.is_empty() {
-            self.overlays.picker.hits = (0..self.overlays.picker.theme_rows.len()).collect();
+            self.overlays.picker.hits = (0..self.overlays.picker.theme_rows().len()).collect();
         } else {
             let mut ranked: Vec<_> = self
                 .overlays
                 .picker
-                .theme_rows
+                .theme_rows()
                 .iter()
                 .enumerate()
                 .filter_map(|(index, row)| {
@@ -519,7 +506,7 @@ impl App {
         let Some(&hit) = self.overlays.picker.hits.get(visible_index) else {
             return Vec::new();
         };
-        let Some(row) = self.overlays.picker.theme_rows.get(hit) else {
+        let Some(row) = self.overlays.picker.theme_rows().get(hit) else {
             return Vec::new();
         };
         matched(&needle(self.overlays.picker.input.text()), &row.name)
@@ -552,7 +539,7 @@ impl App {
             .hits
             .get(self.overlays.picker.selected)
             .copied()
-            .and_then(|hit| self.overlays.picker.theme_rows.get(hit))
+            .and_then(|hit| self.overlays.picker.theme_rows().get(hit))
             .cloned();
         self.close_picker();
         let Some(row) = row else {

@@ -125,24 +125,11 @@ impl App {
     /// 第一条是上一次打开的目录，按 `⌃R` 再按回车即可切回；列表已经打开时，再按一次选中下一条。
     /// 没有打开目录时同样可用。
     pub(in crate::app) fn open_recent_folders(&mut self) {
-        if self.overlays.picker.open && self.overlays.picker.folders {
+        if self.overlays.picker.open && self.overlays.picker.is_folders() {
             self.picker_move(true);
             return;
         }
-        self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.local_history = false;
-        self.overlays.picker.history_entries.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.folders = true;
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
-        self.overlays.picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Folders);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -269,7 +256,7 @@ impl App {
             state.recent.clear();
             state.recent_files.clear();
         });
-        if self.overlays.picker.open && self.overlays.picker.folders {
+        if self.overlays.picker.open && self.overlays.picker.is_folders() {
             self.close_picker();
         }
         self.flash(plinth_i18n::t!("workspace-recent-cleared"));

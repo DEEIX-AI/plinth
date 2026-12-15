@@ -242,41 +242,58 @@ impl App {
         self.start_picker(None, Some(popup));
     }
 
+    // 切换子面板和关闭共用清理路径。文件索引、笔记索引和关闭动画跨次复用。
+    fn reset_picker_state(&mut self) {
+        self.drop_symbols();
+        self.hits.picker_parts.clear();
+        self.ime.field_preedit.clear();
+        let picker = &mut self.overlays.picker;
+        picker.index.forget_query();
+        picker.mode = PickerMode::Search;
+        picker.notebook = None;
+        picker.property = None;
+        picker.places = None;
+        picker.places_in = None;
+        picker.doc = None;
+        picker.input = TextField::default();
+        picker.hits.clear();
+        picker.default = None;
+        picker.goto = None;
+        picker.recent_only = false;
+        picker.filter = PickerFilter::All;
+        picker.heading_hits.clear();
+        picker.folder_hits.clear();
+        picker.unified.clear();
+        picker.armed_confirm = None;
+        picker.title_only = false;
+        picker.scope_folder = None;
+        picker.folder_dropdown_open = false;
+        picker.folder_query.set_text("");
+        picker.folder_options.clear();
+        picker.folder_selected = 0;
+        picker.folder_scroll = 0.0;
+        picker.body_snippets.clear();
+    }
+
+    pub(in crate::app) fn enter_picker(&mut self, mode: PickerMode) {
+        self.finish_name_input();
+        self.reset_picker_state();
+        let picker = &mut self.overlays.picker;
+        picker.mode = mode;
+        picker.places_out = None;
+        picker.open = true;
+        picker.doc = self.editor.active().map(|d| d.id);
+        self.focus = Focus::Picker;
+    }
+
     fn start_picker(
         &mut self,
         notebook: Option<super::note_search::NoteSearch>,
         property: Option<PropertyPopup>,
     ) {
-        self.finish_name_input();
-        self.hits.picker_parts.clear();
-        self.overlays.picker.places = None;
-        self.overlays.picker.places_out = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.recent_only = false;
-        self.overlays.picker.local_history = false;
-        self.overlays.picker.history_entries.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.filter = PickerFilter::All;
-        self.overlays.picker.heading_hits.clear();
-        self.overlays.picker.folder_hits.clear();
-        self.overlays.picker.unified.clear();
-        self.overlays.picker.armed_confirm = None;
-        self.overlays.picker.title_only = false;
-        self.overlays.picker.scope_folder = None;
-        self.overlays.picker.folder_dropdown_open = false;
-        self.overlays.picker.folder_query.set_text("");
-        self.overlays.picker.folder_options.clear();
-        self.overlays.picker.folder_selected = 0;
-        self.overlays.picker.folder_scroll = 0.0;
-        self.overlays.picker.body_snippets.clear();
+        self.enter_picker(PickerMode::Search);
         let is_plain_picker = notebook.is_none() && property.is_none();
         self.overlays.picker.notebook = notebook;
-        self.overlays.picker.open = true;
-        self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         if is_plain_picker && self.writing_workspace() {
             self.overlays.picker.height = None;
             self.overlays.picker.motion = None;
@@ -296,13 +313,8 @@ impl App {
                 field.set_caret(text.len(), true);
             }
             self.overlays.picker.input = field;
-        } else {
-            self.overlays.picker.input.set_text("");
         }
         self.overlays.picker.property = property;
-        self.overlays.picker.selected = 0;
-        self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -313,37 +325,7 @@ impl App {
     ///
     /// 位置浮窗关闭后淡出：按关闭时的状态再绘制 100 ms（见 [`PlacesGhost`]）。
     pub(in crate::app) fn close_picker(&mut self) {
-        self.drop_symbols();
-        self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
-        self.overlays.picker.notebook = None;
-        if self.overlays.picker.property.take().is_some() {
-            self.overlays.picker.input = crate::field::TextField::default();
-        }
-        self.overlays.picker.folders = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.themes = false;
-        self.overlays.picker.theme_rows.clear();
-        self.overlays.picker.recent_only = false;
-        self.overlays.picker.local_history = false;
-        self.overlays.picker.history_entries.clear();
-        self.overlays.picker.templates = false;
-        self.overlays.picker.template_entries.clear();
-        self.overlays.picker.filter = PickerFilter::All;
-        self.overlays.picker.heading_hits.clear();
-        self.overlays.picker.folder_hits.clear();
-        self.overlays.picker.unified.clear();
-        self.overlays.picker.armed_confirm = None;
-        self.overlays.picker.title_only = false;
-        self.overlays.picker.scope_folder = None;
-        self.overlays.picker.folder_dropdown_open = false;
-        self.overlays.picker.folder_query.set_text("");
-        self.overlays.picker.folder_options.clear();
-        self.overlays.picker.folder_selected = 0;
-        self.overlays.picker.folder_scroll = 0.0;
-        self.overlays.picker.body_snippets.clear();
-        self.hits.picker_parts.clear();
-        self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
             && let Some(clock) = self.clock(POPUP_OUT)
         {
@@ -357,7 +339,7 @@ impl App {
                 clock,
             });
         }
-        self.ime.field_preedit.clear();
+        self.reset_picker_state();
 
         if self.focus == Focus::Picker {
             self.focus = Focus::Editor;
@@ -529,9 +511,7 @@ impl App {
         let text = p.input.text();
         p.open
             && self.editor.root().is_some()
-            && !p.folders
-            && !p.languages
-            && !p.themes
+            && p.is_search()
             && p.places.is_none()
             && p.notebook.is_none()
             && p.property.is_none()
@@ -564,9 +544,7 @@ impl App {
             || picker.property.is_some()
             || picker.notebook.is_some()
             || picker.places.is_some()
-            || picker.folders
-            || picker.languages
-            || picker.themes
+            || !picker.is_search()
             || picker.folder_dropdown_open
             || self.picker_lists_symbols()
         {
@@ -615,31 +593,31 @@ impl App {
             self.places_refresh();
             return;
         }
-        if self.overlays.picker.folders {
+        if self.overlays.picker.is_folders() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.folder_picker_refresh();
             return;
         }
-        if self.overlays.picker.local_history {
+        if self.overlays.picker.is_local_history() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.local_history_picker_refresh();
             return;
         }
-        if self.overlays.picker.templates {
+        if self.overlays.picker.is_templates() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.template_picker_refresh();
             return;
         }
-        if self.overlays.picker.languages {
+        if self.overlays.picker.is_languages() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.language_picker_refresh();
             return;
         }
-        if self.overlays.picker.themes {
+        if self.overlays.picker.is_themes() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.theme_picker_refresh();
@@ -848,9 +826,7 @@ impl App {
         let files = self.overlays.picker.property.is_none()
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
-            && !self.overlays.picker.folders
-            && !self.overlays.picker.languages
-            && !self.overlays.picker.themes;
+            && self.overlays.picker.is_search();
         if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
@@ -952,23 +928,23 @@ impl App {
             self.places_accept();
             return;
         }
-        if self.overlays.picker.folders {
+        if self.overlays.picker.is_folders() {
             self.folder_picker_accept();
             return;
         }
-        if self.overlays.picker.local_history {
+        if self.overlays.picker.is_local_history() {
             self.local_history_picker_accept();
             return;
         }
-        if self.overlays.picker.templates {
+        if self.overlays.picker.is_templates() {
             self.template_picker_accept();
             return;
         }
-        if self.overlays.picker.languages {
+        if self.overlays.picker.is_languages() {
             self.language_picker_accept();
             return;
         }
-        if self.overlays.picker.themes {
+        if self.overlays.picker.is_themes() {
             self.theme_picker_accept();
             return;
         }
@@ -1218,6 +1194,58 @@ pub(crate) struct ThemePickerRow {
     pub(crate) name: String,
 }
 
+/// 专用列表互斥，列表数据随模式一起释放。搜索范围和标题筛选仍可同时使用。
+pub(in crate::app) enum PickerMode {
+    Search,
+    Folders,
+    Languages,
+    Themes(Vec<ThemePickerRow>),
+    Templates(Vec<super::templates::TemplateEntry>),
+    History(Vec<super::local_history::HistorySnapshot>),
+}
+
+impl Picker {
+    pub(crate) fn is_search(&self) -> bool {
+        matches!(self.mode, PickerMode::Search)
+    }
+    pub(crate) fn is_folders(&self) -> bool {
+        matches!(self.mode, PickerMode::Folders)
+    }
+    pub(crate) fn is_languages(&self) -> bool {
+        matches!(self.mode, PickerMode::Languages)
+    }
+    pub(crate) fn is_themes(&self) -> bool {
+        matches!(self.mode, PickerMode::Themes(_))
+    }
+    pub(crate) fn is_templates(&self) -> bool {
+        matches!(self.mode, PickerMode::Templates(_))
+    }
+    pub(crate) fn is_local_history(&self) -> bool {
+        matches!(self.mode, PickerMode::History(_))
+    }
+
+    pub(crate) fn theme_rows(&self) -> &[ThemePickerRow] {
+        match &self.mode {
+            PickerMode::Themes(rows) => rows,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn template_entries(&self) -> &[super::templates::TemplateEntry] {
+        match &self.mode {
+            PickerMode::Templates(rows) => rows,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn history_entries(&self) -> &[super::local_history::HistorySnapshot] {
+        match &self.mode {
+            PickerMode::History(rows) => rows,
+            _ => &[],
+        }
+    }
+}
+
 /// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
 pub struct Picker {
     /// 工作区中各文件的路径与匹配用的索引。
@@ -1278,23 +1306,7 @@ pub struct Picker {
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::places::Places>,
-    /// 面板是否列出最近打开的目录（`⌃R`）；为真时 `Picker::hits` 是最近列表中的下标。
-    pub(crate) folders: bool,
-    /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
-    /// `status::language_picker::LanguageRow::of`。
-    pub(crate) languages: bool,
-    /// Whether the picker is listing installed themes (`ThemePickerRow` in `theme_rows`).
-    pub(crate) themes: bool,
-    /// Snapshot of installed themes populated while `themes` is true.
-    pub(crate) theme_rows: Vec<ThemePickerRow>,
-    /// 面板是否列出当前文档的本地版本历史快照。
-    pub(crate) local_history: bool,
-    /// 当前加载的本地版本历史条目，`Picker::hits` 保存筛选后的下标。
-    pub(crate) history_entries: Vec<super::local_history::HistorySnapshot>,
-    /// 面板是否列出新建笔记模板。
-    pub(crate) templates: bool,
-    /// 当前加载的新建笔记模板条目，`Picker::hits` 保存筛选后的下标。
-    pub(crate) template_entries: Vec<super::templates::TemplateEntry>,
+    mode: PickerMode,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -1345,14 +1357,7 @@ impl Default for Picker {
             scroll: 0.0,
             symbols: None,
             places: None,
-            folders: false,
-            languages: false,
-            themes: false,
-            theme_rows: Vec::new(),
-            local_history: false,
-            history_entries: Vec::new(),
-            templates: false,
-            template_entries: Vec::new(),
+            mode: PickerMode::Search,
             height: None,
             motion: None,
             card: Default::default(),

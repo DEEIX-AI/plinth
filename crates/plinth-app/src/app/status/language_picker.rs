@@ -88,19 +88,7 @@ impl App {
         if !self.can_change_language() {
             return;
         }
-        self.finish_name_input();
-        let picker = &mut self.overlays.picker;
-        picker.places = None;
-        picker.folders = false;
-        picker.themes = false;
-        picker.theme_rows.clear();
-        picker.templates = false;
-        picker.template_entries.clear();
-        picker.languages = true;
-        picker.open = true;
-        picker.doc = self.editor.active().map(|d| d.id);
-        picker.input.set_text("");
-        self.focus = Focus::Picker;
+        self.enter_picker(crate::app::workspace::picker::PickerMode::Languages);
         self.picker_refresh();
         // 停在当前的语言上（纯文本停在「纯文本」）：回车不改变，上下移动即可换到相邻的语言。
         let current = self.editor.active().map(|d| d.highlighter.language().id);
