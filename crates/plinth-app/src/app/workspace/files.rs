@@ -1294,6 +1294,10 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        // 测量会真的模拟输入。窗口失焦、切换标签和关闭窗口也能绕过定时器触发保存。
+        if self.frame.bench.silent() {
+            return false;
+        }
         // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
         // 两次写入不会先后颠倒。
         if self.saving(id) {

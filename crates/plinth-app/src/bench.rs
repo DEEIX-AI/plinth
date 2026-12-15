@@ -149,6 +149,14 @@ impl Bench {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn live_typing() -> Self {
+        Self {
+            mode: Mode::LiveTyping,
+            ..Self::off()
+        }
+    }
+
     /// 按环境变量 `PLINTH_BENCH` 创建测量状态；变量未设置时不测量。
     pub fn from_env() -> Self {
         let mode = match std::env::var("PLINTH_BENCH").as_deref() {

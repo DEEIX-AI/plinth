@@ -47,10 +47,22 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     let read = |path: &Path| std::fs::read_to_string(path).unwrap();
     let original = read(&a);
 
-    // 未开启自动保存：切换标签不保存。
-    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&a);
     app.run(Command::Insert("x".into()));
+
+    // 测量窗口失焦也会触发保存，模拟键入不能写回样稿。
+    app.frame.bench = crate::bench::Bench::live_typing();
+    app.config.auto_save = Some(plinth_config::AutoSave::OnFocusChange);
+    let id = app.editor.active().unwrap().id;
+    app.auto_save(&[id]);
+    app.wait_for_saves();
+    assert_eq!(read(&a), original);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(!app.save_document(id, None));
+    app.frame.bench = crate::bench::Bench::off();
+
+    // 未开启自动保存：切换标签不保存。
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&b);
     assert_eq!(read(&a), original);
     let a_index = app
