@@ -1225,6 +1225,12 @@ fn save_with_options(
         )),
         Err(SaveError::IdentityWouldChange) => Err(io::Error::other(t!("editor-large-identity"))),
         Err(SaveError::TemporaryFile) => Err(io::Error::other(t!("editor-temp-file-failed"))),
+        Err(SaveError::Changed) => Err(version::changed()),
+        Err(SaveError::Recovery { path, error }) => Err(io::Error::other(t!(
+            "editor-in-place-recovery",
+            path = path.display().to_string(),
+            error = error.to_string()
+        ))),
         Err(SaveError::Io(error)) => Err(error),
     }
 }

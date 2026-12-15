@@ -94,13 +94,22 @@ fn hard_linked_files_are_written_in_place_or_refused() {
     std::fs::write(&file, "old").unwrap();
     std::fs::hard_link(&file, &other).unwrap();
 
-    let written = save(&file, &in_memory(), |out| out.write_all(b"new")).unwrap();
-    assert_eq!(std::fs::read(&other).unwrap(), b"new");
+    let error = save(&file, &in_memory(), |out| {
+        out.write_all(b"partial")?;
+        out.flush()?;
+        Err(io::ErrorKind::StorageFull.into())
+    });
+    assert!(error.is_err());
+    assert_eq!(std::fs::read(&other).unwrap(), b"old");
+    assert_eq!(names(&dir), ["a.txt", "b.txt"]);
+
+    let written = save(&file, &in_memory(), |out| out.write_all(b"ok")).unwrap();
+    assert_eq!(std::fs::read(&other).unwrap(), b"ok");
     assert_eq!(written.unix.unwrap().nlink, 2);
 
     let error = save(&file, &SaveOptions::default(), |out| out.write_all(b"x")).unwrap_err();
     assert!(matches!(error, SaveError::IdentityWouldChange), "{error}");
-    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    assert_eq!(std::fs::read(&file).unwrap(), b"ok");
     assert_eq!(names(&dir), ["a.txt", "b.txt"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -135,7 +144,7 @@ fn the_in_place_preference_and_the_callback_apply_to_existing_files_only() {
     assert_eq!(std::fs::read(&file).unwrap(), b"two");
     assert_eq!(names(&dir), ["note.txt"]);
 
-    // 原地写入不经过临时文件，也不调用回调。
+    // 原地写入不替换目标，也不调用替换回调。
     let options = SaveOptions {
         prefer_in_place: true,
         before_replace: Some(&callback),

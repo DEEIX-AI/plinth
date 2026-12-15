@@ -109,6 +109,7 @@ editor-moved-while-saving = 文件在保存期间被移走
 editor-large-cannot-compare = 文件过大，无法比较
 editor-large-utf8-only = 文件过大，只能按 UTF-8 打开
 editor-file-read-only = 文件为只读
+editor-in-place-recovery = { $error }。未能自动恢复原文，旧正文副本保存在 { $path }。
 editor-temp-file-failed = 无法创建临时文件
 editor-large-original-truncated = 原文件读取失败或已被截短，内容不完整
 editor-paste-cannot-copy = 无法复制此项

@@ -1,4 +1,4 @@
-//! 本机文件的原子保存：写同目录临时文件、同步落盘、恢复权限属性并改名替换。
+//! 本机文件保存：通常改名替换，原地更新前先保存旧正文。
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
@@ -35,7 +35,7 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
-    /// Validate just before replacement, creation, or truncation for an in-place save.
+    /// Validate just before replacement, creation, or the first in-place write.
     pub before_publish: Option<BeforePublish<'a>>,
 }
 
@@ -48,6 +48,15 @@ pub enum SaveError {
     IdentityWouldChange,
     /// 无法创建临时文件：重试后名字仍被占用。
     TemporaryFile,
+    /// 准备原地写入期间，目标已被修改或替换。
+    Changed,
+    /// 原地写入和回滚都失败，保留含有旧正文的独立文件。
+    Recovery {
+        /// 仍然可读的原始副本路径。
+        path: std::path::PathBuf,
+        /// 首次写入错误。
+        error: io::Error,
+    },
     /// 输入输出错误。
     Io(io::Error),
 }
@@ -60,6 +69,10 @@ impl fmt::Display for SaveError {
                 f.write_str("replacing the file would change its identity")
             }
             Self::TemporaryFile => f.write_str("cannot create a temporary file"),
+            Self::Changed => f.write_str("file changed during save"),
+            Self::Recovery { path, error } => {
+                write!(f, "{error}. Original saved at {}", path.display())
+            }
             Self::Io(error) => error.fmt(f),
         }
     }
@@ -68,7 +81,7 @@ impl fmt::Display for SaveError {
 impl std::error::Error for SaveError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Io(error) | Self::Recovery { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -80,7 +93,7 @@ impl From<io::Error> for SaveError {
     }
 }
 
-/// 把 `write` 写出的内容原子地保存到本机文件 `path`，返回写入后的文件信息。
+/// 把 `write` 写出的内容保存到本机文件 `path`，返回写入后的文件信息。
 ///
 /// # Errors
 ///
@@ -112,11 +125,11 @@ pub(crate) fn save_local(
     }
     let in_place = options.in_memory && existing.is_some();
     if in_place && options.prefer_in_place {
-        return Ok(write_in_place(path, options, write)?);
+        return write_in_place(path, options, write);
     }
     if existing.as_ref().is_some_and(rename_changes_identity) {
         if options.in_memory {
-            return Ok(write_in_place(path, options, write)?);
+            return write_in_place(path, options, write);
         }
         return Err(SaveError::IdentityWouldChange);
     }
@@ -125,10 +138,6 @@ pub(crate) fn save_local(
     let (tmp, file) = match create_temporary(dir, &name, existing.is_some()) {
         Ok(created) => created,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
-        // 目录不可写而文件可写：无法创建临时文件，改为原地写入。
-        Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
-            return Ok(write_in_place(path, options, write)?);
-        }
         Err(e) => return Err(e.into()),
     };
     let result = (|| {
@@ -192,24 +201,97 @@ fn write_content(
     Ok(file)
 }
 
-/// 原地写入 `path`：截断后写入新内容，再同步到磁盘，返回写入后的文件信息。
-///
-/// 不经过临时文件：写入中途失败（磁盘已满、进程中止）时文件只剩部分内容，因此只在改名替换不可行
-/// 或会改变文件属性时使用，见 [`save_local`]。
+/// 保留硬链接和属主。生成内容、建立恢复副本和最终检查均在首次改动原文件前完成。
+/// 进程在原地写入期间被终止时，同目录的私有 .bak 仍保有旧正文。
 #[cfg(not(target_arch = "wasm32"))]
 fn write_in_place(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
-    let file = std::fs::OpenOptions::new().write(true).open(path)?;
-    if let Some(validate) = options.before_publish {
-        validate(path)?;
+) -> Result<Metadata, SaveError> {
+    use std::fs::{self, OpenOptions};
+    use std::io::{Read, Seek};
+
+    let mut staged = Vec::new();
+    if options.bom {
+        staged.extend_from_slice(&UTF8_BOM);
     }
-    file.set_len(0)?;
-    // 关闭之后再取文件信息，原因见 [`save_local`] 中的说明。
-    drop(write_content(file, options.bom, write)?);
-    Ok(Metadata::from(&std::fs::metadata(path)?))
+    write(&mut staged)?;
+
+    let mut target = OpenOptions::new().read(true).write(true).open(path)?;
+    // 同一文件的硬链接可能位于两个不同的工作区，不能只依赖目录锁。
+    #[cfg(unix)]
+    target.try_lock().map_err(io::Error::from)?;
+    let initial = target.metadata()?;
+    if !initial.is_file() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+    }
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let (copy_path, mut copy) = super::temporary_file(
+        dir,
+        &name,
+        true,
+        OpenOptions::new().read(true),
+        false,
+        "bak",
+    )?;
+    let result = (|| -> Result<Metadata, SaveError> {
+        let copied = io::copy(&mut (&mut target).take(initial.len()), &mut copy)?;
+        if copied != initial.len() {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+        copy.sync_all()?;
+        sync_dir(dir);
+        target.rewind()?;
+        copy.rewind()?;
+        if let Some(validate) = options.before_publish {
+            validate(path)?;
+        }
+        let current = fs::metadata(path)?;
+        if Metadata::from(&initial) != Metadata::from(&current) {
+            return Err(SaveError::Changed);
+        }
+
+        // 先覆盖，最后才缩短文件。写入或同步失败时，通过同一打开的句柄恢复原文。
+        let write_result = target
+            .write_all(&staged)
+            .and_then(|()| target.set_len(staged.len() as u64))
+            .and_then(|()| sync_file(&target));
+        if let Err(error) = write_result {
+            if restore_original(&mut target, &mut copy, copied).is_err() {
+                return Err(SaveError::Recovery {
+                    path: copy_path.clone(),
+                    error,
+                });
+            }
+            return Err(error.into());
+        }
+        Ok(Metadata::from(&target.metadata()?))
+    })();
+    drop(copy);
+    if !matches!(result, Err(SaveError::Recovery { .. })) {
+        let _ = fs::remove_file(copy_path);
+    }
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn restore_original(
+    file: &mut std::fs::File,
+    copy: &mut std::fs::File,
+    len: u64,
+) -> io::Result<()> {
+    use std::io::Seek;
+    file.rewind()?;
+    if io::copy(copy, file)? != len {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    file.set_len(len)?;
+    sync_file(file)
 }
 
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字

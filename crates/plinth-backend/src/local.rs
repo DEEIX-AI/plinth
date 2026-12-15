@@ -111,7 +111,14 @@ pub fn create_temporary(
     name: &str,
     private: bool,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
-    temporary_file(dir, name, private, &mut std::fs::OpenOptions::new(), false)
+    temporary_file(
+        dir,
+        name,
+        private,
+        &mut std::fs::OpenOptions::new(),
+        false,
+        "tmp",
+    )
 }
 
 /// Return a private, seekable scratch file removed by the OS after the last handle closes.
@@ -134,6 +141,7 @@ pub fn scratch_file() -> std::io::Result<std::fs::File> {
         true,
         &mut options,
         cfg!(unix),
+        "tmp",
     )?;
     Ok(file)
 }
@@ -145,6 +153,7 @@ fn temporary_file(
     private: bool,
     options: &mut std::fs::OpenOptions,
     unlink: bool,
+    extension: &str,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::hash::{BuildHasher, RandomState};
     use std::io::ErrorKind;
@@ -171,7 +180,7 @@ fn temporary_file(
     let mut last = None;
     for attempt in 0..8u32 {
         let suffix = random.hash_one((std::process::id(), attempt));
-        let temp = dir.join(format!(".{name}.plinth-{suffix:016x}.tmp"));
+        let temp = dir.join(format!(".{name}.plinth-{suffix:016x}.{extension}"));
         match options.open(&temp) {
             Ok(file) => {
                 if unlink {
