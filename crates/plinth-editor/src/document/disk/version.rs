@@ -13,7 +13,7 @@ impl FileRevision {
         Self(Sha256::digest(bytes).into())
     }
 
-    pub(super) fn utf8(rope: &Rope, bom: bool) -> Self {
+    pub(crate) fn utf8(rope: &Rope, bom: bool) -> Self {
         let mut hasher = Sha256::new();
         if bom {
             hasher.update(UTF8_BOM);

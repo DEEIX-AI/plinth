@@ -95,6 +95,8 @@ pub struct Backup {
     pub mtime: Option<Stamp>,
     /// 原文件的指纹，旧版备份没有此字段。
     base_sha256: Option<String>,
+    /// UTF-8 草稿正文的指纹，和原文件的指纹分别校验。旧版 v1 备份没有此字段。
+    body_sha256: Option<String>,
     /// 备份时的选区，恢复后光标回到原处。
     pub selection: Selection,
     /// 备份时的标签序号（从 0 起）；备份头中缺失时为 `usize::MAX`。
@@ -314,17 +316,37 @@ impl Backups {
 }
 
 impl Backup {
+    /// 独占备份目录时，将无法恢复的正文移到独立子目录，避免下次写同一路径时覆盖。
+    /// 返回保留位置；无法移动时原样留下。
+    pub fn preserve_unreadable(self) -> PathBuf {
+        let Some(parent) = self.file.parent() else {
+            return self.file;
+        };
+        let dir = parent.join("damaged");
+        let dest = dir.join(untitled_name());
+        if fs::create_dir_all(&dir).is_ok() && fs::hard_link(&self.file, &dest).is_ok() {
+            let _ = fs::remove_file(&self.file);
+            return dest;
+        }
+        self.file
+    }
+
     /// 读出备份的正文。
     ///
     /// # Errors
     ///
-    /// 文件读不了，或正文不是 UTF-8 文本时返回对应的 `std::io::Error`。
+    /// 文件读不了、正文不是 UTF-8 文本或正文校验失败时返回对应的 `std::io::Error`。
     pub fn text(&self) -> io::Result<String> {
         let mut file = fs::File::open(&self.file)?;
         let len = file.metadata()?.len().saturating_sub(self.body);
         file.seek(io::SeekFrom::Start(self.body))?;
         let mut text = String::with_capacity(usize::try_from(len).unwrap_or(0));
         file.read_to_string(&mut text)?;
+        if let Some(expected) = &self.body_sha256
+            && *expected != crate::FileRevision::of(text.as_bytes()).hex()
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         Ok(text)
     }
 }
@@ -344,6 +366,16 @@ impl Snapshot {
     ///
     /// 创建目录、写临时文件、同步或改名失败时返回对应的 `std::io::Error`。
     pub fn write(&self) -> io::Result<()> {
+        // 只在确实要写出时扫描正文。界面比较快照头时无需重算整个文档。
+        let Some(Json::Object(mut fields)) = Json::parse(&self.header) else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        let digest = crate::FileRevision::utf8(&self.rope, false);
+        fields.insert("bodySha256".to_owned(), Json::String(digest.hex()));
+        let header = Json::Object(fields).compact();
+        if (MAGIC.len() + header.len() + 1) as u64 > HEADER_LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(dir) = self.file.parent() {
@@ -351,7 +383,7 @@ impl Snapshot {
             }
             let mut buf = Vec::new();
             buf.extend_from_slice(MAGIC.as_bytes());
-            buf.extend_from_slice(self.header.as_bytes());
+            buf.extend_from_slice(header.as_bytes());
             buf.push(b'\n');
             for chunk in self.rope.chunks() {
                 buf.extend_from_slice(chunk.as_bytes());
@@ -377,7 +409,7 @@ impl Snapshot {
                     .open(&tmp)?;
                 let mut out = io::BufWriter::with_capacity(1 << 20, file);
                 out.write_all(MAGIC.as_bytes())?;
-                out.write_all(self.header.as_bytes())?;
+                out.write_all(header.as_bytes())?;
                 out.write_all(b"\n")?;
                 for chunk in self.rope.chunks() {
                     out.write_all(chunk.as_bytes())?;
@@ -542,6 +574,9 @@ fn read_header(file: &Path) -> Option<Backup> {
         untitled_markdown: header.get("untitledMarkdown").and_then(Json::as_bool) == Some(true),
         body: first.len() as u64,
         mtime,
+        body_sha256: header
+            .get("bodySha256")
+            .map(|value| value.as_str().unwrap_or_default().to_owned()),
         base_sha256: header
             .get("baseSha256")
             .and_then(Json::as_str)

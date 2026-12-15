@@ -226,6 +226,16 @@ fn unsaved_changes_survive_a_crash() {
     app.run(Command::Insert("新的".into()));
     back_up_now(&mut app);
 
+    // 后台通道在回报结果前断开，不能把未确认的版本视为可安全退出。
+    let doc = app.editor.active().unwrap();
+    assert!(app.kept_on_quit(doc));
+    let (_, disconnected) = std::sync::mpsc::channel();
+    app.backup.job = Some((disconnected, vec![doc.id]));
+    app.collect_backups(true);
+    assert!(!app.kept_on_quit(app.editor.active().unwrap()));
+    back_up_now(&mut app);
+    assert!(app.kept_on_quit(app.editor.active().unwrap()));
+
     // 程序异常终止：来不及询问，也来不及记录现场。下次启动仍然能恢复，排在现场标签之后。
     drop(app);
     let mut editor = Editor::default();

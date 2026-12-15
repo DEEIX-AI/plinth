@@ -42,6 +42,9 @@ fn backup_delay(bytes: usize) -> Duration {
     (BACKUP_DELAY + extra).min(BACKUP_MAX_DELAY)
 }
 
+/// 把这批预先登记的文档和结果通道放在一起，通道中断时只重试本批。
+type BackupJob = (mpsc::Receiver<Vec<(DocumentId, String)>>, Vec<DocumentId>);
+
 /// 热退出备份的运行状态。
 #[derive(Default)]
 pub struct BackupState {
@@ -56,7 +59,7 @@ pub struct BackupState {
     /// 有待写、待删的备份时，统一处理的时刻。
     due: Option<Instant>,
     /// 后台正在写的一批备份；写完后返回写入失败的文档及原因。
-    pub(crate) job: Option<mpsc::Receiver<Vec<(DocumentId, String)>>>,
+    pub(crate) job: Option<BackupJob>,
     /// 是否已经提示过写入失败，避免每秒重复提示。
     warned: bool,
     /// 退出过程中已备份好的文档，其备份留到下次启动时恢复。
@@ -109,6 +112,8 @@ pub(crate) struct Restored {
     text_scrolls: Vec<(DocumentId, (f64, f32))>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
+    /// 正文读取或校验失败，保留在本机供手动查看。
+    unreadable: Vec<PathBuf>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
 }
@@ -174,13 +179,16 @@ pub(crate) fn restore_tabs_with(
         (Some(backups), Some((_, Some(_)))) => backups.read_all(),
         _ => Vec::new(),
     };
+    // 恢复结束前仍可能需要隔离损坏的正文，期间必须独占这些槽位。
+    let mut orphan_locks = Vec::new();
     // 没打开目录时，其他无目录窗口槽位里没有人占用的备份（上次异常中止时留下的）一并恢复。
     if editor.root().is_none()
         && let (Some(root), Some((_, Some(_)))) = (root, &lock)
     {
         for slot in 1..backup::FOLDERLESS_SLOTS {
             let orphan = Backups::folderless(root, slot);
-            if let Some(_held) = orphan.lock() {
+            if let Some(held) = orphan.lock() {
+                orphan_locks.push(held);
                 saved.extend(orphan.read_all());
             }
         }
@@ -201,9 +209,12 @@ pub(crate) fn restore_tabs_with(
         editor.restore_marks(bookmarks, folds);
     }
 
-    // 正文读不出来的备份不恢复（和头坏了的一样跳过），文件原样留在磁盘上。
+    // 读取失败的草稿不能替代磁盘上的文件。
     let mut put_back = |editor: &mut Editor, backup: backup::Backup| -> Option<usize> {
-        let (index, conflict) = editor.restore_backup(&backup)?;
+        let Some((index, conflict)) = editor.restore_backup(&backup) else {
+            restored.unreadable.push(backup.preserve_unreadable());
+            return None;
+        };
         let doc = &editor.documents[index];
         if conflict {
             restored.conflicts.push(doc.name().into_owned());
@@ -437,6 +448,19 @@ impl App {
             let revision = doc.revision;
             self.mark_written(id, file, revision, None);
         }
+        let mut warnings = Vec::new();
+        if !restored.unreadable.is_empty() {
+            let paths = restored
+                .unreadable
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(plinth_i18n::t!("workspace-list-separator"));
+            warnings.push(plinth_i18n::t!(
+                "workspace-backup-unreadable",
+                paths = paths
+            ));
+        }
         if !restored.conflicts.is_empty() {
             let names: Vec<String> = restored
                 .conflicts
@@ -444,10 +468,10 @@ impl App {
                 .map(|n| plinth_i18n::t!("workspace-quoted-name", name = n.as_str()))
                 .collect();
             let names = names.join(plinth_i18n::t!("workspace-list-separator"));
-            self.notify(
-                NoticeKind::Warning,
-                plinth_i18n::t!("workspace-disk-conflicts", names = names),
-            );
+            warnings.push(plinth_i18n::t!("workspace-disk-conflicts", names = names));
+        }
+        if !warnings.is_empty() {
+            self.notify(NoticeKind::Warning, warnings.join(" "));
         }
     }
 
@@ -633,7 +657,8 @@ impl App {
             self.mark_written(*id, snapshot.file.clone(), *revision, header);
         }
         let (send, receive) = mpsc::channel();
-        self.backup.job = Some(receive);
+        let pending = writes.iter().map(|(id, _, _)| *id).collect();
+        self.backup.job = Some((receive, pending));
         self.spawn_then(UserEvent::BackedUp, move || {
             let _ = send.send(write_backups(writes, removes));
         });
@@ -644,7 +669,7 @@ impl App {
     ///
     /// 写入失败的文档下次重写，并在第一次失败时提示用户。
     pub(crate) fn collect_backups(&mut self, wait: bool) {
-        let Some(job) = &self.backup.job else {
+        let Some((job, pending)) = &self.backup.job else {
             return;
         };
         let failed = if wait {
@@ -656,8 +681,19 @@ impl App {
                 Err(mpsc::TryRecvError::Disconnected) => None,
             }
         };
+        let failed = failed.unwrap_or_else(|| {
+            pending
+                .iter()
+                .map(|id| {
+                    (
+                        *id,
+                        plinth_i18n::t!("workspace-backup-interrupted").to_string(),
+                    )
+                })
+                .collect()
+        });
         self.backup.job = None;
-        self.backup_failed(failed.unwrap_or_default());
+        self.backup_failed(failed);
     }
 
     /// 处理写入失败的备份 `failed`：清除这些文档的已写记录以便下次重写，并只在第一次失败时

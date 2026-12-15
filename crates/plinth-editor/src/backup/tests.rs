@@ -285,6 +285,30 @@ fn broken_backups_are_skipped() {
     assert_eq!(read[1].text().unwrap(), "ok");
     assert_eq!(read[1].path, None);
 
+    // 即使损坏后仍是合法 UTF-8，也不能把残缺正文当作草稿自动恢复。
+    let file = dir.join("note.md");
+    fs::write(&file, "saved").unwrap();
+    editor.open(&file);
+    type_into(&mut editor.documents[0], 0, "draft ");
+    let snapshot = backups.snapshot(&editor.documents[0], "", 0).unwrap();
+    snapshot.write().unwrap();
+    let intact = fs::read(&snapshot.file).unwrap();
+    let mut same_len = intact.clone();
+    *same_len.last_mut().unwrap() = b'!';
+    for body in [&same_len[..], &intact[..intact.len() - 1]] {
+        fs::write(&snapshot.file, body).unwrap();
+        let backup = read_header(&snapshot.file).unwrap();
+        let mut reopened = Editor::default();
+        assert!(reopened.restore_backup(&backup).is_none());
+        assert!(reopened.documents.is_empty());
+        assert_eq!(fs::read(&snapshot.file).unwrap(), body);
+        let kept = backup.preserve_unreadable();
+        assert_ne!(kept, snapshot.file);
+        snapshot.write().unwrap();
+        assert_eq!(fs::read(kept).unwrap(), body);
+        assert_eq!(fs::read(&file).unwrap(), b"saved");
+    }
+
     // 同一个目录每次计算得到的子目录相同，不同目录得到的不同。
     assert_eq!(Backups::new(&dir, Some(Path::new("/p"))), backups);
     assert_ne!(Backups::new(&dir, Some(Path::new("/q"))), backups);
