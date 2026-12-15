@@ -21,7 +21,7 @@
 | 目录 | 定位 | 内容准则 | 现存文档 |
 | :--- | :--- | :--- | :--- |
 | **`docs/specs/`** | 现行规范与契约（长期维护） | 代码与测试必须遵守的事实标准（格式、协议、行为矩阵）；行为变化时同步更新 | [`workspace-spec.md`](./specs/workspace-spec.md)、[`richtext-matrix.md`](./specs/richtext-matrix.md)、[`theme-spec.md`](./specs/theme-spec.md) |
-| **`docs/schemas/`** | 机器可校验 Schema | 配置文件、主题等格式校验定义 | [`theme-v1.schema.json`](./schemas/theme-v1.schema.json) |
+| **`docs/schemas/`** | 机器可校验 Schema | 配置文件、主题等格式校验定义 | [`config-v1.schema.json`](./schemas/config-v1.schema.json)、[`theme-v1.schema.json`](./schemas/theme-v1.schema.json) |
 | **`docs/local/`** | 本地草稿区（已 gitignore） | 个人草稿、临时笔记与本机实验记录，永不提交到公开仓库 | — |
 
 ---

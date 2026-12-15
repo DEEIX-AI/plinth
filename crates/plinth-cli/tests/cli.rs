@@ -742,3 +742,219 @@ fn workspace_lock_times_out_instead_of_hanging_forever() {
     drop(held);
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn config_schema_query_set_and_unset_work_end_to_end() {
+    let ws = temp_dir("config-cmd");
+    let locks = ws.join("_locks");
+    let cfg = ws.join("config.json");
+
+    let query = run_cli(
+        &ws,
+        &locks,
+        &["--json", "config", "schema", "--query", "缩进"],
+        None,
+        &[("PLINTH_CONFIG_PATH", cfg.to_str().unwrap())],
+    );
+    assert!(query.status.success(), "{:?}", query);
+    let q_json = String::from_utf8(query.stdout).unwrap();
+    assert!(q_json.contains("markdown.firstLineIndent"), "{q_json}");
+
+    let set_ok = run_cli(
+        &ws,
+        &locks,
+        &["--json", "config", "set", "markdown.firstLineIndent", "4"],
+        None,
+        &[("PLINTH_CONFIG_PATH", cfg.to_str().unwrap())],
+    );
+    assert!(set_ok.status.success(), "{:?}", set_ok);
+
+    let get_ok = run_cli(
+        &ws,
+        &locks,
+        &["--json", "config", "get", "markdown.firstLineIndent"],
+        None,
+        &[("PLINTH_CONFIG_PATH", cfg.to_str().unwrap())],
+    );
+    assert!(get_ok.status.success());
+    let g_json = String::from_utf8(get_ok.stdout).unwrap();
+    assert!(g_json.contains("\"value\": 4"), "{g_json}");
+
+    let set_bad = run_cli(
+        &ws,
+        &locks,
+        &["config", "set", "markdown.firstLineIndent", "99"],
+        None,
+        &[("PLINTH_CONFIG_PATH", cfg.to_str().unwrap())],
+    );
+    assert_eq!(set_bad.status.code(), Some(2));
+
+    let unset_ok = run_cli(
+        &ws,
+        &locks,
+        &["config", "unset", "markdown.firstLineIndent"],
+        None,
+        &[("PLINTH_CONFIG_PATH", cfg.to_str().unwrap())],
+    );
+    assert!(unset_ok.status.success());
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn open_resolves_heading_and_logs_plinth_url() {
+    let ws = temp_dir("open-cmd");
+    let locks = ws.join("_locks");
+    let log = ws.join("open.log");
+    std::fs::write(
+        ws.join("my note.md"),
+        "# Title\n\nIntro line.\n\n## Target Section\n\nTarget body.\n",
+    )
+    .unwrap();
+
+    let out = run_cli(
+        &ws,
+        &locks,
+        &[
+            "--json",
+            "open",
+            "my note.md",
+            "--heading",
+            "Target Section",
+        ],
+        None,
+        &[("PLINTH_OPEN_LOG", log.to_str().unwrap())],
+    );
+    assert!(out.status.success(), "{:?}", out);
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.starts_with("plinth://file/"), "{logged}");
+    assert!(logged.contains("my%20note.md:5:1"), "{logged}");
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn hook_records_history_blame_and_batch_revert_preserves_human_edits() {
+    let ws = temp_dir("history-hook");
+    let locks = ws.join("_locks");
+    let note = ws.join("draft.md");
+    std::fs::write(&note, "# Note\nLine A\nLine B\n").unwrap();
+
+    // Pre-hook snapshot before external agent edit
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "sess-99",
+        "model": "claude-sonnet-4-5",
+        "tool_input": { "file_path": note.to_string_lossy() }
+    })
+    .to_string();
+    let pre = run_cli(
+        &ws,
+        &locks,
+        &["attr", "hook", "--harness", "claude", "--event", "pre"],
+        Some(&payload),
+        &[],
+    );
+    assert!(pre.status.success());
+
+    // Agent writes directly to disk
+    std::fs::write(&note, "# Note\nLine A (AI)\nLine B\n").unwrap();
+    let post = run_cli(
+        &ws,
+        &locks,
+        &["attr", "hook", "--harness", "claude", "--event", "post"],
+        Some(&payload),
+        &[],
+    );
+    assert!(post.status.success());
+
+    // Human appends a line afterwards via write --source human
+    let human = run_cli(
+        &ws,
+        &locks,
+        &[
+            "write",
+            "draft.md",
+            "--text",
+            "# Note\nLine A (AI)\nLine B\nHuman closing line\n",
+            "--source",
+            "human",
+        ],
+        None,
+        &[],
+    );
+    assert!(human.status.success(), "{:?}", human);
+
+    let blame = run_cli(
+        &ws,
+        &locks,
+        &["--json", "history", "blame", "draft.md"],
+        None,
+        &[],
+    );
+    assert!(blame.status.success());
+    let blame_json = String::from_utf8(blame.stdout).unwrap();
+    assert!(blame_json.contains("claude-code"), "{blame_json}");
+    assert!(blame_json.contains("claude-sonnet-4-5"), "{blame_json}");
+
+    let revert = run_cli(
+        &ws,
+        &locks,
+        &["--json", "history", "revert", "--batch", "sess-99"],
+        None,
+        &[],
+    );
+    assert!(revert.status.success(), "{:?}", revert);
+    let content = std::fs::read_to_string(&note).unwrap();
+    assert_eq!(content, "# Note\nLine A\nLine B\nHuman closing line\n");
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn props_and_mv_update_front_matter_and_wikilinks() {
+    let ws = temp_dir("props-mv");
+    let locks = ws.join("_locks");
+    std::fs::create_dir_all(ws.join("notes")).unwrap();
+    std::fs::write(ws.join("notes/Old.md"), "# Old\nBody\n").unwrap();
+    std::fs::write(
+        ws.join("Index.md"),
+        "Link [[Old]] and [rel](notes/Old.md).\n",
+    )
+    .unwrap();
+
+    let props = run_cli(
+        &ws,
+        &locks,
+        &[
+            "--json",
+            "props",
+            "notes/Old.md",
+            "--set",
+            "status=draft",
+            "--add",
+            "tags=rust,cli",
+        ],
+        None,
+        &[],
+    );
+    assert!(props.status.success(), "{:?}", props);
+    let old_text = std::fs::read_to_string(ws.join("notes/Old.md")).unwrap();
+    assert!(old_text.contains("\"status\": \"draft\""), "{old_text}");
+    assert!(old_text.contains("\"rust\""), "{old_text}");
+
+    let mv_out = run_cli(
+        &ws,
+        &locks,
+        &["--json", "mv", "notes/Old.md", "notes/New.md"],
+        None,
+        &[],
+    );
+    assert!(mv_out.status.success(), "{:?}", mv_out);
+    assert!(!ws.join("notes/Old.md").exists());
+    assert!(ws.join("notes/New.md").is_file());
+    let index_text = std::fs::read_to_string(ws.join("Index.md")).unwrap();
+    assert_eq!(index_text, "Link [[New]] and [rel](notes/New.md).\n");
+
+    let _ = std::fs::remove_dir_all(&ws);
+}

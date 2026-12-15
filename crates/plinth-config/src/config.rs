@@ -3,10 +3,15 @@
 //! 每一项设置的键名和读写规则由 [`Config::SECTIONS`] 和 [`Config::TOP_LEVEL`] 表给出。
 
 mod codec;
+mod json_schema;
 mod parse;
 mod schema;
 mod types;
 
+pub use json_schema::{
+    ConfigEditError, ConfigEditResult, ConfigFieldMeta, ConfigValueKind, config_json_schema,
+    config_schema_entries,
+};
 pub use types::*;
 
 use std::collections::BTreeMap;
@@ -408,9 +413,9 @@ pub struct Config {
     ///
     /// 没写的语言自动选择工具。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用 AI 内容归属记录与展示，默认为否。
+    /// 是否启用 AI 内容归属记录与展示，默认为是（可显式设为 `false` 关闭）。
     pub attribution_enabled: Option<bool>,
-    /// 启用 AI 内容归属时，是否在编辑区展示归属视觉标记；未设置时跟随 `attribution_enabled`。
+    /// 启用 AI 内容归属时，是否在编辑区淡化显示归属视觉标记；默认为否。
     pub attribution_show_highlights: Option<bool>,
     /// 是否启用实验性功能（连接 Agent 与 AI 内容归属）；默认开启，显式设为 `false` 时关闭。
     pub experimental_agent: Option<bool>,
@@ -583,6 +588,7 @@ impl Config {
                         &mut problems,
                     );
                 }
+                "$schema" => {}
                 _ => {
                     problems.push(t!("config-project-unsupported-key", key = key.as_str()));
                 }

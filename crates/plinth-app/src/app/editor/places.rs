@@ -154,4 +154,22 @@ impl App {
         self.focus = Focus::Editor;
         self.when_loaded(move |app| app.go_to(line, col, len));
     }
+
+    /// 跳转到指定行并触发短暂的强调色底纹脉冲，便于外部 Agent 唤起定位后一眼扫到目标行。
+    pub(crate) fn jump_to_with_pulse(&mut self, line: usize, col: usize, len: usize) {
+        if self.editor.active().is_none() {
+            return;
+        }
+        self.focus = Focus::Editor;
+        self.when_loaded(move |app| {
+            app.go_to(line, col, len);
+            let doc_id = app.editor.active().map(|d| d.id);
+            if let Some(id) = doc_id
+                && let Some(clock) = app.clock(crate::app::animation::JUMP_PULSE)
+            {
+                app.motion.jump_pulse = Some((id, line, clock));
+                app.request_redraw();
+            }
+        });
+    }
 }

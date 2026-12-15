@@ -526,6 +526,8 @@ workspace-local-history-empty = 当前文档暂无本地历史版本（每次保
 workspace-local-history-no-file = 请先保存文档，再查看本地版本历史
 workspace-local-history-restored = 已恢复到 { $time } 的本地快照
 workspace-local-history-count = { $count } 个版本
+workspace-history-author-human = 你
+workspace-history-author-external = 外部程序
 
 workspace-drop-file-ask = 要将「{ $name }」作为相对链接插入还是直接打开？
 workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖入普通文件」中修改默认行为。

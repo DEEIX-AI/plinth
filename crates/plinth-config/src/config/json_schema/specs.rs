@@ -1,0 +1,1236 @@
+//! 配置文件各字段的 Schema 元数据规格表。
+
+use super::ConfigValueKind;
+use crate::config::*;
+
+pub(super) struct Spec {
+    pub(super) key: &'static str,
+    pub(super) kind: ConfigValueKind,
+    pub(super) description: &'static str,
+    pub(super) default_value: Option<Json>,
+    pub(super) enum_values: Vec<&'static str>,
+    pub(super) range: Option<(f64, f64)>,
+    pub(super) deprecated: bool,
+}
+
+fn b(key: &'static str, default: bool, description: &'static str) -> Spec {
+    Spec {
+        key,
+        kind: ConfigValueKind::Boolean,
+        description,
+        default_value: Some(Json::Bool(default)),
+        enum_values: Vec::new(),
+        range: None,
+        deprecated: false,
+    }
+}
+
+fn s(key: &'static str, default: Option<&str>, description: &'static str) -> Spec {
+    Spec {
+        key,
+        kind: ConfigValueKind::String,
+        description,
+        default_value: default.map(|d| Json::String(d.to_owned())),
+        enum_values: Vec::new(),
+        range: None,
+        deprecated: false,
+    }
+}
+
+fn n(
+    key: &'static str,
+    kind: ConfigValueKind,
+    default: Option<f64>,
+    range: std::ops::RangeInclusive<f32>,
+    description: &'static str,
+) -> Spec {
+    Spec {
+        key,
+        kind,
+        description,
+        default_value: default.map(Json::Number),
+        enum_values: Vec::new(),
+        range: Some((f64::from(*range.start()), f64::from(*range.end()))),
+        deprecated: false,
+    }
+}
+
+fn e(
+    key: &'static str,
+    default: Option<&str>,
+    values: Vec<&'static str>,
+    description: &'static str,
+) -> Spec {
+    Spec {
+        key,
+        kind: ConfigValueKind::String,
+        description,
+        default_value: default.map(|d| Json::String(d.to_owned())),
+        enum_values: values,
+        range: None,
+        deprecated: false,
+    }
+}
+
+fn arr(key: &'static str, description: &'static str) -> Spec {
+    Spec {
+        key,
+        kind: ConfigValueKind::StringArray,
+        description,
+        default_value: Some(Json::Array(Vec::new())),
+        enum_values: Vec::new(),
+        range: None,
+        deprecated: false,
+    }
+}
+
+fn map(key: &'static str, description: &'static str) -> Spec {
+    Spec {
+        key,
+        kind: ConfigValueKind::StringMap,
+        description,
+        default_value: None,
+        enum_values: Vec::new(),
+        range: None,
+        deprecated: false,
+    }
+}
+
+fn deprecated(key: &'static str, kind: ConfigValueKind, description: &'static str) -> Spec {
+    Spec {
+        key,
+        kind,
+        description,
+        default_value: None,
+        enum_values: Vec::new(),
+        range: None,
+        deprecated: true,
+    }
+}
+
+fn enum_names<T: Copy>(all: &[T], name_fn: fn(T) -> &'static str) -> Vec<&'static str> {
+    all.iter().copied().map(name_fn).collect()
+}
+
+pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
+    vec![
+        (
+            "editor",
+            "Editor typography, viewport behavior, auto-save, and window startup preferences. 编辑器排版、视图、自动保存与窗口启动设置。",
+            vec![
+                s(
+                    "font",
+                    None,
+                    "Editor monospace font family name or font file path. 编辑区等宽字体名称或字体文件路径。",
+                ),
+                n(
+                    "size",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::EDITOR_SIZE_RANGE,
+                    "Editor font size in points (8–32). 编辑区字号（点，8–32）。",
+                ),
+                n(
+                    "tabWidth",
+                    ConfigValueKind::Integer,
+                    Some(4.0),
+                    Config::TAB_WIDTH_RANGE,
+                    "Tab display width in spaces (integer 1–16). 制表符显示宽度（空格数，整数 1–16）。",
+                ),
+                e(
+                    "autoSave",
+                    Some(AutoSave::Off.name()),
+                    enum_names(&AutoSave::ALL, AutoSave::name),
+                    "Auto-save timing: off, onFocusChange, or afterDelay. 自动保存时机：关闭、失焦保存、延时保存。",
+                ),
+                b(
+                    "hotExit",
+                    true,
+                    "Preserve unsaved buffers across exit without prompting. 热退出：退出时保留未保存内容并在下次启动恢复。",
+                ),
+                b(
+                    "confirmClose",
+                    false,
+                    "Prompt for confirmation before closing a window or quitting. 关闭窗口或退出前是否确认。",
+                ),
+                b(
+                    "restoreFolder",
+                    true,
+                    "Legacy folder restoration flag (superseded by editor.startupBehavior). 旧版恢复上次目录开关。",
+                ),
+                e(
+                    "startupBehavior",
+                    Some(StartupBehavior::RestoreFilesAndFolders.name()),
+                    enum_names(&StartupBehavior::ALL, StartupBehavior::name),
+                    "Default action on startup: new-file, restore-folders, or restore-files-and-folders. 启动行为：新建草稿、恢复文件夹、恢复文件夹和标签。",
+                ),
+                e(
+                    "externalFileOpen",
+                    Some(ExternalFileOpen::Standalone.name()),
+                    enum_names(&ExternalFileOpen::ALL, ExternalFileOpen::name),
+                    "How files opened externally outside the active workspace open: standalone, new-tab, or new-window. 外部单文件打开方式。",
+                ),
+                b(
+                    "quitOnLastWindowClose",
+                    false,
+                    "Quit the app automatically on macOS when the last window closes. macOS 关闭最后一个窗口时自动退出应用。",
+                ),
+                s(
+                    "defaultFileLocation",
+                    None,
+                    "Default folder used when starting with new-file or opening file dialogs. 默认新建与文件对话框目录。",
+                ),
+                b(
+                    "openFolderInNewWindow",
+                    false,
+                    "Open a second folder in a new window instead of replacing the current one. 打开新文件夹时在新窗口打开。",
+                ),
+                e(
+                    "dropFolder",
+                    Some(FolderDrop::Ask.name()),
+                    enum_names(&FolderDrop::ALL, FolderDrop::name),
+                    "Action when dropping a folder onto an open workspace window: ask, add, or open. 拖入目录处理方式。",
+                ),
+                b(
+                    "stickyScroll",
+                    true,
+                    "Pin enclosing headings/functions/classes at the top while scrolling. 滚动时顶部固定标题或作用域（粘性滚动）。",
+                ),
+                b(
+                    "wordWrap",
+                    false,
+                    "Soft-wrap long lines to the editor viewport width. 自动换行显示长行。",
+                ),
+                b(
+                    "wholeLines",
+                    false,
+                    "Render extremely long lines completely instead of truncating previews. 超长行完整渲染。",
+                ),
+                b(
+                    "minimap",
+                    false,
+                    "Show code/document minimap on the right side of the editor. 在编辑区右侧显示缩略图。",
+                ),
+                b(
+                    "smoothScrolling",
+                    true,
+                    "Smoothly animate mouse wheel scrolling. 鼠标滚轮平滑滚动。",
+                ),
+                b(
+                    "outline",
+                    true,
+                    "Show document outline panel in the sidebar. 在侧栏显示文档大纲。",
+                ),
+                e(
+                    "renderWhitespace",
+                    Some(RenderWhitespace::Selection.name()),
+                    enum_names(&RenderWhitespace::ALL, RenderWhitespace::name),
+                    "When to render whitespace dots/arrows: none, selection, trailing, or all. 空白字符显示策略。",
+                ),
+                b(
+                    "diffInline",
+                    false,
+                    "Render diffs inline vertically instead of side-by-side. 差异对比采用单栏上下内联视图。",
+                ),
+                b(
+                    "lineNumbers",
+                    true,
+                    "Show line numbers in the source editor gutter. 源码编辑区显示行号。",
+                ),
+                b(
+                    "statusBar",
+                    true,
+                    "Show window status bar. 显示窗口状态栏。",
+                ),
+                b(
+                    "restoreWindow",
+                    true,
+                    "Restore previous window position and size on launch. 启动时恢复上次窗口大小和位置。",
+                ),
+            ],
+        ),
+        (
+            "ui",
+            "User interface layout, tabs, icons, sidebar, accent color, and scaling. 界面布局、标签栏、图标、侧栏密度、强调色与缩放。",
+            vec![
+                s(
+                    "font",
+                    None,
+                    "UI font family for sidebar, tabs, and status bar. 界面字体（侧栏、标签、状态栏）。",
+                ),
+                b(
+                    "animations",
+                    true,
+                    "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
+                ),
+                b(
+                    "persistentTabs",
+                    false,
+                    "Always keep the tab bar visible even for a single open document. 始终显示标签栏。",
+                ),
+                e(
+                    "layoutPreset",
+                    Some(LayoutPreset::Document.name()),
+                    enum_names(&LayoutPreset::ALL, LayoutPreset::name),
+                    "Workspace layout preset: minimal, document, or workbench. 界面布局预设：极简沉浸、清透文档、全面工作台。",
+                ),
+                e(
+                    "tabBarMode",
+                    Some(TabBarMode::MultiOnly.name()),
+                    enum_names(&TabBarMode::ALL, TabBarMode::name),
+                    "Top bar tab visibility mode: multi-only (breadcrumb for single doc) or always. 顶栏标签页显示模式。",
+                ),
+                e(
+                    "tabStyle",
+                    Some(TabStyle::Joined.name()),
+                    enum_names(&TabStyle::ALL, TabStyle::name),
+                    "Tab appearance style: joined or pill. 多标签绘制样式：连体或胶囊。",
+                ),
+                e(
+                    "iconStyle",
+                    Some(IconStyle::Smart.name()),
+                    enum_names(&IconStyle::ALL, IconStyle::name),
+                    "UI icon style: smart, regular, or filled. 界面图标风格：智能、纯线性、纯填充。",
+                ),
+                b(
+                    "hideMarkdownExtension",
+                    true,
+                    "Hide .md / .markdown suffixes in the writing workspace sidebar. 在写作工作区侧栏隐藏 Markdown 扩展名。",
+                ),
+                e(
+                    "treeMenuStyle",
+                    Some(TreeMenuStyle::NoteFirst.name()),
+                    enum_names(&TreeMenuStyle::ALL, TreeMenuStyle::name),
+                    "Sidebar context menu layout: note-first or file-explorer. 侧栏文件树右键菜单风格。",
+                ),
+                b(
+                    "menuButton",
+                    true,
+                    "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",
+                ),
+                b(
+                    "sidebarAutoPeek",
+                    true,
+                    "Auto-peek collapsed sidebar when cursor moves near the left window edge. 侧栏收起时鼠标贴近左缘自动滑出预览。",
+                ),
+                e(
+                    "sidebarDensity",
+                    Some(UiDensity::Comfortable.name()),
+                    enum_names(&UiDensity::ALL, UiDensity::name),
+                    "Sidebar & outline row density: compact or comfortable. 侧栏与大纲行距密度：紧凑或舒适。",
+                ),
+                e(
+                    "outlineSide",
+                    Some(OutlineSide::Left.name()),
+                    enum_names(&OutlineSide::ALL, OutlineSide::name),
+                    "Document outline dock position: left sidebar or right inspector. 文档大纲停靠位置：左侧栏或编辑区右侧。",
+                ),
+                s(
+                    "accentColor",
+                    None,
+                    "Custom UI accent hex color (#RRGGBB); follows active theme if unset. 自定义界面强调色（#RRGGBB）。",
+                ),
+                e(
+                    "wordCountUnit",
+                    Some(WordCountUnit::Words.name()),
+                    enum_names(&WordCountUnit::ALL, WordCountUnit::name),
+                    "Word/character counting mode: words, characters, or characters-with-spaces. 字数统计口径。",
+                ),
+                b(
+                    "statusBarShowWords",
+                    true,
+                    "Show word count in the status bar. 状态栏显示字数统计。",
+                ),
+                b(
+                    "statusBarShowLines",
+                    true,
+                    "Show line count in the status bar. 状态栏显示行数。",
+                ),
+                b(
+                    "statusBarShowReadTime",
+                    true,
+                    "Show estimated reading time in the status bar. 状态栏显示预计阅读时间。",
+                ),
+                b(
+                    "statusBarShowModified",
+                    true,
+                    "Show last modified date in the status bar. 状态栏显示修改日期。",
+                ),
+                b(
+                    "statusBarShowCreated",
+                    false,
+                    "Show creation date in the status bar. 状态栏显示创建日期。",
+                ),
+                e(
+                    "statusBarDateFormat",
+                    Some(StatusBarDateFormat::Relative.name()),
+                    enum_names(&StatusBarDateFormat::ALL, StatusBarDateFormat::name),
+                    "Date display format in status bar: relative, short, full, or date. 状态栏日期格式。",
+                ),
+                deprecated(
+                    "perfHud",
+                    ConfigValueKind::Boolean,
+                    "Deprecated and ignored (performance HUD removed). 已废弃，忽略保留。",
+                ),
+                n(
+                    "size",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::UI_SIZE_RANGE,
+                    "UI font size in points (8–24). 界面字号（点，8–24）。",
+                ),
+                n(
+                    "zoom",
+                    ConfigValueKind::Integer,
+                    Some(100.0),
+                    Config::ZOOM_RANGE,
+                    "Window zoom scale percentage (70–200). 界面缩放百分比（70–200）。",
+                ),
+                deprecated(
+                    "fontWeight",
+                    ConfigValueKind::Number,
+                    "Deprecated and ignored (global font weight removed). 已废弃，忽略保留。",
+                ),
+                e(
+                    "titleBarStyle",
+                    Some("custom"),
+                    vec!["custom", "native"],
+                    "Window title bar style on Windows/Linux: custom or native. 窗口标题栏样式：自定义或系统原生。",
+                ),
+            ],
+        ),
+        (
+            "statusBar",
+            "Status bar mode and per-indicator visibility switches. 状态栏显示模式、分项开关与自动淡出行为。",
+            vec![
+                e(
+                    "mode",
+                    Some(StatusBarMode::Hidden.name()),
+                    enum_names(&StatusBarMode::ALL, StatusBarMode::name),
+                    "Status bar display mode: hidden, bar, or floating. 状态栏显示方式：隐藏、通栏、悬浮胶囊。",
+                ),
+                b(
+                    "showPosition",
+                    true,
+                    "Show cursor heading/line/column position in the status bar. 状态栏显示光标位置（标题/行列）。",
+                ),
+                b(
+                    "showSaveState",
+                    true,
+                    "Show document save status indicator. 状态栏显示保存状态。",
+                ),
+                b(
+                    "showSpellCheck",
+                    true,
+                    "Show spell check toggle/status in the status bar. 状态栏显示拼写检查状态。",
+                ),
+                b(
+                    "showEncoding",
+                    false,
+                    "Show file encoding and line ending in the status bar. 状态栏显示字符编码与换行符。",
+                ),
+                b(
+                    "showBacklinks",
+                    false,
+                    "Show backlink count badge in the status bar. 状态栏显示反向链接计数。",
+                ),
+                b(
+                    "showFocus",
+                    true,
+                    "Show Focus Mode quick toggle in the status bar. 状态栏显示专注模式快捷开关。",
+                ),
+                b(
+                    "showTypewriter",
+                    true,
+                    "Show Typewriter Mode quick toggle in the status bar. 状态栏显示打字机模式快捷开关。",
+                ),
+                b(
+                    "showTextDirection",
+                    false,
+                    "Show text direction (LTR/RTL) toggle in the status bar. 状态栏显示文字方向切换入口。",
+                ),
+                b(
+                    "showSelection",
+                    true,
+                    "Show selection/total word count when text is selected. 有选区时状态栏显示「选区 / 全文」统计。",
+                ),
+                b(
+                    "autoFade",
+                    false,
+                    "Fade out floating status bar when idle until hovered. 悬浮胶囊状态栏在未悬停时低透明淡出。",
+                ),
+            ],
+        ),
+        (
+            "tree",
+            "Sidebar file tree interaction preferences. 侧栏文件树交互设置。",
+            vec![
+                b(
+                    "confirmDragAndDrop",
+                    true,
+                    "Ask confirmation before moving files via drag-and-drop. 拖拽移动文件前确认。",
+                ),
+                b(
+                    "compactFolders",
+                    true,
+                    "Compact single-child nested directories into one row. 合并单子目录显示。",
+                ),
+                b(
+                    "previewOnClick",
+                    false,
+                    "Open single-clicked files in a transient preview tab. 单击文件树条目时先以预览标签打开。",
+                ),
+            ],
+        ),
+        (
+            "files",
+            "File filtering, line endings, deletion policy, naming, sorting, and link updates. 文件过滤、换行符、删除去向、命名、排序与双链更新。",
+            vec![
+                arr(
+                    "exclude",
+                    "Glob patterns excluded from the file tree and search. 文件树与搜索排除的 glob 模式。",
+                ),
+                b(
+                    "rememberRecent",
+                    true,
+                    "Remember recently opened files and workspaces. 记住最近打开的文件与工作区。",
+                ),
+                e(
+                    "visibility",
+                    Some(FileTreeVisibility::Custom.name()),
+                    enum_names(&FileTreeVisibility::ALL, FileTreeVisibility::name),
+                    "File tree visibility filter: all, supported, or custom. 文件树显示范围。",
+                ),
+                e(
+                    "eol",
+                    Some(DefaultEol::Lf.name()),
+                    enum_names(&DefaultEol::ALL, DefaultEol::name),
+                    "Default line ending for new files: lf or crlf. 新建文件默认换行符。",
+                ),
+                b(
+                    "insertFinalNewline",
+                    false,
+                    "Ensure files end with a trailing newline on save. 保存时确保文件末尾有换行符。",
+                ),
+                b(
+                    "confirmDelete",
+                    true,
+                    "Show confirmation dialog before deleting files. 删除文件前确认。",
+                ),
+                e(
+                    "trashDestination",
+                    Some(TrashDestination::SystemTrash.name()),
+                    enum_names(&TrashDestination::ALL, TrashDestination::name),
+                    "Where deleted files go: system-trash, workspace-trash (.trash/), or permanent. 删除去向。",
+                ),
+                e(
+                    "defaultExtension",
+                    Some(DefaultNoteExt::Md.name()),
+                    enum_names(&DefaultNoteExt::ALL, DefaultNoteExt::name),
+                    "Default extension for new notes: md, markdown, or txt. 新建笔记默认扩展名。",
+                ),
+                e(
+                    "defaultFileName",
+                    Some(DefaultFileName::Untitled.name()),
+                    enum_names(&DefaultFileName::ALL, DefaultFileName::name),
+                    "Suggested name when first saving an untitled note: untitled or heading. 未命名笔记默认建议文件名。",
+                ),
+                e(
+                    "sortOrder",
+                    Some(FileTreeSortOrder::NameAsc.name()),
+                    enum_names(&FileTreeSortOrder::ALL, FileTreeSortOrder::name),
+                    "File tree sorting order: name-asc, name-desc, modified-desc, or created-desc. 文件树排序方式。",
+                ),
+                e(
+                    "autoUpdateLinks",
+                    Some(LinkUpdatePolicy::Always.name()),
+                    enum_names(&LinkUpdatePolicy::ALL, LinkUpdatePolicy::name),
+                    "Update internal [[WikiLinks]] and relative links when renaming/moving files: always, ask, or never. 重命名/移动文件时更新内部链接策略。",
+                ),
+            ],
+        ),
+        (
+            "markdown",
+            "Markdown typography, first-line indent, focus/typewriter mode, CJK helpers, syntax extensions, math/mermaid, and image/attachment rules. Markdown 正文排版、首行缩进、专注/打字机模式、中文排版辅助、扩展语法、公式图表与图片规则。",
+            vec![
+                s(
+                    "bodyFont",
+                    None,
+                    "Markdown body font family; follows active theme if unset. Markdown 正文字体。",
+                ),
+                s(
+                    "headingFont",
+                    None,
+                    "Markdown heading font family; follows theme/body font if unset. Markdown 标题字体。",
+                ),
+                b(
+                    "customFontSize",
+                    false,
+                    "Enable custom Markdown body font size instead of theme default. 启用自定义 Markdown 正文字号。",
+                ),
+                n(
+                    "fontSize",
+                    ConfigValueKind::Number,
+                    Some(f64::from(Config::MARKDOWN_FONT_SIZE)),
+                    Config::MARKDOWN_FONT_SIZE_RANGE,
+                    "Custom Markdown body font size in logical px (12–28). Markdown 自定义正文字号（12–28）。",
+                ),
+                n(
+                    "lineHeight",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::LINE_HEIGHT_RANGE,
+                    "Markdown body line-height multiplier (1.0–2.8). Markdown 正文行高倍数（1.0–2.8）。",
+                ),
+                n(
+                    "contentWidth",
+                    ConfigValueKind::Integer,
+                    None,
+                    Config::CONTENT_WIDTH_RANGE,
+                    "Custom Markdown prose max width in logical px (400–2400). Markdown 编辑区正文最大宽度（像素，400–2400）。",
+                ),
+                n(
+                    "paragraphSpacing",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::PARAGRAPH_SPACING_RANGE,
+                    "Paragraph vertical spacing in em (0.0–3.0). 段落间距（em，0.0–3.0）。",
+                ),
+                n(
+                    "firstLineIndent",
+                    ConfigValueKind::Integer,
+                    Some(0.0),
+                    Config::FIRST_LINE_INDENT_RANGE,
+                    "Top-level paragraph first-line indent in characters/em (integer 0–8, 0 disables). 正文段落首行缩进格数/字符数（整数 0–8，0 为关闭，如设为 4 即首行缩进四格）。",
+                ),
+                n(
+                    "letterSpacing",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::LETTER_SPACING_RANGE,
+                    "Extra letter spacing in em (-0.05–0.20). 正文附加字间距（em）。",
+                ),
+                b(
+                    "remoteImages",
+                    true,
+                    "Load remote HTTP/HTTPS images in Markdown view. 联网加载 Markdown 远程图片。",
+                ),
+                b(
+                    "lineNumbers",
+                    false,
+                    "Show source line numbers in the live Markdown gutter. Markdown 实时预览左侧显示原文行号。",
+                ),
+                b(
+                    "codeLineNumbers",
+                    false,
+                    "Show line numbers and divider inside fenced code blocks. 代码块内部显示行号。",
+                ),
+                b(
+                    "shortcuts",
+                    true,
+                    "Enable writing shortcuts (headings, lists, links) in Markdown source mode. Markdown 源码模式也启用写作快捷键。",
+                ),
+                e(
+                    "focusMode",
+                    Some(FocusMode::Off.name()),
+                    enum_names(&FocusMode::ALL, FocusMode::name),
+                    "Focus mode scope: off, sentence, or paragraph. 写作专注模式：关闭、高亮当前句、高亮当前段。",
+                ),
+                b(
+                    "typewriterMode",
+                    false,
+                    "Keep the active cursor line vertically centered (Typewriter Mode). 打字机模式（光标行居中）。",
+                ),
+                b(
+                    "typewriterSyncFocus",
+                    false,
+                    "Automatically toggle Focus Mode together with Typewriter Mode. 打字机模式联动切换专注模式。",
+                ),
+                b(
+                    "autoSpaceCjk",
+                    false,
+                    "Automatically insert spaces between CJK characters and ASCII letters/digits while typing. 中英文与数字之间自动加空格。",
+                ),
+                b(
+                    "autoPairCjk",
+                    true,
+                    "Auto-pair Chinese brackets and quotation marks. 自动配对中文括号与引号。",
+                ),
+                b(
+                    "cornerQuotes",
+                    false,
+                    "Convert Chinese quotes to corner quotes 「」/『』 while typing. 输入中文引号自动转为直角引号「」/『』。",
+                ),
+                b(
+                    "cjkShortcuts",
+                    true,
+                    "Convert full-width CJK punctuation at line start (e.g. ＃, ＞) + Space to Markdown blocks. 全角标点快捷触发块语法。",
+                ),
+                b(
+                    "smartQuotes",
+                    false,
+                    "Convert straight quotes to typographic smart quotes while typing. 智能弯引号替换。",
+                ),
+                b(
+                    "smartDashes",
+                    false,
+                    "Convert -- and --- to en-dash/em-dash while typing. 智能破折号转换。",
+                ),
+                b(
+                    "textReplacements",
+                    false,
+                    "Enable typography text replacements (arrows, symbols, etc.). 文本符号自动替换。",
+                ),
+                e(
+                    "linkClick",
+                    Some(LinkClickBehavior::Edit.name()),
+                    enum_names(&LinkClickBehavior::ALL, LinkClickBehavior::name),
+                    "Click behavior on links in live Markdown: edit (Cmd/Ctrl+Click opens) or open (single click opens). 正文链接单击行为。",
+                ),
+                b(
+                    "copyAsMarkdown",
+                    true,
+                    "Copy selected rich Markdown text with Markdown syntax by default. 复制正文选区时默认携带 Markdown 语法。",
+                ),
+                b(
+                    "pasteHtmlAsMarkdown",
+                    true,
+                    "Convert pasted web/rich-text HTML into clean Markdown. 粘贴网页富文本自动转为 Markdown。",
+                ),
+                e(
+                    "textDirection",
+                    Some(TextDirection::Auto.name()),
+                    enum_names(&TextDirection::ALL, TextDirection::name),
+                    "Base text direction for bidirectional text: auto, ltr, or rtl. 基础文字方向。",
+                ),
+                b(
+                    "spellCheck",
+                    false,
+                    "Enable English spell checking in live Markdown. 开启英文拼写检查。",
+                ),
+                b(
+                    "spellAutoCorrect",
+                    false,
+                    "Automatically apply high-confidence spell corrections. 开启拼写自动纠正。",
+                ),
+                arr(
+                    "spellCheckDictionary",
+                    "Custom user whitelist words ignored by spell checking. 自定义拼写检查白名单单词。",
+                ),
+                b(
+                    "preserveLineBreaks",
+                    true,
+                    "Render single newlines as visible line breaks. 保留普通单回车换行。",
+                ),
+                b(
+                    "strictMode",
+                    false,
+                    "Strict CommonMark/GFM mode (disables highlight, super/sub, wikilinks, comments, LaTeX delimiters). 严格 CommonMark/GFM 模式。",
+                ),
+                e(
+                    "frontMatterView",
+                    Some(FrontMatterView::Properties.name()),
+                    enum_names(&FrontMatterView::ALL, FrontMatterView::name),
+                    "YAML Front Matter display style: properties, source, or hidden. YAML 属性头展示方式。",
+                ),
+                b(
+                    "hideEmptyFrontMatter",
+                    false,
+                    "Hide the empty front matter placeholder bar at the top of notes. 没有属性时隐藏顶部添加属性入口。",
+                ),
+                e(
+                    "bulletMarker",
+                    Some(BulletMarker::Dash.name()),
+                    enum_names(&BulletMarker::ALL, BulletMarker::name),
+                    "Default unordered bullet list marker: -, *, or +. 默认无序列表符号。",
+                ),
+                b(
+                    "highlight",
+                    true,
+                    "Enable ==highlight== inline syntax. 启用 ==高亮== 语法。",
+                ),
+                b(
+                    "superSub",
+                    true,
+                    "Enable ^superscript^ and ~subscript~ syntax. 启用 ^上标^ 与 ~下标~ 语法。",
+                ),
+                b(
+                    "wikiLinks",
+                    true,
+                    "Enable [[WikiLinks]] and ![[embeds]] syntax. 启用 [[Wiki 双链]] 语法。",
+                ),
+                b(
+                    "footnotes",
+                    true,
+                    "Enable [^id] footnotes syntax. 启用脚注语法。",
+                ),
+                b(
+                    "callouts",
+                    true,
+                    "Enable > [!NOTE] callout blocks. 启用 Callout 提示块。",
+                ),
+                b(
+                    "comments",
+                    true,
+                    "Hide %%inline comments%% in live Markdown preview. 隐藏 %%行内注释%%。",
+                ),
+                b(
+                    "codeWordWrap",
+                    true,
+                    "Wrap long lines inside fenced code blocks. 代码块长行自动折行。",
+                ),
+                b(
+                    "mathEnabled",
+                    true,
+                    "Enable LaTeX math ($...$ / $$...$$) rendering. 启用 LaTeX 数学公式渲染。",
+                ),
+                b(
+                    "mathSingleDollar",
+                    true,
+                    "Allow single-$ inline math delimiters. 允许单美元符号 $...$ 行内公式。",
+                ),
+                b(
+                    "mathLatexDelimiters",
+                    true,
+                    "Allow \\(...\\) and \\[...\\] LaTeX math delimiters. 允许 \\(...\\) 与 \\[...\\] 公式定界符。",
+                ),
+                b(
+                    "taskStrikethrough",
+                    true,
+                    "Strike through completed task list items (- [x]). 已完成待办项文字加删除线。",
+                ),
+                b(
+                    "emoji",
+                    true,
+                    "Enable :emoji: shortcode rendering. 启用 :emoji: 表情短码。",
+                ),
+                b(
+                    "autolink",
+                    true,
+                    "Auto-link bare URLs in Markdown. 自动识别裸 URL 链接。",
+                ),
+                b(
+                    "toc",
+                    true,
+                    "Enable [TOC] table-of-contents rendering. 启用 [TOC] 目录块渲染。",
+                ),
+                b(
+                    "tableHorizontalScroll",
+                    true,
+                    "Allow horizontal scrolling on wide Markdown tables. 宽表格横向滚动。",
+                ),
+                e(
+                    "mathAlign",
+                    Some(MathAlign::Center.name()),
+                    enum_names(&MathAlign::ALL, MathAlign::name),
+                    "Display math block alignment: center or left. 块级数学公式对齐方式。",
+                ),
+                b(
+                    "mermaidEnabled",
+                    true,
+                    "Enable Mermaid diagram rendering in code blocks. 启用 Mermaid 图表渲染。",
+                ),
+                b(
+                    "diagramCollapseTall",
+                    true,
+                    "Collapse very tall Mermaid diagrams with an expand toggle. 超高 Mermaid 图表默认折叠。",
+                ),
+                b(
+                    "selectionToolbar",
+                    true,
+                    "Show floating formatting toolbar when selecting text in live Markdown. 选中文字显示浮动格式工具栏。",
+                ),
+                b(
+                    "hideSyntax",
+                    false,
+                    "Hide Markdown syntax tokens around unfocused inline styles. 隐藏非光标处行内语法符号。",
+                ),
+                b(
+                    "autoPair",
+                    true,
+                    "Auto-pair brackets, quotes, and Markdown formatting delimiters. 自动配对括号与 Markdown 符号。",
+                ),
+                b(
+                    "tabEscape",
+                    true,
+                    "Press Tab to jump out of closing pairs/delimiters. 按 Tab 跳出闭合括号与格式符。",
+                ),
+                b(
+                    "newDocumentDefaultH1",
+                    false,
+                    "Pre-fill new notes with an H1 heading (# ). 新建笔记默认带一级标题。",
+                ),
+                b(
+                    "collapseTallBlocks",
+                    false,
+                    "Collapse tall code/quote blocks until clicked. 折叠超长代码块或引用块。",
+                ),
+                b(
+                    "typoraHeadingShortcuts",
+                    false,
+                    "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",
+                ),
+                s(
+                    "imageFolder",
+                    None,
+                    "Folder where pasted/dropped images are saved (e.g. assets or ${filename}.assets). 图片与附件保存目录。",
+                ),
+                s(
+                    "imageName",
+                    None,
+                    "Template for pasted image filenames (e.g. ${date}-${uuid}). 粘贴图片自动命名规则。",
+                ),
+                e(
+                    "imageInsertAction",
+                    Some(ImageInsertAction::CopyExternal.name()),
+                    enum_names(&ImageInsertAction::ALL, ImageInsertAction::name),
+                    "Action when inserting local images: copy-external, copy-always, or keep-path. 插入本地图片策略。",
+                ),
+                e(
+                    "imagePathStyle",
+                    Some(ImagePathStyle::Relative.name()),
+                    enum_names(&ImagePathStyle::ALL, ImagePathStyle::name),
+                    "Link path style written for inserted images: relative, dot-slash, or absolute. 图片链接路径格式。",
+                ),
+                b(
+                    "escapeImageUrl",
+                    false,
+                    "Percent-encode spaces and special characters in Markdown image URLs. 对图片链接路径做百分号编码。",
+                ),
+                b(
+                    "localizeRemoteImages",
+                    false,
+                    "Download pasted remote images locally into the image folder. 粘贴网络图片时自动本地化下载。",
+                ),
+                e(
+                    "dropFileAction",
+                    Some(DropFileAction::Open.name()),
+                    enum_names(&DropFileAction::ALL, DropFileAction::name),
+                    "Default action when dropping non-image files into Markdown: open, insertLink, or ask. 拖入普通文件动作。",
+                ),
+                e(
+                    "textWidth",
+                    Some(TextWidth::Standard.name()),
+                    enum_names(&TextWidth::ALL, TextWidth::name),
+                    "Markdown reading/editing column width preset: narrow, standard, wide, or full. 正文栏宽预设（窄/标准/宽/全宽）。",
+                ),
+            ],
+        ),
+        (
+            "update",
+            "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
+            vec![
+                b(
+                    "autoCheck",
+                    true,
+                    "Automatically check for Plinth updates. 自动检查更新。",
+                ),
+                e(
+                    "channel",
+                    Some(UpdateChannel::Stable.name()),
+                    enum_names(&UpdateChannel::ALL, UpdateChannel::name),
+                    "Update release channel: stable or beta. 更新通道：稳定版或测试版。",
+                ),
+            ],
+        ),
+        (
+            "terminal",
+            "Integrated terminal and external terminal launcher settings. 内置终端与外部终端设置。",
+            vec![
+                s(
+                    "external",
+                    None,
+                    "External terminal application path/name when launching externally. 外部终端程序。",
+                ),
+                b(
+                    "enabled",
+                    false,
+                    "Enable the built-in integrated terminal module. 启用内置终端模块。",
+                ),
+                s("font", None, "Terminal monospace font family. 终端字体。"),
+                n(
+                    "size",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::EDITOR_SIZE_RANGE,
+                    "Terminal font size in points (8–32). 终端字号（8–32）。",
+                ),
+                s(
+                    "shell",
+                    None,
+                    "Custom shell command for new terminal tabs. 新建终端运行的 Shell 命令。",
+                ),
+                b(
+                    "shellIntegration",
+                    true,
+                    "Enable OSC shell integration (cwd/command status). 启用终端 Shell 集成。",
+                ),
+                b(
+                    "confirmClose",
+                    true,
+                    "Confirm before closing terminal tabs with running commands. 关闭运行中终端前确认。",
+                ),
+                b(
+                    "prompt",
+                    true,
+                    "Enable shell prompt integration markers. 启用提示符标记。",
+                ),
+                b(
+                    "copyOnSelect",
+                    false,
+                    "Automatically copy terminal selection to clipboard. 终端选中即复制。",
+                ),
+                b(
+                    "boldIsBright",
+                    false,
+                    "Render bold ANSI text with bright palette colors. 终端粗体文本使用高亮色。",
+                ),
+                b(
+                    "verticalTabs",
+                    false,
+                    "Place terminal tab list vertically on the side. 终端标签页竖向排列。",
+                ),
+                b(
+                    "applicationPriority",
+                    false,
+                    "Prioritize terminal app shortcuts over global app bindings. 终端应用内快捷键优先。",
+                ),
+                e(
+                    "position",
+                    Some("bottom"),
+                    vec!["bottom", "right"],
+                    "Integrated terminal dock position: bottom or right. 内置终端停靠位置（底部或右侧）。",
+                ),
+                n(
+                    "scrollback",
+                    ConfigValueKind::Integer,
+                    Some(10000.0),
+                    Config::SCROLLBACK_RANGE,
+                    "Maximum terminal scrollback lines (0–1000000). 终端回滚缓冲行数。",
+                ),
+                n(
+                    "minimumContrast",
+                    ConfigValueKind::Number,
+                    None,
+                    Config::CONTRAST_RANGE,
+                    "Minimum WCAG contrast ratio enforced for terminal text (0–21). 终端最低文字对比度。",
+                ),
+                e(
+                    "optionAsMeta",
+                    Some(OptionAsMeta::None.name()),
+                    enum_names(&OptionAsMeta::ALL, OptionAsMeta::name),
+                    "Which Option key acts as Meta in terminal (macOS): left, right, both, or none. 终端 Option 作为 Meta 键设置。",
+                ),
+            ],
+        ),
+        (
+            "network",
+            "Network proxy configuration for updates, remote images, and sync. 网络与代理设置。",
+            vec![
+                b(
+                    "systemProxy",
+                    true,
+                    "Use operating system HTTP/HTTPS proxy settings. 跟随系统代理。",
+                ),
+                s(
+                    "proxy",
+                    None,
+                    "Manual HTTP/SOCKS proxy URL (e.g. http://127.0.0.1:7890). 手动代理地址。",
+                ),
+            ],
+        ),
+        (
+            "keyboard",
+            "Custom keyboard shortcut overrides. 快捷键自定义映射。",
+            vec![
+                deprecated(
+                    "keymap",
+                    ConfigValueKind::String,
+                    "Deprecated and ignored (legacy keymap preset). 已废弃，忽略保留。",
+                ),
+                Spec {
+                    key: "shortcuts",
+                    kind: ConfigValueKind::ShortcutsMap,
+                    description: "Map of command IDs to shortcut key sequences (empty array unbinds). 命令 ID 到快捷键序列数组的映射。",
+                    default_value: None,
+                    enum_values: Vec::new(),
+                    range: None,
+                    deprecated: false,
+                },
+            ],
+        ),
+        (
+            "format",
+            "External formatter and fixer commands on save. 保存时自动格式化与修复设置。",
+            vec![
+                b(
+                    "onSave",
+                    false,
+                    "Run configured formatter on save. 保存时自动格式化。",
+                ),
+                arr(
+                    "onSaveExclude",
+                    "Language IDs excluded from format-on-save. 不参与保存自动格式化的语言列表。",
+                ),
+                map(
+                    "commands",
+                    "Per-language custom formatter command strings. 各语言格式化命令映射。",
+                ),
+                b(
+                    "fixOnSave",
+                    false,
+                    "Run fix commands before formatting on save. 保存时先执行自动修复。",
+                ),
+                map(
+                    "fixCommands",
+                    "Per-language custom fix command strings. 各语言修复命令映射。",
+                ),
+            ],
+        ),
+        (
+            "attribution",
+            "AI content attribution tracking and highlight visibility. AI 内容归属记录与视觉高亮设置。",
+            vec![
+                b(
+                    "enabled",
+                    true,
+                    "Track AI/external agent edits in .plinth/attribution/ and .plinth/history/. 启用 AI 内容归属追踪与记录。",
+                ),
+                b(
+                    "showHighlights",
+                    false,
+                    "Visually dim AI-authored spans in the editor (iA Writer style). 在编辑区淡化显示 AI 归属文字（默认关闭，检测到 AI 改动时可一键开启）。",
+                ),
+            ],
+        ),
+        (
+            "import",
+            "Default behavior when importing Notion, Feishu, Docx, HTML, or Markdown. 导入默认策略。",
+            vec![
+                b(
+                    "localizeImages",
+                    true,
+                    "Download external images locally during document import. 导入时自动下载外链图片到本地。",
+                ),
+                b(
+                    "openAfter",
+                    true,
+                    "Open the destination folder after import finishes. 导入完成后自动打开目录。",
+                ),
+            ],
+        ),
+        (
+            "export",
+            "PDF, HTML, PNG, and clean Markdown export defaults. PDF / HTML / 长图 / Markdown 导出默认设置。",
+            vec![
+                e(
+                    "pdfPageSize",
+                    Some(PdfPageSize::A4.name()),
+                    enum_names(&PdfPageSize::ALL, PdfPageSize::name),
+                    "Default PDF page size: a4, letter, or a5. 导出 PDF 纸张尺寸。",
+                ),
+                b(
+                    "htmlInlineAssets",
+                    true,
+                    "Inline CSS and images into exported single-file HTML. 导出 HTML 时内联样式与图片。",
+                ),
+                b(
+                    "pdfIncludeOutline",
+                    true,
+                    "Include PDF bookmark outline (/Outlines). 导出 PDF 包含书签目录大纲。",
+                ),
+                b(
+                    "pdfHeaderFooter",
+                    true,
+                    "Include page numbers/headers/footers in exported PDF. 导出 PDF 显示页眉页脚与页码。",
+                ),
+                e(
+                    "imageScale",
+                    Some(ExportImageScale::TwoX.name()),
+                    enum_names(&ExportImageScale::ALL, ExportImageScale::name),
+                    "Pixel scale factor for PNG export: 1x, 2x, or 3x. 导出 PNG 长图缩放倍率。",
+                ),
+                b(
+                    "markdownWikilinksToRelative",
+                    true,
+                    "Convert [[WikiLinks]] to standard relative Markdown links on export. 导出 Markdown 时将双链转为相对路径链接。",
+                ),
+                e(
+                    "afterAction",
+                    Some(ExportAfterAction::None.name()),
+                    enum_names(&ExportAfterAction::ALL, ExportAfterAction::name),
+                    "Action after export succeeds: none, reveal, or open. 导出完成后的默认动作。",
+                ),
+                e(
+                    "markdownFrontMatter",
+                    Some(FrontMatterExport::Keep.name()),
+                    enum_names(&FrontMatterExport::ALL, FrontMatterExport::name),
+                    "How exported Markdown handles YAML front matter: keep or strip. 导出 Markdown 时 Front Matter 处理方式。",
+                ),
+                s(
+                    "pandocPath",
+                    None,
+                    "Custom Pandoc executable path (auto-detected on PATH if unset). 外部 Pandoc 可执行文件路径。",
+                ),
+            ],
+        ),
+        (
+            "sync",
+            "External disk conflict resolution policy. 外部修改冲突处理偏好。",
+            vec![e(
+                "conflictPolicy",
+                Some(SyncConflictPolicy::AutoMerge.name()),
+                enum_names(&SyncConflictPolicy::ALL, SyncConflictPolicy::name),
+                "Conflict policy when disk and editor both change: auto-merge or always-ask. 外部冲突合并策略。",
+            )],
+        ),
+        (
+            "experimental",
+            "Experimental feature module gates. 实验性功能模块开关。",
+            vec![
+                b(
+                    "agent",
+                    true,
+                    "Enable Agent Connector, CLI integration, and AI attribution features. 启用连接 Agent 与 AI 归属模块。",
+                ),
+                b(
+                    "extensions",
+                    false,
+                    "Enable local L0 extension/plugin system (Beta). 启用本地扩展与插件体系（Beta）。",
+                ),
+            ],
+        ),
+    ]
+}
+
+pub(super) fn top_level_specs() -> Vec<Spec> {
+    vec![
+        s(
+            "$schema",
+            None,
+            "Optional JSON Schema reference URL or local path for editor validation and external agents. 可选的 JSON Schema 地址。",
+        ),
+        e(
+            "theme",
+            Some(ThemeChoice::Auto.name()),
+            enum_names(&ThemeChoice::ALL, ThemeChoice::name),
+            "Appearance mode: auto (follow OS), light, or dark. 配色外观模式：跟随系统、浅色、深色。",
+        ),
+        s(
+            "lightTheme",
+            Some("paper"),
+            "Theme ID/name used in light appearance. 浅色外观使用的主题名称。",
+        ),
+        s(
+            "darkTheme",
+            Some("ember"),
+            "Theme ID/name used in dark appearance. 深色外观使用的主题名称。",
+        ),
+        e(
+            "language",
+            Some("auto"),
+            vec!["auto", "en-US", "zh-CN"],
+            "UI language: auto, en-US, or zh-CN. 界面语言：自动、英文、简体中文。",
+        ),
+    ]
+}

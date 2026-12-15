@@ -22,6 +22,8 @@ pub(crate) struct AttributionState {
     pub(crate) project_show_highlights: Option<bool>,
     /// 用户在当前会话中临时隐藏归属视觉标记的文档集合。
     pub(crate) doc_hidden: HashSet<DocumentId>,
+    /// 已发出过“检测到 AI 改动”轻提示的 `(文档 ID, 指纹)`，避免重复刷屏。
+    pub(crate) ai_prompted_docs: HashSet<(DocumentId, String)>,
     /// 最近一次普通粘贴对应的文档、版本号与插入字符范围，供「将刚粘贴内容标为 AI」快速切换。
     pub(crate) last_paste: Option<(DocumentId, u64, Range<usize>)>,
 }
@@ -123,24 +125,24 @@ impl App {
         self.config.experimental_agent != Some(false)
     }
 
-    /// 当前是否启用了 AI 归属记录与能力（需先启用实验性 Agent 模块，且项目配置优先于用户配置）。
+    /// 当前是否启用了 AI 归属记录与能力（默认开启；可通过项目或全局配置显式关闭）。
     pub(crate) fn attribution_enabled(&self) -> bool {
         self.agent_enabled()
             && self
                 .attribution
                 .project_enabled
                 .or(self.config.attribution_enabled)
-                .unwrap_or(false)
+                .unwrap_or(true)
     }
 
-    /// 文档 `id` 当前是否应绘制 AI 归属视觉标记。
+    /// 文档 `id` 当前是否应绘制 AI 归属视觉标记（默认关闭，检测到 AI 改动时提示用户按需开启）。
     pub(crate) fn attribution_highlights_visible(&self, id: DocumentId) -> bool {
         self.attribution_enabled()
             && self
                 .attribution
                 .project_show_highlights
                 .or(self.config.attribution_show_highlights)
-                .unwrap_or(true)
+                .unwrap_or(false)
             && !self.attribution.doc_hidden.contains(&id)
     }
 
@@ -169,8 +171,38 @@ impl App {
             return;
         };
         let loaded = AttributionDocument::load_for_file(&layout, &rel, &text);
+        let hint_author = loaded
+            .as_ref()
+            .filter(|d| !d.map.spans().is_empty())
+            .and_then(|d| {
+                if self.attribution_highlights_visible(id)
+                    || !self
+                        .attribution
+                        .ai_prompted_docs
+                        .insert((id, d.fingerprint.clone()))
+                {
+                    return None;
+                }
+                let span = d
+                    .map
+                    .spans()
+                    .iter()
+                    .find(|s| s.contributor.kind == ContributorKind::Ai)
+                    .or_else(|| d.map.spans().first())?;
+                Some(match (&span.contributor.agent, &span.contributor.model) {
+                    (Some(a), Some(m)) => format!("{a} · {m}"),
+                    (Some(a), None) => a.clone(),
+                    (None, Some(m)) => m.clone(),
+                    (None, None) => "AI".to_owned(),
+                })
+            });
         if let Some(doc) = self.editor.document_mut(id) {
             doc.set_attribution(loaded.map(|d| d.map).unwrap_or_default());
+        }
+        if let Some(author) = hint_author
+            && self.editor.active().is_some_and(|d| d.id == id)
+        {
+            self.flash(t!("editor-attribution-detected-hint", author = author));
         }
     }
 
@@ -220,15 +252,16 @@ impl App {
         }
     }
 
-    /// 切换 AI 归属展示（全局未开启时先开启并加载当前工作区归属，已开启时切换当前文档显隐）。
+    /// 切换 AI 归属展示（全局未开启时先开启并加载当前工作区归属，已开启时切换高亮显隐）。
     pub(in crate::app) fn toggle_attribution_display(&mut self) {
         if !self.agent_enabled() {
             return;
         }
         if !self.attribution_enabled() {
             self.config.attribution_enabled = Some(true);
-            if self.config.attribution_show_highlights.is_none() {
-                self.config.attribution_show_highlights = Some(true);
+            self.config.attribution_show_highlights = Some(true);
+            if let Some(id) = self.editor.active().map(|d| d.id) {
+                self.attribution.doc_hidden.remove(&id);
             }
             self.save_config();
             let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
@@ -243,16 +276,22 @@ impl App {
         let Some(id) = self.editor.active().map(|d| d.id) else {
             return;
         };
-        let hidden = if self.attribution.doc_hidden.remove(&id) {
-            false
-        } else {
+        let currently_visible = self.attribution_highlights_visible(id);
+        let shown = !currently_visible;
+        if shown {
+            self.attribution.doc_hidden.remove(&id);
+            self.config.attribution_show_highlights = Some(true);
+            self.save_config();
+        } else if self.attribution.project_show_highlights == Some(true) {
             self.attribution.doc_hidden.insert(id);
-            true
-        };
-        self.flash(if hidden {
-            t!("editor-attribution-hidden")
         } else {
+            self.config.attribution_show_highlights = Some(false);
+            self.save_config();
+        }
+        self.flash(if shown {
             t!("editor-attribution-shown")
+        } else {
+            t!("editor-attribution-hidden")
         });
         self.request_redraw();
     }
@@ -438,15 +477,22 @@ impl App {
 
     /// 确保用户在主动使用 AI 标记动作时开启归属展示，避免标记后看不到视觉反馈。
     fn ensure_attribution_active(&mut self) {
+        let mut save = false;
         if !self.attribution_enabled() {
             self.config.attribution_enabled = Some(true);
-            if self.config.attribution_show_highlights.is_none() {
-                self.config.attribution_show_highlights = Some(true);
-            }
-            self.save_config();
+            save = true;
         }
         if let Some(id) = self.editor.active().map(|d| d.id) {
             self.attribution.doc_hidden.remove(&id);
+            if !self.attribution_highlights_visible(id)
+                && self.attribution.project_show_highlights != Some(false)
+            {
+                self.config.attribution_show_highlights = Some(true);
+                save = true;
+            }
+        }
+        if save {
+            self.save_config();
         }
     }
 }

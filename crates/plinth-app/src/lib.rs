@@ -228,6 +228,8 @@ pub fn run() {
     ));
     app.sync_update_channel();
     app.store.config_path = config_path;
+    #[cfg(not(target_arch = "wasm32"))]
+    app.ensure_config_watcher();
     app.editor.diff_unified = app.config.diff_inline == Some(true);
     app.state = state;
     app.restore_panel_width();

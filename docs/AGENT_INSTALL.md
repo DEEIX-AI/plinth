@@ -2,7 +2,7 @@
 
 These instructions are for an AI coding agent (Claude Code, Codex, Cursor, or another assistant) when a user asks to connect or install the Plinth skill and CLI. Follow the steps in order. Ask the user before modifying their shell profile.
 
-Plinth is a local-first Markdown writing workspace. Your notes stay standard `.md` files on disk, while the headless **`plinth-cli`** tool reads and writes workspace documents safely (with `--expect-rev` optimistic locking, local write locks, `--dry-run` diffs, and `--json` output) and keeps `.plinth/attribution/` sidecars synchronized. The `plinth` skill (`skills/plinth/`) teaches your agent how to use it.
+Plinth is a local-first Markdown writing workspace. Your notes stay standard `.md` files on disk, while **`plinth-cli`** adds what plain file tools cannot do on their own: querying & hot-reloading Plinth settings (`config schema/get/set`), jumping the desktop app to edited paragraphs (`open`), auditing & rolling back agent rounds (`.plinth/history/`), lossless YAML Front Matter (`props`), link-safe moving (`mv`), and keeping `.plinth/attribution/` sidecars synchronized. The `plinth` skill (`skills/plinth/`) teaches your agent how to use it without getting in the way of normal file editing.
 
 ---
 
@@ -78,6 +78,7 @@ Supported harnesses: `claude`, `codex`, `cursor`. Read `plinth-cli guide` for ex
 
 ```sh
 plinth-cli --version
+plinth-cli config schema --query indent --json
 plinth-cli ls --workspace <WORKSPACE_DIR> --json
 plinth-cli guide
 ```

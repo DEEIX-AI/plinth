@@ -297,3 +297,50 @@ fn attribution_byte_ranges_refresh_on_same_char_len_utf8_edit_and_annotation_sur
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn attribution_defaults_track_in_background_with_highlights_off_and_hint_on_ai_load() {
+    let dir = temp_dir("a2-defaults");
+    let note = dir.join("note.md");
+    let body = "Human intro. AI generated paragraph.";
+    std::fs::write(&note, body).unwrap();
+
+    let layout = WorkspaceLayout::new(&dir);
+    let mut map = plinth_core::attribution::AttributionMap::default();
+    map.record_external_diff(
+        "Human intro. ",
+        body,
+        plinth_core::attribution::Contributor {
+            kind: plinth_core::attribution::ContributorKind::Ai,
+            agent: Some("claude-code".into()),
+            model: Some("claude-sonnet-4-5".into()),
+            vendor: Some("anthropic".into()),
+        },
+        Some("sess-a2".into()),
+        Some("2026-12-15T00:00:00Z".into()),
+    );
+    AttributionDocument::save_for_file(&layout, "note.md", body, &map).unwrap();
+
+    let mut app = test_app();
+    app.open_path(&dir);
+    app.open_path(&note);
+    let doc_id = app.editor.active().unwrap().id;
+
+    // Background recording is ON by default, visual dimming is OFF by default.
+    assert!(app.attribution_enabled());
+    assert!(!app.attribution_highlights_visible(doc_id));
+    assert!(
+        app.notice
+            .text
+            .as_deref()
+            .is_some_and(|m| m.contains("claude-code")),
+        "expected gentle hint mentioning claude-code, got {:?}",
+        app.notice.text
+    );
+
+    // Toggling display switches visual highlights ON cleanly.
+    assert!(app.run_action(Action::ToggleAttribution));
+    assert!(app.attribution_highlights_visible(doc_id));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

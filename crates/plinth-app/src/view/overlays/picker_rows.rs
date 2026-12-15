@@ -153,9 +153,13 @@ pub(super) fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
 
+        let right_text = match &entry.author_label {
+            Some(author) if !author.is_empty() => format!("{author} · {}", entry.size_label),
+            _ => entry.size_label.clone(),
+        };
         let right =
-            row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.size_label);
-        ui_text_small(frame, app, right, row, &entry.size_label, p.text_dim, clip);
+            row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, &right_text);
+        ui_text_small(frame, app, right, row, &right_text, p.text_dim, clip);
 
         let (in_time, in_preview) = app.local_history_matched(i);
         let at = (row.x + PICKER_TEXT_X, row);

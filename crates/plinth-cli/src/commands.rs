@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
-use plinth_config::{AttributionDocument, Json, WORKSPACE_DIR, WorkspaceLayout, WorkspaceLock};
+use plinth_config::{
+    AttributionDocument, HistoryMeta, Json, WORKSPACE_DIR, WorkspaceHistory, WorkspaceLayout,
+    WorkspaceLock,
+};
 use plinth_core::attribution::{AttributionMap, AttributionSpan, ContributorKind};
 use plinth_core::diff::line_hunks;
 
@@ -169,6 +172,11 @@ pub fn run(args: &[String]) -> Result<String> {
         "read" => cmd_read(&opts, tail),
         "write" => cmd_write(&opts, tail),
         "attr" => cmd_attr(&opts, tail),
+        "config" => crate::config_cmd::run(&opts, tail),
+        "open" => crate::open_cmd::run(&opts, tail),
+        "history" => crate::history_cmd::run(&opts, tail),
+        "props" => crate::props_cmd::run(&opts, tail),
+        "mv" => crate::mv_cmd::run(&opts, tail),
         "guide" => Ok(GUIDE.to_owned()),
         "help" => Ok(help_text()),
         other => Err(CliError::usage(format!("未知子命令：{other}"))),
@@ -506,16 +514,18 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
                 },
                 None,
             )
-        })
-        .filter(|identity| explicit_source.is_some() || identity.detected_ai_agent);
+        });
+    let ai_identity = identity
+        .as_ref()
+        .filter(|id| explicit_source.is_some() || id.detected_ai_agent);
     let existing = AttributionDocument::load_for_file(&layout, &norm, old_str).map(|doc| doc.map);
-    let updated = if let Some(identity) = identity {
+    let updated = if let Some(identity) = ai_identity {
         let mut map = existing.unwrap_or_default();
         map.record_external_diff(
             old_str,
             &final_text,
-            identity.contributor,
-            identity.conversation_id,
+            identity.contributor.clone(),
+            identity.conversation_id.clone(),
             Some(now_utc_iso8601()),
         );
         Some(map)
@@ -538,6 +548,24 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     } else {
         0
     };
+
+    let hist_meta = match identity {
+        Some(ref id) if explicit_source.is_some() || id.detected_ai_agent => {
+            id.to_history_meta(false, None)
+        }
+        _ => {
+            let mut m = HistoryMeta::human();
+            m.batch_id = identity.and_then(|id| id.conversation_id);
+            m
+        }
+    };
+    let _ = WorkspaceHistory::record_edit(
+        &layout,
+        &norm,
+        old_text.as_deref(),
+        Some(&final_text),
+        hist_meta,
+    );
 
     if opts.json {
         let out = Json::object([
@@ -862,14 +890,14 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         i += 1;
     }
 
-    let harness = harness.ok_or_else(|| {
-        CliError::usage(
-            "用法：plinth-cli attr hook --harness <claude|codex|cursor> [--event pre|post]",
-        )
-    })?;
-    if !matches!(harness.as_str(), "claude" | "codex" | "cursor") {
-        return Err(CliError::usage(format!("不支持的 --harness：{harness}")));
-    }
+    let harness = harness
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| {
+            CliError::usage(
+                "用法：plinth-cli attr hook --harness <claude|codex|cursor|NAME> [--event pre|post]",
+            )
+        })?;
 
     let mut stdin_buf = String::new();
     std::io::stdin()
@@ -943,12 +971,19 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             map.record_external_diff(
                 &baseline,
                 &current_text,
-                id.contributor,
-                id.conversation_id,
+                id.contributor.clone(),
+                id.conversation_id.clone(),
                 Some(now_utc_iso8601()),
             );
             AttributionDocument::save_for_file(&layout, &norm, &current_text, &map)
                 .map_err(CliError::io)?;
+            let _ = WorkspaceHistory::record_edit(
+                &layout,
+                &norm,
+                (!baseline.is_empty()).then_some(baseline.as_str()),
+                Some(&current_text),
+                id.to_history_meta(false, None),
+            );
 
             if opts.json {
                 let out = Json::object([
@@ -986,6 +1021,22 @@ fn takes_subcommand_value(flag: &str) -> bool {
             | "--before"
             | "--harness"
             | "--event"
+            | "--section"
+            | "--query"
+            | "--line"
+            | "--col"
+            | "--heading"
+            | "--match"
+            | "--by"
+            | "--batch"
+            | "--limit"
+            | "--take"
+            | "--set"
+            | "--add"
+            | "--remove"
+            | "--rename"
+            | "--unset"
+            | "--type"
     )
 }
 
@@ -1004,7 +1055,7 @@ fn hook_lock_timeout() -> Duration {
     configured_lock_timeout(HOOK_LOCK_TIMEOUT)
 }
 
-fn acquire_workspace_lock(layout: &WorkspaceLayout) -> Result<WorkspaceLock> {
+pub(crate) fn acquire_workspace_lock(layout: &WorkspaceLayout) -> Result<WorkspaceLock> {
     acquire_workspace_lock_with_timeout(layout, configured_lock_timeout(DEFAULT_LOCK_TIMEOUT))
 }
 
@@ -1069,14 +1120,14 @@ fn read_stdin() -> Result<String> {
     Ok(buf)
 }
 
-fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String> {
+pub(crate) fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String> {
     *index += 1;
     args.get(*index)
         .cloned()
         .ok_or_else(|| CliError::usage(format!("{flag} 需要参数值")))
 }
 
-fn is_markdown_path(path: &Path) -> bool {
+pub(crate) fn is_markdown_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
@@ -1209,7 +1260,7 @@ fn format_span_summary(span: &AttributionSpan) -> String {
     )
 }
 
-fn now_utc_iso8601() -> String {
+pub(crate) fn now_utc_iso8601() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -1251,11 +1302,30 @@ plinth-cli — Plinth 本地 Markdown 工作区与 AI 归属命令行工具
   write <FILE> (--text STR|--stdin|--from PATH)
         [--expect-rev REV] [--dry-run]
         [--source human|ai|quote|mixed] [--agent NAME] [--model ID] [--vendor NAME]
+  config path                         输出全局与工作区配置文件路径
+  config schema [--section S] [--query KW]
+                                      输出或检索 config.json JSON Schema
+  config get [KEY]                    读取配置项当前值与默认值
+  config set <KEY> <VAL> [--dry-run]  校验并修改配置项（桌面端热重载生效）
+  config unset <KEY> [--dry-run]      移除配置项恢复默认值
+  open <FILE>[:LINE[:COL]] [--line N] [--col N] [--heading TEXT] [--match TEXT] [--dry-run]
+                                      拉起桌面端打开文件并跳转到指定位置
+  history log [FILE] [--by WHO] [--batch ID] [--limit N]
+                                      查看工作区轻量版本历史（含作者与批次）
+  history show <EVENT_ID|@0>          查看某次历史改动的行级差异
+  history diff <FILE> [FROM [TO]]     比较文件两个历史版本或当前工作区差异
+  history blame <FILE>                查看文件逐行最后修改者与模型
+  history revert (<EVENT_ID|@0> | --batch ID) [--take FILE]... [--dry-run]
+                                      按事件或 Agent 批次撤回改动（自动三方合并）
+  props <FILE> [--set K=V]... [--type K=T]... [--add K=ITEM]... [--remove K=ITEM]... [--rename OLD=NEW]... [--unset K]... [--expect-rev REV] [--dry-run]
+                                      无损读写 YAML Front Matter 属性
+  mv <SRC> <DST> [--no-update-links] [--dry-run]
+                                      移动/重命名文档并自动修补全库双链与相对链接
   attr status <FILE>                  查看文档 AI 归属统计与区间
   attr mark <FILE> (--lines|--chars|--all) [--source ai|quote|mixed] [--agent ...] [--model ...]
   attr record <FILE> [--before PATH] [--source ai|quote|mixed] [--agent ...] [--model ...]
   attr clear <FILE> (--lines|--chars|--all)
-  attr hook --harness <claude|codex|cursor> [--event pre|post]
+  attr hook --harness <claude|codex|cursor|NAME> [--event pre|post]
   theme check DIR                     校验主题清单、对比度与字体文件
   theme init DIR --id ID --name NAME [--scheme light|dark|auto]
   theme list                          列出内置和已安装的主题

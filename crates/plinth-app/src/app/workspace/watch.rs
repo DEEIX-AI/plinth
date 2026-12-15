@@ -330,6 +330,7 @@ impl App {
         let mut reencoded = Vec::new();
         let mut taken = Vec::new();
         let mut attr_reload_ids = Vec::new();
+        let mut external_history_records = Vec::new();
         let active = self.editor.active().map(|d| d.id);
         let revision = self.editor.active().map(|doc| (doc.id, doc.revision));
         let auto_merge_conflict = self.config.sync_conflict_policy.unwrap_or_default()
@@ -395,14 +396,17 @@ impl App {
             // 光标在其他位置时不移动。
             let at_end = doc.selection.is_empty()
                 && doc.text().line_of(doc.selection.head) + 1 == doc.text().line_count();
+            let before_text = doc.text().rope().map(|r| r.to_string());
             match doc.apply_reread(read) {
                 Ok(DiskChange::Reloaded) => {
                     report.reloaded.push(doc.name().into_owned());
                     attr_reload_ids.push(id);
+                    external_history_records.push((id, before_text));
                 }
                 Ok(DiskChange::Appended) => {
                     report.changed = true;
                     attr_reload_ids.push(id);
+                    external_history_records.push((id, before_text));
                     if at_end {
                         doc.selection = Selection::point(doc.text().end_pos());
                         report.follow |= active == Some(id);
@@ -427,6 +431,9 @@ impl App {
         }
         for id in attr_reload_ids {
             self.load_document_attribution(id);
+        }
+        for (id, before_text) in external_history_records {
+            self.record_external_workspace_history(id, before_text.as_deref());
         }
         if self.editor.active().map(|doc| (doc.id, doc.revision)) != revision {
             use crate::app::Drag;

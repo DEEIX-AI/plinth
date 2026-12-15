@@ -408,3 +408,154 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn schema_field_is_accepted_and_preserved() {
+    let dir = std::env::temp_dir().join(format!("plinth-config-schema-key-{}", std::process::id()));
+    let path = dir.join("config.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = r#"{"$schema": "https://plinth.dev/schemas/config-v1.schema.json", "markdown": {"firstLineIndent": 4}}"#;
+    std::fs::write(&path, raw).unwrap();
+
+    let (mut config, problems) = Config::load_from(&path);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.markdown_first_line_indent, Some(4));
+
+    let base = config.clone();
+    config.word_wrap = Some(true);
+    config.save_to(&path, &base).unwrap();
+    let saved_text = std::fs::read_to_string(&path).unwrap();
+    let saved_json = Json::parse(&saved_text).unwrap();
+    assert_eq!(
+        saved_json
+            .as_object()
+            .and_then(|o| o.get("$schema"))
+            .and_then(Json::as_str),
+        Some("https://plinth.dev/schemas/config-v1.schema.json")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
+    let entries = config_schema_entries();
+    let schema = config_json_schema();
+    let props = schema
+        .as_object()
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .expect("schema must have top-level properties");
+
+    for &(sec, fields) in Config::SECTIONS {
+        let sec_props = props
+            .get(sec)
+            .and_then(Json::as_object)
+            .and_then(|o| o.get("properties"))
+            .and_then(Json::as_object)
+            .unwrap_or_else(|| panic!("missing schema section {sec}"));
+        for field in fields {
+            assert!(
+                sec_props.contains_key(field.key),
+                "schema missing field {sec}.{}",
+                field.key
+            );
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.section == Some(sec) && e.key == field.key),
+                "entries missing field {sec}.{}",
+                field.key
+            );
+        }
+    }
+    for field in Config::TOP_LEVEL {
+        assert!(
+            props.contains_key(field.key),
+            "schema missing top-level field {}",
+            field.key
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.section.is_none() && e.key == field.key),
+            "entries missing top-level field {}",
+            field.key
+        );
+    }
+    assert!(props.contains_key("$schema"));
+
+    let committed = include_str!("../../../../docs/schemas/config-v1.schema.json");
+    let generated = format!("{}\n", schema.write(0));
+    assert_eq!(
+        committed, generated,
+        "docs/schemas/config-v1.schema.json is out of date with Config schema"
+    );
+}
+
+#[test]
+fn dot_path_get_set_and_unset_validate_and_preserve_neighbors() {
+    let dir = std::env::temp_dir().join(format!("plinth-config-dotpath-{}", std::process::id()));
+    let path = dir.join("config.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // dry_run does not create file
+    let dry = Config::set_value_in_file(
+        &path,
+        "markdown.firstLineIndent",
+        Some(Json::Number(4.0)),
+        true,
+    )
+    .unwrap();
+    assert!(dry.dry_run);
+    assert!(!path.exists());
+
+    // real set
+    let res = Config::set_value_in_file(
+        &path,
+        "markdown.firstLineIndent",
+        Some(Json::Number(4.0)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(res.new_value, Some(Json::Number(4.0)));
+    let (cfg, problems) = Config::load_from(&path);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        cfg.get_value_at("markdown.firstLineIndent").unwrap(),
+        Some(Json::Number(4.0))
+    );
+
+    // invalid values rejected
+    assert!(matches!(
+        Config::set_value_in_file(
+            &path,
+            "markdown.firstLineIndent",
+            Some(Json::Number(4.5)),
+            false
+        ),
+        Err(ConfigEditError::InvalidValue(_))
+    ));
+    assert!(matches!(
+        Config::set_value_in_file(
+            &path,
+            "markdown.firstLineIndent",
+            Some(Json::Number(10.0)),
+            false
+        ),
+        Err(ConfigEditError::InvalidValue(_))
+    ));
+    assert!(matches!(
+        Config::set_value_in_file(&path, "markdown.noSuchKey", Some(Json::Bool(true)), false),
+        Err(ConfigEditError::UnknownKey(_))
+    ));
+
+    // unset cleans up section when empty
+    Config::set_value_in_file(&path, "markdown.firstLineIndent", None, false).unwrap();
+    let (cfg, _) = Config::load_from(&path);
+    assert_eq!(cfg.markdown_first_line_indent, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

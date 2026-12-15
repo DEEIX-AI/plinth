@@ -6,7 +6,7 @@
 //! 3. 进程环境变量嗅探（`PLINTH_*`、`CLAUDECODE`、`CODEX_*`、`CURSOR_*`）；
 //! 4. 兜底为 `"external-cli"`。
 
-use plinth_config::Json;
+use plinth_config::{HistoryAuthorKind, HistoryMeta, Json};
 use plinth_core::attribution::{Contributor, ContributorKind};
 
 /// 解析原生 Hook 传入的 `stdin` JSON 后提取的上下文信息。
@@ -65,6 +65,24 @@ pub struct ResolvedIdentity {
     pub detected_ai_agent: bool,
 }
 
+impl ResolvedIdentity {
+    /// 转为写入 `.plinth/history/` 所需的作者与批次上下文。
+    pub fn to_history_meta(&self, is_human: bool, fallback_batch: Option<String>) -> HistoryMeta {
+        if is_human {
+            let mut meta = HistoryMeta::human();
+            meta.batch_id = self.conversation_id.clone().or(fallback_batch);
+            meta
+        } else {
+            let mut meta = HistoryMeta::from_contributor(
+                &self.contributor,
+                self.conversation_id.clone().or(fallback_batch),
+            );
+            meta.author = HistoryAuthorKind::Ai;
+            meta
+        }
+    }
+}
+
 /// 显式 CLI 身份覆盖参数。
 #[derive(Debug, Clone, Default)]
 pub struct ExplicitIdentity<'a> {
@@ -89,6 +107,7 @@ pub fn resolve_identity(
     let env_agent = non_empty_env("PLINTH_AGENT");
     let env_model = non_empty_env("PLINTH_MODEL");
     let env_vendor = non_empty_env("PLINTH_VENDOR");
+    let env_batch = non_empty_env("PLINTH_BATCH");
     let env_conv = non_empty_env("PLINTH_CONVERSATION_ID");
 
     let (sniffed_agent, sniffed_model, sniffed_conv) = sniff_agent_env();
@@ -112,6 +131,7 @@ pub fn resolve_identity(
         .or(sniffed_model);
 
     let conversation_id = clean_opt(explicit.conversation_id)
+        .or(env_batch)
         .or_else(|| hook.and_then(|h| clean_opt(h.conversation_id.as_deref())))
         .or(env_conv)
         .or(sniffed_conv);

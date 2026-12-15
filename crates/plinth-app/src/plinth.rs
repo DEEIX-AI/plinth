@@ -936,7 +936,7 @@ impl Plinth {
                                 app.set_activation(Some(tok));
                             }
                             if let Some(line) = target.line {
-                                app.jump_to(line, target.col.unwrap_or(0), 0);
+                                app.jump_to_with_pulse(line, target.col.unwrap_or(0), 0);
                             }
                         }
                     }
@@ -1192,6 +1192,8 @@ impl Plinth {
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config);
         app.store.config_path = template.config_path;
+        #[cfg(not(target_arch = "wasm32"))]
+        app.ensure_config_watcher();
         app.state = (template.state_path.as_deref())
             .map(State::load_from)
             .unwrap_or_default();

@@ -24,6 +24,8 @@ pub(super) const OUTLINE_GLIDE: Duration = Duration::from_millis(220);
 ///
 /// 长于 [`SCROLL_GLIDE`]：滚动结束后高亮仍持续约 475 ms，跳转距离很近时同样能看清落点。
 pub(super) const DIFF_PULSE: Duration = Duration::from_millis(600);
+/// 外部通过 `plinth://file/...` 或 CLI 跳转到指定行时目标行的高亮脉冲时长。
+pub(crate) const JUMP_PULSE: Duration = Duration::from_millis(1400);
 /// 代码折叠、展开的动画时长，取 [`TREE_ANIMATION`]，使两种展开收起的节奏统一。
 pub(super) const FOLD_ANIMATION: Duration = TREE_ANIMATION;
 /// `⌘P` 面板高度变化的动画时长，取 [`TREE_ANIMATION`]。
@@ -379,6 +381,9 @@ impl App {
         if self.diff.pulse.is_some_and(|c| c.done()) {
             self.diff.pulse = None;
         }
+        if self.motion.jump_pulse.is_some_and(|(_, _, c)| c.done()) {
+            self.motion.jump_pulse = None;
+        }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
         settle(&mut self.settings.motion, |m| m.1);
@@ -511,6 +516,7 @@ impl App {
             || self.notice.leaving.is_some()
             || (self.notice.action.as_ref()).is_some_and(|action| action.in_progress())
             || self.diff.pulse.is_some()
+            || self.motion.jump_pulse.is_some()
             || self.panels.sidebar.view_slide.is_some()
             || self.settings.motion.is_some()
             || self.overlays.picker.card.motion.is_some()
@@ -710,6 +716,8 @@ pub(crate) struct Motions {
     pub fold_motion: Option<FoldMotion>,
     /// 差异标签中未改动内容折叠、展开的过渡。
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
+    /// 外部唤起跳转定位时目标行的脉冲高亮（`(文档 ID, 0-based 行号, 时钟)`）。
+    pub(crate) jump_pulse: Option<(DocumentId, usize, Clock)>,
     /// 编辑器主光标（纯文本与所见即所得预览共用）的平滑滑行插值状态。
     pub(crate) caret_glide: std::cell::Cell<CaretGlide>,
     /// 快速打开（`⌘P`）选中高亮条的平滑滑动状态。

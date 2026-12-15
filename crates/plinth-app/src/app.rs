@@ -137,6 +137,9 @@ pub enum UserEvent {
     /// 用户主题目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ThemeFilesChanged,
+    /// 用户全局配置文件 `config.json` 在磁盘上发生了外部变化。
+    #[cfg(not(target_arch = "wasm32"))]
+    ConfigFileChanged,
     /// 用户扩展目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
