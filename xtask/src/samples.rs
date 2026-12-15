@@ -24,7 +24,7 @@ pub fn samples() -> std::io::Result<()> {
     let dir = samples_dir();
     std::fs::create_dir_all(&dir)?;
 
-    let jobs: [(&str, Writer); 8] = [
+    let jobs: [(&str, Writer); 9] = [
         ("medium.rs", |p| write_source(p, 24_000)),
         ("large.rs", |p| write_source(p, 100_000)),
         ("huge.txt", |p| write_huge(p, 100)),
@@ -32,6 +32,21 @@ pub fn samples() -> std::io::Result<()> {
         ("minified.js", |p| write_minified(p, 5)),
         ("long.md", |p| write_markdown(p, 600)),
         ("long-list.md", write_long_list),
+        ("broken-links.md", |path| {
+            // 链接和段落同时增多时，逐条扫描全篇的绘制退化最明显。
+            let mut out = BufWriter::new(File::create(path)?);
+            for i in 0..5000 {
+                writeln!(
+                    out,
+                    "## 第 {i} 节\n\n段落与 **加粗内容**。[失效链接](missing.md)\n"
+                )?;
+                writeln!(
+                    out,
+                    "- 写作与代码\n- [ ] 复查第 {i} 处\n\n```rust\nlet n = {i};\n```\n"
+                )?;
+            }
+            out.flush()
+        }),
         ("extreme.md", write_extreme_markdown),
     ];
 

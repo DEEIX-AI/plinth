@@ -282,16 +282,12 @@ pub(super) fn draw_dimmed_directional(
     }
 }
 
-/// 绘制落在块间/文末空行槽位中的区间装饰（按当前视口范围查询，并跳过无需空行槽位绘制的 `Dimmed`）。
-pub(super) fn draw_decoration_gaps(
-    frame: &mut Frame<'_>,
+/// 取视口和相邻块的原文范围。脚注等块的显示顺序可能与原文不同。
+fn visible_mark_range(
     laid: &Laid,
-    decorations: &plinth_richtext::DecorationSet,
-    left: f32,
     origin_y: f32,
     clip: Rect,
-) {
-    use plinth_richtext::{DecorationKind, MarkStyle};
+) -> Option<plinth_richtext::ByteRange> {
     let count = laid.block_count();
     let (vis_start, vis_end) = if count == 0 {
         (0, usize::MAX)
@@ -314,10 +310,23 @@ pub(super) fn draw_decoration_gaps(
         }
         (vis_start, vis_end)
     };
-    if vis_start >= vis_end {
+    (vis_start < vis_end).then(|| plinth_richtext::ByteOffset::range(vis_start..vis_end))
+}
+
+/// 绘制落在块间/文末空行槽位中的区间装饰（按当前视口范围查询，并跳过无需空行槽位绘制的 `Dimmed`）。
+pub(super) fn draw_decoration_gaps(
+    frame: &mut Frame<'_>,
+    laid: &Laid,
+    decorations: &plinth_richtext::DecorationSet,
+    left: f32,
+    origin_y: f32,
+    clip: Rect,
+) {
+    use plinth_richtext::{DecorationKind, MarkStyle};
+    let Some(range) = visible_mark_range(laid, origin_y, clip) else {
         return;
-    }
-    for dec in decorations.in_range(plinth_richtext::ByteOffset::range(vis_start..vis_end)) {
+    };
+    for dec in decorations.in_range(range) {
         let DecorationKind::Mark { style } = dec.kind else {
             continue;
         };
@@ -506,6 +515,9 @@ fn build_widget_card<'a>(
 
 /// 在未被装饰层覆盖的失效链接（如纯图片链接）下方绘制错误色虚线。
 pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    if app.hits.markdown_links.is_empty() {
+        return;
+    }
     let color = app.palette.error.alpha(0.7);
     let mut covered: Vec<Rect> = Vec::new();
     if let Some(laid) = app.preview.markdown.session.layout.as_ref() {
@@ -513,15 +525,16 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
         let max = (app.preview.markdown.height - area.h).max(0.0);
         let scroll = app.preview.markdown.scroll().min(max);
         let origin_y = laid.origin_y(area.y, scroll);
-        for dec in app
-            .preview
-            .markdown
-            .session
-            .decorations
-            .in_layer(plinth_richtext::DecorationLayer::Diagnostic)
-        {
-            for rect in laid.mark_rects(plinth_richtext::ByteOffset::raw_range(&dec.range)) {
-                covered.push(Rect::new(left + rect.x, origin_y + rect.y, rect.w, rect.h));
+        // 每条诊断投影都要遍历排版块。只投影视口附近的标记，避免长文每帧做全篇交叉扫描。
+        if let Some(range) = visible_mark_range(laid, origin_y, area) {
+            let decorations = &app.preview.markdown.session.decorations;
+            for dec in decorations
+                .in_range(range)
+                .filter(|d| d.layer == plinth_richtext::DecorationLayer::Diagnostic)
+            {
+                for rect in laid.mark_rects(plinth_richtext::ByteOffset::raw_range(&dec.range)) {
+                    covered.push(Rect::new(left + rect.x, origin_y + rect.y, rect.w, rect.h));
+                }
             }
         }
     }

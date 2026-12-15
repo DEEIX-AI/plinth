@@ -1283,10 +1283,8 @@ impl App {
         self.write_document_with(id, to, quiet, false)
     }
 
-    /// 返回是否保存成功；行为与 [`App::write_document`] 相同，但 `background` 为 `true` 时在后台
-    /// 写出（见 `background_save.rs`），返回值表示是否已经开始写，保存结果在完成后再提示。
-    ///
-    /// 只有 `⌘S` 和自动保存使用后台写出：其他保存随后要关闭、提交，必须等写完。
+    /// 同步写入返回是否成功。仅 ⌘S 和自动保存允许后台写出，此时返回是否已受理，
+    /// 实际结果由 `background_save.rs` 处理。关闭和提交前必须等写完。
     pub(in crate::app) fn write_document_with(
         &mut self,
         id: DocumentId,
@@ -1298,8 +1296,7 @@ impl App {
         if self.frame.bench.silent() {
             return false;
         }
-        // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
-        // 两次写入不会先后颠倒。
+        // 保持写入顺序。后台请求排队，同步请求等上一次保存完成。
         if self.saving(id) {
             if background && to.is_none() {
                 self.disk.saves.queue(id, quiet);

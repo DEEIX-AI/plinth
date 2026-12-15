@@ -271,6 +271,20 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         push_metric(key, stats.p95, "ms", Some(budget));
     }
 
+    // 仅在显式执行 bench 时测量。让正文中的失效链接数量远大于视口内的数量。
+    let diagnostics = scroll_once(&exe, &dir.join("broken-links.md"), "live-typing")?;
+    println!(
+        "失效链接密集文档键入 p95（仅供参考）       {:>8.2}ms",
+        diagnostics.p95
+    );
+    diagnostics.print_phases();
+    push_metric(
+        "live_typing_broken_links_p95_ms",
+        diagnostics.p95,
+        "ms",
+        None,
+    );
+
     // 极端边界样本预览滚动（参考指标，跟踪宽大表格、深嵌套与密集公式的演进趋势）。
     let extreme = dir.join("extreme.md");
     if extreme.is_file() {
