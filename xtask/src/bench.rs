@@ -155,38 +155,27 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     println!();
     println!("{:<34} {:>10} {:>10}  结果", "指标", "实测", "预算");
 
-    let mut startup = Vec::with_capacity(runs);
-    for _ in 0..runs {
-        startup.push(startup_once(&exe, &large)?);
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    startup.sort_by(f64::total_cmp);
-    let median = startup[startup.len() / 2];
-    ok &= report(
-        &format!("启动中位数（{runs} 次，large.rs）"),
-        median,
-        BUDGET_STARTUP_MS,
-        "ms",
-    );
-    push_metric("startup_large_rs_ms", median, "ms", Some(BUDGET_STARTUP_MS));
-
-    // 大文件：启动时先建行索引，高亮从可见区域附近开始推算。
+    // 每种样本都遵循命令行指定的次数和启动间隔。
     for (name, key) in [
+        ("large.rs", "startup_large_rs_ms"),
         ("huge.txt", "startup_huge_txt_ms"),
         ("huge.rs", "startup_huge_rs_ms"),
     ] {
         let path = dir.join(name);
-        let mut times: Vec<f64> = (0..5)
-            .map(|_| startup_once(&exe, &path))
-            .collect::<Result<_, _>>()?;
+        let mut times = Vec::with_capacity(runs);
+        for _ in 0..runs {
+            times.push(startup_once(&exe, &path)?);
+            std::thread::sleep(Duration::from_millis(200));
+        }
         times.sort_by(f64::total_cmp);
+        let median = times[(runs - 1) / 2].midpoint(times[runs / 2]);
         ok &= report(
-            &format!("启动中位数（5 次，{name}）"),
-            times[2],
+            &format!("启动中位数（{runs} 次，{name}）"),
+            median,
             BUDGET_STARTUP_MS,
             "ms",
         );
-        push_metric(key, times[2], "ms", Some(BUDGET_STARTUP_MS));
+        push_metric(key, median, "ms", Some(BUDGET_STARTUP_MS));
     }
 
     // 各类滚动、按键与实时编辑出帧预算校验（按表统一测量、打印阶段分解并记录历史）。
