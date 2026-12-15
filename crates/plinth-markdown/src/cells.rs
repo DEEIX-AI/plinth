@@ -4,6 +4,7 @@
 //! 另外还处理插入、删除行和列，修改列的对齐方式（[`change`]）。切分只用当前原文（GFM 的
 //! 规则：`|` 分格，`\|` 不分；两头的 `|` 可有可无），不依赖解析结果，输入快于后台解析时也正确。
 
+use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 
 use memchr::{memchr, memrchr};
@@ -23,36 +24,16 @@ pub struct Cell {
 pub fn cells(line: &str) -> Vec<Cell> {
     let bytes = line.as_bytes();
     let mut pipes = Vec::new();
-    let mut formulas = super::math_source::table_formulas(line)
-        .into_iter()
-        .peekable();
+    let mut spans = super::math_source::table_spans(line).into_iter().peekable();
     let mut escaped = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'`' && !escaped {
-            let mut open_end = i + 1;
-            while open_end < bytes.len() && bytes[open_end] == b'`' {
-                open_end += 1;
-            }
-            let open_len = open_end - i;
-            if let Some(close_end) = find_closing_backticks(bytes, open_end, open_len) {
-                i = close_end;
-                escaped = false;
-                continue;
-            }
-            i = open_end;
-            escaped = false;
-            continue;
-        }
+    for (i, &b) in bytes.iter().enumerate() {
         if b == b'|' && !escaped {
-            while formulas.next_if(|formula| formula.end <= i).is_some() {}
-            if !formulas.peek().is_some_and(|formula| formula.contains(&i)) {
+            while spans.next_if(|span| span.end <= i).is_some() {}
+            if !spans.peek().is_some_and(|span| span.contains(&i)) {
                 pipes.push(i);
             }
         }
         escaped = b == b'\\' && !escaped;
-        i += 1;
     }
     let lead = line.len() - line.trim_start().len();
     let trail = line.trim_end().len();
@@ -160,6 +141,8 @@ pub struct Target {
     pub insert: Option<(usize, String)>,
     /// 插入之后要选中的单元格内容。
     pub select: Range<usize>,
+    /// 源码省略的目标列，仅在用户写入时补齐。此时 `select` 位于行尾。
+    pub missing_col: Option<usize>,
 }
 
 /// 返回光标在表格原文 `text` 的 `caret` 处（字节偏移）按 `step` 走到的单元格。
@@ -186,64 +169,89 @@ pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
             *start += line.len() + 1;
             Some((offset, line))
         });
-    step_in_rows(caret, step, (start, &text[start..end]), before, after)
+    let width = cells(text.lines().nth(1)?).len();
+    step_in_rows(
+        caret,
+        step,
+        (start, &text[start..end]),
+        before,
+        after,
+        width,
+        None,
+    )
 }
 
-/// 在当前行与惰性相邻行中走一步。`before` 从近到远向上，`after` 从近到远向下。
-/// 每行带相对于表格起点的字节偏移，可以包含行尾换行符。仅在离开当前行时读取相邻行。
+/// 在当前行与惰性相邻行中走一步，`width` 为分隔行声明的列数。
+/// 针对同一行尾的多个省略格，`missing_col` 提供当前的视觉列号。
 pub fn step_in_rows<S: AsRef<str>>(
     caret: usize,
     step: Step,
     (start, line): (usize, S),
-    mut before: impl Iterator<Item = (usize, S)>,
-    mut after: impl Iterator<Item = (usize, S)>,
+    before: impl Iterator<Item = (usize, S)>,
+    after: impl Iterator<Item = (usize, S)>,
+    width: usize,
+    missing_col: Option<usize>,
 ) -> Option<Target> {
-    let line = line.as_ref();
-    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.as_ref().trim_end_matches(['\r', '\n']);
     let offset = caret.checked_sub(start)?;
-    if offset > line.len() {
+    if width == 0 || offset > line.len() || line.trim().is_empty() || is_delimiter(line) {
         return None;
     }
-    let current = navigable_cells(line)?;
-    let col = current
-        .iter()
-        .position(|cell| offset <= cell.segment.end)
-        .unwrap_or(current.len() - 1);
-    let row_at = |(offset, row): (usize, S)| Some((offset, navigable_cells(row.as_ref())?));
-
-    let select = match step {
-        Step::Next if col + 1 < current.len() => cell_selection(&current, start, col + 1),
-        Step::Previous if col > 0 => cell_selection(&current, start, col - 1),
-        Step::Previous => before.find_map(&row_at).map_or_else(
-            || cell_selection(&current, start, 0),
-            |(offset, row)| cell_selection(&row, offset, row.len() - 1),
-        ),
-        Step::Next | Step::Down => {
-            let col = if step == Step::Down { col } else { 0 };
-            let Some((offset, row)) = after.find_map(row_at) else {
-                let line_end = start + line.trim_end_matches('\r').len();
-                return Some(append(line_end, current.len(), col));
-            };
-            cell_selection(&row, offset, col.min(row.len() - 1))
+    let current = cells(line);
+    let col = missing_col
+        .filter(|&col| col < width && col >= current.len())
+        .unwrap_or_else(|| column_at(&current, offset, width));
+    let end = start + line.len();
+    match step {
+        Step::Next if col + 1 < width => Some(target(&current, start, end, col + 1)),
+        Step::Previous if col > 0 => Some(target(&current, start, end, col - 1)),
+        Step::Previous => {
+            for (at, row) in before {
+                let line = row.as_ref().trim_end_matches(['\r', '\n']);
+                if !line.trim().is_empty() && !is_delimiter(line) {
+                    return Some(target(&cells(line), at, at + line.len(), width - 1));
+                }
+            }
+            Some(target(&current, start, end, 0))
         }
-    };
-    Some(Target {
-        insert: None,
-        select,
-    })
-}
-
-fn navigable_cells(line: &str) -> Option<Vec<Cell>> {
-    if line.trim().is_empty() || is_delimiter(line) {
-        return None;
+        Step::Next | Step::Down => {
+            let col = if step == Step::Down {
+                col.min(width - 1)
+            } else {
+                0
+            };
+            let mut append_at = end;
+            for (at, row) in after {
+                let line = row.as_ref().trim_end_matches(['\r', '\n']);
+                if line.trim().is_empty() {
+                    break;
+                }
+                if is_delimiter(line) {
+                    // A table with only a header still has a separator row.
+                    append_at = at + line.len();
+                    continue;
+                }
+                return Some(target(&cells(line), at, at + line.len(), col));
+            }
+            Some(append(append_at, width, col))
+        }
     }
-    let row = cells(line);
-    (!row.is_empty()).then_some(row)
 }
 
-fn cell_selection(row: &[Cell], offset: usize, col: usize) -> Range<usize> {
-    let content = &row[col].content;
-    offset + content.start..offset + content.end
+fn column_at(row: &[Cell], offset: usize, width: usize) -> usize {
+    // Immediately after the closing pipe a short row has a virtual next cell.
+    row.iter()
+        .position(|cell| offset <= cell.segment.end)
+        .unwrap_or_else(|| row.len().min(width.saturating_sub(1)))
+}
+
+fn target(row: &[Cell], start: usize, end: usize, col: usize) -> Target {
+    let content = row.get(col).map(|cell| &cell.content);
+    Target {
+        insert: None,
+        select: content.map_or(end..end, |range| start + range.start..start + range.end),
+        missing_col: content.is_none().then_some(col),
+    }
 }
 
 /// 在最后一行的换行符前插入同样多格的新行，光标移到第 `col` 格。
@@ -255,6 +263,7 @@ fn append(end: usize, cols: usize, col: usize) -> Target {
     Target {
         insert: Some((end, row)),
         select: caret..caret,
+        missing_col: None,
     }
 }
 
@@ -318,11 +327,11 @@ impl ParsedTable<'_> {
         }
         let row = here - usize::from(here > self.delim);
         let row_cells = cells(line);
-        let col = row_cells
-            .iter()
-            .position(|c| at <= c.segment.end)
-            .unwrap_or_else(|| row_cells.len().saturating_sub(1));
-        let content = &row_cells.get(col)?.content;
+        let col = column_at(&row_cells, at, cells(self.lines[self.delim]).len());
+        let Some(cell) = row_cells.get(col) else {
+            return Some((row, col, 0));
+        };
+        let content = &cell.content;
         Some((
             row,
             col,
@@ -391,9 +400,7 @@ pub fn change_at(text: &str, row: usize, col: usize, change: Change) -> Option<(
         return None;
     }
     let visual_row = row.min(parsed.visual.len() - 1);
-    let cols = cells(parsed.lines[parsed.delim])
-        .len()
-        .max(cells(parsed.lines[parsed.visual[visual_row]]).len());
+    let cols = cells(parsed.lines[parsed.delim]).len();
     if !matches!(change, Change::InsertColumnAt(_) | Change::InsertRowAt(_)) && col >= cols {
         return None;
     }
@@ -469,13 +476,11 @@ pub fn clear_cells(
     let mut out: Vec<String> = parsed.lines.iter().map(|l| (*l).to_owned()).collect();
     for r in rows {
         let line_idx = parsed.visual[r];
-        let line = &mut out[line_idx];
-        let row_cells = cells(line);
-        for c in cols.clone().rev() {
-            if let Some(cell) = row_cells.get(c) {
-                line.replace_range(cell.segment.clone(), "  ");
+        out[line_idx] = edit_row(parsed.lines[line_idx], *cols.end() + 1, |row| {
+            for c in cols.clone() {
+                row[c] = Cow::Borrowed("  ");
             }
-        }
+        });
     }
     let new = out.join("\n");
     let caret = cell_caret(&new, r0, c0).unwrap_or(0);
@@ -537,8 +542,10 @@ fn apply_change(
         ..
     } = parsed;
     let here = visual[visual_row];
-    let row_cells = cells(lines[here]);
-    let cols = cells(lines[delim]).len().max(row_cells.len());
+    let cols = cells(lines[delim]).len();
+    if col >= cols {
+        return None;
+    }
     let mut out: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
 
     let (line, col, offset) = match change {
@@ -597,67 +604,46 @@ fn apply_change(
             }
             (visual[target], col, offset)
         }
-        Change::ColumnLeft | Change::ColumnRight => {
-            let new = col + usize::from(change == Change::ColumnRight);
-            for (i, line) in out[..end].iter_mut().enumerate() {
-                let fill = if i == delim { "---" } else { "  " };
-                add_column(line, new, fill);
-            }
-            (here, new, 0)
-        }
-        Change::InsertColumnAt(at) => {
+        Change::ColumnLeft | Change::ColumnRight | Change::InsertColumnAt(_) => {
+            let at = match change {
+                Change::InsertColumnAt(at) => at,
+                _ => col + usize::from(change == Change::ColumnRight),
+            };
             if at > cols {
                 return None;
             }
             for (i, line) in out[..end].iter_mut().enumerate() {
                 let fill = if i == delim { "---" } else { "  " };
-                add_column(line, at, fill);
+                *line = edit_row(lines[i], cols, |row| row.insert(at, Cow::Borrowed(fill)));
             }
             (here, at, 0)
         }
         Change::DeleteColumn => {
-            if row_cells.len() <= 1 {
+            if cols <= 1 {
                 return None;
             }
-            for line in &mut out[..end] {
-                let Some(cell) = cells(line).into_iter().nth(col) else {
-                    continue;
-                };
-                let seg = cell.segment;
-                // 连同右侧的 `|` 一起删除；最后一个单元格右侧没有 `|` 时删除左侧的 `|`。
-                let range = if line[seg.end..].starts_with('|') {
-                    seg.start..seg.end + 1
-                } else {
-                    seg.start.saturating_sub(1)..seg.end
-                };
-                line.replace_range(range, "");
+            for (i, line) in out[..end].iter_mut().enumerate() {
+                *line = edit_row(lines[i], cols, |row| {
+                    row.remove(col);
+                });
             }
-            (here, col.min(row_cells.len() - 2), 0)
+            (here, col.min(cols - 2), 0)
         }
-        Change::MoveColumnLeft => {
-            if col == 0 || col >= cols {
+        Change::MoveColumnLeft | Change::MoveColumnRight | Change::MoveColumnTo(_) => {
+            let target = match change {
+                Change::MoveColumnLeft => col.checked_sub(1)?,
+                Change::MoveColumnRight => col + 1,
+                Change::MoveColumnTo(target) => target,
+                _ => unreachable!(),
+            };
+            if target >= cols || target == col {
                 return None;
             }
-            for line in &mut out[..end] {
-                swap_columns(line, col - 1, col);
-            }
-            (here, col - 1, offset)
-        }
-        Change::MoveColumnRight => {
-            if col + 1 >= cols {
-                return None;
-            }
-            for line in &mut out[..end] {
-                swap_columns(line, col, col + 1);
-            }
-            (here, col + 1, offset)
-        }
-        Change::MoveColumnTo(target) => {
-            if col >= cols || target >= cols || target == col {
-                return None;
-            }
-            for line in &mut out[..end] {
-                move_column(line, col, target);
+            for (i, line) in out[..end].iter_mut().enumerate() {
+                *line = edit_row(lines[i], cols, |row| {
+                    let moved = row.remove(col);
+                    row.insert(target, moved);
+                });
             }
             (here, target, offset)
         }
@@ -708,7 +694,11 @@ fn apply_change(
         }
     };
     let start: usize = out[..line].iter().map(|l| l.len() + 1).sum();
-    let cell = cells(&out[line]).into_iter().nth(col)?;
+    let Some(cell) = cells(&out[line]).into_iter().nth(col) else {
+        // The next row after a deletion or sort may omit the caret's column.
+        let caret = start + out[line].trim_end_matches('\r').len();
+        return Some((out.join("\n"), caret));
+    };
     let content = &out[line][cell.content.clone()];
     let mut offset = offset.min(content.len());
     while !content.is_char_boundary(offset) {
@@ -718,35 +708,44 @@ fn apply_change(
     Some((out.join("\n"), caret))
 }
 
-/// 交换表格行 `line` 中第 `a` 列与第 `b` 列（要求 `a < b`）。
-fn swap_columns(line: &mut String, a: usize, b: usize) {
-    let row = cells(line);
-    let (Some(ca), Some(cb)) = (row.get(a), row.get(b)) else {
-        return;
-    };
-    let seg_a = ca.segment.clone();
-    let seg_b = cb.segment.clone();
-    let text_a = line[seg_a.clone()].to_owned();
-    let text_b = line[seg_b.clone()].to_owned();
-    line.replace_range(seg_b, &text_a);
-    line.replace_range(seg_a, &text_b);
-}
-
-/// 将表格行 `line` 中第 `from` 列移动到第 `to` 列。
-fn move_column(line: &mut String, from: usize, to: usize) {
-    let row = cells(line);
-    if from >= row.len() || to >= row.len() || from == to {
-        return;
-    }
-    let mut segs: Vec<String> = row
-        .iter()
-        .map(|c| line[c.segment.clone()].to_owned())
+/// Edit the same logical columns the renderer shows. Preserve authored segments,
+/// indentation, line endings and any extra source cells outside the visible grid.
+fn edit_row<'a>(line: &'a str, width: usize, edit: impl FnOnce(&mut Vec<Cow<'a, str>>)) -> String {
+    let cells = cells(line);
+    let start = cells
+        .first()
+        .map_or(line.trim_end().len(), |c| c.segment.start);
+    let end = cells.last().map_or(start, |c| c.segment.end);
+    let mut row: Vec<_> = cells
+        .into_iter()
+        .map(|c| Cow::Borrowed(&line[c.segment]))
         .collect();
-    let moved = segs.remove(from);
-    segs.insert(to, moved);
-    for (cell, text) in row.iter().zip(segs).rev() {
-        line.replace_range(cell.segment.clone(), &text);
+    row.resize(row.len().max(width), Cow::Borrowed("  "));
+    edit(&mut row);
+
+    // A bare empty edge is parsed as a border. A single bare column is
+    // parsed as a paragraph or a setext heading, not a table.
+    let mut out = String::with_capacity(line.len());
+    out.push_str(&line[..start]);
+    let needs_border = |value: &Cow<'_, str>| row.len() == 1 || value.trim().is_empty();
+    if !out.ends_with('|') && row.first().is_some_and(needs_border) {
+        out.push('|');
     }
+    for (i, value) in row.iter().enumerate() {
+        if i > 0 {
+            // The old unframed last column may now precede a separator.
+            if out.ends_with('\\') {
+                out.push(' ');
+            }
+            out.push('|');
+        }
+        out.push_str(value);
+    }
+    if !line[end..].starts_with('|') && row.last().is_some_and(needs_border) {
+        out.push('|');
+    }
+    out.push_str(&line[end..]);
+    out
 }
 
 /// 将制表符/换行分隔的 `tsv` 写入以 `(rows.start, cols.start)` 为起点的矩形选区（单值自动平铺，
@@ -834,45 +833,23 @@ pub fn paste_tsv(
     };
     for r in r0..=target_r_end {
         let line_idx = parsed.visual[r];
-        let line = &mut out[line_idx];
-        let row_cells = cells(line);
-        for c in (c0..=target_c_end).rev() {
-            let val = if fill_single {
-                grid[0][0]
-            } else {
-                grid.get(r - r0)
-                    .and_then(|row| row.get(c - c0))
-                    .copied()
-                    .unwrap_or("")
-            };
-            if let Some(cell) = row_cells.get(c) {
-                line.replace_range(cell.segment.clone(), &encode_cell(val));
+        out[line_idx] = edit_row(parsed.lines[line_idx], target_c_end + 1, |row| {
+            for c in c0..=target_c_end {
+                let val = if fill_single {
+                    grid[0][0]
+                } else {
+                    grid.get(r - r0)
+                        .and_then(|row| row.get(c - c0))
+                        .copied()
+                        .unwrap_or("")
+                };
+                row[c] = Cow::Owned(encode_cell(val));
             }
-        }
+        });
     }
     let final_text = out.join("\n");
     let caret = cell_caret(&final_text, r0, c0).unwrap_or(0);
     Some((final_text, caret, r0..=target_r_end, c0..=target_c_end))
-}
-
-/// 在表格的一行 `line` 中插入内容为 `fill` 的单元格，作为第 `col` 个单元格。
-fn add_column(line: &mut String, col: usize, fill: &str) {
-    let row = cells(line);
-    let Some(last) = row.last() else {
-        return;
-    };
-    match row.get(col) {
-        // 第一个单元格前没有 `|` 时补上，否则新单元格会与原来的第一个单元格合并。
-        Some(cell) if col == 0 && !line.trim_start().starts_with('|') => {
-            line.insert_str(cell.segment.start, &format!("|{fill}|"));
-        }
-        Some(cell) => line.insert_str(cell.segment.start, &format!("{fill}|")),
-        // 插入到末尾：最后一个单元格右侧有 `|` 时插入到该 `|` 之后。
-        None if line[last.segment.end..].starts_with('|') => {
-            line.insert_str(last.segment.end + 1, &format!("{fill}|"));
-        }
-        None => line.insert_str(last.segment.end, &format!("|{fill}")),
-    }
 }
 
 /// 把制表符分隔的文字 `text` 写成 GFM 表格，第一行作表头；不符合时返回 `None`。
@@ -907,23 +884,3 @@ pub fn from_tsv(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
-
-/// 在 `bytes[from..]` 中查找长度恰好等于 `len` 的反引号闭合串；命中时返回闭合串之后的位置。
-fn find_closing_backticks(bytes: &[u8], from: usize, len: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let mut end = i + 1;
-            while end < bytes.len() && bytes[end] == b'`' {
-                end += 1;
-            }
-            if end - i == len {
-                return Some(end);
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}

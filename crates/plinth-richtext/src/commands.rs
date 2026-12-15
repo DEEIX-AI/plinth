@@ -9,7 +9,7 @@ use std::{borrow::Cow, ops::Range};
 use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
 use plinth_markdown::{
     Align, Markdown,
-    cells::{self, Change as TableChange, Step as TableStep},
+    cells::{self, Change as TableChange},
     enter::{self, NextLine},
 };
 use ropey::Rope;
@@ -18,11 +18,13 @@ use crate::mapping::LiveLeaf;
 
 mod fenced;
 mod stage3;
+mod table_navigation;
 mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use fenced::*;
 pub use stage3::*;
+pub use table_navigation::*;
 pub use trigger::*;
 pub use writing::*;
 
@@ -203,67 +205,6 @@ pub struct EditPlan {
     pub paste: bool,
     /// 是否在重排时触发块滑动过渡动画。
     pub slide: bool,
-}
-
-/// 表格单元格导航（Tab / ⇧Tab / Enter）的计算结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TableStepPlan {
-    /// 需要追加新行时的插入位置（文档字符偏移）与行文本。
-    pub insert: Option<(usize, String)>,
-    /// 目标单元格在表格叶子块内的字节范围（相对 `leaf_start_byte`）。
-    pub select_bytes: Range<usize>,
-    /// 表格叶子块起点在原文中的字节偏移。
-    pub leaf_start_byte: usize,
-}
-
-impl TableStepPlan {
-    /// 按给定文档行尾风格将表格步进结果物化为可选原子 [`Transaction`] 与目标选区。
-    pub fn into_transaction(
-        &self,
-        rope: &Rope,
-        before: Selection,
-        line_ending: LineEnding,
-    ) -> (Option<Transaction>, Selection) {
-        let ending = line_ending.as_str();
-        let Some((pos_char, row)) = &self.insert else {
-            let char_at =
-                |b: usize| rope.byte_to_char((self.leaf_start_byte + b).min(rope.len_bytes()));
-            let after = Selection::new(
-                char_at(self.select_bytes.start),
-                char_at(self.select_bytes.end),
-            );
-            return (None, after);
-        };
-        let insert_char = (*pos_char).min(rope.len_chars());
-        let insert_byte = rope.char_to_byte(insert_char);
-        let row_start_in_leaf = insert_byte.saturating_sub(self.leaf_start_byte);
-        let char_after = |b: usize| {
-            if b <= row_start_in_leaf {
-                rope.byte_to_char((self.leaf_start_byte + b).min(rope.len_bytes()))
-            } else {
-                let rel = (b - row_start_in_leaf).min(row.len());
-                insert_char + row[..rel].replace('\n', ending).chars().count()
-            }
-        };
-        let after = Selection::new(
-            char_after(self.select_bytes.start),
-            char_after(self.select_bytes.end),
-        );
-        let change = Change {
-            start: insert_char,
-            removed: String::new(),
-            inserted: row.replace('\n', ending),
-        };
-        (
-            Some(Transaction::new(
-                vec![change],
-                before,
-                after,
-                EditKind::Other,
-            )),
-            after,
-        )
-    }
 }
 
 /// 正文回车的编辑规划结果。
@@ -571,42 +512,6 @@ pub fn plan_clear_cells(
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
 }
 
-/// 规划表格单元格切换（Tab / ⇧Tab / Enter）。
-pub fn plan_table_step(
-    rope: &Rope,
-    leaf: &LiveLeaf,
-    caret_byte: usize,
-    step: TableStep,
-) -> Option<TableStepPlan> {
-    if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
-        return None;
-    }
-    let table = rope.get_byte_slice(leaf.leaf.clone())?;
-    let caret = caret_byte - leaf.leaf.start;
-    let line = table.byte_to_line(caret);
-    let row = |i| {
-        let row = table.line(i);
-        let text = row
-            .as_str()
-            .map_or_else(|| Cow::Owned(row.to_string()), Cow::Borrowed);
-        (table.line_to_byte(i), text)
-    };
-    let before = (0..line).rev().map(row);
-    let after = (line + 1..table.len_lines()).map(row);
-    let target = cells::step_in_rows(caret, step, row(line), before, after)?;
-    let insert = target.insert.map(|(at, row)| {
-        (
-            rope.byte_to_char((leaf.leaf.start + at).min(rope.len_bytes())),
-            row,
-        )
-    });
-    Some(TableStepPlan {
-        insert,
-        select_bytes: target.select,
-        leaf_start_byte: leaf.leaf.start,
-    })
-}
-
 /// 规划表格单元格内 ⇧↩ 插入 `<br>` 软换行（仅限单个非分隔单元格内部）。
 pub fn plan_table_line_break(
     rope: &Rope,
@@ -632,15 +537,24 @@ pub fn plan_table_paste(
     content: &str,
 ) -> Option<String> {
     let (line, from, to) = table_edit_context(rope, leaf, selection)?;
-    let content = content.replace("\r\n", "\n").replace('\r', "\n");
-    let mut encoded = String::with_capacity(content.len());
-    let mut escaped = line[..from]
+    let escaped = line[..from]
         .bytes()
         .rev()
         .take_while(|&b| b == b'\\')
         .count()
         % 2
         != 0;
+    let mut encoded = encode_table_text(content, escaped);
+    if encoded.ends_with('\\') && line[to..].starts_with('|') {
+        // Keep a pasted backslash from escaping the existing cell separator.
+        encoded.push(' ');
+    }
+    Some(encoded)
+}
+
+fn encode_table_text(content: &str, mut escaped: bool) -> String {
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut encoded = String::with_capacity(content.len());
     for ch in content.chars() {
         match ch {
             '\n' => encoded.push_str("<br>"),
@@ -649,11 +563,7 @@ pub fn plan_table_paste(
         }
         escaped = ch == '\\' && !escaped;
     }
-    if encoded.ends_with('\\') && line[to..].starts_with('|') {
-        // Keep a pasted backslash from escaping the existing cell separator.
-        encoded.push(' ');
-    }
-    Some(encoded)
+    encoded
 }
 
 fn table_edit_context(

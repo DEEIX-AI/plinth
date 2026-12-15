@@ -19,7 +19,7 @@ fn table_navigation_uses_local_rope_rows_and_preserves_crlf() {
     let caret = text.rfind('中').unwrap();
     let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
     let leaf = bridge.leaf_at(caret).unwrap();
-    let next = plan_table_step(&rope, &leaf, caret, TableStep::Next).unwrap();
+    let next = plan_table_step(&rope, &leaf, caret, cells::Step::Next).unwrap();
     let (transaction, _) = next.into_transaction(
         &rope,
         Selection::point(rope.byte_to_char(caret)),

@@ -303,3 +303,38 @@ fn dragging_across_cells_creates_table_selection_and_supports_copy_backspace_esc
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn navigating_omitted_cells_is_read_only_until_the_first_input() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let table = "| A | B | C |\n|---|---|---|\n| 雨棚 |\n| 灯架 | 10 | 小宁 |\n";
+    let (mut app, dir) = live_doc("md-omitted-cells", table);
+    put_caret(&mut app, "雨棚", false);
+    for col in [1, 2] {
+        assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), table);
+        assert_eq!(app.active_table_selection().unwrap().focus, (1, col));
+    }
+    app.insert_typed_text("刘芳".into());
+    settle(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        table.replace("| 雨棚 |", "| 雨棚 |  | 刘芳 |")
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), table);
+
+    let hit = &app.hits.markdown_tables[0];
+    let x = hit.rect.x + hit.cols[0] + hit.cols[1] / 2.0;
+    let y = hit.rect.y + hit.rows[0] + hit.rows[1] / 2.0;
+    super::click(&mut app, (x, y));
+    assert_eq!(doc_text(&app), table);
+    app.run(Command::Paste("3".into()));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), table.replace("| 雨棚 |", "| 雨棚 | 3 |"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

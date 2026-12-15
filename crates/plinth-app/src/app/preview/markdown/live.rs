@@ -138,6 +138,21 @@ impl App {
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();
         if let Some(sel) = self.active_table_selection() {
+            if !cmd && self.selected_missing_cell().is_some() {
+                match live_key {
+                    Some(LiveKey::Tab) => {
+                        return self.live_table_step(if self.pointer.modifiers.shift_key() {
+                            TableStep::Previous
+                        } else {
+                            TableStep::Next
+                        });
+                    }
+                    Some(LiveKey::Enter) => return self.live_table_step(TableStep::Down),
+                    Some(LiveKey::Backspace | LiveKey::Delete) => return true,
+                    _ if is_character || live_key == Some(LiveKey::Space) => return false,
+                    _ => {}
+                }
+            }
             match route_table_selection_key(live_key, is_character, cmd, alt, ctrl) {
                 Some(TableSelectionKeyAction::Dismiss) => {
                     self.clear_table_selection_overlay();
