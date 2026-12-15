@@ -79,13 +79,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         before,
         key,
         pad,
+        pad_x,
         left,
         blank,
     } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
 
     crate::frame_log::time_layout(|| {
         laid.place(left, pad, app.live_upstream());
-        laid.set_viewport((area.x + pad) - left, (area.right() - pad) - left);
+        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
     });
     let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
         36.0

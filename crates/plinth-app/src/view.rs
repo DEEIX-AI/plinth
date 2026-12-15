@@ -382,31 +382,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {
         workspace::doc_chrome::draw_doc_actions(app, frame);
     }
-    if app.in_document_outline() && app.layout.outline.w > 0.0 {
-        let outline_rect = app.layout.outline;
-        if app.layout.outline_overlay {
-            let full = app.layout.outline_full_w.max(outline_rect.w);
-            let progress = if full > 0.5 {
-                (outline_rect.w / full).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let covered = frame.covered(outline_rect, 0.0);
-            let shadow = app.palette.shadow.alpha(app.palette.shadow.a * progress);
-            let clip = if app.layout.card.w > 0.0 {
-                app.layout.card
-            } else {
-                app.layout.window
-            };
-            frame.within(clip, |frame| {
-                frame.shadow(outline_rect, 0.0, 16.0, 0.0, shadow, Some(covered));
-            });
-        }
-        frame.rect(outline_rect, app.palette.editor_bg);
-        workspace::outline::draw_outline(app, frame);
-    } else if app.in_document_outline() && app.layout.doc_outline_toggle.w > 0.0 {
-        workspace::doc_chrome::draw_doc_outline_toggle(app, frame);
-    }
+    workspace::outline::draw_outline(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();

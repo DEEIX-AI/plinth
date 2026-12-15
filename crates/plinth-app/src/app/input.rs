@@ -1066,7 +1066,7 @@ impl App {
     /// 将焦点移到侧栏（`⌘0`）：侧栏已收起时先展开，焦点落在当前显示的视图上。
     fn focus_sidebar(&mut self) {
         if self.window.standalone_doc {
-            self.panels.sidebar.view = SidebarView::Outline;
+            return;
         }
         if self.writing_workspace() {
             self.ensure_sidebar_open();
@@ -1075,7 +1075,6 @@ impl App {
         }
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
-            SidebarView::Outline => Focus::Outline,
             SidebarView::Search => Focus::GlobalQuery,
         };
     }

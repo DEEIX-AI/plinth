@@ -230,22 +230,6 @@ impl Palette {
         ink.alpha(alpha)
     }
 
-    /// 大纲栏纵向缩进引导线（`active = false`）或焦点边框（`active = true`）语义颜色。
-    pub(crate) fn outline_guide(&self, active: bool) -> Color {
-        let ink = if self.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
-        let alpha = match (self.dark, active) {
-            (true, true) => 0.15,
-            (true, false) => 0.07,
-            (false, true) => 0.12,
-            (false, false) => 0.065,
-        };
-        ink.alpha(alpha)
-    }
-
     /// 写作状态微胶囊的高斯柔影颜色。
     pub(crate) fn floating_pill_shadow(&self, alpha: f32) -> Color {
         Color::hex(0x000000).alpha((if self.dark { 0.18 } else { 0.032 }) * alpha)

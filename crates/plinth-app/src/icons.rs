@@ -10,14 +10,15 @@ mod registry;
 mod search;
 mod settings;
 mod svg;
-mod symbols;
 mod writing;
 
 pub use files::*;
-pub use registry::{UiIcon, draw as ui, draw_semantic as ui_semantic, set_style, with_emphasized};
+pub use registry::{
+    UiIcon, draw as ui, draw_semantic as ui_semantic, draw_variant as ui_variant, set_style,
+    with_emphasized,
+};
 pub use search::*;
 pub use settings::*;
-pub use symbols::*;
 pub use writing::*;
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};

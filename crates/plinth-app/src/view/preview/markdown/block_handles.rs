@@ -19,9 +19,9 @@ use crate::theme::Palette;
 
 const BAR_W_START: f32 = 2.5;
 const BAR_W_END: f32 = 1.8;
-const HANDLE_GAP: f32 = 10.0;
-const HANDLE_HIT_RIGHT: f32 = 2.0;
-const MARQUEE_EDGE_RESERVE: f32 = 10.0;
+const HANDLE_TEXT_SAFE_GAP: f32 = 6.0;
+const TOP_HANDLE_W: f32 = 16.0;
+const NESTED_HANDLE_W: f32 = 12.0;
 const CARD_PAD_X: f32 = 8.0;
 const CARD_PAD_Y: f32 = 6.0;
 const CARD_RADIUS: f32 = 8.0;
@@ -212,6 +212,7 @@ pub(super) fn prepare(
     } else {
         0.0
     };
+    let outline_right = app.outline_left_exclusion_x();
 
     let mut hits = Vec::new();
     let first_vis = laid.first_visible_block(origin_y, area.y).saturating_sub(2);
@@ -289,25 +290,31 @@ pub(super) fn prepare(
             if rect.bottom() < area.y - 60.0 || rect.y > max_bottom {
                 continue;
             }
-            let bar_cx = (visual_left - reserved - HANDLE_GAP - BAR_W_END * 0.5)
-                .max(area.x + 6.0)
-                .round();
-            let safe_right = (visual_left - reserved - 6.0).max(bar_cx + 1.0);
-            let hit_right = (bar_cx + HANDLE_HIT_RIGHT).min(safe_right);
-            let hit_left = if unit.list_depth > 0 {
-                let parent_safe_left = (visual_left - list_indent - 2.0).max(area.x + 1.0);
-                (bar_cx - (list_indent - 8.0).clamp(10.0, 20.0))
-                    .max(parent_safe_left)
-                    .min(bar_cx - 2.0)
+            let (hit_left, hit_right) = if unit.list_depth > 0 {
+                let ideal_right = visual_left - HANDLE_TEXT_SAFE_GAP;
+                let ideal_left = ideal_right - NESTED_HANDLE_W;
+                let parent_safe_left = (visual_left - list_indent + 2.0).max(area.x + 1.0);
+                let hit_left = ideal_left.max(parent_safe_left).min(ideal_right - 4.0);
+                let hit_right = (hit_left + NESTED_HANDLE_W)
+                    .min(visual_left - 2.0)
+                    .max(hit_left + 4.0);
+                (hit_left, hit_right)
             } else {
-                let min_left = if bar_cx - area.x > MARQUEE_EDGE_RESERVE + 8.0 {
-                    area.x + MARQUEE_EDGE_RESERVE
+                let content_left = visual_left - reserved;
+                let ideal_right = content_left - HANDLE_TEXT_SAFE_GAP;
+                let ideal_left = ideal_right - TOP_HANDLE_W;
+                let min_left = (area.x + 1.0).max(outline_right);
+                if ideal_left >= min_left {
+                    (ideal_left, ideal_right)
                 } else {
-                    area.x + 1.0
-                };
-                let left_reach = ((bar_cx - area.x) * 0.72).clamp(20.0, 48.0);
-                (bar_cx - left_reach).max(min_left).min(bar_cx - 2.0)
+                    let hit_left = min_left.min(ideal_right - 4.0).max(area.x + 1.0);
+                    let hit_right = (hit_left + TOP_HANDLE_W)
+                        .min(content_left - 2.0)
+                        .max(hit_left + 4.0);
+                    (hit_left, hit_right)
+                }
             };
+            let bar_cx = ((hit_left + hit_right) * 0.5).round();
             let handle = Rect::new(
                 hit_left,
                 rect.y,

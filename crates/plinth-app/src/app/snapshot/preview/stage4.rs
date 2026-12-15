@@ -29,9 +29,11 @@ fn block_handle_hover_click_shift_range_escape_delete_and_undo() {
     let hits = app.preview.markdown.blocks.hits.clone();
     assert_eq!(hits.len(), 3);
 
-    // 悬停第 2 个块的手柄出现抓取指针，单击选中该块。
+    // 悬停第 2 个块的手柄立即出现抓取指针（无需等待计时器），单击选中该块。
     let h1 = hits[1].handle;
     let c1 = (h1.x + h1.w * 0.5, h1.y + h1.h * 0.5);
+    app.on_mouse_move(c1.0, c1.1);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Grab);
     hover_block_handle(&mut app, c1.0, c1.1);
     assert_eq!(app.pointer.cursor_icon, CursorIcon::Grab);
     super::click(&mut app, c1);
@@ -183,6 +185,61 @@ fn dragging_heading_near_list_never_converts_it_to_list_item() {
     app.run(plinth_editor::Command::Undo);
     settle(&mut app);
     assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn block_handle_width_stays_consistent_and_keeps_caret_safe_gap_across_widths() {
+    let source = "# Heading\n\nParagraph text that should stay caret-safe on its left edge.\n";
+    let (mut app, dir) = live_doc("stage4-handle-width-consistency", source);
+
+    for (w, h) in [(1280.0_f32, 800.0_f32), (800.0, 800.0), (520.0, 800.0)] {
+        let background = app.palette.frame_bg;
+        let renderer =
+            plinth_render::Renderer::offscreen(w, h, SCALE, background, None, None).unwrap();
+        app.frame.renderer = Some(renderer);
+        app.relayout();
+        app.clamp_scroll();
+        settle(&mut app);
+
+        let hits = &app.preview.markdown.blocks.hits;
+        assert_eq!(hits.len(), 2, "viewport {w}x{h}");
+        let (body_left, _) = app.preview.markdown.blocks.body_x.unwrap();
+        for hit in hits {
+            assert!(
+                (15.5..=16.5).contains(&hit.handle.w),
+                "expected fixed ~16px handle width at {w}x{h}, got {}",
+                hit.handle.w
+            );
+            assert!(
+                hit.handle.right() <= body_left - 5.5,
+                "expected >= 5.5px caret-safe gap at {w}x{h}, handle.right={}, body_left={body_left}",
+                hit.handle.right()
+            );
+        }
+
+        // Clicking inside the caret-safety buffer just left of column 0 must not trigger the handle.
+        let para = &hits[1];
+        let safe_pt = (body_left - 3.0, para.rect.y + para.rect.h * 0.5);
+        app.on_mouse_move(safe_pt.0, safe_pt.1);
+        if let Some(since) = app.preview.markdown.blocks.hover_since.as_mut() {
+            *since = web_time::Instant::now()
+                - crate::app::preview::markdown::block_ops::HANDLE_HOVER_DELAY;
+        }
+        let _ = app.block_handle_hover_tick(web_time::Instant::now());
+        paint(&mut app);
+        assert!(
+            app.block_handle_at(safe_pt.0, safe_pt.1).is_none(),
+            "caret buffer at {w}x{h} should not hit block handle"
+        );
+        super::click(&mut app, safe_pt);
+        paint(&mut app);
+        assert!(
+            app.active_block_selection().is_none(),
+            "clicking caret buffer at {w}x{h} must not select block"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

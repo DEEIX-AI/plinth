@@ -126,7 +126,6 @@ impl App {
             Target::LongLine(line) => Hover::LongLine(line),
             Target::Gutter => Hover::Gutter,
             Target::TerminalDivider => Hover::TerminalDivider,
-            Target::OutlineDivider => Hover::OutlineDivider,
             Target::SplitDivider => Hover::SplitDivider,
             Target::PaneDivider(index) => Hover::PaneDivider(index),
             Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
@@ -326,6 +325,9 @@ impl App {
             || matches!(self.pointer.drag, Drag::MarkdownText)
             || (!in_capsule
                 && self.preview.markdown.area.contains(x, y)
+                && self.preview.markdown.in_content_at(x, y)
+                && !self.layout.outline.contains(x, y)
+                && !self.layout.outline_rail.contains(x, y)
                 && self.markdown_link_at(x, y).is_none());
         let in_property_field = self.focus == Focus::Picker
             && self.overlays.picker.property.is_some()
@@ -353,10 +355,6 @@ impl App {
             }
         } else if self.library.card_drag.as_ref().is_some_and(|d| d.started) {
             CursorIcon::Grabbing
-        } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
-            || self.pointer.hover == Hover::OutlineDivider
-        {
-            CursorIcon::RowResize
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 plinth_editor::panes::Axis::Row => CursorIcon::ColResize,
@@ -439,9 +437,7 @@ impl App {
                 | Hover::Status(_)
                 | Hover::TreeRowAction(..)
                 | Hover::Outline(
-                    crate::app::OutlineTarget::Tab(_)
-                        | crate::app::OutlineTarget::Backlink(_)
-                        | crate::app::OutlineTarget::Close,
+                    crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 )
         ) || self.terminal.link.is_some()
         {

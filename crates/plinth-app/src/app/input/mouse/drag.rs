@@ -183,6 +183,7 @@ impl App {
         self.drag_terminal_tab(self.terminal.strip.along((x, y)));
 
         if self.pointer.drag == Drag::None {
+            self.update_outline_hover(x, y);
             self.update_block_hover(x, y);
             self.update_seamless_link_hover(x, y);
         }
@@ -236,7 +237,6 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
-            Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
             Drag::TerminalDivider { start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖

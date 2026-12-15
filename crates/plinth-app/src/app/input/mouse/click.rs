@@ -226,15 +226,12 @@ impl App {
             return;
         }
         if !self.overlays.picker.open
-            && self.in_document_outline()
-            && self.layout.outline_overlay
-            && self.panels.outline.open
+            && (self.panels.outline.popover_open || self.panels.outline.popover_forced)
             && self.layout.outline.w > 0.0
             && !self.layout.outline.contains(x, y)
             && self.layout.editor.contains(x, y)
         {
-            self.press_outline(crate::app::OutlineTarget::Close);
-            return;
+            self.dismiss_outline_popover();
         }
 
         // 点在预览以外：预览的选区和焦点不要了（`click_markdown` 再拿回来）。拖预览的滚动条不算。
@@ -532,10 +529,6 @@ impl App {
                     start_x: x,
                     start_left: self.layout.editor.w,
                 };
-            }
-            Target::OutlineDivider => {
-                let size = self.outline_list().h;
-                self.pointer.drag = Drag::OutlineDivider { start: y, size };
             }
             Target::TerminalDivider => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。

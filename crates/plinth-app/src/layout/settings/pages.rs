@@ -470,7 +470,6 @@ impl SettingsPage {
                         Setting::CompactFolders,
                         Setting::SidebarDensity,
                         Setting::Outline,
-                        Setting::OutlineSide,
                     ],
                 ),
                 group(

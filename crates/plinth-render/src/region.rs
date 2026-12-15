@@ -1,4 +1,4 @@
-//! 物理像素脏区集合（最多 3 个互不相交矩形，零堆分配）与多缓冲追帧规划。
+//! 物理像素脏区集合（最多 6 个互不相交矩形，零堆分配）与多缓冲追帧规划。
 //!
 //! 相交或相邻矩形会合并以保证每个像素至多绘制一次；超过上限 [`MAX`] 时合并面积增量
 //! 最小的一对并递归归一。不漏掉任何脏区，但必要时可能略大于精确并集。
@@ -6,7 +6,7 @@
 use crate::draw::canvas::IRect;
 
 /// 单个脏区集合最多保留的不相交矩形数。
-pub(crate) const MAX: usize = 3;
+pub(crate) const MAX: usize = 6;
 
 /// 多缓冲历史记录条数（不少于呈现缓冲的最大轮转数）。
 pub(crate) const HISTORY: usize = 4;
@@ -218,10 +218,14 @@ mod tests {
         let mut r = Region::EMPTY;
         r.add(IRect::new(0, 0, 10, 10));
         r.add(IRect::new(12, 0, 10, 10));
+        r.add(IRect::new(24, 0, 10, 10));
+        r.add(IRect::new(36, 0, 10, 10));
+        r.add(IRect::new(48, 0, 10, 10));
         r.add(IRect::new(200, 200, 50, 50));
-        assert_eq!(r.iter().count(), 3);
+        assert_eq!(r.iter().count(), 6);
 
         r.add(IRect::new(1, 1, 8, 8));
+        r.add(IRect::new(60, 0, 10, 10));
         assert!(r.iter().count() <= MAX);
         let items: Vec<_> = r.iter().copied().collect();
         for i in 0..items.len() {

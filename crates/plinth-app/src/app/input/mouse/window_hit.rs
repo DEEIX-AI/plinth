@@ -68,14 +68,11 @@ impl App {
             nav.files_tab,
             nav.folder_menu,
             nav.search,
-            nav.outline,
-            l.doc_outline_toggle,
             self.tabs.new_tab,
             l.terminal_divider,
             l.split_divider,
             l.search,
             self.hits.project,
-            self.outline_divider(),
         ];
         if l.app_menu_button.w > 0.0 && l.app_menu_button.h > 0.0 {
             client.push(l.app_menu_button);
@@ -186,7 +183,6 @@ impl App {
                 | Target::Minimap
                 | Target::Splitter
                 | Target::TerminalDivider
-                | Target::OutlineDivider
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
                 | Target::TableColResize(..)

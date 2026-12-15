@@ -426,7 +426,6 @@ impl App {
         if let Some(view) = hit(&self.sidebar_tabs(), x, y) {
             match view {
                 SidebarView::Files => self.show_files(),
-                SidebarView::Outline => self.show_outline(),
                 SidebarView::Search => self.open_global_search(false),
             }
 

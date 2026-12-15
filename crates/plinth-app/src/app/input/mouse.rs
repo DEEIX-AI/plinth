@@ -90,7 +90,6 @@ impl App {
                 | Drag::TerminalDivider { .. }
                 | Drag::SplitDivider { .. }
                 | Drag::PaneDivider { .. }
-                | Drag::OutlineDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);

@@ -438,7 +438,6 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                 FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
                 Search => (!app.notebook_sidebar())
                     .then(|| (nav.search, t!("workspace-tip-search").to_owned())),
-                OutlineToggle => Some((nav.outline, t!("workspace-tip-outline").to_owned())),
                 NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
                 NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
                 CollapseAll => Some((
@@ -577,12 +576,17 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, t!("workspace-status-text-direction-tip").to_owned()))
         }
-        Hover::Outline(target @ (OutlineTarget::FoldAll | OutlineTarget::Close)) => {
-            let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
-            let label = match target {
-                OutlineTarget::Close => t!("workspace-doc-outline-close"),
-                _ if app.outline_any_expanded() => t!("workspace-tip-collapse"),
-                _ => t!("workspace-tip-expand"),
+        Hover::Outline(OutlineTarget::Pin) => {
+            let rect = app
+                .hits
+                .outline
+                .iter()
+                .find(|(_, t)| *t == OutlineTarget::Pin)?
+                .0;
+            let label = if app.panels.outline.pinned {
+                t!("workspace-doc-outline-unpin")
+            } else {
+                t!("workspace-doc-outline-pin")
             };
             Some((rect, label.to_owned()))
         }
@@ -612,12 +616,6 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::DocAction(button) => {
             use crate::app::workspace::doc_chrome::DocActionButton;
             match button {
-                DocActionButton::Outline => (app.layout.doc_outline_toggle.w > 0.0).then(|| {
-                    (
-                        app.layout.doc_outline_toggle,
-                        t!("workspace-doc-outline-toggle").to_owned(),
-                    )
-                }),
                 DocActionButton::More => (app.layout.doc_actions.w > 0.0).then(|| {
                     let [(more, _)] = app.doc_action_rects();
                     (more, t!("workspace-tip-more").to_owned())

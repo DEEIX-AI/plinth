@@ -21,6 +21,7 @@ pub(super) struct LayoutOutcome {
     pub(super) before: Option<(Before, bool)>,
     pub(super) key: Key,
     pub(super) pad: f32,
+    pub(super) pad_x: f32,
     pub(super) left: f32,
     pub(super) blank: bool,
 }
@@ -122,8 +123,9 @@ pub(super) fn resolve_layout(
 ) -> LayoutOutcome {
     let p = &{ app.palette };
     let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+    let pad_x = horizontal_pad(area.w);
     let widest = app.markdown_content_width();
-    let width = (area.w - pad * 2.0).clamp(1.0, widest).floor();
+    let width = (area.w - pad_x * 2.0).clamp(1.0, widest).floor();
     let left = (area.x + (area.w - width) / 2.0).round();
     let _ = super::line_numbers::number_room(app, frame);
     let base = app.markdown_base_size();
@@ -467,6 +469,7 @@ pub(super) fn resolve_layout(
         before,
         key,
         pad,
+        pad_x,
         left,
         blank,
     }

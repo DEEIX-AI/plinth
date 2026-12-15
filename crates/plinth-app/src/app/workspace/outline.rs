@@ -1,661 +1,548 @@
-//! 文件视图底部的大纲：当前文档的函数、类型、标题等符号，按层级排成可以收起的树。
-//!
-//! 大纲是文件树下面一块可以展开、收起的区域：标题行始终在底部，展开时向上拉开符号列表，文件树
-//! 随之变矮，节奏与文件树展开一个目录相同（`TREE_ANIMATION`）；拖动标题行的上沿可以调整高度。
-//!
-//! 符号由 [`plinth_editor::symbols`] 逐行识别，不接入语言服务器。提取在后台线程进行，结果到达前
-//! 列表保持原样，到达后整体换上，界面线程不因长文件停顿。切换文档时立即开始提取；同一文档的
-//! 内容变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取，连续输入时不逐键重算；尚未读取完的文档
-//! （`Document::is_pending`）等读完再提取。光标所在的符号高亮，移到另一个符号时滚动到可见；
-//! 点击一行跳转到该符号。
-//!
-//! 收起的符号按名字记录，已保存的文件按路径区分，状态随目录的现场（`Session::outline`）保存：
-//! 关闭标签后重新打开、重新启动后均保持收起。
+//! Linear 风格的 Markdown 页内大纲：仅在 Markdown 文档中启用，默认以左侧极简刻度线呈现，
+//! 悬停平滑浮出目录卡片，并支持固定为无边框常驻边栏；窄窗或源码模式自动降级为浮层或边缘触发。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use web_time::{Duration, Instant};
 
 use plinth_editor::DocumentId;
-use plinth_editor::symbols::{self, Symbol};
+use plinth_editor::symbols::{self, Symbol, SymbolKind};
 use plinth_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::app::animation::{Clock, TREE_ANIMATION};
-use crate::layout::SidebarView;
+use crate::app::animation::Clock;
 
-/// 大纲标题行上下各留的空隙（逻辑像素）：列表间隔（`SIDEBAR_LIST_GAP`）的一半，与提交视图中
-/// 储藏一组的标题相同，侧栏底部收着的各栏等高。上面是分隔线，下面是侧栏卡片的下沿或符号列表。
-pub(crate) const OUTLINE_GAP: f32 = SIDEBAR_LIST_GAP / 2.0;
-/// 标题行离大纲上沿的距离（逻辑像素）：上沿 1 像素的分隔线之下再留 [`OUTLINE_GAP`]。
-pub(crate) const OUTLINE_TOP: f32 = 1.0 + OUTLINE_GAP;
-/// 大纲标题行一栏的高度（逻辑像素）：分隔线和一行 `TREE_ROW`，标题上下各留 [`OUTLINE_GAP`]。
-pub(crate) const OUTLINE_HEADER: f32 = OUTLINE_TOP + TREE_ROW + OUTLINE_GAP;
-/// 第一次展开时符号列表的高度（逻辑像素）：十行。
-const OUTLINE_HEIGHT: f32 = 10.0 * TREE_ROW;
-/// 拖动调整高度时，符号列表和上面的文件树各自至少保留的高度（逻辑像素）：三行，仍能看出列表
-/// 里有几项。
-const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
-
-/// 同一文档的内容变化后，到重新提取符号之间的等待时长。
-///
-/// 与全局搜索合并连续输入的延迟（`SEARCH_DELAY`）相同：连续键入时只在停顿之后提取一次。
+/// 同一文档内容连续变化时，等待该时长后再重新提取标题。
 pub(crate) const OUTLINE_DELAY: Duration = super::global::SEARCH_DELAY;
+/// 大纲列表每行的高度（逻辑像素）。
+pub(crate) const OUTLINE_ROW_H: f32 = 24.0;
+/// 大纲卡片与列表上下的内边距（逻辑像素）。
+pub(crate) const OUTLINE_PAD_Y: f32 = 10.0;
 
-/// 大纲面板展示的标签页：文档结构大纲或反向链接。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OutlineMode {
-    /// 当前文档标题或符号结构。
-    #[default]
-    Outline,
-    /// 引用当前笔记的反向链接列表。
-    Backlinks,
-}
+const OUTLINE_TOP_OFFSET: f32 = 72.0;
+const OUTLINE_BOTTOM_MARGIN: f32 = 32.0;
+const OUTLINE_HOVER_LEAVE_DELAY: Duration = Duration::from_millis(140);
+const OUTLINE_POPOVER_ANIM: Duration = Duration::from_millis(140);
+const DOCK_X_INSET: f32 = 14.0;
+const DOCK_HANDLE_CLEARANCE: f32 = 28.0;
+const DOCK_MIN_W: f32 = 110.0;
+const DOCK_MAX_W: f32 = 212.0;
+const POPOVER_CARD_W: f32 = 216.0;
+const TICK_X_INSET: f32 = 16.0;
 
-/// 每个反向链接行的高度（逻辑像素）。
-pub(crate) const BACKLINK_ROW_H: f32 = 40.0;
-
-/// 大纲里可以点击的位置，绘制时记下矩形（见 [`OutlineState::hits`]）。
+/// 大纲中可点击的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineTarget {
-    /// 一个符号所在的行，值为 [`OutlineState::items`] 的下标：跳转到该符号。
+    /// 标题列表中的第几行（`OutlineState::items` 下标）。
     Row(usize),
-    /// 有下级的符号行首的箭头，值同上：收起或展开。
-    Arrow(usize),
-    /// 标题行：展开或收起大纲。
-    Header,
-    /// 标题行右端的「全部展开」「全部折叠」。
-    FoldAll,
-    /// 页内目录顶部右端的收起按钮。
-    Close,
-    /// 大纲面板顶部「大纲 / 反向链接」切换分段按钮。
-    Tab(OutlineMode),
-    /// 反向链接列表中的第几条：打开对应的来源笔记。
-    Backlink(usize),
+    /// 固定 / 取消固定按钮。
+    Pin,
 }
 
-/// 一个符号的下级正在展开或收起：下级的行从它下面逐渐露出（或逐渐收回），再下面的行随之移动，
-/// 它的箭头同时转向，与文件树里目录的展开、收起相同。
-#[derive(Debug, Clone, Copy)]
-pub struct OutlineFold {
-    /// 展开或收起的符号（[`OutlineState::items`] 的下标）。
-    pub symbol: usize,
-    /// 是否为展开；`false` 表示收起。
-    pub expanding: bool,
-    /// 动画的时钟。
-    pub clock: Clock,
+/// 当前窗口宽度与模式决定的大纲显示形态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlineDisplay {
+    /// 不适用（非 Markdown、无标题或设置中已关闭）。
+    #[default]
+    Hidden,
+    /// 超窄窗口：不画刻度线，仅在左边缘保留细触发区。
+    EdgeOnly,
+    /// 未固定（或边距不足以停靠）：左侧极简刻度线。
+    Ticks,
+    /// 悬停或快捷键唤出的圆角浮层卡片。
+    Popover,
+    /// 固定且左侧边距充足：无边框透明停靠列表。
+    Docked,
 }
 
-impl OutlineFold {
-    /// 下级已露出的比例：0 表示完全收起，1 表示完全展开。
-    pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
-        if self.expanding { eased } else { 1.0 - eased }
-    }
-}
-
-/// 绘制大纲列表时的各行：按展开后的样子排列，正在收起的下级仍在其中（见 [`OutlineFold`]）。
-pub struct OutlineLayout {
-    /// 各行的符号（[`OutlineState::items`] 的下标），按顺序排列。
-    pub rows: Vec<usize>,
-    /// 正在展开或收起的下级所占的行区间 `[起, 止)`；没有动画时为 `None`。
-    pub block: Option<(usize, usize)>,
-    /// 下级尚未露出的高度（逻辑像素）：其下方的行向上移动相应的距离。
-    pub hidden: f32,
-    /// 正在展开或收起的符号及其箭头转到的比例（0 朝右，1 朝下）。
-    pub turning: Option<(usize, f32)>,
-}
-
-/// 大纲没有可列出的符号时的原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutlineEmpty {
-    /// 没有打开的文档。
-    NoFile,
-    /// 当前标签不是文本（图片、差异、日志等），没有大纲。
-    NotText,
-    /// 当前文档为大文件，没有读入内存，不提取符号。
-    TooLarge,
-    /// 文档里没有识别出符号。
-    NoSymbols,
-    /// PDF 的目录还在读。
-    Reading,
-    /// PDF 没有目录（书签）。
-    NoBookmarks,
-    /// EPUB 没有目录。
-    NoContents,
-}
-
-/// Notebook heading geometry, shared by drawing, scrolling and keyboard jumps.
-pub(crate) struct HeadingLayout {
-    pub(crate) width: f32,
-    pub(crate) size: f32,
-    pub(crate) height: f32,
-    pub(crate) rows: Vec<HeadingRow>,
-}
-
-pub(crate) struct HeadingRow {
-    pub(crate) inset: f32,
-    pub(crate) top: f32,
-    pub(crate) height: f32,
-    pub(crate) lines: Vec<String>,
-}
-
-/// 大纲的状态。
+/// Markdown 大纲状态。
 pub struct OutlineState {
-    pub(crate) heading_layout: Option<HeadingLayout>,
-    /// 大纲是否展开。
-    pub open: bool,
-    /// 展开时符号列表的高度（逻辑像素），拖动标题行的上沿时改变。
-    pub height: f32,
-    /// 展开、收起的过渡：起点的列表高度与时钟；不在过渡中时为 `None`。
-    pub motion: Option<(f32, Clock)>,
-    /// 一个符号的下级正在展开或收起；没有时为 `None`。
-    pub fold: Option<OutlineFold>,
-    /// 最近一次开始提取的文档及其版本号（`revision`）；尚未提取时为 `None`。
-    source: Option<(DocumentId, u64)>,
-    /// 当前列出的符号属于哪个文档；换成另一个文档的符号时重置滚动和选中。
-    shown: Option<DocumentId>,
-    /// 后台正在提取的结果：（文档，版本号，符号）；没有进行中的提取时为 `None`。
-    pending: Option<Receiver<(DocumentId, u64, Vec<Symbol>)>>,
-    /// 最近一次看到的文档及其版本号，用于判断内容是否仍在变化。
-    seen: Option<(DocumentId, u64)>,
-    /// 内容变化后应当重新提取的时刻；没有等待中的提取时为 `None`。
-    due: Option<Instant>,
-    /// 当前文档的符号，按在文件中出现的顺序排列。
+    /// 当前 Markdown 文档提取出的标题列表。
     pub items: Vec<Symbol>,
-    /// 列出的内容的种类：决定点击一项时转到哪里、当前项怎样确定。
-    pub kind: OutlineKind,
-    /// EPUB 目录各项在预览中的高度（见 [`AnchorTops`]）；排版改变后在下一次查询时重新计算。
-    anchor_tops: std::cell::RefCell<Option<AnchorTops>>,
-    /// 各符号的路径（见 [`symbol_paths`]），随 `items` 一起更新，绘制时不再逐帧拼接。
-    paths: Vec<String>,
-    /// 没有符号时的原因；有符号时为 `None`。
-    pub empty: Option<OutlineEmpty>,
-    /// 各文档中已收起的符号的路径（见 [`symbol_paths`]）。
-    ///
-    /// 按名字而不按行号记录，编辑使符号移动位置后仍保持收起。文件首次列出符号时从目录的现场
-    /// 读入，此后以本字段为准。
-    collapsed: HashMap<OutlineDoc, HashSet<String>>,
-    /// 当前列出的符号所属的文档，作为查询 `collapsed` 的键。
-    shown_doc: Option<OutlineDoc>,
-    /// 列表的滚动量（逻辑像素）。
+    /// 最近一次开始提取的文档及版本号。
+    source: Option<(DocumentId, u64)>,
+    /// 当前列表所属文档。
+    shown: Option<DocumentId>,
+    /// 后台提取通道（大文件时使用）。
+    pending: Option<Receiver<(DocumentId, u64, Vec<Symbol>)>>,
+    /// 最近一次观测到的文档及版本号（用于防抖）。
+    seen: Option<(DocumentId, u64)>,
+    /// 防抖到期时间。
+    due: Option<Instant>,
+    /// 用户是否开启了「固定停靠」偏好（持久化到 `state.sidebar_outline`）。
+    pub pinned: bool,
+    /// 鼠标当前是否位于固定停靠的大纲区域内（控制显示取消固定按钮）。
+    pub dock_hovered: bool,
+    /// 浮层卡片是否逻辑上处于打开状态。
+    pub popover_open: bool,
+    /// 是否由快捷键主动唤出（点击外部或跳转后关闭）。
+    pub popover_forced: bool,
+    /// 浮层展开/收起过渡动画：`(起点进度, 时钟)`。
+    pub popover_motion: Option<(f32, Clock)>,
+    /// 鼠标离开触发区后的延迟关闭时刻。
+    leave_at: Option<Instant>,
+    /// 当前列表滚动偏移（逻辑像素）。
     pub scroll: f32,
-    /// 键盘选中的符号（[`OutlineState::items`] 的下标）；为 `None` 时选中光标所在的符号。
+    /// 键盘聚焦时的选中行下标。
     pub selected: Option<usize>,
-    /// 上次滚动到可见的光标所在符号：光标移到另一个符号时才再次滚动，用户滚动列表后不被拉回。
+    /// 上一次自动滚动对齐的当前标题下标。
     revealed: Option<usize>,
-    /// 大纲侧栏视图当前选中的模式（大纲或反向链接）。
-    pub mode: OutlineMode,
-    /// 当前激活 Markdown 笔记的反向链接缓存。
-    pub(crate) backlinks: Vec<crate::app::workspace::note_links::BacklinkEntry>,
+    /// 当前编辑区左侧留白是否足够容纳无边框停靠大纲。
+    pub can_dock: bool,
+    /// 当前显示形态。
+    pub display: OutlineDisplay,
+    /// 当前可见大纲在画布中的边界（供重绘与避让使用）。
+    pub visual_rect: Rect,
+    /// 文档中的最小标题级别（1..=6），用于归一化缩进深度。
+    pub min_heading: u8,
 }
 
 impl Default for OutlineState {
-    /// 尚未提取符号的状态：与没有打开文档时相同，写「未打开文件」。
     fn default() -> Self {
-        OutlineState {
-            heading_layout: None,
-            open: false,
-            height: OUTLINE_HEIGHT,
-            motion: None,
-            fold: None,
+        Self {
+            items: Vec::new(),
             source: None,
             shown: None,
             pending: None,
             seen: None,
             due: None,
-            items: Vec::new(),
-            paths: Vec::new(),
-            empty: Some(OutlineEmpty::NoFile),
-            collapsed: HashMap::new(),
-            shown_doc: None,
+            pinned: false,
+            dock_hovered: false,
+            popover_open: false,
+            popover_forced: false,
+            popover_motion: None,
+            leave_at: None,
             scroll: 0.0,
             selected: None,
             revealed: None,
-            mode: OutlineMode::Outline,
-            backlinks: Vec::new(),
-            kind: OutlineKind::Symbols,
-            anchor_tops: std::cell::RefCell::new(None),
+            can_dock: false,
+            display: OutlineDisplay::Hidden,
+            visual_rect: Rect::default(),
+            min_heading: 1,
         }
     }
-}
-
-/// 记录收起状态时区分文档的键。
-///
-/// 已保存的文件按路径区分，关闭后重新打开、重新启动后仍能对应；未保存过的文档按文档标识区分。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum OutlineDoc {
-    /// 磁盘上的文件。
-    File(PathBuf),
-    /// 未保存过的文档。
-    Untitled(DocumentId),
-}
-
-/// 把 PDF 或 EPUB 的目录（各条的标题、层级和指向的页）换成大纲的各项：页记在 `line`（没有页
-/// 时为 `usize::MAX`），上级是外一层最近的一条，收起状态按名字记录时与代码的符号相同。
-fn contents_symbols<'a>(
-    entries: impl Iterator<Item = (&'a str, usize, Option<usize>)>,
-) -> Vec<Symbol> {
-    let mut parents: Vec<String> = Vec::new();
-    entries
-        .map(|(title, level, page)| {
-            parents.truncate(level);
-            let symbol = Symbol {
-                name: title.to_owned(),
-                kind: symbols::SymbolKind::Heading,
-                line: page.unwrap_or(usize::MAX),
-                col: 0,
-                container: parents.last().cloned(),
-                depth: parents.len(),
-                heading: 0,
-            };
-            parents.push(title.to_owned());
-            symbol
-        })
-        .collect()
-}
-
-/// 大纲列出的内容的种类。
-#[derive(Debug, Clone, PartialEq)]
-pub enum OutlineKind {
-    /// 文档中的符号：各项的 `line` 是起始行，点击时移动光标，当前项按光标所在的行确定。
-    Symbols,
-    /// PDF 的书签：各项的 `line` 是指向的页（从 0 起，没有页时为 `usize::MAX`）；值是各项在
-    /// 页内的位置（到页面上沿的距离与页高之比，只指向整页时为 0）。
-    Pages(Vec<f32>),
-    /// EPUB 的目录：值是各项指向的锚点（指向书外时为 `None`），点击时预览转到该锚点。
-    Anchors(Vec<Option<String>>),
-}
-
-/// EPUB 目录各项的锚点在预览中的高度（逻辑像素，相对内容顶部；找不到锚点时为 `None`），
-/// 以及计算时的排版：解析结果的地址、排版条件、总高度（`f32` 的位）和块数，任一项变化即重算。
-type AnchorTops = (
-    (usize, crate::app::preview::markdown::laid::Key, u32, usize),
-    Vec<Option<f32>>,
-);
-
-/// 返回各符号的路径：从最外层上级到自身的名字，以 `\u{1f}`（单元分隔符）连接。
-///
-/// 路径用于记住收起的符号；同名的同级符号共用一个路径，一起收起、展开。
-fn symbol_paths(items: &[Symbol]) -> Vec<String> {
-    let mut stack: Vec<&str> = Vec::new();
-    items
-        .iter()
-        .map(|symbol| {
-            stack.truncate(symbol.depth);
-            stack.push(&symbol.name);
-            stack.join("\u{1f}")
-        })
-        .collect()
-}
-
-/// 第 `i` 个符号是否有下级：下一个符号的层级比它深。
-pub(crate) fn has_children(items: &[Symbol], i: usize) -> bool {
-    let depth = items.get(i).map(|s| s.depth);
-    items
-        .get(i + 1)
-        .is_some_and(|next| Some(next.depth) > depth)
 }
 
 impl App {
-    /// 文档正文区内是否应使用 `ArcMD` 风格的页内可收起目录栏（左侧目录 + 右侧正文）。
-    pub(crate) fn in_document_outline(&self) -> bool {
-        self.writing_workspace()
-            && !self.window.standalone_doc
+    /// 当前是否满足显示 Markdown 大纲的条件（仅针对非超大、非特殊页面的 Markdown 文档）。
+    pub(crate) fn markdown_outline_eligible(&self) -> bool {
+        self.config.outline != Some(false)
             && !self.settings.standalone
             && !self.library_shown()
-            && self
-                .editor
-                .active()
-                .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
+            && self.active_is_markdown()
+            && self.editor.active().is_some_and(|d| {
+                d.reading.is_none() && d.diff.is_none() && !d.is_large() && d.edits_text()
+            })
     }
 
-    /// 符号列表是否正在显示：位于文档页面或侧栏可见且大纲展开。
-    pub(crate) fn outline_shown(&self) -> bool {
-        (self.in_document_outline() || self.layout.sidebar.right() > 0.0)
-            && self.layout.outline.w > 0.0
-            && self.outline_list().h > 0.0
+    /// 当前大纲内容所在的画布区域，以及是否为分栏/源码模式。
+    fn outline_host_area(&self) -> Option<(Rect, bool)> {
+        let doc = self.editor.active()?;
+        match doc.preview_mode() {
+            plinth_editor::PreviewMode::Source => Some((self.layout.editor, true)),
+            plinth_editor::PreviewMode::Split if self.layout.split.w > 0.0 => {
+                Some((self.layout.split, false))
+            }
+            _ => Some((self.layout.editor, false)),
+        }
     }
 
-    /// 排出大纲（写作工作区下作为文档内可折叠目录栏：左侧目录 + 右侧正文；独立文档/代码模式保留原侧栏布局）。
-    pub(in crate::app) fn place_outline(&mut self) {
-        if self.editor.active().is_none() || self.library_shown() {
-            let o = &self.panels.outline;
-            if !o.items.is_empty() || o.empty != Some(OutlineEmpty::NoFile) {
-                self.sync_outline(Instant::now());
-            }
-        }
-        let outline_right = self.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
-        let in_doc = self.in_document_outline();
-        let writing = self.writing_workspace();
-        let notebook = self.notebook_sidebar();
-        let l = &mut self.layout;
-        l.outline = Rect::default();
-        l.doc_outline_toggle = Rect::default();
-        l.outline_overlay = false;
-        if in_doc {
-            if self.config.outline == Some(false) {
-                return;
-            }
-            let raw_w = l.editor.w;
-            let target_w = 220.0_f32
-                .min((raw_w * 0.34).max(180.0))
-                .min((raw_w - 40.0).max(0.0));
-            l.outline_full_w = target_w;
-            let target = if self.panels.outline.open {
-                target_w
-            } else {
-                0.0
-            };
-            let w = self
-                .panels
-                .outline
-                .motion
-                .map_or(target, |(from, clock)| clock.between(from, target));
-            if w > 0.5 {
-                let overlay = raw_w < 680.0;
-                l.outline_overlay = overlay;
-                l.outline = if outline_right {
-                    Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h)
-                } else {
-                    Rect::new(l.editor.x, l.editor.y, w, l.editor.h)
-                };
-                if !overlay {
-                    if !outline_right {
-                        l.editor.x += w;
-                        l.gutter.x += w;
-                        l.text.x += w;
-                    }
-                    l.editor.w = (l.editor.w - w).max(0.0);
-                    l.text.w = (l.text.w - w).max(0.0);
-                }
-            } else {
-                let x = if outline_right {
-                    (l.editor.right() - 40.0).max(l.editor.x)
-                } else {
-                    l.editor.x + 12.0
-                };
-                l.doc_outline_toggle = Rect::new(x, l.editor.y + 10.0, 28.0, 28.0);
-            }
-            return;
-        }
-        if self.panels.sidebar.view == SidebarView::Outline {
-            if outline_right && l.editor.w >= 460.0 {
-                let w = 220.0_f32.min((l.editor.w * 0.32).max(0.0));
-                l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
-                l.editor.w = (l.editor.w - w).max(0.0);
-                l.text.w = (l.text.w - w).max(0.0);
-                return;
-            }
-            let top = if notebook || self.window.standalone_doc {
-                TOP_BAR_END
-            } else {
-                l.sidebar_header.y
-            };
-            let bottom = if notebook {
-                (l.sidebar.bottom() - super::notebook::FOOTER).max(top)
-            } else if self.window.standalone_doc {
-                l.sidebar.bottom().max(top)
-            } else {
-                l.tree.bottom()
-            };
-            l.outline = Rect::new(l.sidebar.x, top, l.sidebar.w, (bottom - top).max(0.0));
-            l.tree.h = 0.0;
-            return;
-        }
-        if writing {
-            return;
-        }
-        let off = self.config.outline == Some(false);
-        if off || self.panels.sidebar.view != SidebarView::Files {
-            return;
-        }
-        if outline_right && self.panels.outline.open && l.editor.w >= 460.0 {
-            let w = 220.0_f32.min((l.editor.w * 0.32).max(0.0));
-            l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
-            l.editor.w = (l.editor.w - w).max(0.0);
-            l.text.w = (l.text.w - w).max(0.0);
-            return;
-        }
-        if l.tree.h <= 0.0 {
-            return;
-        }
-        let room = (l.tree.h - OUTLINE_HEADER - OUTLINE_MIN).max(0.0);
-        let o = &self.panels.outline;
-        let target = if o.open {
-            o.height.clamp(OUTLINE_MIN.min(room), room)
+    /// 浮层卡片当前动画进度（0.0 = 收起，1.0 = 完全展开）。
+    pub(crate) fn outline_popover_progress(&self) -> f32 {
+        let target = if self.panels.outline.popover_open {
+            1.0
         } else {
             0.0
         };
-        let body = o
-            .motion
-            .map_or(target, |(from, clock)| clock.between(from, target));
-        let h = (OUTLINE_HEADER + body.min(room)).min(l.tree.h);
-        l.outline = Rect::new(l.tree.x, l.tree.bottom() - h, l.tree.w, h);
-        l.tree.h -= h;
+        self.panels
+            .outline
+            .popover_motion
+            .map_or(target, |(from, clock)| clock.between(from, target))
     }
 
-    fn sidebar_outline_header_h(&self) -> f32 {
-        if self.in_document_outline() {
-            42.0
-        } else if self.panels.sidebar.view == SidebarView::Outline
-            && (self.notebook_sidebar() || self.window.standalone_doc)
-        {
-            super::notebook::EXPLORER_BAR_H
-        } else {
-            OUTLINE_HEADER
-        }
+    /// 大纲列表是否当前可见（固定停靠或浮层卡片正在显示）。
+    pub(crate) fn outline_shown(&self) -> bool {
+        self.layout.outline.w > 0.0 && self.outline_list().h > 0.0
     }
 
-    /// 大纲的标题行。
-    pub(crate) fn outline_header(&self) -> Rect {
-        let o = self.layout.outline;
-        Rect::new(o.x, o.y, o.w, self.sidebar_outline_header_h().min(o.h))
-    }
-
-    /// 标题行上沿可以拖动调整高度的一条（逻辑像素，上下各 3）；大纲收起或不显示时为空。
-    pub(crate) fn outline_divider(&self) -> Rect {
-        if self.writing_workspace() || !self.panels.outline.open || self.layout.outline.h <= 0.0 {
-            return Rect::default();
-        }
-        let o = self.layout.outline;
-        Rect::new(o.x, o.y - 3.0, o.w, 6.0)
-    }
-
-    /// 拖动标题行的上沿：按下时的纵坐标为 `start`、列表高度为 `size`，鼠标移到 `y`。
-    pub(in crate::app) fn drag_outline_divider(&mut self, start: f32, size: f32, y: f32) {
-        self.panels.outline.height = size - (y - start);
-        self.relayout();
-        // 记下排版后实际的高度：超出范围时停在边界上，再往回拖立即生效。
-        self.panels.outline.height = self.outline_list().h;
-        self.request_redraw();
-    }
-
-    /// 展开或收起大纲，从现在的高度过渡过去。收起时焦点在大纲上的，交给文件树。
-    pub(in crate::app) fn toggle_outline_section(&mut self) {
-        let from = self.outline_list().h;
-        self.panels.outline.open = !self.panels.outline.open;
-        self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
-        if !self.panels.outline.open && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
-        }
-        self.relayout();
-        self.sync_outline(Instant::now());
-        self.request_redraw();
-    }
-
-    pub(in crate::app) fn outline_disabled(&mut self) {
-        if self.panels.sidebar.view == SidebarView::Outline && !self.notebook_sidebar() {
-            self.set_sidebar_view(SidebarView::Files);
-        }
-        if self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
-        }
-    }
-
-    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
-    pub(crate) fn outline_shows_backlinks_tabs(&self) -> bool {
-        !self.window.standalone_doc && self.library_root().is_some()
-    }
-
-    pub(in crate::app) fn refresh_outline_backlinks(&mut self) {
-        if (self.panels.sidebar.view == SidebarView::Outline
-            || (self.in_document_outline() && self.panels.outline.open))
-            && self.outline_shows_backlinks_tabs()
-        {
-            self.ensure_note_links();
-            self.panels.outline.backlinks = if self.panels.outline.mode == OutlineMode::Backlinks {
-                self.active_backlinks().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-        } else if !self.panels.outline.backlinks.is_empty() {
-            self.panels.outline.backlinks.clear();
-        }
-    }
-
-    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
-    pub(in crate::app) fn show_outline(&mut self) {
-        if self.window.standalone_doc {
-            if self.panels.sidebar.visible && self.panels.sidebar.view == SidebarView::Outline {
-                self.set_sidebar(false);
-                self.focus = Focus::Editor;
-                return;
+    /// 供块拖拽手柄避让的左侧 x 边界（为 0.0 表示无需避让）。
+    pub(crate) fn outline_left_exclusion_x(&self) -> f32 {
+        match self.panels.outline.display {
+            OutlineDisplay::Docked => (self.layout.outline.right() + 4.0).max(0.0),
+            OutlineDisplay::Ticks | OutlineDisplay::Popover => {
+                if self.layout.outline_rail.w > 0.0 {
+                    self.layout.outline_rail.right() + 2.0
+                } else {
+                    let area_x = self
+                        .outline_host_area()
+                        .map_or(self.layout.editor.x, |(a, _)| a.x);
+                    area_x + 32.0
+                }
             }
-            if self.panels.sidebar.view != SidebarView::Outline {
-                self.panels.outline.source = None;
-                self.panels.outline.revealed = None;
+            OutlineDisplay::EdgeOnly | OutlineDisplay::Hidden => 0.0,
+        }
+    }
+
+    /// 供 Markdown 滚动像素搬运（scroll blit）排除的左侧固定大纲条宽度。
+    pub(crate) fn markdown_outline_visual_left_width(&self, area: Rect) -> f32 {
+        let rect = self.panels.outline.visual_rect;
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return 0.0;
+        }
+        (rect.right() + 2.0 - area.x).clamp(0.0, area.w)
+    }
+
+    /// 计算大纲浮层/停靠卡片与触发条的几何矩形，不改动编辑区正文宽度或坐标。
+    pub(crate) fn place_outline(&mut self) {
+        self.layout.outline = Rect::default();
+        self.layout.outline_rail = Rect::default();
+        self.panels.outline.can_dock = false;
+        self.panels.outline.display = OutlineDisplay::Hidden;
+        self.panels.outline.visual_rect = Rect::default();
+
+        if !self.markdown_outline_eligible() {
+            if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
+                self.clear_outline_state();
             }
-            self.set_sidebar_view(SidebarView::Outline);
-            self.set_sidebar(true);
-            self.relayout();
-            self.focus = Focus::Outline;
-            self.panels.outline.selected = None;
-            self.sync_outline(Instant::now());
-            self.request_redraw();
             return;
         }
-        if self.config.outline == Some(false) && !self.notebook_sidebar() {
+        if self.panels.outline.items.is_empty() {
+            return;
+        }
+        let Some((area, is_source_mode)) = self.outline_host_area() else {
+            return;
+        };
+        if area.w <= 0.0 || area.h <= 0.0 {
+            return;
+        }
+
+        let left_margin = if is_source_mode {
+            0.0
+        } else {
+            let pad_x = crate::app::preview::markdown::laid::horizontal_pad(area.w);
+            let widest = self.markdown_content_width();
+            let content_w = (area.w - pad_x * 2.0).clamp(1.0, widest).floor();
+            let doc_left = (area.x + (area.w - content_w) / 2.0).round();
+            (doc_left - area.x).max(0.0)
+        };
+
+        let dock_w = (left_margin - DOCK_X_INSET - DOCK_HANDLE_CLEARANCE).min(DOCK_MAX_W);
+        let can_dock = !is_source_mode && dock_w >= DOCK_MIN_W && area.h >= 160.0;
+        self.panels.outline.can_dock = can_dock;
+
+        let top = (area.y + OUTLINE_TOP_OFFSET).min((area.bottom() - 90.0).max(area.y + 12.0));
+        let max_h = (area.bottom() - top - OUTLINE_BOTTOM_MARGIN).max(80.0);
+        let ideal_h = (self.panels.outline.items.len() as f32 * OUTLINE_ROW_H
+            + OUTLINE_PAD_Y * 2.0)
+            .min(max_h);
+
+        let popover_active =
+            self.panels.outline.popover_open || self.panels.outline.popover_motion.is_some();
+
+        let display = if self.panels.outline.pinned && can_dock {
+            OutlineDisplay::Docked
+        } else if popover_active {
+            OutlineDisplay::Popover
+        } else if !is_source_mode && left_margin >= 48.0 {
+            OutlineDisplay::Ticks
+        } else if !is_source_mode && area.w >= 260.0 {
+            OutlineDisplay::EdgeOnly
+        } else {
+            OutlineDisplay::Hidden
+        };
+        self.panels.outline.display = display;
+
+        let ticks_rect = || -> Rect {
+            let avail_ticks_h = (max_h - 20.0).max(24.0);
+            let count = self.panels.outline.items.len();
+            let step = if count <= 1 {
+                10.0
+            } else {
+                (avail_ticks_h / count as f32).clamp(6.0, 10.0)
+            };
+            let max_ticks = (avail_ticks_h / step).floor().max(1.0) as usize;
+            let visible = count.min(max_ticks);
+            let ticks_h = visible as f32 * step;
+            let ticks_top = top + OUTLINE_PAD_Y;
+            let rail_w = (left_margin - 26.0).clamp(28.0, 44.0);
+            Rect::new(
+                area.x,
+                (ticks_top - 14.0).max(area.y + 8.0),
+                rail_w,
+                (ticks_h + 28.0).min((area.bottom() - ticks_top + 14.0).max(28.0)),
+            )
+        };
+
+        let edge_rail = || -> Rect { Rect::new(area.x, top, 12.0, ideal_h.max(48.0).min(max_h)) };
+
+        match display {
+            OutlineDisplay::Docked => {
+                let dock_rect = Rect::new(area.x + DOCK_X_INSET, top, dock_w.round(), ideal_h);
+                self.layout.outline = dock_rect;
+                self.panels.outline.visual_rect = dock_rect;
+                self.panels.outline.popover_open = false;
+                self.panels.outline.popover_forced = false;
+                self.panels.outline.popover_motion = None;
+                self.panels.outline.leave_at = None;
+            }
+            OutlineDisplay::Popover => {
+                let card_w = POPOVER_CARD_W.min((area.w - 24.0).max(140.0));
+                let card_rect = Rect::new(area.x + 12.0, top, card_w, ideal_h);
+                if self.panels.outline.popover_open {
+                    self.layout.outline = card_rect;
+                }
+                if !is_source_mode && left_margin >= 48.0 {
+                    self.layout.outline_rail = ticks_rect();
+                } else if !is_source_mode && area.w >= 260.0 {
+                    self.layout.outline_rail = edge_rail();
+                }
+                self.panels.outline.visual_rect = card_rect;
+            }
+            OutlineDisplay::Ticks => {
+                let rail = ticks_rect();
+                self.layout.outline_rail = rail;
+                self.panels.outline.visual_rect =
+                    Rect::new(area.x + TICK_X_INSET - 2.0, rail.y, 20.0, rail.h);
+            }
+            OutlineDisplay::EdgeOnly => {
+                self.layout.outline_rail = edge_rail();
+            }
+            OutlineDisplay::Hidden => {}
+        }
+    }
+
+    /// 返回当前浮层卡片的视觉矩形（即使在关闭动画中也有值，供渲染使用）。
+    pub(crate) fn outline_popover_rect(&self) -> Rect {
+        if self.layout.outline.w > 0.0 {
+            return self.layout.outline;
+        }
+        let Some((area, _)) = self.outline_host_area() else {
+            return Rect::default();
+        };
+        let top = (area.y + OUTLINE_TOP_OFFSET).min((area.bottom() - 90.0).max(area.y + 12.0));
+        let max_h = (area.bottom() - top - OUTLINE_BOTTOM_MARGIN).max(80.0);
+        let ideal_h = (self.panels.outline.items.len() as f32 * OUTLINE_ROW_H
+            + OUTLINE_PAD_Y * 2.0)
+            .min(max_h);
+        let card_w = POPOVER_CARD_W.min((area.w - 24.0).max(140.0));
+        Rect::new(area.x + 12.0, top, card_w, ideal_h)
+    }
+
+    /// 大纲列表区域（扣除卡片上下内边距）。
+    pub(crate) fn outline_list(&self) -> Rect {
+        let o = self.layout.outline;
+        if o.w <= 0.0 || o.h <= OUTLINE_PAD_Y * 2.0 {
+            return Rect::default();
+        }
+        Rect::new(
+            o.x,
+            o.y + OUTLINE_PAD_Y,
+            o.w,
+            (o.h - OUTLINE_PAD_Y * 2.0).max(0.0),
+        )
+    }
+
+    /// 列表的最大滚动距离（逻辑像素）。
+    pub(crate) fn outline_max_scroll(&self) -> f32 {
+        let list = self.outline_list();
+        if list.h <= 0.0 {
+            return 0.0;
+        }
+        let content = self.panels.outline.items.len() as f32 * OUTLINE_ROW_H;
+        (content - list.h).max(0.0)
+    }
+
+    /// 在鼠标移动时更新大纲悬停触发与停靠区取消固定按钮显隐。
+    pub(in crate::app) fn update_outline_hover(&mut self, x: f32, y: f32) {
+        let blocked = self.settings.open
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.picker.open
+            || self.overlays.context_menu.is_some()
+            || self.popup().is_some()
+            || (self.panels.sidebar.peek
+                && !self.sidebar_open()
+                && self.layout.sidebar.contains(x, y));
+
+        if blocked || !self.markdown_outline_eligible() || self.panels.outline.items.is_empty() {
+            if self.panels.outline.dock_hovered {
+                self.panels.outline.dock_hovered = false;
+                self.request_redraw();
+            }
+            if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
+                self.schedule_outline_leave();
+            }
+            return;
+        }
+
+        if self.panels.outline.display == OutlineDisplay::Docked {
+            let hovered = self.layout.outline.contains(x, y);
+            if hovered != self.panels.outline.dock_hovered {
+                self.panels.outline.dock_hovered = hovered;
+                self.request_redraw();
+            }
+            return;
+        }
+
+        if self.panels.outline.dock_hovered {
+            self.panels.outline.dock_hovered = false;
+        }
+
+        let in_trigger = self.layout.outline_rail.contains(x, y);
+        let in_card = self.panels.outline.popover_open && self.layout.outline.contains(x, y);
+        if in_trigger || in_card {
+            self.panels.outline.leave_at = None;
+            if !self.panels.outline.popover_open {
+                let from = self.outline_popover_progress();
+                self.panels.outline.popover_open = true;
+                self.panels.outline.popover_motion =
+                    self.clock(OUTLINE_POPOVER_ANIM).map(|c| (from, c));
+                self.relayout();
+                self.request_redraw();
+            }
+        } else if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
+            self.schedule_outline_leave();
+        }
+    }
+
+    fn schedule_outline_leave(&mut self) {
+        if self.panels.outline.leave_at.is_none() {
+            self.panels.outline.leave_at = Some(Instant::now() + OUTLINE_HOVER_LEAVE_DELAY);
+        }
+    }
+
+    /// 鼠标离开窗口时清理悬停状态。
+    pub(in crate::app) fn clear_outline_hover(&mut self) {
+        if self.panels.outline.dock_hovered {
+            self.panels.outline.dock_hovered = false;
+            self.request_redraw();
+        }
+        if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
+            self.schedule_outline_leave();
+        }
+    }
+
+    /// 定时检查浮层离开延迟是否到期，到期后平滑收起浮层卡片。
+    pub(in crate::app) fn outline_hover_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.panels.outline.leave_at?;
+        if now < due {
+            return Some(due);
+        }
+        self.panels.outline.leave_at = None;
+        if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
+            let from = self.outline_popover_progress();
+            self.panels.outline.popover_open = false;
+            self.panels.outline.popover_motion =
+                self.clock(OUTLINE_POPOVER_ANIM).map(|c| (from, c));
+            self.relayout();
+            self.request_redraw();
+        }
+        None
+    }
+
+    /// 立即收起浮层卡片（点击画布外部或按 `Esc` 时调用）。
+    pub(in crate::app) fn dismiss_outline_popover(&mut self) {
+        self.panels.outline.leave_at = None;
+        self.panels.outline.popover_forced = false;
+        if self.panels.outline.popover_open {
+            let from = self.outline_popover_progress();
+            self.panels.outline.popover_open = false;
+            self.panels.outline.popover_motion =
+                self.clock(OUTLINE_POPOVER_ANIM).map(|c| (from, c));
+            if self.focus == Focus::Outline {
+                self.focus = Focus::Editor;
+            }
+            self.relayout();
+            self.request_redraw();
+        }
+    }
+
+    /// 设置中关闭大纲开关时清理大纲状态。
+    pub(in crate::app) fn outline_disabled(&mut self) {
+        self.clear_outline_state();
+        if self.focus == Focus::Outline {
+            self.focus = Focus::Editor;
+        }
+        self.place_outline();
+    }
+
+    /// 快捷键 `⌘7` / 菜单命令：切换固定停靠（宽屏）或浮层目录（窄窗/源码模式）。
+    pub(in crate::app) fn show_outline(&mut self) {
+        if self.config.outline == Some(false) {
             self.flash(t!("workspace-outline-off"));
             return;
         }
-        if self.writing_workspace() {
-            if self.config.outline == Some(false) {
-                self.flash(t!("workspace-outline-off"));
-                return;
-            }
-            let from = self.layout.outline.w;
-            self.panels.outline.open = true;
-            self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
-            self.panels.outline.source = None;
-            self.panels.outline.revealed = None;
-            self.set_sidebar_view(SidebarView::Files);
-            self.remember_sidebar_outline(true);
-            self.relayout();
-            self.focus = Focus::Outline;
-            self.panels.outline.selected = None;
-            self.sync_outline(Instant::now());
-            self.request_redraw();
+        if !self.markdown_outline_eligible() {
             return;
         }
-        self.set_sidebar_view(SidebarView::Files);
-        if self.writing_workspace() {
-            self.ensure_sidebar_open();
-        } else if !self.panels.sidebar.visible {
-            self.set_sidebar(true);
+        self.sync_outline(Instant::now());
+        self.place_outline();
+        if self.panels.outline.items.is_empty() {
+            return;
         }
-        if !self.panels.outline.open {
-            self.toggle_outline_section();
+
+        if self.panels.outline.can_dock {
+            let pinned = !self.panels.outline.pinned;
+            self.panels.outline.pinned = pinned;
+            self.remember_sidebar_outline(pinned);
+            self.panels.outline.popover_forced = false;
+            self.panels.outline.popover_open = false;
+            self.panels.outline.popover_motion = None;
+            self.panels.outline.leave_at = None;
+            self.focus = if pinned {
+                Focus::Outline
+            } else {
+                Focus::Editor
+            };
+        } else {
+            let open = !self.panels.outline.popover_open;
+            let from = self.outline_popover_progress();
+            self.panels.outline.popover_open = open;
+            self.panels.outline.popover_forced = open;
+            self.panels.outline.leave_at = None;
+            self.panels.outline.popover_motion =
+                self.clock(OUTLINE_POPOVER_ANIM).map(|c| (from, c));
+            self.focus = if open { Focus::Outline } else { Focus::Editor };
         }
-        self.focus = Focus::Outline;
         self.panels.outline.selected = None;
-        self.sync_outline(Instant::now());
-        self.request_redraw();
-    }
-
-    /// 按全局持久化偏好恢复侧栏或页内目录状态。
-    pub(crate) fn restore_sidebar_view(&mut self) {
-        if !self.state.sidebar_outline || !self.outline_view_available() {
-            return;
-        }
-        if self.writing_workspace() && !self.window.standalone_doc {
-            self.panels.outline.open = true;
-            self.panels.outline.source = None;
-            self.panels.outline.revealed = None;
-            self.sync_outline(Instant::now());
-            return;
-        }
-        if self.panels.sidebar.view != SidebarView::Outline {
-            self.panels.sidebar.view = SidebarView::Outline;
-            self.panels.sidebar.view_slide = None;
-            self.panels.outline.source = None;
-            self.panels.outline.revealed = None;
-        }
-        self.sync_outline(Instant::now());
-    }
-
-    /// 快速或外部打开 Markdown 文件时自动打开大纲视图，不改写全局侧栏偏好。
-    pub(crate) fn open_sidebar_outline_for_markdown(&mut self) {
-        if !self.active_is_markdown() || !self.outline_view_available() {
-            return;
-        }
-        if self.writing_workspace() && !self.window.standalone_doc {
-            self.panels.outline.open = true;
-            self.panels.outline.source = None;
-            self.panels.outline.revealed = None;
-            self.focus = Focus::Editor;
-            self.sync_outline(Instant::now());
-            self.relayout();
-            self.request_redraw();
-            return;
-        }
-        if self.panels.sidebar.view != SidebarView::Outline {
-            self.panels.outline.source = None;
-            self.panels.outline.revealed = None;
-        }
-        self.set_sidebar_view(SidebarView::Outline);
-        self.panels.sidebar.auto_hidden = false;
-        self.set_sidebar(true);
-        self.focus = Focus::Editor;
-        self.sync_outline(Instant::now());
         self.relayout();
         self.request_redraw();
     }
 
-    /// 冷启动带文件参数时激活大纲视图，并在创建窗口后覆盖会话的侧栏折叠状态。
-    pub(crate) fn enable_quick_open_outline(&mut self) {
-        if self.active_is_markdown() && self.outline_view_available() {
-            self.panels.sidebar.quick_open_outline = true;
-            self.open_sidebar_outline_for_markdown();
-            self.panels.sidebar.motion = None;
+    /// 从全局持久化状态恢复「大纲是否固定停靠」偏好。
+    pub(crate) fn restore_sidebar_view(&mut self) {
+        self.panels.outline.pinned = self.state.sidebar_outline;
+        if self.markdown_outline_eligible() {
+            self.sync_outline(Instant::now());
+            self.place_outline();
         }
     }
 
-    /// 按当前文档更新符号，返回下次需要检查的时刻。
-    ///
-    /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲
-    /// 不显示时不提取，再次显示时按当时的文档更新。
+    /// 文档或排版源发生变化后，标记下一帧重新同步大纲。
+    pub(in crate::app) fn outline_source_changed(&mut self) {
+        self.panels.outline.source = None;
+        self.request_redraw();
+    }
+
+    /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        let active_is_empty = self.editor.active().is_none() || self.library_shown();
-        let stale_empty = active_is_empty
-            && (!self.panels.outline.items.is_empty()
-                || self.panels.outline.empty != Some(OutlineEmpty::NoFile));
-        if !self.outline_shown() && !stale_empty {
+        if !self.markdown_outline_eligible() {
+            if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
+                self.clear_outline_state();
+                self.place_outline();
+            }
             return None;
         }
-        self.refresh_outline_backlinks();
-        // 尚未读取完的文档内容为空，读完后版本号不变：等读完再提取，否则读完后不再更新。
         if self.editor.active().is_some_and(|doc| doc.is_pending()) {
             return None;
         }
         let current = self.editor.active().map(|doc| (doc.id, doc.revision));
         let o = &mut self.panels.outline;
-        if current == o.source && !stale_empty {
+        if current == o.source {
             o.due = None;
             return None;
         }
-        let switched = stale_empty || current.map(|c| c.0) != o.source.map(|s| s.0);
+        let switched = current.map(|c| c.0) != o.source.map(|s| s.0);
         if !switched {
             if current != o.seen {
                 o.seen = current;
@@ -669,470 +556,191 @@ impl App {
         None
     }
 
-    /// EPUB 目录各项 `anchors` 中已经读到的最后一项的序号：锚点不低于视口上沿。滚到底时预览中
-    /// 露出的都算读到，末尾的几项滚不到上沿。
-    fn book_reached(&self, anchors: &[Option<String>]) -> Option<usize> {
-        let md = &self.preview.markdown;
-        let laid = md.session.layout.as_ref()?;
-        let key = (
-            laid.source,
-            laid.key,
-            laid.height.to_bits(),
-            laid.block_count(),
-        );
-        let mut cache = self.panels.outline.anchor_tops.borrow_mut();
-        if cache.as_ref().is_none_or(|(k, _)| *k != key) {
-            let found = laid.anchor_positions();
-            let tops = anchors
-                .iter()
-                .map(|a| a.as_deref().and_then(|a| found.get(a).copied()));
-            *cache = Some((key, tops.collect()));
-        }
-        let (_, tops) = cache.as_ref()?;
-        let (scroll, max) = (md.scroll(), md.max_scroll());
-        let probe = if max > 0.0 && scroll >= max - 1.0 {
-            scroll + md.area.h
-        } else {
-            scroll + 1.0
-        };
-        tops.iter().rposition(|t| t.is_some_and(|y| y <= probe))
+    fn clear_outline_state(&mut self) {
+        let o = &mut self.panels.outline;
+        o.items.clear();
+        o.source = None;
+        o.shown = None;
+        o.pending = None;
+        o.seen = None;
+        o.due = None;
+        o.popover_open = false;
+        o.popover_forced = false;
+        o.popover_motion = None;
+        o.leave_at = None;
+        o.dock_hovered = false;
+        o.scroll = 0.0;
+        o.selected = None;
+        o.revealed = None;
+        o.min_heading = 1;
+        o.display = OutlineDisplay::Hidden;
+        o.visual_rect = Rect::default();
+        self.hits.outline.clear();
     }
 
-    /// 列出的内容来源变了（PDF、EPUB 的目录读完了）：下一帧重新提取。
-    pub(in crate::app) fn outline_source_changed(&mut self) {
-        self.panels.outline.source = None;
-        self.request_redraw();
-    }
-
-    /// 重新提取当前文档的符号：文本在后台线程提取（没有事件循环的测试里直接提取），不是文本、
-    /// 文件过大时直接换上说明；预览的 PDF 列出它的目录。
     fn refresh_outline(&mut self) {
-        let notebook = self.panels.sidebar.view == SidebarView::Outline;
-        let library_active = self.library_shown();
         let Some(doc) = self.editor.active() else {
-            let o = &mut self.panels.outline;
-            o.source = None;
-            o.seen = None;
-            o.due = None;
-            o.pending = None;
-            self.apply_outline(None, Vec::new(), Some(OutlineEmpty::NoFile));
+            self.clear_outline_state();
             return;
         };
         let (id, revision) = (doc.id, doc.revision);
+        let Some(rope) = doc.text().rope().cloned() else {
+            self.clear_outline_state();
+            return;
+        };
+        let language = if doc.highlighter.language().id == "markdown" {
+            doc.highlighter.language()
+        } else {
+            plinth_syntax::find("markdown").unwrap_or(doc.highlighter.language())
+        };
         let o = &mut self.panels.outline;
         o.source = Some((id, revision));
         o.seen = o.source;
         o.due = None;
         o.pending = None;
-        o.anchor_tops.replace(None);
-        o.kind = OutlineKind::Symbols;
-        if library_active
-            || matches!(
-                doc.reading,
-                Some(plinth_editor::Reading::Library | plinth_editor::Reading::NewTab)
-            )
-        {
-            self.apply_outline(Some(id), Vec::new(), Some(OutlineEmpty::NoFile));
-            return;
-        }
-        if notebook && doc.highlighter.language().id != "markdown" {
-            self.apply_outline(Some(id), Vec::new(), Some(OutlineEmpty::NotText));
-            return;
-        }
-        let pdf = doc.unsupported == Some(plinth_editor::Unsupported::Pdf);
-        if pdf && plinth_preview::pdf::supported() {
-            let path = doc.path.clone();
-            let outline = self.preview.pdf.outline_of(path.as_deref());
-            let empty = match outline.as_deref() {
-                Some([]) => Some(OutlineEmpty::NoBookmarks),
-                Some(_) => None,
-                None => Some(OutlineEmpty::Reading),
-            };
-            let items = outline.as_deref().unwrap_or_default();
-            let tops = items.iter().map(|i| i.top.unwrap_or(0.0)).collect();
-            self.panels.outline.kind = OutlineKind::Pages(tops);
-            let entries = items.iter().map(|i| (i.title.as_str(), i.level, i.page));
-            self.apply_outline(Some(id), contents_symbols(entries), empty);
-            return;
-        }
-        if doc.unsupported == Some(plinth_editor::Unsupported::Epub) {
-            let md = &self.preview.markdown;
-            let current = md.doc == Some(id);
-            let contents = current.then(|| md.contents.clone()).flatten();
-            // 转换失败的书没有目录可读。
-            let empty = match contents.as_deref() {
-                Some([]) => Some(OutlineEmpty::NoContents),
-                Some(_) => None,
-                None if current && md.failed.is_some() => Some(OutlineEmpty::NotText),
-                None => Some(OutlineEmpty::Reading),
-            };
-            let entries = contents.as_deref().unwrap_or_default();
-            let anchors = entries.iter().map(|e| e.anchor.clone()).collect();
-            self.panels.outline.kind = OutlineKind::Anchors(anchors);
-            let rows =
-                (entries.iter()).map(|e| (e.title.as_str(), e.level, e.anchor.as_ref().map(|_| 0)));
-            self.apply_outline(Some(id), contents_symbols(rows), empty);
-            return;
-        }
-        // Markdown 的预览也是可以编辑的文本，同样列出标题。
-        let empty = if !doc.edits_text() {
-            Some(OutlineEmpty::NotText)
-        } else if doc.is_large() {
-            Some(OutlineEmpty::TooLarge)
-        } else {
-            None
-        };
-        let rope = doc.text().rope().filter(|_| empty.is_none());
-        let Some(rope) = rope.cloned() else {
-            self.apply_outline(Some(id), Vec::new(), empty.or(Some(OutlineEmpty::TooLarge)));
-            return;
-        };
-        let language = doc.highlighter.language();
-        // 64 KB 以内的常见文档符号提取在 0.2 ms 内完成，直接同步更新，使侧栏大纲与正文同帧切换。
+
         const INLINE_OUTLINE_BYTES: usize = 64 * 1024;
         if self.link.proxy.is_none() || rope.len_bytes() <= INLINE_OUTLINE_BYTES {
-            let items = symbols::symbols(&rope, language);
-            self.apply_outline(Some(id), items, None);
+            let mut items = symbols::symbols(&rope, language);
+            items.retain(|s| s.kind == SymbolKind::Heading);
+            self.apply_outline(Some(id), items);
             return;
         }
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        // `Rope` 的克隆只复制根节点的引用，代价与文件长度无关；大文件复用公共后台线程池。
         let (sender, receiver) = mpsc::channel();
         plinth_editor::background::spawn(move || {
-            let items = symbols::symbols(&rope, language);
+            let mut items = symbols::symbols(&rope, language);
+            items.retain(|s| s.kind == SymbolKind::Heading);
             let _ = sender.send((id, revision, items));
             let _ = proxy.send_event(UserEvent::Outline);
         });
         self.panels.outline.pending = Some(receiver);
     }
 
-    /// 收下后台提取好的符号；不是最近一次开始的提取（期间又切换了文档或修改了内容）时丢弃。
+    /// 接收后台提取的 Markdown 标题结果。
     pub(in crate::app) fn poll_outline(&mut self) {
         let Some(receiver) = self.panels.outline.pending.take() else {
             return;
         };
         match receiver.try_recv() {
             Ok((id, revision, items)) if self.panels.outline.source == Some((id, revision)) => {
-                self.apply_outline(Some(id), items, None);
+                self.apply_outline(Some(id), items);
             }
             Ok(_) | Err(TryRecvError::Disconnected) => {}
             Err(TryRecvError::Empty) => self.panels.outline.pending = Some(receiver),
         }
     }
 
-    /// 换上文档 `id` 的符号 `items`；`empty` 为没有符号时的原因，为 `None` 时按 `items` 是否为空
-    /// 判断。换成另一个文档的符号时，滚动、选中和正在进行的展开收起一并重置。
-    fn apply_outline(
-        &mut self,
-        id: Option<DocumentId>,
-        items: Vec<Symbol>,
-        empty: Option<OutlineEmpty>,
-    ) {
-        let doc = id.map(|id| {
-            match self
-                .editor
-                .documents
-                .iter()
-                .find(|d| d.id == id)
-                .and_then(|d| d.path.clone())
-            {
-                Some(path) => OutlineDoc::File(path),
-                None => OutlineDoc::Untitled(id),
-            }
-        });
-        // 文件首次列出符号时，从目录的现场读入上次的收起状态。
-        if let Some(key @ OutlineDoc::File(path)) = &doc
-            && !self.panels.outline.collapsed.contains_key(key)
-        {
-            let saved = self.saved_outline(path);
-            self.panels.outline.collapsed.insert(key.clone(), saved);
-        }
+    fn apply_outline(&mut self, id: Option<DocumentId>, items: Vec<Symbol>) {
+        let min_heading = items.iter().map(|s| s.heading.max(1)).min().unwrap_or(1);
         let o = &mut self.panels.outline;
         let switched = o.shown != id;
-        o.shown_doc = doc;
-        o.empty = empty.or_else(|| items.is_empty().then_some(OutlineEmpty::NoSymbols));
-        o.heading_layout = None;
-        o.paths = symbol_paths(&items);
         o.items = items;
+        o.min_heading = min_heading;
         o.shown = id;
         if switched {
-            o.fold = None;
             o.scroll = 0.0;
             o.selected = None;
             o.revealed = None;
         } else {
             o.selected = o.selected.filter(|&i| i < o.items.len());
-            o.fold = o.fold.filter(|f| f.symbol < o.items.len());
         }
+        self.place_outline();
         self.request_redraw();
     }
 
-    /// 返回目录的现场中记录的、文件 `path` 的大纲里收起的符号。
-    fn saved_outline(&self, path: &Path) -> HashSet<String> {
-        self.editor
-            .root()
-            .and_then(|root| self.state.session_for(root))
-            .and_then(|s| s.outline.iter().find(|(file, _)| file == path))
-            .map(|(_, symbols)| symbols.iter().cloned().collect())
+    /// 保留原有会话保存接口；旧符号折叠树已移除，此处返回工作区原有记录以保持文件格式兼容。
+    pub(in crate::app) fn outline_session(&self, root: &Path) -> Vec<(PathBuf, Vec<String>)> {
+        self.state
+            .session_for(root)
+            .map(|s| s.outline.clone())
             .unwrap_or_default()
     }
 
-    /// 返回目录 `root` 中各文件的大纲里收起的符号，按路径排序，用于保存现场。
-    ///
-    /// 以现场中已有的记录为基础，本次运行中列出过符号的文件改用当前状态；没有收起符号的文件
-    /// 不记录。
-    pub(in crate::app) fn outline_session(&self, root: &Path) -> Vec<(PathBuf, Vec<String>)> {
-        let mut files: BTreeMap<PathBuf, Vec<String>> = self
-            .state
-            .session_for(root)
-            .map(|s| s.outline.iter().cloned().collect())
-            .unwrap_or_default();
-        for (doc, set) in &self.panels.outline.collapsed {
-            let OutlineDoc::File(path) = doc else {
-                continue;
-            };
-            if !path.starts_with(root) {
-                continue;
-            }
-            if set.is_empty() {
-                files.remove(path);
+    /// 返回当前阅读位置或光标所在标题的下标。
+    pub(crate) fn outline_current(&self) -> Option<usize> {
+        let doc = self.editor.active()?;
+        let items = &self.panels.outline.items;
+        if items.is_empty() {
+            return None;
+        }
+        if doc.preview_mode() != plinth_editor::PreviewMode::Source
+            && let Some(laid) = self.preview.markdown.session.layout.as_ref()
+            && let Some(rope) = doc.text().rope()
+        {
+            let md = &self.preview.markdown;
+            let (scroll, max, area_h) = (md.scroll(), md.max_scroll(), md.area.h);
+            let probe = if max > 0.0 && scroll >= max - 1.0 {
+                scroll + area_h * 0.5
             } else {
-                let mut symbols: Vec<String> = set.iter().cloned().collect();
-                symbols.sort_unstable();
-                files.insert(path.clone(), symbols);
+                scroll + 24.0
+            };
+            let line_count = doc.text().line_count();
+            let mut active = None;
+            for (idx, sym) in items.iter().enumerate() {
+                let line = sym.line.min(line_count.saturating_sub(1));
+                let char_pos = rope.line_to_char(line);
+                let byte = rope.char_to_byte(char_pos);
+                let raw = laid
+                    .source_top(byte)
+                    .unwrap_or_else(|| laid.y_of_line(line as f32, line_count));
+                let y = laid.content_y(raw).max(0.0);
+                if y <= probe {
+                    active = Some(idx);
+                } else {
+                    break;
+                }
             }
+            return active.or(Some(0));
         }
-        files.into_iter().collect()
+
+        let line = doc.text().pos_to_line_col(doc.selection.head).0;
+        items.iter().rposition(|s| s.line <= line).or(Some(0))
     }
 
-    /// 第 `i` 个符号的路径是否记为已收起。
-    fn path_collapsed(&self, i: usize) -> bool {
-        let o = &self.panels.outline;
-        let (Some(doc), Some(path)) = (&o.shown_doc, o.paths.get(i)) else {
-            return false;
-        };
-        o.collapsed.get(doc).is_some_and(|set| set.contains(path))
-    }
-
-    /// 当前列出的各行：未被收起的上级挡住的符号（[`OutlineState::items`] 的下标），按顺序排列。
-    pub(crate) fn outline_rows(&self) -> Vec<usize> {
-        if self.panels.sidebar.view == SidebarView::Outline {
-            return (0..self.panels.outline.items.len()).collect();
-        }
-        self.outline_rows_opening(None)
-    }
-
-    /// 绘制时的各行：下级正在展开或收起时，按展开后的样子排列，并给出动画中的那一段。
-    pub(crate) fn outline_layout(&self) -> OutlineLayout {
-        let Some(fold) = self
+    /// 当前高亮行：键盘选中优先，否则为当前阅读/光标标题。
+    pub(crate) fn outline_highlight(&self) -> Option<usize> {
+        let selected = self
             .panels
             .outline
-            .fold
-            .filter(|f| f.symbol < self.panels.outline.items.len())
-        else {
-            return OutlineLayout {
-                rows: self.outline_rows(),
-                block: None,
-                hidden: 0.0,
-                turning: None,
-            };
-        };
-        let rows = self.outline_rows_opening(Some(fold.symbol));
-        let items = &self.panels.outline.items;
-        let depth = items[fold.symbol].depth;
-        let block = rows.iter().position(|&i| i == fold.symbol).map(|parent| {
-            let count = rows[parent + 1..]
-                .iter()
-                .take_while(|&&i| items[i].depth > depth)
-                .count();
-            (parent + 1, parent + 1 + count)
-        });
-        let reveal = fold.reveal();
-        let count = block.map_or(0, |(start, end)| end - start);
-        OutlineLayout {
-            rows,
-            block,
-            hidden: (1.0 - reveal) * count as f32 * TREE_ROW,
-            turning: Some((fold.symbol, reveal)),
-        }
+            .selected
+            .filter(|&i| i < self.panels.outline.items.len());
+        selected.or_else(|| self.outline_current())
     }
 
-    /// 列出的各行，`opening` 指定的符号按展开着处理（它的下级正在收起时仍要绘制）。
-    fn outline_rows_opening(&self, opening: Option<usize>) -> Vec<usize> {
-        let o = &self.panels.outline;
-        let mut rows = Vec::with_capacity(o.items.len());
-        // 正在隐藏的下级：收起的符号的层级，比它深的符号不列出。
-        let mut hidden_below: Option<usize> = None;
-        for (i, symbol) in o.items.iter().enumerate() {
-            if hidden_below.is_some_and(|depth| symbol.depth > depth) {
-                continue;
-            }
-            hidden_below = None;
-            rows.push(i);
-            if Some(i) != opening && has_children(&o.items, i) && self.path_collapsed(i) {
-                hidden_below = Some(symbol.depth);
-            }
-        }
-        rows
-    }
-
-    /// 第 `i` 个符号是否已收起。
-    pub(crate) fn outline_collapsed(&self, i: usize) -> bool {
-        self.path_collapsed(i)
-    }
-
-    /// 光标所在的符号：起始行不晚于光标所在行的最后一个符号；它被收起的上级挡住时为该上级。
-    /// PDF 和 EPUB 的目录按预览读到的位置：指向的位置已经到了视口上沿的最后一项。
-    pub(crate) fn outline_current(&self, rows: &[usize]) -> Option<usize> {
-        let doc = self.editor.active()?;
-        let o = &self.panels.outline;
-        let at = match &o.kind {
-            OutlineKind::Symbols => {
-                let line = doc.text().pos_to_line_col(doc.selection.head).0;
-                o.items.iter().rposition(|s| s.line <= line)?
-            }
-            OutlineKind::Pages(tops) => {
-                let marks = (o.items.iter().zip(tops)).map(|(s, &top)| (s.line, top));
-                self.pdf_reached(marks)?
-            }
-            OutlineKind::Anchors(anchors) => self.book_reached(anchors)?,
-        };
-        // 被挡住的符号属于它前面最近的那个列出的符号（收起的上级）。
-        rows.iter().rev().copied().find(|&i| i <= at)
-    }
-
-    /// 高亮的行：键盘选中的符号，没有时为光标所在的符号。
-    pub(crate) fn outline_highlight(&self, rows: &[usize]) -> Option<usize> {
-        let selected = self.panels.outline.selected.filter(|i| rows.contains(i));
-        selected.or_else(|| self.outline_current(rows))
-    }
-
-    /// 符号列表的区域：标题行以下；大纲收起时高度为 0。
-    pub(crate) fn outline_list(&self) -> Rect {
-        let o = self.layout.outline;
-        let header = self.sidebar_outline_header_h().min(o.h);
-        Rect::new(o.x, o.y + header, o.w, o.h - header)
-    }
-
-    /// 列表的最大滚动量（逻辑像素）：内容比列表高时多留一行空白。
-    pub(crate) fn outline_max_scroll(&self) -> f32 {
-        let heading_view =
-            self.panels.sidebar.view == SidebarView::Outline || self.in_document_outline();
-        let content = if heading_view
-            && self.outline_shows_backlinks_tabs()
-            && self.panels.outline.mode == OutlineMode::Backlinks
-        {
-            self.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H
-        } else if heading_view {
-            self.panels
-                .outline
-                .heading_layout
-                .as_ref()
-                .map_or(0.0, |layout| layout.height)
-        } else {
-            (self.outline_rows().len() as f32 + 1.0) * TREE_ROW
-        };
-        (content - self.outline_list().h).max(0.0)
-    }
-
-    /// 光标移到另一个符号时，把它所在的行滚动到可见；每帧绘制大纲之前调用。
+    /// 自动将当前活跃标题滚动到列表可见范围内。
     pub(crate) fn reveal_outline_current(&mut self) {
-        let rows = self.outline_rows();
-        let Some(current) = self.outline_current(&rows) else {
+        let Some(current) = self.outline_current() else {
             return;
         };
         if self.panels.outline.revealed == Some(current) || self.panels.outline.selected.is_some() {
             return;
         }
         self.panels.outline.revealed = Some(current);
-        if let Some(row) = rows.iter().position(|&i| i == current) {
-            self.scroll_outline_to(row);
-        }
+        self.scroll_outline_to(current);
     }
 
-    /// 滚动列表使第 `row` 行完整可见；已经可见时不滚动。
     fn scroll_outline_to(&mut self, row: usize) {
         let list = self.outline_list();
+        if list.h <= 0.0 {
+            return;
+        }
         let max = self.outline_max_scroll();
-        let (top, height) =
-            if self.panels.sidebar.view == SidebarView::Outline || self.in_document_outline() {
-                let Some(r) = self
-                    .panels
-                    .outline
-                    .heading_layout
-                    .as_ref()
-                    .and_then(|l| l.rows.get(row))
-                else {
-                    return;
-                };
-                (r.top, r.height)
-            } else {
-                (row as f32 * TREE_ROW, TREE_ROW)
-            };
+        let top = row as f32 * OUTLINE_ROW_H;
         let before = self.panels.outline.scroll;
         let o = &mut self.panels.outline;
         if top < o.scroll {
             o.scroll = top;
-        } else if top + height > o.scroll + list.h {
-            o.scroll = top + height - list.h;
+        } else if top + OUTLINE_ROW_H > o.scroll + list.h {
+            o.scroll = top + OUTLINE_ROW_H - list.h;
         }
         o.scroll = o.scroll.clamp(0.0, max);
         self.glide_pane(ScrollTarget::Outline, before);
     }
 
-    /// 收起或展开第 `i` 个符号。
-    pub(in crate::app) fn toggle_outline(&mut self, i: usize) {
-        let o = &mut self.panels.outline;
-        let (Some(doc), Some(path)) = (o.shown_doc.clone(), o.paths.get(i)) else {
-            return;
-        };
-        let set = o.collapsed.entry(doc).or_default();
-        let expanding = set.remove(path);
-        if !expanding {
-            set.insert(path.clone());
-        }
-        let clock = self.clock(TREE_ANIMATION);
-        self.panels.outline.fold = clock.map(|clock| OutlineFold {
-            symbol: i,
-            expanding,
-            clock,
-        });
-        self.request_redraw();
-    }
-
-    /// 是否有展开着的、带下级的符号：有时「全部折叠」，否则「全部展开」。
-    pub(crate) fn outline_any_expanded(&self) -> bool {
-        (0..self.panels.outline.items.len())
-            .any(|i| has_children(&self.panels.outline.items, i) && !self.outline_collapsed(i))
-    }
-
-    /// 全部折叠（有展开着的符号时）或全部展开。
-    pub(in crate::app) fn fold_all_outline(&mut self) {
-        let collapse = self.outline_any_expanded();
-        let o = &mut self.panels.outline;
-        let Some(doc) = o.shown_doc.clone() else {
-            return;
-        };
-        let set = o.collapsed.entry(doc).or_default();
-        for (i, path) in o.paths.iter().enumerate() {
-            if !has_children(&o.items, i) {
-                continue;
-            }
-            if collapse {
-                set.insert(path.clone());
-            } else {
-                set.remove(path);
-            }
-        }
-        o.selected = None;
-        o.fold = None;
-        self.panels.outline.scroll = self.panels.outline.scroll.min(self.outline_max_scroll());
-        self.request_redraw();
-    }
-
-    /// 跳转到第 `i` 个符号并选中它的名字，焦点交给编辑区。
+    /// 点击大纲中的某一行跳转到对应标题。
     pub(in crate::app) fn jump_to_outline(&mut self, i: usize) {
         let Some(symbol) = self.panels.outline.items.get(i) else {
             return;
@@ -1140,109 +748,68 @@ impl App {
         let (line, col, len) = (symbol.line, symbol.col, symbol.name.chars().count());
         self.panels.outline.selected = None;
         self.panels.outline.revealed = Some(i);
-        match &self.panels.outline.kind {
-            OutlineKind::Symbols => {
-                if self.markdown_shown_area() == Some(self.layout.editor) {
-                    self.focus = Focus::Editor;
-                    self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
-                } else {
-                    self.jump_to(line, col, len);
-                }
-            }
-            // PDF 的书签、EPUB 的目录：转到指向的位置；指向书外（网址、别的文件）的不动。
-            OutlineKind::Pages(tops) => {
-                if line != usize::MAX {
-                    let top = tops.get(i).copied().unwrap_or(0.0);
-                    self.focus = Focus::Editor;
-                    self.scroll_pdf_to_place(line, top);
-                }
-            }
-            OutlineKind::Anchors(anchors) => {
-                if let Some(anchor) = anchors.get(i).cloned().flatten() {
-                    self.focus = Focus::Editor;
-                    self.jump_to_anchor(&anchor);
-                }
-            }
+        if self.markdown_shown_area().is_some()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.preview_mode() != plinth_editor::PreviewMode::Source)
+        {
+            self.focus = Focus::Editor;
+            self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
+        } else {
+            self.jump_to(line, col, len);
+        }
+        if self.panels.outline.popover_forced {
+            self.dismiss_outline_popover();
         }
     }
 
-    /// 点击了大纲里的 `target`。
+    /// 响应大纲区域的点击目标。
     pub(in crate::app) fn press_outline(&mut self, target: OutlineTarget) {
         match target {
             OutlineTarget::Row(i) => self.jump_to_outline(i),
-            OutlineTarget::Arrow(i) => {
-                self.focus = Focus::Outline;
-                self.panels.outline.selected = Some(i);
-                self.toggle_outline(i);
-            }
-            OutlineTarget::Header => self.toggle_outline_section(),
-            OutlineTarget::FoldAll => self.fold_all_outline(),
-            OutlineTarget::Close => {
-                let from = self.layout.outline.w;
-                self.panels.outline.open = false;
-                self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
-                self.remember_sidebar_outline(false);
-                if self.focus == Focus::Outline {
-                    self.focus = Focus::Editor;
+            OutlineTarget::Pin => {
+                let pinned = !self.panels.outline.pinned;
+                self.panels.outline.pinned = pinned;
+                self.remember_sidebar_outline(pinned);
+                self.panels.outline.popover_forced = false;
+                self.panels.outline.leave_at = None;
+                self.panels.outline.popover_motion = None;
+                if pinned && self.panels.outline.can_dock {
+                    self.panels.outline.popover_open = false;
+                    self.panels.outline.dock_hovered = true;
+                } else if !pinned {
+                    self.panels.outline.popover_open = true;
+                    self.panels.outline.dock_hovered = false;
                 }
                 self.relayout();
                 self.request_redraw();
             }
-            OutlineTarget::Tab(mode) => {
-                if self.panels.outline.mode != mode {
-                    self.panels.outline.mode = mode;
-                    self.panels.outline.scroll = 0.0;
-                    self.refresh_outline_backlinks();
-                    self.request_redraw();
-                }
-            }
-            OutlineTarget::Backlink(i) => {
-                if let Some(path) = self.panels.outline.backlinks.get(i).map(|e| e.path.clone()) {
-                    self.open_path(&path);
-                }
-            }
         }
     }
 
-    /// 焦点在大纲上时按下 `key`：上下键在行之间移动，左键收起或移到上级，右键展开或移到第一个
-    /// 下级，回车跳转，`Esc` 把焦点还给编辑区。
+    /// 键盘焦点在大纲上时处理方向键、回车与 `Esc`。
     pub(in crate::app) fn outline_key(&mut self, key: &Key) {
-        let rows = self.outline_rows();
-        let Some(at) = self.outline_highlight(&rows) else {
+        let len = self.panels.outline.items.len();
+        if len == 0 {
             if matches!(key, Key::Named(NamedKey::Escape)) {
+                self.dismiss_outline_popover();
                 self.focus = Focus::Editor;
             }
             return;
-        };
-        let row = rows.iter().position(|&i| i == at).unwrap_or(0);
-        let items = &self.panels.outline.items;
-        let depth = items[at].depth;
-        let folding = self.panels.sidebar.view != SidebarView::Outline;
+        }
+        let at = self.outline_highlight().unwrap_or(0).min(len - 1);
         let target = match key {
-            Key::Named(NamedKey::ArrowUp) => rows.get(row.wrapping_sub(1)).copied(),
-            Key::Named(NamedKey::ArrowDown) => rows.get(row + 1).copied(),
-            Key::Named(NamedKey::Home) => rows.first().copied(),
-            Key::Named(NamedKey::End) => rows.last().copied(),
-            Key::Named(NamedKey::ArrowLeft) => {
-                if folding && has_children(items, at) && !self.outline_collapsed(at) {
-                    self.toggle_outline(at);
-                    return;
-                }
-                // 上级：它前面最近的、层级更浅的符号。
-                items[..at].iter().rposition(|s| s.depth < depth)
-            }
-            Key::Named(NamedKey::ArrowRight) => {
-                if folding && has_children(items, at) && self.outline_collapsed(at) {
-                    self.toggle_outline(at);
-                    return;
-                }
-                has_children(items, at).then_some(at + 1)
-            }
+            Key::Named(NamedKey::ArrowUp) => Some(at.saturating_sub(1)),
+            Key::Named(NamedKey::ArrowDown) => Some((at + 1).min(len - 1)),
+            Key::Named(NamedKey::Home) => Some(0),
+            Key::Named(NamedKey::End) => Some(len - 1),
             Key::Named(NamedKey::Enter) => {
                 self.jump_to_outline(at);
                 return;
             }
             Key::Named(NamedKey::Escape) => {
+                self.dismiss_outline_popover();
                 self.focus = Focus::Editor;
                 self.request_redraw();
                 return;
@@ -1251,10 +818,7 @@ impl App {
         };
         if let Some(target) = target {
             self.panels.outline.selected = Some(target);
-            let rows = self.outline_rows();
-            if let Some(row) = rows.iter().position(|&i| i == target) {
-                self.scroll_outline_to(row);
-            }
+            self.scroll_outline_to(target);
             self.request_redraw();
         }
     }

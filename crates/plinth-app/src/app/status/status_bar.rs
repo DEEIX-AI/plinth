@@ -80,10 +80,6 @@ impl App {
             return;
         }
         if item == StatusItem::Backlinks {
-            self.panels.outline.mode = crate::app::OutlineMode::Backlinks;
-            self.show_outline();
-            self.refresh_outline_backlinks();
-            self.request_redraw();
             return;
         }
         if item == StatusItem::Position {

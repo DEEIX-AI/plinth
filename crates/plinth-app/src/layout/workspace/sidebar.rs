@@ -123,14 +123,12 @@ pub fn folded_tools(kept: usize) -> &'static [TreeTool] {
     &TreeTool::ALL[kept.min(TreeTool::ALL.len())..]
 }
 
-/// 侧栏显示的内容：文件树、大纲或全局搜索。
+/// 侧栏显示的内容：文件树或全局搜索。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarView {
     /// 文件树。
     #[default]
     Files,
-    /// 笔记的全文大纲。
-    Outline,
     /// 全局搜索面板。
     Search,
 }
@@ -140,7 +138,6 @@ impl SidebarView {
     pub fn label(self) -> String {
         match self {
             SidebarView::Files => t!("workspace-sidebar-files"),
-            SidebarView::Outline => t!("workspace-outline-title"),
             SidebarView::Search => t!("workspace-sidebar-search"),
         }
         .to_owned()

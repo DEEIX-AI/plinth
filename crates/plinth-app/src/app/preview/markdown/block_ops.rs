@@ -12,8 +12,8 @@ use web_time::{Duration, Instant};
 use crate::app::{App, Drag, Focus};
 
 const DRAG_THRESHOLD: f32 = 4.0;
-/// 鼠标首次进入左侧拖拽区后等待该时长再显示句柄并切换抓取光标，避免扫过或快速点击正文时误触。
-pub(crate) const HANDLE_HOVER_DELAY: Duration = Duration::from_millis(90);
+/// 鼠标进入左侧拖拽区后立即显示句柄并切换抓取光标。
+pub(crate) const HANDLE_HOVER_DELAY: Duration = Duration::ZERO;
 
 /// 当前帧排版出来的单个可操作块或列表项命中框与手柄位置。
 #[derive(Clone, Debug)]
@@ -166,6 +166,8 @@ impl App {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
             || !self.preview.markdown.blocks.handle_hover_ready()
+            || self.layout.outline.contains(x, y)
+            || self.layout.outline_rail.contains(x, y)
         {
             return None;
         }
@@ -192,6 +194,8 @@ impl App {
     pub(crate) fn update_block_hover(&mut self, x: f32, y: f32) {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
+            || self.layout.outline.contains(x, y)
+            || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
             || self.hits.suggest_card.is_some_and(|c| c.contains(x, y))
@@ -229,19 +233,11 @@ impl App {
         };
         let state = &mut self.preview.markdown.blocks;
         let unit_changed = state.hover_unit != next_unit || state.hover_on_handle != on_handle;
-        let was_on_handle = state.hover_on_handle;
         state.hover_unit = next_unit;
         state.hover_on_handle = on_handle;
         if on_handle {
-            if !was_on_handle {
-                if state.fx.any_handle_visible() {
-                    state.hover_shown = true;
-                    state.hover_since = Some(Instant::now() - HANDLE_HOVER_DELAY);
-                } else {
-                    state.hover_shown = false;
-                    state.hover_since = Some(Instant::now());
-                }
-            }
+            state.hover_shown = true;
+            state.hover_since = Some(Instant::now());
         } else {
             state.hover_since = None;
             state.hover_shown = false;
@@ -683,7 +679,11 @@ impl App {
             return false;
         };
         let area = self.preview.markdown.area;
-        if !area.contains(x, y) || (x >= body_left - 2.0 && x <= body_right + 2.0) {
+        if !area.contains(x, y)
+            || (x >= body_left - 6.0 && x <= body_right + 2.0)
+            || self.layout.outline.contains(x, y)
+            || self.layout.outline_rail.contains(x, y)
+        {
             return false;
         }
         if let Some(first) = self.preview.markdown.blocks.hits.first()

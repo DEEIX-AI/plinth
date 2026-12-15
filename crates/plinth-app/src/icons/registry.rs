@@ -44,6 +44,7 @@ fn use_filled_variant(semantic_filled: bool) -> bool {
 }
 
 /// Canonical bundled SVG UI icons (`crates/plinth-app/assets/icons/{regular,filled}/<name>.svg`).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiIcon {
     AlignLeft,
@@ -364,6 +365,21 @@ pub fn draw(
     clip: Rect,
 ) {
     let filled = use_filled_variant(false);
+    icon.parsed(filled)
+        .draw(frame, center, size, stroke_for_size(size), color, clip);
+}
+
+/// Draws a bundled SVG icon centered at `center` scaled to square `size`, explicitly choosing the
+/// `filled` or `regular` variant regardless of global [`IconStyle`].
+pub fn draw_variant(
+    frame: &mut Frame<'_>,
+    icon: UiIcon,
+    center: (f32, f32),
+    size: f32,
+    filled: bool,
+    color: Color,
+    clip: Rect,
+) {
     icon.parsed(filled)
         .draw(frame, center, size, stroke_for_size(size), color, clip);
 }

@@ -78,7 +78,6 @@ pub struct Sidebar {
     pub(in crate::app) sort_by_created: bool,
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
-    pub(in crate::app) quick_open_outline: bool,
     /// 写作侧栏「置顶 / 文档」两个分组各自是否折叠。
     pub(crate) collapsed_sections: [bool; 2],
     /// Explicit compatibility mode for the original Plinth UI tests.
@@ -106,7 +105,6 @@ impl Default for Sidebar {
             sort_by_created: false,
             manual_sort: false,
             manual_orders: HashMap::new(),
-            quick_open_outline: false,
             collapsed_sections: [false; 2],
             #[cfg(test)]
             legacy_chrome: false,

@@ -15,8 +15,6 @@ pub(crate) const VIEW_HEADER_H: f32 = 36.0;
 /// 右上角浮动操作栏中的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocActionButton {
-    /// 展开或切换页内文档目录（`≡`）。
-    Outline,
     /// 打开更多操作菜单（`⋮`）。
     More,
 }
@@ -46,13 +44,9 @@ impl App {
         [(capsule, DocActionButton::More)]
     }
 
-    /// 处理点击右上角操作按钮或页内目录开关的动作。
+    /// 处理点击右上角操作按钮。
     pub(in crate::app) fn click_doc_action(&mut self, button: DocActionButton) {
         match button {
-            DocActionButton::Outline => {
-                self.panels.outline.mode = crate::app::OutlineMode::Outline;
-                self.show_outline();
-            }
             DocActionButton::More => self.open_doc_more_menu(),
         }
     }

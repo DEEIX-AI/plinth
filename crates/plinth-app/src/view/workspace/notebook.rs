@@ -4,19 +4,7 @@ use super::*;
 use crate::app::workspace::notebook::SidebarTarget;
 use plinth_i18n::t;
 
-pub(super) fn outline_tab_icon(app: &App) -> icons::UiIcon {
-    if app.window.app_menu {
-        icons::UiIcon::ListTree
-    } else {
-        icons::UiIcon::List
-    }
-}
-
 pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
-    use crate::layout::SidebarView;
-
-    let p = &app.palette;
-    let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
     if clip.y < 0.5 {
         let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
@@ -25,26 +13,6 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         } else {
             frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
         }
-    }
-
-    if nav.outline.w > 0.0 {
-        let outline = nav.outline;
-        let outline_active = app.panels.sidebar.view == SidebarView::Outline;
-        let hovered = app.shell_hovered(outline, clip);
-        draw_button(frame, p, outline, clip, hovered, outline_active);
-        let color = if outline_active || hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        };
-        icons::ui(
-            frame,
-            outline_tab_icon(app),
-            center(outline),
-            14.5,
-            color,
-            outline,
-        );
     }
 }
 
