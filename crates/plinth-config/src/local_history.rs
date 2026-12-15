@@ -65,8 +65,14 @@ fn move_bucket(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
 ///
 /// 无法列出目录或移动快照时返回首个错误。
 pub fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
-    if from == to || !present(root)? {
+    if from == to {
         return Ok(());
+    }
+    match fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
     }
     let meta = fs::symlink_metadata(to)?;
     if !meta.is_dir() {

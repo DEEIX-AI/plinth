@@ -80,5 +80,21 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     assert!(app.run_action(Action::LocalHistory));
     assert!(app.overlays.picker.hits.is_empty());
 
+    app.close_picker();
+    let id = app.editor.active().unwrap().id;
+    app.run_source_edit(Command::Paste("unsaved".into()));
+    assert!(!app.save_document(id, Some(dir.clone())));
+    assert!(snapshots(&history_root, &file).is_empty());
+
+    // A broken snapshot store must not turn a successful file move into silent history loss.
+    let offline = dir.join(".offline");
+    std::fs::rename(&history_root, &offline).unwrap();
+    std::fs::write(&history_root, "not a directory").unwrap();
+    app.notice.text = None;
+    app.submit_rename(&renamed, "final.md");
+    assert!(dir.join("final.md").is_file());
+    assert!(app.notice.text.is_some());
+    assert_eq!(snapshots(&offline, &renamed).len(), 2);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
