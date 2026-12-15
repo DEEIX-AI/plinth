@@ -65,7 +65,8 @@ impl NoteSearch {
     }
 }
 
-pub(in crate::app) fn index_notes(root: &Path) -> NoteIndex {
+pub(in crate::app) fn index_notes(root: &Path, excludes: &[String]) -> NoteIndex {
+    let mut include = plinth_editor::search_filter(root, excludes);
     let mut out = NoteIndex::default();
     let mut pending = VecDeque::from([root.to_path_buf()]);
     let (mut directories, mut budget) = (0, BODY_BUDGET);
@@ -76,7 +77,14 @@ pub(in crate::app) fn index_notes(root: &Path) -> NoteIndex {
             break;
         }
         for entry in super::library::entries(&dir).unwrap_or_default() {
-            if entry.kind == plinth_editor::EntryKind::Dir {
+            let directory = entry.kind == plinth_editor::EntryKind::Dir;
+            let Ok(relative) = entry.path.strip_prefix(root) else {
+                continue;
+            };
+            if !include(relative, directory) {
+                continue;
+            }
+            if directory {
                 pending.push_back(entry.path);
                 continue;
             }
@@ -126,7 +134,7 @@ pub(in crate::app) fn index_notes(root: &Path) -> NoteIndex {
 )]
 fn read_start(path: &Path, limit: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !crate::system::is_dataless(&m))
         && let Ok(file) = std::fs::File::open(path)
     {
         let _ = file.take(limit).read_to_end(&mut bytes);
@@ -176,7 +184,11 @@ impl App {
         if rescan
             || paths.iter().any(|path| {
                 path.strip_prefix(&root).is_ok_and(|rel| {
-                    rel.components()
+                    matches!(
+                        rel.file_name().and_then(|s| s.to_str()),
+                        Some(".gitignore" | ".ignore")
+                    ) || rel
+                        .components()
                         .all(|part| !part.as_os_str().to_string_lossy().starts_with('.'))
                 })
             })
@@ -248,8 +260,9 @@ impl App {
         if let Some(search) = self.overlays.picker.notebook.as_mut() {
             search.loading = true;
         }
+        let excludes = self.effective_file_filters().1.to_vec();
         self.spawn_then(UserEvent::NotebookSearchScanned, move || {
-            let _ = send.send(index_notes(&root));
+            let _ = send.send(index_notes(&root, &excludes));
         });
     }
 
@@ -456,6 +469,15 @@ mod tests {
         let note = root.join("original.md");
         std::fs::write(&note, "original").unwrap();
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+            std::fs::create_dir(root.join("target")).unwrap();
+            std::fs::write(root.join("target/out.md"), "build output").unwrap();
+            std::fs::write(root.join("scratch.md"), "scratch").unwrap();
+            app.config.files_exclude = vec!["scratch.md".into()];
+            app.config.files_visibility = Some(plinth_config::FileTreeVisibility::Custom);
+        }
         for replacement in ["second.md", "third.md"] {
             let (send, receive) = mpsc::channel();
             let cache = &mut app.overlays.picker.notebook_cache;
@@ -464,7 +486,9 @@ mod tests {
             app.open_notebook_search();
             assert!(app.overlays.picker.notebook.as_ref().unwrap().loading());
 
-            send.send(index_notes(&root)).ok().unwrap();
+            let index = index_notes(&root, app.effective_file_filters().1);
+            assert_eq!(index.notes.len(), 1);
+            send.send(index).ok().unwrap();
             let previous = if replacement == "second.md" {
                 "original.md"
             } else {

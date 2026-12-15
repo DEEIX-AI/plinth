@@ -18,17 +18,14 @@ impl App {
 
     /// 把当前的 `files.visibility` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
     pub(in crate::app) fn apply_file_filters(&mut self) {
-        let supported_only =
-            self.config.files_visibility == Some(plinth_config::FileTreeVisibility::SupportedOnly);
-        let excludes: Vec<String> = match self.config.files_visibility {
-            Some(plinth_config::FileTreeVisibility::All) => Vec::new(),
-            _ => self.config.files_exclude.clone(),
-        };
+        let (supported_only, excludes) = self.effective_file_filters();
+        let excludes = excludes.to_vec();
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_supported_only(supported_only);
             ws.set_excludes(&excludes);
         }
         self.overlays.picker.index.set_excludes(&excludes);
+        self.notebook_search_changed(true, &[]);
         if self.overlays.picker.open {
             self.picker_refresh();
         }

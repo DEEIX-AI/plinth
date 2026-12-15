@@ -225,7 +225,7 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     assert!(app.product_search_dialog());
     assert!(app.product_search_shows_filters());
     let (send, receive) = std::sync::mpsc::channel();
-    send.send(crate::app::workspace::note_search::index_notes(&root))
+    send.send(crate::app::workspace::note_search::index_notes(&root, &[]))
         .unwrap();
     app.overlays.picker.notebook_cache.root = Some(root.clone());
     app.overlays.picker.notebook_cache.response = Some(receive);
@@ -328,7 +328,7 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
 
     app.open_picker();
     let (send, receive) = std::sync::mpsc::channel();
-    send.send(crate::app::workspace::note_search::index_notes(&root))
+    send.send(crate::app::workspace::note_search::index_notes(&root, &[]))
         .unwrap();
     app.overlays.picker.notebook_cache.root = Some(root.clone());
     app.overlays.picker.notebook_cache.response = Some(receive);

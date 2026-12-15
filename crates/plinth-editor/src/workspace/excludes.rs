@@ -57,3 +57,27 @@ pub(super) fn relative_globs(pattern: &str) -> [String; 2] {
     let descendants = format!("{base}/**");
     [base, descendants]
 }
+
+/// Build a filter for a breadth-first workspace search. Pass root-relative paths
+/// and skip rejected directories before listing children. Native searches use
+/// the same nested ignore rules as the quick-open index.
+pub fn search_filter(root: &Path, patterns: &[String]) -> impl FnMut(&Path, bool) -> bool + use<> {
+    let mut excludes = Excludes::default();
+    excludes.set(patterns);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut matcher = super::tree::walker(root)
+        .build_matchers()
+        .into_iter()
+        .next();
+    #[cfg(target_arch = "wasm32")]
+    let _ = root;
+    move |path, directory| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(matcher) = matcher.as_mut()
+            && matcher.matched(path, directory).is_ignore()
+        {
+            return false;
+        }
+        !excludes.matches(path, directory)
+    }
+}
