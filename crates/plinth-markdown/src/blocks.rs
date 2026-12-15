@@ -789,6 +789,17 @@ mod tests {
     }
 
     #[test]
+    fn renumber_after_move_does_not_write_a_nested_number_over_its_parent() {
+        let source = "1. 甲\n8. 1. 乙\n   2. 丙\n\n  ```python\n      save()\n  ```\n";
+        let mut body = source.to_owned();
+        let at = body.find("8.").unwrap();
+        let nested = body.find("   2.").unwrap();
+        let caret = renumber_ordered_lists(&mut body, &[at, nested], at);
+        assert_eq!(caret, at);
+        assert_eq!(body, source.replacen("8.", "2.", 1));
+    }
+
+    #[test]
     fn move_keeps_unrelated_mixed_line_endings_and_code_blank_rows() {
         let code = "```text\r\na\n\r\n\r\n\r\nb\r\n```";
         let doc = format!("first\r\n\r\n{code}\r\n\r\nlast\r\n");

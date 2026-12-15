@@ -190,7 +190,7 @@ pub fn indent_columns(s: &str) -> usize {
     s.bytes().fold(0, advance_column)
 }
 
-fn advance_column(col: usize, b: u8) -> usize {
+pub(crate) fn advance_column(col: usize, b: u8) -> usize {
     if b == b'\t' {
         col + 4 - col % 4
     } else {
@@ -335,7 +335,7 @@ pub fn enter<'a>(
     (edit, "")
 }
 
-pub(crate) mod numbering;
+mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
 
 /// 返回 `line` 开头的引用标记（`>`）和缩进的长度（字节）。

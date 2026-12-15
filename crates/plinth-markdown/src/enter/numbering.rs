@@ -1,10 +1,8 @@
 //! 编号和子树缩进必须一起改，才能在重新解析时保留原来的父子关系。
 
-use super::{Marker, advance_column, depth, indent_columns, parse, parse_fence_line};
-use std::ops::Range;
-
-/// 编号编辑。依次是后续行的索引、行内字节范围、替换文本。
-pub type NumberingEdit = (usize, Range<usize>, String);
+use super::{Marker, depth, indent_columns, parse};
+pub use crate::list_numbering::NumberingEdit;
+use crate::list_numbering::{NumberingPlan, ordered_lists};
 
 /// 插入有序项后，重编后续同层项。编号宽度变化时同步移动该项的续行和子项。
 pub fn renumber<S: AsRef<str>>(item: &str, below: impl Iterator<Item = S>) -> Vec<NumberingEdit> {
@@ -34,32 +32,6 @@ pub fn renumber_after_removal<S: AsRef<str>>(
     renumber_from(removed_line, below, Change::Remove)
 }
 
-/// 列表内容列以分隔符后的空白为界。任务框属于正文，制表符可能抵消编号宽度变化。
-pub(crate) fn content_shift(line: &str, digits: Range<usize>, new_len: usize) -> (usize, isize) {
-    let before = indent_columns(&line[..digits.start]);
-    let gap = &line[digits.end + 1..];
-    let gap = &gap[..gap.len() - gap.trim_start_matches([' ', '\t']).len()];
-    let column = |len| gap.bytes().fold(before + len + 1, advance_column);
-    let old = column(digits.len());
-    (old, column(new_len) as isize - old as isize)
-}
-
-/// 保留能原样复用的制表符，只替换缩进末端。
-pub(crate) fn shift_indent(indent: &str, delta: isize) -> (Range<usize>, String) {
-    let target = indent_columns(indent).saturating_add_signed(delta);
-    let mut col = 0;
-    let mut keep = 0;
-    for b in indent.bytes() {
-        let next = advance_column(col, b);
-        if next > target {
-            break;
-        }
-        col = next;
-        keep += 1;
-    }
-    (keep..indent.len(), " ".repeat(target - col))
-}
-
 // 只跳过与父项共有的引用层。子项自身的引用标记也要跟随缩进。
 fn inside_quotes(mut line: &str, count: usize) -> Option<&str> {
     for _ in 0..count {
@@ -75,76 +47,115 @@ fn renumber_from<S: AsRef<str>>(
     change: Change<'_>,
 ) -> Vec<NumberingEdit> {
     let parent = parse(item);
-    let Some(number) = parent.marker.as_ref().and_then(Marker::number) else {
+    let Some(parent_marker) = parent.marker.as_ref() else {
+        return Vec::new();
+    };
+    let Some(number) = parent_marker.number() else {
         return Vec::new();
     };
     let mut next = number + u64::from(!matches!(change, Change::Remove));
     let level = indent_columns(parent.indent);
     let quotes = depth(parent.quote);
-    let mut changes = Vec::new();
-    let mut fence = None;
-    let mut shift = (0, 0);
-    if let Change::Split(original) = change {
-        let old = parse(original);
-        if let Some(marker) = old.marker
-            && marker.number().is_some_and(|n| n + 1 == number)
-            && old.indent == parent.indent
-            && old.quote == parent.quote
-        {
-            let start = old.indent.len();
-            shift = content_shift(
-                &original[old.quote.len()..],
-                start..start + marker.bullet.len() - 1,
-                number.to_string().len(),
-            );
-        }
-    }
-    for (i, raw) in below.enumerate() {
-        let raw = raw.as_ref();
-        if raw.trim().is_empty() {
-            continue;
-        }
-        let Some(line) = inside_quotes(raw, quotes) else {
-            break;
-        };
-        let text = line.trim_start_matches([' ', '\t']);
-        if text.is_empty() {
-            continue;
-        }
-        let indent = &line[..line.len() - text.len()];
-        let cols = indent_columns(indent);
-        let base = raw.len() - line.len();
-        if shift.1 != 0 && cols >= shift.0 {
-            let (r, value) = shift_indent(indent, shift.1);
-            changes.push((i, base + r.start..base + r.end, value));
-        }
-        if let Some((open_ch, open_len)) = fence {
-            if let Some((c, len, false)) = parse_fence_line(line)
-                && c == open_ch
-                && len >= open_len
+    let anchor = match change {
+        Change::Split(original) => {
+            let old = parse(original);
+            if old.indent == parent.indent
+                && old.quote == parent.quote
+                && old
+                    .marker
+                    .as_ref()
+                    .and_then(Marker::number)
+                    .is_some_and(|n| n + 1 == number)
             {
-                fence = None;
+                &original[old.quote.len()..]
+            } else {
+                &item[parent.quote.len()..]
             }
-            continue;
         }
-        if cols > level {
-            if let Some((c, len, _)) = parse_fence_line(line) {
-                fence = Some((c, len));
-            }
-            continue;
-        }
-        let peer = parse(text);
-        let Some(marker) = peer.marker.filter(|m| m.ordered()) else {
+        _ => &item[parent.quote.len()..],
+    };
+
+    // 只解析当前列表附近的原文。剥掉共同的引用和外层缩进，让深层列表也能作为独立片段解析。
+    // 保留原行用来计算 Tab 列宽与编辑偏移，不能把片段的字节位置写回原文。
+    // 空的新项尚无正文，解析片段临时补一个字符，避免其后的空行提前结束该项。
+    let mut source = anchor[parent.indent.len()..].to_owned();
+    if parse(&source).rest.is_empty() {
+        source.push('x');
+    }
+    source.push('\n');
+    let mut starts = vec![0];
+    let mut raw_lines = Vec::new();
+    let mut blank = false;
+    for raw in below {
+        let Some(line) = inside_quotes(raw.as_ref(), quotes) else {
             break;
         };
-        if cols < level || !peer.quote.is_empty() || marker.number() == Some(next) {
+        let body = line.trim_start_matches([' ', '\t']);
+        let cols = indent_columns(&line[..line.len() - body.len()]);
+        if !body.is_empty() {
+            if cols < level {
+                break;
+            }
+            if cols == level {
+                let prefix = parse(body);
+                if let Some(marker) = &prefix.marker {
+                    if !marker.ordered()
+                        || !prefix.quote.is_empty()
+                        || marker.bullet.as_bytes().last() != parent_marker.bullet.as_bytes().last()
+                        || (raw_lines.is_empty() && marker.number() == Some(next))
+                    {
+                        break;
+                    }
+                } else if blank
+                    || !prefix.quote.is_empty()
+                    || super::parse_fence_line(body).is_some()
+                {
+                    break;
+                }
+            }
+        }
+        blank = body.is_empty();
+        starts.push(source.len());
+        source.extend(std::iter::repeat_n(' ', cols.saturating_sub(level)));
+        source.push_str(body);
+        source.push('\n');
+        raw_lines.push((raw.as_ref().len() - line.len(), raw));
+    }
+    if raw_lines.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![anchor];
+    lines.extend(
+        raw_lines
+            .iter()
+            .map(|(offset, raw)| &raw.as_ref()[*offset..]),
+    );
+    let Some(list) = ordered_lists(&source, &starts).into_iter().next() else {
+        return Vec::new();
+    };
+    let Some((first, rest)) = list
+        .items
+        .split_first()
+        .filter(|(first, _)| first.start == 0)
+    else {
+        return Vec::new();
+    };
+    let mut plan = NumberingPlan::default();
+    if matches!(change, Change::Split(_)) {
+        plan.renumber(&lines, first, number);
+    }
+    for rows in rest {
+        if !plan.renumber(&lines, rows, next) {
             break;
         }
-        let digits = indent.len()..indent.len() + marker.bullet.len() - 1;
-        let value = next.to_string();
-        shift = content_shift(line, digits.clone(), value.len());
-        changes.push((i, base + digits.start..base + digits.end, value));
         next += 1;
     }
-    changes
+    plan.finish(&lines)
+        .into_iter()
+        .filter_map(|(row, span, value)| {
+            let i = row.checked_sub(1)?;
+            let base = raw_lines[i].0;
+            Some((i, base + span.start..base + span.end, value))
+        })
+        .collect()
 }

@@ -27,6 +27,7 @@ pub fn options() -> Options {
 mod comment;
 pub mod convert;
 mod delims;
+mod list_numbering;
 mod math_source;
 pub mod note_links;
 mod parse_options;
