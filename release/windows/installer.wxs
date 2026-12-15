@@ -27,9 +27,46 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- UUIDv5(DNS, io.github.loosand.plinth); keep this product family stable across releases. -->
   <Product Id="*" Name="Plinth" Language="1033" Version="$(var.Version)" Manufacturer="Plinth"
-           UpgradeCode="00FDC6A5-D527-59AE-B4A5-E051B25222F3">
+           UpgradeCode="613AD7CC-CBDD-5750-8C4F-4BEA3E98D506">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
     <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize"/>
+    <!-- The old family also belongs to Winc (#312). Never remove it or inherit its features
+         wholesale. MSI compares only the first three version fields, including for betas. -->
+    <Upgrade Id="00FDC6A5-D527-59AE-B4A5-E051B25222F3">
+      <UpgradeVersion Minimum="0.0.1" Maximum="0.1.0" IncludeMaximum="yes"
+                      OnlyDetect="yes" MigrateFeatures="no" Property="LEGACY_PRODUCTS"/>
+    </Upgrade>
+    <!-- Private properties hold the exact ProductCodes of published Plinth x64 MSIs.
+         beta.1 never shipped. See release/README.md for provenance and rollout. -->
+    <Property Id="Plinth001" Value="{A5FCD2F7-543D-41C2-86B2-66CD0EE91909}"/>
+    <Property Id="Plinth002" Value="{E0A07641-ADA0-484B-92F3-4412915E19CA}"/>
+    <Property Id="Plinth003" Value="{F5E6E68D-898D-4625-B60A-9C8B851E21E9}"/>
+    <Property Id="Plinth004" Value="{B5C5F94D-32CA-4DA3-816A-5EEBAAB90BDE}"/>
+    <Property Id="Plinth005" Value="{0B010A2D-E70C-4836-87CA-D899D1F46239}"/>
+    <Property Id="Plinth006" Value="{1533D213-8A24-4C8E-AE4A-3D06CCFA30D4}"/>
+    <Property Id="Plinth007" Value="{89DAE2C0-E2E0-440E-A93D-5C7495D5C6C5}"/>
+    <Property Id="Plinth008" Value="{99475197-652D-4857-B595-CE6B5385F4C0}"/>
+    <Property Id="PlinthBeta2" Value="{CAA04A6D-8F59-4A4D-93F1-27BF72998A1E}"/>
+    <Property Id="PlinthBeta3" Value="{425BAD8F-B6A7-4B90-BD75-4965516B1E99}"/>
+    <Property Id="PlinthBeta4" Value="{CFB75744-3557-490C-9A1A-D16D82C9EB47}"/>
+    <!-- Append only a matched GUID to WiX's normal upgrade list, once for either UI or
+         silent installs. The conditional group emits the separator only for a nonempty list. -->
+    <?foreach Legacy in Plinth001;Plinth002;Plinth003;Plinth004;Plinth005;Plinth006;Plinth007;Plinth008;PlinthBeta2;PlinthBeta3;PlinthBeta4?>
+    <SetProperty Id="WIX_UPGRADE_DETECTED" Action="Migrate$(var.Legacy)" Sequence="first"
+                 After="FindRelatedProducts" Value="{[WIX_UPGRADE_DETECTED];}[$(var.Legacy)]">
+      NOT Installed AND LEGACY_PRODUCTS &gt;&lt; $(var.Legacy)
+    </SetProperty>
+    <?endforeach?>
+    <!-- MigrateFeatureStates can miss features across UpgradeCodes. Read only Plinth's own
+         per-machine markers before RemoveExistingProducts removes the previous components. -->
+    <Property Id="OLD_MARKDOWN" Secure="yes">
+      <RegistrySearch Id="OldMarkdown" Root="HKLM" Key="Software\Plinth\plinth\MSI"
+                      Name="Markdown Association" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="OLD_FILE_TYPES" Secure="yes">
+      <RegistrySearch Id="OldFileTypes" Root="HKLM" Key="Software\Plinth\plinth\MSI"
+                      Name="File Types" Type="raw" Win64="yes"/>
+    </Property>
     <Property Id="REINSTALLMODE" Value="amus"/>
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="PlinthIcon" SourceFile="$(var.Source)\plinth.ico"/>
@@ -220,9 +257,14 @@
       <ComponentRef Id="Icon_markdown"/><ComponentRef Id="Icon_json"/><ComponentRef Id="Icon_config"/><ComponentRef Id="Icon_markup"/><ComponentRef Id="Icon_style"/><ComponentRef Id="Icon_script"/><ComponentRef Id="Icon_table"/><ComponentRef Id="Icon_text"/><ComponentRef Id="Icon_javascript"/><ComponentRef Id="Icon_typescript"/><ComponentRef Id="Icon_python"/><ComponentRef Id="Icon_rust"/><ComponentRef Id="Icon_go"/><ComponentRef Id="Icon_c"/><ComponentRef Id="Icon_code"/><ComponentRef Id="Icon_file"/>
     </Feature>
     <Feature Id="MarkdownAssociation" Title="Associate Markdown files (.md, .markdown)" Level="1">
+      <!-- Markdown became a separate option in 0.0.6. Earlier versions get the default. -->
+      <Condition Level="1000"><![CDATA[NOT OLD_MARKDOWN AND (
+        LEGACY_PRODUCTS >< Plinth006 OR LEGACY_PRODUCTS >< Plinth007 OR LEGACY_PRODUCTS >< Plinth008 OR
+        LEGACY_PRODUCTS >< PlinthBeta2 OR LEGACY_PRODUCTS >< PlinthBeta3 OR LEGACY_PRODUCTS >< PlinthBeta4)]]></Condition>
       <ComponentRef Id="MarkdownAssociation"/>
     </Feature>
     <Feature Id="FileTypes" Title="Associate other file types" Level="1000">
+      <Condition Level="1">LEGACY_PRODUCTS AND WIX_UPGRADE_DETECTED AND OLD_FILE_TYPES</Condition>
       <ComponentRef Id="FileTypeListing"/>
     </Feature>
   </Product>
