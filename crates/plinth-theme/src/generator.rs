@@ -1,23 +1,19 @@
 //! 基于多层规范约束与 OKLCH 色彩空间的和谐随机主题生成器。
 //!
 //! 将主题拆解为 8 个相互协调的维度（纸面、强调色、语法与提示、字体搭配、标题层级、块级质感、
-//! 阅读节奏、界面骨骼），支持分层锁定、单层重摇以及基于全量本地字库的动态搭配，并严格保证
-//! 所有生成结果通过 `theme-v1` 解析与 WCAG 对比度校验。
+//! 阅读节奏、界面骨骼），支持分层锁定、单层重摇以及基于本地字库的动态搭配。
 
+mod composition;
 mod fonts;
 mod layers;
 
 pub use fonts::{FontCandidate, FontPairing, font_pool, font_pool_from_candidates};
 
 use fonts::candidates_from_names;
-use layers::{
-    current_accent_rgb, current_card_rgb, roll_accent_layer, roll_blocks_layer, roll_chrome_layer,
-    roll_fonts_layer, roll_headings_layer, roll_rhythm_layer, roll_surface_layer,
-    roll_syntax_layer,
-};
+use layers::{current_accent_rgb, current_card_rgb};
 
-use crate::draft::{ThemeDraft, format_color};
-use crate::{Rgba, Theme, parse_manifest, readable, resolve_theme};
+use crate::draft::ThemeDraft;
+use crate::{Rgba, Theme, parse_manifest, resolve_theme};
 
 /// 可独立锁定与单层重摇的 8 个和谐主题维度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,18 +158,7 @@ pub struct ThemeRecipe {
     pub seed: u64,
     /// 底层完整草稿。
     pub draft: ThemeDraft,
-    /// 中文标题。
-    title_zh: String,
-    /// 英文标题。
-    title_en: String,
-    /// 8 维标签（中文）。
-    dimensions_zh: [String; 8],
-    /// 8 维标签（英文）。
-    dimensions_en: [String; 8],
-    /// 纸面预览色。
-    surface: Rgba,
-    /// 强调预览色。
-    accent: Rgba,
+    labels: composition::Labels,
 }
 
 /// 用于界面展示的本地化摘要与预览色块。
@@ -200,80 +185,78 @@ pub(super) struct SurfaceFamily {
     pub(super) dark_c: f32,
 }
 
-pub(super) const SURFACE_FAMILIES: [SurfaceFamily; 8] = [
-    SurfaceFamily {
-        name_zh: "素白",
-        name_en: "Neutral",
-        hue: 245.0,
-        light_l: 0.985,
-        light_c: 0.004,
-        dark_l: 0.205,
-        dark_c: 0.009,
-    },
-    SurfaceFamily {
-        name_zh: "宣纸",
-        name_en: "Paper",
-        hue: 84.0,
-        light_l: 0.968,
-        light_c: 0.013,
-        dark_l: 0.215,
-        dark_c: 0.011,
-    },
-    SurfaceFamily {
-        name_zh: "青岚",
-        name_en: "Mist",
-        hue: 235.0,
-        light_l: 0.968,
-        light_c: 0.012,
-        dark_l: 0.205,
-        dark_c: 0.018,
-    },
-    SurfaceFamily {
-        name_zh: "竹影",
-        name_en: "Sage",
-        hue: 158.0,
-        light_l: 0.972,
-        light_c: 0.011,
-        dark_l: 0.205,
-        dark_c: 0.016,
-    },
-    SurfaceFamily {
-        name_zh: "海盐",
-        name_en: "Salt",
-        hue: 210.0,
-        light_l: 0.972,
-        light_c: 0.011,
-        dark_l: 0.20,
-        dark_c: 0.02,
-    },
-    SurfaceFamily {
-        name_zh: "樱云",
-        name_en: "Petal",
-        hue: 12.0,
-        light_l: 0.972,
-        light_c: 0.011,
-        dark_l: 0.21,
-        dark_c: 0.014,
-    },
-    SurfaceFamily {
-        name_zh: "麦秋",
-        name_en: "Oat",
-        hue: 72.0,
-        light_l: 0.964,
-        light_c: 0.016,
-        dark_l: 0.21,
-        dark_c: 0.013,
-    },
-    SurfaceFamily {
-        name_zh: "烟紫",
-        name_en: "Dusk",
-        hue: 292.0,
-        light_l: 0.972,
-        light_c: 0.01,
-        dark_l: 0.21,
-        dark_c: 0.02,
-    },
-];
+const NEUTRAL: SurfaceFamily = SurfaceFamily {
+    name_zh: "素白",
+    name_en: "Neutral",
+    hue: 245.0,
+    light_l: 0.985,
+    light_c: 0.004,
+    dark_l: 0.205,
+    dark_c: 0.009,
+};
+const PAPER: SurfaceFamily = SurfaceFamily {
+    name_zh: "宣纸",
+    name_en: "Paper",
+    hue: 84.0,
+    light_l: 0.968,
+    light_c: 0.013,
+    dark_l: 0.215,
+    dark_c: 0.011,
+};
+const MIST: SurfaceFamily = SurfaceFamily {
+    name_zh: "青岚",
+    name_en: "Mist",
+    hue: 235.0,
+    light_l: 0.968,
+    light_c: 0.012,
+    dark_l: 0.205,
+    dark_c: 0.018,
+};
+const SAGE: SurfaceFamily = SurfaceFamily {
+    name_zh: "竹影",
+    name_en: "Sage",
+    hue: 158.0,
+    light_l: 0.972,
+    light_c: 0.011,
+    dark_l: 0.205,
+    dark_c: 0.016,
+};
+const SALT: SurfaceFamily = SurfaceFamily {
+    name_zh: "海盐",
+    name_en: "Salt",
+    hue: 210.0,
+    light_l: 0.972,
+    light_c: 0.011,
+    dark_l: 0.20,
+    dark_c: 0.02,
+};
+const PETAL: SurfaceFamily = SurfaceFamily {
+    name_zh: "樱云",
+    name_en: "Petal",
+    hue: 12.0,
+    light_l: 0.972,
+    light_c: 0.011,
+    dark_l: 0.21,
+    dark_c: 0.014,
+};
+const OAT: SurfaceFamily = SurfaceFamily {
+    name_zh: "麦秋",
+    name_en: "Oat",
+    hue: 72.0,
+    light_l: 0.964,
+    light_c: 0.016,
+    dark_l: 0.21,
+    dark_c: 0.013,
+};
+const DUSK: SurfaceFamily = SurfaceFamily {
+    name_zh: "烟紫",
+    name_en: "Dusk",
+    hue: 292.0,
+    light_l: 0.972,
+    light_c: 0.01,
+    dark_l: 0.21,
+    dark_c: 0.02,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct AccentFamily {
@@ -286,98 +269,96 @@ pub(super) struct AccentFamily {
     pub(super) dark_c: f32,
 }
 
-pub(super) const ACCENT_FAMILIES: [AccentFamily; 10] = [
-    AccentFamily {
-        name_zh: "钴蓝",
-        name_en: "Cobalt",
-        hue: 256.0,
-        light_l: 0.45,
-        light_c: 0.14,
-        dark_l: 0.77,
-        dark_c: 0.12,
-    },
-    AccentFamily {
-        name_zh: "松绿",
-        name_en: "Pine",
-        hue: 162.0,
-        light_l: 0.44,
-        light_c: 0.095,
-        dark_l: 0.78,
-        dark_c: 0.11,
-    },
-    AccentFamily {
-        name_zh: "朱砂",
-        name_en: "Vermilion",
-        hue: 27.0,
-        light_l: 0.48,
-        light_c: 0.15,
-        dark_l: 0.76,
-        dark_c: 0.13,
-    },
-    AccentFamily {
-        name_zh: "紫檀",
-        name_en: "Plum",
-        hue: 298.0,
-        light_l: 0.45,
-        light_c: 0.14,
-        dark_l: 0.77,
-        dark_c: 0.13,
-    },
-    AccentFamily {
-        name_zh: "靛青",
-        name_en: "Indigo",
-        hue: 268.0,
-        light_l: 0.44,
-        light_c: 0.16,
-        dark_l: 0.76,
-        dark_c: 0.13,
-    },
-    AccentFamily {
-        name_zh: "琥珀",
-        name_en: "Amber",
-        hue: 58.0,
-        light_l: 0.49,
-        light_c: 0.125,
-        dark_l: 0.79,
-        dark_c: 0.11,
-    },
-    AccentFamily {
-        name_zh: "青瓷",
-        name_en: "Teal",
-        hue: 196.0,
-        light_l: 0.45,
-        light_c: 0.095,
-        dark_l: 0.79,
-        dark_c: 0.10,
-    },
-    AccentFamily {
-        name_zh: "桃绯",
-        name_en: "Rose",
-        hue: 350.0,
-        light_l: 0.48,
-        light_c: 0.13,
-        dark_l: 0.77,
-        dark_c: 0.12,
-    },
-    AccentFamily {
-        name_zh: "黛墨",
-        name_en: "Slate",
-        hue: 245.0,
-        light_l: 0.42,
-        light_c: 0.045,
-        dark_l: 0.80,
-        dark_c: 0.04,
-    },
-    AccentFamily {
-        name_zh: "苍苔",
-        name_en: "Moss",
-        hue: 132.0,
-        light_l: 0.45,
-        light_c: 0.105,
-        dark_l: 0.78,
-        dark_c: 0.11,
-    },
-];
+const COBALT: AccentFamily = AccentFamily {
+    name_zh: "钴蓝",
+    name_en: "Cobalt",
+    hue: 256.0,
+    light_l: 0.45,
+    light_c: 0.14,
+    dark_l: 0.77,
+    dark_c: 0.12,
+};
+const PINE: AccentFamily = AccentFamily {
+    name_zh: "松绿",
+    name_en: "Pine",
+    hue: 162.0,
+    light_l: 0.44,
+    light_c: 0.095,
+    dark_l: 0.78,
+    dark_c: 0.11,
+};
+const VERMILION: AccentFamily = AccentFamily {
+    name_zh: "朱砂",
+    name_en: "Vermilion",
+    hue: 27.0,
+    light_l: 0.48,
+    light_c: 0.15,
+    dark_l: 0.76,
+    dark_c: 0.13,
+};
+const PLUM: AccentFamily = AccentFamily {
+    name_zh: "紫檀",
+    name_en: "Plum",
+    hue: 298.0,
+    light_l: 0.45,
+    light_c: 0.14,
+    dark_l: 0.77,
+    dark_c: 0.13,
+};
+const INDIGO: AccentFamily = AccentFamily {
+    name_zh: "靛青",
+    name_en: "Indigo",
+    hue: 268.0,
+    light_l: 0.44,
+    light_c: 0.16,
+    dark_l: 0.76,
+    dark_c: 0.13,
+};
+const AMBER: AccentFamily = AccentFamily {
+    name_zh: "琥珀",
+    name_en: "Amber",
+    hue: 58.0,
+    light_l: 0.49,
+    light_c: 0.125,
+    dark_l: 0.79,
+    dark_c: 0.11,
+};
+const TEAL: AccentFamily = AccentFamily {
+    name_zh: "青瓷",
+    name_en: "Teal",
+    hue: 196.0,
+    light_l: 0.45,
+    light_c: 0.095,
+    dark_l: 0.79,
+    dark_c: 0.10,
+};
+const ROSE: AccentFamily = AccentFamily {
+    name_zh: "桃绯",
+    name_en: "Rose",
+    hue: 350.0,
+    light_l: 0.48,
+    light_c: 0.13,
+    dark_l: 0.77,
+    dark_c: 0.12,
+};
+const SLATE: AccentFamily = AccentFamily {
+    name_zh: "黛墨",
+    name_en: "Slate",
+    hue: 245.0,
+    light_l: 0.42,
+    light_c: 0.045,
+    dark_l: 0.80,
+    dark_c: 0.04,
+};
+const MOSS: AccentFamily = AccentFamily {
+    name_zh: "苍苔",
+    name_en: "Moss",
+    hue: 132.0,
+    light_l: 0.45,
+    light_c: 0.105,
+    dark_l: 0.78,
+    dark_c: 0.11,
+};
 
 pub(super) struct SplitMix(pub(super) u64);
 
@@ -398,19 +379,13 @@ impl SplitMix {
         lo + (hi - lo) * self.unit()
     }
 
-    pub(super) fn pick(&mut self, len: usize, avoid: Option<usize>) -> usize {
-        if len <= 1 {
-            return 0;
-        }
-        let raw = (self.next_u64() as usize) % len;
-        match avoid {
-            Some(prev) if raw == prev => (raw + 1 + ((self.next_u64() as usize) % (len - 1))) % len,
-            _ => raw,
-        }
+    fn pick(&mut self, len: usize) -> usize {
+        // 先取余，避免 wasm32 截掉种子高位，导致同一个种子抽到不同的场景。
+        (self.next_u64() % len as u64) as usize
     }
 
     pub(super) fn choose<'a, T>(&mut self, slice: &'a [T]) -> &'a T {
-        &slice[self.pick(slice.len(), None)]
+        &slice[self.pick(slice.len())]
     }
 }
 
@@ -491,133 +466,60 @@ pub fn randomize_with_candidates(
     previous: Option<&ThemeRecipe>,
     candidates: &[FontCandidate<'_>],
 ) -> ThemeRecipe {
-    let mut draft = match previous {
-        Some(prev) if prev.dark == dark => prev.draft.clone(),
-        _ => ThemeDraft::from_theme(&Theme::default(), dark),
-    };
+    let mut draft = previous.map_or_else(
+        || ThemeDraft::from_theme(&Theme::default(), dark),
+        |prev| prev.draft.clone(),
+    );
     draft.id = "custom.preview".to_owned();
-    draft.dark = dark;
-
-    let mut dim_zh = std::array::from_fn(|i| {
-        previous
-            .filter(|p| p.dark == dark)
-            .map_or_else(String::new, |p| p.dimensions_zh[i].clone())
-    });
-    let mut dim_en = std::array::from_fn(|i| {
-        previous
-            .filter(|p| p.dark == dark)
-            .map_or_else(String::new, |p| p.dimensions_en[i].clone())
-    });
-
-    let base_seed = seed ^ if dark { 0xD4B0_55AA } else { 0x1A7B_3311 };
-    let same_dark = previous.is_some_and(|p| p.dark == dark);
-
-    if !locks.surface || !same_dark {
-        let mut rng = SplitMix(base_seed ^ 0x1111_2222);
-        let (zh, en) = roll_surface_layer(&mut draft, &mut rng);
-        dim_zh[0] = zh;
-        dim_en[0] = en;
-    }
-    if !locks.accent || !same_dark {
-        let mut rng = SplitMix(base_seed ^ 0x3333_4444);
-        let (zh, en) = roll_accent_layer(&mut draft, &mut rng);
-        dim_zh[1] = zh;
-        dim_en[1] = en;
+    draft.select_variant(dark);
+    let locks = if previous.is_some() {
+        *locks
     } else {
-        let card = current_card_rgb(&draft);
-        let acc = readable(current_accent_rgb(&draft), card, 4.6);
-        draft.accent = format_color(acc);
+        ThemeLocks::default()
+    };
+    let mut labels = composition::compose(&mut draft, seed, &locks, candidates, true);
+    if let Some(prev) = previous {
+        for dim in ThemeDimension::ALL {
+            if locks.is_locked(dim) {
+                labels[dim as usize].clone_from(&prev.labels[dim as usize]);
+            }
+        }
     }
-    if !locks.syntax || !same_dark {
-        let mut rng = SplitMix(base_seed ^ 0x5555_6666);
-        let (zh, en) = roll_syntax_layer(&mut draft, &mut rng);
-        dim_zh[2] = zh;
-        dim_en[2] = en;
-    }
-    if !locks.fonts || previous.is_none() {
-        let mut rng = SplitMix(base_seed ^ 0x7777_8888);
-        let (zh, en) = roll_fonts_layer(&mut draft, &mut rng, candidates);
-        dim_zh[3] = zh;
-        dim_en[3] = en;
-    }
-    if !locks.headings || previous.is_none() {
-        let mut rng = SplitMix(base_seed ^ 0x9999_AAAA);
-        let (zh, en) = roll_headings_layer(&mut draft, &mut rng);
-        dim_zh[4] = zh;
-        dim_en[4] = en;
-    }
-    if !locks.blocks || previous.is_none() {
-        let mut rng = SplitMix(base_seed ^ 0xBBBB_CCCC);
-        let (zh, en) = roll_blocks_layer(&mut draft, &mut rng);
-        dim_zh[5] = zh;
-        dim_en[5] = en;
-    }
-    if !locks.rhythm || previous.is_none() {
-        let mut rng = SplitMix(base_seed ^ 0xDDDD_EEEE);
-        let (zh, en) = roll_rhythm_layer(&mut draft, &mut rng);
-        dim_zh[6] = zh;
-        dim_en[6] = en;
-    }
-    if !locks.chrome || !same_dark {
-        let mut rng = SplitMix(base_seed ^ 0xFFFF_1234);
-        let (zh, en) = roll_chrome_layer(&mut draft, &mut rng);
-        dim_zh[7] = zh;
-        dim_en[7] = en;
-    }
-
-    let title_zh = format!("{} · {}", dim_zh[0], dim_zh[1]);
-    let title_en = format!("{} {}", dim_en[0], dim_en[1]);
-    draft.name = title_en.clone();
-    draft.description = Some(format!(
-        "Generated in Plinth Theme Mixer (seed {:08x}).",
-        seed & 0xFFFF_FFFF
-    ));
-    let surface = current_card_rgb(&draft);
-    let accent = current_accent_rgb(&draft);
-
-    ThemeRecipe {
+    let mut recipe = ThemeRecipe {
         dark,
         seed,
         draft,
-        title_zh,
-        title_en,
-        dimensions_zh: dim_zh,
-        dimensions_en: dim_en,
-        surface,
-        accent,
-    }
+        labels,
+    };
+    recipe.draft.name = recipe.title(false);
+    recipe
 }
 
 impl ThemeRecipe {
+    fn label(&self, dim: ThemeDimension, zh: bool) -> &str {
+        let (cn, en) = &self.labels[dim as usize];
+        if zh { cn } else { en }
+    }
+
+    fn title(&self, zh: bool) -> String {
+        let paper = self.label(ThemeDimension::Surface, zh);
+        let accent = self.label(ThemeDimension::Accent, zh);
+        if zh {
+            format!("{paper} · {accent}")
+        } else {
+            format!("{paper} {accent}")
+        }
+    }
+
     /// 返回当前配方的本地化维度标签与代表色块。
     pub fn summary(&self, zh: bool) -> ThemeRecipeSummary {
-        let title = if zh {
-            self.title_zh.clone()
-        } else {
-            self.title_en.clone()
-        };
-        let dims = if zh {
-            [
-                format!("{} · {}", self.dimensions_zh[0], self.dimensions_zh[1]),
-                self.dimensions_zh[3].clone(),
-                self.dimensions_zh[4].clone(),
-                self.dimensions_zh[5].clone(),
-                self.dimensions_zh[6].clone(),
-            ]
-        } else {
-            [
-                format!("{} / {}", self.dimensions_en[0], self.dimensions_en[1]),
-                self.dimensions_en[3].clone(),
-                self.dimensions_en[4].clone(),
-                self.dimensions_en[5].clone(),
-                self.dimensions_en[6].clone(),
-            ]
-        };
+        use ThemeDimension::{Blocks, Chrome, Fonts, Headings, Rhythm};
         ThemeRecipeSummary {
-            title,
-            dimensions: dims,
-            surface: self.surface,
-            accent: self.accent,
+            title: self.title(zh),
+            dimensions: [Chrome, Fonts, Headings, Blocks, Rhythm]
+                .map(|dim| self.label(dim, zh).to_owned()),
+            surface: current_card_rgb(&self.draft),
+            accent: current_accent_rgb(&self.draft),
         }
     }
 

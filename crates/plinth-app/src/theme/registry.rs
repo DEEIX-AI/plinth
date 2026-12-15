@@ -95,6 +95,31 @@ impl ThemeRegistry {
             .or_else(|| self.extension_themes.iter().find(|t| t.meta.id == id))
     }
 
+    /// 读取本机保存、能由工作室无损往返的草稿。含高级选项的外部主题仍创建副本。
+    pub(crate) fn saved_draft(&self, id: &str, dark: bool) -> Option<plinth_theme::ThemeDraft> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (id, dark);
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self
+                .custom
+                .iter()
+                .any(|(key, theme)| key == id && theme.is_some())
+            {
+                return None;
+            }
+            let file = plinth_config::files::themes_dir()?
+                .join(id)
+                .join("theme.toml");
+            let source = std::fs::read_to_string(file).ok()?;
+            let draft = plinth_theme::ThemeDraft::from_toml(&source, dark).ok()?;
+            (draft.id == id && draft.to_toml() == source).then_some(draft)
+        }
+    }
+
     pub(crate) fn select(&self, id: Option<&str>, dark: bool) -> Arc<Theme> {
         if let Some(id) = id
             && let Some(theme) = self.find_custom(id)

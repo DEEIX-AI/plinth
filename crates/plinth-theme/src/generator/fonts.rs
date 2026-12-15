@@ -1,6 +1,6 @@
 //! 全量本地字库的候选筛选与中西文搭配组合池构建。
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// 传入随机生成器的本地已安装字体特征描述。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,28 +47,12 @@ fn normalize_font_key(name: &str) -> String {
         .collect()
 }
 
-fn pick_installed(candidates: &[&str], installed: &[FontCandidate<'_>]) -> Vec<String> {
-    let available: HashSet<String> = installed
+fn pick_installed(candidates: &[&str], available: &HashMap<String, &str>) -> Vec<String> {
+    candidates
         .iter()
-        .map(|f| normalize_font_key(f.name))
-        .collect();
-    let mut out = Vec::new();
-    for &candidate in candidates {
-        let key = normalize_font_key(candidate);
-        if let Some(exact) = installed.iter().find(|f| {
-            normalize_font_key(f.name) == key && crate::manifest::is_safe_font_family(f.name)
-        }) {
-            if !out.iter().any(|existing: &String| existing == exact.name) {
-                out.push(exact.name.to_owned());
-            }
-        } else if available.contains(&key)
-            && crate::manifest::is_safe_font_family(candidate)
-            && !out.iter().any(|existing: &String| existing == candidate)
-        {
-            out.push(candidate.to_owned());
-        }
-    }
-    out
+        .filter_map(|name| available.get(&normalize_font_key(name)))
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 /// 从纯字体名切片构造兼容 [`FontCandidate`] 列表。
@@ -113,6 +97,20 @@ pub fn font_pool(installed_fonts: &[&str]) -> Vec<FontPairing> {
 
 /// 基于带字符集与等宽特征的完整字库候选构建去重后的字体搭配池（优先收录精选组合，同时纳入用户自行安装字库）。
 pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPairing> {
+    pairings(installed, None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Face {
+    Sans,
+    Serif,
+    Mixed,
+}
+
+pub(super) fn pairings(
+    installed: &[FontCandidate<'_>],
+    preferred: Option<Face>,
+) -> Vec<FontPairing> {
     if installed.is_empty() {
         return vec![FontPairing {
             label_zh: "系统默认".to_owned(),
@@ -133,6 +131,13 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
         .filter(|f| crate::manifest::is_safe_font_family(f.name))
         .collect();
 
+    // 一次性建立索引。按候选清单顺序遍历，安装顺序和哈希表迭代顺序不参与抽样。
+    let mut available = HashMap::new();
+    for font in &safe_installed {
+        available
+            .entry(normalize_font_key(font.name))
+            .or_insert(font.name);
+    }
     let mut latin_sans = pick_installed(
         &[
             "Inter",
@@ -146,7 +151,7 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
             "Gill Sans",
             "Noto Sans",
         ],
-        &safe_installed,
+        &available,
     );
     let latin_serif = pick_installed(
         &[
@@ -161,7 +166,7 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
             "Times New Roman",
             "Noto Serif",
         ],
-        &safe_installed,
+        &available,
     );
     let mut cjk_hei = pick_installed(
         &[
@@ -174,7 +179,7 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
             "Microsoft YaHei",
             "WenQuanYi Micro Hei",
         ],
-        &safe_installed,
+        &available,
     );
     let mut cjk_song = pick_installed(
         &[
@@ -187,11 +192,11 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
             "SimSun",
             "FangSong",
         ],
-        &safe_installed,
+        &available,
     );
     let cjk_kai = pick_installed(
         &["LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "Xingkai SC"],
-        &safe_installed,
+        &available,
     );
     let mut mono_fonts = pick_installed(
         &[
@@ -207,11 +212,11 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
             "Monaco",
             "DejaVu Sans Mono",
         ],
-        &safe_installed,
+        &available,
     );
 
-    // 补充纳入用户自行安装的任意等宽与中文/西文字体，避免窄白名单漏掉本地字体。
-    for cand in &safe_installed {
+    // 全字库仍可供手选。自动搭配仅采用已知适合长文的字体，避免误取符号、展示或花体字。
+    for cand in safe_installed.iter().filter(|_| preferred.is_none()) {
         if cand.monospace && !mono_fonts.iter().any(|f| f == cand.name) && mono_fonts.len() < 12 {
             mono_fonts.push(cand.name.to_owned());
         }
@@ -273,6 +278,7 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
         }
     }
 
+    let serif_start = pool.len();
     // 2. 刊物衬线混排
     for (idx, latin) in latin_serif.iter().take(6).enumerate() {
         for cjk in cjk_song.iter().take(4) {
@@ -297,6 +303,7 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
         }
     }
 
+    let mixed_start = pool.len();
     // 3. 标题衬线 × 正文无衬线碰撞搭配
     for (idx, h_lat) in latin_serif.iter().take(3).enumerate() {
         if let (Some(b_lat), Some(b_cjk)) = (
@@ -328,8 +335,24 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
         }
     }
 
+    if let Some(face) = preferred {
+        let ranges = [
+            (Face::Sans, 0..serif_start),
+            (Face::Serif, serif_start..mixed_start),
+            (Face::Mixed, mixed_start..pool.len()),
+        ];
+        for wanted in [face, Face::Sans, Face::Serif] {
+            if let Some((_, range)) = ranges
+                .iter()
+                .find(|(f, range)| *f == wanted && !range.is_empty())
+            {
+                return pool.drain(range.clone()).collect();
+            }
+        }
+    }
+
     // 4. 楷体长文
-    for kai in cjk_kai.iter().take(3) {
+    for kai in cjk_kai.iter().take(3).filter(|_| preferred.is_none()) {
         let body_lat = latin_serif.first().or_else(|| latin_sans.first()).cloned();
         let head_lat = latin_sans.first().or_else(|| latin_serif.first()).cloned();
         let head_cjk = cjk_hei.first().cloned().or_else(|| Some(kai.clone()));
@@ -350,7 +373,14 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
     }
 
     if pool.is_empty() {
-        for latin in latin_sans.iter().chain(latin_serif.iter()).take(6) {
+        let latin = if latin_sans.is_empty()
+            || (preferred == Some(Face::Serif) && !latin_serif.is_empty())
+        {
+            &latin_serif
+        } else {
+            &latin_sans
+        };
+        for latin in latin.iter().take(6) {
             push_unique(
                 &mut pool,
                 FontPairing {
@@ -369,15 +399,20 @@ pub fn font_pool_from_candidates(installed: &[FontCandidate<'_>]) -> Vec<FontPai
     }
 
     if pool.is_empty() {
+        let cjk = if preferred == Some(Face::Serif) {
+            cjk_song.first().or(cjk_hei.first())
+        } else {
+            cjk_hei.first().or(cjk_song.first())
+        };
         push_unique(
             &mut pool,
             FontPairing {
                 label_zh: "系统默认".to_owned(),
                 label_en: "System".to_owned(),
                 body_latin: None,
-                body_cjk: None,
+                body_cjk: cjk.cloned(),
                 heading_latin: None,
-                heading_cjk: None,
+                heading_cjk: cjk.cloned(),
                 mono_latin: default_mono,
                 emphasis: default_kai.clone(),
                 has_kai_emphasis: default_kai.is_some(),

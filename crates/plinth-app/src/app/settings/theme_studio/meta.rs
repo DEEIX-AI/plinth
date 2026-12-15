@@ -363,7 +363,7 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
 }
 
 fn chrome_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
-    let zh_table: [(&str, &str); 31] = [
+    let zh_table: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         (
             "顶部栏底色 · top_bar_bg",
             "主窗口顶部标签栏与工具栏整条底色",
@@ -473,8 +473,26 @@ fn chrome_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
             "滚动条悬停激活 · scrollbar_active",
             "鼠标移上或正在拖动滚动条滑块时的颜色",
         ),
+        (
+            "强调色上的文字 · text_on_accent",
+            "主按钮的文字和图标，显示时自动校正对比度",
+        ),
+        (
+            "主按钮悬停 · primary_hover",
+            "留空时根据主按钮底色生成悬停色",
+        ),
+        (
+            "主按钮按下 · primary_pressed",
+            "留空时根据主按钮底色生成按下色",
+        ),
+        ("悬停文字 · hover_text", "中性控件、标签和文件行的悬停文字"),
+        ("标签悬停 · tab_hover", "未选中的文档标签悬停底色"),
+        (
+            "侧栏悬停 · sidebar_hover",
+            "工作区文件行与搜索入口的悬停底色",
+        ),
     ];
-    let en_table: [(&str, &str); 31] = [
+    let en_table: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         (
             "Top Bar Bg · top_bar_bg",
             "Background strip of window title and tab bar",
@@ -595,6 +613,30 @@ fn chrome_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
         (
             "Active Scrollbar · scrollbar_active",
             "Hovered or dragged scrollbar thumb color",
+        ),
+        (
+            "Text on accent · text_on_accent",
+            "Primary button text and icons, automatically adjusted for contrast",
+        ),
+        (
+            "Primary hover · primary_hover",
+            "Leave empty to derive the hover fill from the primary button",
+        ),
+        (
+            "Primary pressed · primary_pressed",
+            "Leave empty to derive the pressed fill from the primary button",
+        ),
+        (
+            "Hover text · hover_text",
+            "Text on hovered neutral controls, tabs and file rows",
+        ),
+        (
+            "Tab hover · tab_hover",
+            "Hover fill for inactive document tabs",
+        ),
+        (
+            "Sidebar hover · sidebar_hover",
+            "Hover fill for workspace file rows and search",
         ),
     ];
     let table = if zh { &zh_table } else { &en_table };

@@ -551,7 +551,7 @@ settings-theme-remove-failed = Could not remove theme: { $error }
 settings-theme-mix-shuffle = Random theme
 settings-theme-mix-save = Save
 settings-theme-mix-reset = Reset
-settings-theme-mix-previewing = Preview
+settings-theme-mix-previewing = Adaptive preview
 settings-theme-mix-saved = Saved custom theme { $name }
 
 ## Files & Sync, Import & Export.

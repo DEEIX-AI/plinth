@@ -170,7 +170,15 @@ impl App {
 
     /// 切换主题并记住选择。
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
-        self.clear_theme_preview();
+        if !self
+            .settings
+            .theme_mixer
+            .recipe
+            .as_ref()
+            .is_some_and(|r| r.draft.is_adaptive())
+        {
+            self.clear_theme_preview();
+        }
         if choice != self.theme_choice {
             let prev = THEME_CHOICES
                 .iter()

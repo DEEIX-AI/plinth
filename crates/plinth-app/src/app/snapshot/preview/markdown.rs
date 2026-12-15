@@ -332,6 +332,54 @@ fn document_tab_and_nested_close_show_two_distinct_hover_states() {
 }
 
 #[test]
+fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
+    let mut app = theme_reading_workspace("mixer-catalog");
+    let initial = app.active_theme.meta.id.clone();
+    for (seed, name) in [
+        (4_u64, "book"),
+        (1, "manual"),
+        (0, "field"),
+        (3, "wash"),
+        (2, "desk"),
+        (9, "journal"),
+    ] {
+        app.settings.theme_mixer.seed = seed.wrapping_sub(0x9E37_79B9_7F4A_7C15);
+        app.shuffle_theme_mix();
+        let recipe = app.settings.theme_mixer.recipe.as_ref().unwrap();
+        assert_eq!(recipe.seed, seed);
+        if let Some(dir) = std::env::var_os("PLINTH_SNAPSHOT_DIR").filter(|v| !v.is_empty()) {
+            // 每张样张都有可复现的主题包，包含本次实际匹配到的本地字族。
+            let id = format!("custom.mix-{name}");
+            let folder = PathBuf::from(dir).join(&id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let source = recipe.to_toml(&id, &recipe.summary(true).title);
+            std::fs::write(folder.join("theme.toml"), source).unwrap();
+        }
+        assert_eq!(
+            app.theme_dropdown_label(false),
+            app.theme_dropdown_label(true)
+        );
+        let mut geometry = None;
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.set_theme_choice(choice);
+            settle(&mut app);
+            assert_eq!(app.active_theme.meta.id, "custom.preview");
+            assert_eq!(app.palette.dark, mode == "dark");
+            assert_eq!(doc_text(&app), THEME_SAMPLE);
+            let current = (
+                app.layout.card,
+                app.layout.tree,
+                app.preview.markdown.height,
+            );
+            assert_eq!(geometry.get_or_insert(current), &current);
+            shoot(&mut app, &format!("mix-{name}-{mode}"));
+        }
+    }
+    app.reset_theme_mix();
+    assert_eq!(app.active_theme.meta.id, initial);
+}
+
+#[test]
 fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
     let mut app = theme_reading_workspace("adaptive-catalog");
     let selection = app.editor.active().unwrap().selection;

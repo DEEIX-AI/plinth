@@ -547,7 +547,7 @@ settings-theme-remove-failed = 无法移除主题：{ $error }
 settings-theme-mix-shuffle = 随机主题
 settings-theme-mix-save = 保存
 settings-theme-mix-reset = 还原
-settings-theme-mix-previewing = 预览
+settings-theme-mix-previewing = 明暗预览
 settings-theme-mix-saved = 已保存自定义主题「{ $name }」
 
 ## 文件与同步、导入与导出。

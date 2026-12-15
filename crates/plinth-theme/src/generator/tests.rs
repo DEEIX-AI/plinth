@@ -140,3 +140,126 @@ fn draft_round_trips_through_toml_and_style_presets() {
     let (_, diag) = parsed.resolve().expect("parsed draft resolves");
     assert!(diag.passed(), "{:?}", diag.errors);
 }
+
+#[test]
+fn paired_recipes_roundtrip_preserve_modes_geometry_and_local_edits() {
+    let fonts = ["Inter", "PingFang SC", "Georgia", "Songti SC", "Menlo"];
+    for seed in 0..48 {
+        let recipe = |dark| randomize(seed, dark, &ThemeLocks::default(), None, &fonts);
+        let light = recipe(false);
+        let dark = recipe(true);
+        let source = light.draft.to_toml();
+        assert_eq!(source, dark.draft.to_toml(), "seed {seed}");
+        let mut draft = ThemeDraft::from_toml(&source, true).unwrap();
+        assert_eq!(source, draft.to_toml(), "roundtrip seed {seed}");
+        let theme = draft.resolve().unwrap().0;
+        assert_eq!(theme, light.build_theme());
+        assert_eq!(theme.meta.scheme, crate::Scheme::Auto);
+        let day = theme.variant(false).unwrap();
+        let night = theme.variant(true).unwrap();
+        assert_eq!(day.style, night.style);
+        assert_ne!(day.palette.editor_bg, night.palette.editor_bg);
+        assert_eq!(day.backdrop.is_some(), night.backdrop.is_some());
+        assert!(
+            day.backdrop.is_none()
+                || (theme.layout.surface_inset.unwrap() > 0
+                    && theme.layout.sidebar_inset.is_none()
+                    && draft.headings[0].rule == Some(crate::HeadingRule::None))
+        );
+        let old_day = light.draft.accent.clone();
+        draft
+            .chrome
+            .insert("primary_hover".into(), "#356098".into());
+        draft.accent = "#B3DEFF".into();
+        draft.content_width = Some(740);
+        draft.select_variant(false);
+        assert_eq!(draft.accent, old_day);
+        assert!(!draft.chrome.contains_key("primary_hover"));
+        assert_eq!(draft.content_width, Some(740));
+        let changed = ThemeDraft::from_toml(&draft.to_toml(), true).unwrap();
+        assert_eq!(changed.accent, "#B3DEFF");
+        assert_eq!(changed.chrome["primary_hover"], "#356098");
+        assert_eq!(changed.content_width, Some(740));
+    }
+}
+
+#[test]
+fn generated_pairs_stay_readable_with_independent_locks_and_across_rerolls() {
+    let mut previous = None;
+    let mut washes = 0;
+    for seed in 0..512 {
+        let fresh = randomize(seed, false, &ThemeLocks::default(), None, &[]);
+        let mut locks = ThemeLocks::default();
+        locks.toggle(ThemeDimension::ALL[seed as usize % 8]);
+        let locked = randomize(seed, seed % 2 == 1, &locks, previous.as_ref(), &[]);
+        for recipe in [&fresh, &locked] {
+            let theme = recipe.build_theme();
+            let report = validate(&theme);
+            assert!(
+                report.passed(),
+                "seed {seed} locks {locks:?} {:?}",
+                report.errors
+            );
+            for dark in [false, true] {
+                let variant = theme.variant(dark).unwrap();
+                let p = variant.palette;
+                assert!(p.text.contrast(p.editor_bg) >= 7.0);
+                assert_eq!(p.interaction, crate::InteractionOverrides::default());
+                if let Some(bg) = variant.backdrop {
+                    assert!(bg.stops.iter().all(|stop| p.text.contrast(*stop) >= 7.0));
+                }
+            }
+        }
+        washes += usize::from(fresh.draft.backdrop.is_some());
+        previous = Some(locked);
+    }
+    assert!((55..115).contains(&washes), "gradient count {washes}");
+}
+
+#[test]
+fn font_selection_respects_reading_styles_and_keeps_decorative_faces_out() {
+    let fonts = [
+        "Georgia",
+        "Songti SC",
+        "Inter",
+        "PingFang SC",
+        "JetBrains Mono",
+        "Party Display",
+    ];
+    for (seed, latin, cjk, title) in [
+        (4, "Georgia", "Songti SC", "Songti SC"),
+        (1, "Inter", "PingFang SC", "PingFang SC"),
+        (0, "Inter", "PingFang SC", "Songti SC"),
+    ] {
+        let d = randomize(seed, false, &ThemeLocks::default(), None, &fonts).draft;
+        assert_eq!(d.body_font, [latin]);
+        assert_eq!(d.body_cjk_font, [cjk]);
+        assert_eq!(d.heading_cjk_font, [title]);
+        assert_eq!(d.mono_font, ["JetBrains Mono"]);
+    }
+    let d = randomize(1, false, &ThemeLocks::default(), None, &["Party Display"]).draft;
+    assert!(d.body_font.is_empty());
+}
+
+#[test]
+fn single_reroll_preserves_other_dimensions_and_all_locked_is_a_noop() {
+    let mut draft = randomize(3, false, &ThemeLocks::default(), None, &[]).draft;
+    let original = draft.clone();
+    let mut locks = ThemeLocks::default();
+    for dim in ThemeDimension::ALL {
+        locks.toggle(dim);
+    }
+    draft.randomize_layers(9, &locks, &[]);
+    assert_eq!(draft, original);
+    draft.reroll_layer(ThemeDimension::Accent, 0, &[]);
+    let before = original.resolve().unwrap().0;
+    let after = draft.resolve().unwrap().0;
+    for dark in [false, true] {
+        let old = before.variant(dark).unwrap();
+        let new = after.variant(dark).unwrap();
+        assert_eq!(old.style, new.style);
+        assert_eq!(old.backdrop, new.backdrop);
+        assert_eq!(old.palette.editor_bg, new.palette.editor_bg);
+        assert_ne!(old.palette.accent, new.palette.accent);
+    }
+}

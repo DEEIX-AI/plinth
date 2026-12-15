@@ -31,11 +31,16 @@ impl App {
             .theme_preview
             .clone()
             .unwrap_or_else(|| Arc::clone(&self.active_theme));
-        let mut draft = ThemeDraft::from_theme(&source_theme, dark);
-        if let Some(recipe) = &self.settings.theme_mixer.recipe {
-            draft = recipe.draft.clone();
-            draft.id = plinth_theme::custom_theme_id(&format!("mix-{:04x}", recipe.seed & 0xFFFF));
-        }
+        let draft = if let Some(recipe) = &self.settings.theme_mixer.recipe {
+            let mut draft = recipe.draft.clone();
+            draft.select_variant(dark);
+            draft.id = plinth_theme::custom_theme_id(&format!("mix-{:016x}", recipe.seed));
+            draft
+        } else {
+            self.themes
+                .saved_draft(&source_theme.meta.id, dark)
+                .unwrap_or_else(|| ThemeDraft::from_theme(&source_theme, dark))
+        };
 
         let seed = self.next_theme_mix_seed();
         let return_scroll = self.settings.scroll;
@@ -382,11 +387,15 @@ impl App {
             if studio.draft.dark == dark {
                 false
             } else {
-                studio.draft.apply_palette(if dark {
-                    &plinth_theme::PLINTH_NIGHT
+                if studio.draft.is_adaptive() {
+                    studio.draft.select_variant(dark);
                 } else {
-                    &plinth_theme::PLINTH_DAY
-                });
+                    studio.draft.apply_palette(if dark {
+                        &plinth_theme::PLINTH_NIGHT
+                    } else {
+                        &plinth_theme::PLINTH_DAY
+                    });
+                }
                 studio.color_picker = None;
                 studio.field_error = None;
                 true
@@ -827,32 +836,22 @@ impl App {
         {
             return;
         }
-        let Some((id, name, dark, toml)) = self.settings.theme_studio().map(|s| {
-            (
-                s.draft.id.clone(),
-                s.draft.name.clone(),
-                s.draft.dark,
-                s.draft.to_toml(),
-            )
-        }) else {
+        let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {
             return;
         };
+        let id = &draft.id;
+        let name = draft.name.clone();
+        let toml = draft.to_toml();
         let result = crate::theme::registry::ensure_directory()
             .map_err(|e| e.to_string())
-            .and_then(|root| crate::theme::install::upsert_toml(&id, &toml, &root));
+            .and_then(|root| crate::theme::install::upsert_toml(id, &toml, &root));
         match result {
             Ok(saved_id) => {
                 self.settings.theme_mixer.recipe = None;
                 self.theme_preview = None;
                 self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
                 self.reload_themes();
-                if dark {
-                    self.config.dark_theme = Some(saved_id.clone());
-                } else {
-                    self.config.light_theme = Some(saved_id.clone());
-                }
-                self.apply_theme(self.theme_choice);
-                self.save_config();
+                self.activate_saved_draft(&saved_id, &draft);
                 if let Some(studio) = self.settings.theme_studio_mut() {
                     studio.baseline = studio.draft.clone();
                     studio.preview_theme = Some(Arc::clone(&self.active_theme));
@@ -887,17 +886,15 @@ impl App {
         {
             return;
         }
-        let Some((id, dark, toml)) = self
-            .settings
-            .theme_studio()
-            .map(|s| (s.draft.id.clone(), s.draft.dark, s.draft.to_toml()))
-        else {
+        let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {
             return;
         };
+        let id = &draft.id;
+        let toml = draft.to_toml();
         let result = crate::theme::registry::ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| {
-                crate::theme::install::upsert_toml(&id, &toml, &root)
+                crate::theme::install::upsert_toml(id, &toml, &root)
                     .map(|saved_id| root.join(saved_id).join("theme.toml"))
             });
         match result {
@@ -906,13 +903,7 @@ impl App {
                 self.theme_preview = None;
                 self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
                 self.reload_themes();
-                if dark {
-                    self.config.dark_theme = Some(id);
-                } else {
-                    self.config.light_theme = Some(id);
-                }
-                self.apply_theme(self.theme_choice);
-                self.save_config();
+                self.activate_saved_draft(id, &draft);
                 self.close_settings();
                 self.open_path(&toml_path);
             }

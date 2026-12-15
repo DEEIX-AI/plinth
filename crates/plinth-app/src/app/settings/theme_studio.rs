@@ -770,6 +770,32 @@ fn chrome_palette_color(p: &plinth_theme::Palette, key: &str) -> Rgba {
         "caret" => p.caret,
         "scrollbar" => p.scrollbar,
         "scrollbar_active" => p.scrollbar_active,
+        "text_on_accent" => {
+            p.control_colors(p.editor_surface())
+                .primary
+                .normal
+                .foreground
+        }
+        "primary_hover" => {
+            p.control_colors(p.editor_surface())
+                .primary
+                .hover
+                .background
+        }
+        "primary_pressed" => {
+            p.control_colors(p.editor_surface())
+                .primary
+                .pressed
+                .background
+        }
+        "hover_text" => p.control_colors(p.editor_surface()).ghost.hover.foreground,
+        "tab_hover" => p.tab_colors(p.top_bar_bg).hover.background,
+        "sidebar_hover" => {
+            p.sidebar_colors(p.sidebar_bg, p.selected, p.text)
+                .row
+                .hover
+                .background
+        }
         _ => p.editor_bg,
     }
 }

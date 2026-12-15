@@ -187,7 +187,7 @@ impl SectionBuilder<'_> {
         });
 
         // 2. 卡片、按钮控件与弹出层
-        let ctrl_keys = [6usize, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21];
+        let ctrl_keys = [6usize, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 31, 32, 33];
         let ctrl_custom = ctrl_keys
             .iter()
             .filter(|&&i| {
@@ -216,7 +216,9 @@ impl SectionBuilder<'_> {
         });
 
         // 3. 交互状态、行号栏、Git 与编辑区微件
-        let ed_keys = [15usize, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+        let ed_keys = [
+            15usize, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34, 35, 36,
+        ];
         let ed_custom = ed_keys
             .iter()
             .filter(|&&i| {

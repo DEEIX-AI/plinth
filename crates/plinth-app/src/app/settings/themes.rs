@@ -129,7 +129,7 @@ impl App {
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
     pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
         if let Some(recipe) = &self.settings.theme_mixer.recipe
-            && recipe.dark == dark
+            && (recipe.draft.is_adaptive() || recipe.dark == dark)
         {
             let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
             let title = recipe.summary(zh).title;
@@ -204,7 +204,7 @@ impl App {
             .collect()
     }
 
-    /// 生成一套纯随机主题并实时预览，允许连续重复点击直接切换到下一套。
+    /// 生成一套明暗自适应主题并实时预览，允许连续重复点击直接切换到下一套。
     pub(crate) fn shuffle_theme_mix(&mut self) {
         let dark = self.palette.dark;
         let next_seed = self.next_theme_mix_seed();
@@ -304,13 +304,7 @@ impl App {
                 self.theme_preview = None;
                 self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
                 self.reload_themes();
-                if recipe.dark {
-                    self.config.dark_theme = Some(id);
-                } else {
-                    self.config.light_theme = Some(id);
-                }
-                self.apply_theme(self.theme_choice);
-                self.save_config();
+                self.activate_saved_draft(&id, &recipe.draft);
                 self.notify(
                     NoticeKind::Done,
                     t!("settings-theme-mix-saved", name = summary.title),
@@ -324,6 +318,23 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// 自适应草稿同时绑定两种外观。手工创建的单色草稿只改变对应的槽位。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn activate_saved_draft(
+        &mut self,
+        id: &str,
+        draft: &plinth_theme::ThemeDraft,
+    ) {
+        if draft.is_adaptive() || draft.dark {
+            self.config.dark_theme = Some(id.to_owned());
+        }
+        if draft.is_adaptive() || !draft.dark {
+            self.config.light_theme = Some(id.to_owned());
+        }
+        self.apply_theme(self.theme_choice);
+        self.save_config();
     }
 
     #[cfg(target_arch = "wasm32")]

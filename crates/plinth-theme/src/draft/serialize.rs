@@ -7,10 +7,7 @@ use crate::{
     QuoteStyle, TableStyle, Theme, parse_manifest, resolve_theme, validate,
 };
 
-use super::{
-    ALERT_KEYS, BlockquoteDraft, CodeBlockDraft, EmDraft, HeadingDraft, HrDraft, InlineCodeDraft,
-    LinkDraft, ListDraft, MarkDraft, StrongDraft, TableDraft, ThemeDraft,
-};
+use super::{ALERT_KEYS, ThemeDraft};
 
 fn toml_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -37,7 +34,13 @@ fn toml_string(value: &str) -> String {
 impl ThemeDraft {
     /// 导出严格符合 theme-v1 规范的 `theme.toml` 文本。
     pub fn to_toml(&self) -> String {
-        let scheme = if self.dark { "dark" } else { "light" };
+        let scheme = if self.is_adaptive() {
+            "auto"
+        } else if self.dark {
+            "dark"
+        } else {
+            "light"
+        };
         let mut out = String::new();
         let _ = writeln!(out, "schema_version = 1");
         let _ = writeln!(out, "id = {}", toml_string(&self.id));
@@ -50,71 +53,41 @@ impl ThemeDraft {
             let _ = writeln!(out, "description = {}", toml_string(desc));
         }
         let _ = writeln!(out, "color_scheme = {scheme:?}");
-        if let Some(ansi) = &self.ansi {
-            let _ = write!(out, "ansi = [");
-            for (i, v) in ansi.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&toml_string(v));
+        if let Some(other) = self.alternate.as_deref() {
+            let (light, dark) = if self.dark {
+                (other, self)
+            } else {
+                (self, other)
+            };
+            light.write_variant(&mut out, "light.");
+            dark.write_variant(&mut out, "dark.");
+        } else {
+            self.write_variant(&mut out, "");
+        }
+        if self.layout != crate::ThemeLayout::default() {
+            let _ = writeln!(out, "\n[layout]");
+            macro_rules! fields {
+                ($($name:ident),+ $(,)?) => {
+                    $(if let Some(v) = self.layout.$name {
+                        let _ = writeln!(out, "{} = {v}", stringify!($name));
+                    })+
+                };
             }
-            out.push_str("]\n");
-        }
-        out.push('\n');
-
-        let _ = writeln!(out, "[palette]");
-        let _ = writeln!(out, "frame = {}", toml_string(&self.frame));
-        let _ = writeln!(out, "card = {}", toml_string(&self.card));
-        if let Some(v) = &self.popup {
-            let _ = writeln!(out, "popup = {}", toml_string(v));
-        }
-        let _ = writeln!(out, "text = {}", toml_string(&self.text));
-        let _ = writeln!(out, "text_muted = {}", toml_string(&self.text_muted));
-        if let Some(v) = &self.text_dim {
-            let _ = writeln!(out, "text_dim = {}", toml_string(v));
-        }
-        let _ = writeln!(out, "accent = {}", toml_string(&self.accent));
-        if let Some(v) = &self.accent_fill {
-            let _ = writeln!(out, "accent_fill = {}", toml_string(v));
-        }
-        if let Some(v) = &self.selection {
-            let _ = writeln!(out, "selection = {}", toml_string(v));
-        }
-        if let Some(v) = &self.error {
-            let _ = writeln!(out, "error = {}", toml_string(v));
-        }
-        if let Some(v) = &self.warning {
-            let _ = writeln!(out, "warning = {}", toml_string(v));
-        }
-        if let Some(v) = self.tinted_tab {
-            let _ = writeln!(out, "tinted_tab = {v}");
-        }
-        if let Some([a, b]) = &self.gutter {
-            let _ = writeln!(out, "gutter = [{}, {}]", toml_string(a), toml_string(b));
-        }
-        if let Some([a, b, c, d]) = &self.git {
-            let _ = writeln!(
-                out,
-                "git = [{}, {}, {}, {}]",
-                toml_string(a),
-                toml_string(b),
-                toml_string(c),
-                toml_string(d)
+            fields!(
+                surface_inset,
+                surface_radius,
+                surface_gap,
+                sidebar_inset,
+                sidebar_radius,
+                tree_radius,
+                tree_selection_inset,
+                tree_selection_shadow,
+                tree_icons,
+                tree_row_height,
+                compact_search,
+                tabs_inside,
+                page_padding
             );
-        }
-
-        if !self.chrome.is_empty() {
-            let _ = writeln!(out, "\n[chrome]");
-            for (k, v) in &self.chrome {
-                let _ = writeln!(out, "{k} = {}", toml_string(v));
-            }
-        }
-
-        if !self.syntax.is_empty() {
-            let _ = writeln!(out, "\n[syntax]");
-            for (k, v) in &self.syntax {
-                let _ = writeln!(out, "{k} = {}", toml_string(v));
-            }
         }
 
         let has_typo = [
@@ -173,7 +146,7 @@ impl ThemeDraft {
             }
         }
 
-        self.write_elements(&mut out);
+        self.write_elements(&mut out, "", true, !self.is_adaptive());
 
         for font in &self.bundled_fonts {
             let _ = writeln!(out, "\n[[fonts]]");
@@ -197,15 +170,117 @@ impl ThemeDraft {
         out
     }
 
-    fn write_elements(&self, out: &mut String) {
-        if self.headings_weight.is_some()
-            || self.headings_line_height.is_some()
-            || self.headings_align.is_some()
-            || self.headings_margin_top.is_some()
-            || self.headings_margin_bottom.is_some()
-            || self.headings_color.is_some()
-        {
-            let _ = writeln!(out, "\n[elements.headings]");
+    fn write_variant(&self, out: &mut String, prefix: &str) {
+        if !prefix.is_empty() {
+            let _ = writeln!(out, "\n[{}]", prefix.trim_end_matches('.'));
+        }
+        if let Some(ansi) = &self.ansi {
+            let _ = write!(out, "ansi = [");
+            for (i, v) in ansi.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&toml_string(v));
+            }
+            out.push_str("]\n");
+        }
+        out.push('\n');
+
+        let _ = writeln!(out, "[{prefix}palette]");
+        let _ = writeln!(out, "frame = {}", toml_string(&self.frame));
+        let _ = writeln!(out, "card = {}", toml_string(&self.card));
+        if let Some(v) = &self.popup {
+            let _ = writeln!(out, "popup = {}", toml_string(v));
+        }
+        let _ = writeln!(out, "text = {}", toml_string(&self.text));
+        let _ = writeln!(out, "text_muted = {}", toml_string(&self.text_muted));
+        if let Some(v) = &self.text_dim {
+            let _ = writeln!(out, "text_dim = {}", toml_string(v));
+        }
+        let _ = writeln!(out, "accent = {}", toml_string(&self.accent));
+        if let Some(v) = &self.accent_fill {
+            let _ = writeln!(out, "accent_fill = {}", toml_string(v));
+        }
+        if let Some(v) = &self.selection {
+            let _ = writeln!(out, "selection = {}", toml_string(v));
+        }
+        if let Some(v) = &self.error {
+            let _ = writeln!(out, "error = {}", toml_string(v));
+        }
+        if let Some(v) = &self.warning {
+            let _ = writeln!(out, "warning = {}", toml_string(v));
+        }
+        if let Some(v) = self.tinted_tab {
+            let _ = writeln!(out, "tinted_tab = {v}");
+        }
+        if let Some([a, b]) = &self.gutter {
+            let _ = writeln!(out, "gutter = [{}, {}]", toml_string(a), toml_string(b));
+        }
+        if let Some([a, b, c, d]) = &self.git {
+            let _ = writeln!(
+                out,
+                "git = [{}, {}, {}, {}]",
+                toml_string(a),
+                toml_string(b),
+                toml_string(c),
+                toml_string(d)
+            );
+        }
+
+        if let Some(bg) = self.backdrop {
+            let [start, mid, end] = bg.stops.map(super::format_color);
+            let _ = writeln!(out, "\n[{prefix}palette.backdrop]");
+            let _ = writeln!(out, "stops = [{start:?}, {mid:?}, {end:?}]");
+            let _ = writeln!(
+                out,
+                "angle = {}\nmiddle = {}\nreach = {}",
+                bg.angle, bg.middle, bg.reach
+            );
+            if let Some(glow) = bg.glow {
+                let _ = writeln!(out, "glow = {:?}", super::format_color(glow));
+            }
+        }
+        if !self.chrome.is_empty() {
+            let _ = writeln!(out, "\n[{prefix}chrome]");
+            for (k, v) in &self.chrome {
+                let _ = writeln!(out, "{k} = {}", toml_string(v));
+            }
+        }
+
+        if !self.syntax.is_empty() {
+            let _ = writeln!(out, "\n[{prefix}syntax]");
+            for (k, v) in &self.syntax {
+                let _ = writeln!(out, "{k} = {}", toml_string(v));
+            }
+        }
+
+        if !prefix.is_empty() {
+            self.write_elements(out, prefix, false, true);
+        }
+    }
+
+    fn write_elements(&self, out: &mut String, prefix: &str, geometry: bool, colors: bool) {
+        // 单色包的几何和颜色在同一张表中。自适应包只共享几何，各自写入元素色。
+        let mut section =
+            |name: &str, inks: &[(&str, &Option<String>)], metrics: &dyn Fn(&mut String)| {
+                let start = out.len();
+                let _ = writeln!(out, "\n[{prefix}elements.{name}]");
+                let header = out.len();
+                if geometry {
+                    metrics(out);
+                }
+                if colors {
+                    for (key, value) in inks {
+                        if let Some(v) = value {
+                            let _ = writeln!(out, "{key} = {}", toml_string(v));
+                        }
+                    }
+                }
+                if out.len() == header {
+                    out.truncate(start);
+                }
+            };
+        section("headings", &[("color", &self.headings_color)], &|out| {
             if let Some(v) = self.headings_weight {
                 let _ = writeln!(out, "weight = {v}");
             }
@@ -221,150 +296,126 @@ impl ThemeDraft {
             if let Some(v) = self.headings_margin_bottom {
                 let _ = writeln!(out, "margin_bottom = {v:.2}");
             }
-            if let Some(v) = &self.headings_color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
+        });
         for (i, h) in self.headings.iter().enumerate() {
-            if h == &HeadingDraft::default() {
-                continue;
-            }
-            let _ = writeln!(out, "\n[elements.h{}]", i + 1);
-            if let Some(v) = h.scale {
-                let _ = writeln!(out, "scale = {v:.3}");
-            }
-            if let Some(v) = h.weight {
-                let _ = writeln!(out, "weight = {v}");
-            }
-            if let Some(v) = h.line_height {
-                let _ = writeln!(out, "line_height = {v:.2}");
-            }
-            if let Some(v) = h.margin_top {
-                let _ = writeln!(out, "margin_top = {v:.2}");
-            }
-            if let Some(v) = h.margin_bottom {
-                let _ = writeln!(out, "margin_bottom = {v:.2}");
-            }
-            if h.uppercase {
-                let _ = writeln!(out, "uppercase = true");
-            }
-            if let Some(a) = h.align {
-                let _ = writeln!(out, "align = {:?}", align_str(a));
-            }
-            if let Some(r) = h.rule {
-                let _ = writeln!(out, "rule = {:?}", rule_str(r));
-            }
-            if let Some(v) = &h.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-            if let Some(v) = &h.rule_color {
-                let _ = writeln!(out, "rule_color = {}", toml_string(v));
-            }
+            section(
+                &format!("h{}", i + 1),
+                &[("color", &h.color), ("rule_color", &h.rule_color)],
+                &|out| {
+                    if let Some(v) = h.scale {
+                        let _ = writeln!(out, "scale = {v:.3}");
+                    }
+                    if let Some(v) = h.weight {
+                        let _ = writeln!(out, "weight = {v}");
+                    }
+                    if let Some(v) = h.line_height {
+                        let _ = writeln!(out, "line_height = {v:.2}");
+                    }
+                    if let Some(v) = h.margin_top {
+                        let _ = writeln!(out, "margin_top = {v:.2}");
+                    }
+                    if let Some(v) = h.margin_bottom {
+                        let _ = writeln!(out, "margin_bottom = {v:.2}");
+                    }
+                    if h.uppercase {
+                        let _ = writeln!(out, "uppercase = true");
+                    }
+                    if let Some(a) = h.align {
+                        let _ = writeln!(out, "align = {:?}", align_str(a));
+                    }
+                    if let Some(r) = h.rule {
+                        let _ = writeln!(out, "rule = {:?}", rule_str(r));
+                    }
+                },
+            );
         }
-
-        if self.blockquote != BlockquoteDraft::default() {
-            let _ = writeln!(out, "\n[elements.blockquote]");
-            if let Some(v) = self.blockquote.style {
-                let _ = writeln!(out, "style = {:?}", quote_str(v));
-            }
-            if let Some(v) = self.blockquote.bar_width {
-                let _ = writeln!(out, "bar_width = {v:.1}");
-            }
-            if let Some(v) = self.blockquote.indent {
-                let _ = writeln!(out, "indent = {v:.1}");
-            }
-            if let Some(v) = self.blockquote.radius {
-                let _ = writeln!(out, "radius = {v:.1}");
-            }
-            if let Some(v) = &self.blockquote.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-            if let Some(v) = &self.blockquote.bar_color {
-                let _ = writeln!(out, "bar_color = {}", toml_string(v));
-            }
-            if let Some(v) = &self.blockquote.bg {
-                let _ = writeln!(out, "bg = {}", toml_string(v));
-            }
-        }
-
-        if self.inline_code != InlineCodeDraft::default() {
-            let _ = writeln!(out, "\n[elements.inline_code]");
-            if let Some(v) = self.inline_code.scale {
-                let _ = writeln!(out, "scale = {v:.2}");
-            }
-            if let Some(v) = self.inline_code.radius {
-                let _ = writeln!(out, "radius = {v:.1}");
-            }
-            if let Some(v) = &self.inline_code.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-            if let Some(v) = &self.inline_code.bg {
-                let _ = writeln!(out, "bg = {}", toml_string(v));
-            }
-            if let Some(v) = &self.inline_code.border {
-                let _ = writeln!(out, "border = {}", toml_string(v));
-            }
-        }
-
-        if self.code_block != CodeBlockDraft::default() {
-            let _ = writeln!(out, "\n[elements.code_block]");
-            if let Some(v) = self.code_block.style {
-                let _ = writeln!(out, "style = {:?}", code_str(v));
-            }
-            if let Some(v) = self.code_block.scale {
-                let _ = writeln!(out, "scale = {v:.2}");
-            }
-            if let Some(v) = self.code_block.line_height {
-                let _ = writeln!(out, "line_height = {v:.2}");
-            }
-            if let Some(v) = self.code_block.radius {
-                let _ = writeln!(out, "radius = {v:.1}");
-            }
-            if let Some(v) = &self.code_block.bg {
-                let _ = writeln!(out, "bg = {}", toml_string(v));
-            }
-            if let Some(v) = &self.code_block.border {
-                let _ = writeln!(out, "border = {}", toml_string(v));
-            }
-        }
-
-        if self.table != TableDraft::default() {
-            let _ = writeln!(out, "\n[elements.table]");
-            if let Some(v) = self.table.style {
-                let _ = writeln!(out, "style = {:?}", table_str(v));
-            }
-            if let Some(v) = self.table.scale {
-                let _ = writeln!(out, "scale = {v:.2}");
-            }
-            if let Some(v) = self.table.frame {
-                let _ = writeln!(out, "frame = {v}");
-            }
-            if let Some(v) = self.table.padding_y {
-                let _ = writeln!(out, "padding_y = {v:.2}");
-            }
-            if let Some(v) = self.table.radius {
-                let _ = writeln!(out, "radius = {v:.1}");
-            }
-            if let Some(v) = &self.table.header_bg {
-                let _ = writeln!(out, "header_bg = {}", toml_string(v));
-            }
-            if let Some(v) = &self.table.header_color {
-                let _ = writeln!(out, "header_color = {}", toml_string(v));
-            }
-            if let Some(v) = &self.table.stripe_bg {
-                let _ = writeln!(out, "stripe_bg = {}", toml_string(v));
-            }
-            if let Some(v) = &self.table.border {
-                let _ = writeln!(out, "border = {}", toml_string(v));
-            }
-            if let Some(v) = &self.table.line {
-                let _ = writeln!(out, "line = {}", toml_string(v));
-            }
-        }
-
-        if self.list != ListDraft::default() {
-            let _ = writeln!(out, "\n[elements.list]");
+        section(
+            "blockquote",
+            &[
+                ("color", &self.blockquote.color),
+                ("bar_color", &self.blockquote.bar_color),
+                ("bg", &self.blockquote.bg),
+            ],
+            &|out| {
+                if let Some(v) = self.blockquote.style {
+                    let _ = writeln!(out, "style = {:?}", quote_str(v));
+                }
+                if let Some(v) = self.blockquote.bar_width {
+                    let _ = writeln!(out, "bar_width = {v:.1}");
+                }
+                if let Some(v) = self.blockquote.indent {
+                    let _ = writeln!(out, "indent = {v:.1}");
+                }
+                if let Some(v) = self.blockquote.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+            },
+        );
+        section(
+            "inline_code",
+            &[
+                ("color", &self.inline_code.color),
+                ("bg", &self.inline_code.bg),
+                ("border", &self.inline_code.border),
+            ],
+            &|out| {
+                if let Some(v) = self.inline_code.scale {
+                    let _ = writeln!(out, "scale = {v:.2}");
+                }
+                if let Some(v) = self.inline_code.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+            },
+        );
+        section(
+            "code_block",
+            &[
+                ("bg", &self.code_block.bg),
+                ("border", &self.code_block.border),
+            ],
+            &|out| {
+                if let Some(v) = self.code_block.style {
+                    let _ = writeln!(out, "style = {:?}", code_str(v));
+                }
+                if let Some(v) = self.code_block.scale {
+                    let _ = writeln!(out, "scale = {v:.2}");
+                }
+                if let Some(v) = self.code_block.line_height {
+                    let _ = writeln!(out, "line_height = {v:.2}");
+                }
+                if let Some(v) = self.code_block.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+            },
+        );
+        section(
+            "table",
+            &[
+                ("header_bg", &self.table.header_bg),
+                ("header_color", &self.table.header_color),
+                ("stripe_bg", &self.table.stripe_bg),
+                ("border", &self.table.border),
+                ("line", &self.table.line),
+            ],
+            &|out| {
+                if let Some(v) = self.table.style {
+                    let _ = writeln!(out, "style = {:?}", table_str(v));
+                }
+                if let Some(v) = self.table.scale {
+                    let _ = writeln!(out, "scale = {v:.2}");
+                }
+                if let Some(v) = self.table.frame {
+                    let _ = writeln!(out, "frame = {v}");
+                }
+                if let Some(v) = self.table.padding_y {
+                    let _ = writeln!(out, "padding_y = {v:.2}");
+                }
+                if let Some(v) = self.table.radius {
+                    let _ = writeln!(out, "radius = {v:.1}");
+                }
+            },
+        );
+        section("list", &[("color", &self.list.color)], &|out| {
             if let Some(v) = self.list.bullet {
                 let _ = writeln!(out, "bullet = {:?}", bullet_str(v));
             }
@@ -374,26 +425,16 @@ impl ThemeDraft {
             if let Some(v) = self.list.gap {
                 let _ = writeln!(out, "gap = {v:.2}");
             }
-            if let Some(v) = &self.list.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.hr != HrDraft::default() {
-            let _ = writeln!(out, "\n[elements.hr]");
+        });
+        section("hr", &[("color", &self.hr.color)], &|out| {
             if let Some(v) = self.hr.height {
                 let _ = writeln!(out, "height = {v:.1}");
             }
             if let Some(v) = self.hr.margin {
                 let _ = writeln!(out, "margin = {v:.2}");
             }
-            if let Some(v) = &self.hr.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.link != LinkDraft::default() {
-            let _ = writeln!(out, "\n[elements.link]");
+        });
+        section("link", &[("color", &self.link.color)], &|out| {
             if let Some(v) = self.link.external_icon {
                 let _ = writeln!(out, "external_icon = {v}");
             }
@@ -406,43 +447,24 @@ impl ThemeDraft {
                 };
                 let _ = writeln!(out, "underline = {label:?}");
             }
-            if let Some(v) = &self.link.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.strong != StrongDraft::default() {
-            let _ = writeln!(out, "\n[elements.strong]");
+        });
+        section("strong", &[("color", &self.strong.color)], &|out| {
             if let Some(v) = self.strong.weight {
                 let _ = writeln!(out, "weight = {v}");
             }
-            if let Some(v) = &self.strong.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.em != EmDraft::default() {
-            let _ = writeln!(out, "\n[elements.em]");
+        });
+        section("em", &[("color", &self.em.color)], &|out| {
             if let Some(em_font) = self.em.em_font {
                 let _ = writeln!(out, "style = {:?}", if em_font { "font" } else { "italic" });
             }
-            if let Some(v) = &self.em.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.mark != MarkDraft::default() {
-            let _ = writeln!(out, "\n[elements.mark]");
-            if let Some(v) = &self.mark.bg {
-                let _ = writeln!(out, "bg = {}", toml_string(v));
-            }
-            if let Some(v) = &self.mark.color {
-                let _ = writeln!(out, "color = {}", toml_string(v));
-            }
-        }
-
-        if self.alerts.iter().any(Option::is_some) {
-            let _ = writeln!(out, "\n[elements.alerts]");
+        });
+        section(
+            "mark",
+            &[("bg", &self.mark.bg), ("color", &self.mark.color)],
+            &|_| {},
+        );
+        if colors && self.alerts.iter().any(Option::is_some) {
+            let _ = writeln!(out, "\n[{prefix}elements.alerts]");
             for (key, value) in ALERT_KEYS.iter().zip(&self.alerts) {
                 if let Some(v) = value {
                     let _ = writeln!(out, "{key} = {}", toml_string(v));

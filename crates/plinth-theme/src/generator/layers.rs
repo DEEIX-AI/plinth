@@ -6,8 +6,9 @@ use crate::{
     TableStyle, WHITE, contrast, readable,
 };
 
-use super::fonts::{FontCandidate, font_pool_from_candidates};
-use super::{ACCENT_FAMILIES, SURFACE_FAMILIES, SplitMix, ThemeDimension, ThemeLocks, oklch};
+use super::composition::{Blocks, Heading, Rhythm};
+use super::fonts::{FontCandidate, FontPairing};
+use super::{AccentFamily, SplitMix, SurfaceFamily, ThemeDimension, ThemeLocks, oklch};
 
 pub(super) fn current_card_rgb(draft: &ThemeDraft) -> Rgba {
     parse_color_literal(&draft.card).unwrap_or_else(|| {
@@ -29,10 +30,13 @@ pub(super) fn current_accent_rgb(draft: &ThemeDraft) -> Rgba {
     })
 }
 
-pub(super) fn roll_surface_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
-    let family = rng.choose(&SURFACE_FAMILIES);
-    let hue = (family.hue + rng.range(-10.0, 10.0)).rem_euclid(360.0);
-    let (card_l, card_c, frame, card, popup, text, text_muted, text_dim) = if draft.dark {
+pub(super) fn roll_surface_layer(
+    draft: &mut ThemeDraft,
+    rng: &mut SplitMix,
+    family: SurfaceFamily,
+) -> (String, String) {
+    let hue = (family.hue + rng.range(-6.0, 6.0)).rem_euclid(360.0);
+    let (frame, card, popup, text, text_muted, text_dim) = if draft.dark {
         let cl = (family.dark_l + rng.range(-0.025, 0.025)).clamp(0.15, 0.24);
         let cc = (family.dark_c + rng.range(-0.004, 0.005)).clamp(0.003, 0.024);
         let card = oklch(cl, cc, hue);
@@ -43,7 +47,7 @@ pub(super) fn roll_surface_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> 
         let raw_muted = oklch(0.72, (cc * 0.8).clamp(0.003, 0.018), hue);
         let text_muted = readable(raw_muted, card, 4.9);
         let text_dim = oklch(0.54, (cc * 0.7).clamp(0.002, 0.015), hue);
-        (cl, cc, frame, card, popup, text, text_muted, text_dim)
+        (frame, card, popup, text, text_muted, text_dim)
     } else {
         let cl = (family.light_l + rng.range(-0.018, 0.01)).clamp(0.945, 0.99);
         let cc = (family.light_c + rng.range(-0.003, 0.004)).clamp(0.002, 0.02);
@@ -55,9 +59,8 @@ pub(super) fn roll_surface_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> 
         let raw_muted = oklch(0.46, (cc * 0.9).clamp(0.003, 0.016), hue);
         let text_muted = readable(raw_muted, card, 4.9);
         let text_dim = oklch(0.66, (cc * 0.8).clamp(0.002, 0.014), hue);
-        (cl, cc, frame, card, popup, text, text_muted, text_dim)
+        (frame, card, popup, text, text_muted, text_dim)
     };
-    let _ = (card_l, card_c);
 
     draft.frame = format_color(frame);
     draft.card = format_color(card);
@@ -87,33 +90,27 @@ pub(super) fn roll_surface_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> 
     draft.mark.bg = Some(format_color(mark_bg));
     draft.mark.color = Some("$text".to_owned());
 
-    // 若之前已固定了高亮或强调色，根据新纸面保证 contrast >= 4.5
-    let old_accent = current_accent_rgb(draft);
-    let safe_accent = readable(old_accent, card, 4.7);
-    draft.accent = format_color(safe_accent);
-    if let Some(sel) = parse_color_literal(draft.selection.as_deref().unwrap_or("")) {
-        let adjusted = ensure_selection_contrast(sel, card, text);
-        draft.selection = Some(format_color(adjusted));
-    }
-
     (family.name_zh.to_owned(), family.name_en.to_owned())
 }
 
 fn ensure_selection_contrast(selection: Rgba, card: Rgba, text: Rgba) -> Rgba {
     for alpha in [0.24_f32, 0.20, 0.16, 0.12] {
         let cand = selection.alpha(alpha);
-        if contrast(text, cand.over(card)) >= 3.5 {
+        if contrast(text, cand.over(card)) >= 4.6 {
             return cand;
         }
     }
     selection.alpha(0.14)
 }
 
-pub(super) fn roll_accent_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
+pub(super) fn roll_accent_layer(
+    draft: &mut ThemeDraft,
+    rng: &mut SplitMix,
+    family: AccentFamily,
+) -> (String, String) {
     let card = current_card_rgb(draft);
     let text = parse_color_literal(&draft.text).unwrap_or(if draft.dark { WHITE } else { BLACK });
-    let family = rng.choose(&ACCENT_FAMILIES);
-    let hue = (family.hue + rng.range(-12.0, 12.0)).rem_euclid(360.0);
+    let hue = (family.hue + rng.range(-6.0, 6.0)).rem_euclid(360.0);
     let raw = if draft.dark {
         oklch(
             (family.dark_l + rng.range(-0.03, 0.03)).clamp(0.70, 0.84),
@@ -127,7 +124,8 @@ pub(super) fn roll_accent_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             hue,
         )
     };
-    let accent = readable(raw, card, 4.7);
+    // 为换纸面、带底色的行内代码和 8 位量化保留对比余量。
+    let accent = readable(raw, card, 5.65);
     let fill_base = if draft.dark {
         oklch(0.46, (family.dark_c * 0.95).clamp(0.04, 0.15), hue)
     } else {
@@ -146,7 +144,11 @@ pub(super) fn roll_accent_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
     (family.name_zh.to_owned(), family.name_en.to_owned())
 }
 
-pub(super) fn roll_syntax_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
+pub(super) fn roll_syntax_layer(
+    draft: &mut ThemeDraft,
+    rng: &mut SplitMix,
+    intensity: f32,
+) -> (String, String) {
     let card = current_card_rgb(draft);
     let shift = rng.range(-18.0, 18.0);
     let (base_l, base_c, comment_l) = if draft.dark {
@@ -155,6 +157,7 @@ pub(super) fn roll_syntax_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
         (rng.range(0.42, 0.48), rng.range(0.11, 0.145), 0.50)
     };
 
+    let base_c = base_c * intensity;
     let hues = [
         ("keyword", 26.0),
         ("builtin", 195.0),
@@ -170,14 +173,14 @@ pub(super) fn roll_syntax_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
         let color = readable(
             oklch(base_l, base_c, (h + shift).rem_euclid(360.0)),
             card,
-            4.8,
+            5.6,
         );
         draft.syntax.insert(key.to_owned(), format_color(color));
     }
     let comment = readable(
         oklch(comment_l, 0.02, (230.0 + shift).rem_euclid(360.0)),
         card,
-        3.8,
+        5.6,
     );
     draft
         .syntax
@@ -207,26 +210,21 @@ pub(super) fn roll_syntax_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
     }
 }
 
-pub(super) fn roll_fonts_layer(
-    draft: &mut ThemeDraft,
-    rng: &mut SplitMix,
-    fonts: &[FontCandidate<'_>],
-) -> (String, String) {
-    let pool = font_pool_from_candidates(fonts);
-    let pairing = rng.choose(&pool);
+pub(super) fn roll_fonts_layer(draft: &mut ThemeDraft, pairing: &FontPairing) -> (String, String) {
     draft.body_font = pairing.body_latin.iter().cloned().collect();
     draft.body_cjk_font = pairing.body_cjk.iter().cloned().collect();
     draft.heading_font = pairing.heading_latin.iter().cloned().collect();
     draft.heading_cjk_font = pairing.heading_cjk.iter().cloned().collect();
     draft.mono_font = pairing.mono_latin.iter().cloned().collect();
     draft.emphasis_font = pairing.emphasis.iter().cloned().collect();
-    if let Some(em_font) = draft.em.em_font {
-        draft.em.em_font = Some(em_font && pairing.has_kai_emphasis);
-    }
     (pairing.label_zh.clone(), pairing.label_en.clone())
 }
 
-pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
+pub(super) fn roll_headings_layer(
+    draft: &mut ThemeDraft,
+    rng: &mut SplitMix,
+    choice: Heading,
+) -> (String, String) {
     #[derive(Clone, Copy)]
     struct HeadingArchetype {
         name_zh: &'static str,
@@ -240,8 +238,8 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
         accent_rule: bool,
         top_margin_base: f32,
     }
-    const ARCHETYPES: [HeadingArchetype; 7] = [
-        HeadingArchetype {
+    let arch = match choice {
+        Heading::Plain => HeadingArchetype {
             name_zh: "刊物白描",
             name_en: "Editorial",
             weight: 600,
@@ -253,7 +251,7 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
             accent_rule: false,
             top_margin_base: 1.5,
         },
-        HeadingArchetype {
+        Heading::Ruled => HeadingArchetype {
             name_zh: "经典底线",
             name_en: "Classic",
             weight: 700,
@@ -265,31 +263,31 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
             accent_rule: false,
             top_margin_base: 1.45,
         },
-        HeadingArchetype {
+        Heading::Centered => HeadingArchetype {
             name_zh: "居中题头",
             name_en: "Centered",
             weight: 600,
             scales: [1.95, 1.42, 1.2, 1.04, 0.94, 0.88],
-            h1_rule: HeadingRule::LeftBar,
+            h1_rule: HeadingRule::None,
             h2_rule: HeadingRule::None,
             h1_align: HeadingAlign::Center,
             accent_title: false,
-            accent_rule: true,
+            accent_rule: false,
             top_margin_base: 1.55,
         },
-        HeadingArchetype {
+        Heading::Ribbon => HeadingArchetype {
             name_zh: "左侧色条",
             name_en: "Ribbon",
             weight: 600,
             scales: [1.86, 1.42, 1.2, 1.04, 0.94, 0.88],
             h1_rule: HeadingRule::LeftBar,
-            h2_rule: HeadingRule::LeftBar,
+            h2_rule: HeadingRule::None,
             h1_align: HeadingAlign::Left,
             accent_title: false,
             accent_rule: true,
             top_margin_base: 1.4,
         },
-        HeadingArchetype {
+        Heading::Double => HeadingArchetype {
             name_zh: "学术双线",
             name_en: "Academic",
             weight: 700,
@@ -301,19 +299,19 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
             accent_rule: false,
             top_margin_base: 1.5,
         },
-        HeadingArchetype {
+        Heading::Accent => HeadingArchetype {
             name_zh: "点睛强调",
             name_en: "Accent",
             weight: 600,
             scales: [1.86, 1.44, 1.2, 1.04, 0.94, 0.88],
             h1_rule: HeadingRule::None,
-            h2_rule: HeadingRule::Below,
+            h2_rule: HeadingRule::None,
             h1_align: HeadingAlign::Left,
             accent_title: true,
-            accent_rule: true,
+            accent_rule: false,
             top_margin_base: 1.45,
         },
-        HeadingArchetype {
+        Heading::Tech => HeadingArchetype {
             name_zh: "紧凑技术",
             name_en: "Tech",
             weight: 600,
@@ -325,9 +323,7 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
             accent_rule: false,
             top_margin_base: 1.25,
         },
-    ];
-
-    let arch = rng.choose(&ARCHETYPES);
+    };
     let scale_jitter = rng.range(-0.04, 0.05);
     draft.headings_weight = Some(arch.weight);
     draft.headings_line_height = Some(1.28);
@@ -336,6 +332,7 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
     for i in 0..6 {
         let factor = (1.0 - (i as f32) * 0.14).max(0.25);
         let h = &mut draft.headings[i];
+        h.uppercase = false;
         h.scale = Some((arch.scales[i] + scale_jitter * factor).clamp(0.8, 2.4));
         h.weight = Some(arch.weight);
         h.line_height = Some(if i < 2 { 1.24 } else { 1.3 });
@@ -366,7 +363,7 @@ pub(super) fn roll_headings_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) ->
     (arch.name_zh.to_owned(), arch.name_en.to_owned())
 }
 
-pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
+pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, choice: Blocks) -> (String, String) {
     #[derive(Clone, Copy)]
     struct BlockMood {
         name_zh: &'static str,
@@ -385,8 +382,8 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
         bullet: ListBullet,
         list_accent: bool,
     }
-    const MOODS: [BlockMood; 6] = [
-        BlockMood {
+    let m = match choice {
+        Blocks::Grid => BlockMood {
             name_zh: "GitHub 质感",
             name_en: "GitHub",
             quote: QuoteStyle::Bar,
@@ -403,7 +400,7 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Disc,
             list_accent: false,
         },
-        BlockMood {
+        Blocks::Book => BlockMood {
             name_zh: "书卷清雅",
             name_en: "Bookish",
             quote: QuoteStyle::Bar,
@@ -420,7 +417,7 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Dash,
             list_accent: true,
         },
-        BlockMood {
+        Blocks::Soft => BlockMood {
             name_zh: "柔润卡片",
             name_en: "Soft",
             quote: QuoteStyle::Tinted,
@@ -437,7 +434,7 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Disc,
             list_accent: true,
         },
-        BlockMood {
+        Blocks::Minimal => BlockMood {
             name_zh: "极简留白",
             name_en: "Minimal",
             quote: QuoteStyle::Plain,
@@ -454,7 +451,7 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Dash,
             list_accent: false,
         },
-        BlockMood {
+        Blocks::Tiles => BlockMood {
             name_zh: "现代方格",
             name_en: "Modern",
             quote: QuoteStyle::Tinted,
@@ -471,7 +468,7 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Square,
             list_accent: true,
         },
-        BlockMood {
+        Blocks::Engineering => BlockMood {
             name_zh: "锐利工程",
             name_en: "Sharp",
             quote: QuoteStyle::Bar,
@@ -488,11 +485,28 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             bullet: ListBullet::Square,
             list_accent: false,
         },
-    ];
-    let m = rng.choose(&MOODS);
+    };
+    // 清掉上一个主题遗留的固定墨色，未指定的部分由新色板推导。
+    draft.blockquote.bg = None;
+    draft.inline_code.bg = None;
+    draft.inline_code.color = Some(
+        match choice {
+            Blocks::Book | Blocks::Minimal => "$text",
+            _ => "$accent",
+        }
+        .into(),
+    );
+    draft.code_block.bg = None;
+    draft.table.header_color = Some("$text".into());
+    draft.table.border = None;
+    draft.table.line = None;
+    draft.hr.color = None;
+    draft.link.color = Some("$accent".into());
+    draft.strong.color = None;
+    draft.em.color = None;
     draft.blockquote.style = Some(m.quote);
     draft.blockquote.bar_width = Some(m.quote_bar_w);
-    draft.blockquote.indent = Some(rng.range(18.0, 26.0).round());
+    draft.blockquote.indent = Some(if m.quote_radius > 0.0 { 20.0 } else { 22.0 });
     draft.blockquote.radius = Some(m.quote_radius);
     draft.blockquote.bar_color = Some(if m.quote_accent {
         "$accent".to_owned()
@@ -526,7 +540,11 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
     (m.name_zh.to_owned(), m.name_en.to_owned())
 }
 
-pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
+pub(super) fn roll_rhythm_layer(
+    draft: &mut ThemeDraft,
+    rng: &mut SplitMix,
+    choice: Rhythm,
+) -> (String, String) {
     #[derive(Clone, Copy)]
     struct RhythmMood {
         name_zh: &'static str,
@@ -539,8 +557,8 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
         link_underline: LinkUnderline,
         prefer_em_font: bool,
     }
-    const RHYTHMS: [RhythmMood; 6] = [
-        RhythmMood {
+    let r = match choice {
+        Rhythm::Airy => RhythmMood {
             name_zh: "舒朗长文",
             name_en: "Airy",
             font_size: 16.5,
@@ -551,7 +569,7 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             link_underline: LinkUnderline::Hover,
             prefer_em_font: true,
         },
-        RhythmMood {
+        Rhythm::Balanced => RhythmMood {
             name_zh: "均衡日常",
             name_en: "Balanced",
             font_size: 16.0,
@@ -562,29 +580,29 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             link_underline: LinkUnderline::Hover,
             prefer_em_font: false,
         },
-        RhythmMood {
+        Rhythm::Wide => RhythmMood {
             name_zh: "宽幅工作",
             name_en: "Wide",
             font_size: 15.5,
             line_height: 1.52,
             paragraph_gap: 0.9,
-            content_width: 960,
+            content_width: 900,
             letter_spacing: 0.0,
             link_underline: LinkUnderline::Always,
             prefer_em_font: false,
         },
-        RhythmMood {
+        Rhythm::Compact => RhythmMood {
             name_zh: "紧凑速记",
             name_en: "Compact",
             font_size: 15.0,
-            line_height: 1.42,
+            line_height: 1.5,
             paragraph_gap: 0.7,
             content_width: 820,
             letter_spacing: 0.0,
             link_underline: LinkUnderline::Hover,
             prefer_em_font: false,
         },
-        RhythmMood {
+        Rhythm::Literary => RhythmMood {
             name_zh: "文雅书稿",
             name_en: "Literary",
             font_size: 16.5,
@@ -595,7 +613,7 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             link_underline: LinkUnderline::None,
             prefer_em_font: true,
         },
-        RhythmMood {
+        Rhythm::Crisp => RhythmMood {
             name_zh: "明晰文档",
             name_en: "Crisp",
             font_size: 15.5,
@@ -606,8 +624,7 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
             link_underline: LinkUnderline::Always,
             prefer_em_font: false,
         },
-    ];
-    let r = rng.choose(&RHYTHMS);
+    };
     draft.font_size = Some(r.font_size);
     draft.line_height = Some((r.line_height + rng.range(-0.04, 0.04)).clamp(1.35, 1.9));
     draft.paragraph_gap = Some((r.paragraph_gap + rng.range(-0.08, 0.08)).clamp(0.55, 1.5));
@@ -620,112 +637,23 @@ pub(super) fn roll_rhythm_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (
     (r.name_zh.to_owned(), r.name_en.to_owned())
 }
 
-pub(super) fn roll_chrome_layer(draft: &mut ThemeDraft, rng: &mut SplitMix) -> (String, String) {
-    let mode = rng.pick(3, None);
-    let tinted_tab = rng.pick(4, None) != 0;
-    let accent_caret = rng.pick(2, None) == 0;
-    draft.chrome.clear();
-    draft.tinted_tab = Some(tinted_tab);
-    if accent_caret {
-        draft
-            .chrome
-            .insert("caret".to_owned(), "$accent".to_owned());
-    }
-    match mode {
-        0 => {
-            // 统一纸面侧栏
-            draft
-                .chrome
-                .insert("sidebar_bg".to_owned(), "$card".to_owned());
-            draft
-                .chrome
-                .insert("top_bar_bg".to_owned(), "$frame".to_owned());
-            ("通透一体化".to_owned(), "Unified".to_owned())
-        }
-        1 => {
-            // 经典窗框分栏
-            draft
-                .chrome
-                .insert("sidebar_bg".to_owned(), "$frame".to_owned());
-            draft
-                .chrome
-                .insert("status_bar_bg".to_owned(), "$frame".to_owned());
-            ("分栏窗框".to_owned(), "Framed".to_owned())
-        }
-        _ => {
-            // 柔润微层叠
-            draft
-                .chrome
-                .insert("sidebar_bg".to_owned(), "$frame".to_owned());
-            draft
-                .chrome
-                .insert("top_bar_bg".to_owned(), "$card".to_owned());
-            ("轻对比层次".to_owned(), "Layered".to_owned())
-        }
-    }
-}
-
 impl ThemeDraft {
     /// 按给定种子、锁定状态和全量字库对草稿执行多层和谐随机（仅变更未锁定的维度）。
     pub fn randomize_layers(&mut self, seed: u64, locks: &ThemeLocks, fonts: &[FontCandidate<'_>]) {
-        let base_seed = seed ^ if self.dark { 0xD4B0_55AA } else { 0x1A7B_3311 };
-        if !locks.surface {
-            let mut rng = SplitMix(base_seed ^ 0x1111_2222);
-            let _ = roll_surface_layer(self, &mut rng);
+        if ThemeDimension::ALL.iter().any(|&dim| !locks.is_locked(dim)) {
+            super::composition::compose(self, seed, locks, fonts, true);
         }
-        if !locks.accent {
-            let mut rng = SplitMix(base_seed ^ 0x3333_4444);
-            let _ = roll_accent_layer(self, &mut rng);
-        } else {
-            // 即便强调色被锁定，新纸面变化时仍保证至少 4.5:1 可读性。
-            let card = current_card_rgb(self);
-            let acc = readable(current_accent_rgb(self), card, 4.6);
-            self.accent = format_color(acc);
-        }
-        if !locks.syntax {
-            let mut rng = SplitMix(base_seed ^ 0x5555_6666);
-            let _ = roll_syntax_layer(self, &mut rng);
-        }
-        if !locks.fonts {
-            let mut rng = SplitMix(base_seed ^ 0x7777_8888);
-            let _ = roll_fonts_layer(self, &mut rng, fonts);
-        }
-        if !locks.headings {
-            let mut rng = SplitMix(base_seed ^ 0x9999_AAAA);
-            let _ = roll_headings_layer(self, &mut rng);
-        }
-        if !locks.blocks {
-            let mut rng = SplitMix(base_seed ^ 0xBBBB_CCCC);
-            let _ = roll_blocks_layer(self, &mut rng);
-        }
-        if !locks.rhythm {
-            let mut rng = SplitMix(base_seed ^ 0xDDDD_EEEE);
-            let _ = roll_rhythm_layer(self, &mut rng);
-        }
-        if !locks.chrome {
-            let mut rng = SplitMix(base_seed ^ 0xFFFF_1234);
-            let _ = roll_chrome_layer(self, &mut rng);
-        }
-        self.description = Some(format!(
-            "Generated in Plinth Theme Studio (seed {:08x}).",
-            seed & 0xFFFF_FFFF
-        ));
     }
 
-    /// 仅重摇单个指定的和谐维度，保持其余 7 个维度不变。
+    /// 仅重摇单个指定维度，不改变单色草稿的外观模式。
     pub fn reroll_layer(&mut self, dim: ThemeDimension, seed: u64, fonts: &[FontCandidate<'_>]) {
-        let mut locks = ThemeLocks {
-            surface: true,
-            accent: true,
-            syntax: true,
-            fonts: true,
-            headings: true,
-            blocks: true,
-            rhythm: true,
-            chrome: true,
-        };
-        locks.toggle(dim);
-        self.randomize_layers(seed, &locks, fonts);
+        let mut locks = ThemeLocks::default();
+        for other in ThemeDimension::ALL {
+            if other != dim {
+                locks.toggle(other);
+            }
+        }
+        super::composition::compose(self, seed, &locks, fonts, false);
     }
 
     /// 返回当前草稿在指定维度上的本地化摘要文本。

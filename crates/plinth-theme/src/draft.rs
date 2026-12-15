@@ -13,8 +13,8 @@ use crate::{
     resolve_theme, style_preset, valid_id,
 };
 
-/// `[chrome]` 支持的全部 31 个界面骨骼颜色字段名。
-pub const CHROME_KEYS: [&str; 31] = [
+/// `[chrome]` 可在工作室单独调节的界面颜色字段名。
+pub const CHROME_KEYS: [&str; 37] = [
     "top_bar_bg",
     "sidebar_bg",
     "editor_bg",
@@ -46,6 +46,12 @@ pub const CHROME_KEYS: [&str; 31] = [
     "caret",
     "scrollbar",
     "scrollbar_active",
+    "text_on_accent",
+    "primary_hover",
+    "primary_pressed",
+    "hover_text",
+    "tab_hover",
+    "sidebar_hover",
 ];
 
 /// `[syntax]` 支持的全部 9 个语法高亮颜色字段名。
@@ -257,6 +263,12 @@ pub struct ThemeDraft {
     pub description: Option<String>,
     /// 是否为深色变体。
     pub dark: bool,
+    /// 明暗共享的窗口几何。
+    pub layout: crate::ThemeLayout,
+    /// 当前外观的渐变底板。
+    pub backdrop: Option<crate::Backdrop>,
+    // 最多一层。只交换两套色值，排版、布局和元数据始终取当前草稿。
+    alternate: Option<Box<Self>>,
 
     /// 窗口外框底色。
     pub frame: String,
@@ -526,6 +538,9 @@ impl ThemeDraft {
             author: theme.meta.author.clone(),
             description: theme.meta.description.clone(),
             dark: actual_dark,
+            layout: Default::default(),
+            backdrop: None,
+            alternate: None,
             frame: format_color(p.frame_bg),
             card: format_color(p.editor_bg),
             text: format_color(p.text),
@@ -647,15 +662,101 @@ impl ThemeDraft {
     ///
     /// 当清单无效或包含工作室无法保留的配色、节奏选项时返回 [`ManifestError`]。
     pub fn from_toml(source: &str, dark: bool) -> Result<Self, ManifestError> {
-        let manifest = parse_manifest(source)?;
-        // 先经由标准解析器校验全部字段范围与语法合法性。
-        let resolved = parse_manifest(source).and_then(resolve_theme)?;
-        if resolved.requires_snapshot() {
+        let resolved = resolve_theme(parse_manifest(source)?)?;
+        if !resolved.options.is_empty()
+            || resolved
+                .light
+                .iter()
+                .chain(&resolved.dark)
+                .any(|v| v.has_inks)
+        {
             return Err(ManifestError::from_msg(
-                "Theme Studio edits one variant. Install the manifest to keep its layout, named colors, colorways and rhythms.",
+                "Install the manifest to preserve named colors, colorways and rhythms.",
             ));
         }
-        Self::from_manifest(manifest, dark)
+        let read = |dark| -> Result<Self, ManifestError> {
+            let mut draft = Self::from_manifest(parse_manifest(source)?, dark)?;
+            draft.layout = resolved.layout;
+            draft.backdrop = resolved.variant(draft.dark).and_then(|v| v.backdrop);
+            Ok(draft)
+        };
+        let mut draft = read(dark)?;
+        if resolved.meta.scheme == Scheme::Auto {
+            draft.alternate = Some(Box::new(read(!dark)?));
+        }
+        Ok(draft)
+    }
+
+    /// 是否在同一个主题包内保留两套明暗色板。
+    pub fn is_adaptive(&self) -> bool {
+        self.alternate.is_some()
+    }
+
+    /// 编辑另一套颜色，共用的字号、字体、版式及元信息不变。
+    pub fn select_variant(&mut self, dark: bool) {
+        if dark == self.dark {
+            return;
+        }
+        let Some(other) = &mut self.alternate else {
+            return;
+        };
+        macro_rules! swap_colors {
+            ($($field:ident $(.$part:ident)?),+ $(,)?) => {
+                $(std::mem::swap(&mut self.$field $(.$part)?, &mut other.$field $(.$part)?);)+
+            };
+        }
+        swap_colors!(
+            dark,
+            backdrop,
+            frame,
+            card,
+            text,
+            text_muted,
+            accent,
+            popup,
+            text_dim,
+            accent_fill,
+            selection,
+            error,
+            warning,
+            tinted_tab,
+            gutter,
+            git,
+            chrome,
+            syntax,
+            ansi,
+            headings_color,
+            blockquote.color,
+            blockquote.bg,
+            blockquote.bar_color,
+            inline_code.color,
+            inline_code.bg,
+            inline_code.border,
+            code_block.bg,
+            code_block.border,
+            table.header_bg,
+            table.header_color,
+            table.stripe_bg,
+            table.border,
+            table.line,
+            list.color,
+            hr.color,
+            link.color,
+            strong.color,
+            em.color,
+            mark,
+            alerts,
+        );
+        for (active, inactive) in self.headings.iter_mut().zip(&mut other.headings) {
+            std::mem::swap(&mut active.color, &mut inactive.color);
+            std::mem::swap(&mut active.rule_color, &mut inactive.rule_color);
+        }
+    }
+
+    pub(crate) fn ensure_pair(&mut self) {
+        if self.alternate.is_none() {
+            self.alternate = Some(Box::new(Self::from_theme(&Theme::default(), !self.dark)));
+        }
     }
 
     fn from_manifest(m: Manifest, dark: bool) -> Result<Self, ManifestError> {
@@ -708,6 +809,9 @@ impl ThemeDraft {
             author: m.author,
             description: m.description,
             dark: actual_dark,
+            layout: Default::default(),
+            backdrop: None,
+            alternate: None,
             frame: palette.frame,
             card: palette.card,
             text: palette.text,
@@ -1036,6 +1140,7 @@ impl ThemeDraft {
 
     /// 切换草稿明暗极性并同步应用对应极性的基础调色板，保持排版与文档元素不变。
     pub fn apply_palette(&mut self, palette: &Palette) {
+        self.select_variant(palette.dark);
         self.dark = palette.dark;
         self.frame = format_color(palette.frame_bg);
         self.card = format_color(palette.editor_bg);

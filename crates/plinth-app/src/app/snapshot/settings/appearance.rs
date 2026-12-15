@@ -307,6 +307,103 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
 }
 
 #[test]
+fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+
+    let dir = search_folder("adaptive-studio");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.settings.theme_mixer.seed = 3_u64.wrapping_sub(0x9E37_79B9_7F4A_7C15);
+    app.shuffle_theme_mix();
+    app.set_theme_choice(ThemeChoice::Dark);
+    let preview = app.theme_preview.clone().unwrap();
+    let day = preview.variant(false).unwrap();
+    app.open_theme_studio();
+    assert!(app.settings.theme_studio().unwrap().draft.dark);
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    for key in [
+        "primary_hover",
+        "primary_pressed",
+        "text_on_accent",
+        "hover_text",
+        "tab_hover",
+        "sidebar_hover",
+    ] {
+        let index = plinth_theme::CHROME_KEYS
+            .iter()
+            .position(|k| *k == key)
+            .unwrap();
+        let field = ThemeStudioField::Chrome(index);
+        let state = app.settings.theme_studio().unwrap();
+        let effective = state.field_effective(field, &preview);
+        assert!(plinth_theme::parse_color_literal(&effective).is_some());
+        app.theme_studio_toggle_picker(field);
+        app.theme_studio_picker_apply_swatch(0);
+        app.theme_studio_close_picker();
+        assert!(
+            app.settings
+                .theme_studio()
+                .unwrap()
+                .draft
+                .chrome
+                .contains_key(key)
+        );
+        if key == "text_on_accent" {
+            // 同色按钮和字色不应绕过可读性校验，清除覆盖后恢复自动推导。
+            let studio = app.settings.theme_studio().unwrap();
+            assert!(
+                studio
+                    .diagnostics_errors
+                    .iter()
+                    .any(|e| e.contains("text_on_accent"))
+            );
+            app.theme_studio_clear_field(field);
+            assert!(
+                app.settings
+                    .theme_studio()
+                    .unwrap()
+                    .diagnostics_errors
+                    .is_empty()
+            );
+        }
+    }
+    app.theme_studio_set_polarity(false);
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    assert!(app.theme_studio_apply_source());
+    let draft = &app.settings.theme_studio().unwrap().draft;
+    assert!(draft.is_adaptive());
+    assert!(!draft.chrome.contains_key("primary_hover"));
+    assert_eq!(draft.resolve().unwrap().0.variant(false).unwrap(), day);
+    let id = draft.id.clone();
+    let source = draft.to_toml();
+    let root = dir.join("test-themes");
+    crate::theme::install::from_toml(&id, &source, &root).unwrap();
+    let (theme, report) = plinth_theme::load_dir(&root.join(&id));
+    assert!(report.passed(), "{:?}", report.errors);
+    let saved = theme.unwrap();
+    let draft = draft.clone();
+    assert!(app.themes.scan(&root).is_empty());
+    app.clear_theme_preview();
+    app.activate_saved_draft(&id, &draft);
+    assert_eq!(app.configured_theme(false), Some(id.as_str()));
+    assert_eq!(app.configured_theme(true), Some(id.as_str()));
+    assert_eq!(app.active_theme.meta.id, id);
+    assert_eq!(saved.layout, preview.layout);
+    assert_eq!(saved.variant(false).unwrap(), day);
+    assert!(
+        saved
+            .variant(true)
+            .unwrap()
+            .palette
+            .interaction
+            .primary_hover
+            .is_some()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn theme_studio_layers_locks_presets_field_sync_and_source_roundtrip() {
     let dir = search_folder("theme-studio-roundtrip");
     let mut app = app_with(&dir, false);

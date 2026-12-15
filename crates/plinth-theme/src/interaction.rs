@@ -208,6 +208,10 @@ impl ShadeScale {
         }
     }
 
+    pub(crate) fn hue(self) -> f32 {
+        self.hue
+    }
+
     /// 50–950。保留透明度，超出 sRGB 色域时压缩彩度。
     pub fn shade(&self, step: u16) -> Rgba {
         if step == 500 {
