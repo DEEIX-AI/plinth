@@ -643,6 +643,7 @@ workspace-new-tab = New tab
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…
 workspace-local-history-empty = No local snapshots for this file yet (created on save)
+workspace-local-history-move-failed = The item moved, but some version history could not be moved. Check the file before restoring a version. { $error }
 workspace-local-history-no-file = Save the document before viewing local version history
 workspace-local-history-restored = Restored local snapshot from { $time }
 workspace-local-history-count =

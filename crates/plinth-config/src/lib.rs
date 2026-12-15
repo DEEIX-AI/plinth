@@ -11,6 +11,7 @@ pub mod files;
 mod font;
 pub mod history;
 mod json;
+pub mod local_history;
 mod state;
 pub mod sync;
 mod version;

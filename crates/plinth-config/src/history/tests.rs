@@ -33,9 +33,6 @@ fn record_blame_and_batch_revert_with_3way_merge() {
     WorkspaceHistory::record_edit(&layout, "note.md", None, Some(v0), HistoryMeta::human())
         .unwrap();
 
-    // Small sleep to guarantee distinct ts ordering
-    std::thread::sleep(std::time::Duration::from_millis(2));
-
     // 2. Claude edits line 2 in batch b-1
     std::fs::write(dir.join("note.md"), v1).unwrap();
     let ai_meta = HistoryMeta {
@@ -47,8 +44,6 @@ fn record_blame_and_batch_revert_with_3way_merge() {
         op: None,
     };
     WorkspaceHistory::record_edit(&layout, "note.md", Some(v0), Some(v1), ai_meta).unwrap();
-
-    std::thread::sleep(std::time::Duration::from_millis(2));
 
     // 3. Human appends line 4 afterwards
     std::fs::write(dir.join("note.md"), v2).unwrap();
@@ -74,4 +69,36 @@ fn record_blame_and_batch_revert_with_3way_merge() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn history_follows_moves_without_inheriting_reused_names() {
+    let dir = temp_ws("rename");
+    let layout = WorkspaceLayout::new(&dir);
+    for (file, text) in [("old/n.md", "mine"), ("new/N.md", "unrelated")] {
+        WorkspaceHistory::record_edit(&layout, file, None, Some(text), HistoryMeta::human())
+            .unwrap();
+    }
+    for (from, to) in [("old/n.md", "old/N.md"), ("old", "new")] {
+        WorkspaceHistory::record_rename(&layout, from, to, None, HistoryMeta::human()).unwrap();
+    }
+    assert!(WorkspaceHistory::file_events(&layout, "old/n.md").is_empty());
+    assert!(WorkspaceHistory::file_events(&layout, "old/N.md").is_empty());
+    let blobs: Vec<_> = WorkspaceHistory::file_events(&layout, "new/N.md")
+        .into_iter()
+        .filter_map(|ev| ev.after_blob)
+        .collect();
+    assert_eq!(blobs, [sha256_hex(b"mine")]);
+    let event = WorkspaceHistory::load_events(&layout)
+        .into_iter()
+        .find(|e| e.file == "old/n.md")
+        .unwrap();
+    let plan = WorkspaceHistory::plan_revert(
+        &layout,
+        &RevertTarget::Event(event.id),
+        &["old/n.md".into()],
+    )
+    .unwrap();
+    assert!(plan.files[0].skipped_conflict);
+    let _ = std::fs::remove_dir_all(dir);
 }

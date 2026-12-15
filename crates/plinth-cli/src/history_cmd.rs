@@ -67,11 +67,11 @@ fn cmd_log(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             .normalize_relative(std::path::Path::new(f))
             .ok_or_else(|| CliError::usage(format!("路径不在工作区内：{f}")))?;
         let exact = WorkspaceHistory::file_events(&layout, &norm);
-        if exact.is_empty() {
+        if layout.root().join(&norm).is_dir() || exact.is_empty() {
             let prefix = format!("{}/", norm.trim_end_matches('/'));
             WorkspaceHistory::load_events(&layout)
                 .into_iter()
-                .filter(|e| e.file == norm || e.file.starts_with(&prefix))
+                .filter(|e| e.file.starts_with(&prefix))
                 .collect()
         } else {
             exact

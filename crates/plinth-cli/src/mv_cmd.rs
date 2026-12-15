@@ -113,27 +113,35 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         }
     }
 
+    let explicit_source = match source_arg.as_deref() {
+        None => None,
+        Some("human") => Some(None),
+        Some(other) => {
+            let kind = ContributorKind::parse(other)
+                .ok_or_else(|| CliError::usage(format!("无效的 --source：{other}")))?;
+            Some(Some(kind))
+        }
+    };
     let mut skipped = std::collections::BTreeSet::new();
     if !dry_run {
+        let source = plinth_config::files::canonicalize(&from_disk).map_err(CliError::io)?;
         let moved_content = read_regular_utf8(&from_disk, &from_norm).ok();
         if let Some(parent) = to_disk.parent() {
             std::fs::create_dir_all(parent).map_err(CliError::io)?;
         }
         std::fs::rename(&from_disk, &to_disk).map_err(CliError::io)?;
+        if let Some(root) = plinth_config::files::local_history_dir()
+            && !to_disk.is_symlink()
+            && let Err(error) = plinth_config::files::canonicalize(&to_disk)
+                .and_then(|dest| plinth_config::local_history::relocate(&root, &source, &dest))
+        {
+            eprintln!("文件已移动，本机历史迁移失败：{error}");
+        }
         let _ = AttributionDocument::relocate_path(&layout, &from_norm, &to_norm);
 
         let batch_id = conv_arg
             .clone()
             .unwrap_or_else(|| format!("mv-{}", now_utc_iso8601()));
-        let explicit_source = match source_arg.as_deref() {
-            None => None,
-            Some("human") => Some(None),
-            Some(other) => {
-                let kind = ContributorKind::parse(other)
-                    .ok_or_else(|| CliError::usage(format!("无效的 --source：{other}")))?;
-                Some(Some(kind))
-            }
-        };
         let identity = explicit_source
             .unwrap_or(Some(ContributorKind::Ai))
             .map(|kind| {
@@ -166,13 +174,15 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             }
             m
         };
-        let _ = WorkspaceHistory::record_rename(
+        if let Err(error) = WorkspaceHistory::record_rename(
             &layout,
             &from_norm,
             &to_norm,
             moved_content.as_deref(),
             hist_meta(true),
-        );
+        ) {
+            eprintln!("文件已移动，工作区历史记录失败：{error}");
+        }
 
         for (note_norm, note_disk, old_text, next_text, _) in &link_edits {
             let (target_norm, target_disk) = if note_norm == &from_norm {

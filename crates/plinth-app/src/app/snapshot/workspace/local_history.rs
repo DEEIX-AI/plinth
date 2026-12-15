@@ -3,7 +3,7 @@ use crate::keymap::Action;
 
 #[test]
 fn local_version_history_records_on_save_and_restores_with_undo() {
-    let dir = search_folder("local-history-e2e");
+    let dir = plinth_config::files::canonicalize(search_folder("local-history-e2e")).unwrap();
     let history_root = dir.join(".history-store");
     let file = dir.join("draft.md");
     std::fs::write(&file, "first saved revision\nline 2\n").unwrap();
@@ -18,19 +18,27 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     assert!(!app.overlays.picker.open);
 
     // Open saved file and record two distinct saved revisions.
+    app.open_path(&dir);
     app.open_path(&file);
     assert!(app.desktop_menu_state(Action::LocalHistory).enabled);
-    let doc_id = app.editor.active().unwrap().id;
-    assert_eq!(doc_id, app.editor.active().unwrap().id);
+    app.config.status_bar = Some(false);
     assert!(app.run_action(Action::Save));
 
-    // Wait >= 2 ms or rely on dedup+bump to store second revision cleanly.
-    std::thread::sleep(std::time::Duration::from_millis(5));
     let doc = app.editor.active_mut().unwrap();
     let end = doc.text().end_pos();
     doc.selection = plinth_core::Selection::new(0, end);
     app.run_source_edit(Command::Paste("second saved revision\nupdated".to_string()));
     assert!(app.run_action(Action::Save));
+
+    // Renaming must retain both revisions, even with status feedback hidden.
+    assert!(app.run_action(Action::Save));
+    app.submit_rename(&file, "Draft.md");
+    app.submit_rename(&dir.join("Draft.md"), "renamed.md");
+    let renamed = dir.join("renamed.md");
+    assert!(renamed.is_file());
+    let snapshots = crate::app::workspace::local_history::list_snapshots;
+    assert_eq!(snapshots(&history_root, &renamed).len(), 2);
+    assert!(snapshots(&history_root, &file).is_empty());
 
     // Open Local History picker and inspect entries (newest first).
     assert!(app.run_action(Action::LocalHistory));
@@ -66,6 +74,11 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
             .to_string(),
         "second saved revision\nupdated"
     );
+
+    std::fs::write(&file, "unrelated").unwrap();
+    app.open_path(&file);
+    assert!(app.run_action(Action::LocalHistory));
+    assert!(app.overlays.picker.hits.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -11,6 +11,49 @@ use super::*;
 const MAX_LINK_REWRITE_BYTES: u64 = 4 << 20;
 
 impl App {
+    /// 本机快照按绝对路径存放。工作区日志只追加路径事件，保留原事件 ID 及作者。
+    pub(super) fn relocate_history(&mut self, from: &Path, to: &Path) {
+        if from == to || plinth_backend::fs::is_symlink(to) {
+            return;
+        }
+        let dest = plinth_editor::canonical_path(to);
+        let source = plinth_editor::canonical_source(from, &dest);
+        let local = self
+            .local_history_root()
+            .map(|root| plinth_config::local_history::relocate(&root, &source, &dest))
+            .transpose();
+        let workspace = self
+            .editor
+            .root()
+            .and_then(|root| {
+                let layout = plinth_config::WorkspaceLayout::new(root);
+                if !self.attribution_enabled()
+                    || !plinth_backend::fs::is_dir(layout.history_events_dir())
+                {
+                    return None;
+                }
+                let old = layout.normalize_relative(&source)?;
+                let new = layout.normalize_relative(&dest)?;
+                Some(plinth_config::WorkspaceHistory::record_rename(
+                    &layout,
+                    &old,
+                    &new,
+                    None,
+                    plinth_config::HistoryMeta::human(),
+                ))
+            })
+            .transpose();
+        if let Err(error) = local.and(workspace) {
+            self.notify(
+                NoticeKind::Warning,
+                t!(
+                    "workspace-local-history-move-failed",
+                    error = error.to_string()
+                ),
+            );
+        }
+    }
+
     /// 同步重命名/移动后的预览缓存、`.plinth/attribution/` 元数据、断链索引，以及受影响的
     /// `[[双链]]` 与相对 Markdown 链接/图片路径（遵循 `files.autoUpdateLinks` 策略）。
     pub(super) fn relocate_workspace_references(&mut self, from: &Path, to: &Path) {

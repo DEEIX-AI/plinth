@@ -124,11 +124,7 @@ impl App {
         let path = doc.path.clone();
         let ok = match doc.finish_save(saved) {
             Ok(()) => {
-                self.mark_document_saved(id);
-                if !quiet && !self.writing_workspace() {
-                    self.flash(plinth_i18n::t!("workspace-saved", name = name));
-                }
-                self.note_edit_saved(id, edited);
+                self.document_saved(id, &name, quiet, edited);
                 self.request_redraw();
                 true
             }

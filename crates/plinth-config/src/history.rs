@@ -5,7 +5,7 @@
 //! - 每次改动的作者、模型、批次与操作记录追加到本机 `.plinth/history/events/<device-id>.jsonl`；
 //! - `.plinth/.gitignore` 默认忽略 `history/`，绝不污染用户工作区自身的 Git 仓库。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -514,7 +514,9 @@ impl WorkspaceHistory {
                 }
             }
         }
-        events.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
+        // 同设备同毫秒内按日志追加顺序倒排。事件 ID 后缀是随机数，不能用来判定先后。
+        events.reverse();
+        events.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.device.cmp(&a.device)));
         events
     }
 
@@ -523,16 +525,34 @@ impl WorkspaceHistory {
         let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
             return Vec::new();
         };
-        let all = Self::load_events(layout);
-        let mut names = HashSet::from([norm]);
+        // 从当前名字向前追溯。遇到移入就换到旧名，遇到移出则已跨过同名的上一份文件。
+        let mut current = norm;
         let mut out = Vec::new();
-        for ev in all {
-            if names.contains(&ev.file) {
-                if ev.op == HistoryOp::Rename
-                    && let Some(ref prev) = ev.from_file
-                {
-                    names.insert(prev.clone());
+        for ev in Self::load_events(layout) {
+            if ev.op == HistoryOp::Rename
+                && let Some(from) = &ev.from_file
+            {
+                if current == ev.file {
+                    current.clone_from(from);
+                    out.push(ev);
+                    continue;
                 }
+                if let Some(rest) = current
+                    .strip_prefix(&ev.file)
+                    .and_then(|s| s.strip_prefix('/'))
+                {
+                    current = format!("{from}/{rest}");
+                    continue;
+                }
+                if current == *from
+                    || current
+                        .strip_prefix(from)
+                        .is_some_and(|s| s.starts_with('/'))
+                {
+                    break;
+                }
+            }
+            if ev.file == current {
                 out.push(ev);
             }
         }
@@ -725,6 +745,27 @@ impl WorkspaceHistory {
             // evs[0] 最新，evs[last] 最早。
             let newest = evs[0];
             let earliest = evs[evs.len() - 1];
+            // 事件记录的是当时的路径。后来的改名可能已把这个名字交给另一篇笔记，
+            // 此时既不能按旧名写回，也不能在旧位置重新创建文件。
+            let path_moved = all.iter().take_while(|ev| ev.id != earliest.id).any(|ev| {
+                ev.op == HistoryOp::Rename
+                    && (Path::new(&file).starts_with(&ev.file)
+                        || ev
+                            .from_file
+                            .as_ref()
+                            .is_some_and(|from| Path::new(&file).starts_with(from)))
+            });
+            if path_moved {
+                files.push(RevertFileAction {
+                    file,
+                    current_text: None,
+                    next_text: None,
+                    skipped_conflict: true,
+                    forced: false,
+                    conflict_count: 1,
+                });
+                continue;
+            }
             let before_text = earliest
                 .before_blob
                 .as_deref()

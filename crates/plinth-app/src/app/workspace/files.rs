@@ -500,6 +500,11 @@ impl App {
     /// 已打开的文档、`⌘P` 面板的最近文件、已关闭标签（`⇧⌘T`）的记录和后退前进历史都换成新路径；
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
     pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
+        self.relocate_history(from, to);
+        self.refresh_moved_paths(from, to);
+    }
+
+    fn refresh_moved_paths(&mut self, from: &Path, to: &Path) {
         self.editor.moved(from, to);
         self.invalidate_flat_notes();
         let relocate = |path: &mut PathBuf| {
@@ -551,7 +556,8 @@ impl App {
     /// 别的窗口把 `from` 移到了 `to`（在那里粘贴了本窗口中剪切的文件）：更新打开的文件、
     /// 最近的文件和文件树。
     pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &Path) {
-        self.paths_moved(from, to);
+        // 发起移动的窗口已搬迁过历史，广播只刷新各窗口状态。
+        self.refresh_moved_paths(from, to);
         if let Some(ws) = self.editor.workspace.as_mut()
             && ws.refresh_paths(&[from.to_path_buf(), to.to_path_buf()])
         {
@@ -1391,12 +1397,8 @@ impl App {
         match result {
             Ok(()) => {
                 self.save_document_attribution(id, lock.as_ref());
+                self.document_saved(id, &name, quiet, edited);
                 drop(lock);
-                self.mark_document_saved(id);
-                if !quiet && !self.writing_workspace() {
-                    self.flash(t!("workspace-saved", name = name));
-                }
-                self.note_edit_saved(id, edited);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1422,6 +1424,18 @@ impl App {
                 self.save_failed(id, &name, &e);
                 false
             }
+        }
+    }
+
+    /// 同步写入或后台任务确认成功后才更新历史、索引和界面。排队不算完成。
+    pub(super) fn document_saved(&mut self, id: DocumentId, name: &str, quiet: bool, edited: bool) {
+        if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
+            self.record_local_history(id);
+        }
+        self.note_edit_saved(id, edited);
+        self.mark_document_saved(id);
+        if !quiet && !self.writing_workspace() {
+            self.flash(t!("workspace-saved", name = name));
         }
     }
 

@@ -524,6 +524,7 @@ workspace-new-tab = 新标签页
 workspace-recent-cleared = 已清空最近打开的文件与目录
 workspace-local-history-placeholder = 按时间或内容片段筛选本地版本快照…
 workspace-local-history-empty = 当前文档暂无本地历史版本（每次保存时自动记录）
+workspace-local-history-move-failed = 文件已移动，部分历史记录未能迁移。恢复版本前请核对文件。{ $error }
 workspace-local-history-no-file = 请先保存文档，再查看本地版本历史
 workspace-local-history-restored = 已恢复到 { $time } 的本地快照
 workspace-local-history-count = { $count } 个版本

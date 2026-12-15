@@ -252,7 +252,6 @@ impl App {
     pub(in crate::app) fn mark_document_saved(&mut self, id: DocumentId) {
         self.status.saved_notice = Some((id, Instant::now()));
         self.invalidate_file_dates();
-        self.record_local_history(id);
     }
 
     pub(in crate::app) fn invalidate_file_dates(&mut self) {

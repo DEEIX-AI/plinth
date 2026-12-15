@@ -28,17 +28,6 @@ pub(crate) struct HistorySnapshot {
     pub(crate) workspace_root: Option<PathBuf>,
 }
 
-fn path_bucket(path: &Path) -> String {
-    let canonical = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let text = canonical.to_string_lossy();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in text.as_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x1000_0000_01b3);
-    }
-    format!("{hash:016x}")
-}
-
 /// 将 Unix 毫秒时间戳格式化为可读的 UTC 时间字符串（`YYYY-MM-DD HH:MM:SS`）。
 pub(crate) fn format_timestamp(timestamp_ms: u64) -> String {
     let total_secs = timestamp_ms / 1000;
@@ -122,7 +111,7 @@ pub(crate) fn record_snapshot(
     if content.len() > MAX_SNAPSHOT_BYTES {
         return false;
     }
-    let dir = root.join(path_bucket(doc_path));
+    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
     let mut existing = collect_snap_files(&dir);
     if let Some((_, latest_path)) = existing.first()
         && plinth_backend::fs::read(latest_path).ok().as_deref() == Some(content)
@@ -132,13 +121,19 @@ pub(crate) fn record_snapshot(
     if plinth_backend::fs::create_dir_all(&dir).is_err() {
         return false;
     }
-    while existing.iter().any(|(ts, _)| *ts == now_ms) {
-        now_ms = now_ms.saturating_add(1);
+    if let Some((latest, _)) = existing.first() {
+        now_ms = now_ms.max(latest.saturating_add(1));
     }
-    let snap_path = dir.join(format!("{now_ms}.{SNAPSHOT_EXT}"));
-    if plinth_backend::fs::write(&snap_path, content).is_err() {
-        return false;
-    }
+    let snap_path = loop {
+        let path = dir.join(format!("{now_ms}.{SNAPSHOT_EXT}"));
+        match plinth_backend::fs::create_new(&path, content) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && now_ms < u64::MAX => {
+                now_ms += 1
+            }
+            Err(_) => return false,
+        }
+    };
     existing.insert(0, (now_ms, snap_path));
     for (_, old_path) in existing.into_iter().skip(MAX_SNAPSHOTS) {
         let _ = plinth_backend::fs::remove_file(old_path);
@@ -148,7 +143,7 @@ pub(crate) fn record_snapshot(
 
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
 pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapshot> {
-    let dir = root.join(path_bucket(doc_path));
+    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
     collect_snap_files(&dir)
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
@@ -190,7 +185,7 @@ fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
 }
 
 impl App {
-    fn local_history_root(&self) -> Option<PathBuf> {
+    pub(super) fn local_history_root(&self) -> Option<PathBuf> {
         self.history
             .local_history_root
             .clone()
@@ -208,6 +203,9 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
+        if rope.len_bytes() > MAX_SNAPSHOT_BYTES.max(plinth_config::MAX_HISTORY_BLOB_BYTES) {
+            return;
+        }
         let text = rope.to_string();
 
         if let Some(ws_root) = self.editor.root()
@@ -443,6 +441,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn moving_a_folder_preserves_both_sets_of_snapshots_separately() {
+        let dir = plinth_config::files::canonicalize(temp_root("move")).unwrap();
+        let root = dir.join("history");
+        let old = dir.join("old");
+        let new = dir.join("new");
+        std::fs::create_dir_all(old.join("nested")).unwrap();
+        let file = "nested/note.md";
+        std::fs::write(old.join(file), "draft").unwrap();
+        assert!(record_snapshot(&root, &old.join(file), b"draft", 10));
+        assert!(record_snapshot(
+            &root,
+            &new.join(file),
+            b"previous owner",
+            10
+        ));
+        std::fs::rename(&old, &new).unwrap();
+        plinth_config::local_history::relocate(&root, &old, &new).unwrap();
+        assert!(list_snapshots(&root, &old.join(file)).is_empty());
+        let entries = list_snapshots(&root, &new.join(file));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].preview, "draft");
+        let archive = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("archive-"))
+            .unwrap();
+        assert_eq!(
+            std::fs::read(archive.path().join("snapshots/10.snap")).unwrap(),
+            b"previous owner"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
