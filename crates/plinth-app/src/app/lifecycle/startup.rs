@@ -269,6 +269,8 @@ impl App {
                 proxy,
                 #[cfg(target_os = "macos")]
                 traffic_lights: None,
+                #[cfg(target_os = "macos")]
+                display_options: None,
                 key: None,
                 shared: Default::default(),
             },

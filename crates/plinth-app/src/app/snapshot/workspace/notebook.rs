@@ -2,6 +2,8 @@ use super::*;
 
 mod attachments;
 mod tabs_and_home;
+#[cfg(target_os = "macos")]
+mod vibrancy;
 
 #[test]
 fn notebook_links_resolve_targets_without_a_backlinks_footer() {

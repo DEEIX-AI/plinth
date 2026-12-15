@@ -281,6 +281,16 @@ impl<'a> Frame<'a> {
         result
     }
 
+    /// 临时将画布标记为非不透明执行 `paint`（用于半透明背景上的区域，使文字抗锯齿自动退回灰度，
+    /// 避免在透明或毛玻璃底色上出现 LCD 亚像素彩边），结束后恢复原先的 `opaque` 状态。
+    pub fn with_translucent<T>(&mut self, paint: impl FnOnce(&mut Self) -> T) -> T {
+        let was = self.opaque;
+        self.opaque = false;
+        let result = paint(self);
+        self.opaque = was;
+        result
+    }
+
     /// 保存画面上 `rect`（逻辑像素，先裁剪到画面之内）中当前的像素。
     ///
     /// 之后可用 [`Self::restore_tinted`] 写回该位置，或用 [`Self::blend_snapshot`] 作为图层叠加。
@@ -494,6 +504,26 @@ impl<'a> Frame<'a> {
         for &(rect, color) in rects {
             self.rect(rect, color);
         }
+    }
+
+    /// 将矩形 `rect` 直接替换为预乘像素 `color`（不与当前画布底色混合，保留 alpha），
+    /// 超出 [`Self::bounds`] 的部分被裁剪。
+    pub fn clear_rect(&mut self, rect: Rect, color: Color) {
+        self.clear_rect_clipped(rect, color, self.bounds);
+    }
+
+    /// 将矩形 `rect` 直接替换为预乘像素 `color`（不与当前画布底色混合，保留 alpha），
+    /// 超出 `clip` 的部分不绘制。
+    pub fn clear_rect_clipped(&mut self, rect: Rect, color: Color, clip: Rect) {
+        let color = self.faded(color);
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let area = rect.to_pixels(self.scale);
+        let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
+        let premul = canvas::premultiply_argb(color.argb());
+        self.canvas.replace_rect(area, premul, clip, None);
     }
 
     /// 绘制一个直角矩形，超出 [`Self::bounds`] 的部分被裁剪。

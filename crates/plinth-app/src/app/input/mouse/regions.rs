@@ -134,6 +134,19 @@ impl App {
                 }
             }
             Some(SettingsPart::FontMenu(setting)) => self.settings_open_menu(setting),
+            Some(SettingsPart::SidebarTransparency) => {
+                self.settings.selected = crate::layout::Setting::SidebarTransparency;
+                if let Some(row) = layout.row(self.settings.selected) {
+                    let slider = crate::layout::SliderParts::new(row.control);
+                    let track = slider.drag_track(x, self.sidebar_transparency());
+                    self.focus = Focus::Settings;
+                    self.drag_sidebar_transparency(track, x);
+                }
+            }
+            Some(SettingsPart::SidebarTransparencyReset) => {
+                self.settings.selected = crate::layout::Setting::SidebarTransparency;
+                self.set_sidebar_transparency(None);
+            }
             Some(SettingsPart::Decrease(setting)) => {
                 self.settings.selected = setting;
                 self.settings_adjust(setting, false);

@@ -107,13 +107,13 @@ impl Canvas<'_> {
     ///
     /// 一次遍历同时完成写回与压暗，无需写回后再整块绘制一层半透明遮罩。
     pub fn paste_tinted(&mut self, area: IRect, px: &[u32], tint: u32) {
-        let a = (tint >> 24) * 256 / 255;
-        if a == 0 {
+        let sa = tint >> 24;
+        if sa == 0 {
             self.paste(area, px);
             return;
         }
         for (dst, src) in self.paste_rows(area, px) {
-            wide::lerp_to_color(&mut self.px[dst], &px[src], tint, a);
+            wide::mix_from(&mut self.px[dst], &px[src], tint, sa);
         }
     }
 
@@ -153,6 +153,9 @@ impl Canvas<'_> {
         let (xs, ys) = (samples(w, cx), samples(h, cy));
         let scaled = (scale - 1.0).abs() >= 1e-4;
         let full = (opacity * 256.0).round() as u32;
+        if full == 0 {
+            return;
+        }
         let edge = |px: f32, py: f32| {
             let qx = px - (hw - r);
             let qy = py - (hh - r);

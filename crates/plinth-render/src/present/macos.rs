@@ -164,6 +164,8 @@ pub(crate) struct Presenter {
     caret_color: Option<(Color, CFRetained<CGColor>)>,
     /// 硬件光标层当前的显隐状态。
     caret_visible: bool,
+    /// `layer` 当前是否声明为不透明（启用侧栏毛玻璃时需设为 `false`）。
+    opaque: bool,
 }
 
 impl Presenter {
@@ -197,6 +199,7 @@ impl Presenter {
         // SAFETY: `kCAGravityTopLeft` 是 QuartzCore 导出的全局常量，在进程生命周期内有效。
         layer.setContentsGravity(unsafe { kCAGravityTopLeft });
         layer.setOpaque(true);
+        layer.setZPosition(1.0);
         root.addSublayer(&layer);
 
         let mut presenter = Self {
@@ -214,6 +217,7 @@ impl Presenter {
             active_carets: 0,
             caret_color: None,
             caret_visible: true,
+            opaque: true,
         };
         let size = window.inner_size();
         presenter.resize(size.width, size.height, window.scale_factor());
@@ -473,6 +477,22 @@ impl Presenter {
     /// 当前呈现器是否把缓冲的 Alpha 通道原样交由系统合成窗口外圆角。
     pub(crate) fn supports_window_alpha(&self) -> bool {
         false
+    }
+
+    /// 切换呈现子层的 `opaque` 标志，返回状态是否发生变化。
+    ///
+    /// 启用侧栏原生毛玻璃时设为 `false`，让 `IOSurface` 中的半透明区域透出窗口后方的模糊背景；
+    /// 关闭时恢复 `true` 以便合成器按不透明图层加速合成。
+    pub(crate) fn set_opaque(&mut self, opaque: bool) -> bool {
+        if self.opaque == opaque {
+            return false;
+        }
+        self.opaque = opaque;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.setOpaque(opaque);
+        CATransaction::commit();
+        true
     }
 
     /// 设置窗口是否在前台（有焦点且没有被完全遮住）；转入后台时马上把空闲的 surface 标成可清除，

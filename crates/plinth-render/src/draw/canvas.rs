@@ -1,6 +1,6 @@
-//! 像素画布：所有绘制最终写入一块不透明的 32 位像素缓冲。
+//! 像素画布：所有绘制写入 32 位预乘透明度像素缓冲（不透明区域 alpha 为 `0xff`）。
 //!
-//! 像素为 `0xAARRGGBB`，绘制到画布后 alpha 恒为 `0xff`。[`Canvas`] 负责矩形、圆角矩形、阴影、
+//! 像素为预乘的 `0xAARRGGBB`，[`Canvas`] 负责矩形、圆角矩形、阴影、
 //! 描边、蒙版和位图的混合绘制，坐标和尺寸都是物理像素；[`Stroke`] 的形状坐标是逻辑像素。
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -174,17 +174,15 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// 按权重 `a`（单位 1/256，取值 0–256）从不透明像素 `d` 过渡到 `s`。
+/// 按权重 `a`（单位 1/256，取值 0–256）在两个预乘像素之间插值，用于快照缩放和淡入淡出。
 ///
-/// 红、蓝两个通道存放在同一个 32 位整数中相隔 16 位的两个字段，一次乘法同时计算两个通道；每个
-/// 字段最大 255 × 256 = 65280，不超过 16 位，字段之间不会进位，结果与逐通道计算完全相同（见测试
-/// `lerp_matches_per_channel`），循环中也没有分支。
+/// 红蓝、透明度与绿分别打包为两个 16 位字段，每个字段最大 255 × 256，不会跨字段进位。
 #[inline(always)]
 fn lerp(d: u32, s: u32, a: u32) -> u32 {
     let da = 256 - a;
-    let rb = ((d & 0x00ff_00ff) * da + (s & 0x00ff_00ff) * a) >> 8;
-    let g = ((d & 0x0000_ff00) * da + (s & 0x0000_ff00) * a) >> 8;
-    0xff00_0000 | (rb & 0x00ff_00ff) | (g & 0x0000_ff00)
+    let pair =
+        |x: u32, y: u32| (((x & 0x00ff_00ff) * da + (y & 0x00ff_00ff) * a) >> 8) & 0x00ff_00ff;
+    pair(d, s) | (pair(d >> 8, s >> 8) << 8)
 }
 
 /// 返回 `x / 255` 四舍五入后的整数，对 `0..=65025` 精确（见测试 `div255_exact`）。
@@ -195,9 +193,9 @@ fn div255(x: u32) -> u32 {
     rounded.wrapping_add(rounded >> 8) >> 8
 }
 
-/// 返回按覆盖率 `cov`（0 至 255）把 `src` 叠加到 `dst` 上得到的不透明像素。
+/// 返回按覆盖率 `cov`（0 至 255）把 `src` 按预乘 `source-over` 叠加到 `dst` 上得到的像素。
 ///
-/// `src` 是非预乘的 `0xAARRGGBB`。
+/// `src` 是非预乘的 `0xAARRGGBB`，`dst` 是预乘的 `0xAARRGGBB`（`dst` 不透明时结果仍为不透明）。
 #[inline(always)]
 fn blend(dst: u32, src: u32, cov: u32) -> u32 {
     let a = (src >> 24) & 0xff;
@@ -214,12 +212,12 @@ fn blend(dst: u32, src: u32, cov: u32) -> u32 {
     mix(dst, src, sa)
 }
 
-/// 返回按透明度 `sa`（0 至 255）把 `src` 的颜色叠加到 `dst` 上得到的不透明像素。
+/// 返回按透明度 `sa`（0 至 255）把 `src` 的颜色按预乘 `source-over` 叠加到 `dst` 上得到的像素。
 ///
-/// 忽略 `src` 自带的透明度。红、蓝两个通道存放在同一个 32 位整数中相隔 16 位的两个字段，一次乘法
-/// 同时计算两个通道；每个字段最大 255 × 255 = 65025，加上 [`div255`] 的进位也不超过 16 位，字段
-/// 之间不会进位，结果与逐通道计算 [`div255`] 完全相同（见测试 `mix_matches_per_channel`），
-/// 循环中也没有分支。
+/// 忽略 `src` 自带的透明度，`dst` 为预乘的 `0xAARRGGBB`（`dst` 不透明时结果 alpha 仍为 `0xff`）。
+/// 红与蓝、透明与绿各存放在同一个 32 位整数相隔 16 位的两个字段中，两次乘法同时计算四个通道；
+/// 每个字段最大 255 × 255 = 65025，加上 [`div255`] 的进位也不超过 16 位，字段之间不会进位，
+/// 结果与逐通道计算 [`div255`] 完全相同（见测试 `mix_matches_per_channel`），循环中也没有分支。
 #[inline(always)]
 fn mix_pre(dst: u32, src_rb: u32, src_g: u32, sa: u32) -> u32 {
     let da = 255 - sa;
@@ -227,13 +225,48 @@ fn mix_pre(dst: u32, src_rb: u32, src_g: u32, sa: u32) -> u32 {
         .wrapping_add((dst & 0x00ff_00ff) * da)
         .wrapping_add(0x0080_0080);
     let rb = (rb.wrapping_add((rb >> 8) & 0x00ff_00ff) >> 8) & 0x00ff_00ff;
-    let g = div255(src_g * sa + ((dst >> 8) & 0xff) * da);
-    0xff00_0000 | rb | (g << 8)
+    let src_ag = 0x00ff_0000 | src_g;
+    let ag = (src_ag * sa)
+        .wrapping_add(((dst >> 8) & 0x00ff_00ff) * da)
+        .wrapping_add(0x0080_0080);
+    let ag = (ag.wrapping_add((ag >> 8) & 0x00ff_00ff) >> 8) & 0x00ff_00ff;
+    (ag << 8) | rb
 }
 
 #[inline(always)]
 fn mix(dst: u32, src: u32, sa: u32) -> u32 {
     mix_pre(dst, src & 0x00ff_00ff, (src >> 8) & 0xff, sa)
+}
+
+/// 把非预乘的 `0xAARRGGBB` 转为预乘透明度像素。
+#[inline(always)]
+pub(crate) fn premultiply_argb(argb: u32) -> u32 {
+    let a = (argb >> 24) & 0xff;
+    if a == 255 {
+        return argb;
+    }
+    if a == 0 {
+        return 0;
+    }
+    let r = div255(((argb >> 16) & 0xff) * a);
+    let g = div255(((argb >> 8) & 0xff) * a);
+    let b = div255((argb & 0xff) * a);
+    (a << 24) | (r << 16) | (g << 8) | b
+}
+
+/// 按权重 `cov`（0 至 255）在两个预乘像素 `dst` 与 `src_premul` 之间线性插值（四通道同权）。
+#[inline(always)]
+pub(crate) fn mix_premul(dst: u32, src_premul: u32, cov: u32) -> u32 {
+    let da = 255 - cov;
+    let rb = ((src_premul & 0x00ff_00ff) * cov)
+        .wrapping_add((dst & 0x00ff_00ff) * da)
+        .wrapping_add(0x0080_0080);
+    let rb = (rb.wrapping_add((rb >> 8) & 0x00ff_00ff) >> 8) & 0x00ff_00ff;
+    let ag = (((src_premul >> 8) & 0x00ff_00ff) * cov)
+        .wrapping_add(((dst >> 8) & 0x00ff_00ff) * da)
+        .wrapping_add(0x0080_0080);
+    let ag = (ag.wrapping_add((ag >> 8) & 0x00ff_00ff) >> 8) & 0x00ff_00ff;
+    (ag << 8) | rb
 }
 
 /// 按红、绿、蓝三通道各自的覆盖率 `[ar, ag, ab]`（0–255）把 `src` 叠加到不透明目标 `dst`。
@@ -634,6 +667,24 @@ impl Canvas<'_> {
                 line.copy_from_slice(&row[..line.len()]);
             }
             y = end;
+        }
+    }
+
+    /// 直接把 `area` 中未被 `covered` 覆盖的像素写为预乘像素 `premul`（不与底色混合，保留 alpha）。
+    pub(crate) fn replace_rect(
+        &mut self,
+        area: IRect,
+        premul: u32,
+        clip: IRect,
+        covered: Option<Covered>,
+    ) {
+        let Some(v) = self.visible(area, clip) else {
+            return;
+        };
+        for y in v.y0..v.y1 {
+            for (a, b) in uncovered(v, covered, y) {
+                self.span(y, a, b).fill(premul);
+            }
         }
     }
 

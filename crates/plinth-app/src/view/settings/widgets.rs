@@ -17,7 +17,7 @@ use super::super::*;
 use super::controls::over;
 use crate::app::Focus;
 use crate::icons::Direction;
-use crate::layout::{Setting, SettingsLayout, StepperParts};
+use crate::layout::{Setting, SettingsLayout, SliderParts, StepperParts};
 pub(super) use crate::ui::widgets::BadgeTone;
 use crate::ui::widgets::SearchChromeState;
 
@@ -242,6 +242,58 @@ pub(super) fn close_button(
     frame.within(clip, |frame| {
         let _ = render_with_input(frame, ctx.basis, rect, node, input);
     });
+}
+
+/// 滑块和命中测试共用轨道坐标，读数区宽度固定，避免数字变化带动滑块跳动。
+pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+    let p = &app.palette;
+    let parts = SliderParts::new(rect);
+    let value = app.sidebar_transparency();
+    let y = center(rect).1;
+    let track = Rect::new(parts.track.x, y - 2.0, parts.track.w, 4.0);
+    let x = parts.knob_x(value);
+    let fill = x - track.x;
+    frame.rect_clipped(track, p.text.alpha(0.16), 2.0, clip);
+    if fill > 0.0 {
+        frame.rect_clipped(
+            Rect::new(track.x, track.y, fill, track.h),
+            p.accent,
+            2.0,
+            clip,
+        );
+    }
+    let radius = SliderParts::RADIUS;
+    let knob = Rect::new(x - radius, y - radius, radius * 2.0, radius * 2.0);
+    let mut shadow = knob.inset(-0.5, -0.5);
+    shadow.y += 1.0;
+    frame.rect_clipped(shadow, Color::hex(0).alpha(0.10), radius + 0.5, clip);
+    frame.rect_clipped(knob, Color::hex(0).alpha(0.16), radius, clip);
+    frame.rect_clipped(
+        knob.inset(0.5, 0.5),
+        Color::hex(0xffffff),
+        radius - 0.5,
+        clip,
+    );
+
+    let text = format!("{value}%");
+    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &text);
+    ui_text_small(
+        frame,
+        app,
+        parts.value.right() - 4.0 - w,
+        parts.value,
+        &text,
+        p.text_muted,
+        clip,
+    );
+    reset_link(
+        app,
+        frame,
+        parts.reset,
+        t!("settings-sidebar-transparency-reset"),
+        app.sidebar_vibrancy_on() && app.config.ui_sidebar_transparency.is_some(),
+        clip,
+    );
 }
 
 /// 绘制右对齐「恢复默认」小文字链接，带柔和强调色悬停胶囊底。

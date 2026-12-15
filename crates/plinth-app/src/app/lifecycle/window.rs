@@ -29,6 +29,24 @@ impl App {
         true
     }
 
+    /// macOS 上 winit 在按下和松开前先派发事件坐标。系统查询的是此刻的全局指针，
+    /// 可能与事件不一致。被遮挡时清除悬停，但设置窗口仍需按事件坐标命中，滑杆也要收到最后一次移动。
+    pub(in crate::app) fn window_cursor_moved(&mut self, x: f32, y: f32, under_cursor: bool) {
+        if !under_cursor {
+            if self.settings.standalone {
+                self.pointer.mouse = (x, y);
+                if let Drag::SidebarTransparency { track, .. } = self.pointer.drag {
+                    self.drag_sidebar_transparency(track, x);
+                }
+            }
+            self.cursor_left();
+            return;
+        }
+        self.frame.frame_log.pointer_moved();
+        self.pointer.cursor_inside = true;
+        self.on_mouse_move(x, y);
+    }
+
     /// 是否认为光标位于窗口内：收到过鼠标移动，且此后没有按光标离开处理。
     pub(crate) fn cursor_inside(&self) -> bool {
         self.pointer.cursor_inside
@@ -198,8 +216,16 @@ impl App {
         let unseen = self.unseen();
         if unseen {
             self.preview.markdown.images.clear_recent();
+            #[cfg(target_os = "macos")]
+            if let Some(window) = &self.window.handle {
+                self.window.vibrancy.set_visible(window, false);
+            }
         }
         if let Some(renderer) = &mut self.frame.renderer {
+            #[cfg(target_os = "macos")]
+            if unseen {
+                renderer.set_window_opaque(true);
+            }
             renderer.set_occluded(unseen);
         }
         if !occluded {
@@ -615,6 +641,12 @@ pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
+    /// 由系统辅助功能显示选项通知更新，保留用户原有的毛玻璃偏好。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) reduce_transparency: bool,
+    /// 窗口当前挂载的原生材质，供整帧复用。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) vibrancy: crate::macos::SidebarVibrancy,
     pub(in crate::app) always_on_top: bool,
     /// 是否为双击单篇文档打开的纯净独立文档窗口（默认隐藏侧栏、标签栏与状态栏）。
     pub(crate) standalone_doc: bool,
@@ -651,6 +683,10 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             handle: None,
+            #[cfg(target_os = "macos")]
+            reduce_transparency: false,
+            #[cfg(target_os = "macos")]
+            vibrancy: Default::default(),
             always_on_top: false,
             standalone_doc: false,
             standalone_status_bar: false,

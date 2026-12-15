@@ -230,14 +230,14 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             );
             app.motion.sidebar_pill.set(pill);
             let pill_rect = Rect::new(row.x + 8.0, py, (row.w - 16.0).max(0.0), ph);
-            let side_bg = crate::view::workspace_sidebar_bg(app);
-            let active_alpha = if p.dark { 0.17 } else { 0.11 };
-            frame.rect_clipped(
-                pill_rect,
-                over(side_bg, p.accent.alpha(active_alpha)),
-                5.0,
-                row_clip,
-            );
+            let fill = if crate::view::sidebar_backdrop_translucent(app) {
+                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+            } else {
+                let side_bg = crate::view::workspace_sidebar_bg(app);
+                let active_alpha = if p.dark { 0.17 } else { 0.11 };
+                over(side_bg, p.accent.alpha(active_alpha))
+            };
+            frame.rect_clipped(pill_rect, fill, 5.0, row_clip);
         } else {
             let mut pill = app.motion.sidebar_pill.get();
             pill.reset();
@@ -404,9 +404,14 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 (moved_row.w - 16.0).max(0.0),
                 (moved_row.h - 2.0).max(0.0),
             );
-            let active_alpha = if p.dark { 0.17 } else { 0.11 };
-            let side_bg = crate::view::workspace_sidebar_bg(app);
-            frame.rect_clipped(pill, over(side_bg, p.accent.alpha(active_alpha)), 5.0, tree);
+            let fill = if crate::view::sidebar_backdrop_translucent(app) {
+                p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+            } else {
+                let active_alpha = if p.dark { 0.17 } else { 0.11 };
+                let side_bg = crate::view::workspace_sidebar_bg(app);
+                over(side_bg, p.accent.alpha(active_alpha))
+            };
+            frame.rect_clipped(pill, fill, 5.0, tree);
         }
         draw_tree_entry(
             app,
@@ -637,7 +642,7 @@ fn draw_tree_entry(
         .map_or(0.0, |g| (g.dx.pos.hypot(g.dy.pos) / 24.0).clamp(0.0, 1.0));
     let chrome_alpha = if lifted { 0.0 } else { 1.0 - glide_lift };
     if let Some(color) = background.filter(|_| chrome_alpha > 0.01) {
-        let fill = if notebook {
+        let fill = if notebook && !crate::view::sidebar_backdrop_translucent(app) {
             over(side_bg, color)
         } else {
             color
@@ -927,7 +932,11 @@ fn draw_sticky(
         frame.shadow(header, 0.0, 6.0, 0.0, p.shadow, Some(covered));
 
         for s in sticky.iter().rev() {
-            frame.rect_clipped(s.rect, crate::view::workspace_sidebar_bg(app), 0.0, tree);
+            if crate::view::sidebar_backdrop_translucent(app) {
+                frame.clear_rect_clipped(s.rect, crate::view::sidebar_vibrancy_tint(app), tree);
+            } else {
+                frame.rect_clipped(s.rect, crate::view::workspace_sidebar_bg(app), 0.0, tree);
+            }
             draw_tree_entry(
                 app,
                 frame,
@@ -1057,6 +1066,8 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
     let color = if app.notebook_sidebar() {
         if is_active || (app.focus == Focus::Tree && selected) || hovered {
             p.text
+        } else if crate::view::sidebar_backdrop_translucent(app) {
+            p.text_muted.mix(p.text, 0.18)
         } else {
             p.text_muted
         }

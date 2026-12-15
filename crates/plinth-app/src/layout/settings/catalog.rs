@@ -497,6 +497,10 @@ pub enum Setting {
     WordCountUnit,
     /// 外观页：界面过渡与微交互动效开关。
     UiAnimations,
+    /// 外观页（macOS）：工作区侧栏、窗口外缘与设置分类栏的原生毛玻璃开关。
+    SidebarVibrancy,
+    /// 外观页（macOS）：透过主题底色显示的原生毛玻璃比例。
+    SidebarTransparency,
     /// 编辑与写作页：中文与英文数字间自动加空格。
     AutoSpaceCjk,
     /// 编辑与写作页：中文全角括号、书名号、直角引号自动配对。
@@ -750,6 +754,8 @@ pub enum SettingControl {
     Text,
     /// 加减数值。
     Stepper,
+    /// 百分比滑杆，带读数和恢复默认按钮。
+    Slider,
     /// 分段控件（2–3 项短枚举选项）。
     Segmented,
     /// 开关。

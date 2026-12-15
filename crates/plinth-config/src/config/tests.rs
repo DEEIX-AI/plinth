@@ -3,6 +3,22 @@
 use super::*;
 
 #[test]
+fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
+    for value in [0, 100] {
+        let raw = format!(r#"{{"ui":{{"sidebarTransparency":{value}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert!(problems.is_empty());
+        assert_eq!(config.ui_sidebar_transparency, Some(value));
+    }
+    for value in ["-1", "101", "true"] {
+        let raw = format!(r#"{{"ui":{{"sidebarTransparency":{value}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(config.ui_sidebar_transparency, None);
+    }
+}
+
+#[test]
 fn project_configs_read_format_and_attribution_sections() {
     let (config, problems) = Config::parse_project(
         r#"{
@@ -77,6 +93,8 @@ fn round_trips_through_json() {
         ui_native_title_bar: Some(true),
         ui_menu_button: Some(false),
         ui_animations: Some(false),
+        ui_sidebar_vibrancy: Some(false),
+        ui_sidebar_transparency: Some(67),
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
         ui_tab_bar_mode: Some(TabBarMode::Always),

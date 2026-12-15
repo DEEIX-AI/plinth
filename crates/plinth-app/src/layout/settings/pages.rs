@@ -232,6 +232,23 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Appearance => {
+                let mut theme_items = vec![
+                    Setting::Theme,
+                    Setting::LightTheme,
+                    Setting::DarkTheme,
+                    Setting::AccentColor,
+                ];
+                #[cfg(not(target_arch = "wasm32"))]
+                if macos {
+                    theme_items.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
+                }
+                theme_items.extend([
+                    Setting::ThemeStudio,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::InstallTheme,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::ThemesDirectory,
+                ]);
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
@@ -246,20 +263,7 @@ impl SettingsPage {
                     interface_items.push(Setting::AppMenuButton);
                 }
                 vec![
-                    group(
-                        t!("settings-section-theme"),
-                        vec![
-                            Setting::Theme,
-                            Setting::LightTheme,
-                            Setting::DarkTheme,
-                            Setting::AccentColor,
-                            Setting::ThemeStudio,
-                            #[cfg(not(target_arch = "wasm32"))]
-                            Setting::InstallTheme,
-                            #[cfg(not(target_arch = "wasm32"))]
-                            Setting::ThemesDirectory,
-                        ],
-                    ),
+                    group(t!("settings-section-theme"), theme_items),
                     group(
                         t!("settings-section-fonts"),
                         vec![

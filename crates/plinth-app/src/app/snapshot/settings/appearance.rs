@@ -1,6 +1,197 @@
-//! 外观设置的测试：字体校验与字号切换异常回归。
+//! 外观设置的测试：窗口毛玻璃、字体校验与字号切换异常回归。
 
 use super::*;
+
+#[cfg(target_os = "macos")]
+use crate::plinth::{Plinth, WindowKey};
+
+#[cfg(target_os = "macos")]
+fn vibrancy_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
+    let path = sample_folder(name).join("config.json");
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(blank_app(false));
+    plinth.app(main).store.config_path = Some(path.clone());
+    let settings = plinth.settings_for_test(main, SettingsPage::Appearance);
+    let key = settings.link.key.unwrap();
+    let side = crate::theme::SETTINGS_W;
+    settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        side,
+        side,
+        SCALE,
+        settings.palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    settings.measure_fonts();
+    paint_once(settings);
+    (plinth, main, key, path)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
+    let (mut plinth, main, key, path) = vibrancy_windows("settings-vibrancy");
+    let settings = plinth.app(key);
+    let item = Setting::SidebarVibrancy;
+    let layout = settings.settings_layout();
+    assert!(layout.row(item).unwrap().row.bottom() <= layout.body.bottom());
+    assert!(Setting::found("毛玻璃", settings.settings_modules()).contains(&item));
+    assert!(settings.wants_sidebar_vibrancy());
+
+    for on in [false, true] {
+        let settings = plinth.app(key);
+        click_part(settings, SettingsPart::Switch(item));
+        assert_eq!(settings.wants_sidebar_vibrancy(), on);
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(main).sidebar_vibrancy_on(), on);
+        assert_eq!(Config::load_from(&path).0.ui_sidebar_vibrancy, Some(on));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
+    let (mut plinth, main, key, path) = vibrancy_windows("glass-slider");
+    let settings = plinth.app(key);
+    let item = Setting::SidebarTransparency;
+    assert!(Setting::found("透明度", settings.settings_modules()).contains(&item));
+    let layout = settings.settings_layout();
+    let row = layout.row(item).unwrap();
+    assert!(row.row.bottom() <= layout.body.bottom());
+    let slider = crate::layout::SliderParts::new(row.control);
+    let track = slider.track;
+    let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
+    let rev = settings.store.config_rev;
+    let knob = slider.knob_x(settings.sidebar_transparency());
+    click(settings, (knob + 5.0, y));
+    assert_eq!(settings.config.ui_sidebar_transparency, None);
+    settings.on_mouse_move(x, y);
+    settings.on_mouse_down(MouseButton::Left);
+    assert_eq!(settings.sidebar_transparency(), 50);
+
+    for (x, expected) in [
+        (track.x - 30.0, 0),
+        (track.right() + 45.0, 100),
+        (track.x + track.w * 0.35, 35),
+    ] {
+        let settings = plinth.app(key);
+        settings.on_mouse_move(x, y);
+        assert_eq!(settings.sidebar_transparency(), expected);
+        assert_eq!(settings.wants_sidebar_vibrancy(), expected != 0);
+        assert_eq!(settings.store.config_rev, rev);
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(main).sidebar_transparency(), expected);
+        assert_eq!(plinth.app(main).config.ui_sidebar_transparency, None);
+        assert!(!path.exists());
+    }
+
+    let settings = plinth.app(key);
+    settings.on_mouse_up(MouseButton::Left);
+    assert_eq!(settings.store.config_rev, rev + 1);
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).config.ui_sidebar_transparency, Some(35));
+    assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, Some(35));
+
+    let settings = plinth.app(key);
+    settings.settings_step(true);
+    assert_eq!(settings.sidebar_transparency(), 36);
+    settings.window.reduce_transparency = true;
+    assert!(settings.setting_dimmed(item));
+    settings.settings_step(false);
+    assert_eq!(settings.sidebar_transparency(), 36);
+    settings.window.reduce_transparency = false;
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
+    assert!(settings.setting_dimmed(item));
+    click_part(settings, SettingsPart::SidebarTransparency);
+    click_part(settings, SettingsPart::SidebarTransparencyReset);
+    assert_eq!(settings.config.ui_sidebar_transparency, Some(36));
+    click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
+    click_part(settings, SettingsPart::SidebarTransparencyReset);
+    assert_eq!(Config::load_from(&path).0.ui_sidebar_transparency, None);
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).sidebar_transparency(), 76);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
+    let (mut plinth, _, key, _) = vibrancy_windows("glass-pointer");
+    let settings = plinth.app(key);
+    let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
+    settings.window_cursor_moved(sx, sy, true);
+    let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
+    settings.window_cursor_moved(x, y, false);
+    assert!(!settings.cursor_inside());
+    settings.on_mouse_down(MouseButton::Left);
+    assert_eq!(settings.dragged_sidebar_transparency(), Some(50));
+    settings.window_cursor_moved(x + 110.0, y, false);
+    settings.on_mouse_up(MouseButton::Left);
+    assert!(settings.sidebar_vibrancy_on());
+    assert_eq!(settings.config.ui_sidebar_transparency, Some(100));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vibrancy_cancelled_drag_discards_preview() {
+    let (mut plinth, main, key, path) = vibrancy_windows("glass-cancel");
+    let settings = plinth.app(key);
+    let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
+    settings.on_mouse_move(x, y);
+    settings.on_mouse_down(MouseButton::Left);
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).sidebar_transparency(), 50);
+    plinth.app(key).close_settings();
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).sidebar_transparency(), 76);
+    assert!(!path.exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_vibrancy_only_affects_the_navigation_column() {
+    use crate::macos::SidebarVibrancy;
+
+    for dark in [false, true] {
+        let mut app = blank_app(dark);
+        app.settings.standalone = true;
+        app.open_settings_page(Some(SettingsPage::Appearance));
+        let side = crate::theme::SETTINGS_W;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(side, side, SCALE);
+        app.palette.0.editor_bg.a = 0.5;
+        assert_eq!(app.sidebar_transparency(), if dark { 60 } else { 76 });
+        for (active, value) in [
+            (true, None),
+            (true, Some(20)),
+            (true, Some(100)),
+            (false, Some(0)),
+        ] {
+            app.config.ui_sidebar_transparency = value;
+            // 离屏渲染器没有原生窗口，模拟材质挂载后的状态。
+            app.window.vibrancy = if active {
+                SidebarVibrancy::Simulated
+            } else {
+                SidebarVibrancy::Off
+            };
+            if value.is_none() {
+                let theme = if dark { "dark" } else { "light" };
+                shoot(&mut app, &format!("settings-vibrancy-{theme}"));
+            } else {
+                paint_once(&mut app);
+            }
+            let nav = app.settings_layout().nav;
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let split = (nav.right() * SCALE).round() as usize;
+            let alpha = f32::from(100 - app.sidebar_transparency()) / 100.0;
+            for row in image.pixels.chunks_exact(image.width as usize) {
+                assert_eq!(row[0] >> 24, (alpha * 255.0).round() as u32);
+                assert!(row[split..].iter().all(|px| px >> 24 == 255));
+            }
+        }
+    }
+}
 
 #[test]
 fn settings_font_name_is_checked_and_can_be_abandoned() {
@@ -516,7 +707,10 @@ fn appearance_typography_accent_and_font_picker_ux() {
     // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽] 与「排版」默认状态恢复按钮
     assert!(app.typography_is_default());
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
-    app.settings.scroll = 430.0;
+    // 上方的主题设置因平台而异，按排版分组的实际位置滚动，让标题和控件都能点击。
+    let layout = app.settings_layout();
+    app.settings.scroll =
+        (layout.typography_reset.unwrap().y - layout.body.y).clamp(0.0, layout.max_scroll());
     maybe_shoot(&mut app, "v2_01b_appearance_typography");
     {
         let layout = app.settings_layout();

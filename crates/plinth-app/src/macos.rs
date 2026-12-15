@@ -27,6 +27,7 @@ mod recent_documents;
 mod spell;
 mod text_input;
 mod updates;
+mod vibrancy;
 mod window;
 mod window_menu;
 
@@ -66,10 +67,13 @@ pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{
     check as check_for_updates, set_channel as set_update_channel, start as start_updates,
 };
+pub(crate) use vibrancy::SidebarVibrancy;
+pub(crate) use window::WindowObserver;
 pub use window::hide_titlebar_separator;
 pub use window::{
     TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location,
-    preferred_language, reduce_motion, show_without_focus, title_bar_double_click, under_cursor,
+    preferred_language, reduce_motion, reduce_transparency, show_without_focus,
+    title_bar_double_click, under_cursor,
 };
 pub use window_menu::add_window_menus;
 

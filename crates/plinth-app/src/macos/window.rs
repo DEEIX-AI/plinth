@@ -175,25 +175,54 @@ struct FrameObservers {
     views: [Retained<AnyObject>; 4],
 }
 
-struct WindowObserver(Retained<AnyObject>);
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: *const AnyObject;
+}
+
+/// 在注册通知的中心注销监听，窗口通知和系统辅助功能通知使用不同的中心。
+pub(crate) struct WindowObserver {
+    center: Retained<AnyObject>,
+    token: Retained<AnyObject>,
+}
 
 impl WindowObserver {
     fn new(name: &str, object: &AnyObject, on_change: impl Fn() + 'static) -> Option<Self> {
         let name = ns_string(name)?;
-        let block = RcBlock::new(move |_note: *mut AnyObject| on_change());
-        // SAFETY: 当前在主线程，`object` 是仍然存活的窗口或视图，`name` 是有效的 NSString。
-        // 这些 AppKit 通知在主线程发出，空队列使回调同步执行，通知中心复制并持有 block。
+        // SAFETY: 主线程获取默认通知中心，窗口和视图的通知在主线程同步发出。
+        let center = unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+        Self::observe(center, &name, Some(object), on_change)
+    }
+
+    pub(crate) fn display_options(on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        // SAFETY: 主线程读取 NSWorkspace 的通知中心和 AppKit 导出的常量。回调只投递事件。
         unsafe {
-            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let center = msg_send![workspace.as_ref()?, notificationCenter];
+            let name = NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification.as_ref()?;
+            Self::observe(center, name, None, on_change)
+        }
+    }
+
+    fn observe(
+        center: Retained<AnyObject>,
+        name: &AnyObject,
+        object: Option<&AnyObject>,
+        on_change: impl Fn() + 'static,
+    ) -> Option<Self> {
+        let block = RcBlock::new(move |_note: *mut AnyObject| on_change());
+        // SAFETY: name 是 NSString，object 是存活的窗口、视图或 nil，通知中心复制并持有 block。
+        // 空队列让回调在发送通知的线程执行，非窗口通知要求回调满足 Send + Sync。
+        unsafe {
             let queue: *mut AnyObject = std::ptr::null_mut();
             let token: Option<Retained<AnyObject>> = msg_send![
-                center,
-                addObserverForName: &*name,
+                &*center,
+                addObserverForName: name,
                 object: object,
                 queue: queue,
                 usingBlock: &*block
             ];
-            token.map(Self)
+            token.map(|token| Self { center, token })
         }
     }
 }
@@ -202,8 +231,7 @@ impl Drop for WindowObserver {
     fn drop(&mut self) {
         // SAFETY: 在主线程注销由通知中心返回、仍由本结构持有的监听对象。
         unsafe {
-            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
-            let () = msg_send![center, removeObserver: &*self.0];
+            let () = msg_send![&*self.center, removeObserver: &*self.token];
         }
     }
 }
@@ -533,6 +561,17 @@ pub fn reduce_motion() -> bool {
         workspace
             .as_ref()
             .is_some_and(|w| msg_send![w, accessibilityDisplayShouldReduceMotion])
+    }
+}
+
+/// 用户是否在系统的辅助功能设置中打开了「降低透明度」。
+pub fn reduce_transparency() -> bool {
+    // SAFETY: `NSWorkspace` 的 `sharedWorkspace` 和该只读属性都是公开 API，返回值先判空后使用。
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        workspace
+            .as_ref()
+            .is_some_and(|w| msg_send![w, accessibilityDisplayShouldReduceTransparency])
     }
 }
 

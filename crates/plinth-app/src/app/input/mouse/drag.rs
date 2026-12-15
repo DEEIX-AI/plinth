@@ -120,6 +120,10 @@ impl App {
                     self.drag_settings_card(x, y, grab);
                     true
                 }
+                Drag::SidebarTransparency { track, .. } => {
+                    self.drag_sidebar_transparency(track, x);
+                    true
+                }
                 Drag::StudioColorPicker { channel, rect } => {
                     self.theme_studio_picker_drag(channel, rect, x, y);
                     true
@@ -131,7 +135,17 @@ impl App {
                 self.settings.hover = part;
                 self.request_redraw();
             }
-            let on_bar = dragging || part.is_none() && self.settings_scrollbar_at(x, y).is_some();
+            let on_bar = if dragging {
+                matches!(
+                    self.pointer.drag,
+                    Drag::Scrollbar {
+                        bar: Scrollbar::Settings,
+                        ..
+                    }
+                )
+            } else {
+                part.is_none() && self.settings_scrollbar_at(x, y).is_some()
+            };
             self.set_hover(if on_bar {
                 Hover::Scrollbar(Scrollbar::Settings)
             } else {
@@ -509,7 +523,10 @@ impl App {
                 self.request_redraw();
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
-            Drag::None | Drag::SettingsCard { .. } | Drag::StudioColorPicker { .. } => {}
+            Drag::None
+            | Drag::SettingsCard { .. }
+            | Drag::SidebarTransparency { .. }
+            | Drag::StudioColorPicker { .. } => {}
         }
     }
 

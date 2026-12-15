@@ -501,6 +501,39 @@ fn emoji_are_rasterized_once_whatever_the_pen_position() {
 }
 
 #[test]
+fn fading_and_scaling_snapshots_preserve_glass_alpha() {
+    let white = Color::hex(0xffffff);
+    let mut renderer = Renderer::offscreen(40.0, 40.0, 1.0, white, None, None).unwrap();
+    let card = Rect::new(4.0, 4.0, 32.0, 32.0);
+    for scale in [1.0, 0.98] {
+        for (fade, alpha) in [(0.0, 194), (0.5, 224), (1.0, 255)] {
+            for transformed in [false, true] {
+                renderer.draw(|frame| {
+                    let shot = frame.snapshot(card);
+                    frame.clear_rect(frame.bounds(), white.alpha(0.76));
+                    if transformed {
+                        frame.blend_snapshot_transformed(
+                            &shot,
+                            (20.0, 20.0),
+                            (1.0, 0.0),
+                            scale,
+                            4.0,
+                            fade,
+                            frame.bounds(),
+                        );
+                    } else {
+                        frame.blend_snapshot(&shot, 4.0, fade, scale);
+                    }
+                });
+                let pixels = &renderer.image().unwrap().pixels;
+                assert_eq!(pixels[0], 0xc2c2_c2c2);
+                assert_eq!(pixels[20 * 40 + 20], alpha * 0x0101_0101);
+            }
+        }
+    }
+}
+
+#[test]
 fn blend_snapshot_transformed_anchors_pivot_and_respects_clip() {
     let bg = Color::hex(0x101010);
     let accent = Color::hex(0xee3322);
@@ -1237,4 +1270,71 @@ fn context_sliced_text_in_keeps_consistency_across_split_ranges() {
         whole_r.image().unwrap().pixels,
         split_r.image().unwrap().pixels
     );
+}
+
+#[test]
+fn clear_rect_and_with_translucent_render_grayscale_text_with_premultiplied_alpha() {
+    let bg = Color::hex(0x181818);
+    let mut renderer = Renderer::offscreen(160.0, 48.0, 1.0, bg, None, None).unwrap();
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    let tint = Color::hex(0x202020).alpha(0.15);
+    renderer.draw(|frame| {
+        let half = Rect::new(0.0, 0.0, 80.0, 48.0);
+        frame.clear_rect(half, tint);
+        frame.with_translucent(|frame| {
+            frame.text(
+                FontKind::Ui,
+                16.0,
+                8.0,
+                30.0,
+                "Sidebar",
+                Color::hex(0xffffff),
+                half,
+            );
+        });
+        // Opaque subpixel rendering resumes outside `with_translucent`.
+        frame.text(
+            FontKind::Ui,
+            16.0,
+            88.0,
+            30.0,
+            "Editor",
+            Color::hex(0xffffff),
+            Rect::new(80.0, 0.0, 80.0, 48.0),
+        );
+    });
+    let image = renderer.image().unwrap();
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut saw_translucent = false;
+    let mut saw_text_alpha_rise = false;
+    let base_alpha = (tint.a * 255.0).round() as u32;
+    for y in 0..h {
+        for x in 0..80 {
+            let p = image.pixels[y * w + x];
+            let (a, r, g, b) = (
+                (p >> 24) & 0xff,
+                (p >> 16) & 0xff,
+                (p >> 8) & 0xff,
+                p & 0xff,
+            );
+            assert!(
+                r <= a && g <= a && b <= a,
+                "non-premultiplied pixel {p:08x}"
+            );
+            assert_eq!(r, g, "subpixel fringe on translucent background {p:08x}");
+            assert_eq!(g, b, "subpixel fringe on translucent background {p:08x}");
+            if a < 0xff {
+                saw_translucent = true;
+            }
+            if a > base_alpha + 20 {
+                saw_text_alpha_rise = true;
+            }
+        }
+        for x in 80..w {
+            let p = image.pixels[y * w + x];
+            assert_eq!(p >> 24, 0xff);
+        }
+    }
+    assert!(saw_translucent);
+    assert!(saw_text_alpha_rise);
 }

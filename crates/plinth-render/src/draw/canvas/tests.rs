@@ -34,9 +34,8 @@ fn span_loops_match_the_single_pixel_functions() {
         assert_eq!(run(&|o| wide::mix_span(o, color, color >> 24)), want);
         let want: Vec<u32> = row.iter().map(|&p| mix(p, color, sa)).collect();
         assert_eq!(run(&|o| wide::mix_span(o, color, sa)), want);
-
-        let want: Vec<u32> = other.iter().map(|&s| lerp(s, color, a)).collect();
-        assert_eq!(run(&|o| wide::lerp_to_color(o, &other, color, a)), want);
+        let want: Vec<u32> = other.iter().map(|&s| mix(s, color, sa)).collect();
+        assert_eq!(run(&|o| wide::mix_from(o, &other, color, sa)), want);
 
         let want: Vec<u32> = (0..row.len()).map(|i| lerp(other[i], row[i], a)).collect();
         assert_eq!(run(&|o| wide::lerp_rows(o, &other, &row, a)), want);
@@ -90,7 +89,7 @@ fn reference_layer(
                 let d = channel(under, shift);
                 ((d * (256 - a) + s * a) >> 8) << shift
             };
-            out[y * w + x] = 0xff00_0000 | ch(16) | ch(8) | ch(0);
+            out[y * w + x] = ch(24) | ch(16) | ch(8) | ch(0);
         }
     }
     out
@@ -99,9 +98,9 @@ fn reference_layer(
 #[test]
 fn composite_matches_the_pixel_by_pixel_result() {
     let (w, h) = (41usize, 29usize);
-    let under = 0xff20_3040u32;
+    let under = 0xc220_3040u32;
     let layer: Vec<u32> = (0..w * h)
-        .map(|i| 0xff00_0000 | ((i as u32 * 7) & 0xff) << 16 | ((i as u32 * 13) & 0xff) << 8 | 0x55)
+        .map(|i| premultiply_argb((i as u32).wrapping_mul(0x496d_8355)))
         .collect();
     let area = IRect::new(0, 0, w as i32, h as i32);
     for opacity in [0.0, 0.25, 0.6, 1.0] {
@@ -113,7 +112,7 @@ fn composite_matches_the_pixel_by_pixel_result() {
                 for (i, (&got, &want)) in px.iter().zip(&expected).enumerate() {
                     // 缩放时纵向、横向分两步取整，每个通道最多相差 2。
                     let tolerance = if scale == 1.0 { 0 } else { 2 };
-                    for shift in [16, 8, 0] {
+                    for shift in [24, 16, 8, 0] {
                         let (g, e) = ((got >> shift) & 0xff, (want >> shift) & 0xff);
                         assert!(
                             g.abs_diff(e) <= tolerance,
@@ -800,4 +799,98 @@ fn finish_card_with_joined_tab_keeps_tab_and_flares_clean() {
         card_bg
     );
     assert_eq!(flush[(card.y0 - 1) as usize * w + 88usize], card_bg);
+}
+
+#[test]
+fn premultiplied_mix_blend_replace_and_paste_tinted_preserve_alpha() {
+    let assert_premul = |p: u32| {
+        let a = (p >> 24) & 0xff;
+        assert!(((p >> 16) & 0xff) <= a, "{p:08x}");
+        assert!(((p >> 8) & 0xff) <= a, "{p:08x}");
+        assert!((p & 0xff) <= a, "{p:08x}");
+    };
+
+    // Opaque dst remains bit-for-bit opaque.
+    let opaque_dst = 0xff30_6090;
+    let src = 0x80c0_4020;
+    let mixed = mix(opaque_dst, src, 128);
+    assert_eq!(mixed >> 24, 0xff);
+    for shift in [16, 8, 0] {
+        let s = (src >> shift) & 0xff;
+        let d = (opaque_dst >> shift) & 0xff;
+        assert_eq!((mixed >> shift) & 0xff, div255(s * 128 + d * (255 - 128)));
+    }
+
+    // Translucent premultiplied dst follows Porter-Duff source-over across all channels.
+    let dst_premul = premultiply_argb(0x4020_4080);
+    let over = blend(dst_premul, src, 255);
+    assert_premul(over);
+    let sa = div255(0x80 * 255);
+    let da = 255 - sa;
+    let want_a = div255(255 * sa + ((dst_premul >> 24) & 0xff) * da);
+    assert_eq!((over >> 24) & 0xff, want_a);
+    for shift in [16, 8, 0] {
+        let s = (src >> shift) & 0xff;
+        let d = (dst_premul >> shift) & 0xff;
+        assert_eq!((over >> shift) & 0xff, div255(s * sa + d * da));
+    }
+
+    // Blending onto fully transparent dst produces premultiplied src.
+    let on_clear = blend(0, 0x80ff_8040, 255);
+    assert_premul(on_clear);
+    assert_eq!(on_clear, premultiply_argb(0x80ff_8040));
+
+    // `replace_rect` writes premultiplied alpha directly without blending or forcing 0xff.
+    let mut px = vec![0xffff_ffffu32; 4 * 4];
+    let tint = premultiply_argb(0x241e_2228);
+    let mut c = canvas(&mut px, 4, 4);
+    c.replace_rect(IRect::new(1, 1, 2, 2), tint, ALL, None);
+    assert_eq!(px[0], 0xffff_ffff);
+    assert_eq!(px[4 + 1], tint);
+    assert_eq!(px[2 * 4 + 2], tint);
+    assert_premul(tint);
+
+    // `paste_tinted` preserves alpha on translucent pixels and matches `mix`.
+    let src_buf = vec![tint, 0xff10_2030, tint, 0xff40_5060];
+    let mut pasted = vec![0u32; 4];
+    let mut c = canvas(&mut pasted, 2, 2);
+    c.paste_tinted(IRect::new(0, 0, 2, 2), &src_buf, 0x8000_0000);
+    for (&got, &orig) in pasted.iter().zip(&src_buf) {
+        assert_premul(got);
+        assert_eq!(got, mix(orig, 0x8000_0000, 0x80));
+    }
+    assert!((pasted[0] >> 24) < 0xff);
+    assert_eq!(pasted[1] >> 24, 0xff);
+}
+
+#[test]
+fn finish_card_with_translucent_outer_bg_preserves_premultiplied_corners_and_opaque_interior() {
+    let (w, h) = (80usize, 60usize);
+    let card = IRect::new(16, 12, 48, 36);
+    let card_bg = 0xffff_ffffu32;
+    let outer_bg = 0x241e_2228u32;
+    let outer_premul = premultiply_argb(outer_bg);
+    let shadows = [RawShadow {
+        blur: 4.0,
+        offset_y: 1.0,
+        color: 0x3000_0000,
+        alpha: 0x30 as f32,
+    }];
+    let mut px = vec![outer_premul; w * h];
+    let mut c = canvas(&mut px, w, h);
+    c.rect(card, card_bg, ALL, None);
+    c.finish_card(card, 8.0, outer_bg, None, &shadows, ALL);
+
+    // Interior remains completely opaque card color.
+    assert_eq!(px[30 * w + 40], card_bg);
+    // Exterior corners remain translucent and every pixel satisfies premultiplied invariant.
+    assert!((px[0] >> 24) < 0xff);
+    assert_eq!(px[0], outer_premul);
+    assert!((px[card.y0 as usize * w + card.x0 as usize] >> 24) < 0xff);
+    for &p in &px {
+        let a = (p >> 24) & 0xff;
+        assert!(((p >> 16) & 0xff) <= a, "{p:08x}");
+        assert!(((p >> 8) & 0xff) <= a, "{p:08x}");
+        assert!((p & 0xff) <= a, "{p:08x}");
+    }
 }

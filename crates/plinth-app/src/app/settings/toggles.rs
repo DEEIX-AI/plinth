@@ -399,6 +399,9 @@ impl App {
     /// 当主依赖开关处于冲突状态（如严格模式开启、数学公式或 Mermaid 总开关关闭）时弱化显示从属项。
     pub(crate) fn setting_dimmed(&self, setting: Setting) -> bool {
         match setting {
+            #[cfg(target_os = "macos")]
+            Setting::SidebarVibrancy => self.window.reduce_transparency,
+            Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
             | Setting::MarkdownExtSuperSub
             | Setting::MarkdownExtWikiLinks
@@ -431,6 +434,7 @@ impl App {
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::UiAnimations => self.animations_on(),
+            Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::MarkdownHideSyntax => self.markdown_hide_syntax(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
@@ -580,6 +584,12 @@ impl App {
                 self.config.ui_hide_markdown_extension = Some(on);
             }
             Setting::UiAnimations => self.config.ui_animations = Some(on),
+            Setting::SidebarVibrancy => {
+                if self.setting_dimmed(setting) {
+                    return;
+                }
+                self.config.ui_sidebar_vibrancy = Some(on);
+            }
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::MarkdownHideSyntax => {

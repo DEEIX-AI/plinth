@@ -305,6 +305,21 @@ impl Config {
     const UI: &[Field<Self>] = &[
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
+        bool_field!("sidebarVibrancy", ui_sidebar_vibrancy),
+        Field {
+            key: "sidebarTransparency",
+            read: |config, value, name, problems| {
+                config.ui_sidebar_transparency = read_number(
+                    value,
+                    name,
+                    Config::SIDEBAR_TRANSPARENCY_RANGE,
+                    t!("config-label-sidebar-transparency"),
+                    problems,
+                )
+                .map(|value| value.round() as u8);
+            },
+            write: |config| config.ui_sidebar_transparency.map(|v| number(f32::from(v))),
+        },
         bool_field!("persistentTabs", ui_persistent_tabs),
         enum_field!("layoutPreset", ui_layout_preset, LayoutPreset, |name| t!(
             "config-layout-preset-invalid",

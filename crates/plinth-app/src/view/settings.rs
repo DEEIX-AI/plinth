@@ -128,27 +128,37 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let canvas = widgets::canvas_bg(p);
 
-    // 分为两栏：左侧用微冷导航灰底色，右侧用轻量纸面画布底色，使纯白设置卡片清晰浮起。
+    // 只有独立设置窗口的分类栏能透出系统模糊。浮层仍使用完整的圆角卡片。
     let nav_bg = widgets::sidebar_bg(p);
+    let glass = app.settings.standalone && app.sidebar_vibrancy_active();
     if app.settings.standalone {
-        frame.rect(layout.card, canvas);
-        frame.rect(layout.nav, nav_bg);
-        frame.rect(
-            Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-            widgets::hairline(p),
-        );
+        // 设置窗口跳过了整窗预填。即使主题用了半透明编辑器底色，内容区也要完全覆盖旧帧。
+        frame.rect(layout.card, canvas.over(p.frame_bg));
+        if glass {
+            frame.clear_rect(layout.nav, super::vibrancy_tint(app, nav_bg));
+        } else {
+            frame.rect(layout.nav, nav_bg);
+        }
     } else {
         frame.rounded(layout.card, canvas, RADIUS_CARD);
         let r = RADIUS_CARD;
         frame.rect_corners(layout.nav, nav_bg, [r, 0.0, 0.0, r], layout.card);
-        frame.rect(
-            Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-            widgets::hairline(p),
-        );
     }
+    frame.rect(
+        Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
+        widgets::hairline(p),
+    );
 
-    let search_caret = draw_search(app, frame, layout);
-    draw_nav(app, frame, layout);
+    let mut draw_sidebar = |frame: &mut Frame<'_>| {
+        let caret = draw_search(app, frame, layout);
+        draw_nav(app, frame, layout);
+        caret
+    };
+    let search_caret = if glass {
+        frame.with_translucent(draw_sidebar)
+    } else {
+        draw_sidebar(frame)
+    };
     draw_header(app, frame, layout);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
@@ -723,6 +733,12 @@ fn draw_row(
                     clip,
                 );
             }
+            None
+        }
+        SettingControl::Slider => {
+            frame.with_opacity(if dimmed { 0.42 } else { 1.0 }, |frame| {
+                widgets::transparency_slider(app, frame, row.control, clip);
+            });
             None
         }
         SettingControl::Stepper => widgets::stepper(app, frame, row.control, row.setting, clip),

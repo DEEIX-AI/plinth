@@ -259,6 +259,8 @@ impl App {
                     | SettingsPart::FontMenu(_)
                     | SettingsPart::Field(_)
                     | SettingsPart::Segment(..)
+                    | SettingsPart::SidebarTransparency
+                    | SettingsPart::SidebarTransparencyReset
                     | SettingsPart::Decrease(_)
                     | SettingsPart::Increase(_)
                     | SettingsPart::Copy(_)

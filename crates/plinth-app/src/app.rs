@@ -165,6 +165,9 @@ pub enum UserEvent {
     /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TrafficLightsMoved,
+    /// 系统辅助功能的显示选项已变化。
+    #[cfg(target_os = "macos")]
+    AccessibilityDisplayChanged,
     /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
     /// 提示框依附于窗口。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -745,6 +748,11 @@ enum Drag {
         side: usize,
         unit: diff::SelectUnit,
         origin: (usize, usize),
+    },
+    /// 只预览透明度，松开鼠标后再保存。
+    SidebarTransparency {
+        track: Rect,
+        value: u8,
     },
     /// 在主题工作室的拾色器色域面或滑条内拖动选色。
     StudioColorPicker {

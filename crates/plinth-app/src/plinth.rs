@@ -177,6 +177,8 @@ pub struct Shared {
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
     count: Cell<usize>,
     requests: RefCell<Vec<Request>>,
+    /// 独立设置窗口正在拖动的毛玻璃透明度，松手或取消后清空。
+    pub(crate) sidebar_transparency_preview: Cell<Option<u8>>,
     /// 文件树里剪切的各项：剪贴板里还是这些文件时，粘贴到文件树是把它们移过去（之后清掉）。
     ///
     /// 在一个窗口里剪切、到另一个窗口里粘贴也是移动，所以各窗口共用。
@@ -529,7 +531,15 @@ impl Plinth {
             self.settings = None;
         }
         self.drop_closed();
+        let preview = self
+            .settings
+            .as_ref()
+            .and_then(|slot| slot.app.dragged_sidebar_transparency());
+        let preview_changed = self.shared.sidebar_transparency_preview.replace(preview) != preview;
         for slot in &mut self.windows {
+            if preview_changed {
+                slot.app.request_redraw();
+            }
             slot.app.finish_waiting();
         }
         let exit = self.advance_quit();

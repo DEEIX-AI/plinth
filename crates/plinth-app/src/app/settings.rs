@@ -223,7 +223,8 @@ impl App {
         self.settings_cancel_field();
         self.cancel_key_edit();
         self.clear_theme_preview();
-        if self.settings_dragging() {
+        if self.settings_dragging() || matches!(self.pointer.drag, Drag::SidebarTransparency { .. })
+        {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
@@ -266,6 +267,54 @@ impl App {
         } else {
             self.request_redraw();
         }
+    }
+
+    pub(crate) fn dragged_sidebar_transparency(&self) -> Option<u8> {
+        match self.pointer.drag {
+            Drag::SidebarTransparency { value, .. }
+                if self.settings.open && self.sidebar_vibrancy_on() =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+
+    /// 没有手动指定时，深色主题多留一层底色，保持浅色文字的对比度。
+    pub(crate) fn sidebar_transparency(&self) -> u8 {
+        let preview = if self.settings.open {
+            self.dragged_sidebar_transparency()
+        } else {
+            self.link.shared.sidebar_transparency_preview.get()
+        };
+        preview
+            .or(self.config.ui_sidebar_transparency)
+            .unwrap_or(if self.palette.dark { 60 } else { 76 })
+            .min(100)
+    }
+
+    pub(super) fn drag_sidebar_transparency(&mut self, track: Rect, x: f32) {
+        let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
+        let value = (fraction * 100.0).round() as u8;
+        let drag = Drag::SidebarTransparency { track, value };
+        if self.pointer.drag != drag {
+            self.pointer.drag = drag;
+            self.settings.scroll_base = None;
+            self.request_redraw();
+        }
+    }
+
+    pub(super) fn set_sidebar_transparency(&mut self, value: Option<u8>) {
+        if !self.sidebar_vibrancy_on() || self.config.ui_sidebar_transparency == value {
+            return;
+        }
+        // 只点了一下当前滑块时，保持原本随主题变化的默认值。
+        if value == Some(self.sidebar_transparency()) {
+            return;
+        }
+        self.config.ui_sidebar_transparency = value;
+        self.save_config();
+        self.request_redraw();
     }
 
     /// 返回设置浮层中窗口坐标 (`x`, `y`) 处的部件。
@@ -337,6 +386,16 @@ impl App {
                 None
             }
             SettingsPart::Action(Setting::DarkTheme) if self.theme_choice == ThemeChoice::Light => {
+                None
+            }
+            SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset
+                if !self.sidebar_vibrancy_on() =>
+            {
+                None
+            }
+            SettingsPart::SidebarTransparencyReset
+                if self.config.ui_sidebar_transparency.is_none() =>
+            {
                 None
             }
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,

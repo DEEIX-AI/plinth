@@ -220,10 +220,22 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
-    if app.focus_chrome_dimmed() {
-        frame.with_opacity(0.18, |frame| draw(app, frame));
+    let top_bar_inside_card = app.layout.card.w > 0.0
+        && app.layout.top_bar.y >= app.layout.card.y
+        && app.layout.top_bar.bottom() <= app.layout.card.bottom();
+    let translucent =
+        app.sidebar_vibrancy_active() && app.layout.card.w > 0.0 && !top_bar_inside_card;
+    let paint = |app: &mut App, frame: &mut Frame<'_>| {
+        if app.focus_chrome_dimmed() {
+            frame.with_opacity(0.18, |frame| draw(app, frame));
+        } else {
+            draw(app, frame);
+        }
+    };
+    if translucent {
+        frame.with_translucent(|frame| paint(app, frame));
     } else {
-        draw(app, frame);
+        paint(app, frame);
     }
 }
 
@@ -462,7 +474,8 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         crate::view::workspace_sidebar_bg(app)
     };
-    if !app.editor.tabs().is_empty() {
+    // 卡片外的磨砂底色已在 view::draw 中铺好。专注模式仅淡化其上的控件。
+    if inside_card || !card || !app.sidebar_vibrancy_active() {
         frame.rect(app.layout.top_bar, strip_bg);
     }
 
@@ -1295,12 +1308,13 @@ pub(in crate::view) fn draw_tab_close(
 /// 点击或打开第二个文档后自动展开为完整标签栏。
 fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
-    let strip_bg = if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
-        crate::view::workspace_sidebar_bg(app)
+    if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
+        if !app.sidebar_vibrancy_active() {
+            frame.rect(app.layout.top_bar, crate::view::workspace_sidebar_bg(app));
+        }
     } else {
-        p.editor_bg
-    };
-    frame.rect(app.layout.top_bar, strip_bg);
+        frame.rect(app.layout.top_bar, p.editor_bg);
+    }
     app.tabs.list = None;
     app.hits.tabs.clear();
 

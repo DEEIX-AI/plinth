@@ -186,7 +186,11 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.reveal_outline_current();
     // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
-    frame.rect_clipped(section, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+    if crate::view::sidebar_backdrop_translucent(app) {
+        frame.clear_rect_clipped(section, crate::view::sidebar_vibrancy_tint(app), clip);
+    } else {
+        frame.rect_clipped(section, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+    }
     frame.rect_clipped(
         Rect::new(section.x, section.y, section.w, 1.0),
         p.separator,
@@ -395,7 +399,12 @@ fn draw_note_headings(
                     list,
                 );
             } else {
-                frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
+                let fill = if crate::view::sidebar_backdrop_translucent(app) {
+                    p.sidebar_selected()
+                } else {
+                    over(side_bg, p.sidebar_selected())
+                };
+                frame.rect_clipped(pill, fill, 5.0, list);
                 if focused {
                     let ring = pill.inset(0.625, 0.625);
                     let outline_path =
@@ -405,7 +414,13 @@ fn draw_note_headings(
                 }
             }
         } else if hovered {
-            frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
+            let fill =
+                if !app.in_document_outline() && crate::view::sidebar_backdrop_translucent(app) {
+                    p.tab_strip_hover()
+                } else {
+                    over(side_bg, p.tab_strip_hover())
+                };
+            frame.rect_clipped(pill, fill, 5.0, list);
         }
 
         let x = list.x + row.inset;

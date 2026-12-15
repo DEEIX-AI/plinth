@@ -157,6 +157,7 @@ pub(super) fn control_rect(
             (w, SETTINGS_CONTROL_H)
         }
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
+        SettingControl::Slider => (260.0, SETTINGS_CONTROL_H),
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
@@ -173,6 +174,49 @@ pub(super) fn control_rect(
         w,
         h,
     )
+}
+
+/// 百分比滑杆：滑块中心的移动范围、数值和恢复默认按钮。
+pub(crate) struct SliderParts {
+    pub track: Rect,
+    pub value: Rect,
+    pub reset: Rect,
+}
+
+impl SliderParts {
+    pub const RADIUS: f32 = 8.0;
+
+    pub fn knob_x(&self, value: u8) -> f32 {
+        self.track.x + self.track.w * f32::from(value) / 100.0
+    }
+
+    /// 抓住滑块边缘时保留按下点相对圆心的偏移。点在轨道上则直接跳到指针位置。
+    pub fn drag_track(&self, x: f32, value: u8) -> Rect {
+        let grab = x - self.knob_x(value);
+        let mut track = self.track;
+        if grab.abs() <= Self::RADIUS {
+            track.x += grab;
+        }
+        track
+    }
+
+    pub fn new(control: Rect) -> Self {
+        let reset_w = 68.0_f32.min(control.w * 0.35);
+        let value_w = 46.0_f32.min(control.w * 0.25);
+        let reset = Rect::new(control.right() - reset_w, control.y, reset_w, control.h);
+        let value = Rect::new(reset.x - value_w, control.y, value_w, control.h);
+        let track = Rect::new(
+            control.x + Self::RADIUS,
+            control.y,
+            (value.x - control.x - 2.0 * Self::RADIUS).max(1.0),
+            control.h,
+        );
+        Self {
+            track,
+            value,
+            reset,
+        }
+    }
 }
 
 /// 加减控件：左右两个按钮，中间是数值。

@@ -82,6 +82,21 @@ pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
     }
 }
 
+/// 侧栏原生毛玻璃底衬启用时，叠加在系统实时模糊之上的半透明磨砂着色。
+pub(crate) fn sidebar_vibrancy_tint(app: &App) -> Color {
+    vibrancy_tint(app, workspace_sidebar_bg(app))
+}
+
+/// 只调节主题底色的遮盖程度，100% 时仍保留系统原生模糊。
+fn vibrancy_tint(app: &App, base: Color) -> Color {
+    base.alpha(f32::from(100 - app.sidebar_transparency()) / 100.0)
+}
+
+/// 固定侧栏当前是否正绘制在原生毛玻璃底衬之上（浮出的 `peek` 抽屉仍保持不透明）。
+pub(crate) fn sidebar_backdrop_translucent(app: &App) -> bool {
+    app.sidebar_vibrancy_active() && !app.panels.sidebar.peek
+}
+
 fn editor_sheet(l: &crate::layout::Layout) -> Rect {
     if l.view_header.h > 0.0 {
         Rect::new(
@@ -292,8 +307,43 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.frame.backdrop.clear();
     }
     app.hits.clear();
-    frame.base(&base(app));
     let layout = app.layout;
+    if app.sidebar_vibrancy_active() {
+        let tint = sidebar_vibrancy_tint(app);
+        if layout.card.w > 0.0 && layout.card.h > 0.0 {
+            let win = layout.window;
+            let card = layout.card;
+            let strips = [
+                Rect::new(win.x, win.y, (card.x - win.x).max(0.0), win.h),
+                Rect::new(card.x, win.y, card.w, (card.y - win.y).max(0.0)),
+                Rect::new(
+                    card.right(),
+                    win.y,
+                    (win.right() - card.right()).max(0.0),
+                    win.h,
+                ),
+                Rect::new(
+                    card.x,
+                    card.bottom(),
+                    card.w,
+                    (win.bottom() - card.bottom()).max(0.0),
+                ),
+            ];
+            for strip in strips {
+                frame.clear_rect(strip, tint);
+            }
+            // cover_next_frame 跳过整窗预填。按普通模式的底色顺序合成，避免半透明主题混入旧帧。
+            let shell = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+            frame.rect(card, app.palette.editor_bg.over(shell));
+        } else {
+            frame.base(&base(app));
+            if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
+                frame.clear_rect(layout.sidebar, tint);
+            }
+        }
+    } else {
+        frame.base(&base(app));
+    }
     app.panels.tree.overflow = tree_overflow(app, frame);
     app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
 
@@ -311,7 +361,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.track_tree_motion();
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-        draw_sidebar(app, frame);
+        if sidebar_backdrop_translucent(app) {
+            frame.with_translucent(|frame| draw_sidebar(app, frame));
+        } else {
+            draw_sidebar(app, frame);
+        }
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
@@ -363,18 +417,26 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
     let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
     let focus_dim = !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open;
-    if focus_dim {
-        frame.with_opacity(0.18, |frame| draw_app_menu_button(app, frame));
-    } else {
-        draw_app_menu_button(app, frame);
-    }
-    let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
-    if sidebar_opacity > 0.005 {
-        if sidebar_opacity < 0.999 {
-            frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
+    let draw_chrome_buttons = |frame: &mut Frame<'_>| {
+        if focus_dim {
+            frame.with_opacity(0.18, |frame| draw_app_menu_button(app, frame));
         } else {
-            draw_sidebar_button(app, frame);
+            draw_app_menu_button(app, frame);
         }
+        let sidebar_opacity =
+            app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
+        if sidebar_opacity > 0.005 {
+            if sidebar_opacity < 0.999 {
+                frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
+            } else {
+                draw_sidebar_button(app, frame);
+            }
+        }
+    };
+    if app.sidebar_vibrancy_active() {
+        frame.with_translucent(draw_chrome_buttons);
+    } else {
+        draw_chrome_buttons(frame);
     }
     draw_window_controls(app, frame);
     draw_status(app, frame);
@@ -620,7 +682,11 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         }
         return;
     }
-    let bg = workspace_sidebar_bg(app);
+    let bg = if app.sidebar_vibrancy_active() {
+        sidebar_vibrancy_tint(app)
+    } else {
+        workspace_sidebar_bg(app)
+    };
     let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
     let joined = if joined_tabs {
         app.editor.active.and_then(|active_idx| {

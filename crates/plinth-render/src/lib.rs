@@ -894,6 +894,16 @@ impl Renderer {
         false
     }
 
+    /// 设置窗口呈现层是否不透明（macOS 启用侧栏毛玻璃时需设为 `false` 以透出窗口后方的模糊背景）。
+    pub fn set_window_opaque(&mut self, opaque: bool) {
+        #[cfg(all(feature = "window", target_os = "macos"))]
+        if let Target::Window(_, presenter) = &mut self.target {
+            self.stale |= presenter.set_opaque(opaque);
+        }
+        #[cfg(not(all(feature = "window", target_os = "macos")))]
+        let _ = opaque;
+    }
+
     /// 切换硬件光标层的显隐（macOS 窗口呈现器下直接切换 `CALayer.hidden`，无需重画画面）。
     pub fn set_hardware_caret_visible(&mut self, visible: bool) {
         self.caret_visible = visible;
@@ -1230,7 +1240,7 @@ impl Renderer {
     /// 在透明底上离屏绘制一张 `width`×`height`（逻辑像素）的小图，按当前缩放系数绘制，
     /// 用于生成系统菜单图标。
     ///
-    /// 画布不保存透明度，因此 `paint` 会执行两次（一次黑底、一次白底），再逐像素还原透明度。
+    /// 为兼容依赖不透明底色的绘制操作，`paint` 会执行两次（一次黑底、一次白底），再逐像素还原透明度。
     /// 返回的像素已预乘透明度。
     pub fn draw_transparent(
         &mut self,

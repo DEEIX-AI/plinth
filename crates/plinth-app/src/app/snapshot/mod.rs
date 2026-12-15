@@ -467,6 +467,16 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
         SettingsPart::SearchClear => layout.search_clear.unwrap(),
+        SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset => {
+            let slider = crate::layout::SliderParts::new(
+                layout.row(Setting::SidebarTransparency).unwrap().control,
+            );
+            if part == SettingsPart::SidebarTransparency {
+                slider.track
+            } else {
+                slider.reset
+            }
+        }
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
         SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],

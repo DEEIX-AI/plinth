@@ -264,6 +264,18 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
                 ),
                 b(
+                    "sidebarVibrancy",
+                    true,
+                    "Enable frosted glass for the workspace sidebar, window frame, and settings sidebar on macOS (disabled in full screen or when Reduce Transparency is on). 在 macOS 上为工作区侧栏、窗口外缘和设置侧栏启用毛玻璃效果，全屏或开启系统「降低透明度」时自动关闭。",
+                ),
+                n(
+                    "sidebarTransparency",
+                    ConfigValueKind::Integer,
+                    None,
+                    Config::SIDEBAR_TRANSPARENCY_RANGE,
+                    "Frosted glass transparency on macOS (0–100%, defaults to 76% in light themes and 60% in dark themes). macOS 毛玻璃透明度（0–100%，浅色主题默认 76%，深色主题默认 60%）。",
+                ),
+                b(
                     "persistentTabs",
                     false,
                     "Always keep the tab bar visible even for a single open document. 始终显示标签栏。",

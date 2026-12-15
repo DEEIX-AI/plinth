@@ -477,7 +477,7 @@ impl Canvas<'_> {
             radius: r,
             joined,
         };
-        let outer_opaque = outer_bg | 0xff00_0000;
+        let outer_premul = premultiply_argb(outer_bg);
         let flat_inset = n + side_spread;
         let max_offset = shadows.iter().map(|s| s.offset_y).fold(0.0_f32, f32::max);
         let max_blur = shadows.iter().map(|s| s.blur).fold(0.0_f32, f32::max);
@@ -529,8 +529,8 @@ impl Canvas<'_> {
                             };
                             if cov > 0 {
                                 let ext =
-                                    composite_shadows(outer_opaque, shape, shadows, px, py, 255);
-                                *p = mix(*p, ext, cov);
+                                    composite_shadows(outer_premul, shape, shadows, px, py, 255);
+                                *p = mix_premul(*p, ext, cov);
                             }
                         } else {
                             let cov = ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0)

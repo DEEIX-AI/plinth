@@ -126,7 +126,15 @@ impl App {
                 _ => {}
             }
         }
+        let transparency = self.dragged_sidebar_transparency();
         self.pointer.drag = Drag::None;
+        if let Some(value) = transparency {
+            if button == MouseButton::Left {
+                self.set_sidebar_transparency(Some(value));
+            }
+            self.refresh_pointer_hover();
+            self.request_redraw();
+        }
         if button == MouseButton::Left && was_studio_picker {
             self.theme_studio_picker_end_drag();
         }

@@ -150,6 +150,8 @@ impl Setting {
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
             Setting::WordCountUnit => t!("settings-status-bar-word-count-display"),
             Setting::UiAnimations => t!("settings-ui-animations"),
+            Setting::SidebarVibrancy => t!("settings-sidebar-vibrancy"),
+            Setting::SidebarTransparency => t!("settings-sidebar-transparency"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
             Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
             Setting::CornerQuotes => t!("settings-corner-quotes"),
@@ -412,6 +414,7 @@ impl Setting {
             Setting::MarkdownDiagramCollapseTall => {
                 Some(t!("settings-markdown-diagram-collapse-tall-desc"))
             }
+            Setting::SidebarVibrancy => Some(t!("settings-sidebar-vibrancy-desc")),
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
@@ -513,6 +516,7 @@ impl Setting {
             | Setting::LineHeight
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing => SettingControl::Stepper,
+            Setting::SidebarTransparency => SettingControl::Slider,
             Setting::WorkspaceImageFolder
             | Setting::ImageFolder
             | Setting::ImageName
@@ -582,6 +586,7 @@ impl Setting {
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::UiAnimations
+            | Setting::SidebarVibrancy
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
             | Setting::AttributionEnabled

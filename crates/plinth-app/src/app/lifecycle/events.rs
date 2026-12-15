@@ -167,6 +167,13 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 crate::macos::capture_inserted_text(&window);
                 crate::macos::capture_left_click_count(&window);
+                self.link.display_options = self.link.proxy.clone().and_then(|proxy| {
+                    crate::macos::WindowObserver::display_options(move || {
+                        let _ = proxy.send_event(UserEvent::AccessibilityDisplayChanged);
+                    })
+                });
+                self.window.reduce_transparency = crate::macos::reduce_transparency();
+                self.window.vibrancy = Default::default();
             }
 
             // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -483,17 +490,17 @@ impl ApplicationHandler<UserEvent> for App {
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
                 if self.touch_blocks_mouse() => {}
-            // 窗口在光标所在位置被其他窗口遮挡时不响应移动，悬停状态按光标离开处理。
-            WindowEvent::CursorMoved { .. } if !self.under_cursor() => self.cursor_left(),
             WindowEvent::CursorMoved { position, .. } => {
-                self.frame.frame_log.pointer_moved();
-                self.pointer.cursor_inside = true;
                 let scale = self
                     .frame
                     .renderer
                     .as_ref()
                     .map_or(1.0, Renderer::scale_factor);
-                self.on_mouse_move(position.x as f32 / scale, position.y as f32 / scale);
+                self.window_cursor_moved(
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
+                    self.under_cursor(),
+                );
             }
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             #[cfg(target_os = "macos")]
@@ -639,6 +646,11 @@ impl App {
             UserEvent::TrafficLightsMoved => {
                 self.place_traffic_lights();
                 self.relayout();
+                self.request_redraw();
+            }
+            #[cfg(target_os = "macos")]
+            UserEvent::AccessibilityDisplayChanged => {
+                self.window.reduce_transparency = crate::macos::reduce_transparency();
                 self.request_redraw();
             }
             UserEvent::OpenSettings => self.open_settings(),

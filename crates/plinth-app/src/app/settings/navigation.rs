@@ -215,6 +215,15 @@ impl App {
 
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
+            SettingControl::Slider => {
+                let value = self.sidebar_transparency();
+                let next = if forward {
+                    (value + 1).min(100)
+                } else {
+                    value.saturating_sub(1)
+                };
+                self.set_sidebar_transparency(Some(next));
+            }
             SettingControl::Segmented => {
                 let Some(labels) = setting.segmented_labels() else {
                     return;
@@ -245,7 +254,7 @@ impl App {
     }
 
     /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
+    /// 滑杆恢复默认，步进器和主题项向前一步，版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
     /// 搜索框。
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
@@ -260,6 +269,7 @@ impl App {
             SettingControl::CopyValue => self.settings_copy_value(setting),
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Segmented => self.settings_step(true),
+            SettingControl::Slider => self.set_sidebar_transparency(None),
             SettingControl::Search => self.focus = Focus::KeySearch,
         }
     }

@@ -68,6 +68,10 @@ pub enum SettingsPart {
     KeySave,
     /// 存在冲突或纯打字键警告时的「取消」。
     KeyCancel,
+    /// 毛玻璃透明度滑杆。
+    SidebarTransparency,
+    /// 恢复随主题变化的毛玻璃透明度。
+    SidebarTransparencyReset,
     /// 数值的减号。
     Decrease(Setting),
     /// 数值的加号。
@@ -799,6 +803,16 @@ impl SettingsLayout {
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
             SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
+            }
+            SettingControl::Slider => {
+                let parts = SliderParts::new(row.control);
+                if parts.reset.contains(x, y) {
+                    Some(SettingsPart::SidebarTransparencyReset)
+                } else if x < parts.value.x {
+                    Some(SettingsPart::SidebarTransparency)
+                } else {
+                    None
+                }
             }
             SettingControl::Stepper => {
                 let parts = StepperParts::new(row.control);

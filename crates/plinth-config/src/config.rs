@@ -56,6 +56,12 @@ pub struct Config {
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
     pub ui_animations: Option<bool>,
+    /// macOS 上是否为工作区侧栏、窗口外缘和设置侧栏启用原生毛玻璃效果。
+    ///
+    /// 默认开启。全屏或系统开启「降低透明度」时自动关闭，退出后恢复原有偏好。
+    pub ui_sidebar_vibrancy: Option<bool>,
+    /// macOS 毛玻璃透明度（百分比），未指定时跟随主题，浅色 76%，深色 60%。
+    pub ui_sidebar_transparency: Option<u8>,
     /// 是否始终显示标签栏（开启后即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档）。
     pub ui_persistent_tabs: Option<bool>,
     /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
@@ -456,6 +462,8 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上下限为经验值。
     pub const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=24.0;
+    /// 毛玻璃透明度的合法范围（百分比）。
+    pub const SIDEBAR_TRANSPARENCY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
     /// 界面缩放的合法范围（百分比）。
     ///
     /// 下限时 13 点的界面文字约为 9 点，仍可辨认；上限时 4K 屏幕在系统缩放为 100% 的情况下，

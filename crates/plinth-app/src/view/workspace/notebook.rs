@@ -20,7 +20,11 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     let clip = app.layout.sidebar;
     if clip.y < 0.5 {
         let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
-        frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+        if crate::view::sidebar_backdrop_translucent(app) {
+            frame.clear_rect_clipped(top_bar, crate::view::sidebar_vibrancy_tint(app), clip);
+        } else {
+            frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
+        }
     }
 
     if nav.outline.w > 0.0 {
@@ -142,7 +146,11 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
-        let fill = over(side_bg, p.sidebar_search_bg(hovered));
+        let fill = if crate::view::sidebar_backdrop_translucent(app) {
+            p.sidebar_search_bg(hovered)
+        } else {
+            over(side_bg, p.sidebar_search_bg(hovered))
+        };
         frame.rect_clipped(search, fill, 8.0, clip);
         let cy = center(search).1;
         let icon_color = if hovered { p.text } else { p.text_dim };
@@ -275,7 +283,11 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 .map(|e| e.path.as_path())
         })
         .flatten();
-    let active_fill = over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }));
+    let active_fill = if crate::view::sidebar_backdrop_translucent(app) {
+        p.accent.alpha(if p.dark { 0.24 } else { 0.16 })
+    } else {
+        over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }))
+    };
     let active_text = if p.dark {
         over(p.text, p.accent.alpha(0.35))
     } else {
@@ -493,6 +505,14 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             footer,
             side_bg,
             [0.0, 0.0, RADIUS_ISLAND, RADIUS_ISLAND],
+            clip,
+        );
+    } else if crate::view::sidebar_backdrop_translucent(app) {
+        frame.clear_rect_clipped(footer, crate::view::sidebar_vibrancy_tint(app), clip);
+        frame.rect_clipped(
+            Rect::new(footer.x, footer.y, footer.w, 1.0),
+            p.separator,
+            0.0,
             clip,
         );
     } else {

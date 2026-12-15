@@ -17,15 +17,85 @@ fn full_redraw_forced() -> bool {
 const BENCH_PREVIEW_STEP: f32 = 60.0;
 
 impl App {
+    /// 系统「降低透明度」优先于应用偏好，全屏等临时状态不改变开关的显示。
+    pub(crate) fn sidebar_vibrancy_on(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            !self.window.reduce_transparency && self.config.ui_sidebar_vibrancy != Some(false)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// 绘制期间只读本帧已应用的状态，避免逐行查询系统或在一帧内混用两种背景。
+    pub(crate) fn sidebar_vibrancy_active(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.window.vibrancy.is_active()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn wants_sidebar_vibrancy(&self) -> bool {
+        let l = &self.layout;
+        // 独立设置窗口始终有分类栏，与工作区侧栏的展开状态无关。
+        let exposed = if self.settings.standalone {
+            l.window.w > 0.0 && l.window.h > 0.0
+        } else if l.card.w > 0.0 && l.card.h > 0.0 {
+            // 侧栏收起后，连体标签仍露出顶部条带，单文档和胶囊标签则贴满窗口。
+            l.card != l.window
+        } else {
+            l.sidebar.right() > 0.0 && !self.panels.sidebar.peek
+        };
+        exposed
+            && !self.unseen()
+            && !self.frame.bench.silent()
+            && self.sidebar_vibrancy_on()
+            && self.sidebar_transparency() > 0
+            && !self.is_fullscreen()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_sidebar_vibrancy(&mut self, renderer: &mut Renderer) {
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        if self.link.display_options.is_none() {
+            self.window.reduce_transparency = crate::macos::reduce_transparency();
+        }
+        let requested = self.wants_sidebar_vibrancy();
+        let previous = self.sidebar_vibrancy_active();
+        self.window.vibrancy.set_visible(window, requested);
+        let active = self.sidebar_vibrancy_active();
+        if previous != active {
+            self.frame.backdrop.clear();
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+        }
+        renderer.set_window_opaque(!active);
+    }
+
     /// 向渲染器声明下一帧的底色矩形（`view::base`），使其随窗口背景色一趟绘制。
     pub(in crate::app) fn declare_base(&mut self, renderer: &mut plinth_render::Renderer) {
+        #[cfg(target_os = "macos")]
+        self.sync_sidebar_vibrancy(renderer);
         if self.settings.standalone {
             renderer.cover_next_frame(self.layout.window);
             return;
         }
         let (window, scale) = (self.layout.window, renderer.scale_factor());
-        if self.settings_reuses_base(window, scale) {
-            // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
+        if self.settings_reuses_base(window, scale)
+            || (self.sidebar_vibrancy_active()
+                && self.layout.card.w > 0.0
+                && self.layout.card.h > 0.0)
+        {
+            // 滚动设置页或卡片模式毛玻璃全窗自绘底色时，无需渲染器先预填整窗不透明背景。
             renderer.cover_next_frame(window);
         } else {
             renderer.base_next_frame(&view::base(self));

@@ -42,10 +42,10 @@ wide! {
 }
 
 wide! {
-    /// 让 `out` 的每个像素等于 `src` 的对应像素按权重 `a` 向 `color` 过渡的结果，见 [`lerp`]。
-    fn lerp_to_color(out: &mut [u32], src: &[u32], color: u32, a: u32) {
+    /// 按透明度 `sa` 把 `color` 的颜色叠到 `src` 的每个像素上并写入 `out`，见 [`mix`]。
+    fn mix_from(out: &mut [u32], src: &[u32], color: u32, sa: u32) {
         for (p, &s) in out.iter_mut().zip(src) {
-            *p = lerp(s, color, a);
+            *p = mix(s, color, sa);
         }
     }
 }

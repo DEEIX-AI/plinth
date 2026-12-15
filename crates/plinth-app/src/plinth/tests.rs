@@ -35,6 +35,12 @@ impl Plinth {
         self.settle()
     }
 
+    /// 建立与来源窗口同步配置的独立设置窗口，留给测试接入离屏渲染器。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn settings_for_test(&mut self, from: WindowKey, page: SettingsPage) -> &mut App {
+        self.prepare_settings(from, Some(page)).unwrap()
+    }
+
     /// 测试用：返回打开 `targets` 的窗口，语义见 `window_for`。
     pub(crate) fn window_for_test(
         &mut self,
