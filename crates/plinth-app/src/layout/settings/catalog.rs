@@ -1020,17 +1020,17 @@ impl Setting {
 
 // 简单开关只登记一次键名、默认值和双语文案。页面仍决定呈现顺序。
 macro_rules! file_switches {
-    ($($name:ident => $field:ident, $default:literal, $label:literal, $desc:literal;)*) => {
+    ($($name:ident => $field:ident, $default:literal, $label:expr, $desc:expr;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum FileSwitch { $($name,)* }
 
         impl FileSwitch {
             pub(super) fn label(self) -> &'static str {
-                match self { $(Self::$name => t!($label),)* }
+                match self { $(Self::$name => $label,)* }
             }
 
             pub(super) fn description(self) -> &'static str {
-                match self { $(Self::$name => t!($desc),)* }
+                match self { $(Self::$name => $desc,)* }
             }
 
             pub(crate) fn enabled(self, config: &plinth_config::Config) -> bool {
@@ -1045,8 +1045,8 @@ macro_rules! file_switches {
 }
 
 file_switches! {
-    HotExit => hot_exit, true, "settings-hot-exit", "settings-hot-exit-desc";
-    ConfirmClose => confirm_close, false, "settings-confirm-close", "settings-confirm-close-desc";
-    RememberRecentFiles => remember_recent_files, true, "settings-remember-recent-files", "settings-remember-recent-files-desc";
-    InsertFinalNewline => insert_final_newline, false, "settings-insert-final-newline", "settings-insert-final-newline-desc";
+    HotExit => hot_exit, true, t!("settings-hot-exit"), t!("settings-hot-exit-desc");
+    ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
+    RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
+    InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
 }
