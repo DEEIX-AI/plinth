@@ -762,6 +762,8 @@ pub fn plan_enter(
     let below = (insert_line + 1..rope.len_lines()).map(|l| line_text(rope, l));
     let changes = if shift || (outdent == 0 && !edit.text.contains('\n')) {
         Vec::new()
+    } else if insert_line == from_line && edit.before == 0 {
+        enter::renumber_after_split(&before, item, below)
     } else {
         enter::renumber(item, below)
     };
@@ -776,14 +778,14 @@ pub fn plan_enter(
     text.push_str(trailing);
     let generated_len = text.len();
     let mut end_byte = b_byte;
-    for (i, range, number) in changes {
+    for (i, range, replacement) in changes {
         let line_start = rope.line_to_byte(insert_line + 1 + i);
         text.push_str(
             &rope
                 .byte_slice(end_byte..line_start + range.start)
                 .to_string(),
         );
-        text.push_str(&number.to_string());
+        text.push_str(&replacement);
         end_byte = line_start + range.end;
     }
     let (a, b) = (rope.byte_to_char(a_byte), rope.byte_to_char(end_byte));
@@ -893,7 +895,7 @@ pub fn plan_list_shift(
     changes.sort_by_key(|(i, range, _)| (*i, range.start));
     if !changes.is_empty() {
         let mut end_byte = rope.char_to_byte(replace.end);
-        for (i, range, number) in changes {
+        for (i, range, replacement) in changes {
             let line_start = rope.line_to_byte(last + 1 + i);
             let from = line_start + range.start;
             let to = line_start + range.end;
@@ -901,7 +903,7 @@ pub fn plan_list_shift(
                 continue;
             }
             insert.push_str(&rope.byte_slice(end_byte..from).to_string());
-            insert.push_str(&number.to_string());
+            insert.push_str(&replacement);
             end_byte = to;
         }
         replace.end = rope.byte_to_char(end_byte);
@@ -1108,14 +1110,14 @@ pub fn plan_backspace(
                     if !changes.is_empty() {
                         let mut combined = String::new();
                         let mut end_byte = b_byte;
-                        for (i, range, number) in changes {
+                        for (i, range, replacement) in changes {
                             let line_start = rope.line_to_byte(line + 1 + i);
                             combined.push_str(
                                 &rope
                                     .byte_slice(end_byte..line_start + range.start)
                                     .to_string(),
                             );
-                            combined.push_str(&number.to_string());
+                            combined.push_str(&replacement);
                             end_byte = line_start + range.end;
                         }
                         let end = rope.byte_to_char(end_byte);
@@ -1136,14 +1138,14 @@ pub fn plan_backspace(
                 if !changes.is_empty() {
                     let mut combined = edit.text.clone();
                     let mut end_byte = b_byte;
-                    for (i, range, number) in changes {
+                    for (i, range, replacement) in changes {
                         let line_start = rope.line_to_byte(line + 1 + i);
                         combined.push_str(
                             &rope
                                 .byte_slice(end_byte..line_start + range.start)
                                 .to_string(),
                         );
-                        combined.push_str(&number.to_string());
+                        combined.push_str(&replacement);
                         end_byte = line_start + range.end;
                     }
                     let end = rope.byte_to_char(end_byte);

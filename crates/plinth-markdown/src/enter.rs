@@ -187,14 +187,15 @@ pub enum NextLine {
 
 /// 按 `CommonMark` Tab Stop（4 列对齐）计算缩进前缀的列宽。
 pub fn indent_columns(s: &str) -> usize {
-    let mut cols = 0;
-    for b in s.bytes() {
-        match b {
-            b'\t' => cols += 4 - (cols % 4),
-            _ => cols += 1,
-        }
+    s.bytes().fold(0, advance_column)
+}
+
+fn advance_column(col: usize, b: u8) -> usize {
+    if b == b'\t' {
+        col + 4 - col % 4
+    } else {
+        col + 1
     }
-    cols
 }
 
 fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
@@ -334,127 +335,8 @@ pub fn enter<'a>(
     (edit, "")
 }
 
-/// 返回有序列表中新增一项之后，其后同一层各项需要修改的序号。
-///
-/// `item` 是新增的一项所在的行，`below` 是其后的各行。返回的每一项依次为：行在 `below` 中的
-/// 序号、序号在该行中的范围（字节偏移）、新的序号。子项、续行和空行不改；遇到序号已经正确的
-/// 项、缩进更少的行或不是有序列表项的同层行时停止。`item` 不是有序列表项时返回空表。
-pub fn renumber<S: AsRef<str>>(
-    item: &str,
-    below: impl Iterator<Item = S>,
-) -> Vec<(usize, std::ops::Range<usize>, u64)> {
-    let p = parse(item);
-    let Some(mut next) = p.marker.as_ref().and_then(Marker::number) else {
-        return Vec::new();
-    };
-    let p_cols = indent_columns(p.indent);
-    let mut changes = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    for (i, line) in below.enumerate() {
-        let line = line.as_ref();
-        if let Some((open_ch, open_len)) = fence {
-            if let Some((c, len, has_info)) = parse_fence_line(line)
-                && c == open_ch
-                && len >= open_len
-                && !has_info
-            {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some((c, len, _)) = parse_fence_line(line) {
-            fence = Some((c, len));
-            continue;
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let q = parse(line);
-        if depth(q.quote) != depth(p.quote) {
-            break;
-        }
-        let indent = match &q.marker {
-            Some(_) => indent_columns(q.indent),
-            None => indent_columns(
-                &q.rest[..q.rest.len() - q.rest.trim_start_matches([' ', '\t']).len()],
-            ),
-        };
-        if indent > p_cols {
-            continue;
-        }
-        let Some((m, number)) = q.marker.as_ref().and_then(|m| Some((m, m.number()?))) else {
-            break;
-        };
-        next += 1;
-        if indent < p_cols || number == next {
-            break;
-        }
-        let start = q.quote.len() + q.indent.len();
-        changes.push((i, start..start + m.bullet.len() - 1, next));
-    }
-    changes
-}
-
-/// 返回有序列表中删除一项之后，其后同一层各项需要修改的序号。
-///
-/// `removed_line` 是被删除（或退格去掉列表标记）的那一行，`below` 是其后的各行。
-/// 后继同层项从 `removed_line` 原有的序号开始依次重编，直到遇到序号已连续、缩进更少
-/// 或非同层有序列表项的行停止。`removed_line` 不是有序列表项时返回空表。
-pub fn renumber_after_removal<S: AsRef<str>>(
-    removed_line: &str,
-    below: impl Iterator<Item = S>,
-) -> Vec<(usize, std::ops::Range<usize>, u64)> {
-    let p = parse(removed_line);
-    let Some(mut next) = p.marker.as_ref().and_then(Marker::number) else {
-        return Vec::new();
-    };
-    let p_cols = indent_columns(p.indent);
-    let mut changes = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    for (i, line) in below.enumerate() {
-        let line = line.as_ref();
-        if let Some((open_ch, open_len)) = fence {
-            if let Some((c, len, has_info)) = parse_fence_line(line)
-                && c == open_ch
-                && len >= open_len
-                && !has_info
-            {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some((c, len, _)) = parse_fence_line(line) {
-            fence = Some((c, len));
-            continue;
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let q = parse(line);
-        if depth(q.quote) != depth(p.quote) {
-            break;
-        }
-        let indent = match &q.marker {
-            Some(_) => indent_columns(q.indent),
-            None => indent_columns(
-                &q.rest[..q.rest.len() - q.rest.trim_start_matches([' ', '\t']).len()],
-            ),
-        };
-        if indent > p_cols {
-            continue;
-        }
-        let Some((m, number)) = q.marker.as_ref().and_then(|m| Some((m, m.number()?))) else {
-            break;
-        };
-        if indent < p_cols || number == next {
-            break;
-        }
-        let start = q.quote.len() + q.indent.len();
-        changes.push((i, start..start + m.bullet.len() - 1, next));
-        next += 1;
-    }
-    changes
-}
+pub(crate) mod numbering;
+pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
 
 /// 返回 `line` 开头的引用标记（`>`）和缩进的长度（字节）。
 ///

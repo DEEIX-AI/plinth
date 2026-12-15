@@ -562,12 +562,12 @@ pub fn plan_selection_replace(
     }
     if did_renumber {
         let mut end_byte = b_byte;
-        for (from, to, number) in renumbers {
+        for (from, to, replacement) in renumbers {
             if from < end_byte {
                 continue;
             }
             inserted.push_str(&rope.byte_slice(end_byte..from).to_string());
-            inserted.push_str(&number.to_string());
+            inserted.push_str(&replacement);
             end_byte = to;
         }
         b_byte = end_byte;
@@ -677,7 +677,7 @@ fn ordered_line_anchor(
     last_line: usize,
     b_byte: usize,
     below: &[String],
-) -> Vec<(usize, Range<usize>, u64)> {
+) -> Vec<enter::NumberingEdit> {
     let Some((target_depth, target_cols)) = first_ordered_target(below) else {
         return Vec::new();
     };
@@ -725,7 +725,7 @@ fn selection_renumber_changes(
     a_byte: usize,
     b_byte: usize,
     inserted: &str,
-) -> Vec<(usize, usize, u64)> {
+) -> Vec<(usize, usize, String)> {
     const MAX_BELOW: usize = 500;
     let first_line = rope.byte_to_line(a_byte);
     let last_line = rope.byte_to_line(b_byte);
@@ -782,7 +782,7 @@ fn selection_renumber_changes(
 
     raw_changes
         .into_iter()
-        .map(|(i, span, number)| {
+        .map(|(i, span, replacement)| {
             let line_base = if suffix_standalone {
                 if i == 0 {
                     b_byte
@@ -792,7 +792,7 @@ fn selection_renumber_changes(
             } else {
                 rope.line_to_byte(last_line + 1 + i)
             };
-            (line_base + span.start, line_base + span.end, number)
+            (line_base + span.start, line_base + span.end, replacement)
         })
         .collect()
 }

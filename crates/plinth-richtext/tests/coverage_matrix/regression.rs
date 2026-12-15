@@ -669,3 +669,30 @@ fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
     }
     let _ = commands::plan_delete(&rope, Some(&parsed), None, after_start_char, 0, Some(0));
 }
+
+#[test]
+fn renumber_keeps_nested_tasks_and_fenced_content_with_their_parent() {
+    let input = "98. 早班\r\n99. 晚班\r\n    - [x] 领队\r\n\r\n    ```md\r\n    4. 原样\r\n    ```\r\n100. 离场\r\n";
+    let expected = "98. 早班\r\n99. \r\n100. 晚班\r\n     - [x] 领队\r\n\r\n     ```md\r\n     4. 原样\r\n     ```\r\n101. 离场\r\n";
+    let caret = "98. 早班".chars().count();
+    let plan = enter_at(input, caret, false, LineEnding::CrLf).unwrap();
+    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan, LineEnding::CrLf);
+    assert_eq!(rope.to_string(), expected);
+    assert_eq!(selection.head, "98. 早班\r\n99. ".chars().count());
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), input);
+    history.redo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), expected);
+}
+
+#[test]
+fn split_quoted_parent_across_ten_adjusts_only_its_own_children() {
+    let input = "> 9) 上下\n>    - [x] 已办\n>    > 说明\n> 10) 末尾\n\n   独立段落\n";
+    let caret = "> 9) 上".chars().count();
+    let plan = enter_at(input, caret, false, LineEnding::Lf).unwrap();
+    let (rope, _, _) = apply_enter_plan(input, caret, plan, LineEnding::Lf);
+    assert_eq!(
+        rope.to_string(),
+        "> 9) 上\n> 10) 下\n>     - [x] 已办\n>     > 说明\n> 11) 末尾\n\n   独立段落\n"
+    );
+}
