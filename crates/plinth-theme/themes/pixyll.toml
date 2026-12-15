@@ -1,0 +1,201 @@
+schema_version = 1
+id = "plinth.pixyll"
+name = "Pixyll"
+version = "1.0.0"
+author = "Plinth"
+description = "A generous reading column with large serif text and heavy sans titles."
+color_scheme = "auto"
+
+[layout]
+surface_inset = 0
+surface_radius = 0
+surface_gap = 0
+tree_radius = 0
+tree_row_height = 34
+tree_icons = true
+compact_search = true
+tabs_inside = true
+page_padding = 48
+
+[typography]
+body_latin_font = ["Merriweather", "PT Serif", "Georgia", "Times New Roman"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["Lato", "Helvetica Neue", "Arial"]
+heading_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 20
+line_height = 1.8
+content_width = 854
+paragraph_gap = 1.0
+letter_spacing = 0
+
+[elements.headings]
+weight = 900
+color = "$ink.heading"
+line_height = 1.2
+
+[elements.h1]
+scale = 2.6
+margin_top = 2.6
+margin_bottom = 1.3
+
+[elements.h2]
+scale = 1.84
+margin_top = 1.84
+margin_bottom = 0.92
+
+[elements.h3]
+scale = 1.3
+margin_top = 1.3
+margin_bottom = 0.65
+
+[elements.h4]
+scale = 1.04
+margin_top = 1.04
+margin_bottom = 0.52
+color = "$text"
+
+[elements.h5]
+scale = 0.9
+margin_top = 0.9
+margin_bottom = 0.45
+color = "$text"
+
+[elements.h6]
+scale = 0.9
+margin_top = 0.9
+margin_bottom = 0.45
+color = "$text"
+
+[elements.link]
+external_icon = false
+underline = "always"
+color = "$ink.link"
+
+[elements.strong]
+weight = 700
+color = "$text"
+
+[elements.inline_code]
+radius = 0
+bg = "$ink.inline"
+color = "$text_muted"
+border = "$ink.edge"
+scale = 0.875
+
+[elements.code_block]
+style = "outline"
+bg = "$ink.block"
+border = "$ink.edge"
+radius = 0
+scale = 0.8
+
+[elements.blockquote]
+style = "bar"
+bar_width = 5
+bar_color = "$ink.bar"
+color = "$ink.quote"
+indent = 22
+radius = 0
+
+[elements.table]
+style = "horizontal"
+radius = 0
+scale = 1
+header_bg = "$ink.header"
+header_color = "$text"
+stripe_bg = "$ink.surface"
+border = "$ink.line"
+line = "$ink.line"
+padding_y = 0.5
+
+[elements.list]
+bullet = "disc"
+color = "$text"
+indent = 1.65
+gap = 0.36
+
+[elements.hr]
+height = 1
+color = "$ink.line"
+margin = 1.5
+
+[light.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[dark.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[light.palette]
+accent_fill = "#463f5c"
+frame = "#fafafa"
+card = "#ffffff"
+text = "#333333"
+text_muted = "#767676"
+text_dim = "#7a7a7a"
+accent = "#463f5c"
+selection = "#463f5c30"
+tinted_tab = false
+
+[light.palette.inks]
+heading = "#333333"
+link = "#463f5c"
+block = "#ffffff"
+inline = "#00000000"
+edge = "#767676"
+bar = "#767676"
+quote = "#555555"
+header = "#ffffff"
+surface = "#f6f6f6"
+line = "#333333"
+rule = "#333333"
+sidebar = "#fafafa"
+icon = "#7a7a7a"
+selected = "#463f5c24"
+hover = "#463f5c12"
+caret = "#333333"
+
+[dark.palette]
+accent_fill = "#79718f"
+frame = "#262628"
+card = "#1c1c1e"
+text = "#d4d4d6"
+text_muted = "#8e8e93"
+text_dim = "#8e8e93"
+accent = "#b4a9d6"
+selection = "#b4a9d630"
+tinted_tab = false
+
+[dark.palette.inks]
+heading = "#ededee"
+link = "#b4a9d6"
+block = "#1c1c1e"
+inline = "#00000000"
+edge = "#8e8e93"
+bar = "#8e8e93"
+quote = "#aeaeb2"
+header = "#1c1c1e"
+surface = "#262628"
+line = "#8e8e93"
+rule = "#8e8e93"
+sidebar = "#262628"
+icon = "#636366"
+selected = "#b4a9d624"
+hover = "#2e2e31"
+caret = "#d4d4d6"

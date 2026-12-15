@@ -8,7 +8,7 @@ use plinth_theme::Scheme;
 use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 
 use super::*;
-use crate::theme::registry::ThemeRegistry;
+use crate::theme::registry::{ThemeRegistry, theme_name};
 
 /// 外观设置页预置的高可读性强调色表。
 pub(crate) const ACCENT_PRESETS: &[(&str, &str)] = &[
@@ -160,11 +160,7 @@ impl App {
             let title = recipe.summary(zh).title;
             return format!("{title} · {}", t!("settings-theme-mix-previewing"));
         }
-        self.themes
-            .select(self.configured_theme(dark), dark)
-            .meta
-            .name
-            .clone()
+        theme_name(&self.themes.select(self.configured_theme(dark), dark)).to_owned()
     }
 
     /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
@@ -183,10 +179,10 @@ impl App {
 
     /// 选择内建主题（`dark` 为槽位极性，`index` 为内置列表下标）。
     pub(crate) fn select_builtin_theme(&mut self, dark: bool, index: usize) {
-        let Some(theme) = ThemeRegistry::builtins(dark).get(index) else {
+        let Some(theme) = ThemeRegistry::builtins().get(index) else {
             return;
         };
-        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme.meta.name.clone());
+        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme_name(theme).to_owned());
     }
 
     /// 选择自定义主题（`dark` 为槽位极性，`custom_index` 指向 `ThemeRegistry::custom`）。
@@ -501,16 +497,17 @@ impl App {
         use crate::app::workspace::picker::ThemePickerRow;
 
         let mut rows = Vec::new();
+        let dark = self.palette.dark;
+        for (index, theme) in ThemeRegistry::builtins().iter().enumerate() {
+            rows.push(ThemePickerRow {
+                dark,
+                custom_index: None,
+                builtin_index: Some(index),
+                id: theme.meta.id.clone(),
+                name: theme_name(theme).to_owned(),
+            });
+        }
         for dark in [self.palette.dark, !self.palette.dark] {
-            for (index, theme) in ThemeRegistry::builtins(dark).iter().enumerate() {
-                rows.push(ThemePickerRow {
-                    dark,
-                    custom_index: None,
-                    builtin_index: Some(index),
-                    id: theme.meta.id.clone(),
-                    name: theme.meta.name.clone(),
-                });
-            }
             let mut customs: Vec<(usize, String, String)> = self
                 .themes
                 .custom_entries(dark)

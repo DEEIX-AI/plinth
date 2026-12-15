@@ -12,8 +12,14 @@ pub struct ThemeLayout {
     pub surface_radius: Option<u8>,
     /// 侧栏和编辑卡片之间的空隙。
     pub surface_gap: Option<u8>,
+    /// 固定文件侧栏与窗口的距离，未指定时沿用宿主背景。
+    pub sidebar_inset: Option<u8>,
+    /// 内收的文件侧栏圆角。
+    pub sidebar_radius: Option<u8>,
     /// 文件树当前文档的选中圆角。
     pub tree_radius: Option<u8>,
+    /// 写作文件树在名称前显示文件类型图标。
+    pub tree_icons: Option<bool>,
     /// 文件树舒适模式的行高，用户选择紧凑模式时优先使用紧凑行高。
     pub tree_row_height: Option<u8>,
     /// 将侧栏搜索入口收为工作区名称旁的图标。
@@ -139,7 +145,7 @@ impl Theme {
                 .light
                 .iter()
                 .chain(&self.dark)
-                .any(|v| v.backdrop.is_some() || v.has_inks)
+                .any(|v| v.backdrop.is_some() || v.tree_selected_text.is_some() || v.has_inks)
     }
 
     /// 从注册表中的原始主题应用选择。过期的 ID 仅让对应一组回到默认值。

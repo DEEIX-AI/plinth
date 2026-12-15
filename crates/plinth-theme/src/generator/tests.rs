@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ThemeEntry, validate};
+use crate::validate;
 
 #[test]
 fn unsafe_installed_font_names_are_sanitized_before_toml_build() {
@@ -52,19 +52,7 @@ fn all_64_light_and_dark_seeds_pass_strict_wcag_validation() {
     ];
     for dark in [false, true] {
         for seed in 0..64 {
-            let mut draft = ThemeDraft::from_theme(
-                &Theme::builtin(&ThemeEntry {
-                    id: if dark { "plinth-night" } else { "plinth-day" },
-                    canonical_id: if dark { "plinth.night" } else { "plinth.day" },
-                    name: if dark { "Plinth Night" } else { "Plinth Day" },
-                    palette: if dark {
-                        &crate::PLINTH_NIGHT
-                    } else {
-                        &crate::PLINTH_DAY
-                    },
-                }),
-                dark,
-            );
+            let mut draft = ThemeDraft::from_theme(&Theme::default(), dark);
             draft.randomize_layers(seed * 97 + 13, &ThemeLocks::default(), &candidates);
             let (theme, diag) = draft.resolve().expect("draft resolves cleanly");
             assert!(
@@ -95,7 +83,7 @@ fn locking_individual_dimensions_preserves_locked_layers_across_rerolls() {
             latin: true,
         },
     ];
-    let mut base = ThemeDraft::from_theme(&Theme::builtin(&crate::LIGHT_THEMES[0]), false);
+    let mut base = ThemeDraft::from_theme(&Theme::default(), false);
     base.randomize_layers(101, &ThemeLocks::default(), &candidates);
 
     for dim in ThemeDimension::ALL {
@@ -142,7 +130,7 @@ fn locking_individual_dimensions_preserves_locked_layers_across_rerolls() {
 
 #[test]
 fn draft_round_trips_through_toml_and_style_presets() {
-    let mut draft = ThemeDraft::from_theme(&Theme::builtin(&crate::DARK_THEMES[3]), true);
+    let mut draft = ThemeDraft::from_theme(&crate::builtin_themes()[3], true);
     draft.apply_style_preset(crate::StylePresetId::Academic);
     let toml = draft.to_toml();
     let parsed = ThemeDraft::from_toml(&toml, true).expect("round-trip TOML parses");

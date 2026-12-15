@@ -49,7 +49,7 @@ impl SectionBuilder<'_> {
 
         self.heading(t!("settings-studio-section-builtins"));
         self.card(|this, _| {
-            let entries = plinth_theme::themes(this.studio.draft.dark);
+            let entries = plinth_theme::builtin_themes();
             let cols = 3usize;
             let pad = 10.0;
             let gap = 8.0;
@@ -58,24 +58,30 @@ impl SectionBuilder<'_> {
             let mut items = Vec::new();
             let start_y = *this.y + pad;
             for (i, entry) in entries.iter().enumerate() {
+                let palette = &entry
+                    .variant(this.studio.draft.dark)
+                    .expect("adaptive preset")
+                    .palette;
                 let col = i % cols;
                 let row_idx = i / cols;
                 let rx = this.x + pad + col as f32 * (cell_w + gap);
                 let ry = start_y + row_idx as f32 * (GRID_CARD_H + gap);
-                let active =
-                    this.studio
+                let active = this
+                    .studio
+                    .draft
+                    .card
+                    .eq_ignore_ascii_case(&plinth_theme::format_color(palette.editor_bg))
+                    && this
+                        .studio
                         .draft
-                        .card
-                        .eq_ignore_ascii_case(&plinth_theme::format_color(entry.palette.editor_bg))
-                        && this.studio.draft.accent.eq_ignore_ascii_case(
-                            &plinth_theme::format_color(entry.palette.accent),
-                        );
+                        .accent
+                        .eq_ignore_ascii_case(&plinth_theme::format_color(palette.accent));
                 items.push((
                     i,
                     Rect::new(rx, ry, cell_w, GRID_CARD_H),
-                    entry.name.to_owned(),
-                    entry.palette.editor_bg,
-                    entry.palette.accent,
+                    crate::theme::registry::theme_name(entry).to_owned(),
+                    palette.editor_bg,
+                    palette.accent,
                     active,
                 ));
             }
@@ -695,6 +701,7 @@ impl SectionBuilder<'_> {
                     ListBullet::Disc => txt("圆点", "Disc"),
                     ListBullet::Dash => txt("短横", "Dash"),
                     ListBullet::Square => txt("方块", "Square"),
+                    ListBullet::Twin => plinth_i18n::t!("settings-studio-bullet-twin"),
                 }
                 .to_owned(),
             );

@@ -34,10 +34,9 @@ impl std::ops::Deref for Palette {
 }
 
 impl Palette {
-    #[cfg(test)]
     pub(crate) fn for_dark(dark: bool) -> &'static Self {
-        static DARK: Palette = Palette(*plinth_theme::DARK_THEMES[0].palette);
-        static LIGHT: Palette = Palette(*plinth_theme::LIGHT_THEMES[0].palette);
+        static DARK: Palette = Palette(plinth_theme::PLINTH_NIGHT);
+        static LIGHT: Palette = Palette(plinth_theme::PLINTH_DAY);
         if dark { &DARK } else { &LIGHT }
     }
 

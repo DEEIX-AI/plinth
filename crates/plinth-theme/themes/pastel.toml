@@ -14,6 +14,7 @@ surface_radius = 8
 surface_gap = 8
 tree_radius = 10
 tree_row_height = 34
+tree_icons = true
 compact_search = true
 tabs_inside = true
 page_padding = 48

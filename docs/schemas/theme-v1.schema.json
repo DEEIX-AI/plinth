@@ -198,6 +198,19 @@
           "minimum": 0,
           "maximum": 32
         },
+        "sidebar_inset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "sidebar_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "tree_icons": {
+          "type": "boolean"
+        },
         "tree_radius": {
           "type": "integer",
           "minimum": 0,
@@ -545,6 +558,9 @@
         "hover": {
           "$ref": "#/$defs/color"
         },
+        "tree_selected_text": {
+          "$ref": "#/$defs/color"
+        },
         "selected": {
           "$ref": "#/$defs/color"
         },
@@ -721,6 +737,9 @@
                 "left_bar"
               ]
             },
+            "uppercase": {
+              "type": "boolean"
+            },
             "align": {
               "enum": [
                 "left",
@@ -771,6 +790,9 @@
                 "double",
                 "left_bar"
               ]
+            },
+            "uppercase": {
+              "type": "boolean"
             },
             "align": {
               "enum": [
@@ -823,6 +845,9 @@
                 "left_bar"
               ]
             },
+            "uppercase": {
+              "type": "boolean"
+            },
             "align": {
               "enum": [
                 "left",
@@ -873,6 +898,9 @@
                 "double",
                 "left_bar"
               ]
+            },
+            "uppercase": {
+              "type": "boolean"
             },
             "align": {
               "enum": [
@@ -925,6 +953,9 @@
                 "left_bar"
               ]
             },
+            "uppercase": {
+              "type": "boolean"
+            },
             "align": {
               "enum": [
                 "left",
@@ -975,6 +1006,9 @@
                 "double",
                 "left_bar"
               ]
+            },
+            "uppercase": {
+              "type": "boolean"
             },
             "align": {
               "enum": [
@@ -1149,7 +1183,8 @@
               "enum": [
                 "disc",
                 "dash",
-                "square"
+                "square",
+                "twin"
               ]
             },
             "color": {

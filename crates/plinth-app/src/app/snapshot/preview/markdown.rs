@@ -251,11 +251,11 @@ fn a_fence_with_a_literal_quote_marker_is_not_empty() {
     }
 }
 
-#[test]
-fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection() {
-    use plinth_theme::ThemeOption::Colorway;
-    let sample = include_str!("../../../../../../testdata/theme-reading.md");
-    let root = sample_folder("pastel-workspace").join("主题试读");
+const THEME_SAMPLE: &str = include_str!("../../../../../../testdata/theme-reading.md");
+
+fn theme_reading_workspace(folder: &str) -> App {
+    let sample = THEME_SAMPLE;
+    let root = sample_folder(folder).join("主题试读");
     for name in ["参考资料", "样稿"] {
         std::fs::create_dir_all(root.join(name)).unwrap();
     }
@@ -265,8 +265,6 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     app.panels.sidebar.legacy_chrome = false;
     app.config.ui_animations = Some(false);
     app.config.ui_hide_markdown_extension = Some(false);
-    app.config.light_theme = Some("plinth.pastel".into());
-    app.config.dark_theme = app.config.light_theme.clone();
     app.frame.renderer = Some(
         plinth_render::Renderer::offscreen(900.0, 1048.0, SCALE, app.palette.frame_bg, None, None)
             .unwrap(),
@@ -279,6 +277,65 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
     app.relayout();
+    settle(&mut app);
+    app
+}
+
+#[test]
+fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
+    let mut app = theme_reading_workspace("adaptive-catalog");
+    let selection = app.editor.active().unwrap().selection;
+    for theme in plinth_theme::builtin_themes() {
+        app.config.light_theme = Some(theme.meta.id.clone());
+        app.config.dark_theme = app.config.light_theme.clone();
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            settle(&mut app);
+            assert_eq!(app.active_theme.meta.id, theme.meta.id);
+            assert_eq!(app.palette.dark, mode == "dark");
+            let name = theme.meta.id.trim_start_matches("plinth.");
+            shoot(&mut app, &format!("{name}-{mode}"));
+            if name == "ignorance" {
+                let (card, radius) = app.sidebar_card().unwrap();
+                assert_eq!(card, app.layout.sidebar.inset(8.0, 8.0));
+                assert_eq!(radius, 14.0);
+                assert_eq!(app.layout.tree.x, card.x);
+                assert_eq!(app.layout.tree.right(), card.right());
+            } else {
+                assert!(app.sidebar_card().is_none());
+            }
+            assert!(app.preview.markdown.height > 0.0);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            assert_eq!(doc_text(&app), THEME_SAMPLE);
+        }
+        if theme.meta.id == "plinth.ignorance" {
+            app.select_theme_option(plinth_theme::ThemeOption::Colorway, 2, app.theme_rev);
+            assert_eq!(app.config.theme_colorways["plinth.ignorance"], "book");
+            for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+                app.apply_theme(choice);
+                settle(&mut app);
+                shoot(&mut app, &format!("ignorance-book-{mode}"));
+            }
+        }
+    }
+    app.open_theme_picker();
+    let rows = app.overlays.picker.theme_rows();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.builtin_index.is_some())
+            .count(),
+        7
+    );
+}
+
+#[test]
+fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection() {
+    use plinth_theme::ThemeOption::Colorway;
+    let sample = THEME_SAMPLE;
+    let mut app = theme_reading_workspace("pastel-workspace");
+    app.config.light_theme = Some("plinth.pastel".into());
+    app.config.dark_theme = app.config.light_theme.clone();
+    app.apply_theme(ThemeChoice::Light);
     settle(&mut app);
     let selection = app.editor.active().unwrap().selection;
     let initial_height = app.preview.markdown.height;

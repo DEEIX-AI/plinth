@@ -333,8 +333,13 @@ fn theme_studio_layers_locks_presets_field_sync_and_source_roundtrip() {
 
     // 套用内置配色预设与排版风格预设。
     app.theme_studio_apply_builtin(1);
-    let expected_card =
-        plinth_theme::format_color(plinth_theme::themes(false)[1].palette.editor_bg);
+    let expected_card = plinth_theme::format_color(
+        plinth_theme::builtin_themes()[1]
+            .variant(false)
+            .unwrap()
+            .palette
+            .editor_bg,
+    );
     assert_eq!(
         app.settings.theme_studio().unwrap().draft.card,
         expected_card
@@ -812,6 +817,50 @@ fn appearance_typography_accent_and_font_picker_ux() {
 }
 
 #[test]
+fn settings_sidebar_neutral_for_every_adaptive_theme() {
+    for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        let mut app = blank_app(mode == "dark");
+        app.config.ui_animations = Some(false);
+        app.settings.standalone = true;
+        let side = crate::theme::SETTINGS_W;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(side, side, SCALE);
+        app.open_settings_page(Some(SettingsPage::Appearance));
+        let mut baseline = None;
+        for theme in plinth_theme::builtin_themes() {
+            app.config.light_theme = Some(theme.meta.id.clone());
+            app.config.dark_theme = app.config.light_theme.clone();
+            app.apply_theme(choice);
+            let name = theme.meta.id.trim_start_matches("plinth.");
+            shoot(&mut app, &format!("settings-{name}-{mode}"));
+            let nav = app.settings_layout().nav;
+            let split = (nav.right() * SCALE).round() as usize;
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let pixels: Vec<_> = image
+                .pixels
+                .chunks_exact(image.width as usize)
+                .flat_map(|row| row[..split].iter().copied())
+                .collect();
+            assert!(!pixels.is_empty());
+            let reference = baseline.get_or_insert_with(|| pixels.clone());
+            assert_eq!(pixels.len(), reference.len());
+            assert_eq!(
+                pixels
+                    .iter()
+                    .zip(reference.iter())
+                    .filter(|(a, b)| a != b)
+                    .count(),
+                0,
+                "{name}-{mode}"
+            );
+        }
+    }
+}
+
+#[test]
 fn theme_options_follow_the_active_theme_and_persist_independently() {
     use crate::theme::registry::ThemeRegistry;
     use plinth_theme::ThemeOption::{Colorway, Rhythm};
@@ -825,14 +874,15 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let rhythm = Setting::ThemeOption(Rhythm);
     assert!(app.settings_layout().row(colors).is_none());
     assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
-    let index = |id: &str, dark| {
-        ThemeRegistry::builtins(dark)
+    let index = |id: &str| {
+        ThemeRegistry::builtins()
             .iter()
             .position(|theme| theme.meta.id == id)
             .unwrap()
     };
-    let pastel = index("plinth.pastel", false);
+    let pastel = index("plinth.pastel");
     click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    shoot(&mut app, "settings-catalog");
     app.run_menu_command(MenuCommand::ThemeBuiltin(pastel));
     assert_eq!(app.active_theme.meta.id, "plinth.pastel");
     assert!(Setting::found(colors.label(), app.settings_modules()).contains(&colors));

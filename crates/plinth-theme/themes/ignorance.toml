@@ -1,0 +1,653 @@
+# Adapted from Ignorance by ignorance-shiyao. See Ignorance.LICENSE.
+schema_version = 1
+id = "plinth.ignorance"
+name = "Ignorance"
+version = "1.0.0"
+author = "Plinth"
+description = "Serif titles, twin list dots and an inset file tree in eight colorways."
+color_scheme = "auto"
+default_colorway_name = "Azure"
+default_colorway_name_zh = "天蓝"
+
+[layout]
+surface_inset = 0
+surface_radius = 0
+surface_gap = 0
+sidebar_inset = 8
+sidebar_radius = 14
+tree_radius = 8
+tree_row_height = 34
+tree_icons = true
+compact_search = true
+tabs_inside = true
+page_padding = 56
+
+[typography]
+body_latin_font = ["Helvetica Neue", "Segoe UI", "Noto Sans"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["Georgia", "Times New Roman", "Noto Serif"]
+heading_cjk_font = ["Songti SC", "Source Han Serif SC", "SimSun", "Noto Serif CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 15
+line_height = 1.8
+content_width = 820
+paragraph_gap = 0.9
+letter_spacing = 0.01
+
+[elements.headings]
+weight = 500
+color = "$ink.heading"
+line_height = 1.4
+
+[elements.h1]
+scale = 2.0
+weight = 500
+margin_top = 2.4
+margin_bottom = 1.6
+
+[elements.h2]
+scale = 1.46667
+margin_top = 2.3467
+margin_bottom = 1.0267
+rule = "none"
+
+[elements.h3]
+scale = 1.2
+margin_top = 1.68
+margin_bottom = 0.72
+
+[elements.h4]
+scale = 1.06667
+weight = 700
+color = "$accent"
+
+[elements.h5]
+scale = 0.93333
+weight = 700
+
+[elements.h6]
+scale = 0.8
+weight = 700
+color = "$text_muted"
+
+[elements.link]
+external_icon = false
+underline = "hover"
+color = "$ink.link"
+
+[elements.strong]
+weight = 600
+color = "$text"
+
+[elements.inline_code]
+radius = 4
+bg = "$ink.inline"
+color = "$accent"
+border = "$ink.edge"
+scale = 0.9
+
+[elements.code_block]
+style = "flat"
+bg = "$ink.block"
+border = "$ink.edge"
+radius = 8
+scale = 0.9
+
+[elements.blockquote]
+style = "tinted"
+bar_width = 3
+bar_color = "$ink.bar"
+color = "$ink.quote"
+indent = 18
+radius = 8
+bg = "$ink.block"
+
+[elements.table]
+style = "striped"
+radius = 8
+scale = 0.95
+header_bg = "$ink.header"
+header_color = "$text"
+stripe_bg = "$ink.surface"
+border = "$ink.line"
+line = "$ink.line"
+padding_y = 0.56
+
+[elements.list]
+bullet = "twin"
+color = "$accent"
+indent = 1.5
+gap = 0.36
+
+[elements.hr]
+height = 1
+color = "$ink.line"
+margin = 2.1
+
+[light.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[dark.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[light.palette]
+accent_fill = "#396bdf"
+frame = "#f2f1ef"
+card = "#faf8f4"
+text = "#123258"
+text_muted = "#637284"
+text_dim = "#73859a"
+accent = "#396bdf"
+selection = "#d7dff0"
+tinted_tab = false
+
+[light.palette.inks]
+heading = "#123258"
+link = "#396bdf"
+block = "#f2f1ef"
+inline = "#eceef3"
+edge = "#00000000"
+bar = "#e0e2e3"
+quote = "#123258"
+header = "#f2f2f3"
+surface = "#f2f2f3"
+line = "#e0e2e3"
+rule = "#e0e2e3"
+sidebar = "#f2f1ef"
+icon = "#6087e3"
+selected = "#dfe4f1"
+hover = "#eceef3"
+caret = "#396bdf"
+
+[dark.palette]
+accent_fill = "#5c74ad"
+frame = "#191f2b"
+card = "#0e1420"
+text = "#eaf3ff"
+text_muted = "#929aa6"
+text_dim = "#929aa6"
+accent = "#80a1f0"
+selection = "#303e5e"
+tinted_tab = false
+
+[dark.palette.inks]
+heading = "#eaf3ff"
+link = "#80a1f0"
+block = "#0b101a"
+inline = "#1c2539"
+edge = "#00000000"
+bar = "#313844"
+quote = "#eaf3ff"
+header = "#151c2c"
+surface = "#151c2c"
+line = "#313844"
+rule = "#313844"
+sidebar = "#191f2b"
+icon = "#6985c6"
+selected = "#1e283d"
+hover = "#161e2f"
+caret = "#80a1f0"
+
+[[colorways]]
+id = "pine"
+name = "Pine"
+name_zh = "松绿"
+
+[colorways.light]
+accent_fill = "#2e7d5b"
+frame = "#eff3f0"
+card = "#f7faf7"
+text = "#1f2c26"
+text_muted = "#6b736f"
+text_dim = "#7a837e"
+accent = "#2e7d5b"
+selection = "#d3e4db"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#1f2c26"
+link = "#2e7d5b"
+block = "#eff3f0"
+inline = "#e9f1ec"
+edge = "#00000000"
+bar = "#dfe3e0"
+quote = "#1f2c26"
+header = "#eff5f1"
+surface = "#eff5f1"
+line = "#dfe3e0"
+rule = "#dfe3e0"
+sidebar = "#eff3f0"
+icon = "#56967a"
+selected = "#dbe8e1"
+hover = "#e9f1ec"
+caret = "#2e7d5b"
+
+[colorways.dark]
+accent_fill = "#577c6c"
+frame = "#1a2521"
+card = "#0f1a16"
+text = "#e6f0ea"
+text_muted = "#909a95"
+text_dim = "#909a95"
+accent = "#77aa94"
+selection = "#2e453c"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#e6f0ea"
+link = "#77aa94"
+block = "#0c1512"
+inline = "#1b2b25"
+edge = "#00000000"
+bar = "#313c38"
+quote = "#e6f0ea"
+header = "#15231e"
+surface = "#15231e"
+line = "#313c38"
+rule = "#313c38"
+sidebar = "#1a2521"
+icon = "#628d7b"
+selected = "#1e2e28"
+hover = "#16241f"
+caret = "#77aa94"
+
+[[colorways]]
+id = "book"
+name = "Book"
+name_zh = "书卷"
+
+[colorways.light]
+accent_fill = "#8b5e34"
+frame = "#f4f0e7"
+card = "#fbf7ee"
+text = "#2f2a22"
+text_muted = "#75716a"
+text_dim = "#858078"
+accent = "#8b5e34"
+selection = "#e7dbcd"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#2f2a22"
+link = "#8b5e34"
+block = "#f4f0e7"
+inline = "#f3ece1"
+edge = "#00000000"
+bar = "#e5e0d8"
+quote = "#2f2a22"
+header = "#f7f1e7"
+surface = "#f7f1e7"
+line = "#e5e0d8"
+rule = "#e5e0d8"
+sidebar = "#f4f0e7"
+icon = "#a17d59"
+selected = "#ebe2d4"
+hover = "#f3ece1"
+caret = "#8b5e34"
+
+[colorways.dark]
+accent_fill = "#87705c"
+frame = "#27231e"
+card = "#1c1914"
+text = "#efe7d8"
+text_muted = "#9b958a"
+text_dim = "#9b958a"
+accent = "#b4967b"
+selection = "#4a3e33"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#efe7d8"
+link = "#b4967b"
+block = "#171410"
+inline = "#2e2820"
+edge = "#00000000"
+bar = "#3e3a33"
+quote = "#efe7d8"
+header = "#25201a"
+surface = "#25201a"
+line = "#3e3a33"
+rule = "#3e3a33"
+sidebar = "#27231e"
+icon = "#967d66"
+selected = "#312a22"
+hover = "#27221b"
+caret = "#b4967b"
+
+[[colorways]]
+id = "graphite"
+name = "Graphite"
+name_zh = "石墨"
+
+[colorways.light]
+accent_fill = "#4a5568"
+frame = "#f2f2f3"
+card = "#fafafa"
+text = "#1f2328"
+text_muted = "#717376"
+text_dim = "#7b7d80"
+accent = "#4a5568"
+selection = "#dadce0"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#1f2328"
+link = "#4a5568"
+block = "#f2f2f3"
+inline = "#eeeef0"
+edge = "#00000000"
+bar = "#e2e2e3"
+quote = "#1f2328"
+header = "#f3f3f4"
+surface = "#f3f3f4"
+line = "#e2e2e3"
+rule = "#e2e2e3"
+sidebar = "#f2f2f3"
+icon = "#6d7685"
+selected = "#e1e3e6"
+hover = "#eeeef0"
+caret = "#4a5568"
+
+[colorways.dark]
+accent_fill = "#707681"
+frame = "#1d1e20"
+card = "#121315"
+text = "#e8e9eb"
+text_muted = "#929395"
+text_dim = "#929395"
+accent = "#89909d"
+selection = "#36383e"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#e8e9eb"
+link = "#89909d"
+block = "#0f1011"
+inline = "#202225"
+edge = "#00000000"
+bar = "#343537"
+quote = "#e8e9eb"
+header = "#191a1d"
+surface = "#191a1d"
+line = "#343537"
+rule = "#343537"
+sidebar = "#1d1e20"
+icon = "#717782"
+selected = "#232428"
+hover = "#1a1c1f"
+caret = "#89909d"
+
+[[colorways]]
+id = "terracotta"
+name = "Terracotta"
+name_zh = "赤陶"
+
+[colorways.light]
+accent_fill = "#b4533c"
+frame = "#f4efeb"
+card = "#fbf6f2"
+text = "#33241f"
+text_muted = "#786e6b"
+text_dim = "#877c78"
+accent = "#b4533c"
+selection = "#eed9d1"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#33241f"
+link = "#b4533c"
+block = "#f4efeb"
+inline = "#f6ebe5"
+edge = "#00000000"
+bar = "#e5dfdb"
+quote = "#33241f"
+header = "#f8efeb"
+surface = "#f8efeb"
+line = "#e5dfdb"
+rule = "#e5dfdb"
+sidebar = "#f4efeb"
+icon = "#c27460"
+selected = "#f1dfd9"
+hover = "#f6ebe5"
+caret = "#b4533c"
+
+[colorways.dark]
+accent_fill = "#986a5f"
+frame = "#29211f"
+card = "#1e1715"
+text = "#f3e7e1"
+text_muted = "#9e948f"
+text_dim = "#9e948f"
+accent = "#ce8f80"
+selection = "#533b35"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#f3e7e1"
+link = "#ce8f80"
+block = "#191311"
+inline = "#332522"
+edge = "#00000000"
+bar = "#403836"
+quote = "#f3e7e1"
+header = "#291e1b"
+surface = "#291e1b"
+line = "#403836"
+rule = "#403836"
+sidebar = "#29211f"
+icon = "#ab776b"
+selected = "#372824"
+hover = "#2a1f1c"
+caret = "#ce8f80"
+
+[[colorways]]
+id = "teal"
+name = "Teal"
+name_zh = "深海青"
+
+[colorways.light]
+accent_fill = "#177e89"
+frame = "#edf2f3"
+card = "#f5f9fa"
+text = "#1b2e31"
+text_muted = "#697375"
+text_dim = "#778385"
+accent = "#177e89"
+selection = "#cde3e6"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#1b2e31"
+link = "#177e89"
+block = "#edf2f3"
+inline = "#e5f0f2"
+edge = "#00000000"
+bar = "#dde3e4"
+quote = "#1b2e31"
+header = "#ecf4f5"
+surface = "#ecf4f5"
+line = "#dde3e4"
+rule = "#dde3e4"
+sidebar = "#edf2f3"
+icon = "#4397a0"
+selected = "#d6e8ea"
+hover = "#e5f0f2"
+caret = "#177e89"
+
+[colorways.dark]
+accent_fill = "#4c7d82"
+frame = "#182528"
+card = "#0d1a1d"
+text = "#e3f1f2"
+text_muted = "#8d9b9d"
+text_dim = "#8d9b9d"
+accent = "#68abb2"
+selection = "#28464a"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#e3f1f2"
+link = "#68abb2"
+block = "#0b1518"
+inline = "#182b2f"
+edge = "#00000000"
+bar = "#2f3c3f"
+quote = "#e3f1f2"
+header = "#122326"
+surface = "#122326"
+line = "#2f3c3f"
+rule = "#2f3c3f"
+sidebar = "#182528"
+icon = "#568e94"
+selected = "#1a2e32"
+hover = "#132427"
+caret = "#68abb2"
+
+[[colorways]]
+id = "wisteria"
+name = "Wisteria"
+name_zh = "紫藤"
+
+[colorways.light]
+accent_fill = "#6a55b5"
+frame = "#f2f1f5"
+card = "#f9f8fc"
+text = "#282339"
+text_muted = "#73707d"
+text_dim = "#807c8b"
+accent = "#6a55b5"
+selection = "#dfdbef"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#282339"
+link = "#6a55b5"
+block = "#f2f1f5"
+inline = "#efedf7"
+edge = "#00000000"
+bar = "#e2e1e7"
+quote = "#282339"
+header = "#f3f1f9"
+surface = "#f3f1f9"
+line = "#e2e1e7"
+rule = "#e2e1e7"
+sidebar = "#f2f1f5"
+icon = "#8776c3"
+selected = "#e5e1f2"
+hover = "#efedf7"
+caret = "#6a55b5"
+
+[colorways.dark]
+accent_fill = "#7a6f9f"
+frame = "#211e2a"
+card = "#16131f"
+text = "#ece8f7"
+text_muted = "#9693a1"
+text_dim = "#9693a1"
+accent = "#9e90cf"
+selection = "#3f3854"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#ece8f7"
+link = "#9e90cf"
+block = "#121019"
+inline = "#262234"
+edge = "#00000000"
+bar = "#383542"
+quote = "#ece8f7"
+header = "#1e1a2a"
+surface = "#1e1a2a"
+line = "#383542"
+rule = "#383542"
+sidebar = "#211e2a"
+icon = "#8377ac"
+selected = "#292438"
+hover = "#201c2b"
+caret = "#9e90cf"
+
+[[colorways]]
+id = "amber"
+name = "Amber"
+name_zh = "琥珀"
+
+[colorways.light]
+accent_fill = "#a46310"
+frame = "#f5f1e9"
+card = "#fcf8f0"
+text = "#33291b"
+text_muted = "#777166"
+text_dim = "#878074"
+accent = "#a46310"
+selection = "#ecddc8"
+tinted_tab = false
+
+[colorways.light.inks]
+heading = "#33291b"
+link = "#a46310"
+block = "#f5f1e9"
+inline = "#f6eee0"
+edge = "#00000000"
+bar = "#e6e1d9"
+quote = "#33291b"
+header = "#f8f2e7"
+surface = "#f8f2e7"
+line = "#e6e1d9"
+rule = "#e6e1d9"
+sidebar = "#f5f1e9"
+icon = "#b6813d"
+selected = "#f0e3d1"
+hover = "#f6eee0"
+caret = "#a46310"
+
+[colorways.dark]
+accent_fill = "#906f47"
+frame = "#28221c"
+card = "#1d1812"
+text = "#f3eadb"
+text_muted = "#9d968b"
+text_dim = "#9d968b"
+accent = "#cd9f65"
+selection = "#52402b"
+tinted_tab = false
+
+[colorways.dark.inks]
+heading = "#f3eadb"
+link = "#cd9f65"
+block = "#18140f"
+inline = "#32281c"
+edge = "#00000000"
+bar = "#3f3a32"
+quote = "#f3eadb"
+header = "#282017"
+surface = "#282017"
+line = "#3f3a32"
+rule = "#3f3a32"
+sidebar = "#28221c"
+icon = "#aa8454"
+selected = "#362b1e"
+hover = "#292118"
+caret = "#cd9f65"
+
+[[rhythms]]
+id = "compact"
+name = "Compact"
+name_zh = "紧凑"
+line_height = 1.6
+paragraph_gap = 0.4

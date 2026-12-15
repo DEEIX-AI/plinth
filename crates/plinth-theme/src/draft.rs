@@ -79,6 +79,8 @@ pub struct HeadingDraft {
     pub margin_bottom: Option<f32>,
     /// 对齐方式。
     pub align: Option<HeadingAlign>,
+    /// 将标题内的 ASCII 字母显示为大写。
+    pub uppercase: bool,
     /// 装饰线样式。
     pub rule: Option<HeadingRule>,
     /// 标题前景色。
@@ -510,6 +512,7 @@ impl ThemeDraft {
                 margin_top: hs.margin_top,
                 margin_bottom: hs.margin_bottom,
                 align: Some(hs.align),
+                uppercase: hs.uppercase,
                 rule: Some(hs.rule),
                 color: opt_color(c.headings[i]),
                 rule_color: opt_color(c.heading_rules[i]),
@@ -840,6 +843,7 @@ impl ThemeDraft {
                         "margin_top" => h.margin_top = num(v),
                         "margin_bottom" => h.margin_bottom = num(v),
                         "align" => h.align = align_val(v),
+                        "uppercase" => h.uppercase = v.as_bool().unwrap_or(false),
                         "rule" => h.rule = rule_val(v),
                         "color" => h.color = text(v),
                         "rule_color" => h.rule_color = text(v),
@@ -947,6 +951,7 @@ impl ThemeDraft {
                                     Some("disc") => Some(ListBullet::Disc),
                                     Some("dash") => Some(ListBullet::Dash),
                                     Some("square") => Some(ListBullet::Square),
+                                    Some("twin") => Some(ListBullet::Twin),
                                     _ => None,
                                 }
                             }
@@ -1095,6 +1100,7 @@ impl ThemeDraft {
                 margin_top: hs.margin_top,
                 margin_bottom: hs.margin_bottom,
                 align: Some(hs.align),
+                uppercase: hs.uppercase,
                 rule: Some(hs.rule),
                 color: if preset.accent_headings && i < 2 {
                     Some("$accent".to_owned())

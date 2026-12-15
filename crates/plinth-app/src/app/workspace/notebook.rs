@@ -113,6 +113,25 @@ impl App {
         self.writing_workspace() && !self.window.standalone_doc && self.library_root().is_some()
     }
 
+    /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
+    pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
+        let layout = self.active_theme.layout;
+        let inset = f32::from(layout.sidebar_inset?);
+        let side = self.layout.sidebar;
+        if !self.notebook_sidebar()
+            || self.panels.sidebar.peek
+            || self.panels.sidebar.view != SidebarView::Files
+            || side.w <= 2.0 * inset
+            || side.h <= 2.0 * inset
+        {
+            return None;
+        }
+        Some((
+            side.inset(inset, inset),
+            f32::from(layout.sidebar_radius.unwrap_or(0)),
+        ))
+    }
+
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
         self.library_root().is_some_and(|root| note_in(root, path))
     }
@@ -146,7 +165,9 @@ impl App {
             return;
         }
 
-        let side = self.layout.sidebar;
+        let side = self
+            .sidebar_card()
+            .map_or(self.layout.sidebar, |(rect, _)| rect);
         let bar = self.layout.sidebar_header;
         let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
         let pinned_items = self.sidebar_pinned_items();
@@ -161,10 +182,10 @@ impl App {
                 nav.new_note = Rect::default();
                 let header_x = side.x + 10.0;
                 let header_w = (side.w - 20.0).max(0.0);
-                let row1_y = if side.y > 0.5 {
+                let row1_y = if self.layout.sidebar.y > 0.5 {
                     side.y + 10.0
                 } else {
-                    TOP_BAR_END + 2.0
+                    (TOP_BAR_END + 2.0).max(side.y + 10.0)
                 };
                 let create_w = if header_w > 64.0 { 30.0 } else { 0.0 };
                 let create_gap = if create_w > 0.0 { 6.0 } else { 0.0 };

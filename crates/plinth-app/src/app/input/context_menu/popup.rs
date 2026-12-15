@@ -1235,7 +1235,7 @@ impl App {
                     .id
                     .clone();
                 !previewing
-                    && crate::theme::registry::ThemeRegistry::builtins(dark)
+                    && crate::theme::registry::ThemeRegistry::builtins()
                         .get(i)
                         .is_some_and(|theme| theme.meta.id == active_id)
             }

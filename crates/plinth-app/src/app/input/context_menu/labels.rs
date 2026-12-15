@@ -100,13 +100,9 @@ impl App {
                 MenuLabel::plain(self.theme_option_name(kind, index))
             }
             MenuCommand::ThemeBuiltin(i) => {
-                let dark = matches!(
-                    self.overlays.context_menu.as_ref().map(|m| &m.target),
-                    Some(MenuTarget::DarkTheme)
-                );
-                let title = crate::theme::registry::ThemeRegistry::builtins(dark)
+                let title = crate::theme::registry::ThemeRegistry::builtins()
                     .get(i)
-                    .map(|t| t.meta.name.as_str())
+                    .map(|t| crate::theme::registry::theme_name(t))
                     .unwrap_or_default();
                 MenuLabel::plain(title)
             }

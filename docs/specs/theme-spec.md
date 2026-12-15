@@ -3,6 +3,22 @@
 Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面程序与 `plinth-cli` 共用
 `plinth-theme` 的清单解析和对比度校验。网页版本使用同一组内置主题。
 
+## 内置主题
+
+外观设置、主题工作室与命令行共用下面七个自适应主题。默认主题沿用 Plinth 原有的浅色和深色配色、排版与工作区布局。快速选择器只列出当前外观的七个内置选项。用户主题包和扩展提供的主题另计。
+
+| 名称 | ID | 主要特征 |
+| --- | --- | --- |
+| 默认 | `plinth.default` | 沿用 Plinth 的默认文件树、编辑卡片和文稿排版 |
+| [GitHub](../../crates/plinth-theme/themes/github.toml) | `plinth.github` | 一二级标题下划线、网格与隔行底色 |
+| [Gothic](../../crates/plinth-theme/themes/gothic.toml) | `plinth.gothic` | 一二级标题居中，英文字母大写，红色链接 |
+| [Newsprint](../../crates/plinth-theme/themes/newsprint.toml) | `plinth.newsprint` | 窄栏、暖纸色、衬线字体 |
+| [Pastel](../../crates/plinth-theme/themes/pastel.toml) | `plinth.pastel` | 四组渐变背景，编辑区内收 |
+| [Pixyll](../../crates/plinth-theme/themes/pixyll.toml) | `plinth.pixyll` | 大号正文、粗黑标题、横线表格 |
+| [Ignorance](../../crates/plinth-theme/themes/ignorance.toml) | `plinth.ignorance` | 八组配色、内收文件侧栏、双圆点列表和紧凑阅读节奏 |
+
+工作区文件树跟随主题。设置窗口的分类栏、搜索框、图标和选中态只跟随浅色或深色外观。右侧的主题色样与控件仍可反映当前配色。
+
 ## 安装与加载
 
 在外观设置中打开主题目录，将一个主题包放到 `themes/<id>/`。主题目录跟随 Plinth 的配置位置。
@@ -17,7 +33,7 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 包内必需文件为 `theme.toml`。字体通常放在 `fonts/`，预览图为可选的 `cover.webp`，
 建议 5:4。ID 由小写字母、数字、连字符和点组成，每段以字母或数字开头，至少两段，
 总长不超过 64 字符，并与目录名完全一致。`plinth.*` 保留给内置主题和随仓发布的
-`plinth.han`、`plinth.ash`。既有内置主题 ID 在旧配置中仍可用。
+`plinth.han`、`plinth.ash`。旧配置指向已移除的内置主题时，该明暗模式回退到默认。用户安装的主题包和另一明暗模式的选择均保留。
 
 固定为浅色或深色时，只能打开对应的主题选择器。在「自动」模式下，可以分别指定浅色主题和深色主题。
 要让同一款自适应主题随系统切换明暗，在两栏里选择同一名称。
@@ -51,10 +67,10 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
   分别为 16、1.5、0.5 em 和 720 逻辑像素。
 - `[elements]` 配置标题、引用、行内代码、代码块、表格、列表、分割线、链接、加粗、强调、
   高亮和提示块。`[elements.headings]` 提供各级标题的共同参数（含 `align = "left" | "center"`），
-  `[elements.h1]` 至 `[elements.h6]` 可覆盖 `scale`、`weight`、`line_height`、`align`、
+  `[elements.h1]` 至 `[elements.h6]` 可覆盖 `scale`、`weight`、`line_height`、`align`、`uppercase`（仅改变 ASCII 字母的显示，保留原文和锚点）、
   `rule = "none" | "below" | "double" | "left_bar"` 等。`[elements.table]` 支持
   `style = "grid" | "horizontal" | "striped" | "grid_striped"`、`header_color`、
-  `stripe_bg`；`[elements.list]` 支持 `bullet = "disc" | "dash" | "square"`、`color`、
+  `stripe_bg`；`[elements.list]` 支持 `bullet = "disc" | "dash" | "square" | "twin"`、`color`、
   `indent`、`gap`；`[elements.inline_code]` 支持 `scale`；`[elements.blockquote]` 支持
   `radius`。明暗变体的 `elements` 只接受颜色字段。
 - 每个 `[[fonts]]` 声明 `family` 和 `src`，可另外声明 `weight`、`style`、
@@ -77,7 +93,9 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 | --- | --- | --- |
 | `surface_inset`、`surface_radius`、`surface_gap` | 各 0–32 | 编辑卡片距窗口边缘 8，圆角 8，距侧栏 8 |
 | `tabs_inside` | 布尔值 | 标签置于卡片内，用户指定的标签样式优先 |
-| `tree_radius` | 0–20 | 选中行取 `chrome.selected` 填色，圆角 10 |
+| `sidebar_inset`、`sidebar_radius` | 各 0–32 | Pastel 的侧栏融入背景。Ignorance 的固定文件侧栏内收 8，圆角 14 |
+| `tree_icons` | 布尔值 | 工作区的文件和文件夹显示图标 |
+| `tree_radius` | 0–20 | 选中行取 `chrome.selected` 填色，圆角 10。值为 0 时选中条铺满行宽，`chrome.tree_selected_text` 可独立设置字色 |
 | `tree_row_height` | 24–48 | 写作文件树行高 34，紧凑密度优先 |
 | `compact_search` | 布尔值 | 搜索入口放到工作区名称右侧，空间不足时恢复独立搜索框 |
 | `page_padding` | 0–100 | 文稿单侧内边距 48，最大为当前宽度的 12% |

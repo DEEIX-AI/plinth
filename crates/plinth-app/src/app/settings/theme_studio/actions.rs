@@ -352,11 +352,14 @@ impl App {
         let Some(dark) = self.settings.theme_studio().map(|s| s.draft.dark) else {
             return;
         };
-        let Some(entry) = plinth_theme::themes(dark).get(index) else {
+        let Some(entry) = plinth_theme::builtin_themes()
+            .get(index)
+            .and_then(|t| t.variant(dark))
+        else {
             return;
         };
         if let Some(studio) = self.settings.theme_studio_mut() {
-            studio.draft.apply_palette(entry.palette);
+            studio.draft.apply_palette(&entry.palette);
             studio.color_picker = None;
             studio.field_error = None;
         }
@@ -379,8 +382,11 @@ impl App {
             if studio.draft.dark == dark {
                 false
             } else {
-                let entry = &plinth_theme::themes(dark)[0];
-                studio.draft.apply_palette(entry.palette);
+                studio.draft.apply_palette(if dark {
+                    &plinth_theme::PLINTH_NIGHT
+                } else {
+                    &plinth_theme::PLINTH_DAY
+                });
                 studio.color_picker = None;
                 studio.field_error = None;
                 true
@@ -732,7 +738,8 @@ impl App {
                     d.list.bullet = Some(match d.list.bullet.unwrap_or(ListBullet::Disc) {
                         ListBullet::Disc => ListBullet::Dash,
                         ListBullet::Dash => ListBullet::Square,
-                        ListBullet::Square => ListBullet::Disc,
+                        ListBullet::Square => ListBullet::Twin,
+                        ListBullet::Twin => ListBullet::Disc,
                     });
                 }
                 ThemeStudioChoice::LinkUnderline => {

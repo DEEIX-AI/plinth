@@ -79,7 +79,7 @@ impl Rgba {
     }
 }
 
-/// 一套配色。内置配色分为 [`DARK_THEMES`] 和 [`LIGHT_THEMES`]。
+/// 一套配色。内置主题的明暗变体见 [`builtin_themes`]。
 ///
 /// 颜色字段按用途分组：底色、线条与阴影、文字、交互状态、编辑区、语法高亮。
 #[derive(Debug, Clone, Copy, PartialEq)]

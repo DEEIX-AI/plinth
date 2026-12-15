@@ -76,7 +76,7 @@ fn tab_strip_shown(app: &App) -> bool {
 }
 
 pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
-    if app.writing_workspace() {
+    if app.writing_workspace() && app.active_theme.layout.surface_inset.is_none() {
         app.palette.secondary_bg()
     } else {
         app.palette.sidebar_bg
@@ -95,7 +95,10 @@ fn vibrancy_tint(app: &App, base: Color) -> Color {
 
 /// 固定侧栏当前是否正绘制在原生毛玻璃底衬之上（浮出的 `peek` 抽屉仍保持不透明）。
 pub(crate) fn sidebar_backdrop_translucent(app: &App) -> bool {
-    app.sidebar_vibrancy_active() && !app.panels.sidebar.peek
+    app.sidebar_vibrancy_active()
+        && !app.panels.sidebar.peek
+        && app.sidebar_card().is_none()
+        && app.theme_variant().backdrop.is_none()
 }
 
 fn editor_sheet(l: &crate::layout::Layout) -> Rect {
@@ -364,6 +367,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.track_tree_motion();
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
+        if let Some((side, radius)) = app.sidebar_card() {
+            frame.rect(layout.sidebar, app.palette.editor_bg);
+            frame.rounded(side, app.palette.sidebar_bg, radius);
+        }
         if sidebar_backdrop_translucent(app) {
             frame.with_translucent(|frame| draw_sidebar(app, frame));
         } else {

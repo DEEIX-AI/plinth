@@ -1,0 +1,208 @@
+schema_version = 1
+id = "plinth.github"
+name = "GitHub"
+version = "1.0.0"
+author = "Plinth"
+description = "Technical writing with ruled headings, framed code and a striped table grid."
+color_scheme = "auto"
+
+[layout]
+surface_inset = 0
+surface_radius = 0
+surface_gap = 0
+tree_radius = 0
+tree_row_height = 34
+tree_icons = true
+compact_search = true
+tabs_inside = true
+page_padding = 48
+
+[typography]
+body_latin_font = ["Open Sans", "Clear Sans", "Helvetica Neue", "Arial", "Segoe UI"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["Open Sans", "Clear Sans", "Helvetica Neue", "Arial", "Segoe UI"]
+heading_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 16
+line_height = 1.6
+content_width = 800
+paragraph_gap = 0.8
+letter_spacing = 0
+
+[elements.headings]
+weight = 700
+color = "$ink.heading"
+line_height = 1.4
+
+[elements.h1]
+scale = 2.25
+line_height = 1.2
+margin_top = 1.0
+margin_bottom = 1.0
+rule = "below"
+rule_color = "$ink.rule"
+
+[elements.h2]
+scale = 1.75
+line_height = 1.225
+margin_top = 1.0
+margin_bottom = 1.0
+rule = "below"
+rule_color = "$ink.rule"
+
+[elements.h3]
+scale = 1.5
+line_height = 1.43
+margin_top = 1.0
+margin_bottom = 1.0
+
+[elements.h4]
+scale = 1.25
+margin_top = 1.0
+margin_bottom = 1.0
+color = "$text"
+
+[elements.h5]
+scale = 1.0
+margin_top = 1.0
+margin_bottom = 1.0
+color = "$text"
+
+[elements.h6]
+scale = 1.0
+margin_top = 1.0
+margin_bottom = 1.0
+color = "$text_muted"
+
+[elements.link]
+external_icon = false
+underline = "hover"
+color = "$ink.link"
+
+[elements.strong]
+weight = 700
+color = "$text"
+
+[elements.inline_code]
+radius = 3
+bg = "$ink.inline"
+color = "$text"
+border = "$ink.edge"
+scale = 0.875
+
+[elements.code_block]
+style = "outline"
+bg = "$ink.block"
+border = "$ink.edge"
+radius = 3
+scale = 0.9
+
+[elements.blockquote]
+style = "bar"
+bar_width = 4
+bar_color = "$ink.bar"
+color = "$ink.quote"
+indent = 20
+radius = 0
+
+[elements.table]
+style = "grid_striped"
+radius = 0
+scale = 1
+header_bg = "$ink.header"
+header_color = "$text"
+stripe_bg = "$ink.surface"
+border = "$ink.line"
+line = "$ink.line"
+padding_y = 0.38
+
+[elements.list]
+bullet = "disc"
+color = "$text_muted"
+indent = 1.65
+gap = 0.36
+
+[elements.hr]
+height = 4
+color = "$ink.line"
+margin = 1.5
+
+[light.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[dark.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[light.palette]
+accent_fill = "#3c79b4"
+frame = "#fafafa"
+card = "#ffffff"
+text = "#333333"
+text_muted = "#767676"
+text_dim = "#777777"
+accent = "#4183c4"
+selection = "#4183c430"
+tinted_tab = false
+
+[light.palette.inks]
+heading = "#333333"
+link = "#3c79b4"
+block = "#f8f8f8"
+inline = "#f3f4f4"
+edge = "#e7eaed"
+bar = "#dfe2e5"
+quote = "#777777"
+header = "#f8f8f8"
+surface = "#f8f8f8"
+line = "#dfe2e5"
+rule = "#eeeeee"
+sidebar = "#fafafa"
+icon = "#777777"
+selected = "#4183c424"
+hover = "#4183c412"
+caret = "#333333"
+
+[dark.palette]
+accent_fill = "#3676c6"
+frame = "#151b23"
+card = "#0d1117"
+text = "#f0f6fc"
+text_muted = "#9198a1"
+text_dim = "#9198a1"
+accent = "#4493f8"
+selection = "#1f6febb3"
+tinted_tab = false
+
+[dark.palette.inks]
+heading = "#f0f6fc"
+link = "#4493f8"
+block = "#151b23"
+inline = "#656c7633"
+edge = "#00000000"
+bar = "#3d444d"
+quote = "#9198a1"
+header = "#0d1117"
+surface = "#151b23"
+line = "#3d444d"
+rule = "#3d444db3"
+sidebar = "#151b23"
+icon = "#6e7681"
+selected = "#4493f824"
+hover = "#1f242c"
+caret = "#f0f6fc"

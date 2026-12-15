@@ -129,7 +129,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let canvas = widgets::canvas_bg(p);
 
     // 只有独立设置窗口的分类栏能透出系统模糊。浮层仍使用完整的圆角卡片。
-    let nav_bg = widgets::sidebar_bg(p);
+    // 设置分类栏跟随明暗外观。工作区的染色、渐变和自定义强调色只出现在相应控件中。
+    let nav_palette = *Palette::for_dark(p.dark);
+    let nav_bg = widgets::sidebar_bg(&nav_palette);
     let glass = app.settings.standalone && app.sidebar_vibrancy_active();
     if app.settings.standalone {
         // 设置窗口跳过了整窗预填。即使主题用了半透明编辑器底色，内容区也要完全覆盖旧帧。
@@ -146,9 +148,10 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
     frame.rect(
         Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-        widgets::hairline(p),
+        widgets::hairline(&nav_palette),
     );
 
+    let workspace_palette = std::mem::replace(&mut app.palette, nav_palette);
     let mut draw_sidebar = |frame: &mut Frame<'_>| {
         let caret = draw_search(app, frame, layout);
         draw_nav(app, frame, layout);
@@ -159,6 +162,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         draw_sidebar(frame)
     };
+    app.palette = workspace_palette;
     draw_header(app, frame, layout);
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到

@@ -1,0 +1,210 @@
+schema_version = 1
+id = "plinth.gothic"
+name = "Gothic"
+version = "1.0.0"
+author = "Plinth"
+description = "Centered display headings, airy paragraphs and a fine red accent."
+color_scheme = "auto"
+
+[layout]
+surface_inset = 0
+surface_radius = 0
+surface_gap = 0
+tree_radius = 0
+tree_row_height = 34
+tree_icons = true
+compact_search = true
+tabs_inside = true
+page_padding = 48
+
+[typography]
+body_latin_font = ["TeX Gyre Adventor", "Century Gothic", "Didact Gothic", "Avenir Next", "Segoe UI"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["TeX Gyre Adventor", "Century Gothic", "Didact Gothic", "Avenir Next", "Segoe UI"]
+heading_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 16
+line_height = 1.75
+content_width = 854
+paragraph_gap = 1.25
+letter_spacing = 0
+
+[elements.headings]
+weight = 400
+color = "$ink.heading"
+line_height = 1.4
+
+[elements.h1]
+uppercase = true
+scale = 2.0
+line_height = 2.0
+margin_top = 4.0
+margin_bottom = 1.75
+align = "center"
+
+[elements.h2]
+uppercase = true
+scale = 1.5
+line_height = 2.0
+margin_top = 3.0
+margin_bottom = 1.9375
+align = "center"
+
+[elements.h3]
+scale = 1.17
+
+[elements.h4]
+scale = 1.0
+color = "$text"
+
+[elements.h5]
+scale = 1.125
+color = "$text"
+
+[elements.h6]
+scale = 1.0
+weight = 700
+color = "$text"
+
+[elements.link]
+external_icon = false
+underline = "hover"
+color = "$ink.link"
+
+[elements.strong]
+weight = 700
+color = "$text"
+
+[elements.inline_code]
+radius = 0
+bg = "$ink.inline"
+color = "$text"
+border = "$ink.edge"
+scale = 0.875
+
+[elements.code_block]
+style = "outline"
+bg = "$ink.block"
+border = "$ink.edge"
+radius = 0
+scale = 0.9
+
+[elements.blockquote]
+style = "bar"
+bar_width = 1
+bar_color = "$ink.bar"
+color = "$ink.quote"
+indent = 24
+radius = 0
+
+[elements.table]
+style = "horizontal"
+radius = 0
+scale = 1
+header_bg = "$ink.header"
+header_color = "$text"
+stripe_bg = "$ink.surface"
+border = "$ink.line"
+line = "$ink.line"
+padding_y = 0.55
+
+[elements.list]
+bullet = "disc"
+color = "$text"
+indent = 1.65
+gap = 0.36
+
+[elements.hr]
+height = 1
+color = "$ink.line"
+margin = 1.5
+
+[light.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[dark.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[light.palette]
+accent_fill = "#990000"
+frame = "#fafafa"
+card = "#fcfcfc"
+text = "#111111"
+text_muted = "#737373"
+text_dim = "#777777"
+accent = "#990000"
+selection = "#99000030"
+tinted_tab = false
+
+[light.palette.inks]
+heading = "#111111"
+link = "#990000"
+block = "#fcfcfc"
+inline = "#00000000"
+edge = "#cccccc"
+bar = "#808080"
+quote = "#6f6f6f"
+header = "#fcfcfc"
+surface = "#f6f6f6"
+line = "#dddddd"
+rule = "#dddddd"
+sidebar = "#fafafa"
+icon = "#777777"
+selected = "#99000024"
+hover = "#99000012"
+caret = "#111111"
+
+[dark]
+ansi = ["#2a2e36", "#ec7a7a", "#8ec48a", "#ddbb6e", "#6fa6ee", "#c890d0", "#5fc6c2", "#c9ced6", "#969ba5", "#f59a98", "#a6d6a0", "#ebcd88", "#91bcf5", "#daaae0", "#80dad6", "#eef0f4"]
+
+[dark.syntax]
+keyword = "#e4b592"
+string = "#9ec8ae"
+number = "#d7b4d8"
+comment = "#bbbfc7"
+function = "#8ac5f3"
+
+[dark.palette]
+accent_fill = "#b55b5b"
+frame = "#666666"
+card = "#4d4d4d"
+text = "#eaeaea"
+text_muted = "#bfbfbf"
+text_dim = "#8c8c8c"
+accent = "#e57373"
+selection = "#e5737330"
+tinted_tab = false
+
+[dark.palette.inks]
+heading = "#f2f2f2"
+link = "#ffb3b3"
+block = "#4d4d4d"
+inline = "#00000000"
+edge = "#858585"
+bar = "#858585"
+quote = "#b3b3b3"
+header = "#4d4d4d"
+surface = "#4d4d4d"
+line = "#858585"
+rule = "#858585"
+sidebar = "#666666"
+icon = "#e6e6e6"
+selected = "#e5737324"
+hover = "#5a5a5a"
+caret = "#e2e2e2"

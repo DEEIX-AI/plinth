@@ -493,14 +493,7 @@ pub fn randomize_with_candidates(
 ) -> ThemeRecipe {
     let mut draft = match previous {
         Some(prev) if prev.dark == dark => prev.draft.clone(),
-        _ => {
-            let base_entry = if dark {
-                &crate::DARK_THEMES[0]
-            } else {
-                &crate::LIGHT_THEMES[0]
-            };
-            ThemeDraft::from_theme(&Theme::builtin(base_entry), dark)
-        }
+        _ => ThemeDraft::from_theme(&Theme::default(), dark),
     };
     draft.id = "custom.preview".to_owned();
     draft.dark = dark;

@@ -392,7 +392,7 @@ impl App {
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
                 let dark = matches!(target, MenuTarget::DarkTheme);
                 let mut entries: Vec<MenuEntry> = (0
-                    ..crate::theme::registry::ThemeRegistry::builtins(dark).len())
+                    ..crate::theme::registry::ThemeRegistry::builtins().len())
                     .map(|i| MenuEntry::Item(MenuCommand::ThemeBuiltin(i), true))
                     .collect();
                 let custom: Vec<_> = self

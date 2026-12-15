@@ -246,6 +246,9 @@ impl ThemeDraft {
             if let Some(v) = h.margin_bottom {
                 let _ = writeln!(out, "margin_bottom = {v:.2}");
             }
+            if h.uppercase {
+                let _ = writeln!(out, "uppercase = true");
+            }
             if let Some(a) = h.align {
                 let _ = writeln!(out, "align = {:?}", align_str(a));
             }
@@ -507,5 +510,6 @@ fn bullet_str(b: ListBullet) -> &'static str {
         ListBullet::Disc => "disc",
         ListBullet::Dash => "dash",
         ListBullet::Square => "square",
+        ListBullet::Twin => "twin",
     }
 }

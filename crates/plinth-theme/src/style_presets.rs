@@ -81,6 +81,7 @@ const fn h(
         margin_bottom,
         rule,
         align,
+        uppercase: false,
     }
 }
 

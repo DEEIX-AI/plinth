@@ -682,6 +682,26 @@ fn draw_tree_entry(
                 );
             });
         }
+        if app.active_theme.layout.tree_icons == Some(true) {
+            x += 14.0;
+            if entry.kind == EntryKind::Dir {
+                icons::folder(
+                    frame,
+                    (x, (cy - 6.0).round()),
+                    entry.expanded,
+                    p.folder,
+                    clip,
+                );
+            } else {
+                let (glyph, _) = p.file_icon(&entry.name);
+                let color = if active_file {
+                    app.theme_variant().tree_selected_text.unwrap_or(p.accent)
+                } else {
+                    p.folder
+                };
+                icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
+            }
+        }
     } else {
         if entry.kind == EntryKind::Dir {
             let angle = open * FRAC_PI_2;
@@ -970,24 +990,24 @@ fn draw_name_input(
     frame.rect_corners(pill, fill, radii, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
-    let indent = row.x + if app.notebook_sidebar() { 13.0 } else { 14.0 } + shift;
-    let x = indent + depth as f32 * TREE_INDENT + if app.notebook_sidebar() { 0.0 } else { 14.0 };
-
-    if app.notebook_sidebar() {
+    if app.notebook_sidebar() && kind == EntryKind::Dir {
+        let x = row.x + 14.0 + depth as f32 * TREE_INDENT + shift;
+        icons::chevron_turned(
+            frame,
+            (x + 5.0, cy),
+            4.8,
+            0.0,
+            p.text_dim.alpha(0.75),
+            row_clip,
+        );
+    }
+    if !app.notebook_sidebar() || app.active_theme.layout.tree_icons == Some(true) {
+        let x = text_x - 20.0;
         if kind == EntryKind::Dir {
-            icons::chevron_turned(
-                frame,
-                (x + 5.0, cy),
-                4.8,
-                0.0,
-                p.text_dim.alpha(0.75),
-                row_clip,
-            );
+            icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
+        } else {
+            draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
         }
-    } else if kind == EntryKind::Dir {
-        icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
-    } else {
-        draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
     }
 
     // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。
@@ -1016,7 +1036,11 @@ fn draw_name_input(
 ///
 /// 目录和文件的图标同宽。
 pub(super) fn tree_label_x(app: &App, row: Rect, depth: usize, shift: f32) -> f32 {
-    let base = if app.notebook_sidebar() { 29.0 } else { 48.0 };
+    let base = if app.notebook_sidebar() && app.active_theme.layout.tree_icons != Some(true) {
+        29.0
+    } else {
+        48.0
+    };
     row.x + base + depth as f32 * TREE_INDENT + shift
 }
 
@@ -1051,7 +1075,9 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
     let active = app.editor.active().and_then(|d| d.path.as_deref());
     let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
     let color = if app.notebook_sidebar() {
-        if is_active || (app.focus == Focus::Tree && selected) || hovered {
+        if is_active {
+            app.theme_variant().tree_selected_text.unwrap_or(p.text)
+        } else if (app.focus == Focus::Tree && selected) || hovered {
             p.text
         } else if crate::view::sidebar_backdrop_translucent(app) {
             p.text_muted.mix(p.text, 0.18)
@@ -1084,8 +1110,13 @@ fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
             p.accent.alpha(if p.dark { 0.17 } else { 0.11 }),
         )
     };
+    let row = if radius == Some(0) {
+        row.inset(-8.0, 0.0)
+    } else {
+        row
+    };
     let r = radius.map_or(5.0, f32::from);
-    if radius.is_some() {
+    if radius.is_some() && app.theme_variant().backdrop.is_some() {
         frame.within(clip, |frame| {
             let covered = frame.covered(row, r);
             frame.shadow(

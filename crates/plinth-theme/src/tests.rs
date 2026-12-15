@@ -236,18 +236,38 @@ fn rejects_excessive_package_depth_and_entry_counts() {
 
 #[test]
 fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
-    assert_eq!(LIGHT_THEMES.len(), 6);
-    assert_eq!(DARK_THEMES.len(), 6);
-    for entry in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
-        let theme = Theme::builtin(entry);
-        let report = validate(&theme);
-        assert!(report.passed(), "{}: {:?}", entry.id, report.errors);
-        let body = contrast(entry.palette.text, entry.palette.editor_bg);
-        assert!(
-            body >= 7.0,
-            "{} text/editor_bg contrast {body:.2} < 7.0",
-            entry.id
-        );
+    let themes = builtin_themes();
+    assert_eq!(
+        themes
+            .iter()
+            .map(|t| t.meta.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Default",
+            "GitHub",
+            "Gothic",
+            "Newsprint",
+            "Pastel",
+            "Pixyll",
+            "Ignorance"
+        ]
+    );
+    assert_eq!(themes[0].variant(false).unwrap().palette, PLINTH_DAY);
+    assert_eq!(themes[0].variant(true).unwrap().palette, PLINTH_NIGHT);
+    for theme in themes {
+        assert_eq!(theme.meta.scheme, Scheme::Auto);
+        let report = validate(theme);
+        assert!(report.passed(), "{}: {:?}", theme.meta.id, report.errors);
+        for dark in [false, true] {
+            let p = &theme.variant(dark).unwrap().palette;
+            assert_eq!(p.dark, dark);
+            let body = contrast(p.text, p.editor_bg);
+            assert!(
+                body >= 7.0,
+                "{} text/editor_bg contrast {body:.2} < 7.0",
+                theme.meta.id
+            );
+        }
     }
     assert_eq!(STYLE_PRESETS.len(), 6);
     for id in StylePresetId::ALL {

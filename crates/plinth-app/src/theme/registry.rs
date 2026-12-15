@@ -5,19 +5,17 @@
     reason = "themes live in the local application configuration directory"
 )]
 
-use std::sync::{Arc, LazyLock};
-
 use plinth_theme::Theme;
+use std::sync::Arc;
 
-static BUILTINS: LazyLock<[Vec<Arc<Theme>>; 2]> = LazyLock::new(|| {
-    [false, true].map(|dark| {
-        plinth_theme::builtin_themes()
-            .iter()
-            .filter(|theme| theme.variant(dark).is_some())
-            .cloned()
-            .collect()
-    })
-});
+/// 默认主题在 UI 内跟随语言，其余主题保留作者命名。
+pub(crate) fn theme_name(theme: &Theme) -> &str {
+    if theme.meta.id == plinth_theme::DEFAULT_THEME_ID {
+        plinth_i18n::t!("settings-theme-default-name")
+    } else {
+        &theme.meta.name
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ThemeLoadErrors = Vec<(Option<String>, String)>;
@@ -48,8 +46,8 @@ impl ThemeRegistry {
         registry
     }
 
-    pub(crate) fn builtins(dark: bool) -> &'static [Arc<Theme>] {
-        &BUILTINS[usize::from(dark)]
+    pub(crate) fn builtins() -> &'static [Arc<Theme>] {
+        plinth_theme::builtin_themes()
     }
 
     pub(crate) fn set_extension_themes(&mut self, themes: Vec<Arc<Theme>>) {
@@ -104,11 +102,11 @@ impl ThemeRegistry {
         {
             return Arc::clone(theme);
         }
-        let builtins = Self::builtins(dark);
+        let builtins = Self::builtins();
         let selected = builtins
             .iter()
             .find(|t| Some(t.meta.id.as_str()) == id)
-            .unwrap_or_else(|| &builtins[plinth_theme::theme_index(dark, id)]);
+            .unwrap_or(&builtins[0]);
         Arc::clone(selected)
     }
 
@@ -217,6 +215,25 @@ fn watch(proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher
     Some(watcher)
 }
 
+#[test]
+fn retired_themes_fall_back_to_default_in_both_modes() {
+    let registry = ThemeRegistry::default();
+    for dark in [false, true] {
+        for id in [
+            None,
+            Some("plinth-paper"),
+            Some("plinth.ink"),
+            Some("plinth.night"),
+            Some("plinth-day"),
+        ] {
+            assert_eq!(
+                registry.select(id, dark).meta.id,
+                plinth_theme::DEFAULT_THEME_ID
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn broken_update_preserves_existing_theme_and_restored_update_replaces_it() {
@@ -255,6 +272,6 @@ fn broken_update_preserves_existing_theme_and_restored_update_replaces_it() {
     assert!(registry.scan(&root).is_empty());
     assert_eq!(
         registry.select(Some("plinth.ash"), false).meta.id,
-        "plinth.day"
+        plinth_theme::DEFAULT_THEME_ID
     );
 }

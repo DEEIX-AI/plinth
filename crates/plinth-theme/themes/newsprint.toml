@@ -1,0 +1,204 @@
+schema_version = 1
+id = "plinth.newsprint"
+name = "Newsprint"
+version = "1.0.0"
+author = "Plinth"
+description = "Warm newsprint paper, a narrow column and traditional serif typography."
+color_scheme = "auto"
+
+[layout]
+surface_inset = 0
+surface_radius = 0
+surface_gap = 0
+tree_radius = 0
+tree_row_height = 34
+tree_icons = true
+compact_search = true
+tabs_inside = true
+page_padding = 48
+
+[typography]
+body_latin_font = ["PT Serif", "Times New Roman", "Georgia", "Noto Serif"]
+body_cjk_font = ["Songti SC", "Source Han Serif SC", "SimSun", "Noto Serif CJK SC"]
+heading_latin_font = ["PT Serif", "Times New Roman", "Georgia", "Noto Serif"]
+heading_cjk_font = ["Songti SC", "Source Han Serif SC", "SimSun", "Noto Serif CJK SC"]
+mono_latin_font = ["SF Mono", "Menlo", "Consolas"]
+font_size = 16
+line_height = 1.5
+content_width = 640
+paragraph_gap = 1.5
+letter_spacing = 0
+
+[elements.headings]
+weight = 700
+color = "$ink.heading"
+line_height = 1.3
+
+[elements.h1]
+scale = 1.875
+weight = 400
+margin_top = 3.75
+margin_bottom = 0.9375
+rule = "below"
+rule_color = "$ink.rule"
+
+[elements.h2]
+scale = 1.3125
+line_height = 1.15
+margin_top = 3.0
+margin_bottom = 0.9844
+
+[elements.h3]
+scale = 1.3125
+weight = 400
+line_height = 1.15
+margin_top = 3.0
+margin_bottom = 0.9844
+
+[elements.h4]
+scale = 1.125
+margin_top = 3.0038
+margin_bottom = 1.6875
+color = "$text"
+
+[elements.h5]
+scale = 1.0
+color = "$text"
+
+[elements.h6]
+scale = 1.0
+color = "$text"
+
+[elements.link]
+external_icon = false
+underline = "hover"
+color = "$ink.link"
+
+[elements.strong]
+weight = 700
+color = "$text"
+
+[elements.inline_code]
+radius = 0
+bg = "$ink.inline"
+color = "$text"
+border = "$ink.edge"
+scale = 0.875
+
+[elements.code_block]
+style = "flat"
+bg = "$ink.block"
+border = "$ink.edge"
+radius = 0
+scale = 0.875
+
+[elements.blockquote]
+style = "bar"
+bar_width = 5
+bar_color = "$ink.bar"
+color = "$ink.quote"
+indent = 32
+radius = 0
+
+[elements.table]
+style = "striped"
+radius = 0
+scale = 1
+header_bg = "$ink.header"
+header_color = "$text"
+stripe_bg = "$ink.surface"
+border = "$ink.line"
+line = "$ink.line"
+padding_y = 0.5
+
+[elements.list]
+bullet = "disc"
+color = "$text"
+indent = 1.65
+gap = 0.36
+
+[elements.hr]
+height = 1
+color = "$ink.line"
+margin = 1.5
+
+[light.chrome]
+tree_selected_text = "#ffffff"
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[dark.chrome]
+sidebar_bg = "$ink.sidebar"
+top_bar_bg = "$card"
+editor_bg = "$card"
+status_bar_bg = "$card"
+border = "$ink.line"
+folder = "$ink.icon"
+selected = "$ink.selected"
+hover = "$ink.hover"
+caret = "$ink.caret"
+
+[light.palette]
+accent_fill = "#065588"
+frame = "#f3f2ee"
+card = "#f3f2ee"
+text = "#1f0909"
+text_muted = "#656565"
+text_dim = "#656565"
+accent = "#065588"
+selection = "#202b3338"
+tinted_tab = false
+
+[light.palette.inks]
+heading = "#1f0909"
+link = "#065588"
+block = "#dadada"
+inline = "#dadada"
+edge = "#00000000"
+bar = "#bababa"
+quote = "#656565"
+header = "#dadada"
+surface = "#e8e7e7"
+line = "#c5c5c5"
+rule = "#c5c5c5"
+sidebar = "#f3f2ee"
+icon = "#999999"
+selected = "#202b33a1"
+hover = "#06558812"
+caret = "#1f0909"
+
+[dark.palette]
+accent_fill = "#557893"
+frame = "#1c1a18"
+card = "#22201d"
+text = "#dcd6cc"
+text_muted = "#9a948a"
+text_dim = "#9a948a"
+accent = "#7fb3dc"
+selection = "#dcd6cc33"
+tinted_tab = false
+
+[dark.palette.inks]
+heading = "#ebe5da"
+link = "#7fb3dc"
+block = "#35322e"
+inline = "#35322e"
+edge = "#00000000"
+bar = "#5c574f"
+quote = "#9a948a"
+header = "#35322e"
+surface = "#2c2926"
+line = "#4a453e"
+rule = "#4a453e"
+sidebar = "#1c1a18"
+icon = "#6e685f"
+selected = "#ebe5da2e"
+hover = "#35312d"
+caret = "#dcd6cc"

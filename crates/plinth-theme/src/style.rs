@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::{Palette, Rgba, ThemeEntry};
+use crate::{Palette, Rgba};
 
 /// 主题面向的系统外观。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -140,6 +140,8 @@ pub enum ListBullet {
     Dash,
     /// 实心方块。
     Square,
+    /// 双圆点。
+    Twin,
 }
 
 /// 链接下划线的显示时机。
@@ -173,6 +175,8 @@ pub struct HeadingStyle {
     pub rule: HeadingRule,
     /// 标题对齐方式。
     pub align: HeadingAlign,
+    /// 仅在排版时将标题内的 ASCII 字母显示为大写。
+    pub uppercase: bool,
 }
 
 /// Markdown 元素的配色覆盖。空值使用解析后配色的派生色。
@@ -343,6 +347,7 @@ const fn heading(scale: f32, rule: HeadingRule) -> HeadingStyle {
         margin_bottom: None,
         rule,
         align: HeadingAlign::Left,
+        uppercase: false,
     }
 }
 
@@ -358,6 +363,8 @@ pub struct ThemeVariant {
     pub(crate) has_inks: bool,
     /// 侧栏和卡片外缘共享的窗口背景。
     pub backdrop: Option<crate::Backdrop>,
+    /// 文件树当前文档的文字颜色，可搭配深色选中底色使用。
+    pub tree_selected_text: Option<Rgba>,
     /// 窗口配色。
     pub palette: Palette,
     /// Markdown 配色覆盖。
@@ -383,39 +390,35 @@ pub struct Theme {
     pub options: std::sync::Arc<crate::ThemeOptions>,
 }
 
-impl Theme {
-    /// 将既有内置配色放入主题模型。
-    pub fn builtin(entry: &ThemeEntry) -> Self {
-        let dark = entry.palette.dark;
-        let variant = ThemeVariant {
+impl Default for Theme {
+    fn default() -> Self {
+        let variant = |palette| ThemeVariant {
             has_inks: false,
             backdrop: None,
-            palette: *entry.palette,
+            tree_selected_text: None,
+            palette,
             colors: DocColors::default(),
             style: TypesetStyle::BUILTIN,
         };
-        let (light, night) = if dark {
-            (None, Some(variant))
-        } else {
-            (Some(variant), None)
-        };
         Self {
             meta: ThemeMeta {
-                id: entry.canonical_id.to_owned(),
-                name: entry.name.to_owned(),
+                id: crate::DEFAULT_THEME_ID.to_owned(),
+                name: "Default".to_owned(),
                 version: "1.0.0".to_owned(),
                 author: Some("Plinth".to_owned()),
                 description: None,
-                scheme: if dark { Scheme::Dark } else { Scheme::Light },
+                scheme: Scheme::Auto,
             },
-            light,
-            dark: night,
+            light: Some(variant(crate::PLINTH_DAY)),
+            dark: Some(variant(crate::PLINTH_NIGHT)),
             layout: Default::default(),
             fonts: ThemeFonts::default(),
             options: Default::default(),
         }
     }
+}
 
+impl Theme {
     /// 返回与外观对应的变体。
     pub fn variant(&self, dark: bool) -> Option<&ThemeVariant> {
         if dark {

@@ -455,6 +455,8 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         ("surface_inset", m.layout.surface_inset, 32),
         ("surface_radius", m.layout.surface_radius, 32),
         ("surface_gap", m.layout.surface_gap, 32),
+        ("sidebar_inset", m.layout.sidebar_inset, 32),
+        ("sidebar_radius", m.layout.sidebar_radius, 32),
         ("tree_radius", m.layout.tree_radius, 20),
         ("page_padding", m.layout.page_padding, 100),
     ] {
@@ -764,6 +766,7 @@ impl Variant {
         };
         let mut palette = Palette::build(tokens);
         let derived_border = palette.border;
+        let mut tree_selected_text = None;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
             let target = match key.as_str() {
@@ -784,6 +787,10 @@ impl Variant {
                 "scrim" => &mut palette.scrim,
                 "hover" => &mut palette.hover,
                 "selected" => &mut palette.selected,
+                "tree_selected_text" => {
+                    tree_selected_text = Some(resolve(value, &field, derived_border)?);
+                    continue;
+                }
                 "selected_inactive" => &mut palette.selected_inactive,
                 "selected_unfocused" => &mut palette.selected_unfocused,
                 "switch_off" => &mut palette.switch_off,
@@ -827,6 +834,7 @@ impl Variant {
         apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
         Ok(ThemeVariant {
             has_inks: !inks.is_empty(),
+            tree_selected_text,
             backdrop,
             palette,
             colors,
@@ -1000,6 +1008,7 @@ fn apply_elements(
                         "disc" => ListBullet::Disc,
                         "dash" => ListBullet::Dash,
                         "square" => ListBullet::Square,
+                        "twin" => ListBullet::Twin,
                         _ => return Err(bad()),
                     }
                 }
@@ -1045,6 +1054,10 @@ fn apply_elements(
                     "rule_color" => colors.heading_rules[i] = color()?,
                     "margin_top" => style.headings[i].margin_top = margin()?,
                     "margin_bottom" => style.headings[i].margin_bottom = margin()?,
+                    "uppercase" => {
+                        geom()?;
+                        style.headings[i].uppercase = v.as_bool().ok_or_else(bad)?;
+                    }
                     "align" => {
                         style.headings[i].align = match mode()? {
                             "left" => HeadingAlign::Left,

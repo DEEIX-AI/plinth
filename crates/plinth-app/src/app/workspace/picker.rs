@@ -1186,7 +1186,7 @@ pub(crate) struct ThemePickerRow {
     pub(crate) dark: bool,
     /// Custom/extension theme index when not built-in.
     pub(crate) custom_index: Option<usize>,
-    /// Built-in theme index within `ThemeRegistry::builtins(dark)` when built-in.
+    /// Built-in theme index within `ThemeRegistry::builtins()` when built-in.
     pub(crate) builtin_index: Option<usize>,
     /// Stable theme identifier.
     pub(crate) id: String,

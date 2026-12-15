@@ -71,6 +71,15 @@ impl Cx<'_, '_> {
             direction: self.text_direction,
         };
         out.anchors.push((slug(&inline.text), y));
+        // 先生成原文锚点。ASCII 大小写转换保留 UTF-8 字节位置，行内样式、光标和链接仍能映射回源码。
+        let mut display;
+        let inline = if heading.uppercase && inline.text.bytes().any(|c| c.is_ascii_lowercase()) {
+            display = inline.clone();
+            display.text.make_ascii_uppercase();
+            &display
+        } else {
+            inline
+        };
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
         if heading.rule == plinth_theme::HeadingRule::LeftBar {
             match heading.align {
@@ -507,6 +516,16 @@ impl Cx<'_, '_> {
             });
         };
         match (self.style.list_bullet, env.depth) {
+            (plinth_theme::ListBullet::Twin, _) => {
+                for (offset, size, opacity) in [(-0.13, 0.23, 1.0), (0.18, 0.17, 0.65)] {
+                    let r = base * size;
+                    out.push(Item::Fill {
+                        rect: Rect::new(cx + base * offset - r, mid - r, r * 2.0, r * 2.0),
+                        color: color.alpha(color.a * opacity),
+                        radius: r,
+                    });
+                }
+            }
             (plinth_theme::ListBullet::Disc, 0) => draw_dot(out, base * 0.17),
             (plinth_theme::ListBullet::Disc, 1) => draw_ring(out),
             (plinth_theme::ListBullet::Disc, _) => draw_square(out, base * 0.3, 1.0),
