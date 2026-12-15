@@ -56,7 +56,6 @@ impl App {
             )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::NetworkProxy => self.config.network_proxy.clone(),
-            Setting::AccentColor => self.config.ui_accent_color.clone(),
             Setting::WorkspaceImageFolder => {
                 if self.workspace_config_root().is_none() {
                     return;
@@ -321,22 +320,6 @@ impl App {
                 self.finish_setting_edit();
                 self.set_terminal_shell(value);
             }
-            Setting::AccentColor => match value {
-                None => {
-                    self.finish_setting_edit();
-                    self.set_accent_color(None);
-                }
-                Some(raw) => {
-                    let Some(color) = plinth_theme::parse_hex_rgb(&raw) else {
-                        self.settings.error =
-                            Some((setting, t!("settings-accent-color-invalid").to_owned()));
-                        self.request_redraw();
-                        return;
-                    };
-                    self.finish_setting_edit();
-                    self.set_accent_color(Some(plinth_theme::format_hex_rgb(color)));
-                }
-            },
             Setting::NetworkProxy => match value {
                 None => {
                     self.config.network_proxy = None;

@@ -603,32 +603,7 @@ pub(super) fn select(
     open: bool,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, None, enabled, open, false, clip);
-}
-
-/// 绘制内嵌颜色圆点的下拉选择器触发器（例如强调色选择器）。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn select_with_swatch(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    text: &str,
-    swatch: Color,
-    enabled: bool,
-    open: bool,
-    clip: Rect,
-) {
-    picker_trigger(
-        app,
-        frame,
-        rect,
-        text,
-        Some(swatch),
-        enabled,
-        open,
-        false,
-        clip,
-    );
+    picker_trigger(app, frame, rect, text, enabled, open, false, clip);
 }
 
 /// 绘制打开二级设置页面的触发器（与 [`select`] 共用外观，右侧使用右向箭头）。
@@ -640,7 +615,7 @@ pub(super) fn subpage_trigger(
     enabled: bool,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, None, enabled, false, true, clip);
+    picker_trigger(app, frame, rect, text, enabled, false, true, clip);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -649,7 +624,6 @@ fn picker_trigger(
     frame: &mut Frame<'_>,
     rect: Rect,
     text: &str,
-    swatch: Option<Color>,
     enabled: bool,
     open: bool,
     chevron_right: bool,
@@ -661,15 +635,12 @@ fn picker_trigger(
     }
     let theme = app.palette.cpui_theme();
     let ctx = app.ui_ctx(theme);
-    let mut builder = Select::new(text, ())
+    let builder = Select::new(text, ())
         .width(rect.w)
         .height(rect.h)
         .open(open)
         .chevron_right(chevron_right)
         .disabled(!enabled);
-    if let Some(swatch) = swatch {
-        builder = builder.swatch(swatch);
-    }
     let node = builder.build(ctx);
     let input = app.settings_ui_input_in(clip);
     frame.within(clip, |frame| {

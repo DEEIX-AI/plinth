@@ -46,8 +46,6 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// Windows / Linux 窗口内菜单的单色矢量锚点图标。
     Anchor(crate::icons::UiIcon),
-    /// 配色选择器的强调色色样。
-    Colorway(usize),
 }
 
 impl MenuIcon {
@@ -55,7 +53,7 @@ impl MenuIcon {
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
             MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
-            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Colorway(_) => MENU_ICON,
+            MenuIcon::Folder | MenuIcon::Folders => MENU_ICON,
             MenuIcon::Workspace { .. } => (15.0, 14.0),
             MenuIcon::Anchor(_) => (14.0, 14.0),
         }
@@ -139,6 +137,8 @@ impl PopupRow {
 pub(crate) enum PopupHit {
     /// 移除工作目录列表菜单中下标为 `idx`（`roots[idx]`, `idx > 0`）的目录。
     RemoveWorkspace(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveTheme(usize),
 }
 
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
@@ -737,9 +737,9 @@ impl App {
         let outcome = match popup.hit(x, y) {
             Some((level, Some(row))) => {
                 if button == MouseButton::Left
-                    && let Some(&PopupHit::RemoveWorkspace(idx)) = popup.levels[level].hits.at(x, y)
+                    && let Some(&hit) = popup.levels[level].hits.at(x, y)
                 {
-                    Outcome::RemoveWorkspace(idx)
+                    Outcome::Action(hit)
                 } else {
                     match &popup.levels[level].rows[row] {
                         PopupRow::Item {
@@ -770,7 +770,14 @@ impl App {
                 self.request_overlay_redraw();
             }
             Outcome::Choose(tag) => self.choose_popup(tag),
-            Outcome::RemoveWorkspace(idx) => self.remove_notebook_workspace_from_popup(idx),
+            Outcome::Action(PopupHit::RemoveWorkspace(idx)) => {
+                self.remove_notebook_workspace_from_popup(idx)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Outcome::Action(PopupHit::RemoveTheme(idx)) => {
+                self.dismiss_popup();
+                self.confirm_remove_theme(idx);
+            }
             Outcome::Open(path) => {
                 self.dismiss_popup();
                 self.open_path(&path);
@@ -1260,28 +1267,6 @@ impl App {
                         .custom_by_index(index)
                         .is_some_and(|theme| theme.meta.id == active_id)
             }
-            MenuCommand::AccentColorDefault => self.config.ui_accent_color.is_none(),
-            MenuCommand::AccentColorPreset(i) => self
-                .config
-                .ui_accent_color
-                .as_deref()
-                .and_then(plinth_theme::parse_hex_rgb)
-                .is_some_and(|current| {
-                    crate::app::settings::themes::ACCENT_PRESETS
-                        .get(i)
-                        .and_then(|&(_, hex)| plinth_theme::parse_hex_rgb(hex))
-                        == Some(current)
-                }),
-            MenuCommand::AccentColorCustom => self
-                .config
-                .ui_accent_color
-                .as_deref()
-                .and_then(plinth_theme::parse_hex_rgb)
-                .is_some_and(|current| {
-                    crate::app::settings::themes::ACCENT_PRESETS
-                        .iter()
-                        .all(|&(_, hex)| plinth_theme::parse_hex_rgb(hex) != Some(current))
-                }),
             MenuCommand::WordCountUnit(i) => {
                 plinth_config::WordCountUnit::ALL.get(i) == Some(&self.word_count_unit())
             }
@@ -1415,9 +1400,6 @@ impl App {
                     MenuIcon::Folder
                 })
             }
-            MenuCommand::ThemeOption(plinth_theme::ThemeOption::Colorway, i) => {
-                Some(MenuIcon::Colorway(i))
-            }
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
             MenuCommand::SwitchNotebookWorkspace(i) => {
@@ -1448,8 +1430,8 @@ enum Outcome {
     Redraw,
     /// 选中了此编号的命令。
     Choose(isize),
-    /// 移除工作目录列表菜单中对应下标的目录。
-    RemoveWorkspace(usize),
+    /// 菜单行中的独立操作。
+    Action(PopupHit),
     /// 目录菜单中选中了该文件。
     Open(PathBuf),
     /// 关掉菜单。

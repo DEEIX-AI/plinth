@@ -24,8 +24,6 @@ use crate::layout::Setting;
 impl App {
     /// 打开「外观 → 主题工作室」二级页面，以当前激活主题（或随机预览草稿）初始化。
     pub(crate) fn open_theme_studio(&mut self) {
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
         let dark = self.palette.dark;
         let source_theme = self
             .theme_preview
@@ -43,9 +41,54 @@ impl App {
         };
 
         let seed = self.next_theme_mix_seed();
+        self.enter_theme_studio(draft, seed, ThemeStudioTab::Recipes);
+    }
+
+    /// 色盘加号始终另存为新主题，即使源主题来自已保存的随机配方。
+    pub(crate) fn open_theme_palette(&mut self) {
+        let seed = self.next_theme_mix_seed();
+        let id = format!("custom.palette-{seed:016x}");
+        let theme = &self.active_theme;
+        let kind = plinth_theme::ThemeOption::Colorway;
+        let title = crate::theme::registry::theme_name(theme);
+        let base = if theme.options.labels(kind).len() > 0 {
+            format!(
+                "{title} · {}",
+                self.theme_option_name(kind, self.theme_option_index(kind))
+            )
+        } else {
+            title.to_owned()
+        };
+        let base: String = base.chars().take(104).collect();
+        let title = t!("settings-theme-palette-copy", name = base);
+        let mut name = title.clone();
+        let mut n = 1;
+        while [false, true].into_iter().any(|dark| {
+            self.themes
+                .custom_entries(dark)
+                .any(|(_, t)| t.meta.name == name)
+        }) {
+            n += 1;
+            name = format!("{title} {n}");
+        }
+        let dark = self.palette.dark;
+        let draft = if let Some(mut saved) = self.themes.saved_draft(&theme.meta.id, dark) {
+            saved.id = id;
+            saved.name = name;
+            saved
+        } else {
+            ThemeDraft::palette_copy(theme, dark, id, name)
+        };
+        self.enter_theme_studio(draft, seed, ThemeStudioTab::Colors);
+    }
+
+    fn enter_theme_studio(&mut self, draft: ThemeDraft, seed: u64, tab: ThemeStudioTab) {
+        self.overlays.context_menu = None;
+        self.settings_leave_field();
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
-        let state = ThemeStudioState::new(draft, seed, return_scroll, return_selected);
+        let mut state = ThemeStudioState::new(draft, seed, return_scroll, return_selected);
+        state.tab = tab;
         self.enter_settings_subpage(
             ActiveSubpage::ThemeStudio(Box::new(state)),
             Setting::ThemeStudio,
@@ -842,7 +885,9 @@ impl App {
         let id = &draft.id;
         let name = draft.name.clone();
         let toml = draft.to_toml();
-        let result = crate::theme::registry::ensure_directory()
+        let result = self
+            .themes
+            .ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| crate::theme::install::upsert_toml(id, &toml, &root));
         match result {
@@ -891,7 +936,9 @@ impl App {
         };
         let id = &draft.id;
         let toml = draft.to_toml();
-        let result = crate::theme::registry::ensure_directory()
+        let result = self
+            .themes
+            .ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| {
                 crate::theme::install::upsert_toml(id, &toml, &root)

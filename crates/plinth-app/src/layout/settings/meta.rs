@@ -74,7 +74,6 @@ impl Setting {
                 t!("settings-theme-colorway")
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
-            Setting::AccentColor => t!("settings-accent-color"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
@@ -457,9 +456,6 @@ impl Setting {
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
-            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
-                Some(t!("settings-theme-colorway-desc"))
-            }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
             }
@@ -659,9 +655,7 @@ impl Setting {
             | Setting::ExportSubpageMarkdownWikilinks
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
-            Setting::TerminalShell | Setting::NetworkProxy | Setting::AccentColor => {
-                SettingControl::Command
-            }
+            Setting::TerminalShell | Setting::NetworkProxy => SettingControl::Command,
             Setting::UiFont
             | Setting::BodyFont
             | Setting::HeadingFont

@@ -656,6 +656,36 @@ impl ThemeDraft {
         }
     }
 
+    /// 基于当前配色创建独立草稿，保留明暗变体和窗口布局，不带原包的其他预设。
+    ///
+    /// # Panics
+    ///
+    /// 主题必须至少有一个变体。
+    pub fn palette_copy(theme: &Theme, dark: bool, id: String, name: String) -> Self {
+        let read = |dark| {
+            let mut draft = Self::from_theme(theme, dark);
+            draft.layout = theme.layout;
+            if let Some(v) = theme.variant(draft.dark) {
+                draft.backdrop = v.backdrop;
+                if let Some(source) = &v.overrides {
+                    draft.chrome.clone_from(&source.chrome);
+                    draft.tinted_tab = source.tinted_tab;
+                    draft.accent_fill.clone_from(&source.accent_fill);
+                    draft.selection.clone_from(&source.selection);
+                    draft.card.clone_from(&source.card);
+                }
+            }
+            draft
+        };
+        let mut draft = read(dark);
+        draft.id = id;
+        draft.name = name;
+        if theme.light.is_some() && theme.dark.is_some() {
+            draft.alternate = Some(Box::new(read(!dark)));
+        }
+        draft
+    }
+
     /// 从不带备选项的 `theme.toml` 解析单模式或 `auto` 草稿。
     ///
     /// # Errors

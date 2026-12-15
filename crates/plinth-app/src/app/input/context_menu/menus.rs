@@ -358,21 +358,6 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
 }
 
-/// 返回外观页「强调色」菜单的菜单项。
-pub fn accent_color_menu() -> Vec<MenuEntry> {
-    std::iter::once(MenuEntry::Item(MenuCommand::AccentColorDefault, true))
-        .chain(std::iter::once(MenuEntry::Separator))
-        .chain(
-            (0..crate::app::settings::themes::ACCENT_PRESETS.len())
-                .map(|i| MenuEntry::Item(MenuCommand::AccentColorPreset(i), true)),
-        )
-        .chain([
-            MenuEntry::Separator,
-            MenuEntry::Item(MenuCommand::AccentColorCustom, true),
-        ])
-        .collect()
-}
-
 /// 返回外观页「字数统计单位」菜单的菜单项。
 pub fn word_count_unit_menu() -> Vec<MenuEntry> {
     (0..plinth_config::WordCountUnit::ALL.len())

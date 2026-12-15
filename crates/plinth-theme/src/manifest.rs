@@ -724,6 +724,16 @@ impl RawPalette {
     }
 }
 
+/// 保留可编辑的语义引用，命名油墨在解析时转换为当前配色的色值。
+#[derive(Debug, PartialEq)]
+pub(crate) struct PaletteOverrides {
+    pub(crate) chrome: BTreeMap<String, String>,
+    pub(crate) tinted_tab: Option<bool>,
+    pub(crate) accent_fill: Option<String>,
+    pub(crate) selection: Option<String>,
+    pub(crate) card: String,
+}
+
 impl Variant {
     fn resolve(
         &self,
@@ -765,6 +775,13 @@ impl Variant {
             }
             semantic(value, field, &tokens, border)
         };
+        let mut overrides = PaletteOverrides {
+            chrome: BTreeMap::new(),
+            tinted_tab: palette.tinted_tab,
+            accent_fill: palette.accent_fill.clone(),
+            selection: palette.selection.clone(),
+            card: palette.card.clone(),
+        };
         let mut palette = Palette::build(tokens);
         let derived_border = palette.border;
         let mut use_sidebar_bg = false;
@@ -772,6 +789,12 @@ impl Variant {
         let mut tree_selected_text = None;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
+            let color = if value.starts_with("$ink.") {
+                crate::format_color(resolve(value, &field, derived_border)?)
+            } else {
+                value.clone()
+            };
+            overrides.chrome.insert(key.clone(), color);
             let colors = &mut palette.interaction;
             let override_slot = match key.as_str() {
                 "primary_hover" => Some(&mut colors.primary_hover),
@@ -858,6 +881,7 @@ impl Variant {
         apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
         Ok(ThemeVariant {
             has_inks: !inks.is_empty(),
+            overrides: Some(std::sync::Arc::new(overrides)),
             use_sidebar_bg,
             tree_selected_bg,
             tree_selected_text,

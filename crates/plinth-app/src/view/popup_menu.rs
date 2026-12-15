@@ -148,6 +148,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 仅在设置的主题选择器中，为本机保存的主题提供独立删除按钮。
+fn theme_delete_hit(app: &App, row: &PopupRow) -> Option<PopupHit> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (app, row);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let PopupRow::Item {
+        tag, enabled: true, ..
+    } = row
+        && let Some(menu) = &app.overlays.context_menu
+        && matches!(
+            menu.target,
+            crate::app::MenuTarget::LightTheme | crate::app::MenuTarget::DarkTheme
+        )
+        && let Some(MenuCommand::ThemeCustom(i)) = MenuEntry::command_at(&menu.entries, *tag)
+        && app.themes.is_user_theme_index(i)
+    {
+        return Some(PopupHit::RemoveTheme(i));
+    }
+    None
+}
+
 /// 一级菜单需要的宽度和内容高度（逻辑像素）。
 fn measure(
     app: &App,
@@ -175,20 +196,22 @@ fn measure(
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
-                let pin = if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
+                let tail = if theme_delete_hit(app, row).is_some() {
+                    24.0
+                } else if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
                     18.0
                 } else {
                     0.0
                 };
                 if let Some(detail) = label.detail.as_deref().filter(|_| label.subtitle.is_none()) {
-                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key + pin
+                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key + tail
                 } else {
                     let title = frame.measure(FontKind::Ui, size, &label.title);
                     let subtitle = label
                         .subtitle
                         .as_deref()
                         .map_or(0.0, |s| frame.measure(FontKind::Ui, small, s));
-                    title.max(subtitle) + key + pin
+                    title.max(subtitle) + key + tail
                 }
             }
             PopupRow::Submenu { label, .. } => {
@@ -435,6 +458,7 @@ fn draw_level(
                     }
                 };
 
+            let delete = theme_delete_hit(app, row);
             let remove_idx = if workspace && !checked {
                 tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
                     Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
@@ -479,7 +503,7 @@ fn draw_level(
                 room -= KEY_GAP / 2.0;
             }
             let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
-            if remove_idx.is_some() {
+            if remove_idx.is_some() || delete.is_some() {
                 room -= 24.0;
             } else if workspace_pinned {
                 room -= 18.0;
@@ -627,7 +651,20 @@ fn draw_level(
                     );
                 }));
             }
-            if let Some(idx) = remove_idx {
+            if let Some(hit) = delete {
+                let hot = level.hovered_hit == Some(hit);
+                let color = if hovered { ink } else { p.text_muted };
+                band = band.child(
+                    ui::custom((24.0, band_title_h), move |frame, slot, clip| {
+                        if hot {
+                            frame.rect_clipped(slot.inset(1.0, 1.0), color.alpha(0.18), 5.0, clip);
+                        }
+                        icons::trash(frame, center(slot), color, clip);
+                    })
+                    .flex_shrink(0.0)
+                    .hit(hit),
+                );
+            } else if let Some(idx) = remove_idx {
                 let mut tail = ui::hstack()
                     .w(24.0)
                     .h_full()

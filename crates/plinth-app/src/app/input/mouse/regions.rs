@@ -260,20 +260,14 @@ impl App {
             Some(SettingsPart::StatusBarChip(chip)) => {
                 self.toggle_status_bar_chip(chip);
             }
-            Some(SettingsPart::Action(
-                setting @ crate::layout::Setting::ThemeOption(
-                    kind @ plinth_theme::ThemeOption::Colorway,
-                ),
-            )) => {
-                if let Some(index) = layout.row(setting).and_then(|r| {
-                    self.colorway_strip()
-                        .layout(r.control)?
-                        .swatches()
-                        .position(|hit| hit.contains(x, y))
-                }) {
-                    self.select_theme_option(kind, index, self.theme_rev);
-                } else {
-                    self.settings_open_menu(setting);
+            Some(SettingsPart::Colorway(action)) => {
+                use crate::layout::settings::themes::ColorwayAction;
+                let kind = plinth_theme::ThemeOption::Colorway;
+                self.settings.selected = crate::layout::Setting::ThemeOption(kind);
+                match action {
+                    ColorwayAction::Select(i) => self.select_theme_option(kind, i, self.theme_rev),
+                    ColorwayAction::Customize => self.open_theme_palette(),
+                    ColorwayAction::ResetAccent => self.set_accent_color(None),
                 }
             }
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),

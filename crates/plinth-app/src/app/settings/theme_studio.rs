@@ -84,6 +84,7 @@ pub enum ThemeStudioField {
     PaletteText,
     PaletteTextMuted,
     PaletteTextDim,
+    BackdropStop(usize),
     PaletteAccent,
     PaletteAccentFill,
     PaletteSelection,
@@ -351,6 +352,16 @@ impl ThemeStudioState {
             ThemeStudioField::PaletteText => Some(d.text.clone()),
             ThemeStudioField::PaletteTextMuted => Some(d.text_muted.clone()),
             ThemeStudioField::PaletteTextDim => d.text_dim.clone(),
+            ThemeStudioField::BackdropStop(i) => d
+                .backdrop
+                .and_then(|bg| {
+                    if i == bg.stops.len() {
+                        bg.glow
+                    } else {
+                        bg.stops.get(i).copied()
+                    }
+                })
+                .map(format_color),
             ThemeStudioField::PaletteAccent => Some(d.accent.clone()),
             ThemeStudioField::PaletteAccentFill => d.accent_fill.clone(),
             ThemeStudioField::PaletteSelection => d.selection.clone(),
@@ -488,7 +499,11 @@ impl ThemeStudioState {
         let val = self.field_effective(field, resolved);
         let variant = resolved.variant(self.draft.dark)?;
         let p = &variant.palette;
-        match val.trim() {
+        Self::resolve_swatch(val.trim(), p)
+    }
+
+    fn resolve_swatch(value: &str, p: &plinth_theme::Palette) -> Option<Rgba> {
+        match value {
             "" => None,
             "$frame" => Some(p.frame_bg),
             "$card" => Some(p.editor_bg),
@@ -548,6 +563,20 @@ impl ThemeStudioState {
                     trim_opt.ok_or_else(|| t!("settings-studio-err-empty").to_owned())?;
             }
             ThemeStudioField::PaletteTextDim => d.text_dim = trim_opt,
+            ThemeStudioField::BackdropStop(i) => {
+                let invalid = || t!("settings-studio-err-gradient-color").to_owned();
+                let color = trim_opt
+                    .as_deref()
+                    .and_then(|v| Self::resolve_swatch(v, &resolved_p?))
+                    .ok_or_else(invalid)?;
+                let bg = d.backdrop.as_mut().ok_or_else(invalid)?;
+                let slot = if i == bg.stops.len() {
+                    bg.glow.as_mut()
+                } else {
+                    bg.stops.get_mut(i)
+                };
+                *slot.ok_or_else(invalid)? = color;
+            }
             ThemeStudioField::PaletteAccent => {
                 d.accent = trim_opt.ok_or_else(|| t!("settings-studio-err-empty").to_owned())?;
             }

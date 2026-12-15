@@ -9,66 +9,95 @@ pub(crate) const BAR_BOTTOM_GAP: f32 = 10.0;
 pub(crate) const BAR_MIN_BTN_W: f32 = 52.0;
 pub(crate) const BAR_BTN_PAD_X: f32 = 24.0;
 
-/// 配色选项包含基础配色。空间不足时整组色样收进下拉菜单。
-#[derive(Clone, Copy)]
+/// 色样区中的可点击操作。只有旧配置中仍有全局强调色时才显示复位入口。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorwayAction {
+    Select(usize),
+    Customize,
+    ResetAccent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ColorwayStrip {
-    count: usize,
+    presets: usize,
+    reset_accent: bool,
 }
 
 impl ColorwayStrip {
     const SLOT: f32 = 30.0;
-    const GAP: f32 = 6.0;
-    const MIN_MENU_WIDTH: f32 = 62.0;
 
-    pub(crate) fn new(alternatives: usize) -> Self {
+    pub(crate) fn new(alternatives: usize, reset_accent: bool) -> Self {
         Self {
-            count: if alternatives == 0 {
-                0
-            } else {
-                alternatives + 1
-            },
+            presets: alternatives + 1,
+            reset_accent,
         }
     }
 
-    pub(crate) fn width(self) -> f32 {
-        self.count as f32 * Self::SLOT
-    }
-
-    pub(crate) fn layout(self, control: Rect) -> Option<ColorwayParts> {
-        let width = self.width();
-        if self.count == 0 || control.w < width + Self::GAP + Self::MIN_MENU_WIDTH {
-            return None;
-        }
-        let menu = Rect::new(
-            control.x,
-            control.y,
-            control.w - width - Self::GAP,
-            control.h,
+    /// 名称区始终留在左边。窄窗口按行折回，末行仍靠右对齐。
+    pub(crate) fn layout(self, row: Rect, label_width: f32) -> ColorwayParts {
+        use crate::theme::{SETTINGS_INSET, SETTINGS_ROW_TALL};
+        let inner = (row.w - 2.0 * SETTINGS_INSET).max(0.0);
+        let available = (inner - label_width.max(90.0) - 16.0)
+            .max(Self::SLOT)
+            .min(inner);
+        let count = self.presets + 1 + usize::from(self.reset_accent);
+        let cols = ((available / Self::SLOT) as usize).clamp(1, count);
+        let rows = count.div_ceil(cols);
+        let width = (cols as f32 * Self::SLOT).min(available);
+        let height = rows as f32 * Self::SLOT;
+        let row_height = SETTINGS_ROW_TALL.max(height + 12.0);
+        let control = Rect::new(
+            row.right() - SETTINGS_INSET - width,
+            row.y + (row_height - height) * 0.5,
+            width,
+            height,
         );
-        Some(ColorwayParts {
-            menu,
-            count: self.count,
-        })
+        ColorwayParts {
+            control,
+            row_height,
+            strip: self,
+            cols,
+            count,
+        }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ColorwayParts {
-    pub(crate) menu: Rect,
+    pub(crate) control: Rect,
+    pub(crate) row_height: f32,
+    strip: ColorwayStrip,
+    cols: usize,
     count: usize,
 }
 
 impl ColorwayParts {
-    pub(crate) fn swatches(self) -> impl ExactSizeIterator<Item = Rect> {
-        let start = self.menu.right() + ColorwayStrip::GAP;
+    pub(crate) fn buttons(self) -> impl ExactSizeIterator<Item = (ColorwayAction, Rect)> {
+        let slot = ColorwayStrip::SLOT;
         (0..self.count).map(move |i| {
-            Rect::new(
-                start + i as f32 * ColorwayStrip::SLOT,
-                self.menu.y,
-                ColorwayStrip::SLOT,
-                self.menu.h,
-            )
+            let action = if i < self.strip.presets {
+                ColorwayAction::Select(i)
+            } else if self.strip.reset_accent && i == self.strip.presets {
+                ColorwayAction::ResetAccent
+            } else {
+                ColorwayAction::Customize
+            };
+            let n = self.cols.min(self.count - i / self.cols * self.cols);
+            let width = slot.min(self.control.w);
+            let x = self.control.right() - (n - i % self.cols) as f32 * width;
+            let y = self.control.y + (i / self.cols) as f32 * slot;
+            (action, Rect::new(x, y, width, slot))
         })
+    }
+
+    pub(crate) fn button(self, action: ColorwayAction) -> Option<Rect> {
+        self.buttons().find(|(a, _)| *a == action).map(|(_, r)| r)
+    }
+
+    pub(crate) fn at(self, x: f32, y: f32) -> Option<ColorwayAction> {
+        self.buttons()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(a, _)| a)
     }
 }
 
@@ -126,19 +155,35 @@ pub(crate) fn compute(
 }
 
 #[test]
-fn colorways_switch_to_a_single_menu_when_any_swatch_would_be_clipped() {
-    let rect = |width| Rect::new(12.0, 24.0, width, 30.0);
-    assert!(ColorwayStrip::new(0).layout(rect(600.0)).is_none());
-    for count in [4, 8] {
-        let strip = ColorwayStrip::new(count - 1);
-        let width = strip.width() + 68.0;
-        assert!(strip.layout(rect(width - 1.0)).is_none());
-        let parts = strip.layout(rect(width)).unwrap();
-        assert_eq!(parts.swatches().len(), count);
-        assert_eq!(parts.swatches().next().unwrap().x, parts.menu.right() + 6.0);
+fn colorways_wrap_without_losing_or_overlapping_actions() {
+    for width in [200.0, 280.0, 380.0, 530.0] {
+        for count in [1, 4, 8, 9] {
+            let parts =
+                ColorwayStrip::new(count - 1, true).layout(Rect::new(8.0, 5.0, width, 40.0), 80.0);
+            assert_eq!(parts.buttons().len(), count + 2);
+            assert_eq!(parts.buttons().last().unwrap().0, ColorwayAction::Customize);
+            for (action, r) in parts.buttons() {
+                assert!(r.x >= parts.control.x && r.right() <= parts.control.right());
+                assert!(r.y >= parts.control.y && r.bottom() <= parts.control.bottom());
+                assert_eq!(parts.at(r.x + r.w / 2.0, r.y + r.h / 2.0), Some(action));
+            }
+        }
+    }
+}
+
+#[test]
+fn wrapped_palette_buttons_stay_in_the_row_and_keep_their_actions() {
+    let rect = Rect::new(15.0, 80.0, 245.0, 40.0);
+    let parts = ColorwayStrip::new(7, true).layout(rect, 90.0);
+    assert!(parts.row_height > crate::theme::SETTINGS_ROW_TALL);
+    assert_eq!(parts.buttons().len(), 10);
+    for (action, button) in parts.buttons() {
+        assert!(button.x >= rect.x + 90.0 && button.right() <= rect.right());
+        assert!(button.y >= rect.y && button.bottom() <= rect.y + parts.row_height);
         assert_eq!(
-            parts.swatches().last().unwrap().right(),
-            rect(width).right()
+            parts.at(button.x + button.w / 2.0, button.y + button.h / 2.0),
+            Some(action)
         );
     }
+    assert_eq!(parts.buttons().last().unwrap().0, ColorwayAction::Customize);
 }

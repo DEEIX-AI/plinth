@@ -361,6 +361,8 @@ impl Default for TypesetStyle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeVariant {
     pub(crate) has_inks: bool,
+    // 工作室新建色盘只继承显式覆盖，派生的悬停和对比色仍随用户编辑更新。
+    pub(crate) overrides: Option<std::sync::Arc<crate::manifest::PaletteOverrides>>,
     /// 侧栏和卡片外缘共享的窗口背景。
     pub backdrop: Option<crate::Backdrop>,
     /// 写作侧栏是否使用主题显式指定的侧栏底色。
@@ -398,6 +400,7 @@ impl Default for Theme {
     fn default() -> Self {
         let variant = |palette| ThemeVariant {
             has_inks: false,
+            overrides: None,
             backdrop: None,
             use_sidebar_bg: false,
             tree_selected_bg: None,

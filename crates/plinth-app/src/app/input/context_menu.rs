@@ -268,12 +268,6 @@ pub enum MenuCommand {
     ThemeCustom(usize),
     /// 当前主题选项，0 表示清单默认值。
     ThemeOption(plinth_theme::ThemeOption, usize),
-    /// 设置外观页中「强调色」菜单的「自动（跟随主题）」。
-    AccentColorDefault,
-    /// 设置外观页中「强调色」菜单的一项预置颜色（下标指向 `ACCENT_PRESETS`）。
-    AccentColorPreset(usize),
-    /// 设置外观页中「强调色」菜单的「自定义…」，进入输入框。
-    AccentColorCustom,
     /// 设置外观页中「字数统计单位」菜单的一项，参数为
     /// [`WordCountUnit::ALL`](plinth_config::WordCountUnit::ALL) 中的序号。
     WordCountUnit(usize),
@@ -677,20 +671,17 @@ impl MenuCommand {
             | MenuCommand::ThemeOption(..)
             | MenuCommand::ExportPreset(_)
             | MenuCommand::ExportSubpagePreset(_) => "",
-            MenuCommand::AccentColorDefault
-            | MenuCommand::MarkdownFontSize(None)
+            MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
             | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::AccentColorCustom
-            | MenuCommand::MarkdownFontSizeCustom
+            MenuCommand::MarkdownFontSizeCustom
             | MenuCommand::LineHeightCustom
             | MenuCommand::LetterSpacingCustom
             | MenuCommand::ContentWidthCustom
             | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
-            MenuCommand::AccentColorPreset(_)
-            | MenuCommand::WordCountUnit(_)
+            MenuCommand::WordCountUnit(_)
             | MenuCommand::StatusInfo(_)
             | MenuCommand::StatusJumpHeading(_)
             | MenuCommand::StatusOpenHistory
@@ -1001,8 +992,6 @@ pub enum MenuTarget {
     DarkTheme,
     /// 主题选项菜单绑定打开时的主题版本。
     ThemeOption(plinth_theme::ThemeOption, u64),
-    /// 设置外观页中的「强调色」。
-    AccentColor,
     /// 设置外观页中的「字数统计单位」。
     WordCountUnit,
     /// 状态栏点击字数打开完整统计弹窗（含口径切换）。

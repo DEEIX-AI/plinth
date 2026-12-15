@@ -501,6 +501,9 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         }
         caret = caret.or(draw_row(app, frame, layout, row, body));
     }
+    if let Some(parts) = layout.colorways {
+        themes::draw_colorways(app, frame, parts, body);
+    }
     themes::draw(app, frame, layout);
     status_bar::draw(app, frame, layout);
     sync::draw(app, frame, layout);
@@ -605,6 +608,19 @@ fn draw_row(
     };
     let label =
         widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+    if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
+        && layout.colorways.is_some()
+    {
+        let kind = plinth_theme::ThemeOption::Colorway;
+        let name = app.theme_option_name(kind, app.theme_option_index(kind));
+        let mut area = row.row;
+        area.y += (area.h - SETTINGS_ROW_TALL) * 0.5;
+        let (top, bottom) = two_lines(area);
+        widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
+        let name = ellipsize(frame, name, app.fonts.ui_small, room);
+        ui_text_small(frame, app, x, bottom, &name, widgets::desc_color(p), clip);
+        return None;
+    }
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -714,44 +730,18 @@ fn draw_row(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
-            if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
-                && let Some(parts) = app.colorway_strip().layout(row.control)
-            {
+            if row.setting.opens_font_subpage() {
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
+            } else {
                 widgets::select(
                     app,
                     frame,
-                    parts.menu,
+                    row.control,
                     &text,
                     enabled,
                     app.settings_menu_open(row.setting),
                     clip,
                 );
-                draw_colorways(app, frame, parts, clip);
-            } else if row.setting.opens_font_subpage() {
-                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
-            } else {
-                let open = app.settings_menu_open(row.setting);
-                let swatch = match row.setting {
-                    Setting::AccentColor => Some(p.accent),
-                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
-                        Some(app.theme_variant().palette.accent)
-                    }
-                    _ => None,
-                };
-                if let Some(swatch) = swatch {
-                    widgets::select_with_swatch(
-                        app,
-                        frame,
-                        row.control,
-                        &text,
-                        swatch,
-                        enabled,
-                        open,
-                        clip,
-                    );
-                } else {
-                    widgets::select(app, frame, row.control, &text, enabled, open, clip);
-                }
             }
             None
         }
@@ -868,7 +858,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),
-        Setting::AccentColor => (None, t!("settings-accent-color-placeholder")),
         Setting::WorkspaceImageFolder => (
             app.panels.project_image_folder.clone(),
             t!("settings-workspace-image-folder-placeholder"),
@@ -915,53 +904,4 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         },
         clip,
     )
-}
-
-fn draw_colorways(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: crate::layout::settings::themes::ColorwayParts,
-    clip: Rect,
-) {
-    const ACTIVE_RADIUS: f32 = 14.0;
-    const RING_INNER: f32 = 12.0;
-    const SWATCH_RADIUS: f32 = 10.0;
-    const BORDER: f32 = 0.5;
-    let dark = app.palette.dark;
-    let theme = app.themes.select(app.configured_theme(dark), dark);
-    let current = app.theme_option_index(plinth_theme::ThemeOption::Colorway);
-    for (i, hit) in parts.swatches().enumerate() {
-        let Some(variant) = theme.colorway_variant(i, dark) else {
-            continue;
-        };
-        let circle = |r: f32| {
-            Rect::new(
-                hit.x + hit.w * 0.5 - r,
-                hit.y + hit.h * 0.5 - r,
-                r * 2.0,
-                r * 2.0,
-            )
-        };
-        if i == current {
-            frame.rect_clipped(
-                circle(ACTIVE_RADIUS),
-                variant.palette.accent,
-                ACTIVE_RADIUS,
-                clip,
-            );
-            frame.rect_clipped(circle(RING_INNER), app.palette.editor_bg, RING_INNER, clip);
-        }
-        frame.rect_clipped(
-            circle(SWATCH_RADIUS + BORDER),
-            app.palette.border,
-            SWATCH_RADIUS + BORDER,
-            clip,
-        );
-        let inner = circle(SWATCH_RADIUS);
-        if let Some(bg) = variant.backdrop {
-            super::backdrop::fill(frame, inner, clip.intersect(inner), bg, 1.0, SWATCH_RADIUS);
-        } else {
-            frame.rect_clipped(inner, variant.palette.accent, SWATCH_RADIUS, clip);
-        }
-    }
 }

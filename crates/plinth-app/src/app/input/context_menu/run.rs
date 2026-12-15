@@ -432,7 +432,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             MenuTarget::CustomTheme(index) => match command {
                 MenuCommand::RevealTheme => self.reveal_custom_theme(index),
-                MenuCommand::RemoveTheme => self.remove_custom_theme(index),
+                MenuCommand::RemoveTheme => self.confirm_remove_theme(index),
                 _ => {}
             },
             MenuTarget::LightTheme | MenuTarget::DarkTheme => {
@@ -448,18 +448,6 @@ impl App {
                     self.select_theme_option(kind, index, rev);
                 }
             }
-            MenuTarget::AccentColor => match command {
-                MenuCommand::AccentColorDefault => self.set_accent_color(None),
-                MenuCommand::AccentColorPreset(i) => {
-                    if let Some(&(_, hex)) = crate::app::settings::themes::ACCENT_PRESETS.get(i) {
-                        self.set_accent_color(Some(hex.to_owned()));
-                    }
-                }
-                MenuCommand::AccentColorCustom => {
-                    self.settings_start_editing(Setting::AccentColor);
-                }
-                _ => {}
-            },
             MenuTarget::WordCountUnit => {
                 if let MenuCommand::WordCountUnit(i) = command
                     && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)

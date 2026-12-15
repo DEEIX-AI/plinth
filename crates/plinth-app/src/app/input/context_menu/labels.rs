@@ -191,15 +191,6 @@ impl App {
                     tooltip: None,
                 }
             }
-            MenuCommand::AccentColorPreset(i) => {
-                match crate::app::settings::themes::ACCENT_PRESETS.get(i) {
-                    Some(&(id, hex)) => MenuLabel::with_detail(
-                        crate::app::settings::themes::accent_preset_label(id),
-                        hex.to_owned(),
-                    ),
-                    None => MenuLabel::plain(""),
-                }
-            }
             MenuCommand::WordCountUnit(i) => match plinth_config::WordCountUnit::ALL.get(i) {
                 Some(&choice) => MenuLabel::plain(crate::layout::word_count_unit_label(choice)),
                 None => MenuLabel::plain(""),

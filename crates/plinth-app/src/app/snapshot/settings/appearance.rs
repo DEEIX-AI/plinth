@@ -996,7 +996,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     app.open_settings_page(Some(SettingsPage::Appearance));
     let colors = Setting::ThemeOption(Colorway);
     let rhythm = Setting::ThemeOption(Rhythm);
-    assert!(app.settings_layout().row(colors).is_none());
+    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 2);
     assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
     let index = |id: &str| {
         ThemeRegistry::builtins()
@@ -1013,38 +1013,55 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
     let original = app.theme_variant().backdrop;
     let rev = app.theme_rev;
-    let control = app.settings_layout().row(colors).unwrap().control;
-    assert_eq!(
-        app.colorway_strip()
-            .layout(control)
-            .unwrap()
-            .swatches()
-            .len(),
-        4
-    );
-    click(&mut app, (control.x + 10.0, control.y + control.h * 0.5));
-    assert!(app.menu_checked(MenuCommand::ThemeOption(Colorway, 0)));
-    assert!(
-        app.menu_icon_kind(MenuCommand::ThemeOption(Colorway, 1))
-            .is_some()
-    );
-    app.run_menu_command(MenuCommand::ThemeOption(Colorway, 1));
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+    use crate::layout::settings::themes::ColorwayAction;
+    let press = |app: &mut App, action| {
+        click_part(app, SettingsPart::Colorway(action));
+        assert!(app.overlays.context_menu.is_none());
+    };
+    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 5);
+    press(&mut app, ColorwayAction::Select(1));
     assert_ne!(app.theme_variant().backdrop, original);
     assert!(app.theme_rev > rev);
     assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
     for index in [2, 1] {
-        let control = app.settings_layout().row(colors).unwrap().control;
-        let hit = app
-            .colorway_strip()
-            .layout(control)
-            .unwrap()
-            .swatches()
-            .nth(index)
-            .unwrap();
-        click(&mut app, (hit.x + hit.w * 0.5, hit.y + hit.h * 0.5));
+        press(&mut app, ColorwayAction::Select(index));
         assert_eq!(app.theme_option_index(Colorway), index);
     }
+    app.settings.selected = colors;
+    app.settings_step(true);
+    assert_eq!(app.theme_option_index(Colorway), 2);
+    app.settings_step(false);
+    app.set_accent_color(Some("#991144".to_owned()));
+    press(&mut app, ColorwayAction::ResetAccent);
+    assert_eq!(app.config.ui_accent_color, None);
+    app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "pastel-settings");
+    let (x, y) = settings_point(&app, SettingsPart::Colorway(ColorwayAction::Customize));
+    app.on_mouse_move(x, y);
+    shoot(&mut app, "palette-add");
+    let mint = app.theme_variant().backdrop;
+    press(&mut app, ColorwayAction::Customize);
+    let studio = app.settings.theme_studio().unwrap();
+    assert_eq!(studio.tab, ThemeStudioTab::Colors);
+    assert!(studio.draft.id.starts_with("custom.palette-"));
+    assert!(studio.draft.is_adaptive());
+    assert_eq!(studio.draft.backdrop, mint);
+    assert!(studio.diagnostics_errors.is_empty());
+    shoot(&mut app, "pastel-edit");
+    app.theme_studio_start_field(ThemeStudioField::BackdropStop(0));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#AABBCC");
+        true
+    });
+    app.theme_studio_commit_field();
+    assert_eq!(
+        app.theme_variant().backdrop.unwrap().stops[0],
+        plinth_theme::Rgba::hex(0xAABBCC)
+    );
+    assert!(app.close_theme_studio());
+    assert_eq!(app.theme_variant().backdrop, mint);
 
     // 同一主题包添加阅读节奏后以新 ID 安装。菜单、持久化和复位均按主题隔离。
     let source = include_str!("../../../../../plinth-theme/themes/pastel.toml")
@@ -1097,6 +1114,115 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert!(!app.config.theme_colorways.contains_key("demo.reading"));
     assert_eq!(app.theme_option_index(Rhythm), 1);
     app.select_builtin_theme(true, 0);
-    assert!(app.settings_layout().row(colors).is_none());
+    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 2);
     assert!(!Setting::found(rhythm.label(), app.settings_modules()).contains(&rhythm));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn settings_delete_saved_themes_without_selecting_them() {
+    use crate::app::{AlertPart, PopupHit};
+    use crate::layout::settings::themes::ColorwayAction;
+    let dir = sample_folder("palette-management");
+    let root = dir.join("themes");
+    let mut app = blank_app(false);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.config.ui_animations = Some(false);
+    assert!(app.themes.scan(&root).is_empty());
+    assert_eq!(app.themes.ensure_directory().unwrap(), root);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+
+    app.settings.theme_mixer.seed = 1234;
+    click_part(&mut app, SettingsPart::ThemeMixShuffle);
+    click_part(&mut app, SettingsPart::ThemeMixSave);
+    let mix = app.active_theme.meta.id.clone();
+    assert!(mix.starts_with("custom.mix-"));
+    let first = app.active_custom_theme_index(false).unwrap();
+    click_part(&mut app, SettingsPart::Colorway(ColorwayAction::Customize));
+    app.theme_studio_save();
+    assert!(app.close_theme_studio());
+    let copy = app.active_theme.meta.id.clone();
+    assert!(copy.starts_with("custom.palette-"));
+    let second = app.active_custom_theme_index(false).unwrap();
+    assert_ne!(first, second);
+    assert!(root.join(&mix).is_dir());
+    assert!(root.join(&copy).is_dir());
+    let mid = |r: Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let delete = |app: &mut App, idx, setting| {
+        click_part(app, SettingsPart::Action(setting));
+        app.dismiss_notice();
+        shoot(
+            app,
+            if idx == first {
+                "saved-themes"
+            } else {
+                "saved-theme-active"
+            },
+        );
+        let popup = app
+            .overlays
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .popup
+            .as_ref()
+            .unwrap();
+        let r = popup.levels[0]
+            .hits
+            .rect_of(&PopupHit::RemoveTheme(idx))
+            .unwrap();
+        click(app, mid(r));
+        assert!(app.overlays.context_menu.is_none());
+        assert!(app.overlays.alert.is_some());
+        shoot(
+            app,
+            if idx == first {
+                "delete-mix"
+            } else {
+                "delete-theme"
+            },
+        );
+    };
+    let confirm = |app: &mut App| {
+        let r = app
+            .overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .hits
+            .rect_of(&AlertPart::Button(1))
+            .unwrap();
+        click(app, mid(r));
+        assert!(app.overlays.alert.is_none());
+    };
+
+    delete(&mut app, first, Setting::LightTheme);
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains(&mix));
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false
+    ));
+    assert!(root.join(&mix).is_dir());
+    assert_eq!(app.active_theme.meta.id, copy);
+    delete(&mut app, first, Setting::LightTheme);
+    confirm(&mut app);
+    assert!(!root.join(&mix).exists());
+    assert!(app.themes.find_custom(&mix).is_none());
+    assert_eq!(app.active_theme.meta.id, copy);
+    assert_eq!(app.configured_theme(true), Some(copy.as_str()));
+    app.config
+        .theme_colorways
+        .insert(copy.clone(), "legacy".into());
+    app.config.theme_rhythms.insert(copy.clone(), "wide".into());
+    app.config
+        .theme_colorways
+        .insert("plinth.pastel".into(), "mint".into());
+    delete(&mut app, second, Setting::DarkTheme);
+    confirm(&mut app);
+    assert!(!root.join(&copy).exists());
+    assert_eq!(app.active_theme.meta.id, plinth_theme::DEFAULT_THEME_ID);
+    assert!(app.config.light_theme.is_none() && app.config.dark_theme.is_none());
+    assert!(!app.config.theme_colorways.contains_key(&copy));
+    assert!(!app.config.theme_rhythms.contains_key(&copy));
+    assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
 }

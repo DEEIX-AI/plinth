@@ -164,7 +164,9 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => {
                 self.settings.selected = setting;
-                let result = crate::theme::registry::ensure_directory()
+                let result = self
+                    .themes
+                    .ensure_directory()
                     .and_then(|path| crate::system::open_with_default_app(&path));
                 if let Err(error) = result {
                     self.flash(t!("settings-link-open-failed", error = error.to_string()));
@@ -431,8 +433,11 @@ impl App {
                 }
                 MenuTarget::DarkTheme
             }
+            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+                self.open_theme_palette();
+                return;
+            }
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
-            Setting::AccentColor => MenuTarget::AccentColor,
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,

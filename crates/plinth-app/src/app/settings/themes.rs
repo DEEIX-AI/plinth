@@ -10,31 +10,6 @@ use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 use super::*;
 use crate::theme::registry::{ThemeRegistry, theme_name};
 
-/// 外观设置页预置的高可读性强调色表。
-pub(crate) const ACCENT_PRESETS: &[(&str, &str)] = &[
-    ("steel", "#3975B1"),
-    ("cobalt", "#3B5B94"),
-    ("pine", "#285E50"),
-    ("amber", "#B45309"),
-    ("terracotta", "#B84A39"),
-    ("iris", "#6D4C9D"),
-    ("plum", "#9D3B72"),
-];
-
-/// 返回预置强调色的本地化显示名称。
-pub(crate) fn accent_preset_label(id: &str) -> &'static str {
-    match id {
-        "steel" => t!("settings-accent-color-steel"),
-        "cobalt" => t!("settings-accent-color-cobalt"),
-        "pine" => t!("settings-accent-color-pine"),
-        "amber" => t!("settings-accent-color-amber"),
-        "terracotta" => t!("settings-accent-color-terracotta"),
-        "iris" => t!("settings-accent-color-iris"),
-        "plum" => t!("settings-accent-color-plum"),
-        _ => "",
-    }
-}
-
 /// 外观设置页「随机主题」的临时预览状态。
 #[derive(Debug, Default)]
 pub(crate) struct ThemeMixerState {
@@ -71,7 +46,10 @@ impl App {
             .options
             .labels(ThemeOption::Colorway)
             .len();
-        crate::layout::settings::themes::ColorwayStrip::new(alternatives)
+        crate::layout::settings::themes::ColorwayStrip::new(
+            alternatives,
+            self.configured_accent_color().is_some(),
+        )
     }
 
     /// 当前生效主题的选项。菜单索引 0 保留给主题默认值。
@@ -87,7 +65,7 @@ impl App {
             .map_or(0, |i| i + 1)
     }
 
-    pub(in crate::app) fn theme_option_name(&self, kind: ThemeOption, index: usize) -> &str {
+    pub(crate) fn theme_option_name(&self, kind: ThemeOption, index: usize) -> &str {
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
         let options = &self.active_theme.options;
         let choice = match (index, kind) {
@@ -284,7 +262,9 @@ impl App {
         };
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
         let summary = recipe.summary(zh);
-        let result = crate::theme::registry::ensure_directory()
+        let result = self
+            .themes
+            .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| {
                 let mut salt = (recipe.seed & 0xFFFF) as u32;
@@ -344,7 +324,9 @@ impl App {
     pub(in crate::app) fn install_theme_file(&mut self, path: &std::path::Path) {
         use crate::theme::install::InstallError;
 
-        let result = crate::theme::registry::ensure_directory()
+        let result = self
+            .themes
+            .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| crate::theme::install::local(path, &root));
         match result {
@@ -375,7 +357,9 @@ impl App {
     pub(in crate::app) fn replace_theme_file(&mut self, path: &std::path::Path) {
         use crate::theme::install::InstallError;
 
-        let result = crate::theme::registry::ensure_directory()
+        let result = self
+            .themes
+            .ensure_directory()
             .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| crate::theme::install::local_replace(path, &root));
         self.finish_theme_install(result, true);
@@ -427,7 +411,10 @@ impl App {
             return;
         };
         let path = if self.themes.is_user_theme_index(custom_index) {
-            plinth_config::files::themes_dir().map(|root| root.join(&theme.meta.id))
+            self.themes
+                .ensure_directory()
+                .ok()
+                .map(|root| root.join(&theme.meta.id))
         } else {
             self.extensions.effective_dir()
         };
@@ -440,23 +427,34 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn remove_custom_theme(&mut self, custom_index: usize) {
-        use crate::theme::install::InstallError;
-
-        if !self.themes.is_user_theme_index(custom_index) {
+    pub(in crate::app) fn confirm_remove_theme(&mut self, index: usize) {
+        use crate::app::{AlertButton, MenuCommand};
+        if !self.themes.is_user_theme_index(index) {
             return;
         }
-        let Some(id) = self
-            .themes
-            .custom_by_index(custom_index)
-            .map(|theme| theme.meta.id.clone())
-        else {
+        let Some(theme) = self.themes.custom_by_index(index).cloned() else {
             return;
         };
-        let result = plinth_config::files::themes_dir()
-            .ok_or(InstallError::ThemeDirNotFound)
-            .and_then(|root| crate::theme::install::remove(&id, &root));
-        match result {
+        let name = self.menu_label(MenuCommand::ThemeCustom(index)).title;
+        let message = t!("settings-theme-delete-confirm", name = name);
+        let detail = t!("settings-theme-delete-detail", id = theme.meta.id.as_str());
+        let buttons = vec![
+            AlertButton::cancel(t!("common-cancel")),
+            AlertButton::destructive(t!("settings-theme-remove")),
+        ];
+        self.show_alert(&message, &detail, buttons, None, move |button, _| {
+            (button == 1).then(|| UserEvent::RemoveTheme(index, Arc::clone(&theme)))
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn remove_custom_theme(
+        &mut self,
+        index: usize,
+        expected: &Arc<plinth_theme::Theme>,
+    ) {
+        let id = &expected.meta.id;
+        match self.themes.remove_user_theme(index, expected) {
             Ok(()) => {
                 if self.config.light_theme.as_deref() == Some(id.as_str()) {
                     self.config.light_theme = None;
@@ -464,7 +462,8 @@ impl App {
                 if self.config.dark_theme.as_deref() == Some(id.as_str()) {
                     self.config.dark_theme = None;
                 }
-                self.reload_themes();
+                self.config.theme_colorways.remove(id);
+                self.config.theme_rhythms.remove(id);
                 self.apply_theme(self.theme_choice);
                 self.save_config();
                 self.notify(NoticeKind::Done, t!("settings-theme-removed", id = id));

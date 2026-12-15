@@ -239,6 +239,21 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
+            SettingControl::Choice
+                if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) =>
+            {
+                use plinth_theme::ThemeOption::Colorway;
+                let current = self.theme_option_index(Colorway);
+                let last = self.active_theme.options.labels(Colorway).len();
+                let next = if forward {
+                    (current + 1).min(last)
+                } else {
+                    current.saturating_sub(1)
+                };
+                if current != next {
+                    self.select_theme_option(Colorway, next, self.theme_rev);
+                }
+            }
             SettingControl::Choice if forward && setting.opens_font_subpage() => {
                 self.open_font_subpage(setting);
             }

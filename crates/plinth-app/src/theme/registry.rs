@@ -28,6 +28,8 @@ pub(crate) struct ThemeRegistry {
     extension_themes: Vec<Arc<Theme>>,
     #[cfg(not(target_arch = "wasm32"))]
     _watcher: Option<notify::RecommendedWatcher>,
+    #[cfg(not(target_arch = "wasm32"))]
+    user_dir: Option<std::path::PathBuf>,
 }
 
 impl ThemeRegistry {
@@ -36,7 +38,10 @@ impl ThemeRegistry {
         let mut registry = Self::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(proxy) = proxy {
-            registry._watcher = watch(proxy.clone());
+            registry._watcher = registry
+                .ensure_directory()
+                .ok()
+                .and_then(|root| watch(proxy.clone(), root));
             for (_, error) in registry.reload() {
                 eprintln!("{error}");
             }
@@ -56,7 +61,9 @@ impl ThemeRegistry {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
-        index < self.custom.len()
+        self.custom
+            .get(index)
+            .is_some_and(|(_, theme)| theme.is_some())
     }
 
     pub(crate) fn custom_entries(&self, dark: bool) -> impl Iterator<Item = (usize, &Arc<Theme>)> {
@@ -111,9 +118,7 @@ impl ThemeRegistry {
             {
                 return None;
             }
-            let file = plinth_config::files::themes_dir()?
-                .join(id)
-                .join("theme.toml");
+            let file = self.user_dir.as_ref()?.join(id).join("theme.toml");
             let source = std::fs::read_to_string(file).ok()?;
             let draft = plinth_theme::ThemeDraft::from_toml(&source, dark).ok()?;
             (draft.id == id && draft.to_toml() == source).then_some(draft)
@@ -136,14 +141,59 @@ impl ThemeRegistry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn remove_user_theme(
+        &mut self,
+        index: usize,
+        expected: &Arc<Theme>,
+    ) -> Result<(), super::install::InstallError> {
+        use super::install::{self, InstallError};
+        let Some((id, slot)) = self.custom.get_mut(index).filter(|(_, slot)| {
+            slot.as_ref()
+                .is_some_and(|theme| Arc::ptr_eq(theme, expected))
+        }) else {
+            return Err(InstallError::CannotRemove(expected.meta.id.clone()));
+        };
+        let root = self
+            .user_dir
+            .as_deref()
+            .ok_or(InstallError::ThemeDirNotFound)?;
+        install::remove(id, root)?;
+        *slot = None;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn directory(&self) -> Option<std::path::PathBuf> {
+        self.user_dir
+            .clone()
+            .or_else(plinth_config::files::themes_dir)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ensure_directory(&self) -> std::io::Result<std::path::PathBuf> {
+        let root = self
+            .directory()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        std::fs::create_dir_all(&root)?;
+        Ok(root)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reload(&mut self) -> ThemeLoadErrors {
-        plinth_config::files::themes_dir().map_or_else(Default::default, |dir| self.scan(&dir))
+        self.directory()
+            .map_or_else(Default::default, |dir| self.scan(&dir))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn scan(&mut self, dir: &std::path::Path) -> ThemeLoadErrors {
         use std::{collections::HashSet, fs};
 
+        if self.user_dir.as_deref() != Some(dir) {
+            self.user_dir = Some(dir.to_owned());
+            for (_, theme) in &mut self.custom {
+                *theme = None;
+            }
+        }
         let mut errors = Vec::new();
         let mut present = HashSet::new();
         let entries = match fs::read_dir(dir) {
@@ -202,19 +252,13 @@ impl ThemeRegistry {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn ensure_directory() -> std::io::Result<std::path::PathBuf> {
-    let root = plinth_config::files::themes_dir()
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-    std::fs::create_dir_all(&root)?;
-    Ok(root)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn watch(proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
+fn watch(
+    proxy: crate::plinth::WindowProxy,
+    root: std::path::PathBuf,
+) -> Option<notify::RecommendedWatcher> {
     use notify::{Event, RecursiveMode, Watcher};
     use std::{sync::mpsc, time::Duration};
 
-    let root = ensure_directory().ok()?;
     let (send, receive) = mpsc::sync_channel(1);
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         if event.is_err() || event.is_ok_and(|event| !event.kind.is_access()) {

@@ -259,6 +259,16 @@ impl SectionBuilder<'_> {
     pub(super) fn build_colors(&mut self) {
         self.heading(t!("settings-studio-section-palette"));
         self.card(|this, count| {
+            if let Some(bg) = this.studio.draft.backdrop {
+                for i in 0..bg.stops.len() + usize::from(bg.glow.is_some()) {
+                    this.add_color_field(
+                        count,
+                        ThemeStudioField::BackdropStop(i),
+                        "#RRGGBB",
+                        false,
+                    );
+                }
+            }
             for (field, placeholder, allow_reset) in [
                 (ThemeStudioField::PaletteCard, "#RRGGBB", false),
                 (ThemeStudioField::PaletteText, "#RRGGBB", false),

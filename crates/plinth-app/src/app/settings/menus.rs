@@ -21,7 +21,6 @@ impl App {
             Setting::ThemeOption(kind) => {
                 matches!(target, MenuTarget::ThemeOption(k, _) if *k == kind)
             }
-            Setting::AccentColor => *target == MenuTarget::AccentColor,
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
             Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
@@ -120,19 +119,6 @@ impl App {
             Setting::ThemeOption(kind) => {
                 self.theme_option_name(kind, self.theme_option_index(kind))
             }
-            Setting::AccentColor => match self.configured_accent_color() {
-                Some(color) => {
-                    if let Some(&(id, _)) = crate::app::settings::themes::ACCENT_PRESETS
-                        .iter()
-                        .find(|&&(_, hex)| plinth_theme::parse_hex_rgb(hex) == Some(color))
-                    {
-                        crate::app::settings::themes::accent_preset_label(id)
-                    } else {
-                        return Cow::Owned(plinth_theme::format_hex_rgb(color));
-                    }
-                }
-                None => t!("settings-follow-theme"),
-            },
             Setting::Language => {
                 if self.extensions_enabled()
                     && let Some((_, loc)) = self.extensions.active_localization()

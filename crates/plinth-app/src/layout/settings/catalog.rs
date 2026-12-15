@@ -334,8 +334,6 @@ pub enum Setting {
     DarkTheme,
     /// 当前主题在清单中提供的可选配色或阅读节奏。
     ThemeOption(plinth_theme::ThemeOption),
-    /// 界面与文档强调色覆盖（自动跟随主题、预设色板或自定义 #RRGGBB）。
-    AccentColor,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 打开用户主题目录。

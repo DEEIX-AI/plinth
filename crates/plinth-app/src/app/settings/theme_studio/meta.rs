@@ -151,6 +151,19 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
         (ThemeStudioField::PaletteTextDim, false) => {
             ("Dim Text · text_dim", "Placeholders and disabled hints")
         }
+        (ThemeStudioField::BackdropStop(i), true) => (
+            ["渐变起点", "渐变中点", "渐变终点", "背景光晕"][i.min(3)],
+            "窗口背景",
+        ),
+        (ThemeStudioField::BackdropStop(i), false) => (
+            [
+                "Gradient start",
+                "Gradient middle",
+                "Gradient end",
+                "Background glow",
+            ][i.min(3)],
+            "Window background",
+        ),
         (ThemeStudioField::PaletteAccent, true) => (
             "主强调色 · accent",
             "激活标签点缀、焦点边框、链接与按钮高亮",

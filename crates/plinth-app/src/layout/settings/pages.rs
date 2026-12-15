@@ -259,7 +259,6 @@ impl SettingsPage {
                     Setting::DarkTheme,
                     Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
                     Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
-                    Setting::AccentColor,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 if macos {

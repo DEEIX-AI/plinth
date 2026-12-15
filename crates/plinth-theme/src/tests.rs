@@ -386,3 +386,38 @@ fn a_single_mode_package_can_offer_one_group_and_studio_forks_the_selection() {
     assert_eq!(draft.line_height, Some(1.8));
     assert!(ThemeDraft::from_toml(&source, false).is_err());
 }
+
+#[test]
+fn palette_copies_preserve_builtin_variants_and_selected_backdrops() {
+    for base in builtin_themes() {
+        let ids = std::iter::once(None).chain(
+            base.options
+                .labels(ThemeOption::Colorway)
+                .map(|label| Some(label.id.as_str())),
+        );
+        for id in ids {
+            let theme = base.customized(id, None);
+            let draft =
+                ThemeDraft::palette_copy(&theme, true, "custom.palette-test".into(), "Copy".into());
+            let (copy, diagnostics) = draft
+                .resolve()
+                .unwrap_or_else(|e| panic!("{} {id:?}: {e}", base.meta.id));
+            assert!(diagnostics.errors.is_empty(), "{:?}", diagnostics.errors);
+            assert!(draft.is_adaptive());
+            assert!(copy.options.is_empty());
+            assert_eq!(copy.layout, theme.layout);
+            for dark in [false, true] {
+                let orig = theme.variant(dark).unwrap();
+                let fork = copy.variant(dark).unwrap();
+                assert_eq!(orig.palette.accent, fork.palette.accent);
+                assert_eq!(orig.backdrop, fork.backdrop);
+                assert_eq!(orig.tree_selected_bg, fork.tree_selected_bg);
+                assert_eq!(orig.tree_selected_text, fork.tree_selected_text);
+                assert_eq!(orig.use_sidebar_bg, fork.use_sidebar_bg);
+                if orig.use_sidebar_bg {
+                    assert_eq!(orig.palette.sidebar_bg, fork.palette.sidebar_bg);
+                }
+            }
+        }
+    }
+}

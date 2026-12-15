@@ -514,6 +514,7 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
+            colorways: self.colorway_strip(),
             sync_folders: &sync_folders,
             font_subpage: font_subpage.map(|sub| sub.setting),
             font_subpage_title,
@@ -530,11 +531,6 @@ impl App {
             SettingsMeasure::UiText(text) => measure(self.fonts.ui, text),
             SettingsMeasure::Popup(setting) => {
                 measure(self.fonts.ui, &self.settings_popup_label(setting))
-                    + if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
-                        self.colorway_strip().width()
-                    } else {
-                        0.0
-                    }
             }
             SettingsMeasure::Button(setting) => self
                 .settings_button_spec(setting)
@@ -627,7 +623,7 @@ impl App {
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
-            theme_colorways: has_options(plinth_theme::ThemeOption::Colorway),
+            theme_colorways: self.theme_preview.is_none(),
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }
     }

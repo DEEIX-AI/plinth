@@ -84,6 +84,8 @@ pub enum SettingsPart {
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
+    /// 点击主题色样或自定义色盘。
+    Colorway(themes::ColorwayAction),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
     /// 「工作区」列表：重命名内置工作区。
@@ -143,6 +145,7 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
+    pub(crate) colorways: themes::ColorwayStrip,
     /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
@@ -214,6 +217,7 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
+    pub(crate) colorways: Option<themes::ColorwayParts>,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
     /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
@@ -309,6 +313,7 @@ impl SettingsLayout {
             scroll,
             offset: _,
             theme_mixer_active,
+            colorways: strip,
             sync_folders: sync_items,
             font_subpage,
             font_subpage_title,
@@ -401,6 +406,7 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut colorways = None;
         let mut typography_reset = None;
         let mut status_bar_reset = None;
         let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
@@ -593,6 +599,19 @@ impl SettingsLayout {
                 has_prev_item = true;
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
+                    let parts =
+                        strip.layout(row, measure(SettingsMeasure::UiText(setting.label())));
+                    row.h = parts.row_height;
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control: parts.control,
+                    });
+                    colorways = Some(parts);
+                    y += row.h;
+                    continue;
+                }
                 let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
                     && let Some(labels) = setting.segmented_labels()
                 {
@@ -674,6 +693,7 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
+            colorways,
             typography_reset,
             status_bar_reset,
             status_bar_panel,
@@ -793,6 +813,9 @@ impl SettingsLayout {
             return None;
         }
 
+        if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
+            return self.colorways?.at(x, y).map(SettingsPart::Colorway);
+        }
         match row.setting.control() {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
