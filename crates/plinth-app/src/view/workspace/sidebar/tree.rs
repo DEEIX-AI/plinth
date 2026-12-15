@@ -20,7 +20,7 @@ use crate::view::controls::list::{CHAIN_GAP, FADE_FROM, NAME_FADE};
 pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let animate = app.animate_tree_labels();
     app.panels.tree.labels.begin_frame(animate);
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let tree = app.layout.tree;
 
     let Some(ws) = app.editor.workspace.as_ref() else {
@@ -558,7 +558,7 @@ fn draw_tree_entry(
         } else if focused_selected {
             Some(p.sidebar_selected())
         } else if hovered {
-            Some(p.tab_strip_hover())
+            Some(p.sidebar.row.hover.background)
         } else {
             None
         }
@@ -649,7 +649,7 @@ fn draw_tree_entry(
             let chevron_color = if is_drop_target {
                 p.accent
             } else if hovered {
-                p.text_muted
+                p.sidebar.row.hover.foreground
             } else {
                 p.text_dim.alpha(0.75)
             };
@@ -867,8 +867,19 @@ fn draw_tree_entry(
                 ),
             ] {
                 let btn_hovered = app.pointer.hover == Hover::TreeRowAction(row_idx, action);
-                draw_button(frame, p, btn_rect, clip, btn_hovered, false);
-                let icon_color = if btn_hovered { p.text } else { p.text_muted };
+                let action_colors = if focused_selected {
+                    p.controls().ghost.hover
+                } else {
+                    p.sidebar.row.hover_action
+                };
+                let icon_color = if btn_hovered {
+                    frame.rect_clipped(btn_rect, action_colors.background, RADIUS_ROW, clip);
+                    action_colors.foreground
+                } else if focused_selected {
+                    p.text_muted
+                } else {
+                    p.sidebar.row.hover.foreground
+                };
                 icons::ui(frame, icon, center(btn_rect), 13.0, icon_color, clip);
                 row_actions.push((btn_rect.intersect(clip), row_idx, action));
             }
@@ -990,7 +1001,7 @@ fn draw_name_input(
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
     // 先和侧栏底色混合成不透明的颜色，盖住底下的红线。
-    let fill = over(crate::view::workspace_sidebar_bg(app), p.hover);
+    let fill = over(crate::view::workspace_sidebar_bg(app), p.hover_fill());
     frame.rect_corners(pill, fill, radii, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
@@ -1065,14 +1076,18 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
     let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
     let color = if app.notebook_sidebar() {
         if is_active {
-            app.theme_variant().tree_selected_text.unwrap_or(p.text)
-        } else if (app.focus == Focus::Tree && selected) || hovered {
+            p.sidebar.row.selected.foreground
+        } else if app.focus == Focus::Tree && selected {
             p.text
+        } else if hovered {
+            p.sidebar.row.hover.foreground
         } else if crate::view::sidebar_backdrop_translucent(app) {
             p.text_muted.mix(p.text, 0.18)
         } else {
-            p.text_muted
+            p.sidebar.row.normal.foreground
         }
+    } else if hovered && !selected {
+        p.controls().ghost.hover.foreground
     } else if is_active && !selected {
         p.accent
     } else {

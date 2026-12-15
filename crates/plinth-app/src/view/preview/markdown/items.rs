@@ -456,7 +456,7 @@ pub(super) fn draw_blocks(
                                     && ctx.live
                                     && r.contains(mouse.0, mouse.1)
                                 {
-                                    frame.rect_clipped(r, p.hover, 5.0, area);
+                                    frame.rect_clipped(r, p.hover_fill(), 5.0, area);
                                 }
                                 let start = laid.block_range(i).map_or(0, |br| br.start);
                                 let abs = start.saturating_add(rel);
@@ -811,7 +811,7 @@ fn draw_control_item(
             if active_property == Some(*index) {
                 frame.rect_clipped(r, p.selected_unfocused, 6.0, area);
             } else if hovered_property == Some(*index) {
-                frame.rect_clipped(r, p.hover, 6.0, area);
+                frame.rect_clipped(r, p.hover_fill(), 6.0, area);
             }
             return;
         }
@@ -829,7 +829,7 @@ fn draw_control_item(
         {
             let (rx, ry) = (r.x + r.w * 0.48, r.y + r.h * 0.5);
             let d = 2.6;
-            frame.rect_clipped(r.inset(1.5, 2.5), p.hover, 4.0, area);
+            frame.rect_clipped(r.inset(1.5, 2.5), p.hover_fill(), 4.0, area);
             frame.stroke(
                 &[
                     Stroke::Line(rx - d, ry - d, rx + d, ry + d),
@@ -841,7 +841,7 @@ fn draw_control_item(
             );
         }
         _ if hovered && property_button(handle) => {
-            frame.rect_clipped(r.inset(1.0, 1.0), p.hover, 6.0, area);
+            frame.rect_clipped(r.inset(1.0, 1.0), p.hover_fill(), 6.0, area);
         }
         _ => {}
     }

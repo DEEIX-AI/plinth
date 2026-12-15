@@ -105,18 +105,22 @@ fn draw_page(
 
     for (i, (&(action, label), w)) in actions.iter().zip(widths).enumerate() {
         let rect = Rect::new(x, y, w.round(), BUTTON_H);
-        let (background, color) = if i == 0 {
-            (p.accent_fill, p.text_on_accent)
+        let states = if i == 0 {
+            &p.controls().primary
         } else {
-            (p.selected_inactive, p.text)
+            &p.controls().secondary
         };
-        frame.rect_clipped(rect, background, RADIUS_ROW, editor);
-
-        if app.pointer.hover == Hover::Placeholder(action) {
-            frame.rect_clipped(rect, p.hover, RADIUS_ROW, editor);
-        }
-
-        ui_text_small(frame, app, rect.x + 12.0, rect, label, color, editor);
+        let pair = states.resolve(true, app.pointer.hover == Hover::Placeholder(action), false);
+        frame.rect_clipped(rect, pair.background, RADIUS_ROW, editor);
+        ui_text_small(
+            frame,
+            app,
+            rect.x + 12.0,
+            rect,
+            label,
+            pair.foreground,
+            editor,
+        );
         hits.push((rect, action));
         x = rect.right() + GAP;
     }
@@ -264,13 +268,17 @@ pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
     for (action, icon, label, shortcut_action) in items {
         let rect = Rect::new(left, y, width, PILL_H);
         let hovered = app.pointer.hover == Hover::Placeholder(action);
-        let fill = if hovered { p.hover } else { p.editor_bg };
+        let fill = if hovered { p.hover_fill() } else { p.editor_bg };
         frame.rect_clipped(rect, fill, radius, editor);
         let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
         frame.stroke(&outline, 1.0, outline_color, editor);
 
         let (ix, iy) = (rect.x + 22.0, icon_center_y(app, rect, app.fonts.ui));
-        let fg = if hovered { p.text } else { p.text_muted };
+        let fg = if hovered {
+            p.controls().ghost.hover.foreground
+        } else {
+            p.text_muted
+        };
         match icon {
             Icon::New => icons::new_file(frame, (ix - 6.0, iy - 7.5), fg, editor),
             Icon::Open => icons::folder(frame, (ix - 7.5, iy - 6.0), true, fg, editor),

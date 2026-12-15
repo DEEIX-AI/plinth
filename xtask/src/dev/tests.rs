@@ -64,6 +64,19 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
 fn workspace_dependencies_follow_the_layers() {
     let members = members(&root()).unwrap();
     assert_eq!(layer_violations(&members), Vec::<String>::new());
+    // 控件可使用底层语义色，但不得引用应用，主题解析也不能反过来依赖控件。
+    let upward = [
+        member(
+            "plinth-cpui",
+            "crates/plinth-cpui",
+            &["plinth-theme", "plinth-app"],
+        ),
+        member("plinth-theme", "crates/plinth-theme", &["plinth-cpui"]),
+    ];
+    assert_eq!(
+        layer_violations(&upward),
+        ["plinth-cpui → plinth-app", "plinth-theme → plinth-cpui"]
+    );
     // 未登记的依赖会被报告。
     let extra = ["plinth-core", "plinth-theme", "plinth-cli"]
         .map(|name| member(name, &format!("crates/{name}"), &["plinth-render"]));

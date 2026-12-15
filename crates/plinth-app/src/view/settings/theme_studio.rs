@@ -72,7 +72,7 @@ fn draw_top_controls(
     clip: Rect,
     occluder: Option<Rect>,
 ) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     if sub.polarity_track.bottom() >= clip.y && sub.polarity_track.y <= clip.bottom() {
         let dark = app.settings.theme_studio().is_some_and(|s| s.draft.dark);
         let segs = [sub.polarity_rects[0].1, sub.polarity_rects[1].1];
@@ -150,7 +150,7 @@ fn draw_content(
     clip: Rect,
     occluder: Option<Rect>,
 ) -> Option<Rect> {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     for (rect, title) in &sub.headings {
         widgets::section_heading(app, frame, *rect, title, clip);
     }
@@ -235,7 +235,7 @@ fn draw_content(
                     let bg = if *active {
                         p.selected
                     } else if hovered {
-                        p.hover
+                        p.hover_fill()
                     } else {
                         widgets::pill_bg(p, false)
                     };
@@ -264,7 +264,7 @@ fn draw_content(
                     let bg = if *active {
                         p.selected
                     } else if hovered {
-                        p.hover
+                        p.hover_fill()
                     } else {
                         widgets::pill_bg(p, false)
                     };
@@ -311,7 +311,7 @@ fn draw_content(
                 }
                 let hovered = widgets::hovered_rect(app, *row, clip, occluder);
                 if hovered {
-                    frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
+                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
                 }
                 let dir = if *expanded {
                     Direction::Down
@@ -497,7 +497,7 @@ fn draw_content(
                     row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
                 });
                 if hovered {
-                    frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
+                    frame.rect_clipped(*row, p.hover_fill(), RADIUS_ROW, clip);
                 }
                 let val_max_x = chevron_rect.x - 6.0;
                 let shown_val = if value.is_empty() { placeholder } else { value };
@@ -569,7 +569,7 @@ fn draw_content(
                     clip,
                 );
                 let theme = p.cpui_theme();
-                let ctx = app.ui_ctx(&theme);
+                let ctx = app.ui_ctx(theme);
                 let node = Stepper::new(value.as_str(), ((), (), ()))
                     .small()
                     .width(track.w)
@@ -743,7 +743,7 @@ fn draw_two_line_label(
     if room <= 12.0 {
         return;
     }
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let x = row.x + SETTINGS_INSET;
     let top = Rect::new(x, row.y + 5.0, room, 19.0);
     let bot = Rect::new(x, row.y + 24.0, room, 16.0);
@@ -784,7 +784,7 @@ fn draw_inline_text_box(
     clip: Rect,
     occluder: Option<Rect>,
 ) -> Option<Rect> {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let editing_this = app
         .settings
         .theme_studio()

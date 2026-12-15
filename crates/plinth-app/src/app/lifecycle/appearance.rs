@@ -445,10 +445,10 @@ impl App {
             None => variant.palette,
         };
         if self.palette.dark != dark
-            || self.palette.0 != effective
+            || self.palette.base != effective
             || self.active_theme.as_ref() != chosen.as_ref()
         {
-            self.palette = Palette(effective);
+            self.palette = Palette::resolve(effective, variant, &chosen.layout);
             self.active_theme = chosen;
             self.theme_rev = self.theme_rev.wrapping_add(1);
             self.preview.markdown.memo = plinth_typeset::Memo::default();

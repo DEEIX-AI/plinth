@@ -29,7 +29,7 @@ pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let (id, kind) = (doc.id, doc.preview_kind());
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     frame.rect(area, p.editor_bg);
     // 悬停、拖动分隔线时用强调色，表示可以左右拖动。
     let active = app.split_divider_active();
@@ -98,7 +98,7 @@ pub(super) fn draw_picture(
 
     if picture.transparent {
         // 底色上隔一格叠一层悬停色；底色不透明，叠好的颜色也不透明，整片一遍填完。
-        let (base, over) = (p.selected_inactive, p.hover);
+        let (base, over) = (p.selected_inactive, p.hover_fill());
         let mix = |b: f32, o: f32| b + (o - b) * over.a;
         let tinted = Color {
             r: mix(base.r, over.r),

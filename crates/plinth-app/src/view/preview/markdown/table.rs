@@ -238,7 +238,7 @@ pub(super) fn draw_table_controls(
         })
     ) || matches!(active_menu, Some((_, TableMenuKind::Table)));
     let corner_bg = if corner_hot {
-        p.hover
+        p.hover_fill()
     } else {
         p.group_bg.alpha(0.85)
     };

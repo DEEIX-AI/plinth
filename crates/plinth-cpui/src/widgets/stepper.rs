@@ -126,69 +126,58 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
             } else {
                 theme.text_dim.alpha(theme.text_dim.a * 0.45)
             };
-            let paint_glyph = move |color| {
-                custom((bw, h), move |frame, rect, clip| {
-                    let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-                    if is_left {
-                        draw_minus(frame, center, 8.0, color, clip);
-                    } else {
-                        draw_plus(frame, center, 8.0, color, clip);
-                    }
-                })
-            };
-            hstack()
-                .w(bw)
-                .h(h)
-                .flex_shrink(0.0)
-                .when(enabled, |n| {
-                    n.group("step-btn")
-                        .hover(move |s| s.bg(theme.ghost_hover))
-                        .focus_visible(move |s| s.border(1.5, theme.border_focused))
-                        .hit(action)
-                        .child(
-                            paint_glyph(idle_color).group_hover("step-btn", |s| s.visible(false)),
-                        )
-                        .child(
-                            paint_glyph(theme.text)
-                                .ml(-bw)
-                                .visible(false)
-                                .group_hover("step-btn", |s| s.visible(true)),
-                        )
-                })
-                .when(!enabled, |n| n.child(paint_glyph(idle_color)))
+            crate::node::custom_tinted((bw, h), idle_color, move |frame, rect, clip, color| {
+                let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                if is_left {
+                    draw_minus(frame, center, 8.0, color, clip);
+                } else {
+                    draw_plus(frame, center, 8.0, color, clip);
+                }
+            })
+            .flex_shrink(0.0)
+            .when(enabled, |n| {
+                n.hover(|s| s.colors(theme.controls.secondary.hover))
+                    .active(|s| s.colors(theme.controls.secondary.pressed))
+                    .focus_visible(|s| s.border(1.5, theme.border_focused))
+                    .hit(action)
+            })
         };
 
-        let center = custom((vw, h), move |frame, rect, clip| {
-            if editing {
-                frame.rect_clipped(
-                    rect,
-                    theme.border_focused.alpha(0.85),
-                    theme.row_radius,
+        let center = crate::node::custom_tinted(
+            (vw, h),
+            value_color,
+            move |frame, rect, clip, value_color| {
+                if editing {
+                    frame.rect_clipped(
+                        rect,
+                        theme.border_focused.alpha(0.85),
+                        theme.row_radius,
+                        clip,
+                    );
+                    frame.rect_clipped(
+                        rect.inset(1.0, 1.0),
+                        theme.surface,
+                        (theme.row_radius - 1.0).max(0.0),
+                        clip,
+                    );
+                    return;
+                }
+                let w = frame.measure(FontKind::Ui, font_size, value.as_ref());
+                let x = (rect.x + (rect.w - w) / 2.0).round();
+                let baseline = basis.caps_baseline(rect, font_size, value.as_ref());
+                frame.text(
+                    FontKind::Ui,
+                    font_size,
+                    x,
+                    baseline,
+                    value.as_ref(),
+                    value_color,
                     clip,
                 );
-                frame.rect_clipped(
-                    rect.inset(1.0, 1.0),
-                    theme.surface,
-                    (theme.row_radius - 1.0).max(0.0),
-                    clip,
-                );
-                return;
-            }
-            let w = frame.measure(FontKind::Ui, font_size, value.as_ref());
-            let x = (rect.x + (rect.w - w) / 2.0).round();
-            let baseline = basis.caps_baseline(rect, font_size, value.as_ref());
-            frame.text(
-                FontKind::Ui,
-                font_size,
-                x,
-                baseline,
-                value.as_ref(),
-                value_color,
-                clip,
-            );
-        })
+            },
+        )
         .when(editable && !editing, |n| {
-            n.hover(move |s| s.bg(theme.ghost_hover))
+            n.hover(|s| s.colors(theme.controls.secondary.hover))
                 .focus_visible(move |s| s.border(1.5, theme.border_focused))
         })
         .when(editable, |n| n.hit(on_edit));
@@ -205,7 +194,7 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
         hstack()
             .w(self.width)
             .h(h)
-            .bg(theme.element_bg)
+            .bg(theme.controls.secondary.normal.background)
             .rounded(radius)
             .overflow_hidden()
             .items_center()
@@ -340,11 +329,16 @@ pub fn paint_stepper_chrome(
             } else {
                 [0.0, radius, radius, 0.0]
             };
-            frame.rect_corners(button_rect, theme.hover, corners, clip);
+            frame.rect_corners(
+                button_rect,
+                theme.controls.secondary.hover.background,
+                corners,
+                clip,
+            );
         }
         let color = if enabled {
             if hovered {
-                theme.text
+                theme.controls.secondary.hover.foreground
             } else {
                 theme.text_muted
             }
@@ -393,7 +387,12 @@ pub fn paint_stepper_chrome(
     }
 
     if state.value_hovered {
-        frame.rect_clipped(parts.value, theme.hover, 0.0, clip);
+        frame.rect_clipped(
+            parts.value,
+            theme.controls.secondary.hover.background,
+            0.0,
+            clip,
+        );
     }
     let w = frame.measure(FontKind::Ui, font_size, state.value);
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
@@ -435,14 +434,14 @@ pub fn stepper<'a, A>(
         let hovered = enabled && hovered;
         let color = if enabled {
             if hovered {
-                theme.text
+                theme.controls.secondary.hover.foreground
             } else {
                 theme.text_muted
             }
         } else {
             theme.text_dim.alpha(theme.text_dim.a * 0.45)
         };
-        let hover_bg = theme.hover;
+        let hover_bg = theme.controls.secondary.hover.background;
         custom((bw, h), move |frame, rect, clip| {
             if hovered {
                 let corners = if is_left {
@@ -474,7 +473,7 @@ pub fn stepper<'a, A>(
             return;
         }
         if value_hovered {
-            frame.rect_clipped(rect, theme.hover, 0.0, clip);
+            frame.rect_clipped(rect, theme.controls.secondary.hover.background, 0.0, clip);
         }
         let basis = TextBasis {
             ui_size: font_size,
@@ -490,7 +489,11 @@ pub fn stepper<'a, A>(
             x,
             baseline,
             &value,
-            theme.text,
+            theme
+                .controls
+                .secondary
+                .resolve(true, value_hovered, false)
+                .foreground,
             clip,
         );
     })

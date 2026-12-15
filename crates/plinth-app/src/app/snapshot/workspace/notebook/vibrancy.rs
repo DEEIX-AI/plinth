@@ -18,7 +18,10 @@ fn vibrancy_card_replaces_previous_pixels_even_with_translucent_theme() {
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.palette.0.editor_bg = Color::hex(0xffffff).alpha(0.5);
+    let mut base = app.palette.base;
+    base.editor_bg = Color::hex(0xffffff).alpha(0.5);
+    app.palette =
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
     app.window.vibrancy = SidebarVibrancy::Simulated;
 
     let draw = |app: &mut App, previous: Color| {

@@ -120,7 +120,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let row = parts.row(i, scroll);
         let cy = center(row).1;
         if selected == i {
-            frame.rect_clipped(row.inset(1.0, 1.0), p.hover, 7.0, list);
+            frame.rect_clipped(row.inset(1.0, 1.0), p.hover_fill(), 7.0, list);
         }
         icons::document(
             frame,
@@ -207,7 +207,7 @@ fn draw_preview(
     let p = &app.palette;
     let clip = rect.inset(1.0, 1.0);
     let band = Rect::new(clip.x + 3.0, clip.y + 3.0, (clip.w - 6.0).max(0.0), 42.0);
-    frame.rect_clipped(band, p.hover, 7.0, clip);
+    frame.rect_clipped(band, p.hover_fill(), 7.0, clip);
     let x = rect.x + 20.0;
     let mut y = band.bottom() + 17.0;
     let width = (rect.w - 40.0).max(0.0);

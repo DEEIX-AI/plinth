@@ -196,7 +196,7 @@ fn write_output_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {
     let parsed = markdown::parse_with_options(&snapshot.source, snapshot.parse_options);
-    let p = snapshot.palette;
+    let p = snapshot.palette.clone();
     let variant = &snapshot.theme_variant;
     let style = variant.style;
     let colors = Colors::from_theme(variant);

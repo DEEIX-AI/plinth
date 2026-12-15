@@ -67,20 +67,10 @@ pub(crate) struct AlertLayoutKey {
     pub min_w: u32,
     pub max_w: u32,
     pub checked: bool,
-    pub dark: bool,
-    pub editor_bg: [u32; 4],
-    pub text: [u32; 4],
-    pub accent: [u32; 4],
-    pub hover: [u32; 4],
+    pub theme_rev: u64,
     pub font_ui: u32,
     pub font_small: u32,
     pub scale: u32,
-}
-
-impl AlertLayoutKey {
-    pub(crate) fn color_bits(c: plinth_render::Color) -> [u32; 4] {
-        [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
-    }
 }
 
 /// 窗口里画出来的提示框（没有系统提示框时）。

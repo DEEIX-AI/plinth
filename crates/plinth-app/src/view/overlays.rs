@@ -298,7 +298,12 @@ pub(super) fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usiz
         return;
     }
     if app.picker_hovered(row, clip) {
-        frame.rect_clipped(row.inset(6.0, 1.0), app.palette.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(
+            row.inset(6.0, 1.0),
+            app.palette.popup_ui.controls.ghost.hover.background,
+            RADIUS_ROW,
+            clip,
+        );
     }
 }
 
@@ -1089,7 +1094,7 @@ pub(super) fn draw_conflict(
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
     let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let basis = ctx.basis;
 
     let button_nodes = ConflictAction::ALL.iter().map(|&action| {
@@ -1172,7 +1177,7 @@ pub(super) fn draw_deleted(
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
     let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let basis = ctx.basis;
 
     let button_nodes = DeletedAction::ALL.iter().map(|&action| {
@@ -1274,7 +1279,7 @@ fn draw_notice(
     let size = app.fonts.ui;
     let icon_cy = text_icon_center_y(app, rect, size, &message);
     let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let basis = ctx.basis;
     let icon_slot = ui::custom((NOTICE_TEXT_X, rect.h), move |frame, slot, clip| {
         let icon = (slot.x + NOTICE_ICON_X, icon_cy);

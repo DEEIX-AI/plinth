@@ -120,7 +120,7 @@ pub(in crate::view) fn draw_pinned_rows(
             frame.rect_clipped(band, p.editor_bg, 0.0, area);
             if hovered(row) {
                 let hover = Rect::new(area.x + 6.0, band.y, area.w - 12.0, line_height);
-                frame.rect_clipped(hover, p.hover, RADIUS_ROW, area);
+                frame.rect_clipped(hover, p.hover_fill(), RADIUS_ROW, area);
             }
             content(frame, i, baseline_in(band, ascent, descent));
         }

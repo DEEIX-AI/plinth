@@ -9,7 +9,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let Some(list) = app.terminal_tab_list() else {
         return;
     };
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let clip = list.intersect(app.layout.terminal);
     frame.rect_clipped(
         Rect::new(list.x, list.y, 1.0, list.h),
@@ -69,7 +69,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let row = Rect::new(
         list.x + TAB_GAP,
         list.y + TAB_GAP,
@@ -94,7 +94,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
     );
     let open = app.overlays.menu_button == Some(MenuButton::TerminalShells);
     if hovered || open {
-        frame.rect_clipped(group, p.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(group, p.hover_fill(), RADIUS_ROW, clip);
     }
     icons::plus(
         frame,
@@ -162,13 +162,9 @@ fn draw_row(
     let tab = &app.terminal.tabs[i];
     let active = i == app.terminal.active;
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if i == j);
+    let pair = p.controls().tab.resolve(active, hovered);
     if active || hovered {
-        frame.rect_clipped(
-            row,
-            if active { p.selected } else { p.hover },
-            RADIUS_ROW,
-            clip,
-        );
+        frame.rect_clipped(row, pair.background, RADIUS_ROW, clip);
     }
     let text = Rect::new(
         row.x + 12.0,
@@ -190,12 +186,10 @@ fn draw_row(
             app.ime.cursor = Some(caret);
         }
     } else {
-        let color = if tab.ended.is_some() {
+        let color = if tab.ended.is_some() && !hovered {
             p.text_dim
-        } else if active {
-            p.text
         } else {
-            p.text_muted
+            pair.foreground
         };
         let label = truncate_end(frame, tab.label(), app.fonts.ui, text.w);
         ui_text(
@@ -228,7 +222,7 @@ fn draw_row(
                 BUTTON_SMALL,
             );
             let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
-            workspace::top_bar::draw_tab_close(frame, p, close, on, clip);
+            workspace::top_bar::draw_tab_close(frame, p, close, active, on, clip);
             app.hits
                 .terminal
                 .push((close.intersect(clip), HeaderHit::Close(i)));

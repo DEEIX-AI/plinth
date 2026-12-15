@@ -195,11 +195,11 @@ fn draw_card(
         if let Some(child) = row.child {
             let hit = Target::Toggle { card: id, row: i };
             if hover == Hover::Json(hit) {
-                frame.rect_clipped(r.inset(z, z), p.hover, radius * 0.7, clip);
+                frame.rect_clipped(r.inset(z, z), p.hover_fill(), radius * 0.7, clip);
             }
             hits.push((row_clip, hit));
             let button = Rect::new(x - z, y + 7.0 * z, 12.0 * z, 12.0 * z);
-            frame.rect_clipped(button, p.hover, 3.0 * z, clip);
+            frame.rect_clipped(button, p.hover_fill(), 3.0 * z, clip);
             let cx = button.x + button.w / 2.0;
             let cy = button.y + button.h / 2.0;
             let extent = 2.8 * z;
@@ -283,7 +283,7 @@ fn toolbar(
         }
         if let Some(action) = action {
             if hover == Hover::Json(action) {
-                frame.rect_clipped(button, p.hover, 5.0, bar);
+                frame.rect_clipped(button, p.hover_fill(), 5.0, bar);
             }
             hits.push((button, action));
         }

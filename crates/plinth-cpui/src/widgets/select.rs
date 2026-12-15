@@ -95,72 +95,59 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
         let radius = theme.control_radius();
         let disabled = self.disabled;
         let open = self.open;
-        let bg = if disabled {
-            if theme.dark {
-                Color::hex(0xFFFFFF).alpha(0.04)
-            } else {
-                Color::hex(0x000000).alpha(0.025)
-            }
-        } else if open {
-            theme.element_active
-        } else {
-            theme.element_bg
-        };
+        let states = theme.controls.secondary;
+        let rest = states.resolve(!disabled, false, open);
         let label = self.label;
         let swatch = self.swatch;
         let chevron_right = self.chevron_right;
         let basis = ctx.basis;
 
-        custom((self.width, h), move |frame, rect, clip| {
-            if rect.w <= 0.0 || rect.h <= 0.0 {
-                return;
-            }
-            let right = rect.right() - GLYPH_PAD;
-            let arrow_color = if !disabled {
-                theme.muted_heading_color()
-            } else {
-                theme.text_dim.alpha(theme.text_dim.a * 0.5)
-            };
-            draw_chevron_glyph(
-                frame,
-                (right - 4.0, rect.y + rect.h / 2.0),
-                6.0,
-                chevron_right,
-                arrow_color,
-                clip,
-            );
-            let mut x = rect.x + SELECT_INSET;
-            if let Some(col) = swatch {
-                let dot = Rect::new(x, rect.y + (rect.h - 10.0) / 2.0, 10.0, 10.0);
-                frame.rect_clipped(dot, col, 5.0, clip);
-                let ring = rounded_outline(dot.x, dot.y, dot.w, dot.h, 5.0);
-                frame.stroke(&ring, 0.8, theme.surface_border, clip);
-                x = dot.right() + 7.0;
-            }
-            let room = Rect::new(x, rect.y, (right - ARROW_ROOM - x).max(0.0), rect.h);
-            let shown = truncate_middle(label.as_ref(), room.w, |s| {
-                frame.measure(FontKind::Ui, font_size, s)
-            });
-            let color = if disabled {
-                theme.text_dim
-            } else {
-                theme.title_color()
-            };
-            let baseline = basis.baseline(room, font_size);
-            frame.text(
-                FontKind::Ui,
-                font_size,
-                room.x,
-                baseline,
-                &shown,
-                color,
-                room.intersect(clip),
-            );
-        })
-        .bg(bg)
+        crate::node::custom_tinted(
+            (self.width, h),
+            rest.foreground,
+            move |frame, rect, clip, color| {
+                if rect.w <= 0.0 || rect.h <= 0.0 {
+                    return;
+                }
+                let right = rect.right() - GLYPH_PAD;
+                let arrow_color = color;
+                draw_chevron_glyph(
+                    frame,
+                    (right - 4.0, rect.y + rect.h / 2.0),
+                    6.0,
+                    chevron_right,
+                    arrow_color,
+                    clip,
+                );
+                let mut x = rect.x + SELECT_INSET;
+                if let Some(col) = swatch {
+                    let dot = Rect::new(x, rect.y + (rect.h - 10.0) / 2.0, 10.0, 10.0);
+                    frame.rect_clipped(dot, col, 5.0, clip);
+                    let ring = rounded_outline(dot.x, dot.y, dot.w, dot.h, 5.0);
+                    frame.stroke(&ring, 0.8, theme.surface_border, clip);
+                    x = dot.right() + 7.0;
+                }
+                let room = Rect::new(x, rect.y, (right - ARROW_ROOM - x).max(0.0), rect.h);
+                let shown = truncate_middle(label.as_ref(), room.w, |s| {
+                    frame.measure(FontKind::Ui, font_size, s)
+                });
+                let baseline = basis.baseline(room, font_size);
+                frame.text(
+                    FontKind::Ui,
+                    font_size,
+                    room.x,
+                    baseline,
+                    &shown,
+                    color,
+                    room.intersect(clip),
+                );
+            },
+        )
+        .bg(rest.background)
         .rounded(radius)
         .when(!disabled && !open, |n| {
-            n.hover(move |s| s.bg(theme.element_hover))
+            n.hover(|s| s.colors(states.hover))
+                .active(|s| s.colors(states.pressed))
         })
         .when(!disabled, |n| {
             n.focus_visible(move |s| s.border(1.5, theme.border_focused))
@@ -240,25 +227,14 @@ pub fn paint_select(
     }
     let hovered = state.enabled && state.hovered;
     let radius = theme.control_radius();
-    let bg = if !state.enabled {
-        if theme.dark {
-            Color::hex(0xFFFFFF).alpha(0.04)
-        } else {
-            Color::hex(0x000000).alpha(0.025)
-        }
-    } else if state.open {
-        theme.pill_bg_active()
-    } else {
-        theme.pill_bg(hovered)
-    };
-    frame.rect_clipped(rect, bg, radius, clip);
+    let colors = theme
+        .controls
+        .secondary
+        .resolve(state.enabled, hovered, state.open);
+    frame.rect_clipped(rect, colors.background, radius, clip);
 
     let right = rect.right() - GLYPH_PAD;
-    let arrow_color = if state.enabled {
-        theme.muted_heading_color()
-    } else {
-        theme.text_dim.alpha(theme.text_dim.a * 0.5)
-    };
+    let arrow_color = colors.foreground;
     draw_chevron_glyph(
         frame,
         (right - 4.0, rect.y + rect.h / 2.0),
@@ -280,11 +256,7 @@ pub fn paint_select(
     let text = truncate_middle(state.label, room.w, |s| {
         frame.measure(FontKind::Ui, font_size, s)
     });
-    let color = if !state.enabled {
-        theme.text_dim
-    } else {
-        theme.title_color()
-    };
+    let color = colors.foreground;
     let baseline = basis.baseline(room, font_size);
     frame.text(
         FontKind::Ui,

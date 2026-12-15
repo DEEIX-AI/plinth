@@ -92,25 +92,13 @@ fn draw_button_at(
     let p = &app.palette;
     let (mx, my) = app.mouse();
     let hovered = rect.contains(mx, my);
-    let (bg, fg) = match style {
-        ButtonStyle::Primary => (
-            if hovered {
-                p.accent_fill
-            } else {
-                p.accent_fill.alpha(0.9)
-            },
-            p.text_on_accent,
-        ),
-        ButtonStyle::Secondary => (if hovered { p.hover } else { p.editor_bg }, p.text),
-        ButtonStyle::Subtle => (
-            if hovered {
-                p.error.alpha(if p.dark { 0.16 } else { 0.10 })
-            } else {
-                p.popup_bg.alpha(0.0)
-            },
-            if hovered { p.error } else { p.text_muted },
-        ),
+    let colors = match style {
+        ButtonStyle::Primary => p.popup_ui.controls.primary.resolve(true, hovered, false),
+        ButtonStyle::Secondary => p.popup_ui.controls.secondary.resolve(true, hovered, false),
+        ButtonStyle::Subtle if hovered => p.popup_ui.controls.danger.hover,
+        ButtonStyle::Subtle => p.popup_ui.controls.ghost.normal,
     };
+    let (bg, fg) = (colors.background, colors.foreground);
     if bg.a > 0.0 {
         frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
     }
@@ -154,7 +142,7 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(mut hover) = app.preview.markdown.link_hover.take() else {
         return;
     };
-    let p = { app.palette };
+    let p = app.palette.clone();
     let display_raw = format_url_preview(&hover.url);
     let url_shown = ellipsize(frame, display_raw, app.fonts.ui_small, HOVER_URL_MAX_W);
     let url_tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &url_shown);
@@ -195,7 +183,7 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 1. 网址胶囊按钮（点击直接在外部/文内跳转）
     let open_rect = Rect::new(x, row_y, url_pill_w, HOVER_ICON_BTN);
     if open_rect.contains(mx, my) {
-        frame.rect_clipped(open_rect, p.hover, RADIUS_ROW, card);
+        frame.rect_clipped(open_rect, p.hover_fill(), RADIUS_ROW, card);
     }
     let lead_icon = if hover.url.starts_with('#') || hover.url.starts_with("./") {
         UiIcon::Link
@@ -243,7 +231,7 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let copy_rect = Rect::new(x, row_y, HOVER_ICON_BTN, HOVER_ICON_BTN);
     let copy_hover = copy_rect.contains(mx, my);
     if copy_hover {
-        frame.rect_clipped(copy_rect, p.hover, RADIUS_ROW, card);
+        frame.rect_clipped(copy_rect, p.hover_fill(), RADIUS_ROW, card);
     }
     icons::copy(
         frame,
@@ -261,7 +249,7 @@ fn draw_link_hover_card(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let edit_rect = Rect::new(x, row_y, HOVER_ICON_BTN, HOVER_ICON_BTN);
         let edit_hover = edit_rect.contains(mx, my);
         if edit_hover {
-            frame.rect_clipped(edit_rect, p.hover, RADIUS_ROW, card);
+            frame.rect_clipped(edit_rect, p.hover_fill(), RADIUS_ROW, card);
         }
         icons::pencil(
             frame,
@@ -310,7 +298,7 @@ fn draw_link_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let h = PAD * 2.0 + HDR_H + GAP + ROW_H * 2.0 + GAP * 2.0 + BTN_H;
     let card = popover_card_rect(app, area, pop.span_bytes.start, CARD_W, h);
-    let p = { app.palette };
+    let p = app.palette.clone();
     draw_card(frame, &p, card, RADIUS_POPUP, p.popup_bg);
 
     let focused_editor = app.focus == Focus::Editor;
@@ -429,7 +417,7 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(mut pop) = app.preview.markdown.math_popover.take() else {
         return;
     };
-    let p = { app.palette };
+    let p = app.palette.clone();
     let base = app.markdown_base_size();
     let preview = plinth_typeset::layout_inline_math(frame, p.dark, pop.tex.text(), base, p.text);
     let preview_h = if preview.w > 0.0 && preview.asc + preview.desc > 0.0 {

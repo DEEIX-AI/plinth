@@ -56,7 +56,12 @@ pub(super) fn draw(
         let line_count = cells.iter().map(Vec::len).max().unwrap_or(1).min(max_lines);
         let row_h = line_h * line_count as f32 + 2.0 * pad_y;
         if header {
-            frame.rect_clipped(Rect::new(area.x, y, area.w, row_h), p.hover, 0.0, clip);
+            frame.rect_clipped(
+                Rect::new(area.x, y, area.w, row_h),
+                p.hover_fill(),
+                0.0,
+                clip,
+            );
         }
         let baseline = y + pad_y + size;
         let ink = if header { p.text } else { p.text_muted };

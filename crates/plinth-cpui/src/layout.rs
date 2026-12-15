@@ -181,6 +181,7 @@ impl<'a, A> LaidOut<'a, A> {
             &|_| false,
             InputModality::Mouse,
             &mut groups,
+            None,
             extract_hit,
         );
         hits
@@ -218,6 +219,7 @@ impl<'a, A> LaidOut<'a, A> {
             &is_focused,
             input.modality,
             &mut groups,
+            None,
             extract_hit,
         );
         hits
@@ -318,6 +320,7 @@ impl<'a, A> LaidOut<'a, A> {
         is_focused: &FF,
         modality: InputModality,
         groups: &mut Vec<(&'static str, bool)>,
+        inherited_ink: Option<plinth_render::Color>,
         extract_hit: &mut FH,
     ) where
         FP: Fn(&A) -> bool,
@@ -396,11 +399,15 @@ impl<'a, A> LaidOut<'a, A> {
             hits.push_occlude(visible);
         }
         // 在子节点之前注册本节点的命中区域，因此子节点若也带 hit 会在逆序查找中优先命中。
+        let owns_ink = self.entries[index].hit.is_some();
         if is_visible && let Some(action) = extract_hit(&mut self.entries[index].hit) {
             hits.push(visible, action);
         }
 
-        let text_override = refinement.text_color;
+        // 容器的状态文字色传递到文字与着色图标。嵌套按钮有自己的状态边界。
+        let text_override = refinement
+            .text_color
+            .or(if owns_ink { None } else { inherited_ink });
         let child_count = self.entries[index].children.len();
         let basis = self.basis;
 
@@ -506,6 +513,7 @@ impl<'a, A> LaidOut<'a, A> {
                             is_focused,
                             modality,
                             groups,
+                            text_override,
                             extract_hit,
                         );
                     }
@@ -525,6 +533,7 @@ impl<'a, A> LaidOut<'a, A> {
                         is_focused,
                         modality,
                         groups,
+                        text_override,
                         extract_hit,
                     );
                 }

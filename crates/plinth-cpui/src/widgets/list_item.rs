@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use plinth_render::Color;
 
-use super::Theme;
 use super::traits::{Disableable, Selectable, Sizable, Size, UiCtx, Widget};
 use crate::node::{Node, hstack, text, vstack};
 
@@ -160,19 +159,18 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
 
         let selected_bg = self.selected_bg.unwrap_or(theme.selected_inactive);
         let rest_bg = selected.then_some(selected_bg);
-        let hover_bg = self.hover_bg.unwrap_or_else(|| {
-            if selected {
-                Theme::over(selected_bg, theme.ghost_hover)
-            } else {
-                theme.ghost_hover
-            }
-        });
-        let active_bg = if selected {
-            Theme::over(selected_bg, theme.ghost_active)
+        let states = &theme.controls.ghost;
+        let hover = if let Some(bg) = self.hover_bg {
+            plinth_theme::ColorPair::on(theme.surface, bg, states.hover.foreground)
+        } else if selected {
+            plinth_theme::ColorPair::on(
+                theme.surface,
+                selected_bg,
+                self.text_color.unwrap_or(theme.text),
+            )
         } else {
-            theme.ghost_active
+            states.hover
         };
-
         let title_color = if disabled {
             theme.text_dim
         } else {
@@ -225,8 +223,8 @@ impl<'a, A> Widget<'a, A> for ListItem<'a, A> {
             .when_some(rest_bg, Node::bg)
             .when(!disabled, |n| {
                 n.when_some(self.group, Node::group)
-                    .hover(move |s| s.bg(hover_bg))
-                    .active(move |s| s.bg(active_bg))
+                    .hover(|s| s.colors(hover))
+                    .active(|s| s.colors(states.pressed))
                     .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(self.action)
             })

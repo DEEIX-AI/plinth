@@ -679,7 +679,7 @@ fn draw_writing_group(
             if pressed {
                 frame.rect_clipped(slot, fade(p.selected), slot_r, container);
             } else if hovered {
-                frame.rect_clipped(slot, fade(p.hover), slot_r, container);
+                frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
             }
             hits.push((slot, item));
         }

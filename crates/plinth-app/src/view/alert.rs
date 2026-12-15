@@ -31,7 +31,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
 
-    let p = &app.palette;
     let window = app.layout.window;
     let max_w = DIALOG_W.min(window.w - 32.0).max(160.0);
     let min_w = MIN_W.min(max_w);
@@ -40,11 +39,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         min_w: min_w.to_bits(),
         max_w: max_w.to_bits(),
         checked: alert.checked,
-        dark: p.dark,
-        editor_bg: AlertLayoutKey::color_bits(p.editor_bg),
-        text: AlertLayoutKey::color_bits(p.text),
-        accent: AlertLayoutKey::color_bits(p.accent),
-        hover: AlertLayoutKey::color_bits(p.hover),
+        theme_rev: app.theme_rev,
         font_ui: app.fonts.ui.to_bits(),
         font_small: app.fonts.ui_small.to_bits(),
         scale: frame.scale().to_bits(),
@@ -100,7 +95,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'static, AlertPart> {
     let p = &app.palette;
     let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
 
     let text_block = ui::vstack()

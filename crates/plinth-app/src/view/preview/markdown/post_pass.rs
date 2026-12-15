@@ -33,7 +33,7 @@ pub(super) fn draw_post_overlays(
     bars: &[TableBarEntry],
 ) {
     let _ = pad;
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let search = &app.bars.search;
     if live
         && app.layout.search.h > 0.0

@@ -70,7 +70,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-version",
         ],
     ),
-    ("plinth-cpui", &["plinth-render"]),
+    // 控件与校验器直接共用无 GUI 依赖的颜色对和色阶，不通过绘制层转发主题 API。
+    ("plinth-cpui", &["plinth-render", "plinth-theme"]),
     (
         "plinth-richtext",
         &[

@@ -572,9 +572,9 @@ fn draw_body(
                 // 一对朝外的小箭头表示可以展开；悬停时底色加深。
                 let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
                 let fill = if hovered {
-                    p.hover
+                    p.hover_fill()
                 } else {
-                    p.hover.alpha(p.hover.a * 0.6)
+                    p.hover_fill().alpha(p.hover_fill().a * 0.6)
                 };
                 frame.rect_clipped(band, fill, 0.0, body);
                 let icon = (pane.number_end - app.metrics.cell / 2.0, y + lh / 2.0);
@@ -916,7 +916,7 @@ fn draw_body(
     let ribbon = parts.ribbon;
     // 折叠的一段在两侧的位置不一定相同：用与折叠行相同的淡色底连接，表示两侧为同一段。
     if !unified {
-        let fill = p.hover.alpha(p.hover.a * 0.6);
+        let fill = p.hover_fill().alpha(p.hover_fill().a * 0.6);
         let shade = DiffShade {
             line: fill,
             word: fill,
@@ -1014,7 +1014,7 @@ fn draw_overview(
     parts: &DiffParts,
     index: usize,
 ) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let doc = &app.editor.documents[index];
     let scroll = (doc.scroll_line * f64::from(app.fonts.line_height)) as f32;
     let owner = doc.id.0;

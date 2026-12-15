@@ -389,7 +389,7 @@ fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, c
 
     if action.is_link {
         if hovered {
-            frame.rect_clipped(action.rect, p.hover, RADIUS_ROW, clip);
+            frame.rect_clipped(action.rect, p.hover_fill(), RADIUS_ROW, clip);
         }
         let icon_center = (
             action.rect.right() - 10.0,
@@ -441,7 +441,7 @@ fn draw_snippet(app: &App, frame: &mut Frame<'_>, snippet: &SnippetBox, clip: Re
     if hovered {
         frame.rect_clipped(
             snippet.rect,
-            p.hover.alpha(p.hover.a * 0.45),
+            p.hover_fill().alpha(p.hover_fill().a * 0.45),
             SNIPPET_RADIUS,
             clip,
         );
@@ -462,7 +462,7 @@ fn draw_snippet(app: &App, frame: &mut Frame<'_>, snippet: &SnippetBox, clip: Re
     }
 
     if hovered {
-        frame.rect_clipped(snippet.copy_btn, p.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(snippet.copy_btn, p.hover_fill(), RADIUS_ROW, clip);
     }
     let icon_center = center(snippet.copy_btn);
     if copied {

@@ -44,7 +44,7 @@ pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制表单卡片：标题行、只读信息、输入框和底部按钮。
 fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -99,7 +99,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮。
 fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
     let theme = app.palette.cpui_theme();
-    let node = widgets::dialog_header(&theme, app.fonts.ui, title, DialogPart::Close);
+    let node = widgets::dialog_header(theme, app.fonts.ui, title, DialogPart::Close);
     let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
@@ -148,7 +148,7 @@ fn render_dialog_footer(
     let normalized = error.map(|e| Cow::Owned(e.split_whitespace().collect::<Vec<_>>().join(" ")));
     let theme = app.palette.cpui_theme();
     let node = widgets::dialog_footer(
-        &theme,
+        theme,
         (app.fonts.ui, app.fonts.ui_small),
         normalized,
         ButtonSpec {

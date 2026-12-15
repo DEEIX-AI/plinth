@@ -370,7 +370,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     {
         let back_hovered = widgets::hovered_rect(app, back, header, None);
         if back_hovered {
-            frame.rect_clipped(back, p.hover, RADIUS_ROW, header);
+            frame.rect_clipped(back, p.hover_fill(), RADIUS_ROW, header);
         }
         let icon_color = if back_hovered {
             widgets::title_color(p)
@@ -456,7 +456,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         return theme_studio::draw(app, frame, layout, sub);
     }
 
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let body = layout.body;
 
     // 没有匹配的设置项：在正文顶部说明，与组内名称左对齐。
@@ -816,7 +816,7 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let icon_w = crate::layout::LINK_ICON_W;
     let area = crate::layout::value_area(row.control, text_w + icon_w);
     if widgets::hovered_rect(app, area, clip, None) {
-        frame.rect_clipped(area, p.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(area, p.hover_fill(), RADIUS_ROW, clip);
     }
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);

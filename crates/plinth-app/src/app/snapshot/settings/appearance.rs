@@ -160,7 +160,10 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
             .as_mut()
             .unwrap()
             .resize_offscreen(side, side, SCALE);
-        app.palette.0.editor_bg.a = 0.5;
+        let mut base = app.palette.base;
+        base.editor_bg.a = 0.5;
+        app.palette =
+            crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
         assert_eq!(app.sidebar_transparency(), if dark { 60 } else { 76 });
         for (active, value) in [
             (true, None),
@@ -814,6 +817,30 @@ fn appearance_typography_accent_and_font_picker_ux() {
     maybe_shoot(&mut app, "v2_07_font_picker_mono");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn accent_changes_refresh_control_colors_and_reuse_unchanged_themes() {
+    let mut app = blank_app(false);
+    app.config.light_theme = Some("plinth.github".to_owned());
+    app.apply_theme(ThemeChoice::Light);
+    let before = app.palette.clone();
+    let rev = app.theme_rev;
+    app.set_accent_color(Some("#8B320F".into()));
+    assert!(app.theme_rev > rev);
+    assert_ne!(
+        app.palette.controls().primary.hover,
+        before.controls().primary.hover
+    );
+    assert_ne!(
+        app.palette.popup_ui.controls.primary.pressed,
+        before.popup_ui.controls.primary.pressed
+    );
+    let current = app.palette.clone();
+    app.set_accent_color(Some("#8B320F".into()));
+    assert!(std::ptr::eq(current.cpui_theme(), app.palette.cpui_theme()));
+    app.set_accent_color(None);
+    assert_eq!(before.controls(), app.palette.controls());
 }
 
 #[test]

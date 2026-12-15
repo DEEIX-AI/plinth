@@ -447,7 +447,7 @@ fn found_text(version: &str) -> String {
 /// [`update_tooltip`]）。
 pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
     use crate::plinth::UpdateState;
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     match &*app.link.shared.update_state.borrow() {
         UpdateState::Off => (t!("settings-updates-off").to_owned(), p.text_muted),
         UpdateState::Idle => (t!("settings-updates-idle").to_owned(), p.text_muted),
@@ -677,7 +677,7 @@ fn pdf_status_entries(app: &App) -> Vec<(StatusKey, String, Option<StatusItem>)>
 
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、`StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let bar = app.layout.status;
     if !app.status_bar_shown() {
         app.hits.status.clear();
@@ -867,7 +867,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
 /// Draw the current path in its own row and register its clickable segments.
 pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_width: f32) -> f32 {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let mut x = bar.x + 14.0;
     let mut hits = Vec::new();
     let crumbs = app.crumbs();

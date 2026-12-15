@@ -70,7 +70,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let area = view_area(app);
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let base = app.markdown_base_size();
     let Some(mut view) = app.preview.markdown.diagram.take() else {
         return;
@@ -144,7 +144,7 @@ fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView
     }
 
     if img.picture.as_ref().is_some_and(|pic| pic.transparent) {
-        let (base_c, over) = (p.selected_inactive, p.hover);
+        let (base_c, over) = (p.selected_inactive, p.hover_fill());
         let mix = |b: f32, o: f32| b + (o - b) * over.a;
         let tinted = Color {
             r: mix(base_c.r, over.r),
@@ -254,7 +254,7 @@ fn draw_image_footer(
     if multi {
         let prev = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
         if view.hover == Some(DiagramTool::Prev) {
-            frame.rect_clipped(prev, p.hover, RADIUS_POPUP - PAD, area);
+            frame.rect_clipped(prev, p.hover_fill(), RADIUS_POPUP - PAD, area);
         }
         let c = (prev.x + prev.w / 2.0, prev.y + prev.h / 2.0);
         icons::chevron(frame, c, 8.0, icons::Direction::Left, p.text_muted, area);
@@ -278,7 +278,7 @@ fn draw_image_footer(
     if multi {
         let next = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
         if view.hover == Some(DiagramTool::Next) {
-            frame.rect_clipped(next, p.hover, RADIUS_POPUP - PAD, area);
+            frame.rect_clipped(next, p.hover_fill(), RADIUS_POPUP - PAD, area);
         }
         let c = (next.x + next.w / 2.0, next.y + next.h / 2.0);
         icons::chevron(frame, c, 8.0, icons::Direction::Right, p.text_muted, area);
@@ -633,7 +633,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
         }
         let r = Rect::new(x, bar.y + PAD, w, BUTTON);
         if view.hover == Some(tool) {
-            frame.rect_clipped(r, p.hover, RADIUS_POPUP - PAD, area);
+            frame.rect_clipped(r, p.hover_fill(), RADIUS_POPUP - PAD, area);
         }
         let center = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let color = p.text_muted;

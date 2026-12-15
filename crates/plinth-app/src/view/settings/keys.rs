@@ -73,7 +73,7 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
     if recording {
         frame.rounded(record, p.accent.alpha(0.18), RADIUS_ROW);
     } else if hovered {
-        frame.rounded(record, p.hover, RADIUS_ROW);
+        frame.rounded(record, p.hover_fill(), RADIUS_ROW);
     }
     let color = if recording { p.accent } else { p.text_muted };
     icons::keyboard(frame, center(record), color, record);
@@ -137,7 +137,7 @@ fn draw_list(
         {
             frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, list);
         } else if hovered {
-            frame.rect_clipped(rect, p.hover, RADIUS_ROW, list);
+            frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, list);
         }
 
         let top = Rect::new(rect.x, rect.y, rect.w, KEYS_ROW);
@@ -193,7 +193,7 @@ fn draw_reset_link(app: &App, frame: &mut Frame<'_>, row: Rect, right: f32, clip
     let link = Rect::new(right - w, y, w, h);
     let hovered = super::widgets::hovered_rect(app, link, clip, None);
     if hovered {
-        frame.rect_clipped(link, p.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(link, p.hover_fill(), RADIUS_ROW, clip);
     }
     let color = if hovered { p.accent } else { p.text_dim };
     ui_text_small(frame, app, link.x + 6.0, link, label, color, clip);
@@ -287,7 +287,7 @@ fn draw_capsule(
             );
             let clear_hovered = super::widgets::hovered_rect(app, clear, clip, None);
             if clear_hovered {
-                frame.rect_clipped(clear, p.hover, r - 2.0, clip);
+                frame.rect_clipped(clear, p.hover_fill(), r - 2.0, clip);
             }
             let icon_color = if clear_hovered { p.text } else { p.text_dim };
             icons::close(frame, center(clear), 6.5, icon_color, clip);

@@ -303,7 +303,7 @@ pub(super) fn draw_picker_keycap(
     let theme = p.cpui_theme();
     crate::ui::widgets::paint_keycap(
         frame,
-        &theme,
+        theme,
         crate::ui::text_basis(app.fonts.ui, app.metrics.ui),
         pill,
         shortcut,
@@ -551,7 +551,11 @@ pub(super) fn draw_unified_nonfile_row(
                         p.accent.alpha(0.14),
                     )
                 } else {
-                    (t!("workspace-picker-setting-off"), p.text_dim, p.hover)
+                    (
+                        t!("workspace-picker-setting-off"),
+                        p.text_dim,
+                        p.hover_fill(),
+                    )
                 };
                 right = draw_picker_badge(frame, app, right, row, badge, (fg, bg), clip);
                 right -= 10.0;

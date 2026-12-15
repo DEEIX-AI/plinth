@@ -64,7 +64,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                         && !row.remove.contains(px, py)
                 });
             if row_hovered {
-                frame.rect_clipped(row.row, p.hover, RADIUS_ROW, clip);
+                frame.rect_clipped(row.row, p.hover_fill(), RADIUS_ROW, clip);
             }
 
             let left_x = row.row.x + SETTINGS_INSET;
@@ -140,7 +140,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             if tag_x + badge_w <= right_limit {
                 let badge_rect = Rect::new(tag_x, top.y + 2.0, badge_w, top.h - 4.0);
                 if item.system_managed {
-                    frame.rect_clipped(badge_rect, p.hover, RADIUS_ROW, clip);
+                    frame.rect_clipped(badge_rect, p.hover_fill(), RADIUS_ROW, clip);
                     let tx = badge_rect.x + 7.0;
                     icons::cloud_outline(
                         frame,

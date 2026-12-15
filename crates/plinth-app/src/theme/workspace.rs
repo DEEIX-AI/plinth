@@ -40,23 +40,8 @@ impl TreeSelectionStyle {
         sidebar: Color,
         translucent: bool,
     ) -> Self {
-        // 早期 v1 清单只提供 tree_radius，沿用当时的选中条宽度、填色和渐变投影。
-        let legacy = layout.tree_radius.is_some()
-            && layout.tree_selection_inset.is_none()
-            && layout.tree_selection_shadow.is_none()
-            && variant.tree_selected_bg.is_none();
-        let fill = variant.tree_selected_bg.unwrap_or_else(|| {
-            if legacy {
-                palette.selected
-            } else if translucent {
-                palette.accent.alpha(if palette.dark { 0.24 } else { 0.16 })
-            } else {
-                plinth_cpui::Theme::over(
-                    sidebar,
-                    palette.accent.alpha(if palette.dark { 0.17 } else { 0.11 }),
-                )
-            }
-        });
+        let legacy = variant.legacy_tree_selection(layout);
+        let fill = variant.tree_selection_fill(layout, palette, sidebar, translucent);
         let default_inset = if legacy && layout.tree_radius == Some(0) {
             0.0
         } else {
@@ -82,7 +67,7 @@ mod tests {
     fn tree_selection_allows_square_inset_rows_and_shadows_without_a_gradient() {
         let theme = plinth_theme::Theme::default();
         let mut variant = theme.variant(false).unwrap().clone();
-        let palette = Palette(variant.palette);
+        let palette = Palette::for_dark(false);
         let fill = Color::hex(0x213346);
         variant.tree_selected_bg = Some(fill);
         let mut layout = ThemeLayout {
@@ -95,7 +80,7 @@ mod tests {
             let style = TreeSelectionStyle::resolve(
                 &layout,
                 &variant,
-                &palette,
+                palette,
                 palette.sidebar_bg,
                 translucent,
             );
@@ -106,7 +91,7 @@ mod tests {
         layout.tree_selection_inset = Some(0);
         layout.tree_selection_shadow = Some(false);
         let style =
-            TreeSelectionStyle::resolve(&layout, &variant, &palette, palette.sidebar_bg, false);
+            TreeSelectionStyle::resolve(&layout, &variant, palette, palette.sidebar_bg, false);
         assert_eq!((style.inset, style.radius, style.fill), (0.0, 9.0, fill));
         assert!(style.shadow.is_none());
     }
@@ -115,14 +100,14 @@ mod tests {
     fn original_v1_tree_selection_keeps_its_fill_and_width() {
         let theme = plinth_theme::Theme::default();
         let variant = theme.variant(false).unwrap();
-        let palette = Palette(variant.palette);
+        let palette = Palette::for_dark(false);
         for (radius, inset) in [(0, 0.0), (8, 8.0)] {
             let layout = ThemeLayout {
                 tree_radius: Some(radius),
                 ..Default::default()
             };
             let style =
-                TreeSelectionStyle::resolve(&layout, variant, &palette, palette.sidebar_bg, false);
+                TreeSelectionStyle::resolve(&layout, variant, palette, palette.sidebar_bg, false);
             assert_eq!((style.inset, style.fill), (inset, palette.selected));
         }
     }

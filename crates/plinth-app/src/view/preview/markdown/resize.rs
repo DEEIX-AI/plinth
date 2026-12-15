@@ -82,7 +82,7 @@ pub(super) fn draw_image_resize(
     for (btn, action) in overlay.pill_buttons {
         let active = hovered_action == Some(action);
         if active {
-            frame.rect_clipped(btn, p.hover, btn.h / 2.0, area);
+            frame.rect_clipped(btn, p.hover_fill(), btn.h / 2.0, area);
         }
         let center = (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0);
         let color = if active { p.text } else { p.text_muted };

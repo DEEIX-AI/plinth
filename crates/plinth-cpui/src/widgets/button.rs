@@ -119,91 +119,52 @@ impl<'a, A> Widget<'a, A> for Button<'a, A> {
             .fixed_height
             .unwrap_or_else(|| self.size.control_height(theme));
         let text_size = self.text_size.unwrap_or_else(|| self.size.font_size(ctx));
-        let radius = self.radius.unwrap_or(theme.row_radius);
-        let (fill, hover_fill, active_fill, border, hover_border, color) =
-            match (self.variant, self.disabled) {
-                (ButtonVariant::Primary, false) => (
-                    Some(theme.accent_fill),
-                    Some(theme.accent_fill.alpha(0.85)),
-                    Some(theme.accent_fill.alpha(0.76)),
-                    None,
-                    None,
-                    theme.text_on_accent,
-                ),
-                (ButtonVariant::Primary, true) => {
-                    (Some(theme.hover), None, None, None, None, theme.text_dim)
-                }
-                (ButtonVariant::Secondary, false) => (
-                    Some(theme.element_bg),
-                    Some(theme.element_hover),
-                    Some(theme.element_active),
-                    None,
-                    None,
-                    theme.title_color(),
-                ),
-                (ButtonVariant::Secondary, true) => (
-                    Some(if theme.dark {
-                        Color::hex(0xFFFFFF).alpha(0.04)
-                    } else {
-                        Color::hex(0x000000).alpha(0.03)
-                    }),
-                    None,
-                    None,
-                    None,
-                    None,
-                    theme.text_dim,
-                ),
-                (ButtonVariant::Ghost, false) => (
-                    None,
-                    Some(theme.ghost_hover),
-                    Some(theme.ghost_active),
-                    None,
-                    None,
-                    self.text_color.unwrap_or(theme.text),
-                ),
-                (ButtonVariant::Ghost, true) => (None, None, None, None, None, theme.text_dim),
-                (ButtonVariant::Danger, false) => (
-                    Some(theme.error.alpha(if theme.dark { 0.12 } else { 0.08 })),
-                    Some(theme.error.alpha(if theme.dark { 0.20 } else { 0.14 })),
-                    Some(theme.error.alpha(if theme.dark { 0.26 } else { 0.18 })),
-                    Some((1.0, theme.error.alpha(theme.error.a * 0.35))),
-                    Some((1.0, theme.error.alpha(theme.error.a * 0.50))),
-                    theme.error,
-                ),
-                (ButtonVariant::Danger, true) => (
-                    Some(theme.element_bg),
-                    None,
-                    None,
-                    Some((1.0, theme.error.alpha(theme.error.a * 0.25))),
-                    None,
-                    theme.text_dim,
-                ),
-                (ButtonVariant::Normal, false) => (
-                    Some(theme.hover),
-                    Some(theme.selected_inactive),
-                    Some(theme.element_active),
-                    None,
-                    None,
-                    self.text_color.unwrap_or(theme.text),
-                ),
-                (ButtonVariant::Normal, true) => {
-                    (Some(theme.hover), None, None, None, None, theme.text_dim)
-                }
-            };
+        self.build_sized(theme, height, text_size)
+    }
+}
 
+impl ButtonVariant {
+    fn colors(self, theme: &Theme) -> &plinth_theme::InteractionColors {
+        match self {
+            Self::Primary => &theme.controls.primary,
+            Self::Normal | Self::Secondary => &theme.controls.secondary,
+            Self::Ghost => &theme.controls.ghost,
+            Self::Danger => &theme.controls.danger,
+        }
+    }
+}
+
+impl<'a, A> Button<'a, A> {
+    fn build_sized(self, theme: &Theme, height: f32, text_size: f32) -> Node<'a, A> {
+        let radius = self.radius.unwrap_or(theme.row_radius);
+        let colors = self.variant.colors(theme);
+        let rest = colors.resolve(!self.disabled, false, false);
+        let color = if !self.disabled
+            && matches!(self.variant, ButtonVariant::Normal | ButtonVariant::Ghost)
+        {
+            self.text_color.unwrap_or(rest.foreground)
+        } else {
+            rest.foreground
+        };
+        let danger = self.variant == ButtonVariant::Danger;
         let mut node = hstack()
             .h(height)
             .items_center()
             .justify_center()
             .flex_shrink(0.0)
             .rounded(radius)
-            .when_some(fill, Node::bg)
-            .when_some(border, |n, (w, c)| n.border(w, c))
-            .when_some(hover_fill, |n, bg| n.hover(move |s| s.bg(bg)))
-            .when_some(hover_border, |n, (w, c)| n.hover(move |s| s.border(w, c)))
-            .when_some(active_fill, |n, bg| n.active(move |s| s.bg(bg)))
+            .bg(rest.background)
+            .when(danger, |n| {
+                let opacity = if self.disabled { 0.25 } else { 0.35 };
+                n.border(1.0, theme.error.alpha(theme.error.a * opacity))
+            })
             .when(!self.disabled, |n| {
-                n.focus_visible(|s| s.border(1.5, theme.border_focused))
+                n.hover(|s| s.colors(colors.hover))
+                    .active(|s| s.colors(colors.pressed))
+                    .when(danger, |m| {
+                        m.hover(|s| s.border(1.0, theme.error.alpha(theme.error.a * 0.50)))
+                    })
+                    .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(self.action)
             })
             .child(
@@ -322,7 +283,9 @@ impl<'a, A> Widget<'a, A> for IconButton<A> {
         } else {
             self.color.unwrap_or(theme.text_muted)
         };
-        let hover_color = self.hover_color.unwrap_or(theme.text);
+        let hover_color = self
+            .hover_color
+            .unwrap_or(theme.controls.ghost.hover.foreground);
         let icon_size = self.icon_size;
         let mut node = crate::node::custom_tinted(
             (btn_size, btn_size),
@@ -339,8 +302,11 @@ impl<'a, A> Widget<'a, A> for IconButton<A> {
         }
         if !self.disabled {
             node = node
-                .hover(move |s| s.bg(theme.ghost_hover).text_color(hover_color))
-                .active(|s| s.bg(theme.ghost_active))
+                .hover(move |s| {
+                    s.bg(theme.controls.ghost.hover.background)
+                        .text_color(hover_color)
+                })
+                .active(|s| s.colors(theme.controls.ghost.pressed))
                 .focus_visible(|s| s.border(1.5, theme.border_focused))
                 .hit(self.action);
         }
@@ -393,40 +359,21 @@ pub fn paint_button(
     }
     let hovered = enabled && hovered;
     let radius = theme.control_radius();
-    let (fill, border, color) = match (kind, enabled, hovered) {
-        (ButtonKind::Primary, false, _) => (theme.hover, None, theme.text_dim),
-        (ButtonKind::Primary, true, false) => (theme.accent_fill, None, theme.text_on_accent),
-        (ButtonKind::Primary, true, true) => {
-            (theme.accent_fill.alpha(0.88), None, theme.text_on_accent)
-        }
-        (ButtonKind::Destructive, false, _) => (
-            theme.pill_bg(false),
-            Some(theme.error.alpha(theme.error.a * 0.25)),
-            theme.text_dim,
-        ),
-        (ButtonKind::Destructive, true, false) => (
-            theme.error.alpha(if theme.dark { 0.12 } else { 0.08 }),
-            Some(theme.error.alpha(theme.error.a * 0.35)),
-            theme.error,
-        ),
-        (ButtonKind::Destructive, true, true) => (
-            theme.error.alpha(if theme.dark { 0.20 } else { 0.14 }),
-            Some(theme.error.alpha(theme.error.a * 0.50)),
-            theme.error,
-        ),
-        (ButtonKind::Normal, false, _) => (
-            if theme.dark {
-                Color::hex(0xFFFFFF).alpha(0.04)
-            } else {
-                Color::hex(0x000000).alpha(0.03)
-            },
-            None,
-            theme.text_dim,
-        ),
-        (ButtonKind::Normal, true, false) => (theme.pill_bg(false), None, theme.title_color()),
-        (ButtonKind::Normal, true, true) => (theme.pill_bg(true), None, theme.title_color()),
-    };
-    frame.rect_clipped(rect, fill, radius, clip);
+    let colors = ButtonVariant::from(kind)
+        .colors(theme)
+        .resolve(enabled, hovered, false);
+    let color = colors.foreground;
+    let border = (kind == ButtonKind::Destructive).then(|| {
+        let opacity = if !enabled {
+            0.25
+        } else if hovered {
+            0.50
+        } else {
+            0.35
+        };
+        theme.error.alpha(theme.error.a * opacity)
+    });
+    frame.rect_clipped(rect, colors.background, radius, clip);
     if let Some(border) = border {
         let outline = rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
         frame.stroke(&outline, 1.0, border, clip);
@@ -466,46 +413,14 @@ pub fn action_button_with<'a, A>(
     fixed_w: Option<f32>,
     action: A,
 ) -> Node<'a, A> {
-    let ink = match kind {
-        ButtonKind::Destructive => theme.error,
-        _ => theme.text,
-    };
-    let (fill, hover_fill, color) = match (kind == ButtonKind::Primary, enabled) {
-        (true, false) => (theme.hover, None, theme.text_dim),
-        (true, true) => (
-            theme.accent_fill,
-            Some(theme.accent_fill.alpha(0.85)),
-            theme.text_on_accent,
-        ),
-        (false, false) => (theme.hover, None, theme.text_dim),
-        (false, true) => (theme.hover, Some(theme.selected_inactive), ink),
-    };
-
-    let node = hstack()
-        .h(theme.control_height)
-        .items_center()
-        .justify_center()
-        .flex_shrink(0.0)
-        .bg(fill)
-        .rounded(theme.row_radius)
-        .when_some(hover_fill, |n, bg| n.hover(move |s| s.bg(bg)))
-        .when(enabled, |n| {
-            n.focus_visible(|s| s.border(1.5, theme.accent))
-        })
-        .hit(action)
-        .child(
-            text(title)
-                .text_size(size)
-                .line_height(theme.control_height)
-                .color(color)
-                .text_align(TextAlign::Center)
-                .flex_shrink(0.0),
-        );
-
-    match fixed_w {
-        Some(w) => node.w(w),
-        None => node.min_w(theme.dialog_button_width).px(14.0),
+    let mut button = Button::new(title, action)
+        .variant(kind.into())
+        .disabled(!enabled)
+        .px(14.0);
+    if let Some(width) = fixed_w {
+        button = button.fixed_width(width);
     }
+    button.build_sized(theme, theme.control_height, size)
 }
 
 /// 构造对话框标准标题栏：左侧标题文字，右侧悬停自动高亮的关闭按钮。

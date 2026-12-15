@@ -78,7 +78,11 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         .collect();
     let language = doc.highlighter.language();
 
-    let color = if active { p.selected_inactive } else { p.hover };
+    let color = if active {
+        p.selected_inactive
+    } else {
+        p.hover_fill()
+    };
     frame.rect_clipped(slider, color, SLIDER_RADIUS, area);
 
     // 光标所在行的底色绘制在代码下方，标出光标的位置。

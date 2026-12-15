@@ -2164,6 +2164,7 @@ name = "plinth-cpui"
 version = "0.0.0"
 dependencies = [
  "plinth-render",
+ "plinth-theme",
  "taffy",
  "unicode-segmentation",
 ]

@@ -393,7 +393,28 @@ fn theme_init_and_check_report_json_and_errors() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(output.status.success(), "{json}");
     assert!(json["errors"].as_array().unwrap().is_empty());
-    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 66);
+    let ratios = json["contrast_ratios"].as_array().unwrap();
+    // 每种外观保留 33 项基础校验，并增加 34 项控件状态校验。
+    assert_eq!(ratios.len(), 2 * (33 + 34));
+    for variant in ["light", "dark"] {
+        let mut pairs = std::collections::BTreeSet::new();
+        for row in ratios.iter().filter(|r| r["variant"] == variant) {
+            assert!(pairs.insert(row["pair"].as_str().unwrap()));
+            assert!(row["ratio"].as_f64().unwrap() >= row["minimum"].as_f64().unwrap());
+        }
+        assert_eq!(pairs.len(), 67);
+        for pair in [
+            "text/editor_bg",
+            "button.primary.hover",
+            "button.primary.pressed",
+            "tab.hover",
+            "tab.action.hover",
+            "sidebar.row.selected",
+            "sidebar.search.hover",
+        ] {
+            assert!(pairs.contains(pair), "{variant}.{pair}");
+        }
+    }
 
     let manifest = directory.join("theme.toml");
     let source = std::fs::read_to_string(&manifest).unwrap();

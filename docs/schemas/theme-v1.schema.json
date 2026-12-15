@@ -566,6 +566,24 @@
         "hover": {
           "$ref": "#/$defs/color"
         },
+        "text_on_accent": {
+          "$ref": "#/$defs/color"
+        },
+        "primary_hover": {
+          "$ref": "#/$defs/color"
+        },
+        "primary_pressed": {
+          "$ref": "#/$defs/color"
+        },
+        "hover_text": {
+          "$ref": "#/$defs/color"
+        },
+        "tab_hover": {
+          "$ref": "#/$defs/color"
+        },
+        "sidebar_hover": {
+          "$ref": "#/$defs/color"
+        },
         "tree_selected_bg": {
           "$ref": "#/$defs/color"
         },

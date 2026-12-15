@@ -12,7 +12,7 @@ use crate::wrap::truncate_end;
 
 /// 声明式多段胶囊选择器 Builder（零 `hovered: Option<usize>` 参数）。
 ///
-/// 未选中段自动通过 `.group("seg-cell")` + `.hover()` / `.group_hover()` 实现背景和文字悬停联动。
+/// 未选中段自动通过容器的状态配色 实现背景和文字悬停联动。
 pub struct Segmented<'a, A> {
     items: Vec<(Cow<'a, str>, A)>,
     active: usize,
@@ -81,16 +81,11 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
             Size::Small => ctx.font_small,
             Size::Medium | Size::Large => ctx.font_size,
         };
-        let track_tint = if theme.dark {
-            Color::hex(0x000000).alpha(0.28)
-        } else {
-            Color::hex(0x000000).alpha(0.055)
-        };
+        let track_tint = theme.controls.secondary.normal.background;
         let track_bg = Theme::over(theme.surface, track_tint);
         let (raised, edge) = theme.segment_colors(track_bg);
         let radius = theme.row_radius;
-        let hover_bg = theme.ghost_hover;
-        let hover_ink = theme.text;
+        let hover = theme.controls.secondary.hover;
         let focus_border = theme.border_focused;
 
         let mut row = hstack()
@@ -117,10 +112,9 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
                 .items_center()
                 .justify_center()
                 .rounded(radius)
-                .group("seg-cell")
                 .when(selected, |n| n.bg(raised).border(1.0, edge))
                 .when(!self.disabled && !selected, |n| {
-                    n.hover(move |s| s.bg(hover_bg))
+                    n.hover(|s| s.colors(hover))
                 })
                 .when(!self.disabled, |n| {
                     n.focus_visible(move |s| s.border(1.5, focus_border))
@@ -131,10 +125,7 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
                         .text_size(font_size)
                         .line_height(h - 4.0)
                         .color(color)
-                        .text_align(TextAlign::Center)
-                        .when(!self.disabled && !selected, |n| {
-                            n.group_hover("seg-cell", move |s| s.text_color(hover_ink))
-                        }),
+                        .text_align(TextAlign::Center),
                 );
             row = row.child(cell);
         }
@@ -154,8 +145,13 @@ pub fn paint_segment_track(
     if track.w <= 0.0 || track.h <= 0.0 {
         return;
     }
-    frame.rect_clipped(track, theme.hover, theme.row_radius + 2.0, clip);
-    let track_bg = Theme::over(under, theme.hover);
+    frame.rect_clipped(
+        track,
+        theme.controls.secondary.normal.background,
+        theme.row_radius + 2.0,
+        clip,
+    );
+    let track_bg = Theme::over(under, theme.controls.secondary.normal.background);
     let (raised, edge) = theme.segment_colors(track_bg);
     if let Some(slot) = slot {
         frame.rect_clipped(slot, edge, theme.row_radius, clip);
@@ -182,11 +178,7 @@ pub fn paint_segmented(
         return;
     }
     let slot = slot_override.or_else(|| segs.get(active).copied());
-    let track_tint = if theme.dark {
-        Color::hex(0x000000).alpha(0.28)
-    } else {
-        Color::hex(0x000000).alpha(0.055)
-    };
+    let track_tint = theme.controls.secondary.normal.background;
     frame.rect_clipped(track, track_tint, theme.row_radius + 2.0, clip);
     let track_bg = Theme::over(theme.surface, track_tint);
     let (raised, edge) = theme.segment_colors(track_bg);
@@ -199,10 +191,17 @@ pub fn paint_segmented(
         let selected = i == active;
         let hovered = hovered_idx == Some(i);
         if hovered && !selected {
-            frame.rect_clipped(segment, theme.hover, theme.row_radius, clip);
+            frame.rect_clipped(
+                segment,
+                theme.controls.secondary.hover.background,
+                theme.row_radius,
+                clip,
+            );
         }
-        let color = if selected || hovered {
+        let color = if selected {
             theme.text
+        } else if hovered {
+            theme.controls.secondary.hover.foreground
         } else {
             theme.text_muted
         };
@@ -225,11 +224,7 @@ pub fn segmented<'a, A>(
     hovered_idx: Option<usize>,
     mut make_action: impl FnMut(usize) -> A,
 ) -> Node<'a, A> {
-    let track_tint = if theme.dark {
-        Color::hex(0x000000).alpha(0.28)
-    } else {
-        Color::hex(0x000000).alpha(0.055)
-    };
+    let track_tint = theme.controls.secondary.normal.background;
     let track_bg = Theme::over(theme.surface, track_tint);
     let (raised, edge) = theme.segment_colors(track_bg);
     let radius = theme.row_radius;
@@ -245,8 +240,10 @@ pub fn segmented<'a, A>(
     for (i, &label) in labels.iter().enumerate() {
         let selected = i == active;
         let hovered = hovered_idx == Some(i);
-        let color = if selected || hovered {
+        let color = if selected {
             theme.text
+        } else if hovered {
+            theme.controls.secondary.hover.foreground
         } else {
             theme.text_muted
         };
@@ -261,7 +258,7 @@ pub fn segmented<'a, A>(
         if selected {
             cell = cell.bg(raised).border(1.0, edge);
         } else if hovered {
-            cell = cell.bg(theme.hover);
+            cell = cell.bg(theme.controls.secondary.hover.background);
         }
         cell = cell.child(
             text(Cow::Borrowed(label))

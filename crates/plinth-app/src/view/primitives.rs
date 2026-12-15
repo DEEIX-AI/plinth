@@ -43,7 +43,7 @@ pub(in crate::view) fn field_box(
             frame.rounded(inner.inset(-ring, -ring), color, RADIUS_ROW + ring);
             frame.rounded(inner, p.editor_bg, RADIUS_ROW);
         }
-        None => frame.rounded(rect, workspace::over(base, p.hover), RADIUS_ROW),
+        None => frame.rounded(rect, workspace::over(base, p.hover_fill()), RADIUS_ROW),
     }
 }
 
@@ -111,7 +111,7 @@ pub(in crate::view) fn row_color(
     match (selected, hovered) {
         (true, _) if focused => Some(p.sidebar_selected_focused()),
         (true, _) => Some(p.sidebar_selected()),
-        (false, true) => Some(p.hover),
+        (false, true) => Some(p.hover_fill()),
         (false, false) => None,
     }
 }
@@ -135,9 +135,7 @@ pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
-/// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。
-///
-/// 绘制按钮底色：按下（`on`）时用中性的选中色，悬停时再叠加一层浅色；超出 `clip` 的部分不绘制。
+/// 按下优先于悬停，与声明式图标按钮使用同一组状态。
 pub(in crate::view) fn draw_button(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -146,11 +144,9 @@ pub(in crate::view) fn draw_button(
     hovered: bool,
     on: bool,
 ) {
-    if on {
-        frame.rect_clipped(rect, p.sidebar_selected(), RADIUS_ROW, clip);
-    }
-    if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
+    if on || hovered {
+        let pair = p.controls().ghost.resolve(true, hovered, on);
+        frame.rect_clipped(rect, pair.background, RADIUS_ROW, clip);
     }
 }
 
@@ -171,7 +167,7 @@ pub(in crate::view) fn draw_cpui_close_button(
         return;
     }
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let node = IconButton::close(())
         .button_size(rect.w.min(rect.h))
         .icon_size(icon_size)
@@ -298,7 +294,7 @@ pub(in crate::view) fn draw_moving_card(
 ///
 /// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
 pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let scale = frame.scale();
     if let Some((clock, rect, shot)) = app.card_fx(card).closing()
         && shot.covers(rect, scale)

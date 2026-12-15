@@ -1070,7 +1070,7 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
         .unwrap_or((0, false));
     let depth = depth + app.tree_depth_offset();
 
-    let p = app.palette;
+    let p = app.palette.clone();
     let window = app.layout.window;
     let tree = app.layout.tree;
     let (mx, my) = app.mouse();

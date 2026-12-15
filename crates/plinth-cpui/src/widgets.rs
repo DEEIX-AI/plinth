@@ -93,9 +93,7 @@ pub struct Theme {
     pub error: Color,
     /// 成功状态文字与徽标前景色。
     pub success: Color,
-    /// 普通按钮底色与悬停背景色。
-    pub hover: Color,
-    /// 普通按钮悬停态背景色。
+    /// 非焦点选中项背景色。
     pub selected_inactive: Color,
     /// 卡片与浮动容器底色。
     pub surface: Color,
@@ -105,16 +103,8 @@ pub struct Theme {
     pub surface_border: Color,
     /// 卡片内部行分隔线颜色。
     pub divider: Color,
-    /// 中性交互控件静态底色（`element_background`）。
-    pub element_bg: Color,
-    /// 中性交互控件悬停底色（`element_hover`）。
-    pub element_hover: Color,
-    /// 中性交互控件激活 / 展开底色（`element_active`）。
-    pub element_active: Color,
-    /// 幽灵按钮 / 透明行悬停底色。
-    pub ghost_hover: Color,
-    /// 幽灵按钮 / 透明行激活底色。
-    pub ghost_active: Color,
+    /// 预先解析的按钮和标签状态。背景与字色始终成对使用。
+    pub controls: plinth_theme::ControlColors,
     /// 键盘焦点环与聚焦输入框描边色。
     pub border_focused: Color,
     /// 警告与注意态提示色。
@@ -138,69 +128,48 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// 返回内置浅色默认语义主题（便于离屏示例、文档示例与单元测试复用）。
+    /// 返回内置浅色默认语义主题。
     pub fn default_light() -> Self {
-        Self {
-            dark: false,
-            text: Color::hex(0x1e1e1e),
-            text_muted: Color::hex(0x666666),
-            text_dim: Color::hex(0x999999),
-            accent: Color::hex(0x2563eb),
-            accent_fill: Color::hex(0x2563eb),
-            text_on_accent: Color::hex(0xffffff),
-            error: Color::hex(0xdc2626),
-            success: Color::hex(0x16a34a),
-            hover: Color::hex(0xe5e7eb),
-            selected_inactive: Color::hex(0xd1d5db),
-            surface: Color::hex(0xffffff),
-            surface_elevated: Color::hex(0xffffff),
-            surface_border: Color::hex(0x000000).alpha(0.068),
-            divider: Color::hex(0x000000).alpha(0.055),
-            element_bg: Color::hex(0x000000).alpha(0.048),
-            element_hover: Color::hex(0x000000).alpha(0.082),
-            element_active: Color::hex(0x000000).alpha(0.105),
-            ghost_hover: Color::hex(0xe5e7eb),
-            ghost_active: Color::hex(0xd1d5db),
-            border_focused: Color::hex(0x2563eb),
-            warning: Color::hex(0xd97706),
-            switch_off: Color::hex(0xd4d4d8),
-            switch_knob: Color::hex(0xffffff),
-            control_height: 28.0,
-            icon_button_size: 28.0,
-            dialog_button_width: 84.0,
-            row_radius: 6.0,
-            card_radius: 10.0,
-            panel_pad: 20.0,
-        }
+        Self::from_palette(&plinth_theme::PLINTH_DAY)
     }
 
     /// 返回内置深色默认语义主题。
     pub fn default_dark() -> Self {
+        Self::from_palette(&plinth_theme::PLINTH_NIGHT)
+    }
+
+    /// 将主题语义色解析成组件的绘制状态。宿主在切换主题时调用一次。
+    pub fn from_palette(p: &plinth_theme::Palette) -> Self {
+        let neutral = if p.dark {
+            Color::hex(0xffffff)
+        } else {
+            Color::hex(0)
+        };
+        let controls = p.control_colors(p.editor_surface());
         Self {
-            dark: true,
-            text: Color::hex(0xf4f4f5),
-            text_muted: Color::hex(0xa1a1aa),
-            text_dim: Color::hex(0x71717a),
-            accent: Color::hex(0x3b82f6),
-            accent_fill: Color::hex(0x2563eb),
-            text_on_accent: Color::hex(0xffffff),
-            error: Color::hex(0xef4444),
-            success: Color::hex(0x22c55e),
-            hover: Color::hex(0x27272a),
-            selected_inactive: Color::hex(0x3f3f46),
-            surface: Color::hex(0x222226),
-            surface_elevated: Color::hex(0x27272c),
-            surface_border: Color::hex(0xffffff).alpha(0.085),
-            divider: Color::hex(0xffffff).alpha(0.06),
-            element_bg: Color::hex(0xffffff).alpha(0.072),
-            element_hover: Color::hex(0xffffff).alpha(0.115),
-            element_active: Color::hex(0xffffff).alpha(0.145),
-            ghost_hover: Color::hex(0x27272a),
-            ghost_active: Color::hex(0x3f3f46),
-            border_focused: Color::hex(0x3b82f6),
-            warning: Color::hex(0xf59e0b),
-            switch_off: Color::hex(0x3f3f46),
-            switch_knob: Color::hex(0xf4f4f5),
+            dark: p.dark,
+            text: p.text,
+            text_muted: p.text_muted,
+            text_dim: p.text_dim,
+            accent: p.accent,
+            accent_fill: controls.primary.normal.background,
+            text_on_accent: controls.primary.normal.foreground,
+            error: p.error,
+            success: p.git_added,
+            selected_inactive: p.selected_inactive,
+            surface: if p.dark {
+                Self::over(p.editor_bg, neutral.alpha(0.036))
+            } else {
+                p.popup_bg
+            },
+            surface_elevated: p.popup_bg,
+            surface_border: neutral.alpha(if p.dark { 0.085 } else { 0.068 }),
+            divider: neutral.alpha(if p.dark { 0.06 } else { 0.055 }),
+            controls,
+            border_focused: p.accent,
+            warning: p.warning,
+            switch_off: p.switch_off,
+            switch_knob: p.switch_knob,
             control_height: 28.0,
             icon_button_size: 28.0,
             dialog_button_width: 84.0,
@@ -213,7 +182,7 @@ impl Theme {
     /// 返回给定 [`Elevation`] 层级对应的不透明表面底色。
     pub fn elevation_bg(&self, level: Elevation) -> Color {
         match level {
-            Elevation::Base => self.element_bg,
+            Elevation::Base => self.controls.secondary.normal.background,
             Elevation::Surface => self.surface,
             Elevation::Elevated => self.surface_elevated,
         }
@@ -221,24 +190,18 @@ impl Theme {
 
     /// 返回中性交互元件在给定状态下的填充色（`active` 优先于 `hovered`）。
     pub fn element_fill(&self, hovered: bool, active: bool) -> Color {
-        if active {
-            self.element_active
-        } else if hovered {
-            self.element_hover
-        } else {
-            self.element_bg
-        }
+        self.controls
+            .secondary
+            .resolve(true, hovered, active)
+            .background
     }
 
     /// 返回幽灵 / 透明控件在交互态下的填充色。
     pub fn ghost_fill(&self, hovered: bool, active: bool) -> Color {
-        if active {
-            self.ghost_active
-        } else if hovered {
-            self.ghost_hover
-        } else {
-            Color::hex(0x000000).alpha(0.0)
-        }
+        self.controls
+            .ghost
+            .resolve(true, hovered, active)
+            .background
     }
 
     /// 按 Porter-Duff source-over 规则将前景 `fg` 混合到背景 `bg` 之上（同时兼容不透明与半透明 `bg`）。
@@ -268,20 +231,12 @@ impl Theme {
 
     /// 返回无边框柔和控件底色（支持常驻与悬停态）。
     pub fn pill_bg(&self, hovered: bool) -> Color {
-        if self.dark {
-            Color::hex(0xFFFFFF).alpha(if hovered { 0.115 } else { 0.072 })
-        } else {
-            Color::hex(0x000000).alpha(if hovered { 0.082 } else { 0.048 })
-        }
+        self.element_fill(hovered, false)
     }
 
-    /// 返回菜单展开或触发器激活态的柔和加深底色。
+    /// 返回菜单展开或触发器激活态的填色。
     pub fn pill_bg_active(&self) -> Color {
-        if self.dark {
-            Color::hex(0xFFFFFF).alpha(0.145)
-        } else {
-            Color::hex(0x000000).alpha(0.105)
-        }
+        self.controls.secondary.pressed.background
     }
 
     /// 返回主键、标题栏与激活项的温和稳定文字色。
@@ -453,7 +408,7 @@ impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
             );
         if !disabled {
             node = node
-                .hover(move |s| s.bg(theme.ghost_hover))
+                .hover(move |s| s.colors(theme.controls.ghost.hover))
                 .focus_visible(|s| s.border(1.5, theme.border_focused))
                 .hit(self.action);
         }

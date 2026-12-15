@@ -127,15 +127,13 @@ impl<'a, A> Widget<'a, A> for TabItem<'a, A> {
         let disabled = self.disabled;
         let selected = self.selected && !disabled;
 
-        let rest_bg = selected.then_some(theme.surface);
+        let colors = &theme.controls.tab;
+        let rest = colors.resolve(selected, false);
         let text_color = if disabled {
             theme.text_dim
-        } else if selected {
-            theme.text
         } else {
-            theme.text_muted
+            rest.foreground
         };
-
         hstack()
             .h(h)
             .min_w(self.min_width.unwrap_or(48.0))
@@ -145,12 +143,12 @@ impl<'a, A> Widget<'a, A> for TabItem<'a, A> {
             .items_center()
             .rounded(radius)
             .overflow_hidden()
-            .when_some(rest_bg, Node::bg)
+            .when(selected, |n| n.bg(rest.background))
             .when(!disabled, |n| {
                 n.when_some(self.group, Node::group)
                     .when(!selected, |m| {
-                        m.hover(move |s| s.bg(theme.ghost_hover))
-                            .active(move |s| s.bg(theme.ghost_active))
+                        m.hover(move |s| s.colors(colors.hover))
+                            .active(move |s| s.colors(theme.controls.ghost.pressed))
                     })
                     .focus_visible(|s| s.border(1.5, theme.border_focused))
                     .hit(self.action)
@@ -162,7 +160,15 @@ impl<'a, A> Widget<'a, A> for TabItem<'a, A> {
                     .min_w(0.0)
                     .text_size(font_size)
                     .line_height(h)
-                    .color(text_color),
+                    .color(text_color)
+                    // 悬停和选中底色相近时，仍可通过字重识别当前标签。
+                    .when(selected, |n| {
+                        n.faux(plinth_render::Faux {
+                            bold: false,
+                            italic: false,
+                            weight: Some(500),
+                        })
+                    }),
             )
             .child_opt(self.close)
     }

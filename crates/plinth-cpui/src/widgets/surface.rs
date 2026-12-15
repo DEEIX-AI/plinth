@@ -159,7 +159,9 @@ impl<'a, A> Widget<'a, A> for Keycap<'a> {
             Size::Large => 20.0,
         });
         let font_size = self.text_size.unwrap_or(ctx.font_small);
-        let bg = self.bg.unwrap_or(theme.element_bg);
+        let bg = self
+            .bg
+            .unwrap_or(theme.controls.secondary.normal.background);
         let fg = self.text_color.unwrap_or(theme.text_muted);
         hstack()
             .h(height)
@@ -193,7 +195,7 @@ pub fn paint_keycap(
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
-    frame.rect_clipped(rect, theme.element_bg, 4.0, clip);
+    frame.rect_clipped(rect, theme.controls.secondary.normal.background, 4.0, clip);
     let w = frame.measure(FontKind::Ui, font_size, label);
     let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
     let baseline = basis.baseline(rect, font_size);
@@ -310,7 +312,11 @@ pub fn paint_inset_surface(
 
 fn badge_colors(theme: &Theme, tone: BadgeTone) -> (Color, Option<Color>, Color) {
     match tone {
-        BadgeTone::Neutral => (theme.element_bg, None, theme.text_muted),
+        BadgeTone::Neutral => (
+            theme.controls.secondary.normal.background,
+            None,
+            theme.text_muted,
+        ),
         BadgeTone::Accent => (
             theme.accent.alpha(if theme.dark { 0.18 } else { 0.11 }),
             Some(theme.accent.alpha(0.32)),

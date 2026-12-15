@@ -282,6 +282,56 @@ fn theme_reading_workspace(folder: &str) -> App {
 }
 
 #[test]
+fn document_tab_and_nested_close_show_two_distinct_hover_states() {
+    let mut app = theme_reading_workspace("tab-state-colors");
+    let path = app
+        .editor
+        .active()
+        .unwrap()
+        .path
+        .as_ref()
+        .unwrap()
+        .with_file_name("校对清单.md");
+    std::fs::write(&path, "# 校对清单\n\n- [ ] 文字\n- [ ] 图片\n").unwrap();
+    app.open_file_with(&path, false, true);
+    app.pointer.cursor_inside = true;
+    let sample = |app: &App, x: f32, y: f32| {
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let img = renderer.image().unwrap();
+        let scale = renderer.scale_factor();
+        img.pixels[(y * scale) as usize * img.width as usize + (x * scale) as usize]
+    };
+    for (id, choice) in [
+        ("github", ThemeChoice::Light),
+        ("pastel", ThemeChoice::Light),
+        ("ignorance", ThemeChoice::Dark),
+    ] {
+        app.config.light_theme = Some(format!("plinth.{id}"));
+        app.config.dark_theme = app.config.light_theme.clone();
+        app.apply_theme(choice);
+        settle(&mut app);
+        app.on_mouse_move(550.0, 360.0);
+        paint(&mut app);
+        let hit = app
+            .hits
+            .tabs
+            .iter()
+            .find(|h| Some(h.index) != app.editor.active)
+            .unwrap();
+        let (tab, close) = (hit.tab, hit.close);
+        let (x, y) = (close.x + 2.0, close.y + close.h / 2.0);
+        let idle = sample(&app, x, y);
+        app.on_mouse_move(tab.x + 16.0, y);
+        paint(&mut app);
+        let hover = sample(&app, x, y);
+        assert_ne!(idle, hover, "{id} tab");
+        app.on_mouse_move(close.x + close.w / 2.0, y);
+        shoot(&mut app, &format!("{id}-close-hover"));
+        assert_ne!(hover, sample(&app, x, y), "{id} close button");
+    }
+}
+
+#[test]
 fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
     let mut app = theme_reading_workspace("adaptive-catalog");
     let selection = app.editor.active().unwrap().selection;

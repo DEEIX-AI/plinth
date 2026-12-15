@@ -65,7 +65,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
             let slide_x = (1.0 - t) * -6.0;
             let rect = Rect::new(base_rect.x + slide_x, base_rect.y, base_rect.w, base_rect.h);
             let show_pin = app.panels.outline.can_dock;
-            let p = app.palette;
+            let p = app.palette.clone();
             let dark = p.dark;
             let card_bg = if dark { p.popup_bg } else { p.editor_bg };
             let border = if dark {
@@ -216,11 +216,10 @@ fn draw_heading_list(
         italic: false,
         weight: Some(600),
     };
-    let hover_bg = if docked {
-        over(p.editor_bg, p.tab_strip_hover())
+    let hover = if docked || !p.dark {
+        p.controls().ghost.hover
     } else {
-        let card_bg = if p.dark { p.popup_bg } else { p.editor_bg };
-        over(card_bg, p.tab_strip_hover())
+        p.popup_ui.controls.ghost.hover
     };
     let first = (scroll / OUTLINE_ROW_H).floor().max(0.0) as usize;
 
@@ -235,7 +234,7 @@ fn draw_heading_list(
         let hovered = app.shell_hovered(pill, list)
             && !(show_pin && pin_rect.contains(app.mouse().0, app.mouse().1));
         if hovered && !selected {
-            frame.rect_clipped(pill, hover_bg, 5.0, list);
+            frame.rect_clipped(pill, hover.background, 5.0, list);
         }
 
         let rel = item.heading.max(1).saturating_sub(min_heading).min(4);
@@ -247,8 +246,10 @@ fn draw_heading_list(
         };
         let avail_w = (right_limit - text_x).max(0.0);
         let text = ellipsize(frame, &item.name, size, avail_w);
-        let color = if selected || hovered {
+        let color = if selected {
             p.text
+        } else if hovered {
+            hover.foreground
         } else if rel == 0 {
             p.text_muted
         } else {

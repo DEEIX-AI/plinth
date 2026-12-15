@@ -16,8 +16,15 @@ Plinth 基于 CPU 渲染的无状态声明式桌面界面层（CPUI 2.0）。
   ├── 交互层（HitMap / FrameInput / SurfaceCache / popover / scroll）：命中表、输入快照、快照复用、浮层避让与虚拟列表
   ├── 布局层（layout / LaidOut::{paint_*, repaint_*} / render* / wrap_text）：Taffy Flexbox 测量、prepaint 遮挡裁决、折行与局部脏区重绘
   └── 描述层（Node / PaintRefinement）：vstack / hstack / hstack_rev / box_ / spacer / divider / vdivider / text / custom / custom_measured
-        └── CPU 光栅化引擎（plinth-render）
+        ├── CPU 光栅化引擎（plinth-render）
+        └── 语义颜色与状态推导（plinth-theme）
 ```
+
+## 组件状态配色
+
+宿主在主题或强调色变化时用 `Theme::from_palette` 生成控件配色。绘制时用 `theme.controls.primary.resolve(enabled, hovered, pressed)` 获取背景和前景，或者在声明式组件上使用 `.hover(|s| s.colors(states.hover))`。容器的交互前景会传给文本和 `custom_tinted` 图标，嵌套的可点击子节点独立决定自己的状态。
+
+[主题规范](../../docs/specs/theme-spec.md#按钮和标签的交互色)列出了色阶、字色校正和可选覆盖字段。
 
 ## 快速上手
 

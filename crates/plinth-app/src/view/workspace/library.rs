@@ -64,7 +64,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 /// 文件夹进入/返回/切换期间的纯快照焦点缩放管线：每帧仅做多线程 SIMD 像素合成，
 /// 不重复折行与重绘文件夹/笔记卡片，保障 2× Retina 下稳定高帧率与零双影残影。
 fn draw_transition(app: &mut App, frame: &mut Frame<'_>, area: Rect, root: Option<&Path>) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
 
     // 1. 若旧画面尚未截取（例如从侧栏或后退按钮触发），首帧绘制一次并立即释放旧卡片内存。
     if app
@@ -231,7 +231,7 @@ fn draw_live_grid(
     record_hits: bool,
 ) {
     let grid = Grid::new(area, &app.library.cards);
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let x = grid.body.x;
     let title_rect = Rect::new(x, area.y + 12.0, grid.body.w, 36.0).intersect(area);
     let animate = app.animations_on();
@@ -293,7 +293,7 @@ fn draw_live_grid(
                 };
                 let slot_clip = slot.intersect(grid.body);
                 if slot_clip.w > 0.0 && slot_clip.h > 0.0 {
-                    frame.rect_clipped(slot, p.hover, 16.0, slot_clip);
+                    frame.rect_clipped(slot, p.hover_fill(), 16.0, slot_clip);
                 }
                 continue;
             }
@@ -742,7 +742,7 @@ impl CardBrush<'_> {
         let panel = Rect::new(body.x, body.y, body.w, height.max(0.0));
         if panel.w > 0.0 && panel.h > 0.0 {
             let panel_clip = clip.intersect(panel);
-            frame.rect_clipped(panel, self.p.hover, 8.0, panel_clip);
+            frame.rect_clipped(panel, self.p.hover_fill(), 8.0, panel_clip);
             let ext = Path::new(name)
                 .extension()
                 .and_then(|e| e.to_str())
@@ -815,7 +815,7 @@ impl CardBrush<'_> {
             };
             let panel = Rect::new(body.x, body.y, body.w, height.max(0.0));
             if let Some(AttachmentPreview::Image(pixels)) = preview {
-                frame.rect_clipped(panel, self.p.hover, 8.0, clip);
+                frame.rect_clipped(panel, self.p.hover_fill(), 8.0, clip);
                 let room = panel.inset(6.0, 6.0);
                 if room.w > 0.0 && room.h > 0.0 {
                     let (w, h) = (pixels.width as f32, pixels.height as f32);
@@ -850,7 +850,7 @@ impl CardBrush<'_> {
         if clip.w <= 0.0 || clip.h <= 0.0 {
             return;
         }
-        frame.rect_clipped(panel, self.p.hover, 8.0, clip);
+        frame.rect_clipped(panel, self.p.hover_fill(), 8.0, clip);
         let text = panel.inset(9.0, 7.0);
         let clip = clip.intersect(text);
         let size = (panel.w * 0.065).clamp(8.0, 11.0);
@@ -1015,7 +1015,7 @@ impl CardBrush<'_> {
                 if matches!(line, PreviewLine::Code(_)) {
                     frame.rect_clipped(
                         Rect::new(body.x, y - size, body.w, line_h),
-                        self.p.hover,
+                        self.p.hover_fill(),
                         0.0,
                         clip,
                     );
@@ -1229,7 +1229,7 @@ impl CardBrush<'_> {
                     Some(frame.covered(rect, 14.0)),
                 );
                 let fill = if hover == Hover::Library(target) {
-                    over(self.p.popup_bg, self.p.hover)
+                    over(self.p.popup_bg, self.p.hover_fill())
                 } else {
                     self.p.popup_bg
                 };

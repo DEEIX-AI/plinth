@@ -78,8 +78,8 @@ fn draw_search_bar(
     let clear_rect = if !app.overlays.picker.input.text().is_empty() {
         use crate::ui::Widget;
         let cr = Rect::new(bar.right() - PAD_X - 22.0, cy - 11.0, 22.0, 22.0);
-        let theme = p.cpui_theme();
-        let ctx = app.ui_ctx(&theme);
+        let theme = &p.popup_ui;
+        let ctx = app.ui_ctx(theme);
         let mut clear_input = app.picker_ui_input_in::<PickerPart>(bar);
         if app.overlays.picker.folder_dropdown_open {
             clear_input.pointer = None;
@@ -87,10 +87,9 @@ fn draw_search_bar(
         let btn = crate::ui::widgets::IconButton::close(PickerPart::ClearSearchInput)
             .button_size(22.0)
             .icon_size(6.5)
-            .hover_color(p.text)
             .build(ctx)
-            .bg(p.tab_strip_hover())
-            .hover(|s| s.bg(p.hover))
+            .bg(p.popup_ui.controls.secondary.normal.background)
+            .hover(|s| s.colors(p.popup_ui.controls.secondary.hover))
             .rounded(cr.h * 0.5);
         let clear_hits = crate::ui::render_with_input(frame, ctx.basis, cr, btn, clear_input);
         if let Some(hit_rect) = clear_hits.rect_of(&PickerPart::ClearSearchInput) {
@@ -150,15 +149,19 @@ fn draw_filter_bar(
     use crate::ui::Widget;
 
     let p = &app.palette;
-    let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let theme = &p.popup_ui;
+    let ctx = app.ui_ctx(theme);
     let pill_h = 26.0;
     let folder_open = app.overlays.picker.folder_dropdown_open;
 
     // 1. 「Aa 仅搜索标题」开关胶囊
     let title_on = app.overlays.picker.title_only;
-    let aa_color = if title_on { p.accent } else { p.text_muted };
-    let mut aa_node = crate::ui::text("Aa")
+    let aa_color = if title_on {
+        theme.controls.toggle.normal.foreground
+    } else {
+        p.text_muted
+    };
+    let aa_node = crate::ui::text("Aa")
         .faux(plinth_render::Faux {
             bold: true,
             italic: false,
@@ -168,9 +171,6 @@ fn draw_filter_bar(
         .line_height(pill_h)
         .color(aa_color)
         .flex_shrink(0.0);
-    if !title_on {
-        aa_node = aa_node.group_hover("filter-pill", |s| s.text_color(p.text));
-    }
     let max_pill1_w = (actions.w - 28.0) * 0.45;
     let pill1_label = t!("workspace-search-dialog-title-only");
     let pill1_node = crate::ui::widgets::FilterPill::new(pill1_label, PickerPart::ToggleTitleOnly)
@@ -211,14 +211,14 @@ fn draw_filter_bar(
         let shown = ellipsize(frame, &scope_text, app.fonts.ui_small, text_max).into_owned();
         let scope_active = scope.is_some();
         let fg2 = if scope_active {
-            p.accent
+            theme.controls.toggle.normal.foreground
         } else if folder_open {
-            p.text
+            theme.controls.ghost.hover.foreground
         } else {
             p.text_muted
         };
         let emphasized = scope_active || folder_open;
-        let mut lead_icon =
+        let lead_icon =
             crate::ui::custom_tinted((13.0, pill_h), fg2, move |frame, slot, clip, color| {
                 icons::with_emphasized(emphasized, || {
                     icons::ui(
@@ -231,33 +231,24 @@ fn draw_filter_bar(
                     );
                 });
             });
-        if !scope_active && !folder_open {
-            lead_icon = lead_icon.group_hover("filter-pill", |s| s.text_color(p.text));
-        }
         let trailing: crate::ui::Node<'_, PickerPart> = if scope_active {
             crate::ui::widgets::IconButton::close(PickerPart::ClearFolderScope)
                 .button_size(16.0)
                 .icon_size(5.5)
                 .color(fg2)
-                .hover_color(p.text)
                 .build(ctx)
         } else {
-            let mut chev =
-                crate::ui::custom_tinted((10.0, pill_h), fg2, move |frame, slot, clip, color| {
-                    let c = center(slot);
-                    icons::chevron(
-                        frame,
-                        (c.0, c.1 + 0.5),
-                        5.0,
-                        crate::icons::Direction::Down,
-                        color,
-                        clip,
-                    );
-                });
-            if !folder_open {
-                chev = chev.group_hover("filter-pill", |s| s.text_color(p.text));
-            }
-            chev
+            crate::ui::custom_tinted((10.0, pill_h), fg2, move |frame, slot, clip, color| {
+                let c = center(slot);
+                icons::chevron(
+                    frame,
+                    (c.0, c.1 + 0.5),
+                    5.0,
+                    crate::icons::Direction::Down,
+                    color,
+                    clip,
+                );
+            })
         };
         let pill2_node =
             crate::ui::widgets::FilterPill::new(shown, PickerPart::ToggleFolderDropdown)
@@ -543,7 +534,12 @@ fn draw_dialog_row_hover(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, 
         return;
     }
     if app.picker_hovered(row, clip) {
-        frame.rect_clipped(row.inset(8.0, 2.0), app.palette.hover, ROW_RADIUS, clip);
+        frame.rect_clipped(
+            row.inset(8.0, 2.0),
+            app.palette.popup_ui.controls.ghost.hover.background,
+            ROW_RADIUS,
+            clip,
+        );
     }
 }
 
@@ -569,8 +565,8 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         return;
     }
     let p = &app.palette;
-    let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let theme = &p.popup_ui;
+    let ctx = app.ui_ctx(theme);
     frame.rect_clipped(
         Rect::new(footer.x + 1.0, footer.y, footer.w - 2.0, 1.0),
         theme.divider,
@@ -600,7 +596,7 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         let cap = crate::ui::widgets::Keycap::new(key)
             .small()
             .px(4.0)
-            .bg(p.tab_strip_hover())
+            .bg(p.popup_ui.controls.secondary.normal.background)
             .build(ctx);
         let pair = crate::ui::hstack()
             .gap(5.0)
@@ -696,8 +692,8 @@ fn draw_folder_popover(
         );
     }
 
-    let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let theme = &p.popup_ui;
+    let ctx = app.ui_ctx(theme);
     let first = (scroll / FOLDER_POPOVER_ROW_H).floor().max(0.0) as usize;
     let end = (((scroll + list.h) / FOLDER_POPOVER_ROW_H).ceil().max(0.0) as usize).min(total_rows);
     if first < end {

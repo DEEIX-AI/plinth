@@ -67,7 +67,7 @@ fn with_layout_input<R>(
     base_embeds_rev: u64,
     f: impl FnOnce(LayoutInput<'_>) -> R,
 ) -> R {
-    let p = app.palette;
+    let p = app.palette.clone();
     let doc_path = app.editor.active().and_then(|d| d.path.clone());
     let active_doc_id = app.editor.active().map(|d| d.id);
     let remote_images = app.config.markdown_remote_images != Some(false);
@@ -121,7 +121,7 @@ pub(super) fn resolve_layout(
     prev_scroll: f32,
     block_selected: bool,
 ) -> LayoutOutcome {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let crate::layout::ReadingColumn {
         left,
         width,

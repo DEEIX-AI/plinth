@@ -480,10 +480,10 @@ fn build_widget_card<'a>(
 
     if !widget.actions.is_empty() {
         let buttons = widget.actions.iter().map(|action| {
-            let (fill, fg) = if action.primary {
-                (p.accent_fill, p.text_on_accent)
+            let states = if action.primary {
+                &p.controls().primary
             } else {
-                (p.hover, p.text)
+                &p.controls().secondary
             };
             ui::hstack()
                 .h(24.0_f32.min((r.h - 6.0).max(16.0)))
@@ -491,13 +491,15 @@ fn build_widget_card<'a>(
                 .items_center()
                 .justify_center()
                 .flex_shrink(0.0)
-                .bg(fill)
+                .bg(states.normal.background)
+                .hover(|s| s.colors(states.hover))
+                .active(|s| s.colors(states.pressed))
                 .rounded(6.0)
                 .hit(std::sync::Arc::clone(&action.id))
                 .child(
                     ui::text(action.label.as_ref())
                         .text_size(small)
-                        .color(fg)
+                        .color(states.normal.foreground)
                         .flex_shrink(0.0),
                 )
         });

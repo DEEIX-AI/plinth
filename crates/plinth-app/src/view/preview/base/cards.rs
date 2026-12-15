@@ -16,7 +16,7 @@ const TITLE_H: f32 = 26.0;
 const CARD_RADIUS: f32 = 8.0;
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedView) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let doc_id = app.preview.base.doc;
     let view_idx = eval.view_index;
     let view_spec = app

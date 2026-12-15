@@ -45,8 +45,11 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         last.0.right() - first.0.x + 4.0,
         first.0.h + 4.0,
     );
-    frame.rect_clipped(track, p.hover, RADIUS_TAB, clip);
-    let track_bg = over(crate::view::workspace_sidebar_bg(app), p.hover);
+    frame.rect_clipped(track, p.sidebar.search.normal.background, RADIUS_TAB, clip);
+    let track_bg = over(
+        crate::view::workspace_sidebar_bg(app),
+        p.sidebar.search.normal.background,
+    );
     let (raised, edge) = segment_colors(p, track_bg);
 
     // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，图标压在上面。
@@ -69,11 +72,17 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         let on = app.panels.sidebar.view == view;
         let hovered = app.shell_hovered(rect, clip);
         if !on && hovered {
-            frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
+            frame.rect_clipped(rect, p.sidebar.search.hover.background, RADIUS_ROW, clip);
         }
         // 选中的一段靠凸起的底分辨，图标与其他段一样用淡一档的字色；悬停时才加深。若选中段
         // 用正文色，选中的图标会明显重于相邻的几段。
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if !on && hovered {
+            p.sidebar.search.hover.foreground
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
         // 模块的视图出现、消失途中（`App::view_tab_share`）这一段按比例变窄，图标跟着淡入淡出、
         // 从小到大，只绘制在这一段里，不压到旁边。
         let share = app.view_tab_share(view);
@@ -189,7 +198,7 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
                     app.layout.sidebar,
                 );
             } else if hot {
-                frame.rect_clipped(r, p.hover, RADIUS_ROW, app.layout.sidebar);
+                frame.rect_clipped(r, p.hover_fill(), RADIUS_ROW, app.layout.sidebar);
             }
             let color = if selected || hot {
                 p.text
@@ -663,7 +672,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             let fill = if selected_card {
                 p.sidebar_selected()
             } else if hovered_file == Some(f) {
-                p.tab_strip_hover()
+                p.sidebar.row.hover.background
             } else {
                 rest_card
             };
@@ -771,7 +780,7 @@ fn draw_result_row(
         if is_selected {
             Some(p.sidebar_selected())
         } else if hovered {
-            Some(p.tab_strip_hover())
+            Some(p.sidebar.row.hover.background)
         } else {
             None
         }
@@ -1009,7 +1018,7 @@ fn draw_file_row(
     let badge_w = (count_w + 2.0 * end.pad).max(slot.w);
     let badge = Rect::new(slot.right() - badge_w, slot.y, badge_w, slot.h);
     if !end.covered && !file.matches.is_empty() {
-        frame.rect_clipped(badge, p.hover, slot.h / 2.0, clip);
+        frame.rect_clipped(badge, p.hover_fill(), slot.h / 2.0, clip);
         let x = badge.right() - end.pad - count_w;
         caps_label(frame, app, size, (x, badge), &count, p.text_muted, clip);
     }

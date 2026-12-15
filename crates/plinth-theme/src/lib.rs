@@ -2,6 +2,7 @@
 
 mod draft;
 pub mod generator;
+mod interaction;
 mod manifest;
 mod options;
 mod palettes;
@@ -14,6 +15,7 @@ pub use draft::*;
 pub use generator::{
     FontCandidate, FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary,
 };
+pub use interaction::*;
 pub use manifest::*;
 pub use options::*;
 pub use palettes::*;
@@ -84,6 +86,8 @@ impl Rgba {
 /// 颜色字段按用途分组：底色、线条与阴影、文字、交互状态、编辑区、语法高亮。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    /// 为特定交互状态提供的可选颜色。
+    pub interaction: InteractionOverrides,
     /// 是否为深色配色。
     pub dark: bool,
 
@@ -262,16 +266,17 @@ pub struct DiffShade {
     pub mark: Rgba,
 }
 
+fn linear_channel(x: f32) -> f32 {
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// 颜色的相对亮度（0–1，按 WCAG 2.1 的定义）。
 pub fn luminance(c: Rgba) -> f32 {
-    let lin = |x: f32| {
-        if x <= 0.04045 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    0.2126 * linear_channel(c.r) + 0.7152 * linear_channel(c.g) + 0.0722 * linear_channel(c.b)
 }
 
 /// 两个颜色的对比度（1–21，按 WCAG 2.1 的定义）。
@@ -475,6 +480,7 @@ impl Palette {
         let tab_fill = mix(tab, t.card, fill);
         let derived_border = mix(ink, t.card, if dark { 0.165 } else { 0.145 });
         Palette {
+            interaction: InteractionOverrides::EMPTY,
             dark,
             frame_bg: t.frame,
             top_bar_bg: t.frame,

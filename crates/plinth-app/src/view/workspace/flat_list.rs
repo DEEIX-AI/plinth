@@ -142,7 +142,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
                 frame.stroke(&outline, 1.25, border, tree);
             }
         } else if hovered {
-            frame.rect_clipped(card, p.tab_strip_hover(), RADIUS_TAB, tree);
+            frame.rect_clipped(card, p.sidebar.row.hover.background, RADIUS_TAB, tree);
         }
 
         // 第 1 行：所属子目录与修改时间（置顶笔记在左侧显示图钉徽标）。
@@ -220,7 +220,11 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             text_x,
             baseline,
             &stem,
-            p.text,
+            if hovered && !selected {
+                p.sidebar.row.hover.foreground
+            } else {
+                p.text
+            },
             tree,
         );
         if let Some((ext, tw, chip_w)) = chip_metrics {

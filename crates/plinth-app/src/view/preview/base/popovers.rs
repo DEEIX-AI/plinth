@@ -8,7 +8,6 @@ use super::{TOOLBAR_H, draw_checkbox};
 use crate::app::preview::base::{BasePopover, Target, filter_op_label};
 use crate::app::{App, Focus, Hover};
 use crate::theme::RADIUS_ROW;
-use crate::view::controls::over;
 use crate::view::fields::draw_bar_field;
 use crate::view::{FontKind, Frame, Rect, center, ellipsize, field_box, ui_text_small};
 
@@ -33,7 +32,7 @@ fn draw_filter_popover(
     area: Rect,
     state: &mut crate::app::preview::base::FilterPopoverState,
 ) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let size = app.fonts.ui_small;
     let anchor = app.preview.base.layout.filter_btn_rect;
     let pop_w = (area.w - 24.0).clamp(260.0, 448.0);
@@ -88,19 +87,19 @@ fn draw_filter_popover(
         24.0,
     );
     let comb_hover = matches!(hover, Hover::Base(Target::FilterCombinator));
-    let comb_bg = if comb_hover {
-        over(over(p.editor_bg, p.hover), p.hover)
-    } else {
-        over(p.editor_bg, p.hover)
-    };
-    frame.rect_clipped(comb_rect, comb_bg, RADIUS_ROW, pop);
+    let comb_colors = p
+        .popup_ui
+        .controls
+        .secondary
+        .resolve(true, comb_hover, false);
+    frame.rect_clipped(comb_rect, comb_colors.background, RADIUS_ROW, pop);
     ui_text_small(
         frame,
         app,
         comb_rect.x + 8.0,
         comb_rect,
         comb_lbl,
-        p.text,
+        comb_colors.foreground,
         pop,
     );
     app.preview
@@ -114,7 +113,7 @@ fn draw_filter_popover(
         let cw = frame.measure(FontKind::Ui, size, clear_lbl) + 12.0;
         let clear_rect = Rect::new(header.right() - cw, comb_rect.y, cw, 24.0);
         if matches!(hover, Hover::Base(Target::FilterClearAll)) {
-            frame.rect_clipped(clear_rect, p.hover, RADIUS_ROW, pop);
+            frame.rect_clipped(clear_rect, p.hover_fill(), RADIUS_ROW, pop);
         }
         ui_text_small(
             frame,
@@ -197,12 +196,12 @@ fn draw_filter_popover(
                 let op_rect = Rect::new(prop_rect.right() + 6.0, fy, op_w, field_h);
 
                 let prop_hover = matches!(hover, Hover::Base(Target::FilterProp(r)) if r == idx);
-                let prop_bg = if prop_hover {
-                    over(over(p.editor_bg, p.hover), p.hover)
-                } else {
-                    over(p.editor_bg, p.hover)
-                };
-                frame.rect_clipped(prop_rect, prop_bg, RADIUS_ROW, pop);
+                let prop_colors = p
+                    .popup_ui
+                    .controls
+                    .secondary
+                    .resolve(true, prop_hover, false);
+                frame.rect_clipped(prop_rect, prop_colors.background, RADIUS_ROW, pop);
                 let prop_lbl = ellipsize(frame, &row.property, size, prop_rect.w - 14.0);
                 ui_text_small(
                     frame,
@@ -210,7 +209,7 @@ fn draw_filter_popover(
                     prop_rect.x + 7.0,
                     prop_rect,
                     &prop_lbl,
-                    p.text,
+                    prop_colors.foreground,
                     pop,
                 );
                 app.preview
@@ -220,12 +219,8 @@ fn draw_filter_popover(
                     .push((prop_rect, Target::FilterProp(idx)));
 
                 let op_hover = matches!(hover, Hover::Base(Target::FilterOp(r)) if r == idx);
-                let op_bg = if op_hover {
-                    over(over(p.editor_bg, p.hover), p.hover)
-                } else {
-                    over(p.editor_bg, p.hover)
-                };
-                frame.rect_clipped(op_rect, op_bg, RADIUS_ROW, pop);
+                let op_colors = p.popup_ui.controls.secondary.resolve(true, op_hover, false);
+                frame.rect_clipped(op_rect, op_colors.background, RADIUS_ROW, pop);
                 let op_lbl = ellipsize(frame, filter_op_label(row.op), size, op_rect.w - 14.0);
                 ui_text_small(
                     frame,
@@ -233,7 +228,7 @@ fn draw_filter_popover(
                     op_rect.x + 7.0,
                     op_rect,
                     &op_lbl,
-                    p.text_muted,
+                    op_colors.foreground,
                     pop,
                 );
                 app.preview
@@ -270,7 +265,7 @@ fn draw_filter_popover(
 
             let rm_hover = matches!(hover, Hover::Base(Target::FilterRemove(r)) if r == idx);
             if rm_hover {
-                frame.rect_clipped(rm_rect, p.hover, RADIUS_ROW, pop);
+                frame.rect_clipped(rm_rect, p.hover_fill(), RADIUS_ROW, pop);
             }
             let (rx, rcy) = center(rm_rect);
             frame.stroke(
@@ -297,19 +292,19 @@ fn draw_filter_popover(
     let add_w = frame.measure(FontKind::Ui, size, add_lbl) + 16.0;
     let add_rect = Rect::new(pop.x + pad, ry + 4.0, add_w, 26.0);
     let add_hover = matches!(hover, Hover::Base(Target::FilterAdd));
-    let add_bg = if add_hover {
-        over(over(p.editor_bg, p.hover), p.hover)
-    } else {
-        over(p.editor_bg, p.hover)
-    };
-    frame.rect_clipped(add_rect, add_bg, RADIUS_ROW, pop);
+    let add_colors = p
+        .popup_ui
+        .controls
+        .secondary
+        .resolve(true, add_hover, false);
+    frame.rect_clipped(add_rect, add_colors.background, RADIUS_ROW, pop);
     ui_text_small(
         frame,
         app,
         add_rect.x + 8.0,
         add_rect,
         add_lbl,
-        p.accent,
+        add_colors.foreground,
         pop,
     );
     app.preview
@@ -325,7 +320,7 @@ fn draw_properties_popover(
     area: Rect,
     state: &crate::app::preview::base::PropertiesPopoverState,
 ) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let size = app.fonts.ui_small;
     let anchor = app.preview.base.layout.props_btn_rect;
     let pop_w = (area.w - 24.0).clamp(210.0, 268.0);
@@ -381,7 +376,7 @@ fn draw_properties_popover(
             Hover::Base(Target::PropertyToggle(i) | Target::PropertyMoveUp(i) | Target::PropertyMoveDown(i)) if i == idx
         );
         if hovered {
-            frame.rect_clipped(row, p.hover, RADIUS_ROW, pop);
+            frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, pop);
         }
         let chk = Rect::new(row.x + 6.0, row.y, 18.0, row.h);
         draw_checkbox(frame, p, chk, item.visible, pop);

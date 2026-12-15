@@ -256,7 +256,7 @@ fn draw_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts, view: &Place
         if selected {
             frame.rect_clipped(row.inset(6.0, 1.0), p.selected, RADIUS_ROW, clip);
         } else if view.hovered == Some(i) {
-            frame.rect_clipped(row.inset(6.0, 1.0), p.hover, RADIUS_ROW, clip);
+            frame.rect_clipped(row.inset(6.0, 1.0), p.hover_fill(), RADIUS_ROW, clip);
         }
 
         let cy = icon_center_y(app, row, app.fonts.ui);

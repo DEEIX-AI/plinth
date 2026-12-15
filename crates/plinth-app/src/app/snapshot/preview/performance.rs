@@ -173,7 +173,7 @@ fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() 
                 let mut app = app_with(dir_path, false);
                 app.panels.sidebar.legacy_chrome = false;
                 app.config.status_bar_mode = Some(mode);
-                let palette = app.palette;
+                let palette = app.palette.clone();
                 app.frame.renderer = Some(
                     Renderer::offscreen_with_glyphs(
                         SIZE.0,
@@ -296,7 +296,7 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
         let mut app = app_with(dir_path, false);
         app.panels.sidebar.legacy_chrome = false;
         app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Floating);
-        let palette = app.palette;
+        let palette = app.palette.clone();
         app.frame.renderer = Some(
             Renderer::offscreen_with_glyphs(
                 SIZE.0,
@@ -490,7 +490,7 @@ fn first_open_markdown_note_renders_local_images_on_initial_frame_without_blank_
 
     let mut app = app_with(&md_path, false);
     app.panels.sidebar.legacy_chrome = false;
-    let palette = app.palette;
+    let palette = app.palette.clone();
     app.frame.renderer = Some(Renderer::offscreen_with_glyphs(
         SIZE.0,
         SIZE.1,
@@ -583,7 +583,7 @@ fn scrolling_across_markdown_images_retains_lru_pixels_and_keeps_scroll_blitting
     let setup = |dir_path: &Path| {
         let mut app = app_with(dir_path, false);
         app.panels.sidebar.legacy_chrome = false;
-        let palette = app.palette;
+        let palette = app.palette.clone();
         app.frame.renderer = Some(
             Renderer::offscreen_with_glyphs(
                 SIZE.0,

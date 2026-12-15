@@ -27,7 +27,7 @@ pub(in crate::view) fn segment_track(
     slot: Option<Rect>,
     clip: Rect,
 ) {
-    crate::ui::widgets::paint_segment_track(frame, &p.cpui_theme(), track, under, slot, clip);
+    crate::ui::widgets::paint_segment_track(frame, p.cpui_theme(), track, under, slot, clip);
 }
 
 /// 侧栏列表、文件树与 Git 视图共用的行外观常量与辅助函数。

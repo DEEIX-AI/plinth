@@ -46,7 +46,7 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
     if vh.w <= 0.0 || vh.h <= 0.0 {
         return;
     }
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
 
     let mut crumb_hits = Vec::new();

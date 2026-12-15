@@ -50,7 +50,7 @@ pub(super) fn draw_inline_math_preview(
     let Some((cx, cy, ch)) = laid.caret_point(line_start_byte + span.start) else {
         return;
     };
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let math = plinth_typeset::layout_inline_math(frame, p.dark, &tex, base, p.text);
     if math.w <= 0.0 || math.asc + math.desc <= 0.0 {
         return;

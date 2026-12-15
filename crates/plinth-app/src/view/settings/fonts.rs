@@ -245,7 +245,7 @@ fn draw_chain_icon_btn(
     let p = &app.palette;
     let hovered = enabled && widgets::hovered_rect(app, rect, clip, None);
     if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
+        frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, clip);
     }
     let color = if !enabled {
         p.text_dim.alpha(p.text_dim.a * 0.35)
@@ -368,7 +368,7 @@ fn draw_catalog_section(
         let rank = app.active_font_chain_position(&family.name);
         let hovered = widgets::hovered_rect(app, row, clip, None);
         if hovered {
-            frame.rect_clipped(row, p.hover, RADIUS_ROW, clip);
+            frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, clip);
         } else if rank.is_some() {
             frame.rect_clipped(
                 row,

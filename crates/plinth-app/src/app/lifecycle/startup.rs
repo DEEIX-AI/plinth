@@ -85,7 +85,7 @@ impl App {
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
-            palette: Palette(plinth_theme::PLINTH_NIGHT),
+            palette: Palette::for_dark(true).clone(),
             active_theme: std::sync::Arc::clone(&plinth_theme::builtin_themes()[0]),
             theme_preview: None,
             theme_preview_rev: 0,

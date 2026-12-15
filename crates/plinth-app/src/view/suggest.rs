@@ -169,7 +169,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     };
     let tree = build_card(
         SuggestCardArgs {
-            palette: app.palette,
+            palette: app.palette.clone(),
             fonts: (size, small),
             basis,
             selected: app.preview.markdown.suggest.selected,
@@ -216,18 +216,24 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
     let optical = (basis.x_height + basis.cap_height) / 4.0;
 
     let night = p.dark;
-    let row_nodes = rows.into_iter().map(move |entry| {
+    let row_nodes = rows.into_iter().map(|entry| {
         let i = entry.index;
         let is_selected = i == selected;
         let is_hovered = !is_selected && hovered == Some(i);
         let (ink, dim) = if is_selected {
             band_ink(&p)
+        } else if is_hovered {
+            (
+                p.popup_ui.controls.ghost.hover.foreground,
+                p.popup_ui.controls.ghost.hover.foreground,
+            )
         } else {
             (p.text, p.text_dim)
         };
 
         let icon_hit = entry.hit;
         let file_key = entry.icon_file;
+        let (text, muted, accent) = (p.text, p.text_muted, p.accent);
         let icon_slot = ui::custom((ICON, band_h), move |frame, rect, clip| {
             let cy = ((basis.baseline(rect, size) - optical) * 2.0).round() / 2.0;
             crate::icons::with_emphasized(is_selected, || match &icon_hit {
@@ -247,7 +253,7 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
                     );
                 }
                 Some(Hit::Callout(Some(alert))) => {
-                    let colors = plinth_typeset::Colors::new(p.text, p.text_muted, p.accent, night);
+                    let colors = plinth_typeset::Colors::new(text, muted, accent, night);
                     let badge = colors.alert(night, *alert);
                     let r = 3.5;
                     frame.rect_clipped(
@@ -311,9 +317,13 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
             .child(icon_slot)
             .child(labels);
         if is_selected {
-            band = band.bg(p.accent_fill).rounded(RADIUS_ROW);
+            band = band
+                .bg(p.popup_ui.controls.primary.normal.background)
+                .rounded(RADIUS_ROW);
         } else if is_hovered {
-            band = band.bg(p.hover).rounded(RADIUS_ROW);
+            band = band
+                .bg(p.popup_ui.controls.ghost.hover.background)
+                .rounded(RADIUS_ROW);
         }
 
         let mut row = ui::vstack().w_full().h(LIST_ROW).flex_shrink(0.0).hit(i);

@@ -196,10 +196,15 @@ pub fn paint_search_chrome(
 
     if let Some(clear_rect) = state.clear {
         if state.clear_hovered {
-            frame.rect_clipped(clear_rect, theme.hover, theme.row_radius, clip);
+            frame.rect_clipped(
+                clear_rect,
+                theme.controls.ghost.hover.background,
+                theme.row_radius,
+                clip,
+            );
         }
         let icon_color = if state.clear_hovered {
-            theme.text
+            theme.controls.ghost.hover.foreground
         } else {
             theme.text_muted
         };
@@ -270,11 +275,11 @@ pub fn search_box<'a, A>(
 
     if let Some(action) = clear_action {
         let btn_color = if clear_hovered {
-            theme.text
+            theme.controls.ghost.hover.foreground
         } else {
             theme.text_muted
         };
-        let hover_bg = theme.hover;
+        let hover_bg = theme.controls.ghost.hover.background;
         let btn_radius = theme.row_radius;
         let btn = custom((20.0, 20.0), move |frame, rect, clip| {
             if clear_hovered {

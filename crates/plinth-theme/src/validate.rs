@@ -71,14 +71,14 @@ pub fn validate(theme: &Theme) -> Diagnostics {
     let mut result = Diagnostics::default();
     for (name, variant) in [("light", &theme.light), ("dark", &theme.dark)] {
         if let Some(variant) = variant {
-            validate_variant(&mut result, name, variant);
+            validate_variant(&mut result, name, variant, &theme.layout);
         }
     }
     for c in &theme.options.colorways {
         for (name, variant) in [("light", &c.light), ("dark", &c.dark)] {
             if let Some(variant) = variant {
                 let mut report = Diagnostics::default();
-                validate_variant(&mut report, name, variant);
+                validate_variant(&mut report, name, variant, &theme.layout);
                 let prefix = |s: String| format!("colorways.{}.{s}", c.label.id);
                 result.errors.extend(report.errors.into_iter().map(prefix));
                 result
@@ -104,7 +104,12 @@ pub fn validate(theme: &Theme) -> Diagnostics {
     result
 }
 
-fn validate_variant(d: &mut Diagnostics, name: &'static str, variant: &ThemeVariant) {
+fn validate_variant(
+    d: &mut Diagnostics,
+    name: &'static str,
+    variant: &ThemeVariant,
+    layout: &crate::ThemeLayout,
+) {
     let p = &variant.palette;
     let canvas = if p.dark { crate::BLACK } else { crate::WHITE };
     let frame = p.frame_bg.over(canvas);
@@ -168,6 +173,55 @@ fn validate_variant(d: &mut Diagnostics, name: &'static str, variant: &ThemeVari
         if i != if p.dark { 0 } else { 15 } {
             check(&format!("ansi[{i}]/editor_bg"), fg, editor, 3.0);
         }
+    }
+    let ui = p.control_colors(editor);
+    let nav = variant.workspace_colors(layout, p);
+    let side = if variant.use_sidebar_bg {
+        sidebar
+    } else {
+        p.writing_shell_bg().over(frame)
+    };
+    let mut state = |role: &str, key: &str, colors: crate::ColorPair, surface: Rgba| {
+        check(
+            &format!("{role}.{key}"),
+            colors.foreground,
+            colors.background.over(surface),
+            crate::CONTROL_CONTRAST,
+        );
+    };
+    for (role, colors, surface) in [
+        ("button.primary", ui.primary, editor),
+        ("button.secondary", ui.secondary, editor),
+        ("button.ghost", ui.ghost, editor),
+        ("button.danger", ui.danger, editor),
+        ("button.toggle", ui.toggle, editor),
+        ("sidebar.search", nav.search, side),
+    ] {
+        state(role, "normal", colors.normal, surface);
+        state(role, "hover", colors.hover, surface);
+        state(role, "pressed", colors.pressed, surface);
+    }
+    state("window.close", "hover", ui.window_close, editor);
+    for (role, colors, surface) in [
+        ("tab", ui.tab, editor),
+        ("tab.outer", p.tab_colors(side), side),
+        ("sidebar.row", nav.row, side),
+    ] {
+        state(role, "normal", colors.normal, surface);
+        state(role, "hover", colors.hover, surface);
+        state(role, "selected", colors.selected, surface);
+        state(
+            role,
+            "action.hover",
+            colors.hover_action,
+            colors.hover.background.over(surface),
+        );
+        state(
+            role,
+            "selected_action.hover",
+            colors.selected_action,
+            colors.selected.background.over(surface),
+        );
     }
     let body = ratio(p.text, editor);
     if (4.5..7.0).contains(&body) {

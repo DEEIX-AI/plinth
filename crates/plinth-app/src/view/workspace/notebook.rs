@@ -29,7 +29,6 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
-    let side_bg = crate::view::workspace_sidebar_bg(app);
     let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
     let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
 
@@ -118,25 +117,23 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
         if nav.compact_search {
-            draw_button(frame, p, search, clip, hovered, false);
+            if hovered {
+                frame.rect_clipped(search, p.sidebar.row.hover.background, RADIUS_ROW, clip);
+            }
             icons::ui(
                 frame,
                 icons::UiIcon::Search,
                 center(search),
                 15.0,
-                if hovered { p.text } else { p.text_muted },
+                p.sidebar.row.resolve(false, hovered).foreground,
                 search,
             );
             return;
         }
-        let fill = if crate::view::sidebar_backdrop_translucent(app) {
-            p.sidebar_search_bg(hovered)
-        } else {
-            over(side_bg, p.sidebar_search_bg(hovered))
-        };
-        frame.rect_clipped(search, fill, 8.0, clip);
+        let colors = p.sidebar.search.resolve(true, hovered, false);
+        frame.rect_clipped(search, colors.background, 8.0, clip);
         let cy = center(search).1;
-        let icon_color = if hovered { p.text } else { p.text_dim };
+        let icon_color = colors.foreground;
         icons::ui(
             frame,
             icons::UiIcon::Search,
@@ -158,7 +155,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             let theme = p.cpui_theme();
             crate::ui::widgets::paint_keycap(
                 frame,
-                &theme,
+                theme,
                 crate::ui::text_basis(app.fonts.ui, app.metrics.ui),
                 badge,
                 &key,
@@ -185,7 +182,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             text_x,
             search,
             &placeholder,
-            if hovered { p.text_muted } else { p.text_dim },
+            colors.foreground,
             search,
         );
     }
@@ -313,7 +310,12 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             if active {
                 frame.rect_clipped(pill, active_fill, 6.0, clip);
             } else if hovered {
-                frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 6.0, clip);
+                frame.rect_clipped(
+                    pill,
+                    over(side_bg, p.sidebar.row.hover.background),
+                    6.0,
+                    clip,
+                );
             }
             let cy = center(*row).1;
             if *is_dir {
@@ -364,7 +366,19 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                     *row,
                 );
             } else {
-                ui_text(frame, app, text_x, *row, &shown, p.text, *row);
+                ui_text(
+                    frame,
+                    app,
+                    text_x,
+                    *row,
+                    &shown,
+                    if hovered {
+                        p.sidebar.row.hover.foreground
+                    } else {
+                        p.text
+                    },
+                    *row,
+                );
             }
         }
     }
@@ -558,7 +572,11 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     let open_hovered = app.shell_hovered(button, clip);
     frame.rect_clipped(
         button,
-        if open_hovered { p.hover } else { p.editor_bg },
+        if open_hovered {
+            p.hover_fill()
+        } else {
+            p.editor_bg
+        },
         RADIUS_ROW,
         clip,
     );

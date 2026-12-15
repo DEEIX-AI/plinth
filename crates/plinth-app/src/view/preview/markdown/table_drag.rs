@@ -427,7 +427,7 @@ pub(super) fn draw_floating_card(
         return;
     };
 
-    let p = app.palette;
+    let p = app.palette.clone();
     let md = &app.preview.markdown;
     let motion_offset = md.motion.as_ref().map_or(0.0, |m| m.offset(drag.block));
     let block_top = origin_y + laid.top(drag.block) + motion_offset;

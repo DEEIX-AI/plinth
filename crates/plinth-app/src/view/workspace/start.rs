@@ -104,7 +104,7 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, cl
         let row = Rect::new(x - bleed, y, w + bleed * 2.0, ACTION_ROW);
         let hovered = app.shell_hovered(row, clip);
         if hovered {
-            frame.rect_clipped(row, p.hover, 8.0, clip);
+            frame.rect_clipped(row, p.hover_fill(), 8.0, clip);
         }
 
         let icon_box = Rect::new(x, y, 16.0, ACTION_ROW);
@@ -161,7 +161,7 @@ fn draw_recent(
         let forget = StartAction::Forget(index);
         let hovered = app.shell_hovered(row, editor);
         if hovered {
-            frame.rect_clipped(row, p.hover, 8.0, editor);
+            frame.rect_clipped(row, p.hover_fill(), 8.0, editor);
         }
 
         let folder = app.state.recent[index].clone();

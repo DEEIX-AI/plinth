@@ -149,6 +149,8 @@ impl Theme {
                 v.backdrop.is_some()
                     || v.tree_selected_bg.is_some()
                     || v.tree_selected_text.is_some()
+                    || v.palette.interaction != crate::InteractionOverrides::default()
+                    || v.palette.text_on_accent != crate::WHITE
                     || v.has_inks
             })
     }

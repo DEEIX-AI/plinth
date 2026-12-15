@@ -175,7 +175,7 @@ pub(super) fn nav_icon_color(p: &Palette, current: bool) -> Color {
 
 /// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线。
 pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
-    paint_card_surface(frame, &p.cpui_theme(), rect, clip);
+    paint_card_surface(frame, p.cpui_theme(), rect, clip);
 }
 
 /// 绘制卡片内部嵌入底面（如开关组与命令块），呈现柔和紧凑的内嵌层次。
@@ -186,7 +186,7 @@ pub(super) fn inset_surface(
     radius: f32,
     clip: Rect,
 ) {
-    paint_inset_surface(frame, &p.cpui_theme(), rect, radius, clip);
+    paint_inset_surface(frame, p.cpui_theme(), rect, radius, clip);
 }
 
 /// 在 `clip` 内构建设置区输入快照，当指针落在浮层 `occluder`（如悬浮拾色器）内时屏蔽底层交互。
@@ -231,7 +231,7 @@ pub(super) fn close_button(
         return;
     }
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let node = IconButton::close(())
         .button_size(rect.w.min(rect.h))
         .icon_size(icon_size)
@@ -359,7 +359,7 @@ pub(super) fn badge_with_palette(
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     paint_badge(
         frame,
-        &palette.cpui_theme(),
+        palette.cpui_theme(),
         basis,
         rect,
         label,
@@ -455,7 +455,7 @@ fn button_sized_with_focus(
         return;
     }
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let shown = truncate_end(frame, label, font_size, (rect.w - 12.0).max(0.0)).into_owned();
     let variant = match role {
         ButtonRole::Primary => ButtonVariant::Primary,
@@ -501,7 +501,7 @@ pub(super) fn switch(
         _ => target,
     };
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let node = Switch::new(on, ())
         .progress(t)
         .width(track.w)
@@ -580,7 +580,7 @@ pub(super) fn segmented_pills(
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     paint_segmented(
         frame,
-        &app.palette.cpui_theme(),
+        app.palette.cpui_theme(),
         basis,
         track,
         segs,
@@ -660,7 +660,7 @@ fn picker_trigger(
         return;
     }
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let mut builder = Select::new(text, ())
         .width(rect.w)
         .height(rect.h)
@@ -761,7 +761,12 @@ pub(super) fn text_input(
         }
         let button = crate::layout::font_menu_button(rect);
         if menu_hovered {
-            frame.rect_clipped(button, p.hover, radius, clip);
+            frame.rect_clipped(
+                button,
+                p.controls().secondary.hover.background,
+                radius,
+                clip,
+            );
         }
         frame.rect_clipped(
             Rect::new(button.x, rect.y + 6.0, 1.0, (rect.h - 12.0).max(0.0)),
@@ -777,7 +782,18 @@ pub(super) fn text_input(
             ),
             6.0,
             Direction::Down,
-            p.text_muted,
+            if menu_hovered || hovered || state.menu_open {
+                p.controls()
+                    .secondary
+                    .resolve(
+                        state.enabled,
+                        menu_hovered || hovered,
+                        state.menu_open && !menu_hovered,
+                    )
+                    .foreground
+            } else {
+                p.text_muted
+            },
             clip,
         );
     };
@@ -795,10 +811,13 @@ pub(super) fn text_input(
     let text = state
         .configured
         .map_or(Cow::Borrowed(state.placeholder), Cow::Owned);
-    let color = if !state.enabled || is_placeholder {
+    let color = if !state.enabled || (is_placeholder && !hovered && !state.menu_open) {
         p.text_dim
     } else {
-        p.text
+        p.controls()
+            .secondary
+            .resolve(true, hovered, state.menu_open)
+            .foreground
     };
     let size = app.fonts.ui;
     let list = if state.font_combo {
@@ -843,7 +862,7 @@ pub(super) fn stepper(
     let (value, at_min, at_max) = app.setting_value(setting);
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
     let theme = app.palette.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let node = Stepper::new(value.as_str(), ((), (), ()))
         .width(rect.w)
         .height(rect.h)
@@ -905,7 +924,7 @@ pub(super) fn search_field(
     let clear_hovered = clear.is_some_and(|r| hovered_rect(app, r, search, None));
     paint_search_chrome(
         frame,
-        &p.cpui_theme(),
+        p.cpui_theme(),
         search,
         SearchChromeState {
             focused,

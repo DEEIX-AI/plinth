@@ -65,7 +65,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         return;
     };
 
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     app.preview.table_layout.area = area;
     frame.rect(area, p.editor_bg);
     let bar = (table.sheets.len() > 1 || sheet.truncated)

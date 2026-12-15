@@ -772,6 +772,19 @@ impl Variant {
         let mut tree_selected_text = None;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
+            let colors = &mut palette.interaction;
+            let override_slot = match key.as_str() {
+                "primary_hover" => Some(&mut colors.primary_hover),
+                "primary_pressed" => Some(&mut colors.primary_pressed),
+                "hover_text" => Some(&mut colors.hover_text),
+                "tab_hover" => Some(&mut colors.tab_hover),
+                "sidebar_hover" => Some(&mut colors.sidebar_hover),
+                _ => None,
+            };
+            if let Some(slot) = override_slot {
+                *slot = Some(resolve(value, &field, derived_border)?);
+                continue;
+            }
             let target = match key.as_str() {
                 "top_bar_bg" => &mut palette.top_bar_bg,
                 "sidebar_bg" => {
@@ -792,6 +805,7 @@ impl Variant {
                 "shadow" => &mut palette.shadow,
                 "scrim" => &mut palette.scrim,
                 "hover" => &mut palette.hover,
+                "text_on_accent" => &mut palette.text_on_accent,
                 "selected" => &mut palette.selected,
                 "tree_selected_bg" => {
                     tree_selected_bg = Some(resolve(value, &field, derived_border)?);

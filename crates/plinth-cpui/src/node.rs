@@ -83,7 +83,7 @@ pub struct PaintRefinement {
     pub bg: Option<Color>,
     /// 覆盖内侧边框线宽与颜色。
     pub border: Option<(f32, Color)>,
-    /// 覆盖文本前景色（对文本叶节点生效）。
+    /// 覆盖文字和着色图标的前景色，传入子树，遇到独立命中目标时停止。
     pub text_color: Option<Color>,
     /// 覆盖整体不透明度（`0.0..=1.0`）。
     pub opacity: Option<f32>,
@@ -92,6 +92,11 @@ pub struct PaintRefinement {
 }
 
 impl PaintRefinement {
+    /// 同步切换填色与前景色。
+    pub fn colors(self, colors: plinth_theme::ColorPair) -> Self {
+        self.bg(colors.background).text_color(colors.foreground)
+    }
+
     /// 设置覆盖背景色。
     pub fn bg(mut self, color: Color) -> Self {
         self.bg = Some(color);

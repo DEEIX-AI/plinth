@@ -307,7 +307,7 @@ fn paint_toolbar(
         }
         let r = Rect::new(x, bar.y + TOOL_PAD, w, BUTTON);
         if app.pointer.hover == Hover::PdfTool(tool) {
-            frame.rect_clipped(r, p.hover, RADIUS_POPUP - TOOL_PAD, body);
+            frame.rect_clipped(r, p.hover_fill(), RADIUS_POPUP - TOOL_PAD, body);
         }
         let center = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         // 已到最小、最大倍数的按钮变淡。

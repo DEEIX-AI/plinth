@@ -332,7 +332,7 @@ pub(super) fn prepare(
 
     let _ = (live_caret, live_selection);
     let animate = app.animations_on();
-    let palette = app.palette;
+    let palette = app.palette.clone();
     let sel = app.active_block_selection();
     let state = &mut app.preview.markdown.blocks;
     state.body_x = Some((body_left, body_left + body_w));
@@ -595,7 +595,7 @@ pub(super) fn draw_overlays(
         return;
     }
 
-    let p = app.palette;
+    let p = app.palette.clone();
     let sel = app.active_block_selection();
     let dragging_now = app
         .preview

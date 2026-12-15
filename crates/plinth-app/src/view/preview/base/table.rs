@@ -28,7 +28,7 @@ enum ColAlign {
 }
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &EvaluatedView) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     let doc_id = app.preview.base.doc;
     let view_idx = eval.view_index;
     let has_summaries = eval.summary_ops.iter().any(Option::is_some);
@@ -123,7 +123,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             Hover::Base(Target::ColumnHeader(c)) if c == col_idx
         );
         if hovered {
-            frame.rect_clipped(cell, p.hover, 0.0, hclip);
+            frame.rect_clipped(cell, p.hover_fill(), 0.0, hclip);
         }
         let sorted = sort_rule.filter(|s| {
             plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key

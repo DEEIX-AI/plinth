@@ -14,6 +14,7 @@ pub use kinds::*;
 pub use plinth_theme::{DiffShade, readable};
 
 use std::borrow::Cow;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use plinth_config::BADGE_COLORS;
@@ -23,22 +24,74 @@ use plinth_syntax::TokenKind;
 
 use crate::icons::FileGlyph;
 
-/// 应用配色，附带界面组件和语法标记的适配方法。
-#[derive(Clone, Copy)]
-pub struct Palette(pub plinth_theme::Palette);
+/// 同一次主题解析的不可变快照。绘制中借用，跨可变借用与导出时共享。
+#[derive(Clone)]
+pub struct Palette(Arc<ResolvedPalette>);
+
+/// 依赖当前主题、用户强调色和承载表面的配色缓存。
+pub struct ResolvedPalette {
+    pub(crate) base: plinth_theme::Palette,
+    ui: plinth_cpui::Theme,
+    pub(crate) sidebar: plinth_theme::SidebarColors,
+    pub(crate) sidebar_tabs: plinth_theme::ItemColors,
+    pub(crate) shell_tabs: plinth_theme::ItemColors,
+    pub(crate) popup_ui: plinth_cpui::Theme,
+}
 
 impl std::ops::Deref for Palette {
-    type Target = plinth_theme::Palette;
+    type Target = ResolvedPalette;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
+impl std::ops::Deref for ResolvedPalette {
+    type Target = plinth_theme::Palette;
+
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
+}
+
 impl Palette {
+    pub(crate) fn resolve(
+        base: plinth_theme::Palette,
+        variant: &plinth_theme::ThemeVariant,
+        layout: &plinth_theme::ThemeLayout,
+    ) -> Self {
+        let ui = plinth_cpui::Theme {
+            control_height: SETTINGS_CONTROL_H,
+            icon_button_size: BUTTON,
+            dialog_button_width: DIALOG_BUTTON_W,
+            row_radius: RADIUS_ROW,
+            card_radius: SETTINGS_CARD_RADIUS,
+            panel_pad: SETTINGS_PAD,
+            ..plinth_cpui::Theme::from_palette(&base)
+        };
+        Self(Arc::new(ResolvedPalette {
+            sidebar: variant.workspace_colors(layout, &base),
+            sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
+            shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
+            popup_ui: plinth_cpui::Theme {
+                controls: base.control_colors(base.popup_bg.over(base.editor_surface())),
+                ..ui
+            },
+            base,
+            ui,
+        }))
+    }
+
     pub(crate) fn for_dark(dark: bool) -> &'static Self {
-        static DARK: Palette = Palette(plinth_theme::PLINTH_NIGHT);
-        static LIGHT: Palette = Palette(plinth_theme::PLINTH_DAY);
+        fn default_palette(dark: bool) -> Palette {
+            let theme = &plinth_theme::builtin_themes()[0];
+            let variant = theme
+                .variant(dark)
+                .expect("default theme has both variants");
+            Palette::resolve(variant.palette, variant, &theme.layout)
+        }
+        static DARK: LazyLock<Palette> = LazyLock::new(|| default_palette(true));
+        static LIGHT: LazyLock<Palette> = LazyLock::new(|| default_palette(false));
         if dark { &DARK } else { &LIGHT }
     }
 
@@ -64,66 +117,28 @@ impl Palette {
         }
     }
 
-    /// 导出供 `plinth-cpui` 通用组件层使用的语义化主题设计变量。
-    pub(crate) fn cpui_theme(&self) -> plinth_cpui::Theme {
-        let surface = if self.dark {
-            plinth_cpui::Theme::over(self.editor_bg, Color::hex(0xFFFFFF).alpha(0.036))
+    /// 借用主题切换时已解析的通用控件配色。
+    pub(crate) fn cpui_theme(&self) -> &plinth_cpui::Theme {
+        &self.ui
+    }
+
+    pub(crate) fn controls(&self) -> &plinth_theme::ControlColors {
+        &self.ui.controls
+    }
+
+    /// 只需要绘制背景的装饰层也复用可见性校正后的悬停色。
+    pub(crate) fn hover_fill(&self) -> Color {
+        self.controls().ghost.hover.background
+    }
+
+    /// 按当前布局实际选用的底色取对应的标签状态。
+    pub(crate) fn tabs_on(&self, surface: Color) -> &plinth_theme::ItemColors {
+        if surface == self.editor_bg {
+            &self.ui.controls.tab
+        } else if surface == self.sidebar_bg {
+            &self.sidebar_tabs
         } else {
-            self.popup_bg
-        };
-        let surface_border = if self.dark {
-            Color::hex(0xFFFFFF).alpha(0.085)
-        } else {
-            Color::hex(0x000000).alpha(0.068)
-        };
-        let divider = if self.dark {
-            Color::hex(0xFFFFFF).alpha(0.06)
-        } else {
-            Color::hex(0x000000).alpha(0.055)
-        };
-        plinth_cpui::Theme {
-            dark: self.dark,
-            text: self.text,
-            text_muted: self.text_muted,
-            text_dim: self.text_dim,
-            accent: self.accent,
-            accent_fill: self.accent_fill,
-            text_on_accent: self.text_on_accent,
-            error: self.error,
-            success: self.git_added,
-            hover: self.hover,
-            selected_inactive: self.selected_inactive,
-            surface,
-            surface_elevated: self.popup_bg,
-            surface_border,
-            divider,
-            element_bg: if self.dark {
-                Color::hex(0xFFFFFF).alpha(0.072)
-            } else {
-                Color::hex(0x000000).alpha(0.048)
-            },
-            element_hover: if self.dark {
-                Color::hex(0xFFFFFF).alpha(0.115)
-            } else {
-                Color::hex(0x000000).alpha(0.082)
-            },
-            element_active: if self.dark {
-                Color::hex(0xFFFFFF).alpha(0.145)
-            } else {
-                Color::hex(0x000000).alpha(0.105)
-            },
-            ghost_hover: self.hover,
-            ghost_active: self.selected_inactive,
-            border_focused: self.accent,
-            warning: self.warning,
-            switch_off: self.switch_off,
-            switch_knob: self.switch_knob,
-            control_height: SETTINGS_CONTROL_H,
-            icon_button_size: BUTTON,
-            dialog_button_width: DIALOG_BUTTON_W,
-            row_radius: RADIUS_ROW,
-            card_radius: SETTINGS_CARD_RADIUS,
-            panel_pad: SETTINGS_PAD,
+            &self.shell_tabs
         }
     }
 
@@ -140,34 +155,6 @@ impl Palette {
     /// 确保窗口底色相对编辑区纸面 `editor_bg` 拉开足够明度差，让浮起卡片与圆角底栏轮廓清晰可辨。
     pub(crate) fn secondary_bg(&self) -> Color {
         self.writing_shell_bg()
-    }
-
-    pub(crate) fn writing_shell_bg(&self) -> Color {
-        if self.top_bar_bg != self.frame_bg {
-            return self.top_bar_bg;
-        }
-        let avg_diff = ((self.frame_bg.r - self.editor_bg.r).abs()
-            + (self.frame_bg.g - self.editor_bg.g).abs()
-            + (self.frame_bg.b - self.editor_bg.b).abs())
-            / 3.0;
-        let min_diff = if self.dark { 0.022 } else { 0.018 };
-        if avg_diff < min_diff {
-            let weight =
-                ((min_diff - avg_diff) * (if self.dark { 2.4 } else { 1.15 })).clamp(0.0, 0.25);
-            Color::hex(0x000000).mix(self.frame_bg, weight)
-        } else {
-            self.frame_bg
-        }
-    }
-
-    /// 返回未选中标签悬停时的胶囊底色，叠在 `secondary_bg` 之上。
-    pub(crate) fn tab_strip_hover(&self) -> Color {
-        let ink = if self.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
-        ink.alpha(if self.dark { 0.06 } else { 0.045 })
     }
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
@@ -213,22 +200,6 @@ impl Palette {
             Color::hex(0x000000)
         };
         ink.alpha(if self.dark { 0.085 } else { 0.058 })
-    }
-
-    /// 写作侧栏搜索触发胶囊叠在 `side_bg` 之上的柔和叠加底色。
-    pub(crate) fn sidebar_search_bg(&self, hovered: bool) -> Color {
-        let ink = if self.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
-        let alpha = match (self.dark, hovered) {
-            (true, true) => 0.09,
-            (true, false) => 0.055,
-            (false, true) => 0.056,
-            (false, false) => 0.036,
-        };
-        ink.alpha(alpha)
     }
 
     /// 写作状态微胶囊的高斯柔影颜色。

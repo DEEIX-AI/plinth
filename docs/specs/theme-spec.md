@@ -104,6 +104,35 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 
 `[elements.table]` 的 `frame = true` 给横线表格加外框。上下内边距 `padding_y` 为 0–2 em，默认 0.5，按表格字号计算。`[elements.link]` 的 `external_icon = false` 去掉外链图标并释放占用的行宽，链接仍可点击。
 
+### 按钮和标签的交互色
+
+主题作者只需给出基色。切换主题、明暗外观、配色或用户强调色时，Plinth 会重新计算每个状态的背景与前景。鼠标经过时，组件直接读取这对颜色。未提供下列字段的旧主题同样生效。
+
+- **主按钮**以实际的 `accent_fill` 为 OKLCH 相对色阶的 500 档。一般情况下，浅字配深底时，悬停取 550，按下取 600。深字配浅底时取 450 和 400。接近黑白端点时反向调整，超出 sRGB 色域时收缩彩度。这里的刻度表示明度变化幅度，透明度由颜色末尾的两位十六进制数控制。
+- **中性按钮、图标按钮、标签和侧栏**先在各自的底板上合成悬停层。若悬停前后背景的对比度低于 1.08∶1，引擎尝试用正文和强调色调出更容易分辨的涂层。这是区分状态的经验值。标签里的关闭按钮还会考虑标签本身已经高亮。
+- **状态优先级**为禁用、按下、悬停、常态。选中项保留选中底色。设置窗口的导航侧栏使用默认主题对应明暗外观的中性色。
+- **文字可读性**按合成后的颜色和 8 位取整结果检查。可用控件的文字目标为 4.5∶1。必要时调整前景色，禁用态保留弱化效果。系统毛玻璃或渐变上的对比度以主题底色为参考，实际像素随背景变化。
+
+需要保留特殊风格时，可在对应变体的 `chrome` 内覆盖以下字段。想让主按钮始终随用户强调色变化时，省略 `primary_hover` 和 `primary_pressed`。
+
+| 可选字段 | 用途 |
+| --- | --- |
+| `text_on_accent` | 强调色实底上的首选字色，仍需通过基础配色校验 |
+| `primary_hover`、`primary_pressed` | 分别覆盖主按钮悬停和按下的填色 |
+| `hover`、`hover_text` | 通用悬停涂层和首选字色 |
+| `tab_hover` | 标签悬停涂层，优先于 `hover` |
+| `sidebar_hover` | 工作区侧栏行、搜索入口的悬停涂层，优先于 `hover` |
+
+例如，下面的浅色主题只定制标签和侧栏的悬停层，保留主按钮自动推导。
+
+```toml
+[light.chrome]
+tab_hover = "#316BC51C"
+sidebar_hover = "#316BC525"
+```
+
+[配色计算](../../crates/plinth-theme/src/interaction.rs)和[主题校验](../../crates/plinth-theme/src/validate.rs)共用一套状态。在诊断报告中可查看 `button.primary.hover`、`tab.hover`、`tab.action.hover`、`sidebar.search.hover` 等组合。备选配色带有 `colorways.<id>.` 前缀。
+
 ### 单独设置文件树
 
 文件树可以单独指定当前文档的底色 `tree_selected_bg` 和文字颜色 `tree_selected_text`。工作区优先采用显式指定的 `sidebar_bg`，未指定时使用写作窗口的底色。设置分类栏的配色独立，编辑卡片的 `surface_inset` 只决定卡片位置。
@@ -131,6 +160,7 @@ tree_selected_text = "#f2f6fb"
 
 | 需要调整的部分 | 决定样式或位置的代码 | 共用该结果的位置 |
 | --- | --- | --- |
+| 按钮、标签与侧栏行 | [ControlColors 和 SidebarColors](../../crates/plinth-theme/src/interaction.rs) | CPUI 组件、直接绘制、命令行对比度报告 |
 | 编辑卡片与文件选中条 | [WritingSurface 与 TreeSelectionStyle](../../crates/plinth-app/src/theme/workspace.rs) | 编辑卡片展开、选中行绘制与拖动归位 |
 | 文件树各列 | [TreeColumns](../../crates/plinth-app/src/layout/workspace/sidebar.rs) | 文件名、箭头点击区、图标、重命名、拖动预览与长名称浮层 |
 | 正文宽度和留白 | [ReadingColumn](../../crates/plinth-app/src/layout/workspace.rs) | 正文排版、滚动复用和大纲停靠 |
@@ -195,6 +225,7 @@ content_width = 792
 | --- | --- |
 | 正文、次要正文、链接、非注释语法色相对编辑区背景 | 4.5:1 |
 | 正文相对侧栏、设置卡片底色与状态栏背景，强调按钮文字相对强调填充 | 4.5:1 |
+| 可操作按钮、标签、侧栏行与搜索入口的前景相对合成背景 | 4.5:1 |
 | 注释相对编辑区背景 | 3.5:1 |
 | 正文相对选区，ANSI 色相对编辑区背景 | 3:1 |
 

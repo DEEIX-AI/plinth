@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use plinth_cpui::{FrameInput, TextBasis, custom, hstack, render_with_input};
+use plinth_cpui::{FrameInput, TextBasis, custom_tinted, render_with_input};
 use plinth_render::Stroke;
 
 use super::*;
@@ -16,13 +16,12 @@ fn draw_cpui_icon_button<F>(
     clip: Rect,
     input: FrameInput<'static, ()>,
     pressed_bg: Option<Color>,
-    hover_bg: Option<Color>,
+    hover: Option<plinth_theme::ColorPair>,
     radius: f32,
     idle_color: Color,
-    hover_color: Color,
     paint_icon: F,
 ) where
-    F: Fn(&mut Frame<'_>, Rect, Color, Rect) + Copy + 'static,
+    F: Fn(&mut Frame<'_>, Rect, Color, Rect) + 'static,
 {
     let clipped = rect.intersect(clip);
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
@@ -31,36 +30,11 @@ fn draw_cpui_icon_button<F>(
     if let Some(bg) = pressed_bg {
         frame.rect_clipped(rect, bg, radius, clip);
     }
-    let layer = |color| {
-        custom((rect.w, rect.h), move |frame, r, c| {
-            paint_icon(frame, r, color, c);
-        })
-    };
-    let same_color = idle_color == hover_color;
-    let interactive = hover_bg.is_some() || !same_color;
-    let btn = hstack()
-        .w(rect.w)
-        .h(rect.h)
-        .rounded(radius)
-        .when(interactive, |n| n.group("tb-btn").hit(()))
-        .when_some(hover_bg, |n, bg| n.hover(move |s| s.bg(bg)))
-        .when(same_color, |n| n.child(layer(idle_color)))
-        .when(!same_color, |n| {
-            n.child(
-                layer(idle_color)
-                    .w(rect.w)
-                    .h(rect.h)
-                    .group_hover("tb-btn", |s| s.visible(false)),
-            )
-            .child(
-                layer(hover_color)
-                    .ml(-rect.w)
-                    .w(rect.w)
-                    .h(rect.h)
-                    .visible(false)
-                    .group_hover("tb-btn", |s| s.visible(true)),
-            )
-        });
+    let btn = custom_tinted((rect.w, rect.h), idle_color, move |frame, r, c, color| {
+        paint_icon(frame, r, color, c);
+    })
+    .rounded(radius)
+    .when_some(hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
     frame.within(clip, |frame| {
         let _ = render_with_input(frame, basis, rect, btn, input);
     });
@@ -108,10 +82,9 @@ pub(super) fn draw_history_buttons(
             rect,
             input,
             None,
-            enabled.then_some(p.hover),
+            enabled.then_some(p.controls().ghost.hover),
             RADIUS_ROW,
             idle,
-            p.text,
             move |frame, r, color, c| {
                 icons::nav_arrow(frame, center(r), forward, color, c);
             },
@@ -159,6 +132,7 @@ pub(super) fn draw_nav_breadcrumbs(
         };
         let room = (remaining - reserve).max(24.0).min(remaining);
         let text = ellipsize(frame, &seg.label, app.fonts.ui, room);
+        let mut color = if is_last { last_color } else { other_color };
         if let Some(crumb_idx) = seg.crumb_index {
             let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text).min(room);
             let pill_x = (x - 4.0).max(row.x);
@@ -170,24 +144,14 @@ pub(super) fn draw_nav_breadcrumbs(
                 pill_h,
             );
             let active = app.overlays.menu_button == Some(MenuButton::Crumb(crumb_idx));
-            if active {
-                frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, row);
+            let hovered = app.shell_hovered(pill, row);
+            if active || hovered {
+                let pair = p.controls().ghost.resolve(true, hovered, active);
+                frame.rect_clipped(pill, pair.background, RADIUS_ROW, row);
+                color = pair.foreground;
             }
-            let hover_bg = p.hover;
-            let pill_node = hstack()
-                .w(pill.w)
-                .h(pill.h)
-                .rounded(RADIUS_ROW)
-                .hover(move |s| s.bg(hover_bg))
-                .hit(());
-            let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
-            let input: FrameInput<'static, ()> = app.shell_ui_input_in(row);
-            frame.within(row, |frame| {
-                let _ = render_with_input(frame, basis, pill, pill_node, input);
-            });
             crumb_hits.push((pill, crumb_idx));
         }
-        let color = if is_last { last_color } else { other_color };
         x = ui_text(frame, app, x, row, &text, color, row);
         if !is_last && x + sep_w < row.right() {
             icons::chevron(
@@ -279,8 +243,11 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     let input: FrameInput<'static, ()> = app.ui_input();
     for (button, control) in app.window_control_rects() {
         let close = control == WindowControl::Close;
-        let hover_bg = if close { p.error } else { p.hover };
-        let hover_fg = if close { p.text_on_accent } else { p.text };
+        let hover = if close {
+            p.controls().window_close
+        } else {
+            p.controls().ghost.hover
+        };
         draw_cpui_icon_button(
             frame,
             basis,
@@ -288,10 +255,9 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             window,
             input,
             None,
-            Some(hover_bg),
+            Some(hover),
             RADIUS_ROW,
             p.text_muted,
-            hover_fg,
             move |frame, r, color, _| {
                 let at = center(r);
                 match control {
@@ -422,7 +388,7 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 放不下时可以横向滚动，被裁掉的一端渐隐，新建按钮和列出全部标签的「⌄」固定在右端。
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     if app.window.standalone_doc || app.editor.tabs().is_empty() {
         frame.rect(app.layout.top_bar, p.editor_bg);
         app.tabs.new_tab = Rect::default();
@@ -595,6 +561,11 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         view.h,
     )
     .intersect(app.layout.top_bar);
+    let strip = TabStrip {
+        colors: p.tabs_on(strip_bg),
+        flare_clip,
+        style,
+    };
     // 当前、悬停和拖动中的标签有自己的底色，两侧不绘制竖线；拖动中的标签离开了原位，原位两侧的
     // 竖线也不绘制。
     let hovered = app.shell_pointer_in(view).and_then(|(px, py)| {
@@ -645,7 +616,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
             let text_x = draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0;
-            let color = if ghost.active { p.text } else { p.text_muted };
+            let color = strip.colors.resolve(ghost.active, false).foreground;
             ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
         });
     }
@@ -688,13 +659,13 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip);
                 hit.tab = tab;
                 hits.push(hit);
             });
             continue;
         }
-        hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
+        hits.push(draw_tab(app, frame, index, tab, label, view, &strip));
     }
 
     if !overflow && !labels.is_empty() && plain(labels.len() - 1) && !app.writing_workspace() {
@@ -718,12 +689,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, &strip);
                 hit.tab = tab;
                 hits.push(hit);
             });
         } else {
-            hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
+            hits.push(draw_tab(app, frame, index, tab, label, view, &strip));
         }
     }
 
@@ -749,7 +720,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             tab,
             &labels[index],
             view,
-            flare_clip,
+            &strip,
         ));
     }
 
@@ -775,10 +746,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         area,
         app.shell_ui_input_in(area),
         None,
-        Some(p.hover),
+        Some(p.controls().ghost.hover),
         RADIUS_ROW,
         p.chrome_icon(),
-        p.text,
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },
@@ -794,10 +764,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             area,
             app.shell_ui_input_in(area),
             open.then_some(p.sidebar_selected()),
-            Some(p.hover),
+            Some(p.controls().ghost.hover),
             RADIUS_ROW,
             idle,
-            p.text,
             move |frame, r, color, c| {
                 icons::chevron(frame, center(r), 8.0, icons::Direction::Down, color, c);
             },
@@ -838,10 +807,9 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
             clip,
             input,
             pressed.then_some(p.sidebar_selected()),
-            enabled.then_some(p.hover),
+            enabled.then_some(p.controls().ghost.hover),
             RADIUS_ROW,
             if open { p.text } else { p.text_muted },
-            p.text,
             move |frame, r, color, c| {
                 icons::with_emphasized(open, || {
                     icons::terminal(frame, center(r), color, c);
@@ -883,10 +851,9 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
             app.layout.top_bar,
             input,
             None,
-            present.then_some(p.hover),
+            present.then_some(p.controls().ghost.hover),
             RADIUS_ROW,
             p.text_muted,
-            p.text,
             move |frame, r, color, c| {
                 icons::globe(frame, center(r), 0.6 + 0.4 * share, color, c);
             },
@@ -939,10 +906,9 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
                 bar_clip,
                 input,
                 None,
-                (present && !on).then_some(p.hover),
+                (present && !on).then_some(p.controls().ghost.hover),
                 RADIUS_ROW,
                 p.text_muted,
-                if present { p.text } else { p.text_muted },
                 move |frame, r, color, c| {
                     icons::with_emphasized(on, || match mode {
                         Source => icons::code_scaled(frame, center(r), k, color, c),
@@ -955,6 +921,12 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     });
 }
 
+struct TabStrip<'a> {
+    colors: &'a plinth_theme::ItemColors,
+    flare_clip: Rect,
+    style: plinth_config::TabStyle,
+}
+
 /// 绘制第 `index` 个标签（占据 `tab` 矩形，裁剪到 `view`），返回其命中区域。
 fn draw_tab(
     app: &App,
@@ -963,7 +935,7 @@ fn draw_tab(
     tab: Rect,
     label: &TabLabel,
     view: Rect,
-    flare_clip: Rect,
+    strip: &TabStrip<'_>,
 ) -> TabHit {
     let p = &app.palette;
     let doc = &app.editor.documents[index];
@@ -975,7 +947,7 @@ fn draw_tab(
     let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
     // 不在前台的窗格的当前标签：同样与下方编辑区连通，只用较淡的标题区分焦点的窗格。
     let behind = active && app.panes.drawing_background;
-    let style = tab_style(app);
+    let style = strip.style;
     let joined = style == plinth_config::TabStyle::Joined;
     let soft = if joined {
         let flush_left = app.layout.card.w > 0.0 && (tab.x - app.layout.card.x).abs() <= 1.0;
@@ -1000,7 +972,7 @@ fn draw_tab(
                 } else {
                     p.chrome_border()
                 };
-                draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, flare_clip);
+                draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, strip.flare_clip);
             }
             plinth_config::TabStyle::Pill => {
                 let fill = if behind {
@@ -1019,7 +991,7 @@ fn draw_tab(
             view,
         );
     } else if hovered {
-        frame.rect_clipped(soft, p.tab_strip_hover(), tab_radius, view);
+        frame.rect_clipped(soft, strip.colors.hover.background, tab_radius, view);
     }
 
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
@@ -1049,10 +1021,13 @@ fn draw_tab(
     let deleted = doc.is_deleted_on_disk();
     let color = if deleted {
         p.warning
-    } else if (active && !behind) || marked {
-        p.text
+    } else if active && joined && !behind {
+        p.controls().ghost.normal.foreground
     } else {
-        p.text_muted
+        strip
+            .colors
+            .resolve((active && !behind) || marked, hovered && !active)
+            .foreground
     };
     // 预览标签（见 `App::preview_index`）的名称倾斜，与普通标签区分；写作当前标签加中等字重。
     let text_right = if app.preview_index() == Some(index) {
@@ -1092,6 +1067,13 @@ fn draw_tab(
         ui_text_small(frame, app, cx + 6.0, tab, folder, p.text_dim, view);
     }
 
+    let action = if active && joined {
+        p.controls().ghost.hover
+    } else if active || marked {
+        strip.colors.selected_action
+    } else {
+        strip.colors.hover_action
+    };
     let close = tab_close(tab);
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     if doc.is_dirty() && !hovered {
@@ -1115,10 +1097,9 @@ fn draw_tab(
             view,
             app.shell_ui_input_in(view),
             None,
-            Some(p.hover),
+            Some(action),
             close.h / 2.0,
             pin_idle,
-            p.accent,
             |frame, r, color, c| {
                 icons::with_emphasized(true, || {
                     icons::ui(frame, icons::UiIcon::Pin, center(r), 11.0, color, c);
@@ -1127,7 +1108,7 @@ fn draw_tab(
         );
     } else if !app.writing_workspace() || active || hovered {
         let idle = if active || hovered {
-            p.chrome_icon()
+            color
         } else {
             p.chrome_icon().alpha(0.65)
         };
@@ -1138,10 +1119,9 @@ fn draw_tab(
             view,
             app.shell_ui_input_in(view),
             None,
-            Some(p.hover),
+            Some(action),
             close.h / 2.0,
             idle,
-            p.text,
             |frame, r, color, c| {
                 icons::close(frame, center(r), 6.5, color, c);
             },
@@ -1280,7 +1260,7 @@ pub(in crate::view) fn draw_tab_fill(
     if active {
         frame.rect_clipped(tab, p.tab_fill, RADIUS_TAB, clip);
     } else if hovered {
-        frame.rect_clipped(tab, p.hover, RADIUS_TAB, clip);
+        frame.rect_clipped(tab, p.controls().tab.hover.background, RADIUS_TAB, clip);
     }
 }
 
@@ -1297,20 +1277,31 @@ pub(in crate::view) fn draw_tab_close(
     frame: &mut Frame<'_>,
     p: &Palette,
     close: Rect,
+    active: bool,
     on: bool,
     clip: Rect,
 ) {
+    let tabs = &p.controls().tab;
+    let action = if active {
+        tabs.selected_action
+    } else {
+        tabs.hover_action
+    };
     if on {
-        frame.rect_clipped(close, p.hover, close.h / 2.0, clip);
+        frame.rect_clipped(close, action.background, close.h / 2.0, clip);
     }
-    let color = if on { p.text_muted } else { p.text_dim };
+    let color = if on {
+        action.foreground
+    } else {
+        tabs.resolve(active, true).foreground
+    };
     icons::close(frame, center(close), 6.5, color, clip);
 }
 
 /// 单文档模式下在顶栏左侧绘制路径面包屑，紧邻末尾保留 `+` 新建标签按钮，
 /// 点击或打开第二个文档后自动展开为完整标签栏。
 fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
-    let p = &{ app.palette };
+    let p = &app.palette.clone();
     if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
         if !app.sidebar_vibrancy_active() {
             frame.rect(app.layout.top_bar, crate::view::workspace_sidebar_bg(app));
@@ -1392,10 +1383,9 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         area,
         app.shell_ui_input_in(area),
         None,
-        Some(p.hover),
+        Some(p.controls().ghost.hover),
         RADIUS_ROW,
         p.chrome_icon(),
-        p.text,
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);
         },

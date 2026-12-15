@@ -473,7 +473,7 @@ impl App {
             target,
             options: self.effective_export_options(),
             pandoc_path: self.config.export_pandoc_path.clone(),
-            palette: self.palette,
+            palette: self.palette.clone(),
             theme_variant: self.theme_variant().clone(),
             theme_rev: self.theme_rev,
             font_rev: self.font_rev,
@@ -659,7 +659,7 @@ impl App {
 
     /// 将给定 Markdown 文本渲染为便携内联样式 HTML 写入系统剪贴板。
     pub(in crate::app) fn copy_markdown_source_as_rich_text(&mut self, source: &str) {
-        let p = self.palette;
+        let p = self.palette.clone();
         let fg = rgba_hex(p.text);
         let muted = rgba_hex(p.text_muted);
         let accent = rgba_hex(p.accent);
@@ -763,7 +763,7 @@ impl App {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
-    let p = snapshot.palette;
+    let p = snapshot.palette.clone();
     let bg = rgba_hex(p.editor_bg);
     let fg = rgba_hex(p.text);
     let muted = rgba_hex(p.text_muted);

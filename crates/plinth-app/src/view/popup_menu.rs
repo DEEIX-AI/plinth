@@ -32,8 +32,8 @@ pub(super) const MARGIN: f32 = 8.0;
 pub(super) const ROW_INSET: f32 = 4.0;
 /// 选中底色上的文字颜色和次要文字颜色。
 pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
-    let ink = p.text_on_accent;
-    (ink, ink.alpha(ink.a * 0.8))
+    let ink = p.popup_ui.controls.primary.normal.foreground;
+    (ink, ink)
 }
 
 /// 绘制窗口内的菜单（打开着时），并把各级菜单的位置记回菜单。
@@ -278,7 +278,7 @@ fn draw_level(
 ) -> HitMap<PopupHit> {
     let p = &app.palette;
     let theme = p.cpui_theme();
-    let ctx = app.ui_ctx(&theme);
+    let ctx = app.ui_ctx(theme);
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
     let icons = icon_column(&level.rows);
@@ -450,6 +450,9 @@ fn draw_level(
                 && icon == Some(MenuIcon::Anchor(crate::icons::UiIcon::FolderPlus));
             let (ink, dim) = if hovered && !workspace {
                 band_ink(p)
+            } else if hovered && enabled {
+                let ink = p.popup_ui.controls.ghost.hover.foreground;
+                (ink, ink)
             } else if add_folder_action {
                 (p.text_muted, p.text_dim)
             } else if enabled && destructive {
@@ -595,7 +598,11 @@ fn draw_level(
                 .child(lead_slot)
                 .child(text_col);
             if hovered && !draw_pill {
-                band = band.bg(if workspace { p.hover } else { p.accent_fill });
+                band = band.bg(if workspace {
+                    p.popup_ui.controls.ghost.hover.background
+                } else {
+                    p.popup_ui.controls.primary.normal.background
+                });
             }
             if !key.is_empty() {
                 band = band.child(
@@ -698,7 +705,11 @@ fn draw_level(
         let mut pill = app.motion.popup_pill.get();
         let (py, ph) = pill.step(key, target.y, target.h, app.animations_on());
         app.motion.popup_pill.set(pill);
-        let pill_bg = if workspace { p.hover } else { p.accent_fill };
+        let pill_bg = if workspace {
+            p.popup_ui.controls.ghost.hover.background
+        } else {
+            p.popup_ui.controls.primary.normal.background
+        };
         frame.rect_clipped(
             Rect::new(target.x, py, target.w, ph),
             pill_bg,
