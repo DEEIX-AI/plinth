@@ -471,8 +471,19 @@ impl App {
             ThemeChoice::Dark => "dark",
         };
         let on_off = |on: bool| if on { "on" } else { "off" };
+        let modules = if cfg!(feature = "experimental-modules") {
+            format!(
+                "terminal={}, extensions={} ({}), attribution={}",
+                on_off(self.terminal_enabled()),
+                on_off(self.extensions_enabled()),
+                self.extensions.entries.len(),
+                on_off(self.attribution_enabled()),
+            )
+        } else {
+            format!("terminal={}", on_off(self.terminal_enabled()))
+        };
         format!(
-            "- App: {} {}\n- OS: {} ({})\n- Locale: {}\n- Theme: {} ({})\n- Modules: terminal={}, extensions={} ({}), attribution={}\n- UI: animations={}",
+            "- App: {} {}\n- OS: {} ({})\n- Locale: {}\n- Theme: {} ({})\n- Modules: {}\n- UI: animations={}",
             crate::layout::PRODUCT_NAME,
             crate::layout::version_label(),
             std::env::consts::OS,
@@ -480,10 +491,7 @@ impl App {
             locale,
             self.active_theme.meta.id,
             mode,
-            on_off(self.terminal_enabled()),
-            on_off(self.extensions_enabled()),
-            self.extensions.entries.len(),
-            on_off(self.attribution_enabled()),
+            modules,
             on_off(self.animations_on()),
         )
     }

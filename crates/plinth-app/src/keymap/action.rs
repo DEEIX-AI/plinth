@@ -990,7 +990,7 @@ impl Action {
         }
     }
 
-    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时仅屏蔽延期的数据通道与导入导出入口）。
+    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期至 `v0.1.0` 之后的功能入口）。
     pub fn available_in_build(self) -> bool {
         if cfg!(target_arch = "wasm32")
             && (self.module() == Some(Module::Terminal) || self == Action::EnableTerminal)
@@ -999,6 +999,9 @@ impl Action {
         }
         if cfg!(feature = "experimental-modules") {
             return true;
+        }
+        if self.module() == Some(Module::Agent) {
+            return false;
         }
         !matches!(
             self,

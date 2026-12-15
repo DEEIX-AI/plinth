@@ -15,6 +15,7 @@ use winit::window::CursorIcon;
 use super::App;
 use super::input::keyboard::KeyPress;
 use crate::bench::Bench;
+#[cfg(feature = "experimental-modules")]
 use crate::layout::SettingsPage;
 
 /// 运行于浏览器 Canvas 上的无窗口 [`App`] 实例。
@@ -50,8 +51,11 @@ impl WebApp {
             ThemeChoice::Light
         });
         config.language = Some(LocaleChoice::Fixed(locale));
-        config.attribution_enabled = Some(true);
-        config.attribution_show_highlights = Some(true);
+        #[cfg(feature = "experimental-modules")]
+        {
+            config.attribution_enabled = Some(true);
+            config.attribution_show_highlights = Some(true);
+        }
         config.ui_animations = Some(true);
 
         let editor = Editor::default();
@@ -290,11 +294,17 @@ impl WebApp {
         self.app.frame.dirty || self.app.frame.next_frame.is_some()
     }
 
-    /// 打开设置浮层并直接定位到「连接 Agent」页。
+    /// 打开设置浮层并直接定位到「连接 Agent」页（仅 `experimental-modules` 开启时跳转）。
     pub fn open_settings_agent(&mut self) {
-        self.app.config.experimental_agent = Some(true);
+        #[cfg(feature = "experimental-modules")]
+        {
+            self.app.config.experimental_agent = Some(true);
+        }
         self.app.open_settings();
-        self.app.settings_show_page(SettingsPage::Agent);
+        #[cfg(feature = "experimental-modules")]
+        {
+            self.app.settings_show_page(SettingsPage::Agent);
+        }
         self.app.request_redraw();
     }
 

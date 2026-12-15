@@ -120,9 +120,9 @@ impl App {
         }
     }
 
-    /// 是否启用「连接 Agent 与 AI 内容归属」模块（默认可用，可在配置中显式关闭）。
+    /// 是否启用「连接 Agent 与 AI 内容归属」模块（`v0.1.0` 默认构建未开启 `experimental-modules` 时一律关闭）。
     pub(crate) fn agent_enabled(&self) -> bool {
-        self.config.experimental_agent != Some(false)
+        cfg!(feature = "experimental-modules") && self.config.experimental_agent != Some(false)
     }
 
     /// 当前是否启用了 AI 归属记录与能力（默认关闭，需用户在设置中显式开启；项目配置优先于用户配置）。
@@ -503,5 +503,76 @@ fn is_markdown_file(path: &Path) -> bool {
         .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "experimental-modules"))]
 mod tests;
+
+#[cfg(all(test, not(feature = "experimental-modules")))]
+mod deferred_tests {
+    use plinth_config::Config;
+    use plinth_editor::Editor;
+
+    use crate::app::App;
+    use crate::app::input::desktop_menu::spec::{self, DesktopEntry};
+    use crate::bench::Bench;
+    use crate::keymap::{Action, Module};
+
+    fn has_agent_action(entries: &[DesktopEntry]) -> bool {
+        entries.iter().any(|entry| match entry {
+            DesktopEntry::Command(action) => action.module() == Some(Module::Agent),
+            DesktopEntry::Group(_, _, actions) => {
+                actions.iter().any(|a| a.module() == Some(Module::Agent))
+            }
+            DesktopEntry::Submenu(_, _, children) => has_agent_action(children),
+            DesktopEntry::Link(..) | DesktopEntry::ToggleFullscreen | DesktopEntry::Divider => {
+                false
+            }
+        })
+    }
+
+    #[test]
+    fn deferred_agent_attribution_and_extensions_stay_disabled_in_default_build() {
+        let dir = std::env::temp_dir().join(format!(
+            "plinth-deferred-modules-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".plinth")).unwrap();
+        std::fs::write(dir.join("note.md"), "# Hello\n").unwrap();
+        std::fs::write(
+            dir.join(".plinth/config.json"),
+            "{\"attribution\":{\"enabled\":true,\"showHighlights\":true}}\n",
+        )
+        .unwrap();
+
+        let config = Config {
+            experimental_agent: Some(true),
+            experimental_extensions: Some(true),
+            attribution_enabled: Some(true),
+            attribution_show_highlights: Some(true),
+            ..Config::default()
+        };
+        let mut app = App::new(Editor::default(), None, Bench::from_env(), config);
+        app.open_path(&dir);
+
+        assert!(!app.agent_enabled());
+        assert!(!app.attribution_enabled());
+        assert!(!app.extensions_enabled());
+
+        for action in [
+            Action::ToggleAttribution,
+            Action::PasteAsAi,
+            Action::PasteEditsFromAi,
+            Action::MarkSelectionAsAi,
+            Action::ClearSelectionAttribution,
+        ] {
+            assert!(!action.available_in_build(), "{action:?} should be gated");
+            assert!(!app.action_available(action), "{action:?} should be off");
+        }
+
+        assert!(!has_agent_action(&spec::edit_entries()));
+        assert!(!has_agent_action(&spec::view_entries(false)));
+        assert!(!has_agent_action(&spec::view_entries(true)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

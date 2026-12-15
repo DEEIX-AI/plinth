@@ -139,11 +139,20 @@ impl SettingsPage {
         matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
     }
 
+    /// 返回该设置页在当前构建配置下是否对外展示。
+    ///
+    /// `v0.1.0` 默认构建暂不考虑外部 Agent / AI 归属与扩展模块，隐藏对应设置页；
+    /// 开启 `experimental-modules` 编译特性后恢复展示。
+    pub fn available_in_build(self) -> bool {
+        cfg!(feature = "experimental-modules")
+            || !matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+    }
+
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；「终端」按开关动态显隐。
     pub fn listed(modules: Modules) -> impl Iterator<Item = SettingsPage> {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Terminal => modules.terminal,
-            _ => true,
+            page => page.available_in_build(),
         })
     }
 

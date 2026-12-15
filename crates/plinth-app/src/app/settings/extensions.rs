@@ -15,9 +15,9 @@ use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
 
 impl App {
-    /// 是否启用本地扩展与插件体系（Beta），默认关闭。
+    /// 是否启用本地扩展与插件体系（`v0.1.0` 默认构建未开启 `experimental-modules` 时一律关闭）。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        self.config.experimental_extensions == Some(true)
+        cfg!(feature = "experimental-modules") && self.config.experimental_extensions == Some(true)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。

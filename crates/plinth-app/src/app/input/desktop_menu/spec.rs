@@ -463,7 +463,9 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 ToggleAutoCorrectSpelling.into(),
             ],
         ),
+        #[cfg(feature = "experimental-modules")]
         Divider,
+        #[cfg(feature = "experimental-modules")]
         DesktopEntry::Group(
             t!("menu-attribution-group"),
             None,
@@ -621,6 +623,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleTerminalPanel.into(),
         #[cfg(not(target_arch = "wasm32"))]
         EnableTerminal.into(),
+        #[cfg(feature = "experimental-modules")]
         ToggleAttribution.into(),
     ];
 

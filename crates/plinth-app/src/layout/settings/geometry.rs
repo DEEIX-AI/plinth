@@ -331,11 +331,16 @@ impl SettingsLayout {
         );
         let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
         let mut y = search.bottom() + 8.0;
-        let nav_items = (SettingsPage::ALL.len() - 1) as f32 + terminal;
+        let fixed_pages = SettingsPage::ALL
+            .into_iter()
+            .filter(|&page| page != SettingsPage::Terminal && page.available_in_build())
+            .count();
+        let nav_items = fixed_pages as f32 + terminal;
         let nav_row_height =
             ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
         let pages = SettingsPage::ALL
             .into_iter()
+            .filter(|page| page.available_in_build())
             .filter_map(|page| {
                 let share = match page {
                     SettingsPage::Terminal => terminal,

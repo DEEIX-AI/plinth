@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-# Deferred post-0.1.0 UI modules (BYOS sync profiles, batch import, Pandoc DOCX export).
+# Deferred post-0.1.0 UI modules (Agent / AI attribution, extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
 experimental-modules = []
 
 [dependencies]
