@@ -137,9 +137,9 @@ pub(crate) struct MarkdownPreview {
     pub toggled_now: Option<String>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
-    /// 大纲或符号面板跳转到全文预览文档时的待定位目标（文档 ID、原文字符节偏移、原文行号）：
+    /// 大纲、符号面板或外部链接跳转到全文预览文档时的待定位目标（文档 ID、原文字符节偏移、原文行号、是否脉冲高亮）：
     /// 退出实时语法编辑展开或首次排版完成后执行平滑滚动。
-    pub(crate) pending_source_jump: Option<(DocumentId, Option<usize>, usize)>,
+    pub(crate) pending_source_jump: Option<(DocumentId, Option<usize>, usize, bool)>,
     pub(crate) link_sources: HashMap<DocumentId, DocumentId>,
     pub(crate) standalone_diagram: Option<(DocumentId, u64, viewer::DiagramView)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
@@ -400,7 +400,8 @@ impl MarkdownPreview {
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
-        self.pending_source_jump.take_if(|(doc, _, _)| *doc == id);
+        self.pending_source_jump
+            .take_if(|(doc, _, _, _)| *doc == id);
         self.link_sources
             .retain(|target, source| *target != id && *source != id);
         self.scrolls.remove(&id);
@@ -636,7 +637,7 @@ impl MarkdownPreview {
         self.doc = doc;
         if self
             .pending_source_jump
-            .is_some_and(|(id, _, _)| Some(id) != doc)
+            .is_some_and(|(id, _, _, _)| Some(id) != doc)
         {
             self.pending_source_jump = None;
         }

@@ -163,6 +163,13 @@ impl App {
         self.focus = Focus::Editor;
         self.when_loaded(move |app| {
             app.go_to(line, col, len);
+            let is_md_preview = app.editor.active().is_some_and(|d| {
+                d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                    && d.preview_mode() != plinth_editor::PreviewMode::Source
+            });
+            if is_md_preview {
+                app.jump_to_markdown_line(line, col, len, true);
+            }
             let doc_id = app.editor.active().map(|d| d.id);
             if let Some(id) = doc_id
                 && let Some(clock) = app.clock(crate::app::animation::JUMP_PULSE)

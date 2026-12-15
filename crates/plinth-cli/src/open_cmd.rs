@@ -239,6 +239,77 @@ fn percent_encode_path(path: &str) -> String {
     out
 }
 
+fn find_plinth_binary() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        "plinth.exe"
+    } else {
+        "plinth"
+    };
+
+    if let Ok(explicit) = std::env::var("PLINTH_BIN") {
+        let p = PathBuf::from(explicit.trim());
+        if !explicit.trim().is_empty() && p.is_file() {
+            return Some(p);
+        }
+    }
+
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(dir) = cur.parent()
+    {
+        let sibling = dir.join(exe_name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+
+    if let Some(path_os) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_os) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let bundle_bin = Path::new("/Applications/Plinth.app/Contents/MacOS/plinth");
+        if bundle_bin.is_file() {
+            return Some(bundle_bin.to_path_buf());
+        }
+    }
+
+    None
+}
+
+fn try_launch_direct(bin: &Path, url: &str) -> bool {
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new(bin);
+    cmd.arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    // 已运行实例会在几毫秒到数百毫秒内完成单实例转发并退出 0；若新拉起桌面端，600ms 后仍在运行同样算成功。
+    for _ in 0..30 {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 fn launch_url(url: &str) -> Result<()> {
     if let Ok(log_path) = std::env::var("PLINTH_OPEN_LOG")
         && !log_path.trim().is_empty()
@@ -249,6 +320,13 @@ fn launch_url(url: &str) -> Result<()> {
             .open(log_path.trim())
             .map_err(CliError::io)?;
         writeln!(file, "{url}").map_err(CliError::io)?;
+        return Ok(());
+    }
+
+    // 优先直连本地 `plinth` 可执行文件进行单实例 IPC 转发，避免 macOS LaunchServices 误把开发版/运行中实例劫持给 `/Applications/Plinth.app` 后提前退出丢弃 AppleEvent URL。
+    if let Some(bin) = find_plinth_binary()
+        && try_launch_direct(&bin, url)
+    {
         return Ok(());
     }
 

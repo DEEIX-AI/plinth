@@ -151,13 +151,24 @@ impl App {
         }
     }
 
-    /// 退出实时语法展开或首次排版完成后，执行大纲/符号面板发起的 Markdown 标题平滑跳转。
+    /// 计算原文目标位置在 Markdown 预览内容区中的纵向范围并点亮淡出的强调色脉冲。
+    fn flash_markdown_source_line(&mut self, byte: Option<usize>, line: usize, line_count: usize) {
+        let Some(y) = self.markdown_heading_scroll_target(byte, line, line_count) else {
+            return;
+        };
+        let h = (self.markdown_base_size() * 1.9).max(28.0);
+        self.preview.markdown.anchor_flash = self
+            .clock(crate::app::animation::JUMP_PULSE)
+            .map(|clock| ((y, h), clock));
+    }
+
+    /// 退出实时语法展开或首次排版完成后，执行大纲/符号面板或外部 `open` 发起的 Markdown 平滑跳转。
     pub(crate) fn scroll_to_pending_source_jump(&mut self) {
-        let Some((id, byte, line)) = self
+        let Some((id, byte, line, flash)) = self
             .preview
             .markdown
             .pending_source_jump
-            .take_if(|(id, _, _)| self.preview.markdown.doc == Some(*id))
+            .take_if(|(id, _, _, _)| self.preview.markdown.doc == Some(*id))
         else {
             return;
         };
@@ -172,12 +183,26 @@ impl App {
                 crate::app::animation::OUTLINE_GLIDE,
                 1.0,
             );
+            if flash {
+                self.flash_markdown_source_line(byte, line, line_count);
+            }
         }
     }
 
     /// 在全文 Markdown 预览中跳转到大纲/符号位置：选中符号名称、收起实时源码语法展开，
     /// 并平滑滚动到目标标题上方（保留顶部留白，文首一级标题保留完整上边距）。
     pub(in crate::app) fn jump_to_markdown_heading(&mut self, line: usize, col: usize, len: usize) {
+        self.jump_to_markdown_line(line, col, len, false);
+    }
+
+    /// 在 Markdown 预览中跳转到原文第 `line` 行、第 `col` 列；`flash` 为真时触发 `JUMP_PULSE` 脉冲底纹。
+    pub(in crate::app) fn jump_to_markdown_line(
+        &mut self,
+        line: usize,
+        col: usize,
+        len: usize,
+        flash: bool,
+    ) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -230,9 +255,12 @@ impl App {
                 crate::app::animation::OUTLINE_GLIDE,
                 1.0,
             );
+            if flash {
+                self.flash_markdown_source_line(byte, line, line_count);
+            }
         } else {
             self.settle_glide_of(ScrollTarget::Markdown);
-            self.preview.markdown.pending_source_jump = Some((doc_id, byte, line));
+            self.preview.markdown.pending_source_jump = Some((doc_id, byte, line, flash));
         }
 
         self.reset_blink();
