@@ -17,7 +17,7 @@ pub use types::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::files::{config_dir, write_atomic};
+use crate::files::{config_dir, write_atomic, write_atomic_bytes};
 use crate::json::{self, Json};
 use parse::*;
 use plinth_i18n::{LocaleChoice, t};
@@ -637,10 +637,13 @@ impl Config {
         let mut backup = None;
         if original.is_none() || comments {
             let path = path.with_extension("json.bak");
-            if let Some(parent) = path.parent() {
-                plinth_backend::fs::create_dir_all(parent)?;
+            // 备份写到一半失败时，上次可用的 .bak 也必须保留。不要跟随备份路径的链接。
+            match plinth_backend::fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.is_file() => return Err(std::io::ErrorKind::InvalidInput.into()),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
             }
-            plinth_backend::fs::write(&path, &old)?;
+            write_atomic_bytes(&path, &old)?;
             backup = Some(Backup { path, comments });
         }
         let text = self.render(original.map(|root| (root, base)));

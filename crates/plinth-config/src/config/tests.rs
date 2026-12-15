@@ -390,7 +390,13 @@ fn saving_over_an_unreadable_file_backs_it_up_first() {
     assert_eq!(problems.len(), 1);
     let base = config.clone();
     config.word_wrap = Some(true);
+    // 新备份应作为独立文件发布，不能截断仍由另一个名字保留的上次备份。
+    let previous = dir.join("previous");
+    std::fs::write(&previous, b"previous settings").unwrap();
+    let backup_path = path.with_extension("json.bak");
+    std::fs::hard_link(&previous, &backup_path).unwrap();
     let backup = config.save_to(&path, &base).unwrap().backup.unwrap();
+    assert_eq!(std::fs::read(&previous).unwrap(), b"previous settings");
 
     assert_eq!(backup.path, path.with_extension("json.bak"));
     assert!(!backup.comments);
