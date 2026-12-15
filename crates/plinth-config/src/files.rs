@@ -261,13 +261,30 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 /// # Errors
 /// Returns an I/O error if the temporary file or replacement cannot be written.
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_bytes_if(path, bytes, || true).map(drop)
+}
+
+/// Prepare a temporary file, then only publish it if the caller still accepts the destination.
+/// A rejected write removes the temporary file and returns `Ok(false)`.
+///
+/// # Errors
+///
+/// Returns an I/O error if the file cannot be prepared or replaced.
+pub fn write_atomic_bytes_if(
+    path: &Path,
+    bytes: &[u8],
+    accept: impl FnOnce() -> bool,
+) -> std::io::Result<bool> {
     #[cfg(target_arch = "wasm32")]
     {
         let path = canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Some(dir) = path.parent() {
             plinth_backend::fs::create_dir_all(dir)?;
         }
-        return plinth_backend::fs::write(&path, bytes);
+        if !accept() {
+            return Ok(false);
+        }
+        return plinth_backend::fs::write(&path, bytes).map(|()| true);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -297,11 +314,14 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
                 file.set_permissions(metadata.permissions())?;
             }
             drop(file);
+            if !accept() {
+                return Ok(false);
+            }
             replace_file(&temp, &path)?;
             sync_dir(dir);
-            Ok(())
+            Ok(true)
         })();
-        if result.is_err() {
+        if !matches!(result, Ok(true)) {
             let _ = std::fs::remove_file(&temp);
         }
         result

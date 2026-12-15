@@ -276,6 +276,30 @@ fn ensure_confined_parents(layout: &WorkspaceLayout, target: &Path, raw: &str) -
     Ok(())
 }
 
+/// A move can scan many notes while a different editor writes to the same workspace.
+/// Only replace the regular file we scanned, never recreate a missing reference.
+pub fn rewrite_confined_note(
+    layout: &WorkspaceLayout,
+    name: &str,
+    path: &Path,
+    original: &str,
+    replacement: &str,
+) -> Result<bool> {
+    let unchanged = || {
+        resolve_workspace_file(layout, name).is_ok_and(|(_, verified)| verified == path)
+            && std::fs::symlink_metadata(path)
+                .is_ok_and(|m| m.is_file() && m.len() == original.len() as u64)
+            && read_regular_utf8(path, name).is_ok_and(|current| current == original)
+    };
+    if !unchanged() {
+        return Ok(false);
+    }
+    ensure_confined_parents(layout, path, name)?;
+    crate::disk::ensure_writable(path, name).map_err(CliError::io)?;
+    plinth_config::files::write_atomic_bytes_if(path, replacement.as_bytes(), unchanged)
+        .map_err(CliError::io)
+}
+
 /// Re-verify workspace confinement and file type immediately before writing `bytes` atomically.
 pub fn write_confined_bytes(
     layout: &WorkspaceLayout,
@@ -318,6 +342,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_move_skips_stale_or_deleted_references() {
+        let dir = temp_workspace("stale-links");
+        let layout = WorkspaceLayout::new(&dir);
+        let path = layout.root().join("ref.md");
+        let apply =
+            || rewrite_confined_note(&layout, "ref.md", &path, "A [[old]]", "A [[new]]").unwrap();
+        std::fs::write(&path, "B [[old]]").unwrap();
+        assert!(!apply());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "B [[old]]");
+        std::fs::remove_file(&path).unwrap();
+        assert!(!apply());
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

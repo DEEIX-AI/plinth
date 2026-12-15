@@ -76,7 +76,7 @@ plinth-cli mv notes/Old.md archive/New.md [--no-update-links] [--dry-run] [--jso
 ```
 
 - `props` patches only the changed YAML lines, preserving comments, key order, and formatting.
-- `mv` updates all `[[WikiLinks]]` and relative Markdown links across the workspace and migrates `.plinth/attribution/` sidecars.
+- `mv` migrates attribution and updates wiki links and relative Markdown links. Read `updatedFiles` and `skippedFiles` in the JSON result. If a note changed or became unavailable after the scan, the move can succeed while the note is skipped. Reopen the skipped notes and check their links before editing them.
 
 ---
 

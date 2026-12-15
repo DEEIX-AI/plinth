@@ -14,7 +14,7 @@ use crate::commands::{
     now_utc_iso8601,
 };
 use crate::identity::{ExplicitIdentity, resolve_identity};
-use crate::workspace_fs::{read_regular_utf8, resolve_workspace_file, write_confined_bytes};
+use crate::workspace_fs::{read_regular_utf8, resolve_workspace_file, rewrite_confined_note};
 
 pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     let mut update_links = true;
@@ -113,7 +113,7 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         }
     }
 
-    let total_links: usize = link_edits.iter().map(|e| e.4).sum();
+    let mut skipped = std::collections::BTreeSet::new();
     if !dry_run {
         let moved_content = read_regular_utf8(&from_disk, &from_norm).ok();
         if let Some(parent) = to_disk.parent() {
@@ -180,13 +180,10 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             } else {
                 (note_norm.as_str(), note_disk.as_path())
             };
-            write_confined_bytes(
-                &layout,
-                target_norm,
-                target_disk,
-                target_norm,
-                next_text.as_bytes(),
-            )?;
+            if !rewrite_confined_note(&layout, target_norm, target_disk, old_text, next_text)? {
+                skipped.insert(target_norm.to_owned());
+                continue;
+            }
             if let Some(mut map) =
                 AttributionDocument::load_for_file(&layout, target_norm, old_text).map(|d| d.map)
             {
@@ -203,6 +200,9 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         }
     }
 
+    link_edits
+        .retain(|(name, ..)| !skipped.contains(if name == &from_norm { &to_norm } else { name }));
+    let total_links: usize = link_edits.iter().map(|e| e.4).sum();
     if opts.json {
         let updated = link_edits
             .iter()
@@ -220,6 +220,10 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             ("dryRun", Json::Bool(dry_run)),
             ("updatedLinks", Json::Number(total_links as f64)),
             ("updatedFiles", Json::Array(updated)),
+            (
+                "skippedFiles",
+                Json::Array(skipped.into_iter().map(Json::String).collect()),
+            ),
         ]);
         Ok(format!("{}\n", out.write(0)))
     } else if dry_run {
@@ -229,10 +233,14 @@ pub fn run(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             link_edits.len()
         ))
     } else {
-        Ok(format!(
+        let mut message = format!(
             "moved {from_norm} -> {to_norm} (updated {total_links} link(s) in {} file(s))\n",
             link_edits.len()
-        ))
+        );
+        for name in skipped {
+            message.push_str(&format!("Skipped changed or unavailable note {name}\n"));
+        }
+        Ok(message)
     }
 }
 
