@@ -101,6 +101,7 @@ impl App {
             };
             edits.push(LinkRewriteFile {
                 path: note_path,
+                original: plinth_editor::FileRevision::of(text.as_bytes()),
                 next_text,
                 replacements,
             });
@@ -198,4 +199,43 @@ fn is_markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+#[test]
+fn delayed_link_rewrites_skip_changed_notes_and_still_update_unchanged_ones() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("plinth-delayed-links-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir = fs::canonicalize(dir).unwrap();
+    let old = dir.join("Old.md");
+    let new = dir.join("New.md");
+    let open = dir.join("open.md");
+    let closed = dir.join("closed.md");
+    let stable = dir.join("stable.md");
+    fs::write(&new, "New\n").unwrap();
+    for path in [&open, &closed, &stable] {
+        fs::write(path, "See [[Old]]\n").unwrap();
+    }
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.open_path(&dir);
+    app.open_path(&open);
+    let plan = app
+        .plan_relocated_links(&old, &new, &dir, &old, &new, false)
+        .unwrap();
+    assert_eq!(plan.edits.len(), 3);
+    fs::write(&closed, "See [[Old]]\nexternal\n").unwrap();
+    app.run(plinth_editor::Command::Insert("local\n".into()));
+    app.apply_link_rewrites(plan);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap(), "local\nSee [[Old]]\n");
+    assert_eq!(fs::read_to_string(open).unwrap(), "See [[Old]]\n");
+    assert_eq!(
+        fs::read_to_string(closed).unwrap(),
+        "See [[Old]]\nexternal\n"
+    );
+    assert_eq!(fs::read_to_string(stable).unwrap(), "See [[New]]\n");
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }

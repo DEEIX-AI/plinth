@@ -3,6 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
+use plinth_editor::FileRevision;
 use plinth_i18n::t;
 
 use super::super::*;
@@ -21,6 +22,7 @@ pub struct LinkRewritePlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkRewriteFile {
     pub(crate) path: PathBuf,
+    pub(crate) original: FileRevision,
     pub(crate) next_text: String,
     pub(crate) replacements: usize,
 }
@@ -127,6 +129,7 @@ impl App {
         if plan.edits.is_empty() {
             return;
         }
+        let total = plan.edits.len();
         let mut updated_files = 0usize;
         let mut updated_links = 0usize;
 
@@ -137,12 +140,11 @@ impl App {
                 .documents
                 .iter()
                 .find(|d| {
-                    !d.is_pending()
-                        && d.path.as_deref().is_some_and(|p| {
-                            p == edit.path
-                                || normalize_lexical(p) == norm_edit
-                                || plinth_editor::canonical_path(p) == edit.path
-                        })
+                    d.path.as_deref().is_some_and(|p| {
+                        p == edit.path
+                            || normalize_lexical(p) == norm_edit
+                            || plinth_editor::canonical_path(p) == edit.path
+                    })
                 })
                 .map(|d| d.id);
 
@@ -150,14 +152,21 @@ impl App {
                 let Some(doc) = self.editor.document_mut(id) else {
                     continue;
                 };
-                if doc.readonly || !doc.text_editable() {
+                if doc.is_pending()
+                    || doc.readonly
+                    || !doc.text_editable()
+                    || doc.deleted_on_disk()
+                    || doc.check_overwrite()
+                {
                     continue;
                 }
                 let was_dirty = doc.is_dirty();
-                let current_text = doc
-                    .text()
-                    .rope()
-                    .map_or_else(String::new, |r| r.to_string());
+                let Some(current_text) = doc.text().rope().map(ToString::to_string) else {
+                    continue;
+                };
+                if FileRevision::of(current_text.as_bytes()) != edit.original {
+                    continue;
+                }
                 if let Some((start, removed, inserted)) =
                     minimal_char_diff(&current_text, &edit.next_text)
                 {
@@ -186,18 +195,13 @@ impl App {
                         after,
                         EditKind::Other,
                     ));
-                    if !was_dirty {
-                        self.save_document(id, None);
+                    if !was_dirty && !self.save_document(id, None) {
+                        continue;
                     }
                     updated_files += 1;
                     updated_links += edit.replacements;
                 }
-            } else if plinth_config::files::write_atomic_bytes(
-                &edit.path,
-                edit.next_text.as_bytes(),
-            )
-            .is_ok()
-            {
+            } else if edit.write_if_unchanged().is_ok() {
                 updated_files += 1;
                 updated_links += edit.replacements;
             }
@@ -215,6 +219,34 @@ impl App {
             }
             self.request_redraw();
         }
+        if updated_files < total {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-links-skipped", files = total - updated_files),
+            );
+        }
+    }
+}
+
+impl LinkRewriteFile {
+    fn write_if_unchanged(&self) -> std::io::Result<()> {
+        use plinth_backend::fs::{self, SaveOptions};
+        let validate = |path: &Path| {
+            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {
+                return Err(std::io::Error::other(t!("editor-original-changed")));
+            }
+            Ok(())
+        };
+        validate(&self.path)?;
+        let options = SaveOptions {
+            before_publish: Some(&validate),
+            ..SaveOptions::default()
+        };
+        fs::save(&self.path, &options, |out| {
+            out.write_all(self.next_text.as_bytes())
+        })
+        .map(drop)
+        .map_err(std::io::Error::other)
     }
 }
 
