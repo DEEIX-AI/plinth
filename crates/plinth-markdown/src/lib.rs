@@ -575,7 +575,11 @@ impl Builder<'_> {
             autolink::autolink(&mut inline);
         }
         if self.options.highlight {
-            mark::apply(&mut inline, self.source);
+            mark::apply(&mut inline, self.source, "==", Style::MARK);
+        }
+        if self.options.super_sub {
+            mark::apply(&mut inline, self.source, "^", Style::SUP);
+            mark::apply(&mut inline, self.source, "~", Style::SUB);
         }
         if self.options.comments {
             comment::apply(&mut inline, self.source);

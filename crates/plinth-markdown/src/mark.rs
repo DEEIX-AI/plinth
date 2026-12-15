@@ -49,16 +49,40 @@ pub(super) fn pairs(text: &str, inside: impl Fn(usize) -> bool) -> Vec<Pair> {
     out
 }
 
-/// 把 `inline` 里的 `==高亮==` 标成 [`Style::MARK`]，并去掉两个标记。
-///
-/// `source` 是原文，`inline.map` 的位置相对于它。原文中写作 `\==` 的是转义的文字，不作为标记：
-/// 解析之后文字中同样是 `==`，需要对照原文区分。
-pub(super) fn apply(inline: &mut Inline, source: &str) {
-    if !inline.text.contains('=') {
+/// 补充识别紧排的 `x^2^`、`H~2~O`。只处理单个定界符，跳过删除线、脚注和跨词配对。
+pub(super) fn script_pairs(text: &str, ch: char, inside: impl Fn(usize) -> bool) -> Vec<Pair> {
+    let mut open = None;
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices(ch) {
+        if text[..at].ends_with(ch) || text[at + 1..].starts_with(ch) || inside(at) {
+            open = None;
+            continue;
+        }
+        if let Some(start) = open {
+            let content = &text[start + 1..at];
+            let tight = text[..start].ends_with(char::is_alphanumeric)
+                || text[at + 1..].starts_with(char::is_alphanumeric);
+            if tight
+                && !content.contains(char::is_whitespace)
+                && !content.contains(['[', ']', '^', '~', '`'])
+            {
+                out.push([start..start + 1, at..at + 1]);
+                open = None;
+                continue;
+            }
+        }
+        open = Some(at);
+    }
+    out
+}
+
+/// 行内文字与原文的标记必须一致。转义、行内代码、公式和网址中的标记保留原样。
+pub(super) fn apply(inline: &mut Inline, source: &str, marker: &str, flag: u16) {
+    if !inline.text.contains(marker) {
         return;
     }
     let styles: Vec<(Range<usize>, Style)> = inline.runs().collect();
-    // 行内代码、公式和转义的 `==` 是文字。链接文字本身是地址的一部分时（自动识别的网址）
+    // 链接文字本身是地址的一部分时（自动识别的网址）
     // 同样是文字：去掉其中的标记会使显示的地址与实际地址不同。
     let literal = |at: usize| {
         let Some((range, style)) = styles.iter().find(|(range, _)| range.contains(&at)) else {
@@ -70,16 +94,23 @@ pub(super) fn apply(inline: &mut Inline, source: &str) {
         style.has(Style::CODE)
             || style.has(Style::MATH)
             || address.is_some_and(|url| url.contains(&inline.text[range.clone()]))
-            || !in_source(inline, source, at)
+            || !inline.map.char_source(at).is_some_and(|start| {
+                source.get(start..).is_some_and(|s| s.starts_with(marker))
+                    && !escaped(source, start)
+            })
     };
-    let found = pairs(&inline.text, literal);
+    let found = match marker {
+        "^" => script_pairs(&inline.text, '^', literal),
+        "~" => script_pairs(&inline.text, '~', literal),
+        _ => pairs(&inline.text, literal),
+    };
     if found.is_empty() {
         return;
     }
 
     // 去掉的标记或整段范围。
     let removed: Vec<Range<usize>> = found.iter().flatten().cloned().collect();
-    strip_spans(inline, &removed, Some((&found, Style::MARK)));
+    strip_spans(inline, &removed, Some((&found, flag)));
 }
 
 /// 从 `inline` 中移除 `removed` 所覆盖的字节范围，并按需在 `mark` 配对区间内附加样式位 `flag`。
@@ -166,14 +197,6 @@ pub(super) fn strip_spans(
     inline.text = text;
     inline.runs = runs;
     inline.map = map;
-}
-
-/// 文字中 `at` 处的 `==` 在原文中是否同样是相邻的两个 `=`，且未被反斜杠转义。
-fn in_source(inline: &Inline, source: &str, at: usize) -> bool {
-    let Some(start) = inline.map.source(at) else {
-        return false;
-    };
-    source.as_bytes().get(start..start + 2) == Some(b"==") && !escaped(source, start)
 }
 
 /// 原文 `source` 中字节偏移 `at` 处的字符是否被反斜杠转义：之前紧邻奇数个反斜杠。

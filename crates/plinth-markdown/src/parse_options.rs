@@ -131,6 +131,44 @@ mod tests {
     use crate::{Block, Style, parse_with_options};
 
     #[test]
+    fn compact_scripts_keep_literal_code_and_respect_settings() {
+        let text = r"x^2^ + 2^10^，H~2~O，`x^2^`，x\^2\^，~~删除~~";
+        let doc = parse_with_options(text, ParseOptions::default());
+        let Block::Paragraph(line) = &doc.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(line.text, "x2 + 210，H2O，x^2^，x^2^，删除");
+        for (value, flag) in [
+            ("2", Style::SUP),
+            ("10", Style::SUP),
+            ("2", Style::SUB),
+            ("删除", Style::STRIKE),
+        ] {
+            assert!(
+                line.runs()
+                    .any(|(s, style)| &line.text[s] == value && style.has(flag))
+            );
+        }
+        let Block::Paragraph(active) = crate::reveal::reveal("H~2~O x^2^", Some(2), None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(active.text, "H~2~O x2");
+        assert_eq!(active.map.source(7), Some(8));
+        let off = parse_with_options(
+            "H~2~O x^2^",
+            ParseOptions {
+                super_sub: false,
+                ..ParseOptions::default()
+            },
+        );
+        let Block::Paragraph(line) = &off.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(line.text, "H~2~O x^2^");
+    }
+
+    #[test]
     fn highlight_and_super_sub_and_strict_mode_toggle_cleanly() {
         let doc = parse_with_options("==高亮== ~2~ ^2^", ParseOptions::default());
         let Block::Paragraph(inline) = &doc.blocks[0] else {
