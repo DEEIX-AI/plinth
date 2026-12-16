@@ -655,3 +655,80 @@ fn windows_without_a_folder_back_up_into_separate_slots() {
     assert_eq!(Backups::folderless(&root, 1).read_all().len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn folderless_draft(root: &Path, file: &Path, marker: &str) -> App {
+    let mut app = blank_app(false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.backup.root = Some(root.to_owned());
+    app.open_path(file);
+    app.run(Command::Insert(marker.into()));
+    back_up_now(&mut app);
+    app
+}
+
+#[test]
+fn explicit_file_stays_active_when_restoring_other_folderless_drafts() {
+    let dir = sample_folder("explicit-folderless").canonicalize().unwrap();
+    let backup = dir.join("backups");
+    let weekly = dir.join("Weekly.md");
+    let notes = dir.join("Notes.md");
+    std::fs::write(&weekly, "# Weekly").unwrap();
+    std::fs::write(&notes, "# Notes").unwrap();
+    drop(folderless_draft(&backup, &weekly, "draft "));
+
+    let mut app = blank_app(false);
+    let args = crate::cli::parse([notes.clone().into_os_string()]).unwrap();
+    let (problems, _restored) = crate::open_launch_targets(
+        &mut app.editor,
+        &args,
+        &app.config,
+        &plinth_config::State::default(),
+        Some(&backup),
+    );
+    assert!(problems.is_empty());
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&notes));
+    assert!(app.editor.documents.iter().any(|doc| {
+        doc.path.as_ref() == Some(&weekly)
+            && doc.is_dirty()
+            && doc.text_range(0, usize::MAX).as_deref() == Some("draft # Weekly")
+    }));
+}
+
+#[test]
+fn folderless_drafts_for_the_same_file_survive_two_restarts() {
+    use plinth_editor::backup::Backups;
+
+    let dir = sample_folder("two-folderless-drafts")
+        .canonicalize()
+        .unwrap();
+    let backup = dir.join("backups");
+    let file = dir.join("Notes.md");
+    std::fs::write(&file, "# Notes").unwrap();
+    let first = folderless_draft(&backup, &file, "first ");
+    let second = folderless_draft(&backup, &file, "second ");
+    drop((first, second));
+
+    // 第二次重启验证两个窗口的备份汇入同一目录后仍互不覆盖。
+    for _ in 0..2 {
+        let mut app = blank_app(false);
+        app.backup.root = Some(backup.clone());
+        let restored = crate::app::restore_at_launch(&mut app.editor, None, Some(&backup));
+        app.adopt_restored(restored);
+        assert_eq!(app.editor.tab_count(), 2);
+        for (path, text) in [(Some(&file), "first # Notes"), (None, "second # Notes")] {
+            assert!(
+                app.editor.documents.iter().any(|doc| {
+                    doc.path.as_ref() == path
+                        && doc.is_dirty()
+                        && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && doc.text_range(0, usize::MAX).as_deref() == Some(text)
+                }),
+                "missing draft: {text}"
+            );
+        }
+        back_up_now(&mut app);
+        assert_eq!(Backups::folderless(&backup, 0).read_all().len(), 2);
+        assert!(Backups::folderless(&backup, 1).read_all().is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Notes");
+    }
+}

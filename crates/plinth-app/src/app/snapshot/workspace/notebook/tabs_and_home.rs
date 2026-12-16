@@ -195,6 +195,30 @@ fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
 }
 
 #[test]
+fn sidebar_click_uses_event_position_even_when_cursor_has_left() {
+    let (mut app, root) = note_app("sidebar-event-position");
+    app.open_path(&root.join("薄荷.md"));
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(560.0, 720.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    app.show_files();
+    app.panels.sidebar.motion = None;
+    paint(&mut app);
+    assert!(app.panels.sidebar.peek);
+    let search = app.panels.sidebar.navigation.search;
+
+    // 按键前派发的坐标在搜索按钮上，但查询系统指针时它已离开窗口。
+    app.window_cursor_moved(440.0, 220.0, true);
+    app.window_cursor_moved(search.x + search.w / 2.0, search.y + search.h / 2.0, false);
+    assert!(!app.cursor_inside());
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.picker.open);
+}
+
+#[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
     let mint = root.join("薄荷.md");

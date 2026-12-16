@@ -469,26 +469,31 @@ pub fn untitled_name() -> String {
 impl Editor {
     /// 把一个备份恢复为标签，返回（标签序号，是否冲突）。
     ///
-    /// 对应的文件已打开时恢复到该标签；没有打开但磁盘上存在时先打开它；磁盘上已不存在时创建一个
-    /// 只带路径的标签；未命名的备份新建一个标签。冲突指备份之后磁盘上的文件被其他程序修改过。
+    /// 对应的文件已打开且没有改动时恢复到该标签；已有改动时另开未命名副本，避免覆盖另一份草稿。
+    /// 文件未打开时先打开它，磁盘上已不存在时创建带路径的标签。冲突指备份后磁盘上的文件被修改。
     ///
     /// 文件现在无法打开或只读（例如被替换成二进制文件）时，内容放进一个新的未命名标签，不会丢失；
     /// 备份的正文读不出来（文件损坏、不是 UTF-8 文本）时不恢复，返回 `None`，备份文件保留不变。
     pub fn restore_backup(&mut self, backup: &Backup) -> Option<(usize, bool)> {
         // 正文在这里才读，读完这一个备份就释放，不和其他备份的正文同时留在内存里。
         let text = backup.text().ok()?;
-        let index = match &backup.path {
-            Some(path) if path.exists() => Some(self.open(path)),
-            Some(path) => {
+        let index = backup.path.as_ref().map(|path| {
+            if path.exists()
+                || self
+                    .documents
+                    .iter()
+                    .any(|doc| doc.path.as_ref() == Some(path))
+            {
+                self.open(path)
+            } else {
                 let id = self.allocate_id();
-                self.documents
-                    .push(Document::missing(id, path.clone(), backup.mtime));
-                Some(self.documents.len() - 1)
+                self.insert_tab(Document::missing(id, path.clone(), backup.mtime))
             }
-            None => None,
-        };
+        });
 
-        if let Some(index) = index {
+        if let Some(index) = index
+            && !self.documents[index].is_dirty()
+        {
             let doc = &mut self.documents[index];
             // Reopening has already adopted the current disk file. Only the backup
             // can tell us if it was the version from which the draft was edited.
@@ -509,7 +514,11 @@ impl Editor {
             }
         }
 
-        let index = if backup.path.is_none() && backup.untitled_markdown {
+        let markdown = backup.path.as_deref().map_or(
+            backup.untitled_markdown,
+            plinth_preview::markdown::is_markdown,
+        );
+        let index = if markdown {
             self.new_untitled_note()
         } else {
             self.new_untitled()

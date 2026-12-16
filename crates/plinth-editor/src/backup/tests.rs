@@ -204,6 +204,7 @@ fn files_changed_or_gone_meanwhile_are_still_restored() {
 
     let (g, conflict) = next.restore_backup(&read[1]).unwrap();
     assert!(!conflict);
+    assert_eq!(next.tab_count(), 2, "源文件已删除的草稿也要出现在标签栏");
     let doc = &mut next.documents[g];
     assert_eq!(doc.path.as_deref(), Some(gone.as_path()));
     assert_eq!(doc.text().rope().unwrap(), "kept x\n");

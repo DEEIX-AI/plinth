@@ -30,14 +30,14 @@ impl App {
     }
 
     /// macOS 上 winit 在按下和松开前先派发事件坐标。系统查询的是此刻的全局指针，
-    /// 可能与事件不一致。被遮挡时清除悬停，但设置窗口仍需按事件坐标命中，滑杆也要收到最后一次移动。
+    /// 可能与事件不一致。被遮挡时清除悬停，但点击仍需使用事件坐标。
     pub(in crate::app) fn window_cursor_moved(&mut self, x: f32, y: f32, under_cursor: bool) {
         if !under_cursor {
-            if self.settings.standalone {
-                self.pointer.mouse = (x, y);
-                if let Drag::SidebarTransparency { track, .. } = self.pointer.drag {
-                    self.drag_sidebar_transparency(track, x);
-                }
+            self.pointer.mouse = (x, y);
+            if self.settings.standalone
+                && let Drag::SidebarTransparency { track, .. } = self.pointer.drag
+            {
+                self.drag_sidebar_transparency(track, x);
             }
             self.cursor_left();
             return;

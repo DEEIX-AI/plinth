@@ -108,7 +108,7 @@ impl Written {
 #[derive(Default)]
 pub(crate) struct Restored {
     /// 已恢复的文档及其备份文件。
-    backups: Vec<(DocumentId, PathBuf)>,
+    backups: Vec<(DocumentId, Written)>,
     text_scrolls: Vec<(DocumentId, (f64, f32))>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
@@ -197,7 +197,11 @@ pub(crate) fn restore_tabs_with(
         lock,
         ..Default::default()
     };
-    let mut active = None;
+    // 指定文件启动时，后台恢复的其他草稿不能抢走已打开文件的焦点。
+    let mut active = editor
+        .active()
+        .filter(|_| session.is_none())
+        .map(|doc| doc.id);
     // 先恢复书签和折叠的块，之后打开各文件时由文件自行取用。
     if let Some(session) = session {
         let bookmarks = session
@@ -219,7 +223,13 @@ pub(crate) fn restore_tabs_with(
         if conflict {
             restored.conflicts.push(doc.name().into_owned());
         }
-        restored.backups.push((doc.id, backup.file));
+        let written = Written {
+            file: backup.file,
+            source: backup.path,
+            revision: doc.revision,
+            header: None,
+        };
+        restored.backups.push((doc.id, written));
         Some(index)
     };
 
@@ -435,18 +445,20 @@ impl App {
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
         }
-        for (id, file) in restored.backups {
+        for (id, written) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
+            // 有路径的备份若恢复为未命名副本，下一次备份要分配新名称，不能复用原文件的哈希名。
             if doc.path.is_none()
-                && let Some(name) = file.file_name()
+                && written.source.is_none()
+                && let Some(name) = written.file.file_name()
             {
-                let name = name.to_string_lossy().into_owned();
-                self.backup.names.insert(id, name);
+                self.backup
+                    .names
+                    .insert(id, name.to_string_lossy().into_owned());
             }
-            let revision = doc.revision;
-            self.mark_written(id, file, revision, None);
+            self.backup.written.insert(id, written);
         }
         let mut warnings = Vec::new();
         if !restored.unreadable.is_empty() {
