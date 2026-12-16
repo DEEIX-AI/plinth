@@ -27,6 +27,7 @@ impl App {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme
+            | Pick::PluginPackage { .. }
             | Pick::ImportFonts
             | Pick::AddSyncFolder
             | Pick::DefaultFileLocation
@@ -59,6 +60,8 @@ impl App {
             Pick::OpenFolder => self.open_path(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme => self.install_theme_file(&path),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::PluginPackage { target, .. } => self.prepare_local_plugin(target, path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::ImportFonts => self.font_import(path),
             #[cfg(not(target_arch = "wasm32"))]

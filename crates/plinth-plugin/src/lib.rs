@@ -21,7 +21,7 @@ pub mod snippet;
 mod themes;
 pub mod tools;
 pub use icons::{IconPack, read_icon};
-pub use install::{from_git, install, pack, remove, update};
+pub use install::{Backup, Change, Preview, backups, from_git, install, pack, remove, update};
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
 

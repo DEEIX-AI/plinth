@@ -1,0 +1,311 @@
+//! Manage local plugin packages. Only the confirmation handler can publish a staged package.
+use super::*;
+use crate::{
+    app::{Pick, dialog::FormKind},
+    field::TextField,
+    layout::{DialogPart, PluginAction},
+};
+use plinth_plugin::Change;
+use std::cell::RefCell;
+
+type Prepared = Result<(Box<Change>, String), String>;
+
+impl App {
+    pub(in crate::app) fn manage_plugin(&mut self, action: PluginAction) {
+        if !self.extensions_enabled() || self.plugin_runs.transferring {
+            return;
+        }
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        let entry = |i: usize| self.extensions.entries.get(i).filter(|e| e.managed);
+        match action {
+            PluginAction::Install => self.choose_plugin_source(None),
+            PluginAction::Update(i) => {
+                if let Some(e) = entry(i) {
+                    self.choose_plugin_source(Some(e.id.clone()))
+                }
+            }
+            PluginAction::Permissions(i) => {
+                let Some(e) = entry(i) else { return };
+                let detail = self
+                    .extensions
+                    .commands
+                    .iter()
+                    .filter(|c| c.id == e.id)
+                    .map(|c| {
+                        format!(
+                            "{} · {} {:?}\n{}",
+                            literal(&c.command.run.name),
+                            literal(&c.command.run.command),
+                            c.command.run.args,
+                            io_description(&c.command)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                let detail = t!(
+                    "plugin-permissions-info",
+                    permissions = e
+                        .permissions
+                        .iter()
+                        .map(|s| literal(s))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    commands = detail
+                );
+                self.show_alert(
+                    &e.id.clone(),
+                    &detail,
+                    vec![AlertButton::cancel(t!("common-close"))],
+                    None,
+                    |_, _| None,
+                );
+            }
+            PluginAction::Remove(i) => {
+                let Some(e) = entry(i) else { return };
+                let id = e.id.clone();
+                let source = literal(&e.dir.to_string_lossy());
+                self.prepare_plugin(move || Ok((Box::new(Change::removal(&root, &id)?), source)));
+            }
+            PluginAction::Restore(i) => {
+                let Some(backup) = self.extensions.backups.get(i).cloned() else {
+                    return;
+                };
+                let replace = self
+                    .extensions
+                    .entries
+                    .iter()
+                    .any(|e| e.managed && e.id == backup.id);
+                let source = t!("plugin-backup-source").to_owned();
+                self.prepare_plugin(move || {
+                    let change = Change::stage(&root, &backup.path, replace.then_some(&backup.id))?;
+                    if change.preview().id != backup.id {
+                        return Err("backup ID mismatch".into());
+                    }
+                    Ok((Box::new(change), source))
+                });
+            }
+        }
+    }
+
+    fn choose_plugin_source(&mut self, target: Option<String>) {
+        let title = match &target {
+            None => t!("plugin-install-title").to_owned(),
+            Some(id) => t!("plugin-update-title", id = id.as_str()),
+        };
+        self.show_alert(
+            &title,
+            t!("plugin-source-help"),
+            vec![
+                AlertButton::new(t!("plugin-source-zip")),
+                AlertButton::new(t!("plugin-source-folder")),
+                AlertButton::new(t!("plugin-source-git")),
+                AlertButton::cancel(t!("common-cancel")),
+            ],
+            None,
+            move |i, _| (i < 3).then(|| UserEvent::PluginSource(target.clone(), i)),
+        );
+    }
+
+    pub(in crate::app) fn plugin_source(&mut self, target: Option<String>, index: usize) {
+        if !self.extensions_enabled() || self.plugin_runs.transferring {
+            return;
+        }
+        match index {
+            0 | 1 => self.pick(Pick::PluginPackage {
+                target,
+                folder: index == 1,
+            }),
+            2 => self.show_form_dialog(
+                FormKind::PluginRepository(target),
+                TextField::with_text("", false),
+                DialogPart::Branch,
+            ),
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn prepare_local_plugin(&mut self, target: Option<String>, path: PathBuf) {
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        if plinth_backend::is_remote(&path) {
+            return;
+        }
+        self.prepare_plugin(move || {
+            let change = Change::stage(&root, &path, target.as_deref())?;
+            Ok((Box::new(change), literal(&path.to_string_lossy())))
+        });
+    }
+
+    pub(in crate::app) fn prepare_git_plugin(&mut self, target: Option<String>, url: String) {
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        self.prepare_plugin(move || {
+            let (change, commit) = plinth_plugin::from_git(
+                &root,
+                &url,
+                |parent, url, folder| {
+                    let git = plinth_editor::git::Git::find(&Shell::with_vars(
+                        std::env::vars_os().collect(),
+                    ))
+                    .map_err(|e| e.to_string())?;
+                    git.clone_plugin(parent, url, folder, &Cancel::default(), |_| {})
+                },
+                |path| Change::stage(&root, path, target.as_deref()),
+            )?;
+            Ok((Box::new(change), format!("{} @ {}", literal(&url), commit)))
+        });
+    }
+
+    fn prepare_plugin(&mut self, work: impl FnOnce() -> Prepared + Send + 'static) {
+        self.plugin_worker(move || UserEvent::PluginPrepared(work()));
+    }
+
+    fn plugin_worker(&mut self, job: impl FnOnce() -> UserEvent + Send + 'static) {
+        if !self.extensions_enabled() || self.plugin_runs.transferring {
+            return;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            #[cfg(test)]
+            self.handle_event(job());
+            return;
+        };
+        match std::thread::Builder::new()
+            .name("plugin-packages".into())
+            .spawn(move || {
+                let _ = proxy.send_event(job());
+            }) {
+            Ok(_) => {
+                self.plugin_runs.transferring = true;
+                self.flash(t!("plugin-processing"));
+                self.request_redraw();
+            }
+            Err(e) => self.package_error(&e.to_string()),
+        }
+    }
+
+    pub(crate) fn plugin_transfer_active(&self) -> bool {
+        self.plugin_runs.transferring
+    }
+
+    fn package_error(&mut self, reason: &str) {
+        let detail = reason.chars().take(1024).collect::<String>();
+        self.show_alert(
+            t!("plugin-change-error"),
+            &detail,
+            vec![AlertButton::cancel(t!("common-close"))],
+            None,
+            |_, _| None,
+        );
+    }
+
+    pub(in crate::app) fn review_plugin_change(&mut self, result: Prepared) {
+        self.plugin_runs.transferring = false;
+        self.request_redraw();
+        if !self.extensions_enabled() {
+            return;
+        }
+        let (change, source) = match result {
+            Ok(value) => value,
+            Err(e) => {
+                self.package_error(&e);
+                return;
+            }
+        };
+        let p = change.preview();
+        let (title, button) = match (&p.from, &p.to) {
+            (Some(_), None) => (
+                t!("plugin-confirm-removal"),
+                AlertButton::destructive(t!("plugin-remove")),
+            ),
+            (Some(_), Some(_)) => (
+                t!("plugin-confirm-update"),
+                AlertButton::new(t!("plugin-update")),
+            ),
+            _ => (
+                t!("plugin-confirm-install"),
+                AlertButton::new(t!("plugin-install")),
+            ),
+        };
+        let version = match (&p.from, &p.to) {
+            (Some(from), Some(to)) => format!("{from} → {to}"),
+            (Some(v), _) | (_, Some(v)) => v.clone(),
+            _ => String::new(),
+        };
+        let name = if p.to.is_none() {
+            self.extensions
+                .entries
+                .iter()
+                .find(|e| e.id == p.id)
+                .map_or(&p.name, |e| &e.name)
+        } else {
+            &p.name
+        };
+        let mut detail = format!(
+            "{} · {}\n{}\n{}",
+            literal(name),
+            p.id,
+            literal(&version),
+            source
+        );
+        if p.to.is_none() {
+            detail.push_str(&format!("\n\n{}", t!("plugin-removal-hint")));
+        } else {
+            let access = if p.permissions.is_empty() {
+                t!("plugin-resource-hint").to_owned()
+            } else {
+                t!(
+                    "plugin-process-hint",
+                    permissions = p
+                        .permissions
+                        .iter()
+                        .map(|s| literal(s))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            detail.push_str(&format!("\n\n{access}"));
+            if p.from.is_some() {
+                detail.push_str(&format!("\n{}", t!("plugin-backup-hint")));
+            }
+        }
+        let pending = RefCell::new(Some(change));
+        self.show_alert(
+            title,
+            &detail,
+            vec![AlertButton::cancel(t!("common-cancel")), button],
+            None,
+            move |i, _| {
+                if i == 1 {
+                    pending.take().map(UserEvent::PluginApproved)
+                } else {
+                    None
+                }
+            },
+        );
+    }
+
+    pub(in crate::app) fn apply_plugin_change(&mut self, change: Change) {
+        let id = change.preview().id.clone();
+        let message = if change.preview().to.is_none() {
+            t!("plugin-removed", id = id.as_str())
+        } else if !change.preview().permissions.is_empty() {
+            t!("plugin-awaits-grant", id = id.as_str())
+        } else {
+            t!("plugin-installed", id = id.as_str())
+        };
+        self.plugin_worker(move || UserEvent::PluginFinished(change.apply().map(|_| message)));
+    }
+
+    pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {
+        self.plugin_runs.transferring = false;
+        self.sync_extensions();
+        match result {
+            Ok(message) => self.flash_done(message),
+            Err(e) => self.package_error(&e),
+        }
+    }
+}

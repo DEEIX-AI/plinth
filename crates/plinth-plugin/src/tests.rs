@@ -489,3 +489,114 @@ fn only_supported_manual_tools_are_exposed_after_review() {
         }
     }
 }
+
+#[test]
+fn staged_install_cancellation_replacement_and_recovery_are_isolated() {
+    use plugin::{Change, backups};
+    let temp = scratch("review-package");
+    let root = temp.join("extensions");
+    let source = temp.join("package");
+    let id = "paper.icons";
+    example(&source);
+    let prepared = Change::stage(&root, &source, None).unwrap();
+    assert_eq!(prepared.preview().to.as_deref(), Some("1.0.0"));
+    assert!(!root.join(id).exists());
+    drop(prepared);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    let prepared = Change::stage(&root, &source, None).unwrap();
+    let manifest = source.join("plugin.json");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("1.0.0", "2.0.0"),
+    )
+    .unwrap();
+    prepared.apply().unwrap();
+    let version = || plugin::inspect(&root.join(id)).unwrap().manifest.version;
+    assert_eq!(version(), "1.0.0");
+    assert!(Change::stage(&root, &source, None).is_err());
+    assert!(Change::stage(&root, &source, Some("other.id")).is_err());
+    let change = Change::stage(&root, &source, Some(id)).unwrap();
+    assert_eq!(change.preview().from.as_deref(), Some("1.0.0"));
+    assert_eq!(change.preview().to.as_deref(), Some("2.0.0"));
+    change.apply().unwrap();
+    assert_eq!(version(), "2.0.0");
+    let backup = backups(&root).pop().unwrap();
+    Change::stage(&root, &backup.path, Some(id))
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(version(), "1.0.0");
+    let removed = Change::removal(&root, id)
+        .unwrap()
+        .apply()
+        .unwrap()
+        .unwrap();
+    assert!(!root.join(id).exists());
+    let known = backups(&root);
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].path, removed);
+    Change::stage(&root, &known[0].path, None)
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(version(), "1.0.0");
+}
+
+#[test]
+fn reviewed_packages_reject_stale_updates_and_modified_staging() {
+    use plugin::Change;
+    let temp = scratch("stale-package");
+    let root = temp.join("extensions");
+    let source = temp.join("source");
+    example(&source);
+    let id = "paper.icons";
+    let install = Change::stage(&root, &source, None).unwrap();
+    let stage = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    fs::write(stage.join("new.txt"), "changed").unwrap();
+    assert!(install.apply().is_err());
+    assert!(!root.join(id).exists());
+    plugin::install(&source, &root).unwrap();
+    let replace = Change::stage(&root, &source, Some(id)).unwrap();
+    let remove = Change::removal(&root, id).unwrap();
+    fs::write(root.join(id).join("new.txt"), "new").unwrap();
+    assert!(replace.apply().is_err());
+    assert!(remove.apply().is_err());
+    assert!(plugin::backups(&root).is_empty());
+    assert!(root.join(id).exists());
+}
+
+#[test]
+fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
+    use plugin::Change;
+    let temp = scratch("package-review-lock");
+    let root = temp.join("extensions");
+    let source = temp.join("example");
+    example(&source);
+    let id = "paper.icons";
+    let pending = Change::stage(&root, &source, None).unwrap();
+    let lock =
+        plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+            .unwrap()
+            .unwrap();
+    assert!(pending.apply().is_err());
+    assert!(plugin::install(&source, &root).is_err());
+    drop(lock);
+    plugin::install(&source, &root).unwrap();
+    let lock =
+        plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+            .unwrap()
+            .unwrap();
+    assert!(Change::removal(&root, id).is_err());
+    assert!(plugin::remove(id, &root).is_err());
+    assert!(plugin::update(id, &source, &root).is_err());
+    drop(lock);
+    fs::write(source.join("plugin.json"), r#"{"id":"paper.icons","name":"Paper","version":"2.0.0","winc":">=0.3.0","contributes":{}}"#).unwrap();
+    assert!(Change::stage(&root, &source, Some(id)).is_err());
+    assert_eq!(
+        plugin::inspect(&root.join(id)).unwrap().manifest.version,
+        "1.0.0"
+    );
+    assert!(plugin::backups(&root).is_empty());
+}

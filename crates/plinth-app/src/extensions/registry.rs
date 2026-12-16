@@ -20,6 +20,8 @@ use plinth_theme::Theme;
 /// 扩展目录中扫描出的一条扩展条目（含有效 L0/L1 与损坏诊断）。
 #[derive(Debug, Clone)]
 pub(crate) struct ExtensionEntry {
+    pub(crate) managed: bool,
+    pub(crate) permissions: Vec<String>,
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) version: String,
@@ -146,6 +148,10 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) state: ExtensionsState,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) backups: Vec<plinth_plugin::Backup>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_root: Option<PathBuf>,
     pub(crate) themes: Vec<Arc<Theme>>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     pub(crate) templates: Vec<LoadedTemplateEntry>,
@@ -168,6 +174,10 @@ impl ExtensionRegistry {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(root) = &self.test_root {
+            return Some(root.clone());
+        }
         plinth_config::files::extensions_dir()
     }
 
@@ -178,6 +188,7 @@ impl ExtensionRegistry {
             self.commands.clear();
             self.items.clear();
             self.button_icons.clear();
+            self.backups.clear();
         }
         self.toolbar.clear();
         self.themes.clear();
@@ -216,10 +227,19 @@ impl ExtensionRegistry {
         self._watcher = watch(root, proxy.clone());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn state_path(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(root) = &self.test_root {
+            return Some(root.parent()?.join("extensions-state.json"));
+        }
+        plinth_config::files::extensions_state_path()
+    }
+
     /// 从磁盘读取 `extensions-state.json`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn load_state(&mut self) {
-        let Some(path) = plinth_config::files::extensions_state_path() else {
+        let Some(path) = self.state_path() else {
             self.state = ExtensionsState::default();
             return;
         };
@@ -280,6 +300,7 @@ impl ExtensionRegistry {
             }
         }
         dirs.sort();
+        self.backups = plinth_plugin::backups(root);
 
         for dir in dirs {
             let folder_id = dir
@@ -308,6 +329,8 @@ impl ExtensionRegistry {
                     ),
                 };
                 self.entries.push(ExtensionEntry {
+                    managed: false,
+                    permissions: Vec::new(),
                     id,
                     name,
                     version,
@@ -341,6 +364,8 @@ impl ExtensionRegistry {
                 let (loaded, load_diag) = plinth_ext::load_dir(&dir);
                 let Some(loaded) = loaded else {
                     self.entries.push(ExtensionEntry {
+                        managed: false,
+                        permissions: Vec::new(),
                         id,
                         name: summary.manifest.name,
                         version: summary.manifest.version,
@@ -356,6 +381,8 @@ impl ExtensionRegistry {
                 };
                 let theme_errors = self.collect_l0_assets(loaded);
                 self.entries.push(ExtensionEntry {
+                    managed: false,
+                    permissions: Vec::new(),
                     id,
                     name: summary.manifest.name,
                     version: summary.manifest.version,
@@ -369,6 +396,8 @@ impl ExtensionRegistry {
                 });
             } else {
                 self.entries.push(ExtensionEntry {
+                    managed: false,
+                    permissions: Vec::new(),
                     id,
                     name: summary.manifest.name,
                     version: summary.manifest.version,
@@ -476,6 +505,34 @@ fn try_read_raw_header(dir: &Path) -> Option<Manifest> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn affects_extensions(root: &Path, path: &Path) -> bool {
+    // A preview, Git clone or archived version lives in a hidden directory. Only
+    // publishing a visible package or changing grants should interrupt other windows.
+    path == root.with_file_name("extensions-state.json")
+        || path.strip_prefix(root).is_ok_and(|relative| {
+            relative
+                .components()
+                .next()
+                .is_none_or(|component| !component.as_os_str().as_encoded_bytes().starts_with(b"."))
+        })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn reload_for_published_packages_and_grants_only() {
+    let root = Path::new("config/extensions");
+    let reload = |path| affects_extensions(root, Path::new(path));
+    assert!(reload("config/extensions"));
+    assert!(reload("config/extensions/example.paper/plugin.json"));
+    assert!(reload("config/extensions-state.json"));
+    assert!(!reload(
+        "config/extensions/.install-7-0/repository/plugin.json"
+    ));
+    assert!(!reload("config/extensions/.removed-7-1/example.paper"));
+    assert!(!reload("config/extensions.packages.lock"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
     use notify::{Event, RecursiveMode, Watcher};
     use std::{sync::mpsc, time::Duration};
@@ -488,12 +545,10 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
         if event.is_err()
             || event.is_ok_and(|event| {
                 !event.kind.is_access()
-                    && event.paths.iter().any(|path| {
-                        path.starts_with(&watched)
-                            || path
-                                .file_name()
-                                .is_some_and(|n| n == "extensions-state.json")
-                    })
+                    && event
+                        .paths
+                        .iter()
+                        .any(|path| affects_extensions(&watched, path))
             })
         {
             let _ = send.try_send(());
@@ -525,6 +580,8 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
 impl ExtensionRegistry {
     fn collect_plugin(&mut self, dir: PathBuf, folder: String) {
         let mut entry = ExtensionEntry {
+            managed: true,
+            permissions: Vec::new(),
             name: folder.clone(),
             id: folder,
             version: String::new(),
@@ -540,6 +597,12 @@ impl ExtensionRegistry {
             Err(reason) => entry.errors.push(reason),
             Ok(package) => {
                 entry.tier = package.tier();
+                entry.permissions = package
+                    .manifest
+                    .permissions
+                    .iter()
+                    .map(|p| p.label())
+                    .collect();
                 entry.platform_supported = package.supported();
                 let has_assets = package.has_assets();
                 if package.manifest.id == entry.id
@@ -577,6 +640,19 @@ impl ExtensionRegistry {
                 let manifest = &package.manifest;
                 entry.name = manifest.name.clone();
                 entry.description = manifest.description.clone();
+                if entry.description.is_empty() && has_assets {
+                    let mut resources = Vec::new();
+                    if !package.icons.is_empty() {
+                        resources.push(plinth_i18n::t!("plugin-asset-icons"));
+                    }
+                    if !package.themes.is_empty() {
+                        resources.push(plinth_i18n::t!("plugin-asset-themes"));
+                    }
+                    if !package.snippets.is_empty() {
+                        resources.push(plinth_i18n::t!("plugin-asset-snippets"));
+                    }
+                    entry.description = resources.join(" · ");
+                }
                 entry.version = manifest.version.clone();
                 if manifest.id != entry.id {
                     entry.errors.push(plinth_i18n::t!(

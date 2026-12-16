@@ -3,6 +3,7 @@
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
+use super::PluginAction;
 use super::agent::{CARD_GAP, CARD_PAD_X, CARD_PAD_Y, TOGGLE_ROW_H, ToggleItem};
 use super::{
     SETTINGS_BOTTOM, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H,
@@ -16,6 +17,8 @@ const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;
 const BTN_GAP: f32 = 8.0;
 
 pub(crate) struct ExtActionButton {
+    pub(crate) part: SettingsPart,
+    pub(crate) enabled: bool,
     pub(crate) rect: Rect,
     pub(crate) label: &'static str,
 }
@@ -23,7 +26,6 @@ pub(crate) struct ExtActionButton {
 pub(crate) struct ExtOverviewCard {
     pub(crate) rect: Rect,
     pub(crate) title: &'static str,
-    pub(crate) badge: (&'static str, Rect),
     pub(crate) desc_lines: Vec<String>,
     pub(crate) desc_top: f32,
     pub(crate) toggle: ToggleItem,
@@ -32,6 +34,7 @@ pub(crate) struct ExtOverviewCard {
 }
 
 pub(crate) struct ExtItemCard {
+    pub(crate) buttons: Vec<ExtActionButton>,
     pub(crate) rect: Rect,
     pub(crate) title: String,
     pub(crate) meta: String,
@@ -47,7 +50,7 @@ pub(crate) struct ExtItemCard {
 pub(crate) struct ExtensionsLayout {
     pub(crate) overview: ExtOverviewCard,
     pub(crate) items: Vec<ExtItemCard>,
-    pub(crate) empty_card: Option<(Rect, Vec<String>, f32)>,
+    pub(crate) empty_card: Option<(Rect, &'static str, Vec<String>, f32)>,
     pub(crate) content_h: f32,
     pub(crate) body: Rect,
     pub(crate) parts: Vec<(Rect, SettingsPart)>,
@@ -89,55 +92,12 @@ pub(crate) fn compute(
     let mut parts = Vec::new();
 
     // 1. 顶部概览与工具条卡片
-    let ov_title = t!("settings-page-extensions");
-    let badge_text = t!("settings-badge-beta");
-    let title_w = measure(FontKind::Ui, ui_size, ov_title);
-    let badge_w = measure(FontKind::Ui, small_size, badge_text) + 14.0;
-    let badge_rect = Rect::new(
-        x + CARD_PAD_X + title_w + 8.0,
-        y + CARD_PAD_Y + 1.0,
-        badge_w,
-        PILL_H,
-    );
-
-    let mut buttons = Vec::new();
-    let mut btn_right = x + card_w - CARD_PAD_X;
-    let reload_label = t!("settings-extensions-reload");
-    let reload_w = measure(FontKind::Ui, small_size, reload_label) + 20.0;
-    let reload_rect = Rect::new(
-        btn_right - reload_w,
-        y + CARD_PAD_Y - 2.0,
-        reload_w,
-        ACTION_BTN_H,
-    );
-    parts.push((reload_rect, SettingsPart::Action(Setting::ExtensionsReload)));
-    buttons.push(ExtActionButton {
-        rect: reload_rect,
-        label: reload_label,
-    });
-    btn_right = reload_rect.x - BTN_GAP;
+    let ov_title = t!("plugin-manager");
 
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let open_label = t!("settings-extensions-open-dir");
-        let open_w = measure(FontKind::Ui, small_size, open_label) + 20.0;
-        let open_rect = Rect::new(
-            btn_right - open_w,
-            y + CARD_PAD_Y - 2.0,
-            open_w,
-            ACTION_BTN_H,
-        );
-        parts.push((
-            open_rect,
-            SettingsPart::Action(Setting::ExtensionsDirectory),
-        ));
-        buttons.push(ExtActionButton {
-            rect: open_rect,
-            label: open_label,
-        });
-    }
+    let busy = app.plugin_transfer_active();
     #[cfg(target_arch = "wasm32")]
-    let _ = btn_right;
+    let busy = false;
 
     let desc_top = y + CARD_PAD_Y + 28.0;
     let desc_text = t!("settings-extensions-beta-notice");
@@ -162,11 +122,46 @@ pub(crate) fn compute(
         setting: Setting::ExperimentalExtensions,
         label: t!("settings-extensions-enable"),
     };
-    let ov_h = (toggle_group.bottom() - y) + CARD_PAD_Y;
+    // Actions wrap independently of the card title and master switch.
+    #[cfg(target_arch = "wasm32")]
+    let actions = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut actions = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.extensions_enabled() {
+        actions.push((
+            SettingsPart::Plugin(PluginAction::Install),
+            if busy {
+                t!("plugin-processing")
+            } else {
+                t!("plugin-choose-install")
+            },
+        ));
+        actions.push((
+            SettingsPart::Action(Setting::ExtensionsDirectory),
+            t!("settings-extensions-open-dir"),
+        ));
+        actions.push((
+            SettingsPart::Action(Setting::ExtensionsReload),
+            t!("settings-extensions-reload"),
+        ));
+    }
+    let buttons = action_row(
+        &actions,
+        toggle_group,
+        small_size,
+        busy,
+        &mut parts,
+        measure,
+    );
+    let ov_h = buttons
+        .last()
+        .map_or(toggle_group.bottom(), |b| b.rect.bottom())
+        - y
+        + CARD_PAD_Y;
     let overview = ExtOverviewCard {
         rect: Rect::new(x, y, card_w, ov_h),
         title: ov_title,
-        badge: (badge_text, badge_rect),
         desc_lines,
         desc_top,
         toggle,
@@ -179,18 +174,36 @@ pub(crate) fn compute(
     let mut items = Vec::with_capacity(app.extensions.entries.len());
     let mut empty_card = None;
 
-    if app.extensions.entries.is_empty() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let backups = &app.extensions.backups;
+    #[cfg(not(target_arch = "wasm32"))]
+    let has_backups = !backups.is_empty();
+    #[cfg(target_arch = "wasm32")]
+    let has_backups = false;
+    if app.extensions.entries.is_empty() && !has_backups {
+        let (empty_title, empty_desc) = if app.extensions_enabled() {
+            (
+                t!("settings-extensions-empty-title"),
+                t!("settings-extensions-empty-desc"),
+            )
+        } else {
+            (t!("plugin-off-title"), t!("plugin-off-detail"))
+        };
         let edesc_top = y + CARD_PAD_Y + 26.0;
-        let edesc_lines: Vec<String> =
-            wrap_text(t!("settings-extensions-empty-desc"), inner_w, |s| {
-                measure(FontKind::Ui, small_size, s)
-            })
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let edesc_lines: Vec<String> = wrap_text(empty_desc, inner_w, |s| {
+            measure(FontKind::Ui, small_size, s)
+        })
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
         let edesc_h = (edesc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
         let eh = (edesc_top + edesc_h - y) + CARD_PAD_Y;
-        empty_card = Some((Rect::new(x, y, card_w, eh), edesc_lines, edesc_top));
+        empty_card = Some((
+            Rect::new(x, y, card_w, eh),
+            empty_title,
+            edesc_lines,
+            edesc_top,
+        ));
         y += eh;
     } else {
         for (idx, entry) in app.extensions.entries.iter().enumerate() {
@@ -200,8 +213,8 @@ pub(crate) fn compute(
                 entry.name.clone()
             };
             let tier_text = match entry.tier {
-                Tier::L0 => "L0",
-                Tier::L1 => "L1",
+                Tier::L0 => t!("plugin-resources"),
+                Tier::L1 => t!("plugin-process"),
             };
             let title_w = measure(FontKind::Ui, ui_size, &title);
             let tier_w = measure(FontKind::Ui, small_size, tier_text) + 12.0;
@@ -268,9 +281,36 @@ pub(crate) fn compute(
                 idesc_lines.push(note.to_owned());
             }
             let idesc_h = (idesc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
-            let card_h = (idesc_top + idesc_h - y) + CARD_PAD_Y;
+            let mut actions = Vec::new();
+            if entry.managed {
+                actions.push((
+                    SettingsPart::Plugin(PluginAction::Update(idx)),
+                    t!("plugin-choose-update"),
+                ));
+                if !entry.permissions.is_empty() {
+                    actions.push((
+                        SettingsPart::Plugin(PluginAction::Permissions(idx)),
+                        t!("plugin-permissions"),
+                    ));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(i) = backups.iter().position(|b| b.id == entry.id) {
+                    actions.push((
+                        SettingsPart::Plugin(PluginAction::Restore(i)),
+                        t!("plugin-restore"),
+                    ));
+                }
+                actions.push((
+                    SettingsPart::Plugin(PluginAction::Remove(idx)),
+                    t!("plugin-remove"),
+                ));
+            }
+            let desc = Rect::new(x + CARD_PAD_X, idesc_top, inner_w, idesc_h);
+            let buttons = action_row(&actions, desc, small_size, busy, &mut parts, measure);
+            let card_h = buttons.last().map_or(desc.bottom(), |b| b.rect.bottom()) - y + CARD_PAD_Y;
 
             items.push(ExtItemCard {
+                buttons,
                 rect: Rect::new(x, y, card_w, card_h),
                 title,
                 meta,
@@ -282,6 +322,41 @@ pub(crate) fn compute(
                 status_is_error,
             });
             y += card_h + CARD_GAP;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        for (i, backup) in backups.iter().enumerate() {
+            if app.extensions.entries.iter().any(|e| e.id == backup.id) {
+                continue;
+            }
+            let label = t!("plugin-backup-source");
+            let bw = measure(FontKind::Ui, small_size, label) + 12.;
+            let badge = Rect::new(x + card_w - CARD_PAD_X - bw, y + CARD_PAD_Y, bw, PILL_H);
+            let meta = Rect::new(x + CARD_PAD_X, y + CARD_PAD_Y + 24., inner_w, 18.);
+            let buttons = action_row(
+                &[(
+                    SettingsPart::Plugin(PluginAction::Restore(i)),
+                    t!("plugin-restore"),
+                )],
+                meta,
+                small_size,
+                busy,
+                &mut parts,
+                measure,
+            );
+            let h = buttons.last().map_or(meta.bottom(), |b| b.rect.bottom()) - y + CARD_PAD_Y;
+            items.push(ExtItemCard {
+                buttons,
+                rect: Rect::new(x, y, card_w, h),
+                title: backup.id.clone(),
+                meta: t!("plugin-removed-note").to_owned(),
+                tier_badge: (label, badge),
+                desc_lines: Vec::new(),
+                desc_top: meta.bottom(),
+                toggle: None,
+                status_note: None,
+                status_is_error: false,
+            });
+            y += h + CARD_GAP;
         }
         y -= CARD_GAP;
     }
@@ -295,4 +370,37 @@ pub(crate) fn compute(
         body,
         parts,
     }
+}
+
+fn action_row(
+    actions: &[(SettingsPart, &'static str)],
+    above: Rect,
+    size: f32,
+    busy: bool,
+    parts: &mut Vec<(Rect, SettingsPart)>,
+    measure: &mut dyn FnMut(FontKind, f32, &str) -> f32,
+) -> Vec<ExtActionButton> {
+    let mut x = above.x;
+    let mut y = above.bottom() + 12.;
+    let mut buttons = Vec::new();
+    for &(part, label) in actions {
+        let width = (measure(FontKind::Ui, size, label) + 24.).min(above.w);
+        if x > above.x && x + width > above.right() {
+            x = above.x;
+            y += ACTION_BTN_H + BTN_GAP;
+        }
+        let rect = Rect::new(x, y, width, ACTION_BTN_H);
+        let enabled = !busy;
+        if enabled {
+            parts.push((rect, part));
+        }
+        buttons.push(ExtActionButton {
+            part,
+            rect,
+            label,
+            enabled,
+        });
+        x = rect.right() + BTN_GAP;
+    }
+    buttons
 }

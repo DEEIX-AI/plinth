@@ -9,6 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod management;
+pub use management::{Backup, Change, Preview, backups};
+
+#[derive(Debug)]
 struct Staging {
     path: PathBuf,
     moved: bool,
@@ -26,7 +30,10 @@ impl Staging {
 
     fn reserve(root: &Path, prefix: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        for n in 0..128 {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        for _ in 0..128 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!(".{prefix}-{}-{n}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(path),
@@ -237,12 +244,23 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
 /// 目标冲突、清单不兼容、文件不可读或写入失败时返回错误。
 pub fn install(source: &Path, root: &Path) -> Result<Package, String> {
     let (staging, package) = prepare(source, root)?;
-    let dest = root.join(&package.manifest.id);
+    let _lock = lock_packages(root)?;
+    commit_install(staging, root, &package.manifest.id)?;
+    Ok(package)
+}
+
+fn lock_packages(root: &Path) -> Result<plinth_config::WorkspaceLock, String> {
+    plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "another plugin operation is in progress".to_string())
+}
+
+fn commit_install(staging: Staging, root: &Path, id: &str) -> Result<(), String> {
+    let dest = root.join(id);
     if fs::symlink_metadata(&dest).is_ok() {
         return Err(format!("{} already exists", dest.display()));
     }
-    staging.commit(&dest).map_err(|e| e.to_string())?;
-    Ok(package)
+    staging.commit(&dest).map_err(|e| e.to_string())
 }
 
 /// 从扫描目录移出插件，返回可手动恢复的备份路径。
@@ -251,6 +269,11 @@ pub fn install(source: &Path, root: &Path) -> Result<Package, String> {
 ///
 /// 标识无效、目录与清单不匹配或移动失败时返回错误。
 pub fn remove(id: &str, root: &Path) -> Result<PathBuf, String> {
+    let _lock = lock_packages(root)?;
+    move_to_backup(id, root)
+}
+
+fn installed_header(id: &str, root: &Path) -> Result<plinth_config::Json, String> {
     if !valid_id(id) || id.starts_with('.') {
         return Err("invalid plugin id".into());
     }
@@ -268,6 +291,12 @@ pub fn remove(id: &str, root: &Path) -> Result<PathBuf, String> {
     if header.get("id").and_then(plinth_config::Json::as_str) != Some(id) {
         return Err(format!("directory does not belong to plugin {id}"));
     }
+    Ok(header)
+}
+
+fn move_to_backup(id: &str, root: &Path) -> Result<PathBuf, String> {
+    installed_header(id, root)?;
+    let dir = root.join(id);
     let backup = Staging::reserve(root, "removed")?;
     let dest = backup.join(id);
     if let Err(e) = fs::rename(dir, &dest) {
@@ -287,8 +316,14 @@ pub fn update(id: &str, source: &Path, root: &Path) -> Result<(Package, PathBuf)
     if package.manifest.id != id {
         return Err(format!("expected {id}, found {}", package.manifest.id));
     }
+    let _lock = lock_packages(root)?;
+    let backup = commit_update(staging, root, id)?;
+    Ok((package, backup))
+}
+
+fn commit_update(staging: Staging, root: &Path, id: &str) -> Result<PathBuf, String> {
     let dest = root.join(id);
-    let backup = remove(id, root)?;
+    let backup = move_to_backup(id, root)?;
     if let Err(e) = staging.commit(&dest) {
         if fs::symlink_metadata(&dest).is_ok() || fs::rename(&backup, &dest).is_err() {
             return Err(format!(
@@ -298,7 +333,7 @@ pub fn update(id: &str, source: &Path, root: &Path) -> Result<(Package, PathBuf)
         }
         return Err(e.to_string());
     }
-    Ok((package, backup))
+    Ok(backup)
 }
 
 /// 在隔离的临时目录中浅克隆 HTTPS 仓库，只将根目录插件交给本地安装流程。

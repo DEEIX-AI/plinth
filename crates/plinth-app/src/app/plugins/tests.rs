@@ -1,7 +1,7 @@
 //! 离屏命令面板与真实子进程。测试包、授权记录和文档都在临时目录内。
 use super::*;
 use crate::app::lifecycle::alert::AlertPart;
-use crate::app::snapshot::{blank_app, click, paint, sample_folder};
+use crate::app::snapshot::{blank_app, click, paint, sample_folder, shoot};
 use std::{
     fs,
     time::{Duration, Instant},
@@ -729,4 +729,208 @@ fn snippet_language_filters_palette_and_slash_and_switching_ends_mirrors() {
     app.activate_tab(tab);
     assert!(app.plugin_runs.snippet.is_none());
     assert!(!app.editor.active().unwrap().has_cursors());
+}
+
+fn manager(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let root = dir.join("extensions");
+    fs::create_dir_all(&root).unwrap();
+    let mut app = blank_app(false);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.extensions.test_root = Some(root.clone());
+    app.config.experimental_extensions = Some(true);
+    app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
+    app.settings.motion = None;
+    app.sync_extensions();
+    paint(&mut app);
+    (app, root)
+}
+
+fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
+    paint(app);
+    let view = app.extensions_layout(app.settings_layout().body);
+    let r = view
+        .parts
+        .iter()
+        .find(|(_, p)| *p == crate::layout::SettingsPart::Plugin(action))
+        .expect("available plugin action")
+        .0;
+    assert!(
+        view.body.contains(r.x + r.w / 2., r.y + r.h / 2.),
+        "{action:?} {r:?} {:?}",
+        view.body
+    );
+    click(app, (r.x + r.w / 2., r.y + r.h / 2.));
+}
+
+#[test]
+fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("plugin-desktop-install");
+    let local = root.parent().unwrap().join("本机 示例");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("plugin.json"), FORMAT).unwrap();
+    let archive = local.with_extension("zip");
+    fs::write(&archive, plinth_plugin::pack(&local).unwrap()).unwrap();
+    manage_click(&mut app, Install);
+    assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 4);
+    shoot(&mut app, "plugin-package-source");
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.on_picked(
+        crate::app::Pick::PluginPackage {
+            folder: false,
+            target: None,
+        },
+        Some(archive.clone()),
+    );
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(
+        detail.contains("test.words") && detail.contains("1.0.0") && detail.contains("tr"),
+        "{detail}"
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    app.prepare_local_plugin(None, archive);
+    approve(&mut app);
+    assert!(!app.extensions.entries[0].enabled);
+    manage_click(&mut app, Permissions(0));
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains("tr"));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.toggle_extension(0);
+    approve(&mut app);
+    assert!(app.extensions.entries[0].enabled);
+    manage_click(&mut app, Update(0));
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("test.words")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    fs::write(local.join("plugin.json"), FORMAT.replace("1.0.0", "2.0.0")).unwrap();
+    app.on_picked(
+        crate::app::Pick::PluginPackage {
+            folder: true,
+            target: Some("test.words".into()),
+        },
+        Some(local.clone()),
+    );
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("1.0.0 → 2.0.0")
+    );
+    approve(&mut app);
+    assert!(!app.extensions.entries[0].enabled);
+    assert_eq!(app.extensions.entries[0].version, "2.0.0");
+    manage_click(&mut app, Restore(0));
+    approve(&mut app);
+    assert_eq!(app.extensions.entries[0].version, "1.0.0");
+    assert!(!app.extensions.entries[0].enabled);
+    manage_click(&mut app, Remove(0));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(root.join("test.words").is_dir());
+    manage_click(&mut app, Remove(0));
+    approve(&mut app);
+    assert!(app.extensions.entries.is_empty());
+    manage_click(&mut app, Restore(0));
+    approve(&mut app);
+    assert_eq!(app.extensions.entries[0].version, "1.0.0");
+    assert!(!app.extensions.entries[0].enabled);
+}
+
+#[test]
+fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
+    use crate::layout::{PluginAction, SettingsPart};
+    let (mut app, root) = manager("plugin-desktop-guard");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/notebook");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(880., 710., 2.);
+    app.relayout();
+    let focus = app.focus;
+    app.plugin_source(None, 2);
+    assert!(app.settings.open);
+    shoot(&mut app, "plugin-repository");
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    dialog.name.set_text("https://user:secret@example.org/repo");
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("https://example.org/repo");
+    assert!(
+        app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    let cancel = app.dialog_layout().cancel;
+    click(
+        &mut app,
+        (cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(app.settings.open && app.focus == focus);
+    app.prepare_local_plugin(None, source.clone());
+    app.config.experimental_extensions = Some(false);
+    approve(&mut app);
+    assert!(!root.join("example.notebook").exists());
+    app.config.experimental_extensions = Some(true);
+    app.prepare_local_plugin(None, source.clone());
+    approve(&mut app);
+    assert!(app.extensions.entries[0].enabled);
+    assert_eq!(app.extensions.themes.len(), 1);
+    app.prepare_local_plugin(None, source.with_file_name("git-status"));
+    shoot(&mut app, "plugin-package-preview");
+    approve(&mut app);
+    assert_eq!(app.extensions.entries.len(), 2);
+    app.clear_flash();
+    shoot(&mut app, "plugin-manager");
+    app.prepare_local_plugin(
+        Some("example.notebook".into()),
+        source.with_file_name("git-status"),
+    );
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("example.notebook")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let body = plinth_render::Rect::new(0., 0., 320., 1100.);
+    let view = app.extensions_layout(body);
+    assert!(
+        view.parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(PluginAction::Install))
+    );
+    for (r, _) in &view.parts {
+        assert!(r.x >= body.x && r.right() <= body.right());
+    }
+    app.plugin_runs.transferring = true;
+    assert!(
+        !app.extensions_layout(body)
+            .parts
+            .iter()
+            .any(|(_, p)| matches!(p, SettingsPart::Plugin(_)))
+    );
+    app.plugin_runs.transferring = false;
+    app.set_experimental_extensions(false);
+    app.manage_plugin(PluginAction::Install);
+    assert!(app.overlays.alert.is_none());
+    assert!(app.extensions.entries.is_empty());
 }

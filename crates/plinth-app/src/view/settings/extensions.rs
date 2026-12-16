@@ -1,6 +1,6 @@
 //! 设置中的「扩展 (Beta)」页绘制：概览工具条、已安装扩展列表与启停开关。
 
-use plinth_i18n::t;
+use crate::layout::{PluginAction, SettingsPart};
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
 use super::widgets::{self, BadgeTone};
@@ -24,8 +24,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     let max_scroll = layout.max_scroll();
 
     draw_overview(app, frame, &layout.overview, body);
-    if let Some((rect, lines, desc_top)) = &layout.empty_card {
-        draw_empty_card(app, frame, *rect, lines, *desc_top, body);
+    if let Some((rect, title, lines, desc_top)) = &layout.empty_card {
+        draw_empty_card(app, frame, *rect, title, lines, *desc_top, body);
     }
     for card in &layout.items {
         draw_item_card(app, frame, card, body);
@@ -79,27 +79,7 @@ fn draw_overview(
         clip,
     );
 
-    widgets::badge(
-        app,
-        frame,
-        card.badge.1,
-        card.badge.0,
-        BadgeTone::Neutral,
-        clip,
-    );
-
-    for btn in &card.buttons {
-        widgets::button_sized(
-            app,
-            frame,
-            btn.rect,
-            btn.label,
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
-            clip,
-        );
-    }
+    draw_actions(app, frame, &card.buttons, clip);
 
     for (i, line) in card.desc_lines.iter().enumerate() {
         let row = Rect::new(
@@ -137,6 +117,7 @@ fn draw_empty_card(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
+    title: &str,
     lines: &[String],
     desc_top: f32,
     clip: Rect,
@@ -152,7 +133,7 @@ fn draw_empty_card(
         app,
         app.fonts.ui,
         (title_row.x, title_row),
-        t!("settings-extensions-empty-title"),
+        title,
         widgets::title_color(p),
         clip,
     );
@@ -182,15 +163,22 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
     );
     let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
     let title_baseline = baseline_in(title_row, metrics.ascent, metrics.descent);
+    let title_w = (card.tier_badge.1.x - title_row.x - 6.).max(0.);
+    let ellipsize_title = ellipsize(frame, &card.title, app.fonts.ui, title_w);
     frame.text_faux(
         FontKind::Ui,
         BOLD,
         app.fonts.ui,
         title_row.x,
         title_baseline,
-        &card.title,
+        &ellipsize_title,
         widgets::title_color(p),
-        clip,
+        Rect::new(
+            clip.x,
+            clip.y,
+            (card.tier_badge.1.x - clip.x - 6.).max(0.).min(clip.w),
+            clip.h,
+        ),
     );
 
     widgets::badge(
@@ -212,9 +200,8 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
         card.rect.w - CARD_PAD_X * 2.0,
         18.0,
     );
-    ui_text_small(
-        frame, app, meta_row.x, meta_row, &card.meta, p.text_dim, clip,
-    );
+    let meta = ellipsize(frame, &card.meta, app.fonts.ui_small, meta_row.w);
+    ui_text_small(frame, app, meta_row.x, meta_row, &meta, p.text_dim, clip);
 
     let desc_color = if card.status_is_error {
         p.error
@@ -234,5 +221,32 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
             SETTINGS_DESC_LINE,
         );
         ui_text_small(frame, app, row.x, row, line, color, clip);
+    }
+    draw_actions(app, frame, &card.buttons, clip);
+}
+
+fn draw_actions(
+    app: &App,
+    frame: &mut Frame<'_>,
+    buttons: &[crate::layout::settings::extensions::ExtActionButton],
+    clip: Rect,
+) {
+    for btn in buttons {
+        let role = match btn.part {
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPart::Plugin(PluginAction::Install) => ButtonRole::Primary,
+            SettingsPart::Plugin(PluginAction::Remove(_)) => ButtonRole::Destructive,
+            _ => ButtonRole::Normal,
+        };
+        widgets::button_sized(
+            app,
+            frame,
+            btn.rect,
+            btn.label,
+            app.fonts.ui_small,
+            role,
+            btn.enabled,
+            clip,
+        );
     }
 }

@@ -561,6 +561,14 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
             #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginSource(target, index) => self.plugin_source(target, index),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginPrepared(result) => self.review_plugin_change(result),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginApproved(change) => self.apply_plugin_change(*change),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginFinished(result) => self.finish_plugin_change(result),
+            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginDecision(n, yes) => self.plugin_decision(n, yes),

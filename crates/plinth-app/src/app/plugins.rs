@@ -8,6 +8,7 @@ use plinth_i18n::t;
 use plinth_plugin::commands::{self, Context, Invocation};
 use plinth_plugin::fields::{Field, Values};
 mod language;
+mod manager;
 mod snippets;
 use plinth_plugin::tools::Operation;
 mod controls;
@@ -22,6 +23,7 @@ mod tests;
 
 #[derive(Default)]
 pub(super) struct Runs {
+    transferring: bool,
     number: u64,
     task: Option<Task>,
     form: Option<forms::Draft>,

@@ -91,6 +91,8 @@ impl QuestionView {
 /// 表单对话框是哪一种。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginRepository(Option<String>),
     /// 本机插件的单步输入，编号用于拒绝上一轮的迟到提交。
     #[cfg(not(target_arch = "wasm32"))]
     Plugin {
@@ -122,6 +124,18 @@ impl FormKind {
     /// 返回对话框的标题、只读项与输入框描述。
     pub(crate) fn view(&self) -> QuestionView {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::PluginRepository(_) => QuestionView {
+                title: t!("plugin-source-git").to_owned(),
+                values: vec![QuestionValue {
+                    label: t!("plugin-field-hint"),
+                    text: t!("plugin-git-hint").to_owned(),
+                }],
+                inputs: vec![QuestionInput {
+                    label: t!("plugin-git-url"),
+                    placeholder: "https://example.org/author/plugin.git",
+                }],
+            },
             #[cfg(not(target_arch = "wasm32"))]
             FormKind::Plugin { title, detail, .. } => QuestionView {
                 title: title.clone(),
@@ -188,10 +202,17 @@ impl App {
             self.close_prompt();
         }
         self.finish_name_input();
-        self.close_settings();
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_settings = matches!(kind, FormKind::PluginRepository(_)) && self.settings.open;
+        #[cfg(target_arch = "wasm32")]
+        let in_settings = false;
+        if !in_settings {
+            self.close_settings();
+        }
         self.ime.field_preedit.clear();
 
         let back = match self.focus {
+            focus if in_settings => focus,
             focus @ (Focus::Editor | Focus::Tree | Focus::Terminal) => focus,
             _ => Focus::Editor,
         };
@@ -242,6 +263,11 @@ impl App {
     pub(crate) fn form_plan(&self, dialog: &FormDialog) -> FormPlan {
         match &dialog.kind {
             #[cfg(not(target_arch = "wasm32"))]
+            FormKind::PluginRepository(_) => FormPlan {
+                confirm: t!("plugin-inspect"),
+                enabled: plinth_config::plugin::valid_git_url(dialog.name.text().trim()),
+            },
+            #[cfg(not(target_arch = "wasm32"))]
             FormKind::Plugin { .. } => FormPlan {
                 confirm: t!("plugin-field-next"),
                 enabled: true,
@@ -275,6 +301,12 @@ impl App {
             return;
         }
         match dialog.kind.clone() {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::PluginRepository(target) => {
+                let url = dialog.name.text().trim().to_owned();
+                self.close_form_dialog();
+                self.prepare_git_plugin(target, url);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             FormKind::Plugin { number, .. } => {
                 self.plugin_submit(number, dialog.name.text().to_owned())

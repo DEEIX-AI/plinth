@@ -35,8 +35,8 @@ pub use fonts::FontSubpageLayout;
 pub(crate) use geometry::SettingsMeasure;
 #[allow(unused_imports)]
 pub use geometry::{
-    SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines, description_room,
-    settings_thumb, settings_track,
+    PluginAction, SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines,
+    description_room, settings_thumb, settings_track,
 };
 pub use keys::*;
 pub use meta::*;

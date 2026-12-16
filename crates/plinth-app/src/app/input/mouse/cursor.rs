@@ -295,6 +295,7 @@ impl App {
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_)
+                    | SettingsPart::Plugin(_)
                     | SettingsPart::FontChainToggle
                     | SettingsPart::FontChainReset
                     | SettingsPart::FontChainUp(_)

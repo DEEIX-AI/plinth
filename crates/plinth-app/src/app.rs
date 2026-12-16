@@ -147,6 +147,18 @@ pub enum UserEvent {
     #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
     ExtensionFilesChanged,
+    /// 选择本机目录、压缩包或 Git 源。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginSource(Option<String>, usize),
+    /// 已校验的副本和实际来源。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginPrepared(Result<(Box<plinth_plugin::Change>, String), String>),
+    /// 单次确认后提交暂存的副本。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginApproved(Box<plinth_plugin::Change>),
+    /// 文件系统操作完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginFinished(Result<String, String>),
     /// 用户同意启用指定版本的本机插件。
     #[cfg(not(target_arch = "wasm32"))]
     PluginGrant(String, String),
