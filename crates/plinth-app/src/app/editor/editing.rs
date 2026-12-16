@@ -475,9 +475,12 @@ impl App {
             if let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) {
                 let end = sel.range.end.min(rope.len_bytes());
                 let text = rope.byte_slice(sel.range.start..end).to_string();
-                if let Some(tsv) =
-                    plinth_preview::markdown::cells::copy_cells(&text, sel.rows(), sel.cols())
-                    && self.clipboard.set_text(tsv, false)
+                if let Some(tsv) = plinth_preview::markdown::cells::copy_cells(
+                    self.markdown_parse_options(),
+                    &text,
+                    sel.rows(),
+                    sel.cols(),
+                ) && self.clipboard.set_text(tsv, false)
                 {
                     self.flash(t!("editor-selection-copied"));
                 }

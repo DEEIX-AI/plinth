@@ -501,7 +501,7 @@ pub fn markdown_links_with_options(
         } else if escape_url {
             percent_encode_link_path(&link_path(doc_dir, root, file))
         } else {
-            escape_link_path(&link_path(doc_dir, root, file))
+            escape_link_path(&link_path(doc_dir, root, file), "")
         };
         text.push_str(&target);
         text.push(')');
@@ -514,7 +514,7 @@ pub fn markdown_links_with_options(
 
 /// 链接、图片里指向 `file` 的地址：写法同 [`markdown_links`]，需要时用 `<…>` 括起来。
 pub fn link_target(doc_dir: Option<&Path>, root: Option<&Path>, file: &Path) -> String {
-    escape_link_path(&link_path(doc_dir, root, file))
+    escape_link_path(&link_path(doc_dir, root, file), "")
 }
 
 /// 按路径风格 `style` 格式化并转义图片或附件链接目标（必要时附带 `<…>`）。
@@ -539,7 +539,7 @@ pub fn format_link_target_escaped(
     if escape_url {
         percent_encode_link_path(&raw)
     } else {
-        escape_link_path(&raw)
+        escape_link_path(&raw, "")
     }
 }
 
@@ -634,13 +634,15 @@ fn escape_brackets(text: &str) -> String {
     text.replace('[', "\\[").replace(']', "\\]")
 }
 
-/// 按 `CommonMark` 的规则写出链接目标：含空白、控制字符、以 `<` 开头或括号不配对时用 `<…>`
-/// 括起来（其中的 `<`、`>` 加反斜杠），否则原样写出。
-fn escape_link_path(path: &str) -> String {
-    if needs_brackets(path) {
-        format!("<{}>", path.replace('<', "\\<").replace('>', "\\>"))
+/// 先编码磁盘路径中的分隔符，再附上原样的查询和锚点。尖括号只解决 Markdown 语法，
+/// 不能阻止 URL 解析器把文件名里的 `#`、`?` 或 `%20` 解释成其他含义。
+fn escape_link_path(path: &str, suffix: &str) -> String {
+    let mut dest = plinth_core::percent::encode_path_delimiters(path);
+    dest.push_str(suffix);
+    if needs_brackets(&dest) {
+        format!("<{}>", dest.replace('<', "\\<").replace('>', "\\>"))
     } else {
-        path.to_owned()
+        dest
     }
 }
 

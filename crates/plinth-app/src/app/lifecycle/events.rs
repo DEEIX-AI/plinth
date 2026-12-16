@@ -680,6 +680,8 @@ impl App {
                     self.run_menu_command(command);
                 }
             }
+            UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
+            UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {

@@ -66,40 +66,10 @@ pub fn extract_references(text: &str) -> impl Iterator<Item = NoteReference> + '
         .map(|(r, _)| r)
 }
 
-/// 定位可改写的链接与图片。内联地址范围从 `](` 开始，引用式链接返回生效的定义，
-/// 双链返回整段。导航与反向链接仍使用正文中的每个引用位置。
-pub fn rewrite_targets(text: &str) -> impl Iterator<Item = NoteReference> + '_ {
-    let stream = crate::math_source::rewrite_events(text, crate::options());
-    let mut seen = std::collections::HashSet::new();
-    let mut open: Vec<(NoteReference, LinkType)> = Vec::new();
-    let mut last_end = 0;
-    events_stream(stream, text, true).filter_map(move |(event, source)| {
-        let previous_end = std::mem::replace(&mut last_end, source.end);
-        if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
-            let (mut r, link_type) = open.pop()?;
-            match link_type {
-                LinkType::Inline => {
-                    // 从最后一个子事件之后找分隔符，跳过标签中的代码示例和嵌套图片。
-                    let tail = text.get(previous_end..source.end)?;
-                    r.source.start = previous_end + tail.find("](")?;
-                }
-                LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => {
-                    if !seen.insert(r.source.start) {
-                        return None;
-                    }
-                }
-                LinkType::WikiLink { .. } => {}
-                _ => return None,
-            }
-            return Some(r);
-        }
-        if let Some(pair) = reference((event, source)) {
-            last_end = pair.0.source.start; // 空标签没有子事件。
-            open.push(pair);
-        }
-        None
-    })
-}
+mod destinations;
+pub use destinations::{
+    Destination, DestinationSyntax, RewriteScope, extract_raw_targets, rewrite_targets,
+};
 
 fn reference((event, source): (Event<'_>, Range<usize>)) -> Option<(NoteReference, LinkType)> {
     let (kind, link_type, dest_url) = match event {
@@ -173,35 +143,6 @@ pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
         }
         _ => None,
     })
-}
-
-/// 提取正文中所有 Markdown 链接、图片与 HTML 原始块片段，供附件引用扫描复用。
-pub fn extract_raw_targets(text: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    for (event, _) in events(text, crate::options()) {
-        match event {
-            Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) => {
-                targets.push(dest_url.into_string());
-            }
-            Event::Html(raw) | Event::InlineHtml(raw) => {
-                let lower = raw.to_ascii_lowercase();
-                let mut offset = 0;
-                while let Some(pos) = lower[offset..].find("<img") {
-                    let start = offset + pos;
-                    let Some(rel_end) = raw[start..].find('>') else {
-                        break;
-                    };
-                    let tag = &raw[start..=start + rel_end];
-                    if let Some(src) = crate::html::attribute(tag, "src") {
-                        targets.push(src);
-                    }
-                    offset = start + rel_end + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    targets
 }
 
 /// Share the Markdown event stream with the renderer, including its legacy standalone `[[TOC]]` marker.

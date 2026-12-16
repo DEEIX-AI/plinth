@@ -401,7 +401,7 @@ fn is_heading(name: &str) -> bool {
 }
 
 // A quoted attribute can contain `>`, including in a multiline tag.
-fn tag_end(tag: &str) -> Option<usize> {
+pub(super) fn tag_end(tag: &str) -> Option<usize> {
     let mut quote = None;
     for (index, byte) in tag.bytes().enumerate() {
         match quote {
@@ -416,29 +416,44 @@ fn tag_end(tag: &str) -> Option<usize> {
 
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。
 pub(super) fn attribute(tag: &str, key: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find(key) {
-        let at = from + i;
-        from = at + key.len();
-        // 属性名前面必须是空白，后面（跳过空白）必须是 `=`。
-        if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
-            continue;
+    attribute_range(tag, key).map(|range| decode_entities(&tag[range]))
+}
+
+/// Locate the exact source bytes so a path edit cannot touch another attribute or its quotes.
+pub(super) fn attribute_range(tag: &str, key: &str) -> Option<std::ops::Range<usize>> {
+    let mut rest = &tag[tag.find(char::is_whitespace)?..];
+    loop {
+        rest = rest.trim_start();
+        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '=' | '/' | '>'))?;
+        if end == 0 {
+            return None;
         }
-        let Some(value) = tag[from..].trim_start().strip_prefix('=') else {
+        let name = &rest[..end];
+        rest = rest[end..].trim_start();
+        let Some(after) = rest.strip_prefix('=') else {
             continue;
         };
-        let value = value.trim_start();
-        let value = match value.chars().next() {
-            Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or_default(),
-            _ => value
-                .split(|c: char| c.is_whitespace() || c == '/')
-                .next()
-                .unwrap_or_default(),
+        rest = after.trim_start();
+        let start = tag.len() - rest.len();
+        let (start, value) = match rest.chars().next()? {
+            quote @ ('"' | '\'') => {
+                let (value, tail) = rest[1..].split_once(quote)?;
+                rest = tail;
+                (start + 1, value)
+            }
+            _ => {
+                let end = rest
+                    .find(|ch: char| ch.is_whitespace() || ch == '>')
+                    .unwrap_or(rest.len());
+                let (value, tail) = rest.split_at(end);
+                rest = tail;
+                (start, value)
+            }
         };
-        return Some(decode_entities(value));
+        if name.eq_ignore_ascii_case(key) {
+            return Some(start..start + value.len());
+        }
     }
-    None
 }
 
 /// 把 HTML 里的连续空白（包括换行）合成一个空格。
@@ -469,6 +484,8 @@ fn collapse(text: &str) -> String {
 pub fn named_entity(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
+        "num" => '#',
+        "quest" => '?',
         "lt" => '<',
         "gt" => '>',
         "quot" => '"',

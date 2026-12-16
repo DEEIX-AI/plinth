@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::percent::{decode, encode_link_path};
-use plinth_markdown::note_links::{LinkSyntax, NoteReference, rewrite_targets};
+use plinth_markdown::note_links::{Destination, DestinationSyntax, RewriteScope, rewrite_targets};
 
 /// 根据 `from_canon -> to_canon` 的移动改写单篇笔记中的双链与相对链接，无变化时返回 `None`。
 pub fn rewrite_relocated_note_text(
@@ -20,9 +20,9 @@ pub fn rewrite_relocated_note_text(
         rebase(note_path, to_canon, from_canon).unwrap_or_else(|| note_path.to_path_buf());
     let mut edits = Vec::new();
 
-    for r in rewrite_targets(text) {
+    for r in rewrite_targets(text, RewriteScope::Document) {
         let edit = match r.syntax {
-            LinkSyntax::Wiki => rewrite_wiki_reference(
+            DestinationSyntax::Wiki => rewrite_wiki_reference(
                 &text[r.source.clone()],
                 root_canon,
                 &old_note_path,
@@ -32,7 +32,8 @@ pub fn rewrite_relocated_note_text(
                 dir_move,
             )
             .map(|value| (r.source, value)),
-            LinkSyntax::Markdown => rewrite_markdown_reference(
+            DestinationSyntax::Html => continue,
+            DestinationSyntax::Markdown => rewrite_markdown_reference(
                 text,
                 &r,
                 &old_note_path,
@@ -175,15 +176,14 @@ fn rewrite_wiki_reference(
 
 fn rewrite_markdown_reference(
     text: &str,
-    reference: &NoteReference,
+    reference: &Destination,
     old_note_path: &Path,
     new_note_path: &Path,
     from: &Path,
     to: &Path,
 ) -> Option<(Range<usize>, String)> {
     // 解析器已处理 Markdown 反斜杠和实体转义，再做 URI 解码才能定位到磁盘文件。
-    let target = reference.target.as_str();
-    let raw_path = target.split(['?', '#']).next()?;
+    let raw_path = reference.url_path();
     if raw_path.is_empty() || raw_path.contains(':') {
         return None;
     }
@@ -218,93 +218,11 @@ fn rewrite_markdown_reference(
     }
 
     // 只替换路径。标题、查询串、锚点和链接文字中的嵌套图片分别保留自己的源码。
-    let raw_span = &text[reference.source.clone()];
-    let dest = markdown_destination_span(raw_span)?;
-    let raw = raw_span.get(dest.clone())?;
-    let wrapped = raw.starts_with('<');
-    let inner = if wrapped {
-        raw.strip_prefix('<')?.strip_suffix('>')?
-    } else {
-        raw
-    };
-    let suffix = &target[raw_path.len()..];
-    let path = inner.strip_suffix(suffix).or_else(|| {
-        // 查询串中可能有尚未反转义的 `&amp;` 等实体。
-        inner.split_once(['?', '#']).map(|(path, _)| path)
-    })?;
-    let start = reference.source.start + dest.start + usize::from(wrapped);
     let mut encoded = encode_link_path(&posix);
-    if wrapped && !path.contains("%20") {
+    if reference.wrapped() && !text[reference.path.clone()].contains("%20") {
         encoded = encoded.replace("%20", " ");
     }
-    Some((start..start + path.len(), encoded))
-}
-
-fn markdown_destination_span(raw_span: &str) -> Option<Range<usize>> {
-    let bytes = raw_span.as_bytes();
-    let definition = raw_span.starts_with('[');
-    let mut i = if definition {
-        // 定义标签可以含有反斜杠转义的右方括号。
-        let mut end = 1;
-        while let Some(&b) = bytes.get(end) {
-            match b {
-                b'\\' => end += 2,
-                b']' => break,
-                _ => end += 1,
-            }
-        }
-        raw_span.get(end..)?.strip_prefix("]:")?;
-        end + 2
-    } else {
-        raw_span.strip_prefix("](")?;
-        2
-    };
-    // 引用定义允许目标另起一行。块引用的续行还会带有一个或多个 `>`。
-    let mut continuation = false;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\r' | b'\n' => continuation = true,
-            b' ' | b'\t' => {}
-            b'>' if definition && continuation => {}
-            _ => break,
-        }
-        i += 1;
-    }
-    let start = i;
-    if bytes.get(i) == Some(&b'<') {
-        i += 1;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\\' => i += 2,
-                b'>' => {
-                    i += 1;
-                    return Some(start..i);
-                }
-                _ => i += 1,
-            }
-        }
-        return None;
-    }
-    let mut paren_depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'(' => {
-                paren_depth += 1;
-                i += 1;
-            }
-            b')' => {
-                if paren_depth == 0 {
-                    break;
-                }
-                paren_depth -= 1;
-                i += 1;
-            }
-            b if b.is_ascii_whitespace() => break,
-            _ => i += 1,
-        }
-    }
-    (i > start).then_some(start..i)
+    Some((reference.path.clone(), encoded))
 }
 
 fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {

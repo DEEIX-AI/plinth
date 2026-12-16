@@ -32,6 +32,8 @@ pub struct LiveLeaf {
     pub prose: bool,
     /// 是否为表格叶子块。
     pub table: bool,
+    /// Same grammar that produced the visible cells in this leaf.
+    pub parse_options: plinth_markdown::ParseOptions,
     /// 光标当前行是否为叶子块内的空白行。
     pub blank: bool,
     /// 光标在原文中的字节偏移。
@@ -429,6 +431,7 @@ impl<'a> SourceBridge<'a> {
             range,
             leaf,
             parsed_end: found.range.end,
+            parse_options: self.parsed.parse_options,
             revision: self.revision,
             prose,
             table,

@@ -266,7 +266,7 @@ pub fn inline_format_available_in(
                 let (a, b) = (rope.char_to_byte(a) - start, rope.char_to_byte(b) - start);
                 let text = line_text(rope, line);
                 !cells::is_delimiter(&text)
-                    && cells::cells(&text)
+                    && cells::cells(leaf.parse_options, &text)
                         .into_iter()
                         .any(|c| c.segment.start <= a && b <= c.segment.end)
             }

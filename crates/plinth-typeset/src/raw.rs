@@ -496,7 +496,7 @@ impl Cx<'_, '_> {
                 }
             } else if !line.trim().is_empty() {
                 if here {
-                    let cells = cells::cells(line);
+                    let cells = cells::cells(raw.parse_options, line);
                     if cells.is_empty() {
                         return None;
                     }

@@ -681,7 +681,7 @@ pub fn visible_position(
         let clamp_to_header_end = || {
             line.checked_sub(1).and_then(|prev| {
                 let prev_line = crate::mapping::line_text(rope, prev);
-                plinth_markdown::cells::cells(&prev_line)
+                plinth_markdown::cells::cells(md.parse_options, &prev_line)
                     .last()
                     .map(|last| {
                         rope.line_to_char(prev) + prev_line[..last.content.end].chars().count()
@@ -694,7 +694,8 @@ pub fn visible_position(
                 let next_line = crate::mapping::line_text(rope, line + 1);
                 if next_byte < leaf.leaf.end
                     && !next_line.trim().is_empty()
-                    && let Some(first) = plinth_markdown::cells::cells(&next_line).first()
+                    && let Some(first) =
+                        plinth_markdown::cells::cells(md.parse_options, &next_line).first()
                 {
                     return rope.line_to_char(line + 1)
                         + next_line[..first.content.start].chars().count();

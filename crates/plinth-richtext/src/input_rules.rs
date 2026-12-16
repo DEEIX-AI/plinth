@@ -448,7 +448,7 @@ pub fn plan_table_header_enter_rule(
     {
         return None;
     }
-    let row = cells::cells(trimmed);
+    let row = cells::cells(leaf.map(|l| l.parse_options).unwrap_or_default(), trimmed);
     if row.len() < 2
         || row
             .iter()
