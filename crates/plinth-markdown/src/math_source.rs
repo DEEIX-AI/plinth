@@ -231,16 +231,40 @@ pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Opt
     })
 }
 
-enum SourceEvents<'a> {
+// 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
+struct OffsetEvents<'a, const REWRITE: bool>(pulldown_cmark::OffsetIter<'a>);
+
+impl<'a, const REWRITE: bool> Iterator for OffsetEvents<'a, REWRITE> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        use pulldown_cmark::LinkType;
+        let (event, mut range) = self.0.next()?;
+        if REWRITE
+            && let Event::Start(Tag::Link { link_type, id, .. } | Tag::Image { link_type, id, .. }) =
+                &event
+            && matches!(
+                link_type,
+                LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
+            )
+            && let Some(def) = self.0.reference_definitions().get(id)
+        {
+            range = def.span.clone();
+        }
+        Some((event, range))
+    }
+}
+
+enum SourceEvents<'a, const REWRITE: bool> {
     Direct {
-        iter: Box<pulldown_cmark::OffsetIter<'a>>,
+        iter: Box<OffsetEvents<'a, REWRITE>>,
         text: &'a str,
         single_dollar: bool,
     },
     Buffered(std::vec::IntoIter<(Event<'a>, Range<usize>)>),
 }
 
-impl<'a> Iterator for SourceEvents<'a> {
+impl<'a, const REWRITE: bool> Iterator for SourceEvents<'a, REWRITE> {
     type Item = (Event<'a>, Range<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -264,7 +288,15 @@ pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner(text, options, true, true)
+    source_events_inner::<false>(text, options, true, true)
+}
+
+/// 仅用于路径改写，链接和图片的起始事件返回包含目标地址的源码范围。
+pub(super) fn rewrite_events(
+    text: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    source_events_inner::<true>(text, options, true, true)
 }
 
 /// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
@@ -274,7 +306,7 @@ pub fn source_events_with(
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let eff = opts.effective();
-    let events = source_events_inner(
+    let events = source_events_inner::<false>(
         text,
         eff.cmark_options(),
         eff.math_single_dollar,
@@ -283,7 +315,7 @@ pub fn source_events_with(
     super::scripts::expand(text, events, eff.super_sub)
 }
 
-fn source_events_inner(
+fn source_events_inner<const REWRITE: bool>(
     text: &str,
     options: Options,
     single_dollar: bool,
@@ -293,7 +325,7 @@ fn source_events_inner(
         let mut events = Vec::new();
         for chunk in chunks {
             match chunk {
-                super::transient::Chunk::Parse(range) => events.extend(parse_events(
+                super::transient::Chunk::Parse(range) => events.extend(parse_events::<REWRITE>(
                     text,
                     range,
                     options,
@@ -311,17 +343,19 @@ fn source_events_inner(
     }
     if let Some(protected) = protect(text, options, latex_delims) {
         return SourceEvents::Buffered(
-            protected_events(text, 0, options, single_dollar, &protected).into_iter(),
+            protected_events::<REWRITE>(text, 0, options, single_dollar, &protected).into_iter(),
         );
     }
     SourceEvents::Direct {
-        iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
+        iter: Box::new(OffsetEvents::<REWRITE>(
+            Parser::new_ext(text, options).into_offset_iter(),
+        )),
         text,
         single_dollar,
     }
 }
 
-fn parse_events(
+fn parse_events<const REWRITE: bool>(
     text: &str,
     range: Range<usize>,
     options: Options,
@@ -330,10 +364,9 @@ fn parse_events(
 ) -> Vec<(Event<'_>, Range<usize>)> {
     let base = range.start;
     if let Some(protected) = protect(&text[range.clone()], options, latex_delims) {
-        return protected_events(text, base, options, single_dollar, &protected);
+        return protected_events::<REWRITE>(text, base, options, single_dollar, &protected);
     }
-    Parser::new_ext(&text[range], options)
-        .into_offset_iter()
+    OffsetEvents::<REWRITE>(Parser::new_ext(&text[range], options).into_offset_iter())
         .map(|(event, range)| {
             let range = (base + range.start)..(base + range.end);
             (filter_math_event(event, &range, text, single_dollar), range)
@@ -341,15 +374,14 @@ fn parse_events(
         .collect()
 }
 
-fn protected_events<'a>(
+fn protected_events<'a, const REWRITE: bool>(
     text: &'a str,
     base: usize,
     options: Options,
     single_dollar: bool,
     protected: &Protected,
 ) -> Vec<(Event<'a>, Range<usize>)> {
-    Parser::new_ext(&protected.text, options)
-        .into_offset_iter()
+    OffsetEvents::<REWRITE>(Parser::new_ext(&protected.text, options).into_offset_iter())
         .map(|(event, local_range)| {
             let range = (base + local_range.start)..(base + local_range.end);
             let event = protected.restore(event, &local_range, &text[range.clone()]);

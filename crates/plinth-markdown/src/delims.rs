@@ -263,7 +263,8 @@ fn paragraph_end(text: &str, from: usize) -> usize {
 /// 返回不进行定界符替换的源码区间（代码、HTML、YAML 属性头、链接/图片、已有 `$` 公式）。
 fn verbatim(text: &str, options: Options) -> Vec<Range<usize>> {
     let mut skip: Vec<Range<usize>> = Vec::new();
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    let mut events = Parser::new_ext(text, options).into_offset_iter();
+    for (event, range) in events.by_ref() {
         let event = super::math_source::filter_math_event(event, &range, text, true);
         let whole = matches!(
             event,
@@ -283,6 +284,12 @@ fn verbatim(text: &str, options: Options) -> Vec<Range<usize>> {
         if whole && !nested {
             skip.push(range);
         }
+    }
+    // 引用定义不产生正文事件，路径中的 `\(…\)` 也应和内联链接一样按转义括号处理。
+    let mut definitions = events.reference_definitions().iter().peekable();
+    if definitions.peek().is_some() {
+        skip.extend(definitions.map(|(_, def)| def.span.clone()));
+        skip.sort_unstable_by_key(|range| range.start);
     }
     skip
 }

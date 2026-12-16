@@ -61,52 +61,72 @@ pub struct NoteReference {
 
 /// Extracts inline/wiki links and images in source order, skipping code blocks, inline code, and frontmatter.
 pub fn extract_references(text: &str) -> impl Iterator<Item = NoteReference> + '_ {
-    let mut stack: Vec<(ReferenceKind, LinkSyntax, String)> = Vec::new();
-    events(text, crate::options()).filter_map(move |(event, source)| match event {
+    events(text, crate::options())
+        .filter_map(reference)
+        .map(|(r, _)| r)
+}
+
+/// 定位可改写的链接与图片。内联地址范围从 `](` 开始，引用式链接返回生效的定义，
+/// 双链返回整段。导航与反向链接仍使用正文中的每个引用位置。
+pub fn rewrite_targets(text: &str) -> impl Iterator<Item = NoteReference> + '_ {
+    let stream = crate::math_source::rewrite_events(text, crate::options());
+    let mut seen = std::collections::HashSet::new();
+    let mut open: Vec<(NoteReference, LinkType)> = Vec::new();
+    let mut last_end = 0;
+    events_stream(stream, text, true).filter_map(move |(event, source)| {
+        let previous_end = std::mem::replace(&mut last_end, source.end);
+        if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
+            let (mut r, link_type) = open.pop()?;
+            match link_type {
+                LinkType::Inline => {
+                    // 从最后一个子事件之后找分隔符，跳过标签中的代码示例和嵌套图片。
+                    let tail = text.get(previous_end..source.end)?;
+                    r.source.start = previous_end + tail.find("](")?;
+                }
+                LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => {
+                    if !seen.insert(r.source.start) {
+                        return None;
+                    }
+                }
+                LinkType::WikiLink { .. } => {}
+                _ => return None,
+            }
+            return Some(r);
+        }
+        if let Some(pair) = reference((event, source)) {
+            last_end = pair.0.source.start; // 空标签没有子事件。
+            open.push(pair);
+        }
+        None
+    })
+}
+
+fn reference((event, source): (Event<'_>, Range<usize>)) -> Option<(NoteReference, LinkType)> {
+    let (kind, link_type, dest_url) = match event {
         Event::Start(Tag::Link {
             link_type,
             dest_url,
             ..
-        }) => {
-            let syntax = match link_type {
-                LinkType::WikiLink { .. } => LinkSyntax::Wiki,
-                _ => LinkSyntax::Markdown,
-            };
-            stack.push((ReferenceKind::Link, syntax, dest_url.into_string()));
-            None
-        }
+        }) => (ReferenceKind::Link, link_type, dest_url),
         Event::Start(Tag::Image {
             link_type,
             dest_url,
             ..
-        }) => {
-            let syntax = match link_type {
+        }) => (ReferenceKind::Image, link_type, dest_url),
+        _ => return None,
+    };
+    Some((
+        NoteReference {
+            kind,
+            syntax: match link_type {
                 LinkType::WikiLink { .. } => LinkSyntax::Wiki,
                 _ => LinkSyntax::Markdown,
-            };
-            stack.push((ReferenceKind::Image, syntax, dest_url.into_string()));
-            None
-        }
-        Event::End(TagEnd::Link) => {
-            let (kind, syntax, target) = stack.pop()?;
-            Some(NoteReference {
-                kind,
-                syntax,
-                target,
-                source,
-            })
-        }
-        Event::End(TagEnd::Image) => {
-            let (kind, syntax, target) = stack.pop()?;
-            Some(NoteReference {
-                kind,
-                syntax,
-                target,
-                source,
-            })
-        }
-        _ => None,
-    })
+            },
+            target: dest_url.into_string(),
+            source,
+        },
+        link_type,
+    ))
 }
 
 /// 按源码顺序提取正文链接，排除图片、代码和文档属性。
