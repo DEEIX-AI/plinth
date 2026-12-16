@@ -136,6 +136,14 @@ impl App {
             Some(SettingsPart::FontSampleClear) => self.font_subpage_clear_sample(),
             Some(SettingsPart::FontFacet(facet)) => self.font_subpage_open_facet(facet),
             Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
+            Some(SettingsPart::FontFilters) => self.font_toggle_filters(),
+            Some(SettingsPart::FontImport) =>
+            {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !self.link.shared.font_library.borrow().importing {
+                    self.pick(crate::app::Pick::ImportFonts);
+                }
+            }
             Some(SettingsPart::FontTab(tab)) => self.font_switch_tab(tab),
             Some(SettingsPart::FontPackageAction(idx)) => self.font_package_action(idx),
             Some(SettingsPart::FontCatalogRefresh) => self.font_subpage_refresh_catalog(),

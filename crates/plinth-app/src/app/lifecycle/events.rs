@@ -692,7 +692,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(_, _) => {}
+            UserEvent::FontTransfer(_) => {}
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
             #[cfg(not(target_arch = "wasm32"))]

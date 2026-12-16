@@ -134,7 +134,7 @@ use crate::view;
 #[derive(Debug)]
 pub enum UserEvent {
     #[cfg(not(target_arch = "wasm32"))]
-    FontTransfer(usize, crate::font_library::Change),
+    FontTransfer(crate::font_library::Change),
     /// 用户主题目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ThemeFilesChanged,

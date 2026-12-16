@@ -417,6 +417,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .search_clear
             .unwrap(),
+        SettingsPart::FontFilters => layout.font_subpage_layout.as_ref().unwrap().filter_toggle,
+        SettingsPart::FontImport => layout.font_subpage_layout.as_ref().unwrap().import,
         SettingsPart::FontTab(tab) => {
             layout.font_subpage_layout.as_ref().unwrap().tab_rects[tab as usize]
         }

@@ -51,6 +51,10 @@ pub struct FontSubpageLayout {
     pub search: Rect,
     pub search_clear: Option<Rect>,
     pub refresh: Rect,
+    pub import: Rect,
+    pub filter_toggle: Rect,
+    pub browse: Option<Rect>,
+    pub empty_library: bool,
     pub sample: Rect,
     pub sample_clear: Option<Rect>,
     pub facet_rects: Vec<(FontFacet, Rect)>,
@@ -75,7 +79,7 @@ impl FontSubpageLayout {
     ) -> Self {
         let setting = state.setting;
         let reset_w = measure(t!("settings-font-reset"));
-        let refresh_w = measure(t!("settings-font-refresh"));
+
         let x = body.x + SETTINGS_PAD;
         let group_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
         let sep_x = x + SETTINGS_INSET;
@@ -88,10 +92,22 @@ impl FontSubpageLayout {
         let mut toolbar_y = y + TOOLBAR_PAD;
         let search_x = x + TOOLBAR_PAD;
         let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
-        let tab_track = Rect::new(search_x, toolbar_y, width, SETTINGS_CONTROL_H);
+        let import_w = (measure(t!("settings-font-import")) + 22.).clamp(74., 112.);
+        let import = Rect::new(
+            search_x + width - import_w,
+            toolbar_y,
+            import_w,
+            SETTINGS_CONTROL_H,
+        );
+        let tab_track = Rect::new(
+            search_x,
+            toolbar_y,
+            width - import_w - TOOLBAR_GAP,
+            SETTINGS_CONTROL_H,
+        );
         let mut tab_rects = Vec::new();
         if !crate::font_library::PACKAGES.is_empty() {
-            let cell = width / FontTab::ALL.len() as f32;
+            let cell = tab_track.w / FontTab::ALL.len() as f32;
             for i in 0..FontTab::ALL.len() {
                 tab_rects.push(Rect::new(
                     search_x + i as f32 * cell,
@@ -102,26 +118,49 @@ impl FontSubpageLayout {
             }
             toolbar_y = tab_track.bottom() + 8.0;
         }
-        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
+        let toggle_w = (measure(t!("settings-font-filters")) + 47.).clamp(78., 110.);
+        let filter_toggle = Rect::new(
+            search_x + width - toggle_w,
+            toolbar_y,
+            toggle_w,
+            SETTINGS_CONTROL_H,
+        );
         let refresh = if tab == FontTab::Local {
             Rect::new(
-                x + group_w - TOOLBAR_PAD - refresh_box_w,
+                filter_toggle.x - 6. - SETTINGS_CONTROL_H,
                 toolbar_y,
-                refresh_box_w,
+                SETTINGS_CONTROL_H,
                 SETTINGS_CONTROL_H,
             )
         } else {
             Rect::default()
         };
         let search_w = if tab == FontTab::Local {
-            (refresh.x - TOOLBAR_GAP - search_x).max(80.0)
+            refresh.x
         } else {
-            width
-        };
+            filter_toggle.x
+        } - search_x
+            - 8.;
         let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
         let search_clear =
             (!state.search.text().is_empty()).then(|| search_clear_button(search, search.right()));
-        let sample = Rect::new(search_x, search.bottom() + 8.0, width, SETTINGS_CONTROL_H);
+        let result = t!(
+            "settings-font-results",
+            count = catalog_indices.len().to_string()
+        );
+        let count_w = measure(&result) + 4.;
+        let count = Rect::new(
+            search_x + width - count_w,
+            search.bottom() + 8.,
+            count_w,
+            SETTINGS_CONTROL_H,
+        );
+        let sample = Rect::new(
+            search_x,
+            count.y,
+            (count.x - search_x - 12.).max(0.),
+            SETTINGS_CONTROL_H,
+        );
         let sample_clear = (tab != FontTab::Online && !state.sample.text().is_empty())
             .then(|| search_clear_button(sample, sample.right()));
         y = sample.bottom() + 10.0;
@@ -134,37 +173,42 @@ impl FontSubpageLayout {
         } else {
             &FontFacet::ALL[..5]
         };
-        let columns = if width >= 438.0 { facets.len() } else { 3 };
-        let cell = ((width + gap) / columns as f32 - gap).max(0.0);
-        let mut facet_rects = Vec::new();
-        for (i, &facet) in facets.iter().enumerate() {
-            if i > 0 && i % columns == 0 {
-                y += FilterLine::HEIGHT + gap;
-            }
-            let left = search_x + (i % columns) as f32 * (cell + gap);
-            facet_rects.push((facet, Rect::new(left, y, cell, FilterLine::HEIGHT)));
-        }
-        let mut line = FilterLine::new(search_x, y + FilterLine::HEIGHT + gap, width);
         let mut filter_rects = Vec::new();
-        for filter in [
-            FontFilter::Recommended,
-            FontFilter::Complete,
-            FontFilter::All,
-        ] {
-            if tab == FontTab::Online && filter == FontFilter::Complete {
-                continue;
+        let mut facet_rects = Vec::new();
+        let empty_library = tab == FontTab::Downloaded
+            && catalog_indices.is_empty()
+            && filters.is_empty()
+            && state.search.text().is_empty();
+        if empty_library {
+            y = toolbar_y + 4.;
+        } else if state.show_filters {
+            let columns = if width >= 438.0 { facets.len() } else { 3 };
+            let cell = ((width + gap) / columns as f32 - gap).max(0.0);
+
+            for (i, &facet) in facets.iter().enumerate() {
+                if i > 0 && i % columns == 0 {
+                    y += FilterLine::HEIGHT + gap;
+                }
+                let left = search_x + (i % columns) as f32 * (cell + gap);
+                facet_rects.push((facet, Rect::new(left, y, cell, FilterLine::HEIGHT)));
             }
-            if filter != FontFilter::All || !filters.is_empty() {
-                filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
+            let mut line = FilterLine::new(search_x, y + FilterLine::HEIGHT + gap, width);
+
+            for filter in [
+                FontFilter::Recommended,
+                FontFilter::Complete,
+                FontFilter::All,
+            ] {
+                if tab == FontTab::Online && filter == FontFilter::Complete {
+                    continue;
+                }
+                if filter != FontFilter::All || !filters.is_empty() {
+                    filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
+                }
             }
+            y = line.y + FilterLine::HEIGHT + 10.;
         }
-        let result = t!(
-            "settings-font-results",
-            count = catalog_indices.len().to_string()
-        );
-        let count = line.right_aligned(measure(&result) + 4.0);
-        y = count.bottom() + 10.0;
-        let custom_error_rect = if state.custom_error.is_some() {
+        let custom_error_rect = if state.custom_error.is_some() || state.import_note.is_some() {
             let err = Rect::new(x + SETTINGS_INSET, y - 4.0, sep_w, CUSTOM_ERR_H);
             y += CUSTOM_ERR_H;
             Some(err)
@@ -225,8 +269,16 @@ impl FontSubpageLayout {
         let empty_row = Rect::new(sep_x, y, sep_w, FONT_CATALOG_ROW_H);
         let mut catalog_rows = Vec::with_capacity(catalog_indices.len());
         let mut catalog_separators = Vec::new();
+        let browse = (catalog_indices.is_empty() && tab == FontTab::Downloaded).then(|| {
+            let w = (measure(t!("settings-font-browse")) + 26.).min(sep_w);
+            Rect::new(sep_x + (sep_w - w) / 2., y + 60., w, SETTINGS_CONTROL_H)
+        });
         if catalog_indices.is_empty() {
-            y += FONT_CATALOG_ROW_H;
+            y += if browse.is_some() {
+                114.
+            } else {
+                FONT_CATALOG_ROW_H
+            };
         } else {
             for (row_i, &installed_idx) in catalog_indices.iter().enumerate() {
                 if row_i > 0 {
@@ -264,6 +316,10 @@ impl FontSubpageLayout {
             search,
             search_clear,
             refresh,
+            import,
+            filter_toggle,
+            browse,
+            empty_library,
             sample,
             sample_clear,
             facet_rects,
@@ -300,29 +356,40 @@ impl FontSubpageLayout {
         if let Some(i) = self.tab_rects.iter().position(|r| r.contains(x, y)) {
             return Some(SettingsPart::FontTab(FontTab::ALL[i]));
         }
-        if self.search_clear.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::FontCatalogSearchClear);
+        if !self.tab_rects.is_empty() && self.import.contains(x, y) {
+            return Some(SettingsPart::FontImport);
         }
-        if self.search.contains(x, y) {
-            return Some(SettingsPart::FontCatalogSearch);
-        }
-        if self.sample_clear.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::FontSampleClear);
-        }
-        if self.tab != FontTab::Online && self.sample.contains(x, y) {
-            return Some(SettingsPart::FontSample);
-        }
-        if let Some(&(facet, _)) = self.facet_rects.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(SettingsPart::FontFacet(facet));
-        }
-        if self.refresh.contains(x, y) {
-            return Some(SettingsPart::FontCatalogRefresh);
-        }
-        if let Some(&(filter, _)) = self.filter_rects.iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(SettingsPart::FontCatalogFilter(filter));
+        if !self.empty_library {
+            if self.filter_toggle.contains(x, y) {
+                return Some(SettingsPart::FontFilters);
+            }
+            if self.search_clear.is_some_and(|r| r.contains(x, y)) {
+                return Some(SettingsPart::FontCatalogSearchClear);
+            }
+            if self.search.contains(x, y) {
+                return Some(SettingsPart::FontCatalogSearch);
+            }
+            if self.sample_clear.is_some_and(|r| r.contains(x, y)) {
+                return Some(SettingsPart::FontSampleClear);
+            }
+            if self.tab != FontTab::Online && self.sample.contains(x, y) {
+                return Some(SettingsPart::FontSample);
+            }
+            if let Some(&(facet, _)) = self.facet_rects.iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(SettingsPart::FontFacet(facet));
+            }
+            if self.refresh.contains(x, y) {
+                return Some(SettingsPart::FontCatalogRefresh);
+            }
+            if let Some(&(filter, _)) = self.filter_rects.iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(SettingsPart::FontCatalogFilter(filter));
+            }
         }
         if !self.scroll_body.contains(x, y) {
             return None;
+        }
+        if self.browse.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::FontTab(FontTab::Online));
         }
         if !self.chain_rows.is_empty() && self.reset_button.contains(x, y) {
             return Some(SettingsPart::FontChainReset);
@@ -387,12 +454,6 @@ impl FilterLine {
         }
         let r = Rect::new(self.x, self.y, width, Self::HEIGHT);
         self.x = r.right() + Self::GAP;
-        r
-    }
-
-    fn right_aligned(&mut self, width: f32) -> Rect {
-        let mut r = self.next(width);
-        r.x = self.left + self.width - r.w;
         r
     }
 }

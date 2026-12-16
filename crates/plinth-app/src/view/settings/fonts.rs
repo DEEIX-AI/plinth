@@ -289,47 +289,51 @@ fn draw_catalog_section(
     let p = &app.palette;
     widgets::card_surface(frame, p, sub.catalog_card, clip);
 
-    let search_focused = app.focus == Focus::FontSearch;
-    let mut search_field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
-    let caret = widgets::search_field(
-        app,
-        frame,
-        &mut search_field,
-        widgets::SearchField {
-            palette: &app.palette,
-            rect: sub.search,
-            placeholder: if sub.tab == FontTab::Online {
-                t!("settings-font-online-search")
-            } else {
-                t!("settings-font-search-placeholder")
-            },
-            focused: search_focused,
-            clear: sub.search_clear,
-            trailing_limit: sub.search.right() - 8.0,
-        },
-    );
-    app.settings.font_subpage_mut()?.search = search_field;
-    let sample_caret = if sub.tab == FontTab::Online {
-        let hint = truncate_end(
-            frame,
-            t!("settings-font-online-hint"),
-            app.fonts.ui_small,
-            sub.sample.w,
-        );
-        ui_text_small(
-            frame,
-            app,
-            sub.sample.x,
-            sub.sample,
-            &hint,
-            app.palette.text_muted,
-            clip,
-        );
+    let caret = if sub.empty_library {
         None
     } else {
-        draw_sample_field(app, frame, sub, clip)
+        let search_focused = app.focus == Focus::FontSearch;
+        let mut search_field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
+        let caret = widgets::search_field(
+            app,
+            frame,
+            &mut search_field,
+            widgets::SearchField {
+                palette: &app.palette,
+                rect: sub.search,
+                placeholder: if sub.tab == FontTab::Online {
+                    t!("settings-font-online-search")
+                } else {
+                    t!("settings-font-search-placeholder")
+                },
+                focused: search_focused,
+                clear: sub.search_clear,
+                trailing_limit: sub.search.right() - 8.0,
+            },
+        );
+        app.settings.font_subpage_mut()?.search = search_field;
+        let sample_caret = if sub.tab == FontTab::Online {
+            let hint = truncate_end(
+                frame,
+                t!("settings-font-online-hint"),
+                app.fonts.ui_small,
+                sub.sample.w,
+            );
+            ui_text_small(
+                frame,
+                app,
+                sub.sample.x,
+                sub.sample,
+                &hint,
+                app.palette.text_muted,
+                clip,
+            );
+            None
+        } else {
+            draw_sample_field(app, frame, sub, clip)
+        };
+        sample_caret.or(caret)
     };
-    let caret = sample_caret.or(caret);
     let state = app.settings.font_subpage()?;
     draw_catalog_controls(app, frame, sub, state, clip);
     frame.rect_clipped(
@@ -354,7 +358,7 @@ fn draw_catalog_controls(
         let labels = [
             t!("settings-font-local"),
             t!("settings-font-online"),
-            t!("settings-font-downloaded"),
+            t!("settings-font-mine"),
         ];
         widgets::segmented_pills(
             app,
@@ -367,7 +371,64 @@ fn draw_catalog_controls(
             None,
             clip,
         );
+        let busy = app.link.shared.font_library.borrow().importing;
+        widgets::button_sized(
+            app,
+            frame,
+            sub.import,
+            if busy {
+                t!("settings-font-importing")
+            } else {
+                t!("settings-font-import")
+            },
+            app.fonts.ui_small,
+            ButtonRole::Normal,
+            !busy,
+            clip,
+        );
     }
+    if let (Some(rect), Some(message)) = (
+        sub.custom_error_rect,
+        state
+            .custom_error
+            .as_deref()
+            .or(state.import_note.as_deref()),
+    ) {
+        let shown = ellipsize(frame, message, app.fonts.ui_small, rect.w);
+        ui_text_small(
+            frame,
+            app,
+            rect.x,
+            rect,
+            &shown,
+            if state.custom_error.is_some() {
+                p.error
+            } else {
+                p.text_muted
+            },
+            clip,
+        );
+    }
+    if sub.empty_library {
+        return;
+    }
+    let mut label = t!("settings-font-filters").to_owned();
+    if !filters.is_empty() {
+        label.push_str(&format!("  {}", filters.len()));
+    }
+    draw_filter(
+        app,
+        frame,
+        sub.filter_toggle,
+        &label,
+        state.show_filters || !filters.is_empty(),
+        Some(if state.show_filters {
+            Direction::Up
+        } else {
+            Direction::Down
+        }),
+        clip,
+    );
     for &(facet, rect) in &sub.facet_rects {
         let selection = filters.selected(facet);
         let expanded = app.font_facet_open(facet);
@@ -411,20 +472,10 @@ fn draw_catalog_controls(
         clip,
     );
     if sub.tab == FontTab::Local {
-        widgets::button_sized(
-            app,
-            frame,
-            sub.refresh,
-            t!("settings-font-refresh"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
-            clip,
-        );
-    }
-    if let (Some(err_rect), Some(err)) = (sub.custom_error_rect, state.custom_error.as_deref()) {
-        let shown = ellipsize(frame, err, app.fonts.ui_small, err_rect.w);
-        ui_text_small(frame, app, err_rect.x, err_rect, &shown, p.error, clip);
+        let hover = widgets::hovered_rect(app, sub.refresh, clip, None);
+        let colors = p.controls().ghost.resolve(true, hover, false);
+        frame.rect_clipped(sub.refresh, colors.background, RADIUS_ROW, clip);
+        icons::refresh(frame, center(sub.refresh), colors.foreground, clip);
     }
 }
 
@@ -469,7 +520,7 @@ fn draw_specimen(frame: &mut Frame<'_>, index: usize, row: Rect, color: Color, c
         pixel[..3].copy_from_slice(&rgb);
         pixel[3] = (f32::from(coverage) * color.a).round() as u8;
     }
-    let rect = Rect::new(row.x + SETTINGS_INSET - 2., center(row).1 - 12., 40., 24.);
+    let rect = Rect::new(row.x + SETTINGS_INSET, center(row).1 - 15., 50., 30.);
     frame.pixels_scaled(rect, WIDTH as u32, HEIGHT as u32, &rgba, clip);
 }
 
@@ -511,12 +562,14 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
     };
     let status_text = if library.installed.contains_key(&index) {
         t!("settings-font-downloaded").to_owned()
+    } else if installed && library.imported.contains_key(pkg.family) {
+        t!("settings-font-imported").to_owned()
     } else if installed {
         t!("settings-font-here").to_owned()
     } else {
         size_label(pkg.source.bytes)
     };
-    let left = row.x + SETTINGS_INSET + 48.0;
+    let left = row.x + SETTINGS_INSET + 68.;
     let top = Rect::new(left, row.y + 9.0, (button.x - left - 12.0).max(0.0), 24.0);
     let bottom = Rect::new(left, row.y + 35.0, top.w, 22.0);
     let status_x = top.right() - frame.measure(FontKind::Ui, app.fonts.ui_small, &status_text);
@@ -524,7 +577,20 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
         frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, clip);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    draw_specimen(frame, index, row, widgets::title_color(p), clip);
+    {
+        let tile = Rect::new(row.x + SETTINGS_INSET, center(row).1 - 23., 50., 46.);
+        frame.rect_clipped(
+            tile,
+            if selected {
+                p.accent.alpha(0.12)
+            } else {
+                p.text.alpha(0.045)
+            },
+            8.,
+            clip,
+        );
+        draw_specimen(frame, index, row, widgets::title_color(p), clip);
+    }
     let name = if plinth_i18n::locale() == plinth_i18n::Locale::ZhCn {
         pkg.label
     } else {
@@ -555,7 +621,8 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
             .tags
             .iter()
             .take(3)
-            .chain(uses)
+            .filter(|&&f| f != FontFilter::Proportional)
+            .chain(uses.iter().take(2))
             .map(|f| f.label())
             .collect::<Vec<_>>()
             .join("  ·  ");
@@ -593,9 +660,7 @@ fn draw_catalog_rows(
             frame,
             match sub.tab {
                 FontTab::Online => t!("settings-font-online-empty"),
-                FontTab::Downloaded
-                    if app.link.shared.font_library.borrow().installed.is_empty() =>
-                {
+                FontTab::Downloaded if sub.empty_library => {
                     t!("settings-font-download-empty")
                 }
                 _ => t!("settings-font-catalog-empty"),
@@ -603,10 +668,23 @@ fn draw_catalog_rows(
             app.fonts.ui_small,
             empty.w,
         );
+        if let Some(button) = sub.browse {
+            widgets::button_sized(
+                app,
+                frame,
+                button,
+                t!("settings-font-browse"),
+                app.fonts.ui_small,
+                ButtonRole::Normal,
+                true,
+                clip,
+            );
+        }
+        let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &msg);
         ui_text_small(
             frame,
             app,
-            empty.x,
+            empty.x + (empty.w - width).max(0.) / 2.,
             empty,
             &msg,
             widgets::desc_color(p),
@@ -674,7 +752,7 @@ fn draw_catalog_rows(
         let mut right = title.right();
         let sample = state.specimen();
         let missing = missing_count(family, sample);
-        if missing > 0 {
+        if missing > 0 && !state.sample.text().is_empty() {
             let label = t!("settings-font-missing", count = missing.to_string());
             let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
             right -= width;
@@ -685,7 +763,22 @@ fn draw_catalog_rows(
             .profiles
             .get(installed_idx)
             .and_then(|profile| profile.style());
+        let origin = (sub.tab == FontTab::Downloaded).then(|| {
+            if app
+                .link
+                .shared
+                .font_library
+                .borrow()
+                .imported
+                .contains_key(&family.name)
+            {
+                t!("settings-font-imported")
+            } else {
+                t!("settings-font-downloaded")
+            }
+        });
         for tag in [
+            origin,
             style.map(FontFilter::label),
             family.monospace.then(|| t!("settings-font-tag-mono")),
             family.serif.then(|| t!("settings-font-tag-serif")),
@@ -735,7 +828,13 @@ fn draw_catalog_rows(
             specimen.h,
         );
         let point = (specimen.right() - 8.0, center(specimen).1);
-        let ink = if hovered { p.text } else { p.text_muted };
+        let ink = if hovered {
+            p.text
+        } else if rank.is_some() {
+            p.accent
+        } else {
+            p.text_muted
+        };
         match (rank, hovered) {
             (Some(_), true) => icons::close(frame, point, 8.0, ink, clip),
             (Some(_), false) => icons::check(frame, point, 4.5, ink, clip),

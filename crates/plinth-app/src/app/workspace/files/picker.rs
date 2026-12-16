@@ -77,7 +77,9 @@ impl App {
                 (String::new(), dir)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
+            Pick::InstallTheme | Pick::ImportFonts | Pick::AddSyncFolder | Pick::Import(_) => {
+                (String::new(), None)
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Pick::DefaultFileLocation => (String::new(), self.default_file_location_dir()),
             Pick::Open | Pick::OpenFolder => (String::new(), self.default_file_location_dir()),
@@ -107,6 +109,12 @@ impl App {
                     directories: true,
                     dir: dir.as_deref(),
                     extensions: None,
+                },
+                Pick::ImportFonts => Panel::Open {
+                    files: true,
+                    directories: false,
+                    dir: None,
+                    extensions: Some(&["ttf", "otf", "zip"]),
                 },
                 Pick::InstallTheme => Panel::Open {
                     files: true,
@@ -200,6 +208,13 @@ impl App {
                     };
                     (choose, t!("preview-image-replace"))
                 }
+                Pick::ImportFonts => (
+                    Choose::Open {
+                        directory: false,
+                        dir: None,
+                    },
+                    t!("settings-font-import"),
+                ),
                 Pick::InstallTheme => (
                     Choose::Open {
                         directory: false,
@@ -285,6 +300,7 @@ impl App {
             let title = match &kind {
                 Pick::Open => t!("cmd-open-file"),
                 Pick::OpenFolder => t!("cmd-open-folder"),
+                Pick::ImportFonts => t!("settings-font-import"),
                 Pick::InstallTheme => t!("settings-install-theme"),
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
@@ -301,6 +317,9 @@ impl App {
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
             if matches!(kind, Pick::InsertImage(_) | Pick::ReplaceImage(..)) {
                 dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
+            }
+            if matches!(kind, Pick::ImportFonts) {
+                dialog = dialog.add_filter("TTF, OTF, ZIP", &["ttf", "otf", "zip"]);
             }
             if matches!(kind, Pick::InstallTheme) {
                 dialog = dialog.add_filter("TOML", &["toml"]);
@@ -338,6 +357,7 @@ impl App {
                 let path = match &kind {
                     Pick::Open
                     | Pick::InstallTheme
+                    | Pick::ImportFonts
                     | Pick::InsertImage(_)
                     | Pick::ReplaceImage(..)
                     | Pick::AttachFile(_) => dialog.pick_file(),

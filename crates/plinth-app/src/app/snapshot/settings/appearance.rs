@@ -1370,9 +1370,13 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     assert_eq!(app.focus, Focus::FontSample);
     press(&mut app, NamedKey::Enter);
     assert_eq!(app.focus, Focus::Settings);
+    assert!(initial.facet_rects.is_empty());
+    click_part(&mut app, SettingsPart::FontFilters);
+    let expanded = font_layout(&app);
+    assert_eq!(expanded.facet_rects.len(), 6);
     click_part(&mut app, Facet(FontFacet::Language));
     assert!(app.font_facet_open(FontFacet::Language));
-    assert_eq!(initial.catalog_rows, font_layout(&app).catalog_rows);
+    assert_eq!(expanded.catalog_rows, font_layout(&app).catalog_rows);
     assert!(app.menu_checked(MenuCommand::FontFacet(FontFacet::Language, None)));
     shoot(&mut app, "font-languages");
     app.run_menu_command(MenuCommand::FontFacet(
@@ -1463,6 +1467,7 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .iter()
             .all(|&i| fonts[i].monospace)
     );
+    click_part(&mut app, SettingsPart::FontFilters);
     click_part(&mut app, Filter(FontFilter::Recommended));
     click_part(&mut app, Facet(FontFacet::Usage));
     shoot(&mut app, "font-code");
@@ -1545,6 +1550,19 @@ fn font_library_online_is_browsable_offline() {
     click_part(&mut app, SettingsPart::FontTab(FontTab::Downloaded));
     assert!(app.filtered_catalog_indices().is_empty());
     shoot(&mut app, "font-downloaded-empty");
+    let layout = app.settings_layout().font_subpage_layout.unwrap();
+    assert!(layout.empty_library);
+    let browse = layout.browse.unwrap();
+    assert_eq!(
+        layout.part_at(browse.x + 2., browse.y + 2.),
+        Some(SettingsPart::FontTab(FontTab::Online))
+    );
+    assert_eq!(
+        layout.part_at(layout.import.x + 2., layout.import.y + 2.),
+        Some(SettingsPart::FontImport)
+    );
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Online));
+    assert_eq!(app.filtered_catalog_indices(), matches);
     click_part(&mut app, SettingsPart::FontTab(FontTab::Local));
     assert_eq!(
         app.filtered_catalog_indices().len(),
