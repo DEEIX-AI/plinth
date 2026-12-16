@@ -194,7 +194,8 @@ target/debug/plinth-cli plugin list --json
 
 Plinth 的用户界面统一使用「扩展」（Extensions）。主题、图标、语言包、写作辅助和工具可作为同一扩展提供的不同能力。清单、命令和社区话题沿用 `plugin.json`、`plinth-cli plugin` 和 `plinth-plugin`。
 
-- 「已安装」和「扩展商店」共用搜索框。输入只在本机筛选。已安装扩展的开关独立于详情，点名称可查看权限、显示所在文件夹、更新、恢复和移除。已授权的命令扩展若声明设置，展开后可点「选项…」逐项修改，确认后统一保存。此流程不会运行命令。
+- 「已安装」和「扩展商店」共用搜索框。用 ⌘F（Windows 和 Linux 上用 Ctrl+F）聚焦，输入只在本机筛选。点击「已安装」可折叠或展开列表，搜索时会临时显示匹配项。商店分类只筛选商店列表，已经安装的扩展在上方管理。
+- 已安装扩展的开关独立于详情，点名称可查看权限、显示所在文件夹、更新、恢复和移除。已授权的命令扩展若声明设置，可直接点开关旁的齿轮逐项修改，确认后统一保存。此流程不会运行命令。
 - 点击「发现扩展」「可用更新」或从外观、语言菜单进入特定分类时，桌面端才访问 [GitHub 目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。只发送目录请求，不上传本地扩展清单和搜索词。在同一窗口中，成功获取的索引复用 24 小时，点击「刷新」可立即重新获取。刷新失败会保留已有目录，仍可管理本地扩展。
 - 更新按扩展 ID 和语义化版本比较。下载仅限索引中指定的 GitHub Release。桌面端验证 ZIP 的 SHA-256、最低 Plinth 版本、ID、版本和权限声明，再复用本地安装的解包、确认和备份流程。摘要校验用于识别被替换的文件，仍应核对发布者和申请的权限。更新不会自动安装。
 - 官方资源包由 [DEEIX-AI/plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions) 发布。第三方作者按[收录说明](https://github.com/DEEIX-AI/plinth-extensions/blob/main/CONTRIBUTING.md)发布自己的 ZIP，再向目录提交登记文件。添加 GitHub 话题可帮助搜索，不会自动上架。网站将主题单独展示，仍复用相同的 ID、版本和发行包。

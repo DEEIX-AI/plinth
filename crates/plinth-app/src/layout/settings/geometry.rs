@@ -29,6 +29,7 @@ pub enum PluginAction {
     Refresh,
     Search,
     ClearSearch,
+    ToggleInstalled,
     Details(usize),
     Options(usize),
     Reveal(usize),

@@ -171,14 +171,6 @@ pub fn paint_search_chrome(
         return;
     }
     let radius = theme.control_radius();
-    if state.focused {
-        frame.rect_clipped(
-            rect.inset(-1.5, -1.5),
-            theme.accent.alpha(0.85),
-            radius + 1.5,
-            clip,
-        );
-    }
     let fill = state.fill.unwrap_or_else(|| {
         if theme.dark {
             Color::hex(0xFFFFFF).alpha(0.06)
@@ -187,10 +179,15 @@ pub fn paint_search_chrome(
         }
     });
     frame.rect_clipped(rect, fill, radius, clip);
-    if !state.focused {
-        let shapes = rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-        frame.stroke(&shapes, 1.0, theme.hairline(), clip);
-    }
+    // The dark field is translucent. Keep the focus color outside its fill.
+    let (inset, width, color) = if state.focused {
+        (0.75, 1.5, theme.accent.alpha(0.85))
+    } else {
+        (0.0, 1.0, theme.hairline())
+    };
+    let edge = rect.inset(-inset, -inset);
+    let outline = rounded_outline(edge.x, edge.y, edge.w, edge.h, radius + inset);
+    frame.stroke(&outline, width, color, clip);
     let cy = rect.y + rect.h / 2.0;
     draw_magnifier(frame, (rect.x + 14.0, cy), state.icon_color, clip);
 

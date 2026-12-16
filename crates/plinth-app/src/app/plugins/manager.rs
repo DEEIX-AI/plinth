@@ -30,14 +30,18 @@ impl App {
                 self.reset_blink();
                 self.request_redraw();
             }
+            PluginAction::ToggleInstalled => {
+                let collapsed = &mut self.plugin_runs.browser.installed_collapsed;
+                *collapsed = !*collapsed;
+                self.catalog_layout_changed();
+            }
             PluginAction::Details(i) => {
                 if let Some(e) = self.extensions.entries.get(i) {
                     let expanded = &mut self.plugin_runs.browser.expanded;
                     if !expanded.remove(&e.id) {
                         expanded.insert(e.id.clone());
                     }
-                    self.settings.cache = None;
-                    self.request_redraw();
+                    self.catalog_layout_changed();
                 }
             }
             PluginAction::Reveal(i) => {

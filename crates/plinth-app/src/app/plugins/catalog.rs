@@ -45,6 +45,30 @@ impl CatalogView {
         }
     }
 
+    pub(crate) fn includes(self, release: &Release) -> bool {
+        self.category()
+            .is_none_or(|group| release.categories.iter().any(|s| s == group))
+    }
+
+    pub(crate) fn categories(release: &Release) -> impl Iterator<Item = Self> {
+        Self::GROUPS
+            .into_iter()
+            .filter(move |v| *v != Self::All && v.includes(release))
+    }
+
+    pub(crate) fn matches_query(release: &Release, query: &str) -> bool {
+        query.is_empty()
+            || CatalogView::categories(release).any(|v| v.label().to_lowercase().contains(query))
+            || [
+                &release.name,
+                &release.id,
+                &release.repository,
+                release.description(),
+            ]
+            .into_iter()
+            .any(|s: &str| s.to_lowercase().contains(query))
+    }
+
     fn category(self) -> Option<&'static str> {
         match self {
             Self::Themes => Some("themes"),
@@ -60,6 +84,7 @@ impl CatalogView {
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) view: CatalogView,
+    pub(crate) installed_collapsed: bool,
     pub(crate) expanded: std::collections::HashSet<String>,
     pub(crate) releases: Vec<Release>,
     loaded: Option<Instant>,
@@ -75,20 +100,10 @@ impl Browser {
         if self.view == CatalogView::Updates && !update {
             return false;
         }
-        if let Some(group) = self.view.category()
-            && !release.categories.iter().any(|s| s == group)
-        {
+        if !self.view.includes(release) {
             return false;
         }
-        query.is_empty()
-            || [
-                &release.name,
-                &release.id,
-                &release.repository,
-                release.description(),
-            ]
-            .into_iter()
-            .any(|s: &str| s.to_lowercase().contains(query))
+        CatalogView::matches_query(release, query)
     }
 }
 
@@ -152,18 +167,32 @@ impl App {
         if self.extensions_enabled() && !self.plugin_transfer_active() {
             self.settings_show_page(SettingsPage::Extensions);
             self.settings.extension_query.set_text("");
+            self.plugin_runs.browser.installed_collapsed = !self.extensions.entries.is_empty();
+            self.settings.scroll = 0.;
             self.browse_extensions(view);
         }
     }
 
     pub(super) fn browse_extensions(&mut self, view: CatalogView) {
         self.plugin_runs.browser.view = view;
-        self.settings.scroll = 0.;
-        self.settings.cache = None;
-        self.request_redraw();
+        self.catalog_layout_changed();
         if view != CatalogView::Installed && self.extension_browser().stale() {
             self.refresh_catalog();
         }
+    }
+
+    pub(super) fn catalog_layout_changed(&mut self) {
+        self.settings.cache = None;
+        // Keep filters under the pointer when the new list still fills the viewport.
+        if self.settings.open
+            && self.settings.selected.page() == Some(SettingsPage::Extensions)
+            && !self.settings_searching()
+            && self.settings.scroll > 0.
+        {
+            let (_, max) = self.settings_scroll_area();
+            self.settings.scroll = self.settings.scroll.min(max);
+        }
+        self.request_redraw();
     }
 
     pub(super) fn refresh_catalog(&mut self) {
@@ -185,7 +214,7 @@ impl App {
             Ok(items) => {
                 self.plugin_runs.browser.releases = items;
                 self.plugin_runs.browser.loaded = Some(Instant::now());
-                self.settings.scroll = 0.;
+                self.catalog_layout_changed();
             }
             Err(err) => {
                 if self.extension_browser().loaded.is_none() {

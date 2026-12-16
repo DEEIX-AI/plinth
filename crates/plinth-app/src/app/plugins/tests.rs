@@ -1036,6 +1036,17 @@ fn install_and_switch_language_packs_from_general_settings() {
     )));
     assert!(app.extensions.state.active_locale.is_none());
     assert_eq!(t!("settings-title"), "Settings");
+    app.settings_show_page(SettingsPage::Extensions);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(640., 740., 2.);
+    app.relayout();
+    app.clear_flash();
+    shoot(&mut app, "extensions-english-narrow");
+    manage_click(&mut app, crate::layout::PluginAction::ToggleInstalled);
+    assert!(app.extension_browser().installed_collapsed);
 }
 
 #[test]
@@ -1090,11 +1101,119 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
 }
 
 #[test]
+fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
+    use crate::app::CatalogView::*;
+    use crate::layout::{PluginAction::*, SettingsPart};
+    let (mut app, root) = manager("catalog-group-layout");
+    let pack = root.join("test.words");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("plugin.json"), FORMAT).unwrap();
+    app.sync_extensions();
+    let item = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["themes","writing"],"permissions":[],
+        "summary":{"en":"Paper and ink","zh":"纸与墨"}
+    });
+    app.finish_catalog(Ok(vec![serde_json::from_value(item).unwrap()]));
+    manage_click(&mut app, Browse(All));
+    let layout = |app: &App| app.extensions_layout(app.settings_layout().body);
+    let before = layout(&app);
+    assert_eq!(before.items.len(), 3);
+    assert!(
+        !before
+            .parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(Browse(Icons)))
+    );
+    manage_click(&mut app, Browse(Themes));
+    let themed = layout(&app);
+    assert_eq!(before.filters[0].track, themed.filters[0].track);
+    assert_eq!(before.items[1].rect, themed.items[1].rect);
+    let (switch, _) = themed.items[1].toggle.unwrap();
+    let installed = themed.items[1].rect;
+    assert_eq!(switch.y + switch.h / 2., installed.y + installed.h / 2.);
+    let download = themed
+        .buttons
+        .iter()
+        .find(|b| b.part == SettingsPart::Plugin(Download(0)))
+        .unwrap();
+    let listing = &themed.items[2];
+    assert_eq!(
+        download.rect.y + download.rect.h / 2.,
+        listing.rect.y + listing.rect.h / 2.
+    );
+    assert_eq!(listing.lines.len(), 1);
+    manage_click(&mut app, ToggleInstalled);
+    assert_eq!(layout(&app).items.len(), 2);
+    app.settings.extension_query.set_text("words");
+    let found = layout(&app);
+    assert_eq!(found.items[1].title, "Words");
+    manage_click(&mut app, ClearSearch);
+    assert!(app.extension_browser().installed_collapsed);
+    manage_click(&mut app, ToggleInstalled);
+    manage_click(&mut app, Details(0));
+    for width in [320., 382., 494., 626., 860.] {
+        let pane = plinth_render::Rect::new(20., 0., width, 1800.);
+        let layout = app.extensions_layout(pane);
+        for &(r, p) in &layout.parts {
+            assert!(r.x >= pane.x && r.right() <= pane.right(), "{r:?}");
+            assert_eq!(
+                layout.part_at(r.x + r.w / 2., r.y + r.h / 2.),
+                Some(p),
+                "{width}"
+            );
+        }
+    }
+    assert_eq!(app.focus, crate::app::Focus::Settings);
+    app.select_theme(true);
+    manage_click(&mut app, Search);
+    shoot(&mut app, "extension-groups-dark");
+}
+
+#[test]
+fn find_shortcut_selects_the_local_extension_query() {
+    use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
+    let (mut app, _) = manager("catalog-find");
+    app.settings.extension_query.set_text("themes");
+    app.settings.extension_query.move_to_edge(true, false);
+    app.settings.scroll = 200.;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            logical_key: Key::Character("f".into()),
+            physical_key: PhysicalKey::Code(KeyCode::KeyF),
+            state: winit::event::ElementState::Pressed,
+            location: KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "f",
+        None,
+    );
+    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
+    assert_eq!(app.settings.extension_query.selected_text(), "themes");
+    assert_eq!(app.settings.scroll, 0.);
+    assert!(app.extension_browser().releases.is_empty());
+}
+
+#[test]
 #[ignore = "requires access to the published GitHub catalog"]
 fn published_catalog_installs_official_resources_only_after_confirmation() {
     use crate::app::CatalogView::*;
     use crate::layout::PluginAction::*;
     let (mut app, root) = manager("extension-catalog-live");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(806., 910., 2.);
+    app.relayout();
     manage_click(&mut app, Browse(All));
     assert_eq!(
         app.extension_browser().view,
@@ -1115,7 +1234,8 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
     for (i, id) in ids {
         app.manage_plugin(Download(i));
         assert!(!root.join(&id).exists());
-        assert!(app.overlays.alert.as_ref().unwrap().detail.contains(&id));
+        let detail = &app.overlays.alert.as_ref().unwrap().detail;
+        assert!(detail.contains(&id), "{id} review failed: {detail}");
         app.alert_key(&Key::Named(NamedKey::Escape), false);
         assert!(!root.join(&id).exists());
         app.manage_plugin(Download(i));
@@ -1128,13 +1248,16 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
                 .any(|e| e.id == id && e.is_valid())
         );
     }
+    app.clear_flash();
     shoot(&mut app, "extension-installed");
     app.manage_plugin(Browse(Updates));
-    assert_eq!(
-        app.extensions_layout(app.settings_layout().body)
-            .items
-            .len(),
-        1
+    let layout = app.extensions_layout(app.settings_layout().body);
+    assert_eq!(layout.items.len(), 1 + app.extensions.entries.len());
+    assert!(
+        !layout
+            .buttons
+            .iter()
+            .any(|b| matches!(b.part, crate::layout::SettingsPart::Plugin(Download(_))))
     );
 }
 
@@ -1154,11 +1277,12 @@ fn expanded_extension_options_commit_only_after_approval_without_executing() {
     app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
     app.settings.motion = None;
     app.settings.standalone = true;
-    manage_click(&mut app, Details(0));
+    assert!(app.extension_browser().expanded.is_empty());
     manage_click(&mut app, Options(0));
     press_first_action(&mut app);
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     assert!(!app.extensions.state.config.contains_key("test.words"));
+    manage_click(&mut app, Details(0));
     manage_click(&mut app, Options(0));
     press_first_action(&mut app);
     approve(&mut app);

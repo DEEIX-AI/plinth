@@ -636,6 +636,22 @@ impl App {
             return;
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if cmd
+            && base == "f"
+            && matches!(self.focus, Focus::Settings | Focus::ExtensionSearch)
+            && self.settings.selected.page() == Some(crate::layout::SettingsPage::Extensions)
+            && !self.settings_searching()
+            && self.extensions_enabled()
+            && !self.plugin_transfer_active()
+        {
+            self.settings.scroll = 0.;
+            self.focus = Focus::ExtensionSearch;
+            self.settings.extension_query.select_all();
+            self.reset_blink();
+            self.request_redraw();
+            return;
+        }
         if self.focus == Focus::ExtensionSearch {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape)

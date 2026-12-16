@@ -180,7 +180,7 @@ impl App {
                     use crate::app::{AlertButton, UserEvent};
                     self.show_alert(
                         t!("settings-install-theme"),
-                        t!("settings-extensions-beta-notice"),
+                        t!("catalog-source"),
                         vec![
                             AlertButton::new(t!("catalog-more-themes")),
                             AlertButton::new(t!("settings-install-theme")),

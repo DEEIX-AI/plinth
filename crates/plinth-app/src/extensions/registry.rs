@@ -688,9 +688,14 @@ impl ExtensionRegistry {
                     if !entry.description.is_empty() {
                         entry.description.push_str(" · ");
                     }
-                    entry.description.push_str(&format!(
-                        "{} ({}/{})",
-                        loc.name, coverage.translated, coverage.total
+                    if entry.name != loc.name {
+                        entry.description.push_str(&loc.name);
+                        entry.description.push_str(" · ");
+                    }
+                    entry.description.push_str(&plinth_i18n::t!(
+                        "catalog-language-coverage",
+                        translated = coverage.translated,
+                        total = coverage.total
                     ));
                 }
                 entry.version = manifest.version.clone();
