@@ -278,7 +278,7 @@ impl App {
                     use crate::layout::settings::themes::PickerPart;
                     match part {
                         PickerPart::Plane | PickerPart::Hue => CursorIcon::Crosshair,
-                        PickerPart::Reset => CursorIcon::Pointer,
+                        PickerPart::Preset(_) | PickerPart::Reset => CursorIcon::Pointer,
                         PickerPart::Body => CursorIcon::Default,
                     }
                 }

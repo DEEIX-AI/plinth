@@ -520,6 +520,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             match part {
                 PickerPart::Plane => picker.plane,
                 PickerPart::Hue => picker.hue,
+                PickerPart::Preset(index) => picker.swatches().nth(index).unwrap(),
                 PickerPart::Reset => picker.reset,
                 PickerPart::Body => picker.card,
             }

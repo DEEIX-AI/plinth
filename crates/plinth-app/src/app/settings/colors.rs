@@ -230,6 +230,20 @@ impl App {
         }
     }
 
+    /// A preset is a starting point. Leave the panel open for fine-tuning and Esc.
+    pub(in crate::app) fn pick_theme_sample(&mut self, index: usize) {
+        let Some((Setting::ThemeColor { dark, role }, field)) = self.settings.editing.as_mut()
+        else {
+            return;
+        };
+        let Some(&rgb) = role.samples(*dark).get(index) else {
+            return;
+        };
+        field.set_text(&format_hex_rgb(Rgba::hex(rgb)));
+        self.focus = Focus::Setting;
+        self.preview_theme_ink(true);
+    }
+
     pub(in crate::app) fn reset_theme_ink(&mut self) {
         if let Some((Setting::ThemeColor { dark, role }, _)) = self.settings.editing {
             self.commit_theme_color(dark, role, None);

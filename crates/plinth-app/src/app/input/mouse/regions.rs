@@ -332,6 +332,7 @@ impl App {
                 let rect = match part {
                     PickerPart::Plane => panel.plane,
                     PickerPart::Hue => panel.hue,
+                    PickerPart::Preset(index) => return self.pick_theme_sample(index),
                     PickerPart::Reset => return self.reset_theme_ink(),
                     PickerPart::Body => return,
                 };

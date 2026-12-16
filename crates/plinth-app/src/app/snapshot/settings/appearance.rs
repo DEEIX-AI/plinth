@@ -2002,10 +2002,11 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     assert_eq!(app.palette.editor_bg, original);
     assert!(app.settings_layout().color_panel.is_none());
     click_part(&mut app, SettingsPart::Field(bg));
-    app.edit_field(|f| {
-        f.select_all();
-        f.insert("#FAF7F0")
-    });
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(3)));
+    assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "#FAF7F0");
+    assert!(app.settings_layout().color_panel.is_some());
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
+    assert!(app.config.theme_colors.is_empty());
     click(&mut app, (plane.x - 28.0, plane.y));
     assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
     click_part(&mut app, SettingsPart::Field(fg));
@@ -2051,8 +2052,18 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "appearance-dark");
     click_part(&mut app, SettingsPart::Field(accent));
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(7)));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
+    app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "appearance-dark-picker");
+    let panel = app.settings_layout().color_panel.unwrap();
+    click(
+        &mut app,
+        (panel.plane.x + panel.plane.w * 0.4, panel.plane.y + 8.0),
+    );
+    assert_ne!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
     app.settings_cancel_field();
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
     assert_eq!(app.palette.base, light);
     click_part(&mut app, SettingsPart::Field(bg));

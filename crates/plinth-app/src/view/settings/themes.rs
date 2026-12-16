@@ -126,9 +126,7 @@ pub(super) fn draw_colorways(
 pub(super) fn mode_icons(
     app: &App,
     frame: &mut Frame<'_>,
-    track: Rect,
     segs: &[Rect],
-    slot: Rect,
     active: usize,
     clip: Rect,
 ) {
@@ -137,25 +135,6 @@ pub(super) fn mode_icons(
     let hover = segs
         .iter()
         .position(|r| widgets::hovered_rect(app, *r, clip, None));
-    let theme = p.cpui_theme();
-    let tint = theme.controls.secondary.normal.background;
-    frame.rect_clipped(track, tint, track.h / 2.0, clip);
-    let (raised, edge) = theme.segment_colors(tint.over(theme.surface));
-    let circle = |r: Rect| r.inset(((r.w - r.h) * 0.5).max(0.0), 0.0);
-    let active_slot = circle(slot);
-    let radius = active_slot.h / 2.0;
-    frame.rect_clipped(active_slot, edge, radius, clip);
-    frame.rect_clipped(active_slot.inset(0.6, 0.6), raised, radius - 0.6, clip);
-    if let Some(i) = hover
-        && i != active
-    {
-        frame.rect_clipped(
-            circle(segs[i]),
-            theme.controls.secondary.hover.background,
-            radius,
-            clip,
-        );
-    }
     for (i, &seg) in segs.iter().enumerate() {
         let (x, y) = center(seg);
         let ink = if i == active || hover == Some(i) {
@@ -260,7 +239,7 @@ pub(super) fn draw_color(
 
     let color = picker.map_or_else(|| app.theme_ink(dark, role), |picker| picker.color());
     let hot = widgets::hovered_rect(app, field, clip, panel.map(|panel| panel.card));
-    let radius = field.h / 2.0;
+    let radius = RADIUS_ROW + 1.0;
     frame.rect_clipped(field, widgets::pill_bg(p, hot), radius, clip);
     let outline = icons::rounded_outline(field.x, field.y, field.w, field.h, radius);
     if picker.is_some() || hot {
@@ -320,6 +299,9 @@ pub(super) fn draw_picker(app: &App, frame: &mut Frame<'_>, panel: ColorPanel, c
     use super::theme_studio::color_picker::draw_slider_knob;
     use crate::app::settings::theme_studio::meta::hsv_to_rgba;
     use plinth_render::{ColorStop, GradientShape::Linear};
+    let Some((Setting::ThemeColor { dark, role }, field)) = app.settings.editing.as_ref() else {
+        return;
+    };
     let Some(picker) = app.settings.color_picker else {
         return;
     };
@@ -374,4 +356,29 @@ pub(super) fn draw_picker(app: &App, frame: &mut Frame<'_>, panel: ColorPanel, c
         p,
         clip,
     );
+    let selected = plinth_theme::parse_hex_rgb(field.text());
+    for (hit, rgb) in panel.swatches().zip(role.samples(*dark)) {
+        let color = Color::hex(rgb);
+        let (x, y) = center(hit);
+        let side = (hit.w.min(hit.h) - 4.0).max(2.0);
+        let chip = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
+        let radius = (side / 4.0).min(4.0);
+        let hot = widgets::hovered_rect(app, hit, clip, None);
+        let outline = icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, radius);
+        frame.rect_clipped(chip, color, radius, clip);
+        frame.stroke(&outline, 1.0, p.text.alpha(0.16), clip);
+        if hot {
+            let outer = chip.inset(-1.5, -1.5);
+            let ring = icons::rounded_outline(outer.x, outer.y, outer.w, outer.h, radius + 1.5);
+            frame.stroke(&ring, 1.2, p.text_muted, clip);
+        }
+        if selected == Some(color) {
+            let ink = if color.luminance() > 0.18 {
+                Color::hex(0x181818)
+            } else {
+                Color::hex(0xffffff)
+            };
+            icons::check(frame, (x, y), side * 0.5, ink, clip);
+        }
+    }
 }
