@@ -36,7 +36,12 @@ mod table_drag;
 mod toolbar;
 mod viewer;
 
-pub(in crate::view) use viewer::{draw_diagram_view, draw_standalone_mermaid};
+pub(in crate::view) use decorations::draw_items as draw_sample_items;
+pub(in crate::view) use items::draw_check as draw_task_check;
+pub(in crate::view) use toolbar::{draw_strip as draw_selection_strip, toolbar_size};
+pub(in crate::view) use viewer::{
+    draw_diagram_view, draw_standalone_mermaid, with_isolated_typesetter,
+};
 
 use crate::app::preview::markdown::laid::*;
 

@@ -37,10 +37,8 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         return;
     };
     let top = area.y - app.preview.markdown.scroll();
-    let groups = Tool::ALL.iter().filter(|t| t.starts_group()).count() as f32;
-    let (left, n) = (laid.column_bounds().0, Tool::ALL.len() as f32);
-    let w = n * BUTTON + (n + 1.0) * GAP + groups * (SEPARATOR + GAP);
-    let h = BUTTON + GAP * 2.0;
+    let left = laid.column_bounds().0;
+    let (w, h) = toolbar_size();
     if area.w < w + 16.0 {
         return;
     }
@@ -61,18 +59,52 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         return;
     }
     let card = Rect::new(x, y.round(), w, h);
-    let p = &app.palette;
-    crate::view::draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let active = app.active_tools();
+    let hovered = match app.pointer.hover {
+        Hover::SelectionTool(tool) => Some(tool),
+        _ => None,
+    };
+    draw_strip(
+        frame,
+        &app.palette,
+        card,
+        &active,
+        hovered,
+        |button, tool| {
+            app.hits.selection_tools.push((button, tool));
+        },
+    );
+    app.hits.selection_card = Some(card);
+}
+
+pub(in crate::view) fn toolbar_size() -> (f32, f32) {
+    let groups = Tool::ALL.iter().filter(|t| t.starts_group()).count() as f32;
+    let n = Tool::ALL.len() as f32;
+    (
+        n * BUTTON + (n + 1.0) * GAP + groups * (SEPARATOR + GAP),
+        BUTTON + GAP * 2.0,
+    )
+}
+
+/// 预览与真实选区共用图标、分隔和选中样式，只有编辑器登记点击区域。
+pub(in crate::view) fn draw_strip(
+    frame: &mut Frame<'_>,
+    p: &crate::theme::Palette,
+    card: Rect,
+    active: &[Tool],
+    hovered: Option<Tool>,
+    mut register: impl FnMut(Rect, Tool),
+) {
+    crate::view::draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let mut x = card.x + GAP;
     for tool in Tool::ALL {
         if tool.starts_group() {
-            let line = Rect::new(x + GAP / 2.0 - 0.5, card.y + h / 2.0 - 8.0, 1.0, 16.0);
+            let line = Rect::new(x + GAP / 2.0 - 0.5, card.y + card.h / 2.0 - 8.0, 1.0, 16.0);
             frame.rect_clipped(line, p.separator, 0.0, card);
             x += SEPARATOR + GAP;
         }
         let button = Rect::new(x, card.y + GAP, BUTTON, BUTTON);
-        let hovered = app.pointer.hover == Hover::SelectionTool(tool);
+        let hovered = hovered == Some(tool);
         let on = active.contains(&tool);
         // 选区已有的格式：按钮铺强调色的淡底，图标用强调色。
         if on {
@@ -89,8 +121,7 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
         icons::with_emphasized(on, || {
             icons::writing(frame, center, tool.glyph(), color, card);
         });
-        app.hits.selection_tools.push((button, tool));
+        register(button, tool);
         x += BUTTON + GAP;
     }
-    app.hits.selection_card = Some(card);
 }

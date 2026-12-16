@@ -601,7 +601,8 @@ impl App {
     ///
     /// - 在字体输入框里：`↩` 提交（名字不对时停留在输入框），`Esc` 放弃这次改动（不关闭浮层），
     ///   `Tab` 离开输入框并跳到下一项（名字不对时退回原值），其余交给输入框。
-    /// - 不在输入框里：`↑` `↓`（`Tab` / `⇧Tab`）在设置项之间移动，`←` `→` 改值，`↩` 或空格激活，
+    /// - 写作预览自动播放，`Esc` 返回入口。入口聚焦时，方向键不会改动原设置。
+    /// - 不在输入框里：`↑` `↓` 在设置项之间移动，`Tab` / `⇧Tab` 也经过预览入口，`←` `→` 改值，`↩` 或空格激活，
     ///   `Esc`、`⌘,` 或 `⌘W` 关闭浮层。
     fn on_key_settings(&mut self, event: &KeyPress, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
@@ -677,6 +678,23 @@ impl App {
             return;
         }
 
+        if self.settings.preview.is_some() {
+            match &event.logical_key {
+                Key::Named(
+                    NamedKey::Escape | NamedKey::Tab | NamedKey::Enter | NamedKey::Space,
+                ) => {
+                    self.settings.keyboard = true;
+                    self.close_writing_preview();
+                    if matches!(event.logical_key, Key::Named(NamedKey::Tab)) && !shift {
+                        self.settings_move(true);
+                    }
+                }
+                _ if cmd && base == "f" => self.focus_settings_search(),
+                _ => {}
+            }
+            return;
+        }
+
         if self.focus == Focus::Setting {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter) => self.settings_commit_field(),
@@ -741,6 +759,33 @@ impl App {
             return;
         }
 
+        if self.settings.selected.has_preview() && self.settings.subpage.is_none() {
+            match &event.logical_key {
+                Key::Named(NamedKey::Enter | NamedKey::Space) if self.settings.preview_focus => {
+                    self.open_writing_preview(self.settings.selected, true);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+                    if self.settings.preview_focus =>
+                {
+                    return;
+                }
+                Key::Named(NamedKey::Tab)
+                    if self.settings.preview_focus == shift
+                        && self.can_preview_setting(self.settings.selected) =>
+                {
+                    self.settings.preview_focus = !shift;
+                    self.settings.keyboard = true;
+                    self.settings_scroll_setting_into_view(self.settings.selected);
+                    self.request_redraw();
+                    return;
+                }
+                Key::Named(
+                    NamedKey::Shift | NamedKey::Control | NamedKey::Super | NamedKey::Alt,
+                ) => return,
+                _ => self.settings.preview_focus = false,
+            }
+        }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 if !self.close_settings_subpage() {
@@ -749,7 +794,13 @@ impl App {
             }
             Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
             Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
-            Key::Named(NamedKey::Tab) => self.settings_move(!shift),
+            Key::Named(NamedKey::Tab) => {
+                let previous = self.settings.selected;
+                self.settings_move(!shift);
+                if shift && self.settings.selected != previous {
+                    self.settings.preview_focus = self.can_preview_setting(self.settings.selected);
+                }
+            }
             Key::Named(NamedKey::ArrowLeft) => self.settings_step(false),
             Key::Named(NamedKey::ArrowRight) => self.settings_step(true),
             Key::Named(NamedKey::Enter) if self.settings_searching() => {

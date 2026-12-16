@@ -39,76 +39,11 @@ pub struct Modules {
     pub theme_rhythms: bool,
 }
 
-/// 嵌在设置卡片顶部的交互式动画/实时模拟演示类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingDemo {
-    /// 行内符号自动配对演示。
-    AutoPair,
-    /// 按 `Tab` 跳出行内格式演示。
-    TabEscape,
-    /// 状态栏角标与日期格式实时模拟预览。
-    StatusBar,
-}
-
-impl SettingDemo {
-    /// 返回该交互演示横幅在设置卡片中的逻辑高度。
-    pub fn height(self) -> f32 {
-        match self {
-            SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
-            SettingDemo::StatusBar => 118.0,
-        }
-    }
-}
-
-/// 单次交互演示循环的总时长（毫秒）。
-pub const DEMO_CYCLE_MS: u64 = 3800;
-/// 循环开头的淡入窗口时长（毫秒）。
-pub const DEMO_FADE_IN_MS: u64 = 180;
-/// 循环末尾开始淡出的时间点（毫秒）。
-pub const DEMO_FADE_OUT_START_MS: u64 = 3350;
-
-const DEMO_ACTIVE_WINDOWS_MS: [(u64, u64); 11] = [
-    (0, DEMO_FADE_IN_MS),
-    (350, 530),
-    (650, 900),
-    (850, 1030),
-    (1120, 1300),
-    (1300, 1480),
-    (1390, 1570),
-    (1660, 1840),
-    (1750, 1930),
-    (2050, 2230),
-    (DEMO_FADE_OUT_START_MS, DEMO_CYCLE_MS),
-];
-
-/// 返回交互演示在循环时刻 `t_ms` 之后下一次需要唤醒重绘的延迟毫秒数。
-///
-/// 活动动画窗口（按键按下/回弹、光标滑动、首尾淡入淡出）内按约 60fps（16 ms）唤醒；
-/// 静止等待段落直接休眠到下一关键动作起点，实现待机零 CPU 空转。
-pub fn demo_next_tick_delay_ms(t_ms: u64) -> u64 {
-    let t = t_ms % DEMO_CYCLE_MS;
-    if let Some((_, end)) = DEMO_ACTIVE_WINDOWS_MS
-        .iter()
-        .copied()
-        .find(|&(start, end)| t >= start && t < end)
-    {
-        return 16.min(end - t).max(1);
-    }
-    let next_start = DEMO_ACTIVE_WINDOWS_MS
-        .iter()
-        .map(|&(start, _)| start)
-        .find(|&start| start > t)
-        .unwrap_or(DEMO_CYCLE_MS);
-    (next_start - t).max(16)
-}
-
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     /// 组标题；为 `None` 时不显示标题。
     pub title: Option<&'static str>,
-    /// 可选的顶部交互演示横幅。
-    pub demo: Option<SettingDemo>,
     /// 组内的设置项，从上到下排列。
     pub items: Vec<Setting>,
 }
@@ -130,11 +65,6 @@ impl SettingsPage {
         SettingsPage::Terminal,
         SettingsPage::About,
     ];
-
-    /// 返回该分页是否包含脚本化交互演示横幅。
-    pub fn has_demos(self) -> bool {
-        matches!(self, SettingsPage::Editor)
-    }
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
@@ -204,12 +134,6 @@ impl SettingsPage {
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
         let group = |title, items| Section {
             title: Some(title),
-            demo: None,
-            items,
-        };
-        let group_with_demo = |title, demo, items| Section {
-            title: Some(title),
-            demo: Some(demo),
             items,
         };
         match self {
@@ -311,9 +235,8 @@ impl SettingsPage {
                         ],
                     ),
                     group(t!("settings-section-interface"), interface_items),
-                    group_with_demo(
+                    group(
                         t!("settings-section-status-bar"),
-                        SettingDemo::StatusBar,
                         vec![
                             Setting::StatusBarMode,
                             Setting::WordCountUnit,
@@ -336,15 +259,9 @@ impl SettingsPage {
                         Setting::MarkdownDropFileAction,
                     ],
                 ),
-                group_with_demo(
-                    t!("settings-section-auto-pair"),
-                    SettingDemo::AutoPair,
-                    vec![Setting::MarkdownAutoPair],
-                ),
-                group_with_demo(
-                    t!("settings-section-smart-tab"),
-                    SettingDemo::TabEscape,
-                    vec![Setting::MarkdownTabEscape],
+                group(
+                    t!("settings-section-input-assistance"),
+                    vec![Setting::MarkdownAutoPair, Setting::MarkdownTabEscape],
                 ),
                 group(
                     t!("settings-section-smart-punctuation"),
@@ -603,22 +520,18 @@ impl SettingsPage {
             SettingsPage::Agent => vec![
                 Section {
                     title: Some(t!("settings-section-agent-env")),
-                    demo: None,
                     items: vec![Setting::AgentRescan],
                 },
                 Section {
                     title: Some(t!("settings-section-agent-skill")),
-                    demo: None,
                     items: vec![Setting::AgentInstallSkill],
                 },
                 Section {
                     title: Some(t!("settings-section-agent-prompt")),
-                    demo: None,
                     items: vec![Setting::AgentSetupPrompt, Setting::AgentInstallGuide],
                 },
                 Section {
                     title: Some(t!("settings-section-agent-cli")),
-                    demo: None,
                     items: vec![
                         Setting::AgentInstallCli,
                         Setting::AgentCliExamples,
@@ -627,7 +540,6 @@ impl SettingsPage {
                 },
                 Section {
                     title: Some(t!("settings-section-attribution")),
-                    demo: None,
                     items: vec![
                         Setting::AttributionEnabled,
                         Setting::AttributionShowHighlights,
@@ -637,7 +549,6 @@ impl SettingsPage {
             ],
             SettingsPage::Extensions => vec![Section {
                 title: Some(t!("settings-section-extensions-manage")),
-                demo: None,
                 items: vec![
                     Setting::ExperimentalExtensions,
                     Setting::ExtensionsDirectory,
@@ -710,7 +621,6 @@ impl SettingsPage {
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
     let group = |title, items| Section {
         title: Some(title),
-        demo: None,
         items,
     };
     match entry {
@@ -779,7 +689,6 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         let sections = if page == SettingsPage::Keys {
             vec![Section {
                 title: None,
-                demo: None,
                 items: vec![Setting::KeySearch],
             }]
         } else {

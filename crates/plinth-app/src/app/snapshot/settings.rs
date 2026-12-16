@@ -5,6 +5,7 @@ mod general;
 mod search;
 mod shortcuts;
 mod startup;
+mod writing_preview;
 
 use super::*;
 

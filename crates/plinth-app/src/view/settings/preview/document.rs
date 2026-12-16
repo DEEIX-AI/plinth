@@ -1,0 +1,201 @@
+//! 悬浮层中的正文示例。复用编辑器的 Markdown 排版、选区工具栏与任务勾选框，不登记交互区域。
+use super::*;
+use crate::app::preview::markdown::toolbar::Tool;
+use crate::app::settings::preview::{MarkdownSample, SampleLayout};
+use crate::view::preview::markdown as editor;
+use plinth_preview::markdown::parse;
+
+pub(super) fn prepare(
+    app: &App,
+    frame: &mut Frame<'_>,
+    page: &MarkdownSample,
+    card: Rect,
+) -> Option<Box<SampleLayout>> {
+    let width = card.w - 40.0;
+    if page
+        .layout
+        .as_ref()
+        .is_some_and(|l| l.width == width && l.theme_rev == app.theme_rev)
+    {
+        return None;
+    }
+    let parsed = parse(page.source);
+    let block = parsed.blocks.first()?;
+    let laid = editor::with_isolated_typesetter(app, frame, app.fonts.ui + 2.0, |cx, env| {
+        cx.layout_block(block, width, env, None)
+    });
+    Some(Box::new(SampleLayout {
+        width,
+        theme_rev: app.theme_rev,
+        block: laid,
+    }))
+}
+
+/// 先输入语法，再在原处显示排版结果。
+pub(super) fn markdown(
+    app: &App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    page: &MarkdownSample,
+    m: &Moment,
+) {
+    let clip = card.inset(20.0, 10.0);
+    let reveal = if m.index == 0 || page.layout.is_none() {
+        0.0
+    } else {
+        m.glide()
+    };
+    if reveal < 1.0 {
+        let source = if m.index == 0 {
+            page.typing(m.age).0
+        } else {
+            page.source
+        };
+        let size = app.fonts.ui + 1.5;
+        let font = FontKind::Mono;
+        let metrics = frame.metrics(font, size);
+        let h = size + 9.0;
+        let mut row = Rect::new(
+            clip.x,
+            center(clip).1 - h * page.source.lines().count() as f32 / 2.0 - reveal * 4.0,
+            clip.w,
+            h,
+        );
+        frame.with_opacity((1.0 - reveal) * m.opacity, |frame| {
+            let mut lines = source.split('\n').peekable();
+            while let Some(line) = lines.next() {
+                let x = frame.text(
+                    font,
+                    size,
+                    row.x,
+                    baseline_in(row, metrics.ascent, metrics.descent),
+                    line,
+                    app.palette.text,
+                    clip,
+                );
+                if lines.peek().is_none() {
+                    caret(app, frame, x, center(row).1, size + 4.0, clip);
+                }
+                row.y += h;
+            }
+        });
+    }
+    if let Some(sheet) = &page.layout
+        && reveal > 0.0
+    {
+        let y = center(clip).1 - sheet.block.height / 2.0 + (1.0 - reveal) * 5.0;
+        frame.with_opacity(reveal * m.opacity, |frame| {
+            editor::draw_sample_items(frame, sheet.block.items(), (clip.x, y), clip, false);
+        });
+    }
+}
+
+pub(super) fn selection(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
+    let p = &app.palette;
+    let size = app.fonts.ui + 2.0;
+    let font = FontKind::Body;
+    let metrics = frame.metrics(font, size);
+    let row = Rect::new(card.x + 16.0, card.bottom() - 49.0, card.w - 32.0, 28.0);
+    let baseline = baseline_in(row, metrics.ascent, metrics.descent);
+    let sample = t!("settings-demo-selection");
+    let mut pieces = sample.splitn(3, "**");
+    let (a, word, b) = (
+        pieces.next().unwrap_or(""),
+        pieces.next().unwrap_or(""),
+        pieces.next().unwrap_or(""),
+    );
+    let selected = match m.index {
+        0 => 0.0,
+        1 => m.glide(),
+        _ => 1.0,
+    };
+    let bold = m.index >= 3;
+    let face = Faux {
+        bold,
+        ..Default::default()
+    };
+    let width = frame.measure_faux(font, face, size, word);
+    frame.with_opacity(m.opacity, |frame| {
+        let line_w = frame.measure(font, size, a)
+            + frame.measure(font, size, word)
+            + frame.measure(font, size, b);
+        let x = (center(row).0 - line_w * 0.5).max(row.x);
+        let left = frame.text(font, size, x, baseline, a, p.text, row);
+        let highlight = Rect::new(left, row.y + 2.0, width * selected, row.h - 4.0);
+        frame.rect_clipped(highlight, p.selection, 3.0, row);
+        let end = frame.text_faux(font, face, size, left, baseline, word, p.text, row);
+        frame.text(font, size, end, baseline, b, p.text, row);
+        if m.index < 2 {
+            caret(
+                app,
+                frame,
+                highlight.right(),
+                center(row).1,
+                size + 4.0,
+                row,
+            );
+        }
+        if m.index >= 2 {
+            let (w, h) = editor::toolbar_size();
+            let shown = if m.index == 2 { m.glide() } else { 1.0 };
+            let bar = Rect::new(
+                center(card).0 - w / 2.0,
+                row.y - h - 9.0 + 5.0 * (1.0 - shown),
+                w,
+                h,
+            );
+            let active: &[Tool] = if bold { &[Tool::Bold] } else { &[] };
+            frame.with_opacity(shown, |frame| {
+                editor::draw_selection_strip(frame, p, bar, active, None, |_, _| {});
+            });
+        }
+    });
+}
+
+pub(super) fn tasks(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
+    let p = &app.palette;
+    let font = FontKind::Body;
+    let size = app.fonts.ui + 2.0;
+    let metrics = frame.metrics(font, size);
+    frame.with_opacity(m.opacity, |frame| {
+        for (i, text) in [
+            t!("settings-demo-task-first"),
+            t!("settings-demo-task-second"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = Rect::new(
+                card.x + 24.0,
+                card.y + 18.0 + 34.0 * i as f32,
+                card.w - 48.0,
+                34.0,
+            );
+            let checked = i == 0 && m.index > 0;
+            let done = if checked { m.glide() } else { 0.0 };
+            let mut mark = Rect::new(row.x, center(row).1 - 7.5, 15.0, 15.0);
+            if checked {
+                mark = mark.inset(1.2 * (1.0 - done), 1.2 * (1.0 - done));
+            }
+            editor::draw_task_check(frame, p, mark, checked, row);
+            let x = row.x + 25.0;
+            let end = frame.text(
+                font,
+                size,
+                x,
+                baseline_in(row, metrics.ascent, metrics.descent),
+                text,
+                p.text.alpha(1.0 - 0.46 * done),
+                row,
+            );
+            if checked {
+                frame.rect_clipped(
+                    Rect::new(x, center(row).1, (end - x) * done, 1.2),
+                    p.text_muted,
+                    0.6,
+                    row,
+                );
+            }
+        }
+    });
+}

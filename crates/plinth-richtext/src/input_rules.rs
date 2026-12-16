@@ -7,7 +7,7 @@
 //!
 //! 由此保证按第 1 次撤销只退回自动转换、保留用户原始输入；按第 2 次撤销才撤回原始输入。
 
-use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
+use plinth_core::{Change, EditKind, LineEnding, Lines, Selection, Transaction};
 use plinth_markdown::{
     cells,
     enter::{self, Fence},
@@ -496,6 +496,68 @@ pub fn plan_table_header_enter_rule(
     Some(InputRulePlan { raw, transform })
 }
 
+/// 在行内格式或配对符号的边缘，返回 Tab / Shift+Tab 的目标字符位置。
+/// 调用方先判断编辑模式、选区以及表格、列表等优先于行内跳出的按键规则。
+pub fn inline_tab_target(rope: &Rope, caret: usize, reverse: bool) -> Option<usize> {
+    if caret > rope.len_chars() {
+        return None;
+    }
+    const PAIRS: &[(&str, &str)] = &[
+        ("**", "**"),
+        ("__", "__"),
+        ("~~", "~~"),
+        ("==", "=="),
+        ("$$", "$$"),
+        ("*", "*"),
+        ("_", "_"),
+        ("`", "`"),
+        ("$", "$"),
+        ("(", ")"),
+        ("[", "]"),
+        ("{", "}"),
+        ("\"", "\""),
+        ("'", "'"),
+        ("“", "”"),
+        ("‘", "’"),
+        ("「", "」"),
+        ("『", "』"),
+        ("（", "）"),
+        ("【", "】"),
+        ("《", "》"),
+        ("〈", "〉"),
+    ];
+
+    let line_idx = rope.line_of(caret);
+    let line_start = rope.line_to_char(line_idx);
+    let raw_line = rope.line(line_idx).to_string();
+    let line = raw_line.trim_end_matches(['\r', '\n']);
+    let col_chars = caret.saturating_sub(line_start);
+    let col_byte = line
+        .char_indices()
+        .nth(col_chars)
+        .map_or(line.len(), |(b, _)| b);
+    let (before, after) = line.split_at(col_byte);
+
+    if !reverse {
+        if let Some(rest) = after.strip_prefix("](")
+            && before.contains('[')
+            && let Some(close) = rest.find(')')
+        {
+            Some(caret + 2 + rest[..=close].chars().count())
+        } else {
+            PAIRS
+                .iter()
+                .find(|&&(open, close)| after.starts_with(close) && before.contains(open))
+                .map(|&(_, close)| caret + close.chars().count())
+        }
+    } else {
+        PAIRS
+            .iter()
+            .find(|&&(open, close)| before.ends_with(open) && after.contains(close))
+            .map(|&(open, _)| caret.saturating_sub(open.chars().count()))
+    }
+}
+
 /// 可选（B-05）：行内成对定界符（`*` / `_` / `` ` `` / `~` / `$`）自动补全右侧定界符的两段式事务。
 ///
 /// `enabled` 为假时不触发，确保不影响默认实时输入流；开启后第 1 次撤销移除自动补全的右定界符，
@@ -677,6 +739,17 @@ mod tests {
         // 光标落在 `\r` 与 `\n` 之间时，`byte - start` 比去尾后的 `line_text` 长 1，不能越界 panic。
         let caret = "```rust\r".chars().count();
         let _ = plan_fence_enter_rule(&rope, None, Selection::point(caret), LineEnding::CrLf);
+    }
+
+    #[test]
+    fn inline_tab_target_uses_character_offsets_and_respects_both_edges() {
+        let rope = Rope::from_str("前言\n**八点**");
+        assert_eq!(inline_tab_target(&rope, 7, false), Some(9));
+        assert_eq!(inline_tab_target(&rope, 5, true), Some(3));
+        assert_eq!(inline_tab_target(&rope, 6, false), None);
+        assert_eq!(inline_tab_target(&rope, 6, true), None);
+        let link = Rope::from_str("[这里](笔记.md)");
+        assert_eq!(inline_tab_target(&link, 3, false), Some(link.len_chars()));
     }
 
     #[test]

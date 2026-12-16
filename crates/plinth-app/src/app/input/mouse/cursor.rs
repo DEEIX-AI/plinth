@@ -237,6 +237,7 @@ impl App {
                 Some(SettingsPart::ThemeStudio(
                     crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
+                Some(SettingsPart::PreviewBody) => CursorIcon::Default,
                 Some(SettingsPart::TypographyReset) => {
                     if self.typography_is_default() {
                         CursorIcon::Default
@@ -246,6 +247,7 @@ impl App {
                 }
                 Some(
                     SettingsPart::Close
+                    | SettingsPart::Preview(_)
                     | SettingsPart::SubpageBack
                     | SettingsPart::SearchClear
                     | SettingsPart::KeySearchClear

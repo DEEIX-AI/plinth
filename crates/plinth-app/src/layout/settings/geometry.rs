@@ -24,6 +24,10 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 /// 设置浮层中可以单独悬停和点击的部件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPart {
+    /// 标题后的预览入口。
+    Preview(Setting),
+    /// 预览内容拦截点击，避免触发下层的控件。
+    PreviewBody,
     /// 右上角的关闭按钮。
     Close,
     /// 分类栏顶部的搜索框。
@@ -209,8 +213,8 @@ pub struct SettingsLayout {
     pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
-    /// 卡片顶部的交互演示横幅区域。
-    pub demos: Vec<SettingDemoSlot>,
+    /// 状态栏配置的实时缩略图。
+    pub status_preview: Option<Rect>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
     /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
@@ -244,15 +248,6 @@ pub struct SettingsLayout {
     pub content_h: f32,
 }
 
-/// 一组设置行之外的演示横幅定位。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SettingDemoSlot {
-    /// 演示动画类型。
-    pub kind: SettingDemo,
-    /// 横幅占据的逻辑矩形（与所在分组卡片同宽，位于设置行上方）。
-    pub rect: Rect,
-}
-
 /// 一行设置：名称在左，控件靠右。
 ///
 /// `row` 是整行，选中时的圆角底色铺满整行。
@@ -264,6 +259,10 @@ pub struct SettingRow {
     pub row: Rect,
     /// 控件的矩形。
     pub control: Rect,
+    /// 预览入口的绘制与点击区域。
+    pub preview: Option<Rect>,
+    /// 只有多行分组的末项在两侧都能放下预览时优先向下展开。
+    pub(super) prefer_preview_below: bool,
 }
 
 /// 要测量的设置页文字，包括当前选中的下拉值和按钮文字。
@@ -402,7 +401,7 @@ impl SettingsLayout {
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
-        let mut demos = Vec::new();
+        let mut status_preview = None;
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
@@ -507,7 +506,7 @@ impl SettingsLayout {
             if let Some(title) = heading {
                 let is_status_bar_section = !searching
                     && source == SettingsPage::Appearance
-                    && section.demo == Some(SettingDemo::StatusBar);
+                    && section.items.contains(&Setting::StatusBarMode);
                 let is_typography_section = !searching
                     && source == SettingsPage::Appearance
                     && section.items.contains(&Setting::MarkdownFontSize);
@@ -569,22 +568,8 @@ impl SettingsLayout {
             let _ = sync_items;
 
             let top = y;
-            let status_bar_section = !searching && section.demo == Some(SettingDemo::StatusBar);
-            if !searching
-                && !status_bar_section
-                && !in_group.is_empty()
-                && let Some(kind) = section.demo
-            {
-                let demo_h = kind.height();
-                demos.push(SettingDemoSlot {
-                    kind,
-                    rect: Rect::new(x, y, group_w, demo_h),
-                });
-                y += demo_h;
-                let inner = group_w - SETTINGS_INSET * 2.0;
-                separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-            }
-            let mut has_prev_item = false;
+            let status_bar_section = !searching && in_group.contains(&Setting::StatusBarMode);
+            let group_start = rows.len();
             for setting in in_group {
                 if status_bar_section
                     && setting == Setting::StatusBarAutoFade
@@ -592,11 +577,10 @@ impl SettingsLayout {
                 {
                     continue;
                 }
-                if has_prev_item {
+                if rows.len() > group_start {
                     let inner = group_w - SETTINGS_INSET * 2.0;
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
-                has_prev_item = true;
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
                 if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
@@ -606,6 +590,8 @@ impl SettingsLayout {
                     rows.push(SettingRow {
                         setting,
                         row,
+                        preview: None,
+                        prefer_preview_below: false,
                         control: parts.control,
                     });
                     colorways = Some(parts);
@@ -637,20 +623,23 @@ impl SettingsLayout {
                     setting,
                     row,
                     control,
+                    preview: preview::trigger(setting, row, control, measure),
+                    prefer_preview_below: false,
                 });
                 y += row.h;
                 if status_bar_section && setting == Setting::StatusBarMode {
                     let inner = group_w - SETTINGS_INSET * 2.0;
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                    let demo_h = SettingDemo::StatusBar.height();
-                    demos.push(SettingDemoSlot {
-                        kind: SettingDemo::StatusBar,
-                        rect: Rect::new(x, y, group_w, demo_h),
-                    });
-                    y += demo_h;
+                    let rect = Rect::new(x, y, group_w, 118.0);
+                    status_preview = Some(rect);
+                    y = rect.bottom();
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                     status_bar_panel = super::status_bar::compute(x, &mut y, group_w, measure);
                 }
+            }
+            // 以实际排出的行判断组尾，搜索过滤和条件隐藏都会改变分组。
+            if let [_, .., last] = &mut rows[group_start..] {
+                last.prefer_preview_below = true;
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
@@ -666,6 +655,8 @@ impl SettingsLayout {
                 if let Some(button) = button {
                     rows.push(SettingRow {
                         setting,
+                        preview: None,
+                        prefer_preview_below: false,
                         row: button,
                         control: button,
                     });
@@ -689,7 +680,7 @@ impl SettingsLayout {
             groups,
             headings,
             separators,
-            demos,
+            status_preview,
             rows,
             segments,
             theme_bar,
@@ -806,6 +797,9 @@ impl SettingsLayout {
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        if row.preview.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::Preview(row.setting));
+        }
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
             return Some(SettingsPart::Result(row.setting));
         }

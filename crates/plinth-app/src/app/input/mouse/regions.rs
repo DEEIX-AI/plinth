@@ -9,8 +9,19 @@ impl App {
     /// 以外的地方先离开输入框（见 [`App::settings_leave_field`]），再处理这次点击。
     pub(super) fn click_settings(&mut self, x: f32, y: f32) {
         let layout = self.settings_layout();
-        let part = self.settings_part_at(x, y);
+        let part = self.settings_part_in(&layout, x, y);
 
+        if let Some(preview) = &self.settings.preview {
+            match part {
+                Some(SettingsPart::PreviewBody) => {}
+                Some(SettingsPart::Preview(setting)) if setting != preview.setting => {
+                    self.open_writing_preview(setting, false);
+                }
+                _ => self.close_writing_preview(),
+            }
+            return;
+        }
+        self.settings.preview_focus = false;
         if !layout.card.contains(x, y) {
             self.close_settings();
             return;
@@ -100,6 +111,8 @@ impl App {
         }
 
         match part {
+            Some(SettingsPart::Preview(setting)) => self.open_writing_preview(setting, false),
+            Some(SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();

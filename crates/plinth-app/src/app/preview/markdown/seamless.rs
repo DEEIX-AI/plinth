@@ -175,7 +175,6 @@ impl App {
         self.preview.markdown.toolbar = None;
         self.preview.markdown.toolbar_left = None;
         self.preview.markdown.session.layout = None;
-        self.reset_settings_demos();
         if self.markdown_hide_syntax()
             && self.markdown_live()
             && let Some(head) = self.editor.active().map(|d| d.selection.head)

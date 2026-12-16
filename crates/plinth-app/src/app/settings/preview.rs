@@ -1,0 +1,547 @@
+//! 写作预览只在打开时生成一次脚本。绘制和唤醒都按同一条时间轴采样，停顿期间无需重绘。
+use super::*;
+use crate::layout::PreviewExample;
+use std::ops::Range;
+
+use plinth_core::LineEnding;
+use plinth_richtext::{CjkInsertOptions, input_rules, plan_cjk_insert_rule};
+use ropey::Rope;
+
+const FADE_OUT: u64 = 280;
+const FADE_IN: u64 = 140;
+const LINE_MS: u64 = 1420;
+const GLIDE_MS: u64 = 300;
+
+#[derive(Debug)]
+pub(crate) struct Stroke {
+    at: u64,
+    pub text: String,
+    pub caret: usize,
+    pub key: String,
+    /// 自动替换的字节范围和拼写标记仅在推进脚本时计算。
+    pub changed: Option<Range<usize>>,
+    pub misspelling: Option<Range<usize>>,
+}
+
+/// 首次绘制时按悬浮层宽度排版，后续循环复用正文绘制项。
+pub(crate) struct MarkdownSample {
+    pub source: &'static str,
+    pub layout: Option<Box<SampleLayout>>,
+}
+
+impl MarkdownSample {
+    const REVEAL_MS: u64 = 1750;
+
+    /// 开头保留上下文，只逐字补完末尾。返回已输入的原文和下次变化的时刻。
+    pub fn typing(&self, ms: u64) -> (&str, u64) {
+        const START: u64 = 250;
+        const STEP: u64 = 95;
+        let total = self.source.chars().count();
+        let remaining = total.saturating_sub(1).min(10);
+        let typed = (ms.saturating_sub(START) / STEP) as usize;
+        if typed >= remaining {
+            return (self.source, Self::REVEAL_MS);
+        }
+        let end = self
+            .source
+            .char_indices()
+            .nth(total - remaining + typed)
+            .unwrap()
+            .0;
+        (&self.source[..end], START + (typed as u64 + 1) * STEP)
+    }
+}
+
+pub(crate) struct SampleLayout {
+    pub width: f32,
+    pub theme_rev: u64,
+    pub block: plinth_typeset::LaidBlock,
+}
+
+impl std::fmt::Debug for MarkdownSample {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MarkdownSample").field(&self.source).finish()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Scene {
+    Markdown(MarkdownSample),
+    Toolbar,
+    Task,
+    Typing(Vec<Stroke>),
+    Focus { paragraph: bool },
+    Typewriter,
+}
+
+#[derive(Debug)]
+pub(crate) struct WritingPreview {
+    pub setting: Setting,
+    pub scene: Scene,
+    started: Instant,
+    wake: Instant,
+    #[cfg(test)]
+    pub fixed_ms: Option<u64>,
+}
+
+/// 在输入示例中表示某次按键，在多行正文中表示当前行。
+pub(crate) struct Moment {
+    pub index: usize,
+    pub age: u64,
+    pub opacity: f32,
+    delay: u64,
+}
+
+impl Moment {
+    pub fn glide(&self) -> f32 {
+        let u = (self.age as f32 / GLIDE_MS as f32).min(1.0);
+        1.0 - (1.0 - u).powi(3)
+    }
+}
+
+impl WritingPreview {
+    fn new(setting: Setting, paragraph: bool, started: Instant) -> Self {
+        let scene = match setting
+            .preview_example()
+            .expect("preview entry must have a scene")
+        {
+            PreviewExample::Focus => Scene::Focus { paragraph },
+            PreviewExample::Typewriter => Scene::Typewriter,
+            PreviewExample::Keys {
+                initial,
+                input,
+                start_ms,
+            } => Scene::Typing(script(setting, initial, input, start_ms)),
+            PreviewExample::Markdown(source) => Scene::Markdown(MarkdownSample {
+                source,
+                layout: None,
+            }),
+            PreviewExample::Task => Scene::Task,
+            PreviewExample::Toolbar => Scene::Toolbar,
+        };
+        Self {
+            setting,
+            scene,
+            started,
+            wake: started,
+            #[cfg(test)]
+            fixed_ms: None,
+        }
+    }
+
+    fn duration(&self) -> u64 {
+        match &self.scene {
+            Scene::Typing(keys) => keys.last().unwrap().at + 1460,
+            Scene::Markdown(_) => 3680,
+            Scene::Toolbar => 3720,
+            Scene::Task => 3080,
+            Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
+        }
+    }
+
+    pub fn moment(&self, animate: bool) -> Moment {
+        let ms = if animate {
+            self.started.elapsed().as_millis() as u64
+        } else {
+            // 减弱动态效果时保留最能说明功能的一帧。
+            match self.setting {
+                Setting::MarkdownAutoPair => 1920,
+                Setting::MarkdownTabEscape => 1100,
+                _ => self.duration() - FADE_OUT - 1,
+            }
+        };
+        #[cfg(test)]
+        let ms = self.fixed_ms.unwrap_or(ms);
+        self.sample(ms)
+    }
+
+    fn sample(&self, elapsed: u64) -> Moment {
+        let duration = self.duration();
+        let t = elapsed % duration;
+        let fade = duration - FADE_OUT;
+        let (index, age, next, motion_end) = match &self.scene {
+            Scene::Typing(keys) => {
+                let i = keys.partition_point(|key| key.at <= t) - 1;
+                let after = keys.get(i + 1).map_or(fade, |key| key.at);
+                let motion = if i == 0 {
+                    0
+                } else if keys[i].key == "Tab" {
+                    600
+                } else {
+                    GLIDE_MS
+                };
+                (i, t - keys[i].at, after, motion)
+            }
+            Scene::Markdown(page) => {
+                // 给原文留出阅读时间，收起标记后保留完整排版。打字时只在下一个字出现时刷新。
+                if t < MarkdownSample::REVEAL_MS {
+                    (0, t, page.typing(t).1, 0)
+                } else {
+                    (1, t - MarkdownSample::REVEAL_MS, fade, GLIDE_MS)
+                }
+            }
+            Scene::Toolbar | Scene::Task => {
+                let times: &[u64] = if matches!(&self.scene, Scene::Toolbar) {
+                    &[0, 450, 1000, 1930]
+                } else {
+                    &[0, 800]
+                };
+                let i = times.partition_point(|&start| start <= t) - 1;
+                (
+                    i,
+                    t - times[i],
+                    times.get(i + 1).copied().unwrap_or(fade),
+                    if i == 0 { 0 } else { GLIDE_MS },
+                )
+            }
+            Scene::Typewriter | Scene::Focus { .. } => {
+                let line = (t / LINE_MS).min(3);
+                let motion = if line == 0 { 0 } else { GLIDE_MS };
+                (
+                    line as usize,
+                    t - line * LINE_MS,
+                    (line + 1) * LINE_MS,
+                    motion,
+                )
+            }
+        };
+        let opacity = if t >= fade {
+            (duration - t) as f32 / FADE_OUT as f32
+        } else if t < FADE_IN && elapsed >= duration {
+            t as f32 / FADE_IN as f32
+        } else {
+            1.0
+        };
+        let mut delay = if t >= fade {
+            duration - t
+        } else {
+            next.min(fade) - t
+        };
+        if opacity < 1.0 || t >= fade || age < motion_end {
+            delay = delay.min(16);
+        }
+        Moment {
+            index,
+            age,
+            opacity,
+            delay,
+        }
+    }
+}
+
+impl App {
+    pub(in crate::app) fn clear_writing_preview(&mut self) {
+        self.settings.preview = None;
+        self.settings.preview_focus = false;
+    }
+
+    pub(in crate::app) fn can_preview_setting(&self, setting: Setting) -> bool {
+        setting.has_preview()
+            && self.settings.subpage.is_none()
+            && self
+                .settings_layout()
+                .row(setting)
+                .is_some_and(|row| row.preview.is_some())
+    }
+
+    pub(in crate::app) fn open_writing_preview(&mut self, setting: Setting, keyboard: bool) {
+        if !self.can_preview_setting(setting) {
+            return;
+        }
+        self.settings.selected = setting;
+        self.settings.keyboard = keyboard;
+        self.settings.preview_focus = false;
+        self.focus = Focus::Settings;
+        self.settings_scroll_setting_into_view(setting);
+        let paragraph = setting == Setting::MarkdownFocus && self.segmented_index(setting) == 2;
+        self.settings.preview = Some(WritingPreview::new(setting, paragraph, Instant::now()));
+        self.request_overlay_redraw();
+    }
+
+    pub(in crate::app) fn close_writing_preview(&mut self) {
+        self.settings.preview = None;
+        self.settings.preview_focus = self.settings.keyboard;
+        self.settings.hover = None;
+        self.request_overlay_redraw();
+    }
+
+    pub(in crate::app) fn writing_preview_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.settings.preview.is_none()
+            || !self.settings.open
+            || self.unseen()
+            || !self.animations_on()
+        {
+            return None;
+        }
+        let preview = self.settings.preview.as_mut()?;
+        if now < preview.wake {
+            return Some(preview.wake);
+        }
+        let ms = now.saturating_duration_since(preview.started).as_millis() as u64;
+        let wake = now + Duration::from_millis(preview.sample(ms).delay);
+        preview.wake = wake;
+        self.request_overlay_redraw();
+        Some(wake)
+    }
+}
+
+/// 始终演示功能开启后的效果。逐键重放在临时 Rope 上，不需要打开文档或修改配置。
+fn script(setting: Setting, source: &str, sequence: &str, start: u64) -> Vec<Stroke> {
+    let mut rope = Rope::from_str(source);
+    let mut caret = source.strip_suffix("**").unwrap_or(source).chars().count();
+    let mut keys = vec![Stroke {
+        at: 0,
+        text: source.to_owned(),
+        caret,
+        key: String::new(),
+        changed: None,
+        misspelling: None,
+    }];
+    let mut at = start;
+    let prefix = (setting == Setting::CjkShortcuts).then_some(' ');
+    for ch in prefix.into_iter().chain(sequence.chars()) {
+        let sel = Selection::point(caret);
+        let input = ch.to_string();
+        let corner = setting == Setting::CornerQuotes;
+        let mut changed = None;
+        let skip = match ch {
+            _ if setting == Setting::MarkdownSmartQuotes => {
+                input_rules::plan_smart_quote_skip(&rope, sel, None, &input, true, true)
+                    .map(|s| s.head)
+            }
+            _ if matches!(setting, Setting::AutoPairCjk | Setting::CornerQuotes) => {
+                plinth_richtext::plan_cjk_pair_skip(&rope, sel, None, ch, true, corner)
+                    .map(|s| s.head)
+            }
+            '\t' => input_rules::inline_tab_target(&rope, caret, false),
+            '*' => input_rules::plan_inline_pair_skip(&rope, sel, None, ch, true).map(|s| s.head),
+            _ => None,
+        };
+        if let Some(target) = skip {
+            caret = target;
+        } else {
+            let rule = match setting {
+                Setting::MarkdownAutoPair if ch == '*' => {
+                    input_rules::plan_inline_pair_rule(&rope, sel, None, ch, true)
+                }
+                Setting::MarkdownSmartQuotes => {
+                    input_rules::plan_smart_quote_rule(&rope, sel, None, &input, true, true)
+                }
+                Setting::MarkdownSmartDashes => {
+                    input_rules::plan_smart_dash_rule(&rope, sel, None, &input, true)
+                }
+                Setting::MarkdownTextReplacements => {
+                    input_rules::plan_text_replacement_rule(&rope, sel, None, &input, true)
+                }
+                Setting::SpellAutoCorrect => {
+                    App::plan_dictionary_correction(&rope, sel, None, &input, &[])
+                }
+                Setting::AutoPairCjk | Setting::CornerQuotes | Setting::AutoSpaceCjk => {
+                    plan_cjk_insert_rule(
+                        &rope,
+                        sel,
+                        None,
+                        &input,
+                        CjkInsertOptions {
+                            auto_space_cjk: setting == Setting::AutoSpaceCjk,
+                            auto_pair_cjk: setting != Setting::AutoSpaceCjk,
+                            corner_quotes: corner,
+                        },
+                    )
+                }
+                Setting::CjkShortcuts if ch == ' ' => {
+                    input_rules::plan_space_input_rule_with(&rope, sel, None, LineEnding::Lf, true)
+                }
+                _ => None,
+            };
+            if let Some(plan) = rule {
+                plan.raw.apply(&mut rope);
+                plan.transform.apply(&mut rope);
+                caret = plan.transform.after.head;
+                let previous = &keys.last().unwrap().text;
+                let now = rope.to_string();
+                let begin = previous
+                    .chars()
+                    .zip(now.chars())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                changed = Some(rope.char_to_byte(begin)..now.len());
+            } else {
+                rope.insert_char(caret, ch);
+                caret += 1;
+            }
+        }
+        let key = match ch {
+            '\t' => "Tab".to_owned(),
+            ' ' => t!("settings-demo-key-space").to_owned(),
+            _ => input,
+        };
+        let text = rope.to_string();
+        let misspelling = if setting == Setting::SpellCheck && ch == '!' {
+            plinth_richtext::spell::extract_prose_words(&text)
+                .into_iter()
+                .find(|(_, word)| !plinth_richtext::spell::is_known_english_word(word, &[]))
+                .map(|(range, _)| range)
+        } else {
+            None
+        };
+        keys.push(Stroke {
+            at,
+            text,
+            misspelling,
+            changed,
+            caret,
+            key,
+        });
+        at += match ch {
+            '《' | '“' | '"' => 630,
+            '-' if setting == Setting::MarkdownSmartDashes => 640,
+            '-' | '>' if setting == Setting::MarkdownTextReplacements => 530,
+            'd' if matches!(setting, Setting::SpellCheck | Setting::SpellAutoCorrect) => 620,
+            '\t' | '*' if skip.is_none() || ch == '\t' => 660,
+            '*' => 460,
+            ' ' if setting == Setting::CjkShortcuts => 650,
+            ' ' | 'P' | '写' => 350,
+            't' if setting == Setting::MarkdownAutoPair => 590,
+            'h' if setting == Setting::AutoSpaceCjk => 440,
+            c if !c.is_ascii() => 285,
+            _ => 182,
+        };
+    }
+    keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(setting: Setting) -> Vec<Stroke> {
+        let preview = WritingPreview::new(setting, false, Instant::now());
+        let Scene::Typing(keys) = preview.scene else {
+            panic!("expected typing preview")
+        };
+        keys
+    }
+
+    #[test]
+    fn writing_preview_runs_the_real_input_rules() {
+        let pair = script(Setting::MarkdownAutoPair);
+        assert_eq!((pair[1].text.as_str(), pair[1].caret), ("A **", 3));
+        assert_eq!(pair[6].text, pair[7].text);
+        assert_eq!(pair[7].caret, pair[6].caret + 1);
+        assert_eq!(pair.last().unwrap().text, "A *quiet* day");
+        let tab = script(Setting::MarkdownTabEscape);
+        assert_eq!(tab[0].caret + 2, tab[1].caret);
+        assert_eq!(tab.last().unwrap().text, "**Hello** world");
+        assert_eq!(
+            script(Setting::AutoSpaceCjk).last().unwrap().text,
+            "我用 Plinth 写作"
+        );
+        assert_eq!(script(Setting::CjkShortcuts)[1].text, "# ");
+    }
+
+    #[test]
+    fn writing_preview_replays_punctuation_and_spelling() {
+        let quotes = script(Setting::MarkdownSmartQuotes);
+        assert_eq!(quotes[1].text, "Say “”");
+        assert_eq!(quotes.last().unwrap().text, "Say “hello”");
+        let dashes = script(Setting::MarkdownSmartDashes);
+        assert_eq!(dashes[2].text, "Wait–");
+        assert_eq!(dashes[3].text, "Wait—");
+        assert_eq!(
+            script(Setting::MarkdownTextReplacements)
+                .last()
+                .unwrap()
+                .text,
+            "A → B"
+        );
+        for (setting, end) in [
+            (Setting::AutoPairCjk, "重读《小王子》"),
+            (Setting::CornerQuotes, "她说：「明天见」"),
+        ] {
+            let keys = script(setting);
+            assert_eq!(keys[1].caret + 1, keys[1].text.chars().count());
+            assert_eq!(keys.last().unwrap().text, end);
+            assert_eq!(keys.last().unwrap().caret, end.chars().count());
+        }
+        let spell = script(Setting::SpellCheck);
+        let word = spell.last().unwrap();
+        assert_eq!(&word.text[word.misspelling.clone().unwrap()], "wrold");
+        assert_eq!(
+            script(Setting::SpellAutoCorrect).last().unwrap().text,
+            "Hello world!"
+        );
+    }
+
+    #[test]
+    fn writing_preview_markdown_samples_render_the_advertised_syntax() {
+        use Setting::*;
+        use plinth_preview::markdown::{Block, Style, parse};
+        for setting in [
+            MarkdownHideSyntax,
+            MarkdownExtHighlight,
+            MarkdownExtSuperSub,
+            MarkdownExtWikiLinks,
+            MarkdownExtComments,
+            MarkdownExtEmoji,
+            MarkdownExtAutolink,
+            MarkdownExtCallouts,
+            MarkdownMathSingleDollar,
+            MarkdownMathLatexDelimiters,
+        ] {
+            let p = WritingPreview::new(setting, false, Instant::now());
+            let Scene::Markdown(page) = &p.scene else {
+                panic!("{setting:?}")
+            };
+            let mut ms = 0;
+            while p.sample(ms).index == 0 {
+                let (text, next) = page.typing(ms);
+                assert!(page.source.starts_with(text));
+                assert!(next > ms);
+                assert_eq!(p.sample(ms).delay, next - ms);
+                ms = next;
+            }
+            assert_eq!(page.typing(ms - 1).0, page.source);
+            assert_eq!(p.moment(false).glide(), 1.0);
+            let parsed = parse(page.source);
+            if setting == MarkdownExtCallouts {
+                assert!(matches!(
+                    parsed.blocks.as_slice(),
+                    [Block::Quote(Some(_), _)]
+                ));
+                continue;
+            }
+            let [Block::Paragraph(line)] = parsed.blocks.as_slice() else {
+                panic!("{setting:?}")
+            };
+            let styled = |flag| line.runs().any(|(_, style)| style.has(flag));
+            let ok = match setting {
+                MarkdownHideSyntax => styled(Style::STRONG),
+                MarkdownExtHighlight => styled(Style::MARK),
+                MarkdownExtSuperSub => styled(Style::SUP) && styled(Style::SUB),
+                MarkdownExtWikiLinks | MarkdownExtAutolink => {
+                    !line.links.is_empty() && line.runs().any(|(_, style)| style.link != 0)
+                }
+                MarkdownExtComments => {
+                    !line.text.contains("%%") && line.text.len() < page.source.len()
+                }
+                MarkdownExtEmoji => line.text.contains('🎉'),
+                MarkdownMathSingleDollar | MarkdownMathLatexDelimiters => styled(Style::MATH),
+                _ => unreachable!(),
+            };
+            assert!(ok, "{setting:?} {:?}", line.text);
+        }
+    }
+
+    #[test]
+    fn writing_preview_glides_then_sleeps_until_the_next_key_and_repeats() {
+        let p = WritingPreview::new(Setting::MarkdownTabEscape, false, Instant::now());
+        assert_eq!(p.sample(0).delay, 760);
+        assert_eq!(p.sample(760).glide(), 0.0);
+        assert_eq!(p.sample(850).delay, 16);
+        assert_eq!(p.sample(1360).delay, 60);
+        assert_eq!(p.sample(p.duration()).index, 0);
+        assert_eq!(p.sample(p.duration()).opacity, 0.0);
+        assert_eq!(p.moment(false).index, 1);
+    }
+}

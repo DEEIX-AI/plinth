@@ -14,6 +14,7 @@ pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod menus;
 mod navigation;
+pub(crate) mod preview;
 mod segmented;
 pub(super) mod shortcuts;
 mod store;
@@ -95,13 +96,10 @@ pub struct SettingsState {
     pub copied: Option<(Setting, Instant)>,
     /// 本机 CLI Agent 与 Skill 环境只读探测缓存。
     pub(crate) agent_probe: agent_probe::AgentProbe,
-    /// 设置卡片顶部交互演示动画的循环起点时刻。
-    pub demo_epoch: Option<Instant>,
-    /// 交互演示动画下次需要唤醒重绘的时刻。
-    pub demo_next_wake: Option<Instant>,
-    /// 测试中注入的演示固定时间偏移（毫秒）。
-    #[cfg(test)]
-    pub demo_elapsed_ms: Option<u64>,
+    /// 用户主动打开的写作示例，与真实编辑缓冲区隔离。
+    pub(crate) preview: Option<preview::WritingPreview>,
+    /// 当前行的键盘焦点是否在预览入口。
+    pub(crate) preview_focus: bool,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
@@ -187,7 +185,7 @@ impl App {
         self.clear_settings_subpages();
         self.settings.keyboard = false;
         self.settings.hover = None;
-        self.reset_settings_demos();
+        self.clear_writing_preview();
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.settings.default_markdown_status = crate::macos::default_markdown_status();
@@ -244,8 +242,7 @@ impl App {
         }
         self.settings.hover = None;
         self.settings.copied = None;
-        self.settings.demo_epoch = None;
-        self.settings.demo_next_wake = None;
+        self.clear_writing_preview();
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -322,10 +319,24 @@ impl App {
     /// 先判断上一帧绘制出的「安装方法…」链接，再判断布局中的部件。滚动到标题之下而不可见的
     /// 链接不可点击。
     pub(super) fn settings_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        let layout = self.settings_layout();
+        self.settings_part_in(&self.settings_layout(), x, y)
+    }
+
+    pub(super) fn settings_part_in(
+        &self,
+        layout: &SettingsLayout,
+        x: f32,
+        y: f32,
+    ) -> Option<SettingsPart> {
+        if let Some(preview) = &self.settings.preview
+            && let Some(panel) = layout.preview(preview.setting)
+            && panel.contains(x, y)
+        {
+            return Some(SettingsPart::PreviewBody);
+        }
         if layout.page == SettingsPage::Keys
             && !layout.searching
-            && let Some(part) = self.keys_part_at(&layout, x, y)
+            && let Some(part) = self.keys_part_at(layout, x, y)
         {
             return Some(part);
         }
@@ -341,7 +352,7 @@ impl App {
         match layout.part_at(x, y)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
-                let area = self.settings_value_area(&layout, setting)?;
+                let area = self.settings_value_area(layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
             SettingsPart::Action(Setting::WorkspaceConfig)
@@ -553,23 +564,6 @@ impl App {
     /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
     pub(crate) fn settings_searching(&self) -> bool {
         !self.settings.search.text().trim().is_empty()
-    }
-
-    /// 返回交互演示横幅从当前循环起点起经过的毫秒数。
-    pub(crate) fn settings_demo_elapsed_ms(&self) -> u64 {
-        #[cfg(test)]
-        if let Some(ms) = self.settings.demo_elapsed_ms {
-            return ms;
-        }
-        self.settings
-            .demo_epoch
-            .map_or(0, |epoch| epoch.elapsed().as_millis() as u64)
-    }
-
-    /// 重置交互演示循环计时器（打开设置、切换分页或拨动联动开关时从第一拍重新播放）。
-    pub(in crate::app) fn reset_settings_demos(&mut self) {
-        self.settings.demo_epoch = Some(Instant::now());
-        self.settings.demo_next_wake = None;
     }
 
     /// 返回「默认文件位置」设置菜单中列出的候选目录（常用文件夹 + 当前配置但未在列表中的目录）。

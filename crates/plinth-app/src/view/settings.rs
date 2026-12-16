@@ -4,10 +4,11 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
-pub(crate) mod demo;
+mod demo;
 mod extensions;
 mod fonts;
 mod keys;
+mod preview;
 mod status_bar;
 mod sync;
 mod theme_studio;
@@ -197,6 +198,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
+    preview::draw(app, frame, layout);
     let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -494,12 +496,19 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         frame.rect_clipped(line, divider, 0.0, body);
     }
 
+    let panel = app
+        .settings
+        .preview
+        .as_ref()
+        .and_then(|p| layout.preview(p.setting));
+    let hovered_preview = layout.preview_row_at(widgets::pointer_in(app, body, panel));
     let mut caret = None;
     for row in &layout.rows {
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
         caret = caret.or(draw_row(app, frame, layout, row, body));
+        preview::draw_trigger(app, frame, row, hovered_preview, body);
     }
     if let Some(parts) = layout.colorways {
         themes::draw_colorways(app, frame, parts, body);
@@ -507,7 +516,11 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     themes::draw(app, frame, layout);
     status_bar::draw(app, frame, layout);
     sync::draw(app, frame, layout);
-    demo::draw(app, frame, layout);
+    if let Some(rect) = layout.status_preview
+        && rect.intersect(body).h > 0.0
+    {
+        demo::draw_status_bar_slot(app, frame, rect, body);
+    }
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -549,6 +562,8 @@ fn draw_row(
 ) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
+        && !app.settings.preview_focus
+        && app.settings.preview.is_none()
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
     if row.setting.is_theme_action() && !app.settings_searching() {
@@ -582,8 +597,10 @@ fn draw_row(
     let x = row.row.x + SETTINGS_INSET;
     let dimmed = app.setting_dimmed(row.setting);
     let result_hovered = layout.searching
+        && app.settings.preview.is_none()
         && widgets::pointer_in(app, clip, None).is_some_and(|(px, py)| {
             row.row.contains(px, py)
+                && !row.preview.is_some_and(|r| r.contains(px, py))
                 && (!row.control.contains(px, py) || row.setting == Setting::KeySearch)
         });
     let label_color = if result_hovered {
@@ -604,7 +621,10 @@ fn draw_row(
     let max_label_width = if row.setting == Setting::KeySearch {
         (row.row.w - SETTINGS_INSET * 2.0 - 20.0).max(0.0)
     } else {
-        (room - badge_reserve).max(0.0)
+        // 未悬停时也预留按钮宽度，避免鼠标移入后长标题突然重新截断。
+        row.preview
+            .map_or(room - badge_reserve, |r| r.x - x - 4.0)
+            .max(0.0)
     };
     let label =
         widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);

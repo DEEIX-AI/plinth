@@ -373,10 +373,30 @@ impl App {
         leaf: Option<&plinth_richtext::LiveLeaf>,
         boundary: &str,
     ) -> Option<InputRulePlan> {
-        if !self.spell_auto_correct()
-            || !selection.is_empty()
-            || !matches!(boundary, " " | "." | "," | "!" | "?" | ";" | ":")
-        {
+        if !self.spell_auto_correct() {
+            return None;
+        }
+        Self::plan_dictionary_correction(
+            rope,
+            selection,
+            leaf,
+            boundary,
+            self.config
+                .markdown_spell_check_dictionary
+                .as_deref()
+                .unwrap_or(&[]),
+        )
+    }
+
+    /// 只使用传入的词典，不读取活动文档或应用设置。
+    pub(in crate::app) fn plan_dictionary_correction(
+        rope: &ropey::Rope,
+        selection: Selection,
+        leaf: Option<&plinth_richtext::LiveLeaf>,
+        boundary: &str,
+        custom_dict: &[String],
+    ) -> Option<InputRulePlan> {
+        if !selection.is_empty() || !matches!(boundary, " " | "." | "," | "!" | "?" | ";" | ":") {
             return None;
         }
         if leaf.is_some_and(|l| !l.prose && !l.table) {
@@ -421,11 +441,6 @@ impl App {
             return None;
         }
         let word = rope.slice(word_start..caret_char).to_string();
-        let custom_dict = self
-            .config
-            .markdown_spell_check_dictionary
-            .as_deref()
-            .unwrap_or(&[]);
         let corrected = auto_correct_word(&word, custom_dict)?;
         if corrected == word {
             return None;

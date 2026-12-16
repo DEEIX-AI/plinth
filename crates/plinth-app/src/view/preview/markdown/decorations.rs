@@ -8,7 +8,7 @@ pub(super) fn draw_plain(frame: &mut Frame<'_>, items: &[Item], origin: (f32, f3
 }
 
 /// 以 `(left, top)` 为原点绘制 `items`（含矢量路径与多边形）；`cull_y` 为真时按纵坐标裁剪。
-pub(super) fn draw_items(
+pub(in crate::view) fn draw_items(
     frame: &mut Frame<'_>,
     items: &[Item],
     origin: (f32, f32),

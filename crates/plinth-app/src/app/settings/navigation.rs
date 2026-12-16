@@ -19,6 +19,7 @@ impl App {
 
     /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
     pub(in crate::app) fn focus_settings_search(&mut self) {
+        self.clear_writing_preview();
         self.settings_leave_field();
         self.clear_settings_subpages();
         self.set_recording(false);
@@ -30,6 +31,7 @@ impl App {
 
     /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到选中项所在的页。
     pub(in crate::app) fn settings_search_changed(&mut self) {
+        self.clear_writing_preview();
         self.settings.scroll = 0.0;
         self.settings.keyboard = false;
         if let Some(&first) = self.settings_items().first()
@@ -67,6 +69,7 @@ impl App {
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
     /// 位于搜索框中。
     pub(in crate::app) fn settings_show_page(&mut self, page: SettingsPage) {
+        self.clear_writing_preview();
         // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
         if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
             return;
@@ -83,7 +86,6 @@ impl App {
             self.settings.scroll = 0.0;
             self.settings.copied = None;
             self.settings.error = self.broken_font(page);
-            self.reset_settings_demos();
         }
         self.set_recording(false);
         if page == SettingsPage::Agent && !self.settings.agent_probe.probed {
@@ -102,6 +104,7 @@ impl App {
     ///
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。
     pub(in crate::app) fn settings_move(&mut self, down: bool) {
+        self.clear_writing_preview();
         self.settings_leave_field();
 
         let all = self.settings_items();
@@ -175,6 +178,7 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        self.clear_writing_preview();
         let (_, max) = self.settings_scroll_area();
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);

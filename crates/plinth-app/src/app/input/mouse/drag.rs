@@ -130,7 +130,19 @@ impl App {
                 }
                 _ => false,
             };
-            let part = (!dragging).then(|| self.settings_part_at(x, y)).flatten();
+            let part = if dragging {
+                None
+            } else {
+                let layout = self.settings_layout();
+                let part = self.settings_part_in(&layout, x, y);
+                // 相邻两行的标题和说明都不是可点击部件，跨行时仍需更新预览入口。
+                if modality_flipped
+                    || layout.preview_row_at(prev_pointer) != layout.preview_row_at(Some((x, y)))
+                {
+                    self.request_overlay_redraw();
+                }
+                part
+            };
             if part != self.settings.hover {
                 self.settings.hover = part;
                 self.request_redraw();

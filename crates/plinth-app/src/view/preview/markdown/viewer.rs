@@ -556,6 +556,18 @@ fn lay_diagram(
     narrow: bool,
     base: f32,
 ) -> Option<(Vec<Item>, f32, f32)> {
+    with_isolated_typesetter(app, frame, base, |cx, env| {
+        cx.diagram_alone(source, zoom, narrow, env)
+    })
+}
+
+/// 设置中的示例与独立图表都不需要活动文档、外部图片或编辑器的排版缓存。
+pub(in crate::view) fn with_isolated_typesetter<R>(
+    app: &App,
+    frame: &mut Frame<'_>,
+    base: f32,
+    layout: impl FnOnce(&mut Cx<'_, '_>, Env) -> R,
+) -> R {
     let p = &app.palette;
     let images = HashMap::new();
     let toggled = HashSet::new();
@@ -600,7 +612,7 @@ fn lay_diagram(
         strike: false,
         allow_first_line_indent: false,
     };
-    cx.diagram_alone(source, zoom, narrow, env)
+    layout(&mut cx, env)
 }
 
 /// 绘制右上角的工具栏：缩小、当前倍数（点击后恢复适应倍数）、放大、关闭；按钮位置记入

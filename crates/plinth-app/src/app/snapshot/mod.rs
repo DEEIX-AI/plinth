@@ -374,6 +374,10 @@ fn finish_search(app: &mut App) {
 fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let layout = app.settings_layout();
     let rect = match part {
+        SettingsPart::Preview(s) => layout.row(s).unwrap().preview.unwrap(),
+        SettingsPart::PreviewBody => layout
+            .preview(app.settings.preview.as_ref().unwrap().setting)
+            .unwrap(),
         SettingsPart::Close => layout.close,
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
