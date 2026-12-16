@@ -138,7 +138,10 @@ impl App {
             return;
         }
         self.scroll.glide = self
-            .clock(crate::app::animation::SCROLL_GLIDE)
+            .motion_clock(
+                plinth_config::Motion::SmoothScroll,
+                crate::app::animation::SCROLL_GLIDE,
+            )
             .map(|clock| ScrollGlide {
                 doc: id,
                 from: shown,

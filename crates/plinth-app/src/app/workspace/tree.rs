@@ -331,7 +331,7 @@ impl App {
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
         self.panels.sidebar.motion = self
-            .clock(SIDEBAR_ANIMATION)
+            .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
             .map(|clock| SidebarMotion { from, clock });
         self.relayout();
         self.request_redraw();
@@ -397,7 +397,7 @@ impl App {
             self.panels.sidebar.auto_hidden = true;
             self.panels.sidebar.peek = false;
             self.panels.sidebar.motion = if prev_w >= SIDEBAR_AUTO_HIDE_WIDTH {
-                self.clock(SIDEBAR_ANIMATION)
+                self.motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
                     .map(|clock| SidebarMotion { from, clock })
             } else {
                 None
@@ -418,7 +418,7 @@ impl App {
                 let from = self.sidebar_shown();
                 self.panels.sidebar.visible = true;
                 self.panels.sidebar.motion = self
-                    .clock(SIDEBAR_ANIMATION)
+                    .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
                     .map(|clock| SidebarMotion { from, clock });
                 self.request_redraw();
             }
@@ -575,13 +575,15 @@ impl App {
         change(ws);
         let count = ws.rows().len().abs_diff(before);
 
-        self.panels.tree.motion = self.clock(TREE_ANIMATION).map(|clock| TreeMotion {
-            parent: index,
-            count,
-            expanding,
-            removed,
-            clock,
-        });
+        self.panels.tree.motion = self
+            .motion_clock(plinth_config::Motion::Fold, TREE_ANIMATION)
+            .map(|clock| TreeMotion {
+                parent: index,
+                count,
+                expanding,
+                removed,
+                clock,
+            });
         self.request_redraw();
     }
 

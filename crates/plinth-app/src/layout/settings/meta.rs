@@ -1,5 +1,6 @@
 //! 设置项的显示名称、说明文案、控件种类与离散选项文案映射。
 
+use plinth_config::Motion;
 use plinth_i18n::t;
 
 use super::{Setting, SettingControl};
@@ -157,6 +158,16 @@ impl Setting {
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
             Setting::WordCountUnit => t!("settings-status-bar-word-count-display"),
             Setting::UiAnimations => t!("settings-ui-animations"),
+            Setting::Motion(effect) => match effect {
+                Motion::ScrollBounce => t!("settings-motion-scroll-bounce"),
+                Motion::SmoothScroll => t!("settings-motion-smooth-scroll"),
+                Motion::CaretGlide => t!("settings-motion-caret-glide"),
+                Motion::TableDrag => t!("settings-motion-table-drag"),
+                Motion::Reorder => t!("settings-motion-reorder"),
+                Motion::Highlight => t!("settings-motion-highlight"),
+                Motion::Fold => t!("settings-motion-fold"),
+                Motion::Sidebar => t!("settings-motion-sidebar"),
+            },
             Setting::SidebarVibrancy => t!("settings-sidebar-vibrancy"),
             Setting::SidebarTransparency => t!("settings-sidebar-transparency"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
@@ -309,6 +320,17 @@ impl Setting {
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
             Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
+            Setting::UiAnimations => Some(t!("settings-ui-animations-desc")),
+            Setting::Motion(effect) => Some(match effect {
+                Motion::ScrollBounce => t!("settings-motion-scroll-bounce-desc"),
+                Motion::SmoothScroll => t!("settings-motion-smooth-scroll-desc"),
+                Motion::CaretGlide => t!("settings-motion-caret-glide-desc"),
+                Motion::TableDrag => t!("settings-motion-table-drag-desc"),
+                Motion::Reorder => t!("settings-motion-reorder-desc"),
+                Motion::Highlight => t!("settings-motion-highlight-desc"),
+                Motion::Fold => t!("settings-motion-fold-desc"),
+                Motion::Sidebar => t!("settings-motion-sidebar-desc"),
+            }),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::EditorSurface => Some(t!("settings-editor-surface-desc")),
@@ -604,6 +626,7 @@ impl Setting {
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::UiAnimations
+            | Setting::Motion(_)
             | Setting::SidebarVibrancy
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose

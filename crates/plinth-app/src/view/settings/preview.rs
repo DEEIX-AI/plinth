@@ -4,6 +4,7 @@ mod actions;
 mod diff;
 mod document;
 mod files;
+mod motion;
 mod window;
 mod workspace;
 use super::*;
@@ -141,6 +142,7 @@ fn draw_panel(
         }
     }
     match &d.scene {
+        Scene::Motion(effect) => motion::draw(app, frame, card, *effect, &moment),
         Scene::Workspace(sample) => workspace::draw(app, frame, card, sample, &moment),
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
         Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),

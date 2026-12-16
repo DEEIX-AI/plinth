@@ -2,6 +2,79 @@
 
 use std::path::PathBuf;
 
+/// 可独立设置的动效。文件只保存各项的键名，不依赖枚举顺序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Motion {
+    /// 滚动回弹。
+    ScrollBounce,
+    /// 平滑滚动。
+    SmoothScroll,
+    /// 点击时光标滑动。
+    CaretGlide,
+    /// 表格拖拽。
+    TableDrag,
+    /// 拖拽排序。
+    Reorder,
+    /// 选中高亮滑动。
+    Highlight,
+    /// 展开与折叠。
+    Fold,
+    /// 侧栏切换。
+    Sidebar,
+}
+
+impl Motion {
+    /// 外观设置中的显示顺序。
+    pub const ALL: [Self; 8] = [
+        Self::ScrollBounce,
+        Self::SmoothScroll,
+        Self::CaretGlide,
+        Self::TableDrag,
+        Self::Reorder,
+        Self::Highlight,
+        Self::Fold,
+        Self::Sidebar,
+    ];
+
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::ScrollBounce => "scrollBounce",
+            Self::SmoothScroll => "smoothScroll",
+            Self::CaretGlide => "caretGlide",
+            Self::TableDrag => "tableDragAnimation",
+            Self::Reorder => "reorderAnimation",
+            Self::Highlight => "highlightAnimation",
+            Self::Fold => "foldAnimation",
+            Self::Sidebar => "sidebarAnimation",
+        }
+    }
+
+    /// 未单独配置时的偏好，仍受界面动效总开关控制。
+    pub const fn default_enabled(self) -> bool {
+        !matches!(self, Self::ScrollBounce | Self::CaretGlide)
+    }
+}
+
+/// 只保存显式设置的动效开关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MotionPreferences([Option<bool>; Motion::ALL.len()]);
+
+impl MotionPreferences {
+    /// 返回单项选择，不受总开关临时关闭的影响。
+    pub fn enabled(&self, effect: Motion) -> bool {
+        self.get(effect).unwrap_or_else(|| effect.default_enabled())
+    }
+
+    pub(super) fn get(&self, effect: Motion) -> Option<bool> {
+        self.0[effect as usize]
+    }
+
+    /// 更新单项选择，传入 None 恢复默认。
+    pub fn set(&mut self, effect: Motion, value: Option<bool>) {
+        self.0[effect as usize] = value;
+    }
+}
+
 /// 终端里哪一边的 ⌥ 当 Meta 用；另一边仍然输入 `å`、`∑` 这类字符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionAsMeta {

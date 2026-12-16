@@ -201,6 +201,7 @@ impl App {
         }
         let (dx, dy) = axis.keep(dx, dy);
 
+        self.motion.caret_glide = None;
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let vertical = gesture && !line && axis == Axis::Vertical;
@@ -211,7 +212,7 @@ impl App {
             .wheel_glides(delta)
             .then(|| self.next_wheel_glide())
             .flatten()
-            .and_then(|length| self.clock(length));
+            .and_then(|length| self.motion_clock(plinth_config::Motion::SmoothScroll, length));
         match glide {
             Some(clock) => self.start_wheel_glide((dx, dy), clock),
             None => {

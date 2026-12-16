@@ -15,7 +15,16 @@ impl App {
         native_click_count: Option<u8>,
     ) {
         // 按屏幕上可见的位置命中行，再取消回弹，避免点中相邻文件或文字。
+        let from = if button == MouseButton::Left {
+            self.caret_click_origin()
+        } else {
+            None
+        };
+        self.motion.caret_glide = None;
         self.dispatch_mouse_down(button, native_click_count);
+        if let Some(from) = from {
+            self.start_caret_glide(from);
+        }
         if self.cancel_elastic() {
             self.request_redraw();
         }

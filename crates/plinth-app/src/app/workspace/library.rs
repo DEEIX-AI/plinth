@@ -413,7 +413,14 @@ impl App {
             && (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
             && self.animations_on();
         let now = web_time::Instant::now();
-        self.sync_library_drag_motion(now, animate);
+        self.sync_library_drag_motion(
+            now,
+            animate
+                && self
+                    .config
+                    .ui_motion
+                    .enabled(plinth_config::Motion::Reorder),
+        );
         self.library
             .folders
             .update(hot_folder, hot_card, over_folder, card_size, animate, now);

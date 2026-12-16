@@ -330,8 +330,26 @@ impl App {
     ///
     /// 系统的设置只在 macOS 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
     pub(crate) fn animations_on(&self) -> bool {
-        let reduced = !cfg!(test) && system_reduces_motion();
-        self.config.ui_animations.unwrap_or(!reduced)
+        self.config
+            .ui_animations
+            .unwrap_or_else(|| cfg!(test) || !system_reduces_motion())
+    }
+
+    /// 子项只保存个人偏好，实际播放还要满足总开关与系统偏好。
+    pub(crate) fn motion_on(&self, effect: plinth_config::Motion) -> bool {
+        self.config.ui_motion.enabled(effect) && self.animations_on()
+    }
+
+    pub(in crate::app) fn motion_clock(
+        &mut self,
+        effect: plinth_config::Motion,
+        duration: Duration,
+    ) -> Option<Clock> {
+        if self.config.ui_motion.enabled(effect) {
+            self.clock(duration)
+        } else {
+            None
+        }
     }
 
     /// 清除已经结束的动画。
@@ -377,6 +395,10 @@ impl App {
         }
         if self.motion.jump_pulse.is_some_and(|(_, _, c)| c.done()) {
             self.motion.jump_pulse = None;
+        }
+        settle(&mut self.motion.caret_glide, |g| g.clock);
+        if self.motion.caret_glide.is_some() && !self.motion_on(plinth_config::Motion::CaretGlide) {
+            self.motion.caret_glide = None;
         }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
@@ -470,6 +492,11 @@ impl App {
 
     /// 是否有动画正在进行，包括滚动条的淡入、淡出与变色。
     pub(crate) fn animating(&self) -> bool {
+        self.motion.caret_glide.is_some() || self.non_caret_animating()
+    }
+
+    // 仅光标移动时，仍可使用 macOS 独立光标层。
+    pub(super) fn non_caret_animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
             || (self.library_shown()
@@ -541,6 +568,7 @@ impl App {
     }
 }
 
+pub(crate) mod caret;
 mod presence;
 pub use presence::*;
 
@@ -685,6 +713,7 @@ pub(crate) struct Motions {
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
     /// 外部唤起跳转定位时目标行的脉冲高亮（`(文档 ID, 0-based 行号, 时钟)`）。
     pub(crate) jump_pulse: Option<(DocumentId, usize, Clock)>,
+    pub(in crate::app) caret_glide: Option<caret::CaretGlide>,
     /// 快速打开（`⌘P`）选中高亮条的平滑滑动状态。
     pub(crate) picker_pill: std::cell::Cell<MenuPillGlide>,
     /// 窗口内菜单选中/悬停高亮条的平滑滑动状态。

@@ -76,7 +76,12 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
         // 与树形视图共享动画状态，切换模式时直接就位。
         let key = (total as u64) | sheet_bit | (1 << 62);
-        let moving_card = pill.step_row(key, content_y, card_at(idx), app.animations_on());
+        let moving_card = pill.step_row(
+            key,
+            content_y,
+            card_at(idx),
+            app.motion_on(plinth_config::Motion::Highlight),
+        );
         app.motion.sidebar_pill.set(pill);
         frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
         frame.rect_clipped(

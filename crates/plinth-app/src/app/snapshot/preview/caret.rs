@@ -36,6 +36,30 @@ fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
 }
 
 #[test]
+fn click_glides_only_the_visible_caret_and_typing_interrupts_it() {
+    use crate::app::animation::caret::DURATION;
+    use plinth_config::Motion;
+    let (mut app, _dir) = live_doc("caret-click", "Today we set off at dawn.\n");
+    app.config.ui_motion.set(Motion::CaretGlide, Some(true));
+    app.window.focused = true;
+    app.focus = Focus::Editor;
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(1);
+    paint_once(&mut app);
+    let from = app.ime.cursor.unwrap();
+    let point = super::point_of(&app, 12);
+    click(&mut app, point);
+    let glide = app.motion.caret_glide.as_mut().unwrap();
+    glide.clock = Clock::frozen(Duration::from_millis(30), DURATION);
+    paint_once(&mut app);
+    let anchor = app.ime.cursor.unwrap();
+    let drawn = app.drawn_caret(anchor);
+    assert!(from.x < drawn.x && drawn.x < anchor.x);
+    assert_eq!(app.editor.active().unwrap().selection.head, 12);
+    app.on_ime(winit::event::Ime::Preedit("z".into(), Some((1, 1))));
+    assert!(app.motion.caret_glide.is_none());
+}
+
+#[test]
 fn the_caret_paragraph_keeps_its_look() {
     use winit::keyboard::{Key, NamedKey};
 

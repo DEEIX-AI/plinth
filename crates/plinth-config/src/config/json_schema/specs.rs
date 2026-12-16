@@ -13,6 +13,10 @@ pub(super) struct Spec {
     pub(super) deprecated: bool,
 }
 
+fn motion(effect: Motion, description: &'static str) -> Spec {
+    b(effect.key(), effect.default_enabled(), description)
+}
+
 fn b(key: &'static str, default: bool, description: &'static str) -> Spec {
     Spec {
         key,
@@ -263,6 +267,14 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     true,
                     "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
                 ),
+                motion(Motion::ScrollBounce, "Scroll bounce. 滚动回弹。"),
+                motion(Motion::SmoothScroll, "Smooth scrolling. 平滑滚动。"),
+                motion(Motion::CaretGlide, "Glide to click. 点击时光标滑动。"),
+                motion(Motion::TableDrag, "Table dragging. 表格拖拽。"),
+                motion(Motion::Reorder, "Drag to reorder. 拖拽排序。"),
+                motion(Motion::Highlight, "Selection highlight. 选中高亮滑动。"),
+                motion(Motion::Fold, "Expand and collapse. 展开与折叠。"),
+                motion(Motion::Sidebar, "Sidebar transitions. 侧栏切换。"),
                 b(
                     "sidebarVibrancy",
                     true,

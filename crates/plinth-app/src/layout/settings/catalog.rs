@@ -506,6 +506,8 @@ pub enum Setting {
     WordCountUnit,
     /// 外观页：界面过渡与微交互动效开关。
     UiAnimations,
+    /// 外观页：独立动效偏好。
+    Motion(plinth_config::Motion),
     /// 外观页（macOS）：工作区侧栏、窗口外缘与设置分类栏的原生毛玻璃开关。
     SidebarVibrancy,
     /// 外观页（macOS）：透过主题底色显示的原生毛玻璃比例。

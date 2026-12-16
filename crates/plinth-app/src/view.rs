@@ -1132,7 +1132,7 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
         Rect::new(card_x, card_y, w, h)
     };
 
-    let animate = app.animations_on();
+    let animate = app.motion_on(plinth_config::Motion::Reorder);
     let card = app
         .panels
         .tree

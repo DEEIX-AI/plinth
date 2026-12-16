@@ -528,7 +528,7 @@ impl App {
             if let Some(slot) = drag.drop {
                 if let Some(moved_byte) = self.apply_block_move(&drag.ranges, &slot.target, false)
                     && let Some(origin) = card_content_origin
-                    && self.animations_on()
+                    && self.motion_on(plinth_config::Motion::Reorder)
                     && let Some((doc_id, rev)) = self.editor.active().map(|d| (d.id, d.revision))
                 {
                     self.preview.markdown.blocks.fx.start_drop_glide(

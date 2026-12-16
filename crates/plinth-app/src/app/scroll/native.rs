@@ -139,7 +139,7 @@ impl App {
             self.scroll.wheel.driver = ScrollDriver::Native(session);
             return;
         };
-        if !self.animations_on() {
+        if !self.motion_on(plinth_config::Motion::ScrollBounce) {
             return;
         }
         let track = &mut session.track;

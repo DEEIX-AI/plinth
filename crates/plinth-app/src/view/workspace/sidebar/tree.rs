@@ -73,7 +73,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .filter(|m| m.parent < rows.len());
     let removed: &[Entry] = motion.map_or(&[], |m| m.removed.as_slice());
     let reveal = motion.map_or(1.0, TreeMotion::reveal);
-    let animate_drag = app.animations_on();
+    let animate_drag = app.motion_on(plinth_config::Motion::Reorder);
     app.panels.tree.drag_fx.step(
         app.panels.tree.drag.as_ref(),
         Some(ws),
@@ -189,7 +189,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 key,
                 v as f32 * row_height,
                 row.inset(0.0, 1.0),
-                app.animations_on(),
+                app.motion_on(plinth_config::Motion::Highlight),
             );
             app.motion.sidebar_pill.set(pill);
             draw_active_row(app, frame, selected, row_clip);

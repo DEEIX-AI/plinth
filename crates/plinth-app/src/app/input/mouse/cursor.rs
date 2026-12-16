@@ -304,6 +304,7 @@ impl App {
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset
+                    | SettingsPart::MotionReset
                     | SettingsPart::StatusBarChip(_)
                     | SettingsPart::Action(_)
                     | SettingsPart::FontMenu(_)

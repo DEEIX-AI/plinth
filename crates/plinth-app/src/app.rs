@@ -1238,7 +1238,7 @@ impl App {
             && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
-            && !self.animating()
+            && !self.non_caret_animating()
     }
 
     /// 专注写作模式下鼠标不在顶部栏附近时，自动淡化顶部 chrome 以减少视觉干扰。

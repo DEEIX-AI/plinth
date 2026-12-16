@@ -387,6 +387,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::FontChainToggle => layout.font_subpage_layout.as_ref().unwrap().chain_summary,
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
+        SettingsPart::MotionReset => layout.motion_reset.unwrap(),
         SettingsPart::FontChainUp(i) => {
             layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].up
         }

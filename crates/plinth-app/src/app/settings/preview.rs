@@ -205,6 +205,7 @@ pub(crate) enum Scene {
     Files(FileSample),
     Diff(DiffSample),
     Workspace(WorkspaceSample),
+    Motion(Option<plinth_config::Motion>),
     Bullets(&'static str),
     Link,
     Toolbar,
@@ -280,6 +281,7 @@ impl WritingPreview {
             PreviewExample::Bullets(second) => Scene::Bullets(second),
             PreviewExample::Files => Scene::Files(FileSample::new(setting, config)),
             PreviewExample::Diff => Scene::Diff(DiffSample::new()),
+            PreviewExample::Motion(effect) => Scene::Motion(effect),
             PreviewExample::Workspace => Scene::Workspace(WorkspaceSample::new(setting, config)),
             PreviewExample::Typewriter => Scene::Typewriter,
             PreviewExample::Clipboard(source) => Scene::Clipboard(ClipboardSample::new(
@@ -326,6 +328,7 @@ impl WritingPreview {
             Scene::Workspace(WorkspaceSample::Outline) => 5110,
             Scene::Workspace(_) => 3960,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
+            Scene::Motion(_) => 3020,
             Scene::Task => 3080,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
         }
@@ -337,6 +340,7 @@ impl WritingPreview {
         } else {
             // 减弱动态效果时保留最能说明功能的一帧。
             match self.setting {
+                Setting::UiAnimations | Setting::Motion(_) => 1200,
                 Setting::MarkdownAutoPair => 1920,
                 Setting::MarkdownTabEscape => 1100,
                 Setting::MarkdownDiagramCollapseTall => 700,
@@ -376,6 +380,10 @@ impl WritingPreview {
                     GLIDE_MS
                 };
                 (i, t - keys[i].at, after, motion)
+            }
+            Scene::Motion(_) => {
+                let (index, age, next, _) = steps(&[0, 480, 1740]);
+                (index, age, next, if index == 0 { 0 } else { SLIDE_MS })
             }
             Scene::Workspace(sample) => {
                 let (i, age, next, _) = steps(sample.stages());

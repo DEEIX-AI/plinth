@@ -347,7 +347,7 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
         mode_key,
         picker.selected as f32 * parts.row_height,
         target,
-        app.animations_on(),
+        app.motion_on(plinth_config::Motion::Highlight),
     );
     app.motion.picker_pill.set(pill);
     frame.rect_clipped(

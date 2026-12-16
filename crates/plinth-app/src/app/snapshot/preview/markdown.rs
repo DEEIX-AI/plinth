@@ -543,6 +543,11 @@ fn edge_pull_never_changes_the_saved_reading_position() {
     let pixel = |dy| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, dy));
     app.config.ui_animations = Some(true);
     app.on_wheel_event(pixel(160.0), TouchPhase::Started);
+    assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
+    app.config
+        .ui_motion
+        .set(plinth_config::Motion::ScrollBounce, Some(true));
+    app.on_wheel_event(pixel(160.0), TouchPhase::Started);
     assert!(app.edge_offset(ScrollTarget::Markdown) > 0.0);
     assert_eq!(app.edge_offset(ScrollTarget::Tree), 0.0);
     paint(&mut app);
@@ -651,6 +656,9 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
         Hover::Splitter
     );
     app.config.ui_animations = Some(true);
+    app.config
+        .ui_motion
+        .set(plinth_config::Motion::ScrollBounce, Some(true));
     app.on_wheel_event(pixel(3000.0), TouchPhase::Started);
     shoot(&mut app, "tree-pull");
     let offset = app.edge_offset(ScrollTarget::Tree);

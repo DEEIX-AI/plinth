@@ -163,6 +163,7 @@ impl App {
                 fold_motion: None,
                 diff_fold: None,
                 jump_pulse: None,
+                caret_glide: None,
                 picker_pill: Default::default(),
                 popup_pill: Default::default(),
                 sidebar_pill: Default::default(),

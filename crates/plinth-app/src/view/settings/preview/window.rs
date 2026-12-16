@@ -23,7 +23,7 @@ pub(super) fn layout(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
     window(app, frame, area, sidebar, workbench, 0.0, workbench);
 }
 
-fn window(
+pub(super) fn window(
     app: &App,
     frame: &mut Frame<'_>,
     r: Rect,

@@ -274,8 +274,8 @@ impl App {
         };
         self.library.pressed = None;
         self.library.press_shot = None;
-        let animate =
-            (cfg!(target_arch = "wasm32") || self.window.handle.is_some()) && self.animations_on();
+        let animate = (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
+            && self.motion_on(plinth_config::Motion::Reorder);
         let now = Instant::now();
         let scroll = self.library.scroll;
 
@@ -429,8 +429,8 @@ impl App {
         };
         self.library.pressed = None;
         self.library.press_shot = None;
-        let animate =
-            (cfg!(target_arch = "wasm32") || self.window.handle.is_some()) && self.animations_on();
+        let animate = (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
+            && self.motion_on(plinth_config::Motion::Reorder);
         if animate && drag.started {
             let scroll = self.library.scroll;
             let mut returning = drag;

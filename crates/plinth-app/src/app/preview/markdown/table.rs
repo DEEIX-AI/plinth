@@ -216,7 +216,7 @@ impl App {
             return;
         }
         let card_origin = self.preview.markdown.table_drag_fx.card_origin(drag.is_row);
-        let animate = self.animations_on();
+        let animate = self.motion_on(plinth_config::Motion::TableDrag);
         let moved = if drag.dest != drag.from {
             let (row, col, op) = if drag.is_row {
                 (drag.from, 0, format!("move-row-to:{}", drag.dest))

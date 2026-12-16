@@ -132,7 +132,7 @@ impl App {
                 .hits
                 .suggest_card
                 .is_some_and(|r| r.contains(self.pointer.mouse.0, self.pointer.mouse.1))
-            && self.animations_on()
+            && self.motion_on(plinth_config::Motion::ScrollBounce)
     }
 
     /// 用户直接控制滚动时，将跳转过渡停在屏幕上显示的位置。
@@ -229,7 +229,7 @@ impl App {
                 let target = pull.owner.target();
                 pull.shown = pull.position(Instant::now()).round();
                 let changed = pull.shown != before;
-                if pull.shown == 0.0 || !self.animations_on() {
+                if pull.shown == 0.0 || !self.motion_on(plinth_config::Motion::ScrollBounce) {
                     self.scroll.wheel.driver = ScrollDriver::Idle;
                 }
                 if changed {

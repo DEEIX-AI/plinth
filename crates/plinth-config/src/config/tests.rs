@@ -93,6 +93,13 @@ fn round_trips_through_json() {
         ui_native_title_bar: Some(true),
         ui_menu_button: Some(false),
         ui_animations: Some(false),
+        ui_motion: {
+            let mut motion = MotionPreferences::default();
+            for effect in Motion::ALL {
+                motion.set(effect, Some(!effect.default_enabled()));
+            }
+            motion
+        },
         ui_sidebar_vibrancy: Some(false),
         ui_sidebar_transparency: Some(67),
         ui_persistent_tabs: Some(true),
