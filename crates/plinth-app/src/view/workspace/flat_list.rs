@@ -27,10 +27,8 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let scroll = drawn_scroll(app.panels.sidebar.flat_notes.scroll);
-    let content = app.panels.sidebar.flat_notes.content_height();
-    let first = (scroll / FLAT_ROW).floor().max(0.0) as usize;
-    let visible = (tree.h / FLAT_ROW).ceil() as usize + 1;
+    let view = app.flat_viewport();
+    let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 3.0);
     let active_path = app
         .editor
         .active()
@@ -71,30 +69,28 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             .items
             .iter()
             .position(|item| item.path.as_path() == ap)
-            .map(|idx| {
-                let row_y = tree.y + idx as f32 * FLAT_ROW - scroll;
-                Rect::new(
-                    tree.x + 8.0,
-                    row_y + 3.0,
-                    (tree.w - 16.0).max(0.0),
-                    FLAT_ROW - 6.0,
-                )
-            })
     });
-    if let Some(target_card) = active_slot {
+    if let Some(idx) = active_slot {
+        let content_y = idx as f32 * FLAT_ROW;
         let mut pill = app.motion.sidebar_pill.get();
         let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
-        let (py, ph) = pill.step(
-            (total as u64) | sheet_bit,
-            target_card.y,
-            target_card.h,
-            app.animations_on(),
+        // 与树形视图共享动画状态，切换模式时直接就位。
+        let key = (total as u64) | sheet_bit | (1 << 62);
+        let moving_card = pill.step_row(
+            key,
+            content_y,
+            card_at(idx),
+            app.motion_on(plinth_config::Motion::Highlight),
         );
         app.motion.sidebar_pill.set(pill);
-        let moving_card = Rect::new(target_card.x, py, target_card.w, ph);
         frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
         frame.rect_clipped(
-            Rect::new(moving_card.x + 5.0, py + (ph - 14.0) * 0.5, 2.5, 14.0),
+            Rect::new(
+                moving_card.x + 5.0,
+                moving_card.y + (moving_card.h - 14.0) * 0.5,
+                2.5,
+                14.0,
+            ),
             p.accent,
             1.25,
             tree,
@@ -105,25 +101,12 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         app.motion.sidebar_pill.set(pill);
     }
 
-    for i in first..(first + visible).min(total) {
+    for i in view.visible_rows(FLAT_ROW, total) {
         let item = &app.panels.sidebar.flat_notes.items[i];
-        let row = Rect::new(
-            tree.x,
-            tree.y + i as f32 * FLAT_ROW - scroll,
-            tree.w,
-            FLAT_ROW,
-        );
-        if row.bottom() <= tree.y || row.y >= tree.bottom() {
-            continue;
-        }
+        let row = view.row(i, FLAT_ROW);
         let selected = active_path.is_some_and(|path| path == item.path.as_path());
         let hovered = hovered_index == Some(i);
-        let card = Rect::new(
-            tree.x + 8.0,
-            row.y + 3.0,
-            (tree.w - 16.0).max(0.0),
-            FLAT_ROW - 6.0,
-        );
+        let card = card_at(i);
         if selected {
             if app.focus == crate::app::Focus::Tree {
                 let ring = card.inset(0.625, 0.625);
@@ -290,5 +273,5 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    draw_scrollbar(app, frame, ScrollArea::Tree, 0, tree, scroll, content);
+    draw_viewport_scrollbar(app, frame, ScrollArea::Tree, 0, view);
 }

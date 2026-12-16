@@ -12,6 +12,15 @@ pub(super) fn thumb_grab(pos: f32, start: f32, len: f32) -> f32 {
     }
 }
 
+fn vertical_grab(
+    view: crate::ui::ScrollViewport,
+    bar: Scrollbar,
+    y: f32,
+) -> Option<(Scrollbar, f32)> {
+    let thumb = view.thumb(crate::layout::APP_SCROLLBAR)?;
+    Some((bar, thumb_grab(y, thumb.y, thumb.h)))
+}
+
 impl App {
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
     ///
@@ -22,44 +31,27 @@ impl App {
     pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
-            let results = self.panel_parts().results;
+            let view = self.results_viewport();
+            let results = view.clip();
             if results.contains(x, y) && x >= results.right() - SCROLLBAR_HIT {
-                let content = (self.panels.global.rows().len() as f32 + 1.0) * TREE_ROW;
-                let thumb = scrollbar_thumb(results, self.panels.global.scroll, content)?;
-                return Some((Scrollbar::Panel, thumb_grab(y, thumb.y, thumb.h)));
+                return vertical_grab(view, Scrollbar::Panel, y);
             }
         }
         // 大纲的符号列表。
         if self.outline_shown() {
-            let list = self.outline_list();
+            let view = self.outline_viewport(self.layout.outline);
+            let list = view.clip();
             if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
-                let content = self.outline_max_scroll() + list.h;
-                let thumb = scrollbar_thumb(list, self.panels.outline.scroll, content)?;
-                return Some((Scrollbar::Outline, thumb_grab(y, thumb.y, thumb.h)));
+                return vertical_grab(view, Scrollbar::Outline, y);
             }
         }
 
         let tree = self.layout.tree;
         if (self.panels.sidebar.visible || self.panels.sidebar.peek) && tree.contains(x, y) {
-            if self.sidebar_flat_list() {
-                let content = self.panels.sidebar.flat_notes.content_height();
-                if x >= tree.right() - SCROLLBAR_HIT
-                    && let Some(thumb) =
-                        scrollbar_thumb(tree, self.panels.sidebar.flat_notes.scroll, content)
-                {
-                    return Some((Scrollbar::Tree, thumb_grab(y, thumb.y, thumb.h)));
-                }
+            if x < tree.right() - SCROLLBAR_HIT {
                 return None;
             }
-            let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-            let content = self.tree_content_height(rows);
-
-            if x >= tree.right() - SCROLLBAR_HIT
-                && let Some(thumb) = scrollbar_thumb(tree, self.panels.tree.scroll, content)
-            {
-                return Some((Scrollbar::Tree, thumb_grab(y, thumb.y, thumb.h)));
-            }
-            return None;
+            return vertical_grab(self.sidebar_viewport(), Scrollbar::Tree, y);
         }
 
         if let Some((track, scroll, content)) = self.terminal_scrollbar()
@@ -93,9 +85,7 @@ impl App {
             if x < preview.right() - SCROLLBAR_HIT {
                 return None;
             }
-            let scroll = self.preview.markdown.scroll();
-            let thumb = scrollbar_thumb(preview, scroll, self.preview.markdown.height)?;
-            return Some((Scrollbar::Markdown, thumb_grab(y, thumb.y, thumb.h)));
+            return vertical_grab(self.markdown_viewport(), Scrollbar::Markdown, y);
         }
 
         // 表格预览的滚动条位于单元格区域的右边和下边。

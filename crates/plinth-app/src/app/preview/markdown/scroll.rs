@@ -59,7 +59,7 @@ impl MarkdownPreview {
 
     /// 窗口坐标 `(x, y)` 是否落在预览正文栏内，或落在可横向展开的宽表格可视区域内。
     pub(crate) fn in_content_at(&self, x: f32, y: f32) -> bool {
-        let (area_y, scroll) = (self.area.y, self.scroll());
+        let (area_y, scroll) = (self.drawn.clip().y, self.drawn.visual_offset());
         self.session
             .layout
             .as_ref()
@@ -71,21 +71,23 @@ impl MarkdownPreview {
         self.session
             .layout
             .as_ref()?
-            .offset_at(self.area.y, self.scroll(), x, y)
+            .offset_at(self.drawn.clip().y, self.drawn.visual_offset(), x, y)
             .map(|offset| offset.0)
     }
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。
     pub(crate) fn source_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.session
-            .layout
-            .as_ref()?
-            .source_at(self.area.y, self.scroll(), x, y)
+        self.session.layout.as_ref()?.source_at(
+            self.drawn.clip().y,
+            self.drawn.visual_offset(),
+            x,
+            y,
+        )
     }
 
     /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`，返回是否滚动了。
     pub(crate) fn scroll_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
-        let (area_y, scroll) = (self.area.y, self.scroll());
+        let (area_y, scroll) = (self.drawn.clip().y, self.drawn.visual_offset());
         let Some(key) = self
             .session
             .layout
@@ -332,15 +334,17 @@ impl App {
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
 
-    /// 返回当前帧裁剪到内容高度范围内的 Markdown 预览滚动偏移，必要时同步回写已越界的滚动位置。
-    pub(crate) fn clamp_markdown_scroll(&mut self, pending: bool) -> f32 {
-        let max = self.preview.markdown.max_scroll();
-        let raw = self.preview.markdown.scroll();
-        let clamped = raw.min(max);
-        if !pending && raw > max && !self.is_pane_gliding(ScrollTarget::Markdown) {
+    /// 固定本帧的绘制与命中坐标。补排或跳转尚未完成时保留逻辑目标。
+    pub(crate) fn prepare_markdown_viewport(&mut self, pending: bool) {
+        let view = self.markdown_viewport();
+        self.preview.markdown.drawn = view;
+        let clamped = view.metrics().offset;
+        if !pending
+            && self.preview.markdown.scroll() > clamped
+            && !self.is_pane_gliding(ScrollTarget::Markdown)
+        {
             self.preview.markdown.set_scroll(clamped);
         }
-        clamped
     }
 
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。

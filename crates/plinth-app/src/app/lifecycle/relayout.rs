@@ -227,7 +227,11 @@ impl App {
         let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
         let s = shown.clamp(0.0, 1.0);
-        let surface = WritingSurface::at(&self.active_theme.layout, s);
+        let surface = match self.config.ui_editor_surface.unwrap_or_default() {
+            plinth_config::SurfaceStyle::Theme => WritingSurface::at(&self.active_theme.layout, s),
+            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.active_theme.layout, 0.0),
+            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), s),
+        };
         let inset = surface.inset;
         let mut x = l.top_bar.x + surface.gap;
         if outer_chrome {

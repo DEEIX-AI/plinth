@@ -19,6 +19,9 @@ use super::face::Face;
 use super::face::{glyph, load, select};
 use super::font_path::{FontFile, normalize};
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
+mod pixel;
+
 /// 一次字体请求：按名字查系统，或直接使用给定的路径。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FontSpec {
@@ -113,6 +116,8 @@ pub struct FontFamily {
     pub aliases: Vec<String>,
     /// 是否为等宽字体。
     pub monospace: bool,
+    /// 常规体的采样轮廓是否由同一网格上的横竖线段构成。
+    pub pixel_grid: bool,
     /// 是否为衬线字体（含宋体、仿宋、楷体与西文 Serif）。
     pub serif: bool,
     /// 是否属于操作系统内置系统字体。
@@ -353,6 +358,7 @@ fn list() -> Vec<FontFamily> {
                 localized_name: details.localized_name,
                 aliases: details.aliases,
                 monospace: details.monospace,
+                pixel_grid: details.pixel_grid,
                 serif: details.serif,
                 system,
                 latin: details.latin,
@@ -392,6 +398,7 @@ fn is_single_font_file(path: &std::path::Path) -> bool {
 
 #[cfg(target_os = "macos")]
 struct FontDetails {
+    pixel_grid: bool,
     coverage: Coverage,
     localized_name: Option<String>,
     aliases: Vec<String>,
@@ -410,6 +417,7 @@ fn file_details(file: &FontFile, primary: &str) -> Option<FontDetails> {
     let (monospace, serif, latin, cjk) =
         inspect_traits(&selected.font, primary, &aliases, localized_name.as_deref());
     Some(FontDetails {
+        pixel_grid: pixel::has_pixel_grid(&selected.font),
         coverage: Coverage::read(&selected.font),
         localized_name,
         aliases,
@@ -449,6 +457,7 @@ fn list() -> Vec<FontFamily> {
             latin,
             cjk,
             coverage: Coverage::read(&selected.font),
+            pixel_grid: false,
             file: FontFile::first(p),
         })
     })
@@ -515,6 +524,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 latin,
                 cjk,
                 coverage: Coverage::read(&font),
+                pixel_grid: pixel::has_pixel_grid(&font),
                 file: FontFile {
                     path: path.clone(),
                     postscript,

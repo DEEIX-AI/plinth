@@ -846,13 +846,40 @@ impl<'a> Frame<'a> {
         fallback_color: Color,
         clip: Rect,
     ) -> f32 {
+        self.preview_family(
+            family,
+            FontKind::Ui,
+            size,
+            x,
+            baseline,
+            text,
+            color,
+            fallback_color,
+            clip,
+        )
+    }
+
+    /// 局部试用候选字族。缺字沿用指定场景已有的字体链，不修改当前字体设置。
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_family(
+        &mut self,
+        family: &str,
+        fallback: FontKind,
+        size: f32,
+        x: f32,
+        baseline: f32,
+        text: &str,
+        color: Color,
+        fallback_color: Color,
+        clip: Rect,
+    ) -> f32 {
         let faded = self.faded(color);
         let clip_px = clip
             .intersect(self.limit)
             .to_pixels_outer(self.scale)
             .intersect(self.canvas.region);
         if faded.a <= 0.0 || clip_px.is_empty() {
-            return x + self.measure_family(family, size, text);
+            return x + self.measure_family_for(family, size, text, fallback);
         }
         let mut pen = x;
         let s = self.scale;
@@ -905,9 +932,9 @@ impl<'a> Frame<'a> {
                 }
                 pen += advance;
             } else {
-                let resolved = self.glyphs.lookup(FontKind::Ui, size, c);
+                let resolved = self.glyphs.lookup(fallback, size, c);
                 self.draw_glyph(
-                    FontKind::Ui,
+                    fallback,
                     Faux::default(),
                     size,
                     (pen, baseline),
@@ -924,11 +951,21 @@ impl<'a> Frame<'a> {
 
     /// 测量 [`Self::text_family`] 渲染 `text` 后的前进宽度（逻辑像素）。
     pub fn measure_family(&mut self, family: &str, size: f32, text: &str) -> f32 {
+        self.measure_family_for(family, size, text, FontKind::Ui)
+    }
+
+    fn measure_family_for(
+        &mut self,
+        family: &str,
+        size: f32,
+        text: &str,
+        fallback: FontKind,
+    ) -> f32 {
         let mut width = 0.0;
         for c in text.chars() {
             width += match self.glyphs.preview.lookup(family, size, c) {
                 Some((_, _, advance)) => advance,
-                None => self.glyphs.lookup(FontKind::Ui, size, c).advance,
+                None => self.glyphs.lookup(fallback, size, c).advance,
             };
         }
         width

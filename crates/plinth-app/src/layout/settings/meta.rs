@@ -1,5 +1,6 @@
 //! 设置项的显示名称、说明文案、控件种类与离散选项文案映射。
 
+use plinth_config::Motion;
 use plinth_i18n::t;
 
 use super::{Setting, SettingControl};
@@ -27,6 +28,8 @@ impl Setting {
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::EditorSurface => t!("settings-editor-surface"),
+            Setting::SidebarSurface => t!("settings-sidebar-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
             Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
@@ -118,6 +121,7 @@ impl Setting {
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
+            Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
@@ -155,6 +159,16 @@ impl Setting {
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
             Setting::WordCountUnit => t!("settings-status-bar-word-count-display"),
             Setting::UiAnimations => t!("settings-ui-animations"),
+            Setting::Motion(effect) => match effect {
+                Motion::ScrollBounce => t!("settings-motion-scroll-bounce"),
+                Motion::SmoothScroll => t!("settings-motion-smooth-scroll"),
+                Motion::CaretGlide => t!("settings-motion-caret-glide"),
+                Motion::TableDrag => t!("settings-motion-table-drag"),
+                Motion::Reorder => t!("settings-motion-reorder"),
+                Motion::Highlight => t!("settings-motion-highlight"),
+                Motion::Fold => t!("settings-motion-fold"),
+                Motion::Sidebar => t!("settings-motion-sidebar"),
+            },
             Setting::SidebarVibrancy => t!("settings-sidebar-vibrancy"),
             Setting::SidebarTransparency => t!("settings-sidebar-transparency"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
@@ -307,8 +321,21 @@ impl Setting {
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
             Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
+            Setting::UiAnimations => Some(t!("settings-ui-animations-desc")),
+            Setting::Motion(effect) => Some(match effect {
+                Motion::ScrollBounce => t!("settings-motion-scroll-bounce-desc"),
+                Motion::SmoothScroll => t!("settings-motion-smooth-scroll-desc"),
+                Motion::CaretGlide => t!("settings-motion-caret-glide-desc"),
+                Motion::TableDrag => t!("settings-motion-table-drag-desc"),
+                Motion::Reorder => t!("settings-motion-reorder-desc"),
+                Motion::Highlight => t!("settings-motion-highlight-desc"),
+                Motion::Fold => t!("settings-motion-fold-desc"),
+                Motion::Sidebar => t!("settings-motion-sidebar-desc"),
+            }),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::EditorSurface => Some(t!("settings-editor-surface-desc")),
+            Setting::SidebarSurface => Some(t!("settings-sidebar-surface-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
             Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
@@ -330,6 +357,7 @@ impl Setting {
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
+            Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
@@ -541,9 +569,12 @@ impl Setting {
             | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
+            | Setting::EditorSurface
+            | Setting::SidebarSurface
             | Setting::TabStyle
             | Setting::IconStyle
             | Setting::FileIcons
+            | Setting::FilesVisibility
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -584,6 +615,7 @@ impl Setting {
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
+            | Setting::ShowHiddenFiles
             | Setting::MarkdownHideSyntax
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair
@@ -597,6 +629,7 @@ impl Setting {
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::UiAnimations
+            | Setting::Motion(_)
             | Setting::SidebarVibrancy
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
@@ -672,7 +705,6 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
-            | Setting::FilesVisibility
             | Setting::FileIconThemes
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
@@ -820,16 +852,6 @@ pub fn default_eol_label(choice: plinth_config::DefaultEol) -> &'static str {
     match choice {
         Lf => t!("settings-default-eol-lf"),
         CrLf => t!("settings-default-eol-crlf"),
-    }
-}
-
-/// 返回「文件树可见性」选项 `choice` 的显示文字。
-pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'static str {
-    use plinth_config::FileTreeVisibility::{All, Custom, SupportedOnly};
-    match choice {
-        All => t!("settings-files-visibility-all"),
-        SupportedOnly => t!("settings-files-visibility-supported"),
-        Custom => t!("settings-files-visibility-custom"),
     }
 }
 

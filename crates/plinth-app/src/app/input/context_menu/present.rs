@@ -82,6 +82,17 @@ impl App {
             && let Some(part) = self.settings_part_at(x, y)
         {
             match part {
+                #[cfg(not(target_arch = "wasm32"))]
+                SettingsPart::FontCatalogRow(index) | SettingsPart::FontPackageAction(index) => {
+                    if let Some((family, tags)) = self
+                        .settings
+                        .font_subpage()
+                        .and_then(|s| s.editable_tags(index))
+                    {
+                        self.open_context_menu(MenuTarget::FontTags(family, tags), (x, y));
+                    }
+                    return;
+                }
                 SettingsPart::KeyRow(action) => {
                     self.cancel_key_edit();
                     self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
@@ -449,9 +460,6 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
-                .collect(),
             MenuTarget::FileIconThemes => (0..plinth_config::FileIcons::ALL.len()
                 + self.icon_pack_count())
                 .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
@@ -459,10 +467,29 @@ impl App {
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
-            MenuTarget::FontFacet(facet) => {
-                let item = |value| MenuEntry::Item(MenuCommand::FontFacet(*facet, value), true);
-                let mut entries = vec![item(None), MenuEntry::Separator];
-                entries.extend(facet.options().iter().map(|&filter| item(Some(filter))));
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::FontTags(family, current) => {
+                let mut entries = Vec::new();
+                for facet in [FontFacet::Style, FontFacet::Usage] {
+                    entries.push(MenuEntry::Heading(facet.label().to_owned()));
+                    for &filter in facet.options() {
+                        if let FontFilter::Tag(tag) = filter {
+                            entries.push(MenuEntry::Item(
+                                MenuCommand::FontTag(tag, current.contains(&tag)),
+                                true,
+                            ));
+                        }
+                    }
+                    entries.push(MenuEntry::Separator);
+                }
+                let edited = self
+                    .link
+                    .shared
+                    .font_library
+                    .borrow()
+                    .tag_edits
+                    .contains_key(family);
+                entries.push(MenuEntry::Item(MenuCommand::ResetFontTags, edited));
                 entries
             }
             MenuTarget::SettingsLanguage => {
@@ -950,7 +977,6 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
-                | MenuTarget::FilesVisibility
                 | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
@@ -982,7 +1008,6 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
@@ -999,9 +1024,7 @@ impl App {
         // 主题选择器需要独立的逐行删除操作，系统菜单不能提供第二个点击区域。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
         let workspace_menu = matches!(target, MenuTarget::NotebookWorkspaces { .. });
-        let min_width = if matches!(target, MenuTarget::FontFacet(_)) {
-            136.0
-        } else if workspace_menu {
+        let min_width = if workspace_menu {
             NOTEBOOK_MENU_WIDTH
         } else {
             control

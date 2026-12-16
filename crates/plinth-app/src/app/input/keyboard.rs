@@ -70,6 +70,8 @@ impl App {
         base: &str,
         raw_terminal: Option<&KeyEvent>,
     ) {
+        self.motion.caret_glide = None;
+        self.cancel_elastic();
         self.track_tap_key(event.state, &event.logical_key, event.repeat);
         if event.state != ElementState::Pressed {
             return;
@@ -664,48 +666,59 @@ impl App {
             }
             return;
         }
-        if matches!(self.focus, Focus::FontSearch | Focus::FontSample) {
-            let sample = self.focus == Focus::FontSample;
+        if self.font_chain_drag().is_some() {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.pointer.drag = crate::app::Drag::None;
+                self.update_cursor_icon();
+                self.request_redraw();
+            }
+            return;
+        }
+        if self.settings.font_subpage().is_some_and(|s| s.show_filters) {
             match &event.logical_key {
-                Key::Named(NamedKey::Tab) => {
-                    self.focus = if self
-                        .settings
-                        .font_subpage()
-                        .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
-                    {
-                        Focus::Settings
-                    } else if sample {
-                        Focus::FontSearch
-                    } else {
-                        Focus::FontSample
-                    };
+                Key::Named(NamedKey::Escape | NamedKey::Enter) => self.font_toggle_filters(),
+                Key::Named(NamedKey::Tab) => self.font_subpage_focus_search(),
+                Key::Named(NamedKey::PageDown) => self.settings_scroll_by(-130.),
+                Key::Named(NamedKey::PageUp) => self.settings_scroll_by(130.),
+                _ if cmd && base == "f" => self.font_subpage_focus_search(),
+                _ => {}
+            }
+            return;
+        }
+        if matches!(self.focus, Focus::FontSearch | Focus::FontSample) {
+            match &event.logical_key {
+                Key::Named(NamedKey::Tab)
+                    if self.focus == Focus::FontSearch
+                        && self
+                            .settings
+                            .font_subpage()
+                            .is_some_and(|s| s.tab != crate::app::settings::FontTab::Online) =>
+                {
+                    self.focus = Focus::FontSample;
                     self.reset_blink();
                     self.request_redraw();
                 }
-                Key::Named(NamedKey::Enter | NamedKey::Escape) if sample => {
+                Key::Named(NamedKey::Tab) => self.font_subpage_focus_search(),
+                Key::Named(NamedKey::Enter)
+                    if self.focus == Focus::FontSearch
+                        && (cmd
+                            || self
+                                .settings
+                                .font_subpage()
+                                .is_some_and(|s| s.search.text().contains(['/', '\\']))) =>
+                {
+                    self.font_subpage_submit_custom()
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Escape) => {
                     self.focus = Focus::Settings;
                     self.request_redraw();
                 }
                 _ if cmd && base == "f" => self.font_subpage_focus_search(),
-                Key::Named(NamedKey::Enter) => self.font_subpage_submit_custom(),
-                Key::Named(NamedKey::Escape)
-                    if self
-                        .settings
-                        .font_subpage()
-                        .is_some_and(|sub| !sub.search.text().is_empty()) =>
-                {
-                    self.font_subpage_clear_search();
-                }
-                Key::Named(NamedKey::Escape) => {
-                    self.focus = Focus::Settings;
-                    self.request_redraw();
-                }
                 _ if cmd && base == "v" => self.paste(),
                 _ => self.on_key_field(event, base, cmd),
             }
             return;
         }
-
         if cmd && matches!(base, "," | "w") {
             self.close_settings();
             return;
@@ -768,11 +781,8 @@ impl App {
             return;
         }
 
-        if let Some(sub) = self.settings.font_subpage() {
+        if self.settings.font_subpage().is_some() {
             match &event.logical_key {
-                Key::Named(NamedKey::Escape) if sub.chain_return_scroll.is_some() => {
-                    self.font_subpage_toggle_chain()
-                }
                 Key::Named(NamedKey::Tab) => self.font_subpage_focus_search(),
                 Key::Named(NamedKey::Escape | NamedKey::Backspace) => {
                     self.close_font_subpage();
@@ -1338,6 +1348,7 @@ impl App {
     /// 组字中的文本（`Preedit`）暂存起来用于显示；提交的文本（`Commit`）插入焦点所在的
     /// 编辑区或输入框。文档里只有 `Commit` 进入编辑命令和撤销历史；组字不是文件内容。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        self.motion.caret_glide = None;
         if self.popup_ime(&ime) {
             return;
         }

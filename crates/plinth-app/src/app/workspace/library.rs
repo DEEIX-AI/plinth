@@ -314,8 +314,9 @@ impl Library {
             || self.transition.is_some()
     }
 
-    pub(in crate::app) fn settle_animations(&mut self) {
-        if self.transition.as_ref().is_some_and(FolderTransition::done) {
+    pub(in crate::app) fn settle_animations(&mut self, shown: bool) {
+        // 等待中的过渡只有在绘制卡片网格时才会启动。提前离开网格时直接释放快照。
+        if !shown || self.transition.as_ref().is_some_and(FolderTransition::done) {
             self.transition = None;
         }
     }
@@ -412,7 +413,14 @@ impl App {
             && (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
             && self.animations_on();
         let now = web_time::Instant::now();
-        self.sync_library_drag_motion(now, animate);
+        self.sync_library_drag_motion(
+            now,
+            animate
+                && self
+                    .config
+                    .ui_motion
+                    .enabled(plinth_config::Motion::Reorder),
+        );
         self.library
             .folders
             .update(hot_folder, hot_card, over_folder, card_size, animate, now);
@@ -752,7 +760,7 @@ impl App {
             None
         };
         ListingOptions {
-            show_hidden: self.panels.sidebar.show_hidden_files,
+            show_hidden: self.config.files_show_hidden == Some(true),
             reverse: self.panels.sidebar.reverse_name_order,
             manual,
         }

@@ -350,7 +350,7 @@ impl App {
             return;
         }
         let now = Instant::now();
-        let animate = self.animations_on();
+        let animate = self.motion_on(plinth_config::Motion::Reorder);
         for slide in &mut self.tabs.slides {
             slide.step(now, animate);
         }
@@ -642,12 +642,12 @@ impl App {
     /// 已有未结束的滑动时保留当前速度并累加偏移，快速来回拖动时手感连续无卡顿。
     fn slide_tab(&mut self, id: DocumentId, from: f32) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.window.handle.is_none() || !self.animations_on() {
+        if self.window.handle.is_none() || !self.motion_on(plinth_config::Motion::Reorder) {
             self.tabs.slides.retain(|s| s.id != id);
             return;
         }
         #[cfg(target_arch = "wasm32")]
-        if !self.animations_on() {
+        if !self.motion_on(plinth_config::Motion::Reorder) {
             self.tabs.slides.retain(|s| s.id != id);
             return;
         }

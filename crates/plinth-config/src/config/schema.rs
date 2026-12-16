@@ -27,6 +27,20 @@ macro_rules! bool_field {
     };
 }
 
+macro_rules! motion_field {
+    ($effect:ident) => {
+        Field {
+            key: Motion::$effect.key(),
+            read: |config, value, name, problems| {
+                config
+                    .ui_motion
+                    .set(Motion::$effect, read_bool(value, name, problems));
+            },
+            write: |config| config.ui_motion.get(Motion::$effect).map(Json::Bool),
+        }
+    };
+}
+
 /// 字符串设置的 [`Field`]：键名和 [`Config`] 中对应的字段，读入规则见 [`read_string`]。
 macro_rules! string_field {
     ($key:literal, $field:ident) => {
@@ -165,6 +179,7 @@ impl Config {
             },
         },
         bool_field!("rememberRecent", remember_recent_files),
+        bool_field!("showHidden", files_show_hidden),
         enum_field!(
             "visibility",
             files_visibility,
@@ -337,6 +352,14 @@ impl Config {
     const UI: &[Field<Self>] = &[
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
+        motion_field!(ScrollBounce),
+        motion_field!(SmoothScroll),
+        motion_field!(CaretGlide),
+        motion_field!(TableDrag),
+        motion_field!(Reorder),
+        motion_field!(Highlight),
+        motion_field!(Fold),
+        motion_field!(Sidebar),
         bool_field!("sidebarVibrancy", ui_sidebar_vibrancy),
         Field {
             key: "sidebarTransparency",
@@ -357,6 +380,16 @@ impl Config {
             "config-layout-preset-invalid",
             name = name
         )),
+        enum_field!("editorSurface", ui_editor_surface, SurfaceStyle, |name| t!(
+            "config-surface-invalid",
+            name = name
+        )),
+        enum_field!(
+            "sidebarSurface",
+            ui_sidebar_surface,
+            SurfaceStyle,
+            |name| t!("config-surface-invalid", name = name)
+        ),
         enum_field!("tabBarMode", ui_tab_bar_mode, TabBarMode, |name| t!(
             "config-tab-bar-mode-invalid",
             name = name

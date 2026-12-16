@@ -1149,7 +1149,7 @@ fn tab_style(app: &App) -> plinth_config::TabStyle {
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
 /// 并沿外沿纸面外侧绘制极淡 `1 px` 轮廓线，保持内部底色纯净无侵入。
-fn draw_connected_tab_fill(
+pub(in crate::view) fn draw_connected_tab_fill(
     frame: &mut Frame<'_>,
     tab: Rect,
     fill: Color,

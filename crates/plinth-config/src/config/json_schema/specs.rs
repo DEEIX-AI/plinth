@@ -13,6 +13,10 @@ pub(super) struct Spec {
     pub(super) deprecated: bool,
 }
 
+fn motion(effect: Motion, description: &'static str) -> Spec {
+    b(effect.key(), effect.default_enabled(), description)
+}
+
 fn b(key: &'static str, default: bool, description: &'static str) -> Spec {
     Spec {
         key,
@@ -263,6 +267,14 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     true,
                     "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
                 ),
+                motion(Motion::ScrollBounce, "Scroll bounce. 滚动回弹。"),
+                motion(Motion::SmoothScroll, "Smooth scrolling. 平滑滚动。"),
+                motion(Motion::CaretGlide, "Glide to click. 点击时光标滑动。"),
+                motion(Motion::TableDrag, "Table dragging. 表格拖拽。"),
+                motion(Motion::Reorder, "Drag to reorder. 拖拽排序。"),
+                motion(Motion::Highlight, "Selection highlight. 选中高亮滑动。"),
+                motion(Motion::Fold, "Expand and collapse. 展开与折叠。"),
+                motion(Motion::Sidebar, "Sidebar transitions. 侧栏切换。"),
                 b(
                     "sidebarVibrancy",
                     true,
@@ -285,6 +297,18 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     Some(LayoutPreset::Document.name()),
                     enum_names(&LayoutPreset::ALL, LayoutPreset::name),
                     "Workspace layout preset: minimal, document, or workbench. 界面布局预设：极简沉浸、清透文档、全面工作台。",
+                ),
+                e(
+                    "editorSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Editor surface in the writing workspace. 主区域外观。",
+                ),
+                e(
+                    "sidebarSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Sidebar surface in the writing workspace. 侧栏外观。",
                 ),
                 e(
                     "tabBarMode",
@@ -528,6 +552,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     Some(FileTreeVisibility::Custom.name()),
                     enum_names(&FileTreeVisibility::ALL, FileTreeVisibility::name),
                     "File tree visibility filter: all, supported, or custom. 文件树显示范围。",
+                ),
+                b(
+                    "showHidden",
+                    false,
+                    "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
                 ),
                 e(
                     "eol",

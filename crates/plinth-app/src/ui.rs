@@ -6,9 +6,9 @@ pub(crate) use plinth_cpui::headless;
 pub(crate) use plinth_cpui::{
     ButtonVariant, ButtonVariants, CardFrame, Disableable, Elevation, FluentBuilder, FrameInput,
     HitMap, InputModality, LaidOut, Node, PaintRefinement, PointPlacement, PopoverOptions,
-    ScrollMetrics, ScrollbarSpec, Selectable, Sizable, Size, SubmenuPlacement, SurfaceCache,
-    TextAlign, TextBasis, UiCtx, VisibleWindow, Widget, box_, clamp_rect, custom, custom_measured,
-    custom_tinted, divider, fit_text, hstack, hstack_rev, layout, place_at_point,
+    ScrollMetrics, ScrollViewport, ScrollbarSpec, Selectable, Sizable, Size, SubmenuPlacement,
+    SurfaceCache, TextAlign, TextBasis, UiCtx, VisibleWindow, Widget, box_, clamp_rect, custom,
+    custom_measured, custom_tinted, divider, fit_text, hstack, hstack_rev, layout, place_at_point,
     place_below_or_above, place_submenu, render, render_dirty, render_dirty_with_input,
     render_with_input, spacer, text, truncate_end, truncate_middle, vdivider, virtual_list, vstack,
 };

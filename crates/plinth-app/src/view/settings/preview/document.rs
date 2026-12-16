@@ -11,15 +11,89 @@ pub(super) fn prepare(
     frame: &mut Frame<'_>,
     page: &MarkdownSample,
     card: Rect,
+    moment: &Moment,
 ) -> Option<SampleLayout> {
-    let width = card.w - 40.0;
+    let available = card.w - 40.0;
+    let t = moment.slide(1);
+    let width = if page.setting == Setting::ContentWidth {
+        // 在同一窗口内缩放正文列。窄栏仍保留足够的可读宽度。
+        let window = Rect::new(0.0, 0.0, 1680.0, 1000.0);
+        let column = app.markdown_column(window);
+        let ratio = column.width / (window.w - 2.0 * column.padding_x);
+        let target = (0.35 + 0.65 * ratio) * available;
+        let from = if target < available * 0.82 {
+            available
+        } else {
+            available * 0.62
+        };
+        (from + (target - from) * t).round()
+    } else {
+        available
+    };
+    let indent = if page.setting == Setting::FirstLineIndent {
+        let chars = app.markdown_first_line_indent();
+        t * f32::from(if chars == 0 { 2 } else { chars })
+    } else {
+        0.0
+    };
     if page
         .layout
         .as_ref()
-        .is_some_and(|l| l.width == width && l.theme_rev == app.theme_rev)
+        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme_rev)
     {
         return None;
     }
+    let blocks;
+    let sample = match page.paragraphs.as_deref() {
+        Some(paragraphs) => paragraphs,
+        None => {
+            blocks = sample_blocks(app, page);
+            &blocks
+        }
+    };
+    if sample.is_empty() {
+        return None;
+    }
+    let options = BlockLayoutOptions {
+        math_left_align: page.setting == Setting::MarkdownMathEnabled
+            && app.markdown_math_align() == plinth_config::MathAlign::Left,
+        ..Default::default()
+    };
+    let size = if page.typography() {
+        app.fonts.ui + 0.5
+    } else {
+        app.fonts.ui + 2.0
+    };
+    let (blocks, expanded) = editor::with_isolated_typesetter(app, frame, size, |cx, mut env| {
+        if page.typography() {
+            cx.line_height = 1.45;
+            cx.first_line_indent = indent;
+            env.allow_first_line_indent = true;
+        }
+        cx.line_numbers = page.code && app.markdown_code_line_numbers_on();
+        cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
+        // 开合两种状态各排版一次，展开时只移动视口。
+        let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {
+            let full = cx.layout_block(&sample[0], width, env, None);
+            cx.tall = 96.0;
+            Box::new(full)
+        });
+        let blocks = sample
+            .iter()
+            .map(|block| cx.layout_block_with_options(block, width, env, None, options))
+            .collect();
+        (blocks, expanded)
+    });
+    Some(SampleLayout {
+        indent,
+        width,
+        theme_rev: app.theme_rev,
+        blocks,
+        expanded,
+    })
+}
+
+fn sample_blocks(app: &App, page: &MarkdownSample) -> Vec<plinth_preview::markdown::Block> {
     let mut parsed = if page.code {
         parse(&format!("```js\n{}\n```", page.source))
     } else if page.setting == Setting::MarkdownPreserveLineBreaks {
@@ -41,41 +115,10 @@ pub(super) fn prepare(
         }
     }
     // 目录由后面的标题生成，只展示展开的目录。脚注则连同正文和分隔线一起排版。
-    let sample = if parsed.has_toc {
-        parsed.blocks.get(..1)?
-    } else {
-        &parsed.blocks
-    };
-    if sample.is_empty() {
-        return None;
+    if parsed.has_toc {
+        parsed.blocks.truncate(1);
     }
-    let options = BlockLayoutOptions {
-        math_left_align: page.setting == Setting::MarkdownMathAlign
-            && app.markdown_math_align() == plinth_config::MathAlign::Left,
-        ..Default::default()
-    };
-    let (blocks, expanded) =
-        editor::with_isolated_typesetter(app, frame, app.fonts.ui + 2.0, |cx, env| {
-            cx.line_numbers = page.code;
-            cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
-            // 开合两种状态各排版一次，展开时只移动视口。
-            let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {
-                let full = cx.layout_block(&sample[0], width, env, None);
-                cx.tall = 96.0;
-                Box::new(full)
-            });
-            let blocks = sample
-                .iter()
-                .map(|block| cx.layout_block_with_options(block, width, env, None, options))
-                .collect();
-            (blocks, expanded)
-        });
-    Some(SampleLayout {
-        width,
-        theme_rev: app.theme_rev,
-        blocks,
-        expanded,
-    })
+    parsed.blocks
 }
 
 /// 先输入语法，再在原处显示排版结果。
@@ -88,6 +131,9 @@ pub(super) fn markdown(
 ) {
     let clip = card.inset(20.0, 10.0);
     if let Some(sheet) = &page.layout {
+        if page.typography() {
+            return typography(app, frame, clip, page.setting, sheet, m);
+        }
         if let Some(full) = &sheet.expanded {
             return diagram(app, frame, clip, &sheet.blocks[0], full, m);
         }
@@ -159,6 +205,54 @@ pub(super) fn markdown(
             }
         });
     }
+}
+
+fn typography(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    setting: Setting,
+    sheet: &SampleLayout,
+    m: &Moment,
+) {
+    let size = app.fonts.ui + 0.5;
+    let t = m.slide(1);
+    let gap = if setting == Setting::ParagraphSpacing {
+        let target = app.markdown_paragraph_gap();
+        let from = if target < 0.6 { 1.5 } else { 0.0 };
+        size * (from + (target - from) * t)
+    } else {
+        SampleLayout::GAP
+    };
+    let x = center(clip).0 - sheet.width / 2.0;
+    let title = Rect::new(x, clip.y + 4.0, sheet.width, 26.0);
+    let p = &app.palette;
+    frame.with_opacity(m.opacity, |frame| {
+        widgets::label_bold(
+            frame,
+            app,
+            app.fonts.ui + 2.0,
+            (x, title),
+            t!("settings-demo-heading-word"),
+            p.text,
+            title,
+        );
+        let mut y = title.bottom() + 6.0;
+        for block in &sheet.blocks {
+            editor::draw_sample_items(frame, block.items(), (x, y), clip, false);
+            y += block.height + gap;
+        }
+        if setting == Setting::ContentWidth {
+            for edge in [x - 7.0, x + sheet.width + 6.0] {
+                frame.rect_clipped(
+                    Rect::new(edge, title.y, 1.0, clip.h - 8.0),
+                    p.accent.alpha(0.24),
+                    0.5,
+                    clip.inset(-9.0, 0.0),
+                );
+            }
+        }
+    });
 }
 
 fn table(

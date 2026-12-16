@@ -368,8 +368,10 @@ pub(in crate::view) fn draw_caret(
     let preedit = app.preedit_at(Focus::Editor);
 
     if preedit.is_empty() {
-        caret_bar(app, frame, x, y, clip);
-        return Rect::new(x, y, 2.0, app.fonts.line_height);
+        let target = Rect::new(x, y, 2.0, app.fonts.line_height);
+        let drawn = app.drawn_caret(target);
+        caret_bar(app, frame, drawn.x, drawn.y, clip);
+        return target;
     }
 
     let chars: Vec<char> = preedit.chars().collect();

@@ -396,7 +396,9 @@ impl GlobalSearch {
 impl App {
     /// 返回侧栏中顶栏以下的区域，搜索面板绘制在这里。
     pub(crate) fn panel_rect(&self) -> Rect {
-        let s = self.layout.sidebar;
+        let s = self
+            .sidebar_card()
+            .map_or(self.layout.sidebar, |(rect, _)| rect);
         let top = s.y.max(TOP_BAR_END);
         let bottom = if self.notebook_sidebar() {
             (s.bottom() - super::notebook::FOOTER).max(top)
@@ -475,7 +477,7 @@ impl App {
         let changed = g.replace_fx.changed(g.replace_open) || g.details_fx.changed(g.details_open);
         let primed = std::mem::replace(&mut self.panels.global.fx_primed, true);
         let clock = if primed && changed {
-            self.clock(TREE_ANIMATION)
+            self.motion_clock(plinth_config::Motion::Fold, TREE_ANIMATION)
         } else {
             None
         };
@@ -505,7 +507,7 @@ impl App {
         let before = std::mem::take(&mut g.rows);
         g.rebuild_rows();
         let parent = g.rows.iter().position(|&r| r == ResultRow::File(f));
-        let clock = self.clock(TREE_ANIMATION);
+        let clock = self.motion_clock(plinth_config::Motion::Fold, TREE_ANIMATION);
         let g = &mut self.panels.global;
         // 动画期间按行数较多的状态绘制：展开时绘制展开后的行，折叠时绘制折叠前的行。
         let rows = if collapse { before } else { g.rows.clone() };
@@ -545,7 +547,10 @@ impl App {
 
         let from = std::mem::replace(&mut self.panels.sidebar.view, view);
         self.panels.sidebar.view_slide = self
-            .clock(crate::app::animation::VIEW_SLIDE)
+            .motion_clock(
+                plinth_config::Motion::Sidebar,
+                crate::app::animation::VIEW_SLIDE,
+            )
             .map(|clock| (from, clock));
         self.finish_name_input();
         self.relayout();
@@ -723,23 +728,28 @@ impl App {
         }
     }
 
-    /// 返回结果列表的最大滚动位置（逻辑像素）。
+    /// 笔记列表的标题和匹配行高度不同，所有操作都使用排版后的总高度。
+    pub(crate) fn results_viewport(&self) -> crate::ui::ScrollViewport {
+        let state = &self.panels.global;
+        crate::ui::ScrollViewport::new(
+            self.panel_parts().results,
+            state.content_height,
+            state.scroll,
+        )
+    }
+
     pub(in crate::app) fn results_max_scroll(&self) -> f32 {
-        (self.panels.global.content_height - self.panel_parts().results.h).max(0.0)
+        self.results_viewport().metrics().max_offset()
     }
 
     fn clamp_results_scroll(&mut self) {
-        self.panels.global.scroll = self
-            .panels
-            .global
-            .scroll
-            .clamp(0.0, self.results_max_scroll());
+        self.panels.global.scroll = self.results_viewport().metrics().offset;
     }
 
     /// 返回窗口纵坐标 `y`（逻辑像素）处的结果行序号；没有对应的行时返回 `None`。
     pub(in crate::app) fn result_row_at(&self, y: f32) -> Option<usize> {
-        let results = self.panel_parts().results;
-        let y_in = y - results.y + self.panels.global.scroll;
+        let view = self.results_viewport();
+        let y_in = view.content_y(y);
         if y_in < 0.0 {
             return None;
         }
@@ -750,9 +760,7 @@ impl App {
             let (top, h) = layout[index];
             return (y_in < top + h).then_some(index);
         }
-        let index = (y_in / TREE_ROW).floor();
-        (index >= 0.0 && (index as usize) < self.panels.global.rows().len())
-            .then_some(index as usize)
+        view.row_at(y, TREE_ROW, self.panels.global.rows().len())
     }
 
     /// 返回第 `index` 个结果行的「替换」（替换行展开时才有）和「从结果中移除」按钮：写全名的
@@ -785,10 +793,9 @@ impl App {
 
     /// 返回第 `index` 个结果行在窗口中的矩形。
     pub(crate) fn result_row_rect(&self, index: usize) -> Rect {
-        let results = self.panel_parts().results;
+        let view = self.results_viewport();
         let (top, h) = self.panels.global.row_span(index);
-        let y = results.y + top - self.panels.global.scroll;
-        Rect::new(results.x, y, results.w, h)
+        Rect::new(view.clip().x, view.screen_y(top), view.clip().w, h)
     }
 
     /// 滚动结果列表，使第 `index` 个结果行进入可见范围。

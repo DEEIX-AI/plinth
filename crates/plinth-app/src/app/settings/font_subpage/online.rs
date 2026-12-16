@@ -1,11 +1,13 @@
 //! 在线页的下标只指向内置清单。本机和已下载页始终使用渲染器的字族下标。
-use super::{App, Focus, FontFilter, FontSubpageState, Setting, catalog, recommendations};
-use crate::font_library::{PACKAGES, Package};
 #[cfg(not(target_arch = "wasm32"))]
+use super::Setting;
+use super::{App, Focus, FontFilter, FontSubpageState};
+use crate::font_library::PACKAGES;
 use plinth_i18n::t;
 use plinth_render::find_installed_family;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_render::installed_fonts;
+use plinth_theme::font_catalog::key;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum FontTab {
@@ -16,32 +18,27 @@ pub enum FontTab {
 }
 
 impl FontTab {
-    pub const ALL: [Self; 3] = [Self::Local, Self::Online, Self::Downloaded];
-}
-
-impl Package {
-    pub(crate) fn uses(&self) -> &'static [FontFilter] {
-        recommendations::find(&[catalog::key(self.family), catalog::key(self.label)])
-            .map_or(&[], |(_, tags)| tags)
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => t!("settings-font-local"),
+            Self::Online => t!("settings-font-online"),
+            Self::Downloaded => t!("settings-font-mine"),
+        }
     }
+    pub const ALL: [Self; 3] = [Self::Local, Self::Online, Self::Downloaded];
 }
 
 impl FontSubpageState {
     pub(super) fn online_indices(&self) -> Vec<usize> {
-        let query = catalog::key(self.search.text().trim());
-        let role = catalog::role(self.setting);
+        let query = key(self.search.text().trim());
         let mut entries = Vec::new();
-        for (i, pkg) in PACKAGES.iter().enumerate() {
-            let uses = pkg.uses();
-            if self.filters.matches_package(pkg.tags, uses, role)
+        for (i, (pkg, profile)) in PACKAGES.iter().zip(&self.online_profiles).enumerate() {
+            if self.filters.matches_tags(profile)
                 && (query.is_empty()
-                    || catalog::key(pkg.family).contains(&query)
-                    || catalog::key(pkg.label).contains(&query))
+                    || key(pkg.family).contains(&query)
+                    || key(pkg.label).contains(&query))
             {
-                entries.push((
-                    catalog::suggestion_order(pkg.tags, uses.contains(&role).then_some(i)),
-                    i,
-                ));
+                entries.push((profile.order(), i));
             }
         }
         entries.sort_unstable();
@@ -51,43 +48,34 @@ impl FontSubpageState {
 
 impl App {
     pub(crate) fn font_switch_tab(&mut self, tab: FontTab) {
-        let scroll = self.settings.scroll;
         let Some(sub) = self.settings.font_subpage_mut() else {
             return;
         };
         if sub.tab == tab {
             return;
         }
-        sub.saved_tabs[sub.tab as usize] = Some((
-            sub.search.text().to_owned(),
-            std::mem::take(&mut sub.filters),
-            sub.chain_return_scroll.unwrap_or(scroll),
-        ));
         sub.tab = tab;
         sub.import_note = None;
         sub.custom_error = None;
-        sub.chain_return_scroll = None;
-        let saved = sub.saved_tabs[tab as usize].take();
-        let first = saved.is_none();
-        let (query, filters, scroll) = saved.unwrap_or_default();
-        sub.search.set_text(&query);
-        sub.filters = filters;
-        if first
-            && tab != FontTab::Downloaded
-            && matches!(sub.setting, Setting::CodeFont | Setting::TerminalFont)
-            && sub.studio_slot != Some(7)
+        // 字库来源是一项筛选，切换来源时沿用能继续生效的条件。
+        if tab != FontTab::Local
+            && let Some(source) = sub.filters.selected(super::FontFacet::Source)
         {
-            sub.filters.toggle(FontFilter::Monospace);
+            sub.filters.toggle(source);
+        }
+        if tab == FontTab::Online && sub.filters.active(FontFilter::Complete) {
+            sub.filters.toggle(FontFilter::Complete);
         }
         self.focus = Focus::Settings;
-        self.settings.scroll = scroll.min(self.settings_scroll_area().1);
+        self.settings.scroll = 0.;
         self.request_redraw();
     }
 
     pub(crate) fn font_toggle_filters(&mut self) {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.show_filters = !sub.show_filters;
-            self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
+            sub.panel_scroll = 0.;
+            self.focus = Focus::Settings;
             self.request_redraw();
         }
     }
@@ -106,7 +94,6 @@ impl App {
             sub.filters = Default::default();
             sub.custom_error = None;
             sub.import_note = None;
-            sub.chain_return_scroll = None;
         }
         self.settings.scroll = 0.0;
         self.link.shared.font_library.borrow_mut().importing = true;
@@ -224,7 +211,7 @@ impl App {
                 renderer.clear_preview_fonts();
             }
             if let Some(sub) = self.settings.font_subpage_mut() {
-                sub.profiles = FontSubpageState::profiles(sub.setting);
+                sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);
                 sub.import_note = None;
                 sub.custom_error = None;
                 self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);

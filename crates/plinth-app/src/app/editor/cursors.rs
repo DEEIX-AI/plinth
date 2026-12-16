@@ -174,9 +174,7 @@ impl App {
             return Some((line, doc.col_to_cell(line, col, tab_width)));
         }
         let t = self.layout.text;
-        let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
-            .floor()
-            .max(0.0) as usize;
+        let row = self.editor_row_at(doc, y);
         let line = doc.line_of_row(row.min(doc.row_count().saturating_sub(1)));
         let cell = ((x - (t.x + TEXT_PAD - doc.scroll_x)) / self.metrics.cell)
             .round()

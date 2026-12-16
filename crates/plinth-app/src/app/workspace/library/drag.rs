@@ -274,8 +274,8 @@ impl App {
         };
         self.library.pressed = None;
         self.library.press_shot = None;
-        let animate =
-            (cfg!(target_arch = "wasm32") || self.window.handle.is_some()) && self.animations_on();
+        let animate = (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
+            && self.motion_on(plinth_config::Motion::Reorder);
         let now = Instant::now();
         let scroll = self.library.scroll;
 
@@ -416,7 +416,8 @@ impl App {
             if let Some(p) = preview {
                 p.count += 1;
             } else {
-                *preview = folder_preview(&root, &into, self.panels.sidebar.show_hidden_files);
+                *preview =
+                    folder_preview(&root, &into, self.config.files_show_hidden == Some(true));
             }
         }
         self.move_entries(&[from], &into);
@@ -429,8 +430,8 @@ impl App {
         };
         self.library.pressed = None;
         self.library.press_shot = None;
-        let animate =
-            (cfg!(target_arch = "wasm32") || self.window.handle.is_some()) && self.animations_on();
+        let animate = (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
+            && self.motion_on(plinth_config::Motion::Reorder);
         if animate && drag.started {
             let scroll = self.library.scroll;
             let mut returning = drag;

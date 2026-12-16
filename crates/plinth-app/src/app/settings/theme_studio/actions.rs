@@ -346,7 +346,12 @@ impl App {
             return;
         };
         studio.color_picker = None;
-        let subpage = FontSubpageState::new_for_studio(slot, studio, return_scroll);
+        let subpage = FontSubpageState::new_for_studio(
+            slot,
+            studio,
+            return_scroll,
+            &self.link.shared.font_library.borrow().tag_edits,
+        );
         self.enter_settings_subpage(ActiveSubpage::Font(Box::new(subpage)), Setting::ThemeStudio);
     }
 
@@ -358,7 +363,7 @@ impl App {
         let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                Self::installed_font_candidates(&installed_owned)
+                self.installed_font_candidates(&installed_owned)
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -389,7 +394,7 @@ impl App {
         let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                Self::installed_font_candidates(&installed_owned)
+                self.installed_font_candidates(&installed_owned)
             }
             #[cfg(target_arch = "wasm32")]
             {

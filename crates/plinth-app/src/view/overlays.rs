@@ -343,10 +343,15 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
     let scroll = drawn_scroll(picker.scroll);
     let target = parts.row(picker.selected, scroll).inset(6.0, 1.0);
     let mut pill = app.motion.picker_pill.get();
-    let (y, h) = pill.step(mode_key, target.y, target.h, app.animations_on());
+    let selected = pill.step_row(
+        mode_key,
+        picker.selected as f32 * parts.row_height,
+        target,
+        app.motion_on(plinth_config::Motion::Highlight),
+    );
     app.motion.picker_pill.set(pill);
     frame.rect_clipped(
-        Rect::new(target.x, y, target.w, h),
+        selected,
         app.palette.selected_inactive,
         RADIUS_ROW,
         parts.list,

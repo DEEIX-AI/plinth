@@ -330,8 +330,26 @@ impl App {
     ///
     /// 系统的设置只在 macOS 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
     pub(crate) fn animations_on(&self) -> bool {
-        let reduced = !cfg!(test) && system_reduces_motion();
-        self.config.ui_animations.unwrap_or(!reduced)
+        self.config
+            .ui_animations
+            .unwrap_or_else(|| cfg!(test) || !system_reduces_motion())
+    }
+
+    /// 子项只保存个人偏好，实际播放还要满足总开关与系统偏好。
+    pub(crate) fn motion_on(&self, effect: plinth_config::Motion) -> bool {
+        self.config.ui_motion.enabled(effect) && self.animations_on()
+    }
+
+    pub(in crate::app) fn motion_clock(
+        &mut self,
+        effect: plinth_config::Motion,
+        duration: Duration,
+    ) -> Option<Clock> {
+        if self.config.ui_motion.enabled(effect) {
+            self.clock(duration)
+        } else {
+            None
+        }
     }
 
     /// 清除已经结束的动画。
@@ -344,13 +362,14 @@ impl App {
             }
         }
 
+        self.sample_scroll_driver();
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
         settle(&mut self.panels.outline.popover_motion, |m| m.1);
         self.preview.markdown.settle_animations();
-        self.library.settle_animations();
+        self.library.settle_animations(self.library_shown());
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
         settle(&mut self.motion.fold_motion, |m| m.clock);
@@ -376,6 +395,10 @@ impl App {
         }
         if self.motion.jump_pulse.is_some_and(|(_, _, c)| c.done()) {
             self.motion.jump_pulse = None;
+        }
+        settle(&mut self.motion.caret_glide, |g| g.clock);
+        if self.motion.caret_glide.is_some() && !self.motion_on(plinth_config::Motion::CaretGlide) {
+            self.motion.caret_glide = None;
         }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
@@ -469,16 +492,16 @@ impl App {
 
     /// 是否有动画正在进行，包括滚动条的淡入、淡出与变色。
     pub(crate) fn animating(&self) -> bool {
+        self.motion.caret_glide.is_some() || self.non_caret_animating()
+    }
+
+    // 仅光标移动时，仍可使用 macOS 独立光标层。
+    pub(super) fn non_caret_animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
-            || (self
-                .hits
-                .cloud_badges
-                .iter()
-                .any(|(badge, status)| badge.w > 0.0 && badge.h > 0.0 && status.transferring())
-                && self.animations_on())
-            || self.library.animating()
-            || (self.library_shown() && self.library.loading_visual() && self.animations_on())
+            || (self.library_shown()
+                && (self.library.animating()
+                    || (self.library.loading_visual() && self.animations_on())))
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()
             || self.panels.outline.popover_motion.is_some()
@@ -490,6 +513,7 @@ impl App {
             || self.motion.fold_motion.is_some()
             || self.motion.diff_fold.is_some()
             || self.scroll.glide.is_some()
+            || self.scroll.wheel.needs_scroll_frame()
             || self.scroll.wheel.glide.is_some()
             || !self.scroll.pane_glides.is_empty()
             || self.scroll.fling.is_some()
@@ -544,6 +568,7 @@ impl App {
     }
 }
 
+pub(crate) mod caret;
 mod presence;
 pub use presence::*;
 
@@ -688,6 +713,7 @@ pub(crate) struct Motions {
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
     /// 外部唤起跳转定位时目标行的脉冲高亮（`(文档 ID, 0-based 行号, 时钟)`）。
     pub(crate) jump_pulse: Option<(DocumentId, usize, Clock)>,
+    pub(in crate::app) caret_glide: Option<caret::CaretGlide>,
     /// 快速打开（`⌘P`）选中高亮条的平滑滑动状态。
     pub(crate) picker_pill: std::cell::Cell<MenuPillGlide>,
     /// 窗口内菜单选中/悬停高亮条的平滑滑动状态。
@@ -727,6 +753,13 @@ impl MenuPillGlide {
             self.from_h = self.to_h;
             self.clock = None;
         }
+    }
+
+    /// 只对列表内的选中行变化做插值。滚动、回弹和拖拽已在 row 的屏幕坐标中，
+    /// 不能再让高亮条追着这一帧的文件名滑动。
+    pub(crate) fn step_row(&mut self, key: u64, content_y: f32, row: Rect, animate: bool) -> Rect {
+        let (y, h) = self.step(key, content_y, row.h, animate);
+        Rect::new(row.x, row.y + (y - content_y), row.w, h)
     }
 
     /// 返回当前帧高亮条的 `(y, h)`（带 25% 首帧前导系数），若尚未初始化或切菜单则直接吸附。

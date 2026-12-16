@@ -1,6 +1,7 @@
 //! 外观设置的测试：窗口毛玻璃、字体校验与字号切换异常回归。
 
 use super::*;
+use plinth_theme::font_catalog::FontTag;
 
 #[cfg(target_os = "macos")]
 use crate::plinth::{Plinth, WindowKey};
@@ -24,6 +25,55 @@ fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     settings.measure_fonts();
     paint_once(settings);
     (plinth, main, key, path)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
+    use plinth_config::Motion;
+    let (mut plinth, main, key, path) = appearance_windows("motion-settings");
+    let settings = plinth.app(key);
+    let layout = settings.settings_layout();
+    let top = layout.row(Setting::UiAnimations).unwrap().row.y;
+    settings.settings.scroll = (top - layout.body.y - 44.0).clamp(0.0, layout.max_scroll());
+    paint_once(settings);
+    let bounce = Setting::Motion(Motion::ScrollBounce);
+    assert!(Setting::found("回弹", settings.settings_modules()).contains(&bounce));
+    assert!(!settings.switch_on(bounce));
+    assert!(!settings.switch_on(Setting::Motion(Motion::CaretGlide)));
+    assert!(settings.switch_on(Setting::Motion(Motion::Reorder)));
+    assert!(settings.switch_on(Setting::Motion(Motion::TableDrag)));
+
+    let table = Setting::Motion(Motion::TableDrag);
+    let (x, y) = settings_point(settings, SettingsPart::Preview(table));
+    settings.on_mouse_move(x, y);
+    settings.dismiss_hover_preview();
+    shoot(settings, "motion-settings");
+    click_part(settings, SettingsPart::Preview(table));
+    settings.settings.preview.as_mut().unwrap().fixed_ms = Some(905);
+    shoot(settings, "motion-preview");
+    settings.close_writing_preview();
+    assert!(settings.switch_on(table));
+
+    click_part(settings, SettingsPart::Switch(bounce));
+    click_part(settings, SettingsPart::Switch(table));
+    for enabled in [true, false, true] {
+        if plinth.app(key).animations_on() != enabled {
+            click_part(plinth.app(key), SettingsPart::Switch(Setting::UiAnimations));
+        }
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(key).setting_dimmed(bounce), !enabled);
+        assert_eq!(plinth.app(main).motion_on(Motion::ScrollBounce), enabled);
+        assert_eq!(plinth.app(main).motion_on(Motion::Reorder), enabled);
+        assert!(!plinth.app(main).motion_on(Motion::TableDrag));
+        let saved = Config::load_from(&path).0.ui_motion;
+        assert!(saved.enabled(Motion::ScrollBounce));
+        assert!(!saved.enabled(Motion::TableDrag));
+    }
+    click_part(plinth.app(key), SettingsPart::MotionReset);
+    plinth.settle_for_test();
+    assert!(plinth.app(main).motion_is_default());
+    assert_eq!(Config::load_from(&path).0.ui_animations, None);
 }
 
 #[cfg(target_os = "macos")]
@@ -1308,6 +1358,111 @@ fn settings_delete_saved_themes_without_selecting_them() {
 }
 
 #[test]
+fn font_library_compact_panel_scrolls_without_moving_the_results() {
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(660., 420., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::BodyFont);
+    let layout = |app: &App| app.settings_layout().font_subpage_layout.unwrap();
+    let initial = layout(&app);
+    let rows = initial.catalog_rows;
+    click_part(&mut app, SettingsPart::FontFilters);
+    let before = layout(&app).panel.unwrap();
+    assert!(before.max_scroll > 0.);
+    app.settings_scroll_by(-1000.);
+    let after = layout(&app).panel.unwrap();
+    assert_eq!(after.offset, after.max_scroll);
+    assert_eq!(initial.search, layout(&app).search);
+    assert_eq!(initial.sample, layout(&app).sample);
+    assert_eq!(before.done, after.done);
+    assert_eq!(layout(&app).catalog_rows, rows);
+    shoot(&mut app, "font-compact");
+    click(&mut app, (after.done.x + 4., after.done.y + 4.));
+    click_part(&mut app, SettingsPart::FontSample);
+    assert_eq!(app.focus, Focus::FontSample);
+    assert!(layout(&app).panel.is_none());
+}
+
+#[test]
+fn font_library_long_priority_list_and_custom_sample_keep_independent_positions() {
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(690., 520., SCALE);
+    app.relayout();
+    let fonts = plinth_render::installed_fonts();
+    if fonts.len() < 10 {
+        return;
+    }
+    app.config.markdown_body_font = Some(
+        fonts
+            .iter()
+            .take(8)
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::BodyFont);
+    let layout = |app: &App| app.settings_layout().font_subpage_layout.unwrap();
+    let first = layout(&app);
+    assert_eq!(first.chain_rows.len(), 8);
+    assert!(first.chain_max_scroll > 0.);
+    let card = first.chain_card;
+    let point = (card.x + 15., card.y + 12.);
+    app.scroll_target_by(
+        app.scroll_target_at(point.0, point.1),
+        point,
+        false,
+        (0., -1000.),
+    );
+    let end = layout(&app);
+    assert_eq!(end.chain_offset, first.chain_max_scroll);
+    assert_eq!(end.catalog_rows, first.catalog_rows);
+    assert_eq!(end.chain_rows.last().unwrap().row.bottom(), card.bottom());
+    assert!(card.bottom() < end.sample.y);
+    shoot(&mut app, "font-long");
+    click_part(&mut app, SettingsPart::FontFilters);
+    let panel = layout(&app).panel.unwrap();
+    assert!(
+        panel.rect.bottom() < first.filter_toggle.y || panel.rect.y > first.filter_toggle.bottom()
+    );
+    click_part(&mut app, SettingsPart::FontFilters);
+    assert!(layout(&app).panel.is_none());
+    app.settings_scroll_by(-480.);
+    let top = |app: &App| {
+        let layout = layout(app);
+        layout
+            .catalog_rows
+            .iter()
+            .find(|(_, r)| r.bottom() > layout.scroll_body.y)
+            .unwrap()
+            .0
+    };
+    let anchor = top(&app);
+    click_part(&mut app, SettingsPart::FontSample);
+    app.edit_field(|field| field.insert("Plinth"));
+    assert_eq!(top(&app), anchor);
+    click_part(&mut app, SettingsPart::FontSampleClear);
+    assert_eq!(top(&app), anchor);
+    assert_eq!(layout(&app).chain_offset, end.chain_offset);
+    click_part(&mut app, SettingsPart::FontChainReset);
+    assert!(layout(&app).chain_rows.is_empty());
+    assert_eq!(layout(&app).chain_offset, 0.);
+}
+
+#[test]
 fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     use crate::app::settings::{FontFacet, FontFilter, missing_count};
     use SettingsPart::{FontCatalogFilter as Filter, FontFacet as Facet};
@@ -1353,12 +1508,11 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
         let scrolled = font_layout(&app);
         assert_eq!(initial.search, scrolled.search);
         assert_eq!(initial.sample, scrolled.sample);
-        assert_eq!(initial.facet_rects, scrolled.facet_rects);
-        assert_eq!(initial.filter_rects, scrolled.filter_rects);
+        assert_eq!(initial.filter_toggle, scrolled.filter_toggle);
         assert!(scrolled.catalog_rows[0].1.y < initial.catalog_rows[0].1.y);
         assert_eq!(
-            scrolled.part_at(scrolled.search.x + 5.0, scrolled.search.y + 5.0),
-            Some(SettingsPart::FontCatalogSearch)
+            scrolled.part_at(scrolled.filter_toggle.x + 4., scrolled.filter_toggle.y + 4.),
+            Some(SettingsPart::FontFilters)
         );
         shoot(&mut app, "font-scrolled");
         press(&mut app, NamedKey::PageUp);
@@ -1370,19 +1524,31 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     assert_eq!(app.focus, Focus::FontSample);
     press(&mut app, NamedKey::Enter);
     assert_eq!(app.focus, Focus::Settings);
-    assert!(initial.facet_rects.is_empty());
+    assert!(initial.panel.is_none());
     click_part(&mut app, SettingsPart::FontFilters);
     let expanded = font_layout(&app);
-    assert_eq!(expanded.facet_rects.len(), 6);
-    click_part(&mut app, Facet(FontFacet::Language));
-    assert!(app.font_facet_open(FontFacet::Language));
-    assert_eq!(expanded.catalog_rows, font_layout(&app).catalog_rows);
-    assert!(app.menu_checked(MenuCommand::FontFacet(FontFacet::Language, None)));
+    assert!(expanded.panel.is_some());
+    let panel = expanded.panel.as_ref().unwrap();
+    assert!(panel.rect.y > expanded.filter_toggle.bottom());
+    assert!(panel.viewport.bottom() <= panel.done.y);
+    assert!(initial.chain_rows.is_empty());
+    assert!(
+        initial.sample.bottom() < initial.search.y
+            && initial.search.bottom() < initial.catalog_card.y
+    );
+    assert!(
+        app.settings
+            .font_subpage()
+            .unwrap()
+            .specimen()
+            .contains("Plinth")
+    );
+    let charset = crate::app::settings::FontSubpageState::CHARSET.concat();
+    assert!((' '..='~').all(|c| charset.contains(c)));
+    assert_eq!(expanded.catalog_rows, initial.catalog_rows);
+    assert_eq!(expanded.scroll_body, initial.scroll_body);
     shoot(&mut app, "font-languages");
-    app.run_menu_command(MenuCommand::FontFacet(
-        FontFacet::Language,
-        Some(FontFilter::Simplified),
-    ));
+    click_part(&mut app, Filter(FontFilter::Simplified));
     assert!(
         app.settings
             .font_subpage()
@@ -1390,11 +1556,7 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .specimen()
             .contains("简")
     );
-    click_part(&mut app, Facet(FontFacet::Shape));
-    app.run_menu_command(MenuCommand::FontFacet(
-        FontFacet::Shape,
-        Some(FontFilter::Serif),
-    ));
+    click_part(&mut app, Filter(FontFilter::Serif));
     let subset = app.filtered_catalog_indices();
     assert!(
         subset
@@ -1403,10 +1565,14 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     );
     #[cfg(target_os = "macos")]
     assert!(!subset.is_empty());
+    app.settings_scroll_by(-900.);
     click_part(&mut app, SettingsPart::FontSample);
     assert_eq!(app.focus, Focus::FontSample);
     let text = "山色有无中 · Chapter 01";
     app.edit_field(|field| field.insert(text));
+    assert!(font_layout(&app).panel.is_none());
+    shoot(&mut app, "font-custom");
+    click_part(&mut app, SettingsPart::FontFilters);
     click_part(&mut app, Filter(FontFilter::Complete));
     let filtered = app.filtered_catalog_indices();
     assert_eq!(
@@ -1417,35 +1583,49 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .collect::<Vec<_>>()
     );
     shoot(&mut app, "font-comparison");
+    app.settings_scroll_by(900.);
     click_part(&mut app, Facet(FontFacet::Shape));
-    assert!(app.menu_checked(MenuCommand::FontFacet(
-        FontFacet::Shape,
-        Some(FontFilter::Serif)
-    )));
-    app.run_menu_command(MenuCommand::FontFacet(FontFacet::Shape, None));
     let filters = &app.settings.font_subpage().unwrap().filters;
     assert!(!filters.active(FontFilter::Serif));
     assert!(filters.active(FontFilter::Simplified) && filters.active(FontFilter::Complete));
-    click_part(&mut app, Facet(FontFacet::Style));
     press(&mut app, NamedKey::Escape);
-    assert!(app.overlays.context_menu.is_none());
-    assert!(app.settings.font_subpage().is_some());
+    assert!(font_layout(&app).panel.is_none());
+    assert_eq!(app.settings.font_subpage().unwrap().specimen(), text);
+    click_part(&mut app, SettingsPart::FontFilters);
     click_part(&mut app, Filter(FontFilter::All));
     assert_eq!(app.settings.font_subpage().unwrap().specimen(), text);
-    assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
     click_part(&mut app, SettingsPart::FontSampleClear);
-    click_part(&mut app, Facet(FontFacet::Style));
-    app.run_menu_command(MenuCommand::FontFacet(
-        FontFacet::Style,
-        Some(FontFilter::Pixel),
-    ));
+    assert!(font_layout(&app).panel.is_none());
+    assert!(app.settings.font_subpage().unwrap().show_charset());
+    click_part(&mut app, SettingsPart::FontFilters);
+    assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
+    click_part(&mut app, Filter(FontFilter::Tag(FontTag::Pixel)));
+    let done = font_layout(&app).panel.unwrap().done;
+    click(&mut app, (done.x + 5., done.y + 5.));
+    assert!(font_layout(&app).panel.is_none());
     shoot(&mut app, "font-pixel");
+    if let Some((_, row)) = font_layout(&app).catalog_rows.first() {
+        app.on_mouse_move(row.x + 12., row.y + 15.);
+        shoot(&mut app, "font-hover");
+        assert_eq!(app.active_font_chain(), original);
+    }
     let pixel = app.filtered_catalog_indices();
-    for name in ["Zpix", "Silver"] {
+    for name in ["Zpix", "Silver", "Departure Mono"] {
         if let Some(i) = plinth_render::find_installed_family(name) {
             assert!(pixel.contains(&i));
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((_, row)) = font_layout(&app).catalog_rows.first() {
+        right_click(&mut app, (row.x + 24.0, row.y + 12.0));
+        let pixel_tag = MenuCommand::FontTag(FontTag::Pixel, true);
+        assert!(menu_commands(&app).contains(&(pixel_tag, true)));
+        assert!(app.menu_checked(pixel_tag));
+        press(&mut app, NamedKey::Escape);
+        assert_eq!(app.active_font_chain(), original);
+    }
+    click_part(&mut app, SettingsPart::FontFilters);
+    app.settings_scroll_by(-900.);
     click_part(&mut app, Filter(FontFilter::Complete));
     assert!(
         app.filtered_catalog_indices()
@@ -1460,6 +1640,14 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     click_part(&mut app, SettingsPart::FontCatalogSearchClear);
     assert_eq!(app.active_font_chain(), original);
     assert!(app.close_font_subpage());
+    for (setting, name) in [
+        (Setting::BodyFont, "font-body"),
+        (Setting::HeadingFont, "font-heading"),
+    ] {
+        app.open_font_subpage(setting);
+        shoot(&mut app, name);
+        assert!(app.close_font_subpage());
+    }
     app.apply_theme(ThemeChoice::Dark);
     app.open_font_subpage(Setting::CodeFont);
     assert!(
@@ -1468,23 +1656,63 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .all(|&i| fonts[i].monospace)
     );
     click_part(&mut app, SettingsPart::FontFilters);
+    app.settings_scroll_by(-900.);
     click_part(&mut app, Filter(FontFilter::Recommended));
-    click_part(&mut app, Facet(FontFacet::Usage));
+    app.settings_scroll_by(900.);
+    click_part(&mut app, Filter(FontFilter::Tag(FontTag::Code)));
+    shoot(&mut app, "font-panel-dark");
+    let header = font_layout(&app).chain_header;
+    click(&mut app, (header.x + 8., header.y - 2.));
+    assert!(font_layout(&app).panel.is_none());
     shoot(&mut app, "font-code");
-    app.run_menu_command(MenuCommand::FontFacet(
-        FontFacet::Usage,
-        Some(FontFilter::Code),
-    ));
+    if let Some((_, row)) = font_layout(&app)
+        .catalog_rows
+        .iter()
+        .find(|(idx, r)| fonts[*idx].matches_name("Departure Mono") && r.y + 12. < side)
+    {
+        app.on_mouse_move(row.x + 10., row.y + 10.);
+        shoot(&mut app, "font-code-hover");
+        assert!(app.active_font_chain().is_empty());
+    }
     let indices = app.filtered_catalog_indices();
     if let Some(&idx) = indices.first() {
-        let before = font_layout(&app).catalog_rows;
         click_part(&mut app, SettingsPart::FontCatalogRow(idx));
-        assert_eq!(before, font_layout(&app).catalog_rows);
+        let selected = font_layout(&app);
+        assert_eq!(selected.chain_rows.len(), 1);
+        assert!(
+            selected.chain_card.bottom() < selected.sample.y && !selected.catalog_rows.is_empty()
+        );
         shoot(&mut app, "font-selected");
-        click_part(&mut app, SettingsPart::FontChainToggle);
-        assert_eq!(app.active_font_chain_position(&fonts[idx].name), Some(0));
-        shoot(&mut app, "font-chain");
+        if let Some(&second) = indices.get(1) {
+            click_part(&mut app, SettingsPart::FontCatalogRow(second));
+            assert_eq!(app.active_font_chain_position(&fonts[second].name), Some(0));
+            assert_eq!(app.active_font_chain_position(&fonts[idx].name), Some(1));
+            let from = settings_point(&app, SettingsPart::FontChainDrag(0));
+            let to = settings_point(&app, SettingsPart::FontChainDrag(1));
+            let order = app.active_font_chain();
+            for cancel in [true, false] {
+                app.on_mouse_move(from.0, from.1);
+                app.on_mouse_down(MouseButton::Left);
+                app.on_mouse_move(to.0, to.1);
+                assert_eq!(app.active_font_chain(), order);
+                if cancel {
+                    press(&mut app, NamedKey::Escape);
+                } else {
+                    shoot(&mut app, "font-reorder");
+                }
+                app.on_mouse_up(MouseButton::Left);
+                assert!(app.font_chain_drag().is_none());
+                if cancel {
+                    assert_eq!(app.active_font_chain(), order);
+                }
+            }
+            assert_eq!(app.active_font_chain_position(&fonts[idx].name), Some(0));
+            assert_eq!(app.active_font_chain_position(&fonts[second].name), Some(1));
+            shoot(&mut app, "font-chain");
+            click_part(&mut app, SettingsPart::FontChainRemove(1));
+        }
         click_part(&mut app, SettingsPart::FontChainRemove(0));
+        assert!(font_layout(&app).chain_rows.is_empty());
         assert!(app.active_font_chain().is_empty());
     }
 }
@@ -1506,38 +1734,25 @@ fn font_library_online_is_browsable_offline() {
     app.open_settings_page(Some(SettingsPage::Appearance));
     app.open_font_subpage(Setting::UiFont);
     let original = app.active_font_chain();
+    click_part(&mut app, SettingsPart::FontFilters);
     click_part(&mut app, SettingsPart::FontTab(FontTab::Online));
     let rows = app.filtered_catalog_indices();
     assert_eq!(rows.len(), PACKAGES.len());
     let layout = app.settings_layout().font_subpage_layout.unwrap();
-    let track = layout.tab_track;
-    let tabs = &layout.tab_rects;
-    assert_eq!(tabs.len(), FontTab::ALL.len());
-    assert_eq!(tabs[0].x, track.x + 2.0);
-    assert!((tabs.last().unwrap().right() - (track.right() - 2.0)).abs() < 0.001);
-    for (&tab, rect) in FontTab::ALL.iter().zip(tabs) {
-        assert_eq!(rect.y, track.y + 2.0);
-        assert_eq!(rect.bottom(), track.bottom() - 2.0);
-        let mid = rect.x + rect.w / 2.0;
-        assert_eq!(layout.part_at(mid, track.y + 1.0), None);
-        assert_eq!(
-            layout.part_at(mid, rect.y + 1.0),
-            Some(SettingsPart::FontTab(tab))
-        );
-        assert_eq!(layout.part_at(rect.right() + 1.0, rect.y + 1.0), None);
+    let panel = layout.panel.as_ref().unwrap();
+    for tab in FontTab::ALL {
+        let part = SettingsPart::FontTab(tab);
+        let r = panel.chips.iter().find(|(p, _)| *p == part).unwrap().1;
+        assert!(r.x > panel.rect.x && r.right() < panel.rect.right());
+        assert_eq!(layout.part_at(r.x + 4., r.y + 4.), Some(part));
     }
-    for pair in tabs.windows(2) {
-        assert!((pair[1].x - pair[0].right() - 2.0).abs() < 0.001);
-    }
+    click_part(&mut app, SettingsPart::FontFilters);
+    let layout = app.settings_layout().font_subpage_layout.unwrap();
     let (first, row) = layout.catalog_rows[0];
     let b = crate::layout::FontSubpageLayout::package_button(row);
     assert_eq!(
         layout.part_at(b.x + 5., b.y + 5.),
         Some(SettingsPart::FontPackageAction(first))
-    );
-    assert_eq!(
-        layout.part_at(layout.sample.x + 5., layout.sample.y + 5.),
-        None
     );
     shoot(&mut app, "font-online");
     {
@@ -1548,11 +1763,13 @@ fn font_library_online_is_browsable_offline() {
             .insert(rows[1], Status::Failed(Failure::Network));
     }
     shoot(&mut app, "font-online-progress");
-    app.font_subpage_set_filter(FontFilter::Pixel);
+    app.font_subpage_set_filter(FontFilter::Tag(FontTag::Pixel));
     assert_eq!(app.filtered_catalog_indices().len(), 2);
     app.font_subpage_set_filter(FontFilter::Monospace);
     assert_eq!(app.filtered_catalog_indices().len(), 1);
     app.font_subpage_set_filter(FontFilter::All);
+    assert_eq!(app.settings.font_subpage().unwrap().tab, FontTab::Local);
+    app.font_switch_tab(FontTab::Online);
     app.settings
         .font_subpage_mut()
         .unwrap()
@@ -1566,7 +1783,20 @@ fn font_library_online_is_browsable_offline() {
     );
     app.font_subpage_submit_custom();
     assert_eq!(app.active_font_chain(), original);
+    click_part(&mut app, SettingsPart::FontFilters);
     click_part(&mut app, SettingsPart::FontTab(FontTab::Downloaded));
+    assert_eq!(
+        app.settings.font_subpage().unwrap().search.text(),
+        "更纱黑体"
+    );
+    click_part(&mut app, SettingsPart::FontCatalogSearchClear);
+    assert!(
+        app.settings_layout()
+            .font_subpage_layout
+            .unwrap()
+            .panel
+            .is_none()
+    );
     assert!(app.filtered_catalog_indices().is_empty());
     shoot(&mut app, "font-downloaded-empty");
     let layout = app.settings_layout().font_subpage_layout.unwrap();
@@ -1576,17 +1806,41 @@ fn font_library_online_is_browsable_offline() {
         layout.part_at(browse.x + 2., browse.y + 2.),
         Some(SettingsPart::FontTab(FontTab::Online))
     );
+    click_part(&mut app, SettingsPart::FontFilters);
+    let layout = app.settings_layout().font_subpage_layout.unwrap();
+    let panel = layout.panel.as_ref().unwrap();
     assert_eq!(
-        layout.part_at(layout.import.x + 2., layout.import.y + 2.),
+        layout.part_at(panel.import.x + 2., panel.import.y + 2.),
         Some(SettingsPart::FontImport)
     );
     click_part(&mut app, SettingsPart::FontTab(FontTab::Online));
-    assert_eq!(app.filtered_catalog_indices(), matches);
+    assert_eq!(app.filtered_catalog_indices(), rows);
     click_part(&mut app, SettingsPart::FontTab(FontTab::Local));
     assert_eq!(
         app.filtered_catalog_indices().len(),
         plinth_render::installed_fonts().len()
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
+    use plinth_config::SurfaceStyle::{Card, Flat};
+    let (mut plinth, main, key, path) = appearance_windows("settings-surfaces");
+    let settings = plinth.app(key);
+    let layout = settings.settings_layout();
+    settings.settings.scroll =
+        (layout.row(Setting::EditorSurface).unwrap().row.y - layout.body.y - 72.0)
+            .clamp(0.0, layout.max_scroll());
+    paint_once(settings);
+    click_part(settings, SettingsPart::Segment(Setting::EditorSurface, 1));
+    click_part(settings, SettingsPart::Segment(Setting::SidebarSurface, 2));
+    shoot(settings, "settings-surfaces");
+    plinth.settle_for_test();
+    for config in [&plinth.app(main).config, &Config::load_from(&path).0] {
+        assert_eq!(config.ui_editor_surface, Some(Flat));
+        assert_eq!(config.ui_sidebar_surface, Some(Card));
+    }
 }
 
 #[cfg(all(target_os = "macos", feature = "experimental-modules"))]

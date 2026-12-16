@@ -98,7 +98,7 @@ impl App {
             // 距离较近时直接到达；进行中的过渡保留，继续滚向新目标。
             return None;
         }
-        let clock = self.clock(duration)?;
+        let clock = self.motion_clock(plinth_config::Motion::SmoothScroll, duration)?;
         if let Some(i) = existing {
             self.scroll.pane_glides.swap_remove(i);
         }

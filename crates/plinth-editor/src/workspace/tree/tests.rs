@@ -6,6 +6,64 @@ use std::fs;
 use super::*;
 
 #[test]
+fn hidden_entries_only_change_tree_rows_and_survive_background_refresh() {
+    let dir = crate::test_util::scratch("tree-hidden");
+    for folder in [".git/objects", ".idea", "__pycache__", ".notes"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    for file in [
+        ".env",
+        ".DS_Store",
+        "note.md",
+        ".git/objects/entry",
+        ".notes/note.md",
+    ] {
+        fs::write(dir.join(file), "").unwrap();
+    }
+    let mut ws = Workspace::open(&dir).unwrap();
+    let root = ws.root.clone();
+    let has = |ws: &Workspace, name: &str| ws.row_of(&root.join(name)).is_some();
+    ws.set_hidden_entries(HiddenEntries::Hide);
+    assert_eq!(ws.rows().len(), 1);
+    let listing = ws.scan(None).run();
+    ws.set_hidden_entries(HiddenEntries::DotFiles);
+    assert!(has(&ws, ".env") && has(&ws, ".notes"));
+    assert!(!has(&ws, ".git") && !has(&ws, "__pycache__"));
+
+    ws.set_hidden_entries(HiddenEntries::All);
+    ws.apply_scan(listing);
+    for name in [
+        ".git",
+        ".idea",
+        ".DS_Store",
+        "__pycache__",
+        ".notes",
+        ".env",
+        "note.md",
+    ] {
+        assert!(has(&ws, name), "{name}");
+    }
+    ws.expand_all();
+    assert!(has(&ws, ".git/objects/entry"));
+    ws.refresh();
+    assert!(has(&ws, ".git/objects/entry"));
+    // 普通目录列表与搜索用的遍历器保持原有系统项过滤。
+    assert!(!list_dir(&root).unwrap().iter().any(|e| e.name == ".git"));
+    #[cfg(not(target_arch = "wasm32"))]
+    assert!(
+        !walker(&root)
+            .build()
+            .flatten()
+            .any(|e| e.path().starts_with(root.join(".git")))
+    );
+
+    ws.set_hidden_entries(HiddenEntries::Hide);
+    assert_eq!(ws.rows().len(), 1);
+    assert!(has(&ws, "note.md"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn outside_changes_reread_only_the_folders_they_touch() {
     let root = crate::test_util::scratch("ws-outside");
     fs::create_dir_all(root.join("src/deep")).unwrap();

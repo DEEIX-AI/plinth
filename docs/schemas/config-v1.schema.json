@@ -335,6 +335,11 @@
           "description": "Remember recently opened files and workspaces. 记住最近打开的文件与工作区。",
           "type": "boolean"
         },
+        "showHidden": {
+          "default": false,
+          "description": "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
+          "type": "boolean"
+        },
         "sortOrder": {
           "default": "name-asc",
           "description": "File tree sorting order: name-asc, name-desc, modified-desc, or created-desc. 文件树排序方式。",
@@ -1121,10 +1126,25 @@
           "description": "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
           "type": "boolean"
         },
+        "caretGlide": {
+          "default": false,
+          "description": "Glide to click. 点击时光标滑动。",
+          "type": "boolean"
+        },
         "developerMode": {
           "default": false,
           "description": "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
           "type": "boolean"
+        },
+        "editorSurface": {
+          "default": "theme",
+          "description": "Editor surface in the writing workspace. 主区域外观。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
+          ],
+          "type": "string"
         },
         "fileIconTheme": {
           "description": "Installed file icon theme (plugin:theme). 已安装的文件图标主题。",
@@ -1139,6 +1159,11 @@
           ],
           "type": "string"
         },
+        "foldAnimation": {
+          "default": true,
+          "description": "Expand and collapse. 展开与折叠。",
+          "type": "boolean"
+        },
         "font": {
           "description": "UI font family for sidebar, tabs, and status bar. 界面字体（侧栏、标签、状态栏）。",
           "type": "string"
@@ -1151,6 +1176,11 @@
         "hideMarkdownExtension": {
           "default": true,
           "description": "Hide .md / .markdown suffixes in the writing workspace sidebar. 在写作工作区侧栏隐藏 Markdown 扩展名。",
+          "type": "boolean"
+        },
+        "highlightAnimation": {
+          "default": true,
+          "description": "Selection highlight. 选中高亮滑动。",
           "type": "boolean"
         },
         "iconStyle": {
@@ -1197,6 +1227,21 @@
           "description": "Always keep the tab bar visible even for a single open document. 始终显示标签栏。",
           "type": "boolean"
         },
+        "reorderAnimation": {
+          "default": true,
+          "description": "Drag to reorder. 拖拽排序。",
+          "type": "boolean"
+        },
+        "scrollBounce": {
+          "default": false,
+          "description": "Scroll bounce. 滚动回弹。",
+          "type": "boolean"
+        },
+        "sidebarAnimation": {
+          "default": true,
+          "description": "Sidebar transitions. 侧栏切换。",
+          "type": "boolean"
+        },
         "sidebarAutoPeek": {
           "default": true,
           "description": "Auto-peek collapsed sidebar when cursor moves near the left window edge. 侧栏收起时鼠标贴近左缘自动滑出预览。",
@@ -1208,6 +1253,16 @@
           "enum": [
             "compact",
             "comfortable"
+          ],
+          "type": "string"
+        },
+        "sidebarSurface": {
+          "default": "theme",
+          "description": "Sidebar surface in the writing workspace. 侧栏外观。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
           ],
           "type": "string"
         },
@@ -1227,6 +1282,11 @@
           "maximum": 24,
           "minimum": 8,
           "type": "number"
+        },
+        "smoothScroll": {
+          "default": true,
+          "description": "Smooth scrolling. 平滑滚动。",
+          "type": "boolean"
         },
         "statusBarDateFormat": {
           "default": "relative",
@@ -1281,6 +1341,11 @@
             "pill"
           ],
           "type": "string"
+        },
+        "tableDragAnimation": {
+          "default": true,
+          "description": "Table dragging. 表格拖拽。",
+          "type": "boolean"
         },
         "titleBarStyle": {
           "default": "custom",

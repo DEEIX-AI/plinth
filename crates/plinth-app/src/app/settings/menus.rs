@@ -33,7 +33,6 @@ impl App {
             Setting::ContentWidth => *target == MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
             Setting::FirstLineIndent => *target == MenuTarget::FirstLineIndent,
-            Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
@@ -110,10 +109,10 @@ impl App {
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
             content_width_label, default_eol_label, external_file_open_label,
-            files_visibility_label, first_line_indent_label, font_size_label,
-            front_matter_export_label, language_label, letter_spacing_label, line_height_label,
-            open_folder_label, option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
-            startup_behavior_label, sync_conflict_policy_label, word_count_unit_label,
+            first_line_indent_label, font_size_label, front_matter_export_label, language_label,
+            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
+            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
+            sync_conflict_policy_label, word_count_unit_label,
         };
 
         let label = match setting {
@@ -175,12 +174,13 @@ impl App {
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())
             }
-            Setting::FilesVisibility => {
-                files_visibility_label(self.config.files_visibility.unwrap_or_default())
-            }
             Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
+            Setting::EditorSurface | Setting::SidebarSurface => setting
+                .segmented_labels()
+                .and_then(|labels| labels.get(self.segmented_index(setting)))
+                .map_or("", |label| label()),
             Setting::TabStyle => tab_style_label(self.effective_tab_style()),
             Setting::IconStyle => icon_style_label(self.effective_icon_style()),
             Setting::FileIconThemes => {

@@ -118,7 +118,8 @@ pub(super) fn draw_live_caret(
             }
             return Rect::new(x, y, 2.0, h);
         }
-        let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
+        let drawn = app.drawn_caret(Rect::new(x, y, 2.0, h));
+        let bar = Rect::new(drawn.x.round() - 1.0, drawn.y + 1.0, 2.0, drawn.h - 2.0);
         if app.hardware_caret_eligible()
             && frame.push_hardware_caret(bar.intersect(clip), p.caret, 1.0)
         {

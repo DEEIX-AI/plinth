@@ -10,6 +10,34 @@ fn bindings(os: Os) -> Vec<Binding> {
 }
 
 #[test]
+fn hidden_files_shortcut_uses_the_unshifted_period_in_the_editor_and_tree() {
+    let action = Action::ToggleHiddenFiles;
+    assert!(action.in_shortcuts_page());
+    assert_eq!(Action::from_id(&action.id()), Some(action));
+    for os in ALL_OS {
+        let modifier = if os == Os::Mac {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+        let stroke = Stroke::from_event(
+            &Key::Character(">".into()),
+            ".",
+            PhysicalKey::Code(winit::keyboard::KeyCode::Period),
+            KeyLocation::Standard,
+            modifier | ModifiersState::SHIFT,
+        )
+        .unwrap();
+        let table = bindings(os);
+        for context in [Context::Tree, Context::Editor, Context::Markdown] {
+            assert!(
+                matches!(lookup(&table, stroke, None, context), Lookup::Run(actions) if actions.first() == Some(&action))
+            );
+        }
+    }
+}
+
+#[test]
 fn no_two_bindings_fight_over_a_key() {
     for os in ALL_OS {
         let table = bindings(os);

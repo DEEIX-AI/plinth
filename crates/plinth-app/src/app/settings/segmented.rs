@@ -37,6 +37,17 @@ impl App {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
+            Setting::EditorSurface | Setting::SidebarSurface => {
+                let value = if setting == Setting::EditorSurface {
+                    self.config.ui_editor_surface
+                } else {
+                    self.config.ui_sidebar_surface
+                };
+                plinth_config::SurfaceStyle::ALL
+                    .iter()
+                    .position(|&s| s == value.unwrap_or_default())
+                    .unwrap_or(0)
+            }
             Setting::TabStyle => plinth_config::TabStyle::ALL
                 .iter()
                 .position(|&s| s == self.effective_tab_style())
@@ -49,6 +60,10 @@ impl App {
                 .iter()
                 .position(|&s| s == self.effective_icon_style())
                 .unwrap_or(0),
+            Setting::FilesVisibility => plinth_config::FileTreeVisibility::ALL
+                .iter()
+                .position(|&mode| mode == self.config.files_visibility.unwrap_or_default())
+                .unwrap_or_default(),
             Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
@@ -230,6 +245,19 @@ impl App {
                     self.set_tab_bar_mode(choice);
                 }
             }
+            Setting::EditorSurface | Setting::SidebarSurface => {
+                if let Some(&style) = plinth_config::SurfaceStyle::ALL.get(index) {
+                    let value = (style != plinth_config::SurfaceStyle::Theme).then_some(style);
+                    if setting == Setting::EditorSurface {
+                        self.config.ui_editor_surface = value;
+                    } else {
+                        self.config.ui_sidebar_surface = value;
+                    }
+                    self.save_config();
+                    self.relayout();
+                    self.request_redraw();
+                }
+            }
             Setting::TabStyle => {
                 if let Some(&choice) = plinth_config::TabStyle::ALL.get(index) {
                     self.set_tab_style(choice);
@@ -239,6 +267,11 @@ impl App {
             Setting::IconStyle => {
                 if let Some(&choice) = plinth_config::IconStyle::ALL.get(index) {
                     self.set_icon_style(choice);
+                }
+            }
+            Setting::FilesVisibility => {
+                if let Some(&mode) = plinth_config::FileTreeVisibility::ALL.get(index) {
+                    self.set_files_visibility(mode);
                 }
             }
             Setting::TreeMenuStyle => {

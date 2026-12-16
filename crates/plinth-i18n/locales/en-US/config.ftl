@@ -55,6 +55,7 @@ config-label-letter-spacing = letter spacing
 config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"
 config-layout-preset-invalid = { $name } must be "minimal", "document", or "workbench"; ignored
 config-tab-bar-mode-invalid = { $name } must be "multi-only" or "always"; ignored
+config-surface-invalid = Expected "theme", "flat", or "card" for { $name }. Ignored this value.
 config-tab-style-invalid = { $name } must be "joined" or "pill"; ignored
 config-file-icons-invalid = { $name } must be "plinth" or "system" and was ignored
 config-icon-style-invalid = { $name } must be "smart", "regular", or "filled"; ignored

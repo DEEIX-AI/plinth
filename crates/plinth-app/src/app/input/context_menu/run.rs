@@ -350,13 +350,6 @@ impl App {
                     self.request_redraw();
                 }
             }
-            MenuTarget::FilesVisibility => {
-                if let MenuCommand::FilesVisibility(i) = command
-                    && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
-                {
-                    self.set_files_visibility(choice);
-                }
-            }
             MenuTarget::FileIconThemes => {
                 if let MenuCommand::FileIconTheme(i) = command {
                     self.choose_file_icons(i);
@@ -369,11 +362,14 @@ impl App {
                     self.set_file_tree_sort_order(choice);
                 }
             }
-            MenuTarget::FontFacet(facet) => {
-                if let MenuCommand::FontFacet(_, value) = command {
-                    self.font_subpage_choose(facet, value);
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuTarget::FontTags(family, _) => match command {
+                MenuCommand::FontTag(tag, checked) => {
+                    self.font_edit_tags(&family, Some((tag, !checked)))
                 }
-            }
+                MenuCommand::ResetFontTags => self.font_edit_tags(&family, None),
+                _ => {}
+            },
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
@@ -619,8 +615,10 @@ impl App {
             },
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
+                MenuCommand::NotebookShowHidden => {
+                    self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
+                }
                 MenuCommand::NotebookNameOrder(_)
-                | MenuCommand::NotebookShowHidden
                 | MenuCommand::TreeModifiedOrder
                 | MenuCommand::TreeCreatedOrder
                 | MenuCommand::TreeManualOrder => {
@@ -645,22 +643,15 @@ impl App {
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        MenuCommand::TreeManualOrder => {
+                        _ => {
                             self.panels.sidebar.manual_sort = true;
                             self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        _ => self.panels.sidebar.show_hidden_files ^= true,
                     }
-                    self.panels.tree.motion = None;
-                    self.refresh_library();
-                    self.relayout();
-                    self.clamp_tree_scroll();
-                    if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
-                        self.scroll_tree_to(row, false);
-                    }
+                    self.refresh_sidebar_entries();
                 }
                 _ => {
                     if let Some(tool) = tree_tool_of(command) {

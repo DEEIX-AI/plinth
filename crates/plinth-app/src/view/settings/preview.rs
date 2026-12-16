@@ -1,8 +1,12 @@
 //! 写作设置的按需预览。只投影示例缓冲区，不读取或改动编辑器中的文档。
 
 mod actions;
+mod diff;
 mod document;
 mod files;
+mod motion;
+mod window;
+mod workspace;
 use super::*;
 use crate::app::settings::preview::{Moment, Scene, Stroke};
 use plinth_render::{Faux, FillRule, Path, StrokeStyle};
@@ -70,8 +74,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     let Some(mut card) = layout.preview(d.setting) else {
         return;
     };
+    let moment = d.moment(app.animations_on());
     if let Scene::Markdown(page) = &d.scene
-        && let Some(layout) = document::prepare(app, frame, page, card)
+        && let Some(layout) = document::prepare(app, frame, page, card, &moment)
         && let Some(preview) = &mut app.settings.preview
         && let Scene::Markdown(page) = &mut preview.scene
     {
@@ -91,7 +96,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     if let Some(row) = layout.row(d.setting) {
         card.y += if card.y < row.row.y { offset } else { -offset };
     }
-    frame.with_opacity(opacity, |frame| draw_panel(app, frame, layout, card, d));
+    frame.with_opacity(opacity, |frame| {
+        draw_panel(app, frame, layout, card, d, moment)
+    });
 }
 
 fn draw_panel(
@@ -100,6 +107,7 @@ fn draw_panel(
     layout: &SettingsLayout,
     card: Rect,
     d: &crate::app::settings::preview::WritingPreview,
+    moment: Moment,
 ) {
     let p = &app.palette;
     super::super::draw_card_frame(frame, p, card, 12.0);
@@ -133,10 +141,12 @@ fn draw_panel(
             );
         }
     }
-    let moment = d.moment(app.animations_on());
     match &d.scene {
+        Scene::Motion(effect) => motion::draw(app, frame, card, *effect, &moment),
+        Scene::Workspace(sample) => workspace::draw(app, frame, card, sample, &moment),
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
         Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),
+        Scene::Diff(sample) => diff::draw(app, frame, card, sample, &moment),
         Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),
         Scene::Link => actions::link(app, frame, card, &moment),
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
@@ -147,7 +157,8 @@ fn draw_panel(
             draw_prose(app, frame, card, &moment, false, Some(*paragraph))
         }
         Scene::Typewriter => {
-            let focus = (d.setting == Setting::MarkdownTypewriterSyncFocus)
+            let focus = app
+                .switch_on(Setting::MarkdownTypewriterSyncFocus)
                 .then(|| app.config.markdown_focus_mode() != plinth_config::FocusMode::Sentence);
             draw_prose(app, frame, card, &moment, true, focus);
         }

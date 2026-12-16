@@ -141,20 +141,28 @@ impl App {
     /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
     pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
         let layout = self.active_theme.layout;
-        let inset = f32::from(layout.sidebar_inset?);
+        let (inset, radius) = match self.config.ui_sidebar_surface.unwrap_or_default() {
+            plinth_config::SurfaceStyle::Flat => return None,
+            plinth_config::SurfaceStyle::Card => {
+                (crate::theme::CARD_MARGIN, crate::theme::RADIUS_ISLAND)
+            }
+            plinth_config::SurfaceStyle::Theme => (
+                f32::from(layout.sidebar_inset?),
+                f32::from(layout.sidebar_radius.unwrap_or(0)),
+            ),
+        };
         let side = self.layout.sidebar;
         if !self.notebook_sidebar()
             || self.panels.sidebar.peek
-            || self.panels.sidebar.view != SidebarView::Files
+            || !(self.panels.sidebar.view == SidebarView::Files
+                || (self.panels.sidebar.view == SidebarView::Search
+                    && self.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card)))
             || side.w <= 2.0 * inset
             || side.h <= 2.0 * inset
         {
             return None;
         }
-        Some((
-            side.inset(inset, inset),
-            f32::from(layout.sidebar_radius.unwrap_or(0)),
-        ))
+        Some((side.inset(inset, inset), radius))
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
@@ -165,14 +173,25 @@ impl App {
         0
     }
 
+    pub(in crate::app) fn refresh_sidebar_entries(&mut self) {
+        self.panels.tree.motion = None;
+        self.refresh_library();
+        self.relayout();
+        self.clamp_tree_scroll();
+        if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
+            self.scroll_tree_to(row, false);
+        }
+    }
+
     pub(crate) fn place_notebook_sidebar(&mut self) {
         let notebook = self.notebook_sidebar();
+        let hidden = self.tree_hidden_entries();
         let (supported_only, excludes) = {
             let (s, e) = self.effective_file_filters();
             (s, e.to_vec())
         };
         if let Some(ws) = &mut self.editor.workspace {
-            ws.set_hide_dot_entries(notebook && !self.panels.sidebar.show_hidden_files);
+            ws.set_hidden_entries(hidden);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
             ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
             ws.set_sort_by_created(self.panels.sidebar.sort_by_created);
@@ -436,7 +455,7 @@ impl App {
         let Some(root) = self.library_root().map(Path::to_path_buf) else {
             return;
         };
-        let show_hidden = self.panels.sidebar.show_hidden_files;
+        let show_hidden = self.config.files_show_hidden == Some(true);
         let reverse = self.panels.sidebar.reverse_name_order;
         let pinned_notes = self
             .editor
@@ -454,31 +473,30 @@ impl App {
         self.panels.sidebar.flat_notes.invalidate();
     }
 
-    pub(crate) fn flat_notes_max_scroll(&self) -> f32 {
-        (self.panels.sidebar.flat_notes.content_height() - self.layout.tree.h).max(0.0)
+    pub(crate) fn flat_notes_has_scrollbar(&self) -> bool {
+        self.sidebar_flat_list() && self.flat_viewport().metrics().can_scroll()
     }
 
-    pub(crate) fn flat_notes_has_scrollbar(&self) -> bool {
-        self.sidebar_flat_list() && self.flat_notes_max_scroll() > 0.0
+    pub(crate) fn flat_viewport(&self) -> crate::ui::ScrollViewport {
+        let notes = &self.panels.sidebar.flat_notes;
+        self.scroll_viewport(
+            ScrollTarget::Tree,
+            self.layout.tree,
+            notes.content_height(),
+            notes.scroll,
+        )
     }
 
     pub(crate) fn flat_row_at(&self, y: f32) -> Option<usize> {
-        let tree = self.layout.tree;
-        if !tree.contains(tree.x, y) {
-            return None;
-        }
-        let y_in = y - tree.y + self.panels.sidebar.flat_notes.scroll;
-        if y_in < 0.0 {
-            return None;
-        }
-        let index = (y_in / super::flat_list::FLAT_ROW) as usize;
-        (index < self.panels.sidebar.flat_notes.items.len()).then_some(index)
+        self.flat_viewport().row_at(
+            y,
+            super::flat_list::FLAT_ROW,
+            self.panels.sidebar.flat_notes.items.len(),
+        )
     }
 
     pub(crate) fn clamp_flat_scroll(&mut self) {
-        let max = self.flat_notes_max_scroll();
-        self.panels.sidebar.flat_notes.scroll =
-            self.panels.sidebar.flat_notes.scroll.clamp(0.0, max);
+        self.panels.sidebar.flat_notes.scroll = self.flat_viewport().metrics().offset;
     }
 
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {

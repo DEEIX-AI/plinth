@@ -154,6 +154,7 @@ impl App {
             ThemeLight => self.theme_choice == ThemeChoice::Light,
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
+            ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
             ShowOutline => self.panels.outline.pinned && self.markdown_outline_eligible(),
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,

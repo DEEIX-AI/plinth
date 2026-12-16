@@ -60,7 +60,7 @@ fn draw_horizontal(
     strip.max_scroll = max_scroll;
     app.terminal.strip.sizes.clone_from(&widths);
     app.terminal.strip.start = left - scroll;
-    let animate = app.animations_on();
+    let animate = app.motion_on(plinth_config::Motion::Reorder);
     app.terminal.strip.step_slides(animate);
     let dragged = app.dragged_terminal_tab();
     let mut rename = app.terminal.rename.take();

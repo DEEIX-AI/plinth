@@ -50,6 +50,7 @@ impl App {
         let stop_preview_tabs =
             old.preview_on_click != new.preview_on_click && new.preview_on_click == Some(false);
         let compact = old.compact_folders != new.compact_folders;
+        let hidden_changed = old.files_show_hidden != new.files_show_hidden;
         let file_excludes =
             old.files_exclude != new.files_exclude || old.files_visibility != new.files_visibility;
         let sort_order_changed = old.file_tree_sort_order != new.file_tree_sort_order;
@@ -128,6 +129,10 @@ impl App {
         }
         if file_excludes {
             self.apply_file_filters();
+        }
+        if hidden_changed {
+            self.panels.tree.motion = None;
+            self.refresh_library();
         }
         if sort_order_changed {
             self.apply_file_tree_sort_order();

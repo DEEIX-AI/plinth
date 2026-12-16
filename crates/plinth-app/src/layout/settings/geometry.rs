@@ -123,13 +123,12 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
-    FontChainToggle,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
-    /// 字体二级页面：上移第 `usize` 项字体优先级。
-    FontChainUp(usize),
-    /// 字体二级页面：下移第 `usize` 项字体优先级。
-    FontChainDown(usize),
+    /// 恢复动效总开关的系统偏好和各项默认值。
+    MotionReset,
+    /// 拖动已选字体，松开后应用新的优先顺序。
+    FontChainDrag(usize),
     /// 字体二级页面：从降级链移除第 `usize` 项。
     FontChainRemove(usize),
     /// 字体二级页面：已安装字库搜索与自定义输入栏。
@@ -247,6 +246,8 @@ pub struct SettingsLayout {
     pub(crate) colorways: Option<themes::ColorwayParts>,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
+    /// 动效分组的恢复默认按钮。
+    pub motion_reset: Option<Rect>,
     /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
     pub status_bar_reset: Option<Rect>,
     /// 外观页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
@@ -428,6 +429,7 @@ impl SettingsLayout {
         let mut theme_bar = themes::ThemeBarLayout::default();
         let mut colorways = None;
         let mut typography_reset = None;
+        let mut motion_reset = None;
         let mut status_bar_reset = None;
         let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -518,34 +520,27 @@ impl SettingsLayout {
                 (false, title) => title.map(str::to_owned),
             };
             if let Some(title) = heading {
-                let is_status_bar_section = !searching
-                    && source == SettingsPage::Appearance
-                    && section.items.contains(&Setting::StatusBarMode);
-                let is_typography_section = !searching
-                    && source == SettingsPage::Appearance
-                    && section.items.contains(&Setting::MarkdownFontSize);
-                let title_w = if is_status_bar_section {
-                    let reset_label = t!("settings-status-bar-reset");
-                    let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
-                    let reset_rect = Rect::new(
+                let reset = if searching || source != SettingsPage::Appearance {
+                    None
+                } else if section.items.contains(&Setting::StatusBarMode) {
+                    Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
+                } else if section.items.contains(&Setting::MarkdownFontSize) {
+                    Some((&mut typography_reset, t!("settings-typography-reset")))
+                } else if section.items.contains(&Setting::UiAnimations) {
+                    Some((&mut motion_reset, t!("settings-motion-reset")))
+                } else {
+                    None
+                };
+                let title_w = if let Some((slot, label)) = reset {
+                    let reset_w = (measure(SettingsMeasure::SmallText(label)) + 16.0).round();
+                    let rect = Rect::new(
                         x + group_w - SETTINGS_INSET - reset_w + 8.0,
                         y,
                         reset_w,
                         SETTINGS_TITLE,
                     );
-                    status_bar_reset = Some(reset_rect);
-                    (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
-                } else if is_typography_section {
-                    let reset_label = t!("settings-typography-reset");
-                    let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
-                    let reset_rect = Rect::new(
-                        x + group_w - SETTINGS_INSET - reset_w + 8.0,
-                        y,
-                        reset_w,
-                        SETTINGS_TITLE,
-                    );
-                    typography_reset = Some(reset_rect);
-                    (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
+                    *slot = Some(rect);
+                    (rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
                 } else {
                     (group_w - SETTINGS_INSET).max(0.0)
                 };
@@ -700,6 +695,7 @@ impl SettingsLayout {
             theme_bar,
             colorways,
             typography_reset,
+            motion_reset,
             status_bar_reset,
             status_bar_panel,
             sync_folders,
@@ -772,6 +768,9 @@ impl SettingsLayout {
             return sub.part_at(x, y);
         }
 
+        if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::MotionReset);
+        }
         if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::TypographyReset);
         }

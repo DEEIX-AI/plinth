@@ -325,28 +325,33 @@ impl App {
         Rect::new(area.x + 12.0, top, card_w, ideal_h)
     }
 
-    /// 大纲列表区域（扣除卡片上下内边距）。
-    pub(crate) fn outline_list(&self) -> Rect {
-        let o = self.layout.outline;
-        if o.w <= 0.0 || o.h <= OUTLINE_PAD_Y * 2.0 {
-            return Rect::default();
-        }
-        Rect::new(
-            o.x,
-            o.y + OUTLINE_PAD_Y,
-            o.w,
-            (o.h - OUTLINE_PAD_Y * 2.0).max(0.0),
+    /// 浮出动画中卡片可以横向平移；滚动范围始终只包含标题列表。
+    pub(crate) fn outline_viewport(&self, rect: Rect) -> crate::ui::ScrollViewport {
+        let list = if rect.w <= 0.0 || rect.h <= OUTLINE_PAD_Y * 2.0 {
+            Rect::default()
+        } else {
+            rect.inset(0.0, OUTLINE_PAD_Y)
+        };
+        let content = self.panels.outline.items.len() as f32 * OUTLINE_ROW_H;
+        self.scroll_viewport(
+            ScrollTarget::Outline,
+            list,
+            content,
+            self.panels.outline.scroll,
         )
     }
 
-    /// 列表的最大滚动距离（逻辑像素）。
+    pub(crate) fn outline_list(&self) -> Rect {
+        self.outline_viewport(self.layout.outline).clip()
+    }
+
     pub(crate) fn outline_max_scroll(&self) -> f32 {
-        let list = self.outline_list();
-        if list.h <= 0.0 {
-            return 0.0;
+        let metrics = self.outline_viewport(self.layout.outline).metrics();
+        if metrics.can_scroll() {
+            metrics.max_offset()
+        } else {
+            0.0
         }
-        let content = self.panels.outline.items.len() as f32 * OUTLINE_ROW_H;
-        (content - list.h).max(0.0)
     }
 
     /// 在鼠标移动时更新大纲悬停触发与停靠区取消固定按钮显隐。

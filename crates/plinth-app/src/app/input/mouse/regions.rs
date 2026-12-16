@@ -11,6 +11,29 @@ impl App {
         let layout = self.settings_layout();
         let part = self.settings_part_in(&layout, x, y);
 
+        if let Some(panel) = layout
+            .font_subpage_layout
+            .as_ref()
+            .and_then(|s| s.panel.as_ref())
+        {
+            if !panel.rect.contains(x, y) {
+                self.font_toggle_filters();
+                if !matches!(
+                    part,
+                    Some(
+                        SettingsPart::FontCatalogSearch
+                            | SettingsPart::FontCatalogSearchClear
+                            | SettingsPart::FontSample
+                            | SettingsPart::FontSampleClear
+                    )
+                ) {
+                    return;
+                }
+            }
+            if part.is_none() {
+                return;
+            }
+        }
         if matches!(part, Some(SettingsPart::PreviewBody)) {
             return;
         }
@@ -119,11 +142,15 @@ impl App {
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();
             }
-            Some(SettingsPart::FontChainToggle) => self.font_subpage_toggle_chain(),
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
-            Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
-            Some(SettingsPart::FontChainDown(i)) => self.font_subpage_move(i, 1),
+            Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
+            Some(SettingsPart::FontChainDrag(from)) => {
+                self.pointer.drag = Drag::FontChain { from };
+                self.focus = Focus::Settings;
+                self.update_cursor_icon();
+                self.request_redraw();
+            }
             Some(SettingsPart::FontChainRemove(i)) => self.font_subpage_remove(i),
             Some(SettingsPart::FontCatalogSearch) => {
                 self.focus = Focus::FontSearch;
@@ -134,13 +161,14 @@ impl App {
                 self.click_field(x, y);
             }
             Some(SettingsPart::FontSampleClear) => self.font_subpage_clear_sample(),
-            Some(SettingsPart::FontFacet(facet)) => self.font_subpage_open_facet(facet),
+            Some(SettingsPart::FontFacet(facet)) => self.font_clear_facet(facet),
             Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
             Some(SettingsPart::FontFilters) => self.font_toggle_filters(),
             Some(SettingsPart::FontImport) =>
             {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.link.shared.font_library.borrow().importing {
+                    self.font_toggle_filters();
                     self.pick(crate::app::Pick::ImportFonts);
                 }
             }

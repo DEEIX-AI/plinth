@@ -331,7 +331,7 @@ pub(super) fn prepare(
     }
 
     let _ = (live_caret, live_selection);
-    let animate = app.animations_on();
+    let animate = app.motion_on(plinth_config::Motion::Reorder);
     let palette = app.palette.clone();
     let sel = app.active_block_selection();
     let state = &mut app.preview.markdown.blocks;

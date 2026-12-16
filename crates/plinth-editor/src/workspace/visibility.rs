@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::excludes::Excludes;
-use super::tree::{DirEntry, EntryKind};
+use super::tree::{DirEntry, EntryKind, HiddenEntries};
 
 /// 判断文件 `path` 是否为受支持（可编辑文本或可内置预览）的格式。
 pub fn is_supported_file(path: &Path) -> bool {
@@ -58,13 +58,13 @@ pub fn is_supported_file(path: &Path) -> bool {
 
 pub(super) fn visible_entry(
     entry: &DirEntry,
-    hide_dot_entries: bool,
+    hidden_entries: HiddenEntries,
     supported_only: bool,
     excludes: &Excludes,
     root: &Path,
     extra: &[PathBuf],
 ) -> bool {
-    if hide_dot_entries && entry.name.starts_with('.') {
+    if hidden_entries.hides(&entry.name) {
         return false;
     }
     if supported_only && entry.kind == EntryKind::File && !is_supported_file(&entry.path) {

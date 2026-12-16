@@ -1,15 +1,48 @@
-//! 按优先级列出推荐的本机字族。每项包含匹配用的字族名或别名，以及建议场景与风格。
+//! 按优先级列出推荐的本机和在线字族。每项包含匹配用的字族名或别名，以及建议场景与风格。
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::catalog::{
-    FontFilter::{self, *},
-    key,
-};
+use FontTag::*;
+use serde::{Deserialize, Serialize};
 
-type Pick = (usize, &'static [FontFilter]);
+/// 可人工校正的用途与风格。字符覆盖、字宽等事实不属于此集合。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontTag {
+    /// 界面。
+    Interface,
+    /// 正文阅读。
+    Reading,
+    /// 标题。
+    Heading,
+    /// 代码。
+    Code,
+    /// 终端。
+    Terminal,
+    /// 像素。
+    Pixel,
+    /// 手写。
+    Hand,
+    /// 圆体。
+    Round,
+    /// 书刊。
+    Book,
+    /// 几何。
+    Geometric,
+    /// 易辨。
+    Legible,
+}
 
-pub(super) fn find(names: &[String]) -> Option<Pick> {
+/// 设置、私有字库及主题生成统一使用的字族索引键。
+pub fn key(name: &str) -> String {
+    name.to_ascii_lowercase().replace([' ', '-', '_'], "")
+}
+
+/// 推荐序号和对应字族的全部建议。
+pub type Pick = (usize, &'static [FontTag]);
+
+/// 按规范化后的字族名、译名与别名查找，优先使用首个精确命中。
+pub fn find(names: &[String]) -> Option<Pick> {
     static INDEX: OnceLock<HashMap<String, Pick>> = OnceLock::new();
     let index = INDEX.get_or_init(|| {
         let mut index = HashMap::new();
@@ -23,7 +56,7 @@ pub(super) fn find(names: &[String]) -> Option<Pick> {
     names.iter().find_map(|name| index.get(name).copied())
 }
 
-const PICKS: &[(&[&str], &[FontFilter])] = &[
+const PICKS: &[(&[&str], &[FontTag])] = &[
     (&["SF Pro"], &[Interface, Heading]),
     (&["Inter"], &[Interface, Reading]),
     (&["Geist", "Geist Sans"], &[Interface, Heading, Geometric]),
@@ -200,6 +233,7 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
             "Consolas",
             "Cascadia Mono",
             "Maple Mono",
+            "MonoLisa",
             "Hack",
             "Sarasa Term SC",
             "Iosevka",
@@ -208,5 +242,44 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
         ],
         &[Code, Terminal],
     ),
+    (
+        &["Departure Mono", "DepartureMono-Regular"],
+        &[Code, Pixel, Heading, Terminal],
+    ),
+    (
+        &[
+            "Press Start 2P",
+            "Silkscreen",
+            "Tiny5",
+            "Jersey 10",
+            "VT323",
+            "DotGothic16",
+        ],
+        &[Heading, Pixel],
+    ),
+    (
+        &["Galmuri11", "Galmuri9", "Galmuri14", "Fusion Pixel"],
+        &[Heading, Pixel],
+    ),
     (&["Silver", "Zpix", "Ark Pixel"], &[Heading, Pixel]),
+    (
+        &[
+            "SF Pro Rounded",
+            "Yuanti SC",
+            "Yuanti TC",
+            "圆体-简",
+            "圓體-繁",
+        ],
+        &[Interface, Heading, Round],
+    ),
+    (
+        &[
+            "Futura",
+            "Century Gothic",
+            "Avenir",
+            "Montserrat",
+            "Poppins",
+        ],
+        &[Heading, Geometric],
+    ),
 ];

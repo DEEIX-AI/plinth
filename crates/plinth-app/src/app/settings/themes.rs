@@ -184,16 +184,15 @@ impl App {
     /// 从本机已安装字体构建随机主题生成器所需的候选列表。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn installed_font_candidates<'a>(
+        &self,
         fonts: &'a [plinth_render::FontFamily],
     ) -> Vec<plinth_theme::FontCandidate<'a>> {
+        use crate::font_library::advice::Advice;
+        let library = self.link.shared.font_library.borrow();
         fonts
             .iter()
-            .map(|f| plinth_theme::FontCandidate {
-                name: f.name.as_str(),
-                localized_name: f.localized_name.as_deref(),
-                cjk: f.cjk,
-                monospace: f.monospace,
-                latin: f.latin,
+            .filter_map(|f| {
+                Advice::installed(f, &library.tag_edits).candidate(f, &library.tag_edits)
             })
             .collect()
     }
@@ -207,7 +206,7 @@ impl App {
         let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                Self::installed_font_candidates(&installed_owned)
+                self.installed_font_candidates(&installed_owned)
             }
             #[cfg(target_arch = "wasm32")]
             {

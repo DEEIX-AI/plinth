@@ -426,6 +426,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
                 if !focused {
                     self.taps.clear();
+                    self.cancel_elastic();
                     self.cancel_touch();
                     self.set_recording(false);
                 }
@@ -785,6 +786,7 @@ impl App {
         }
         earliest(&mut wake, self.reading_tick(now));
         earliest(&mut wake, self.cloud_rows_tick(now));
+        earliest(&mut wake, self.cloud_badge_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));

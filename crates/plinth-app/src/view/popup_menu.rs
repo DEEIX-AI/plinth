@@ -740,7 +740,12 @@ fn draw_level(
         let target = target_row.inset(ROW_INSET, 1.0);
         let key = (card.x.to_bits() as u64) ^ ((card.y.to_bits() as u64) << 20);
         let mut pill = app.motion.popup_pill.get();
-        let (py, ph) = pill.step(key, target.y, target.h, app.animations_on());
+        let (py, ph) = pill.step(
+            key,
+            target.y,
+            target.h,
+            app.motion_on(plinth_config::Motion::Highlight),
+        );
         app.motion.popup_pill.set(pill);
         let pill_bg = if workspace {
             p.popup_ui.controls.ghost.hover.background

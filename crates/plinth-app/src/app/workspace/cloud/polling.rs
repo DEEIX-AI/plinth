@@ -33,12 +33,7 @@ impl Default for Probe {
 
 impl App {
     pub(in crate::app) fn cloud_rows_tick(&mut self, now: Instant) -> Option<Instant> {
-        if !self.window.focused
-            || self.unseen()
-            || !self.sidebar_open()
-            || self.panels.sidebar.view != crate::layout::SidebarView::Files
-            || !self.notebook_sidebar()
-        {
+        if !self.cloud_rows_active() {
             return None;
         }
         let tree = &mut self.panels.tree;

@@ -250,6 +250,7 @@ impl Action {
             PreviewSelected => "Open and Keep Focus",
             FindInFolder => "Find in Folder",
             ToggleSidebar => "Toggle Sidebar",
+            ToggleHiddenFiles => "Show Hidden Files",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
             ShowOutline => "Show Outline",

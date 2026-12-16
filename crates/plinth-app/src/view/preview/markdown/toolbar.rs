@@ -36,7 +36,7 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
     let (Some(start), Some(end)) = (laid.caret_point(from), laid.caret_point(to)) else {
         return;
     };
-    let top = area.y - app.preview.markdown.scroll();
+    let top = app.preview.markdown.drawn.screen_y(0.0);
     let left = laid.column_bounds().0;
     let (w, h) = toolbar_size();
     if area.w < w + 16.0 {

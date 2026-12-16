@@ -140,8 +140,10 @@ fn draw_section_heading(
     hovered: bool,
 ) {
     let p = &app.palette;
-    let clip = app.layout.sidebar;
-    let text_x = app.layout.sidebar.x + 14.0;
+    let clip = app
+        .sidebar_card()
+        .map_or(app.layout.sidebar, |(rect, _)| rect);
+    let text_x = clip.x + 14.0;
     let chevron_space = if collapsed || hovered { 18.0 } else { 0.0 };
     let max_w = (max_title_right - text_x - chevron_space).max(0.0);
     let shown = ellipsize(frame, title, app.fonts.ui_small, max_w);
@@ -446,12 +448,6 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         // 文件列表止于页脚上方，保留窗口底面的连续渐变。
     } else if crate::view::sidebar_backdrop_translucent(app) {
         frame.clear_rect_clipped(footer, crate::view::sidebar_vibrancy_tint(app), clip);
-        frame.rect_clipped(
-            Rect::new(footer.x, footer.y, footer.w, 1.0),
-            p.separator,
-            0.0,
-            clip,
-        );
     } else {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }

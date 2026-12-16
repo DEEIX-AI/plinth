@@ -93,10 +93,19 @@ fn round_trips_through_json() {
         ui_native_title_bar: Some(true),
         ui_menu_button: Some(false),
         ui_animations: Some(false),
+        ui_motion: {
+            let mut motion = MotionPreferences::default();
+            for effect in Motion::ALL {
+                motion.set(effect, Some(!effect.default_enabled()));
+            }
+            motion
+        },
         ui_sidebar_vibrancy: Some(false),
         ui_sidebar_transparency: Some(67),
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
+        ui_editor_surface: Some(SurfaceStyle::Flat),
+        ui_sidebar_surface: Some(SurfaceStyle::Card),
         ui_tab_bar_mode: Some(TabBarMode::Always),
         ui_tab_style: Some(TabStyle::Pill),
         ui_icon_style: Some(IconStyle::Filled),
@@ -256,6 +265,7 @@ fn round_trips_through_json() {
         files_exclude: vec!["**/generated".to_owned(), "*.trace".to_owned()],
         remember_recent_files: Some(false),
         files_visibility: Some(FileTreeVisibility::SupportedOnly),
+        files_show_hidden: Some(true),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
         confirm_delete: Some(false),

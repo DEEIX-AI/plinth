@@ -255,12 +255,17 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 ///
 /// 目录不存在或没有读权限时返回对应的 `std::io::Error`。
 pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
+    read_entries(dir, false)
+}
+
+/// 文件树缓存完整的直接子项，显示策略在拍平时应用；其他目录列表仍略过系统项。
+pub(super) fn read_entries(dir: &Path, include_system: bool) -> io::Result<Vec<DirEntry>> {
     let mut children: Vec<DirEntry> = plinth_backend::fs::read_dir(dir)?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.name.to_string_lossy().into_owned();
 
-            if HIDDEN.contains(&name.as_str()) {
+            if !include_system && HIDDEN.contains(&name.as_str()) {
                 return None;
             }
 

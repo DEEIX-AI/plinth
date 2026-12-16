@@ -17,6 +17,39 @@ pub(super) fn directory() -> Option<PathBuf> {
     plinth_config::files::state_dir().map(|dir| dir.join("fonts"))
 }
 
+use super::advice::TagEdits;
+use plinth_theme::font_catalog::FontTag;
+
+const TAGS_FILE: &str = "font-tags.json";
+
+pub(super) fn read_tag_edits(dir: &Path) -> Result<TagEdits, Failure> {
+    match File::open(dir.join(TAGS_FILE)) {
+        Ok(file) => serde_json::from_reader(io::BufReader::new(file)).map_err(|_| Failure::Disk),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(TagEdits::new()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub(super) fn save_tag_edit(
+    dir: &Path,
+    family: &str,
+    change: Option<(FontTag, bool)>,
+) -> Result<TagEdits, Failure> {
+    // 先重新读取，防止在配置损坏时用空表覆盖其他字族的校正。
+    let mut edits = read_tag_edits(dir)?;
+    if let Some((tag, enabled)) = change {
+        edits
+            .entry(family.to_owned())
+            .or_default()
+            .insert(tag, enabled);
+    } else {
+        edits.remove(family);
+    }
+    let bytes = serde_json::to_vec_pretty(&edits).map_err(|_| Failure::Disk)?;
+    plinth_config::files::write_atomic_bytes(&dir.join(TAGS_FILE), &bytes)?;
+    Ok(edits)
+}
+
 impl From<io::Error> for Failure {
     fn from(_: io::Error) -> Self {
         Self::Disk
@@ -268,6 +301,23 @@ mod tests {
     use crate::font_library::PACKAGES;
 
     #[test]
+    fn font_tag_edits_survive_reload_and_reset_one_family() {
+        let dir = std::env::temp_dir().join(format!("plinth-tags-{}", std::process::id()));
+        save_tag_edit(&dir, "departuremono", Some((FontTag::Pixel, false))).unwrap();
+        save_tag_edit(&dir, "inter", Some((FontTag::Heading, true))).unwrap();
+        let loaded = read_tag_edits(&dir).unwrap();
+        assert!(!loaded["departuremono"][&FontTag::Pixel]);
+        save_tag_edit(&dir, "departuremono", None).unwrap();
+        let restored = read_tag_edits(&dir).unwrap();
+        assert!(!restored.contains_key("departuremono"));
+        assert!(restored["inter"][&FontTag::Heading]);
+        fs::write(dir.join(TAGS_FILE), b"broken").unwrap();
+        assert!(save_tag_edit(&dir, "inter", None).is_err());
+        assert_eq!(fs::read(dir.join(TAGS_FILE)).unwrap(), b"broken");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn catalog_integrity_and_recommendations() {
         let samples = plinth_preview::image::decode_bytes(include_bytes!("specimens.png")).unwrap();
         assert_eq!(
@@ -286,7 +336,13 @@ mod tests {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || c == b'-')
             );
-            assert!(!pkg.uses().is_empty(), "{}", pkg.family);
+            assert!(
+                !crate::font_library::advice::Advice::package(pkg, &Default::default())
+                    .tags
+                    .is_empty(),
+                "{}",
+                pkg.family
+            );
             assert!(
                 pkg.source.url.starts_with("https://github.com/")
                     || pkg

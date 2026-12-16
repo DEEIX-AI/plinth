@@ -12,8 +12,10 @@ use plinth_richtext::{
 use ropey::Rope;
 
 mod files;
+mod workspace;
 pub(crate) use crate::app::lifecycle::window::strip_markdown_ext;
-pub(crate) use files::FileSample;
+pub(crate) use files::{FileSample, ImageSource};
+pub(crate) use workspace::WorkspaceSample;
 
 const TITLE_DELAY: Duration = Duration::from_millis(350);
 const LEAVE_DELAY: Duration = Duration::from_millis(120);
@@ -34,6 +36,7 @@ const FADE_OUT: u64 = 280;
 const FADE_IN: u64 = 140;
 const LINE_MS: u64 = 1420;
 const GLIDE_MS: u64 = 300;
+const SLIDE_MS: u64 = 520;
 const TRAVEL_MS: u64 = 1350;
 
 #[derive(Debug)]
@@ -47,9 +50,11 @@ pub(crate) struct Stroke {
     pub misspelling: Option<Range<usize>>,
 }
 
-/// 首次绘制时按悬浮层宽度排版，后续循环复用正文绘制项。
+/// 复用正文绘制项，排版参数变化时才重新布局。
 pub(crate) struct MarkdownSample {
     pub source: &'static str,
+    /// 调整栏宽和缩进时会连续重排，共用打开时解析好的段落。
+    pub paragraphs: Option<Vec<plinth_preview::markdown::Block>>,
     pub code: bool,
     pub setting: Setting,
     pub layout: Option<SampleLayout>,
@@ -102,6 +107,10 @@ impl ClipboardSample {
 }
 
 impl MarkdownSample {
+    pub fn typography(&self) -> bool {
+        self.paragraphs.is_some()
+    }
+
     const REVEAL_MS: u64 = 1750;
 
     /// 开头保留上下文，只逐字补完末尾。返回已输入的原文和下次变化的时刻。
@@ -142,6 +151,7 @@ impl MarkdownSample {
 }
 
 pub(crate) struct SampleLayout {
+    pub indent: f32,
     pub width: f32,
     pub theme_rev: u64,
     pub blocks: Vec<plinth_typeset::LaidBlock>,
@@ -163,11 +173,39 @@ impl std::fmt::Debug for MarkdownSample {
     }
 }
 
+/// 同一次改动的前后两行，标记范围按字符计，与差异编辑器一致。
+#[derive(Debug)]
+pub(crate) struct DiffSample {
+    pub lines: [String; 4],
+    pub marks: [Vec<Range<usize>>; 2],
+}
+
+impl DiffSample {
+    fn new() -> Self {
+        let stop = t!("settings-demo-tower");
+        let old = format!("08:30  {stop}");
+        let new = format!("09:30  {stop}");
+        let (removed, added) = plinth_core::diff::inline_changes(&old, &new);
+        Self {
+            lines: [
+                format!("# {}", t!("settings-demo-shore")),
+                old,
+                new,
+                format!("11:00  {}", t!("settings-demo-tides")),
+            ],
+            marks: [removed, added],
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Scene {
     Markdown(MarkdownSample),
     Clipboard(ClipboardSample),
     Files(FileSample),
+    Diff(DiffSample),
+    Workspace(WorkspaceSample),
+    Motion(Option<plinth_config::Motion>),
     Bullets(&'static str),
     Link,
     Toolbar,
@@ -199,6 +237,14 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
+    pub fn slide(&self, index: usize) -> f32 {
+        match self.index.cmp(&index) {
+            std::cmp::Ordering::Less => 0.0,
+            std::cmp::Ordering::Equal => self.smooth(SLIDE_MS),
+            std::cmp::Ordering::Greater => 1.0,
+        }
+    }
+
     pub fn stage(&self, index: usize) -> f32 {
         match self.index.cmp(&index) {
             std::cmp::Ordering::Less => 0.0,
@@ -214,7 +260,11 @@ impl Moment {
 
     /// 持续滚动有独立的加速和减速段。时间轴在同一个时刻停止唤醒。
     pub fn travel(&self) -> f32 {
-        let t = (self.age as f32 / TRAVEL_MS as f32).min(1.0);
+        self.smooth(TRAVEL_MS)
+    }
+
+    fn smooth(&self, duration: u64) -> f32 {
+        let t = (self.age as f32 / duration as f32).min(1.0);
         t * t * (3.0 - 2.0 * t)
     }
 }
@@ -230,6 +280,9 @@ impl WritingPreview {
             },
             PreviewExample::Bullets(second) => Scene::Bullets(second),
             PreviewExample::Files => Scene::Files(FileSample::new(setting, config)),
+            PreviewExample::Diff => Scene::Diff(DiffSample::new()),
+            PreviewExample::Motion(effect) => Scene::Motion(effect),
+            PreviewExample::Workspace => Scene::Workspace(WorkspaceSample::new(setting, config)),
             PreviewExample::Typewriter => Scene::Typewriter,
             PreviewExample::Clipboard(source) => Scene::Clipboard(ClipboardSample::new(
                 source,
@@ -241,14 +294,16 @@ impl WritingPreview {
                 input,
                 start_ms,
             } => Scene::Typing(script(setting, initial, input, start_ms)),
-            example @ (PreviewExample::Markdown(source) | PreviewExample::Code(source)) => {
-                Scene::Markdown(MarkdownSample {
-                    source,
-                    code: matches!(example, PreviewExample::Code(_)),
-                    setting,
-                    layout: None,
-                })
-            }
+            example @ (PreviewExample::Markdown(source)
+            | PreviewExample::Typography(source)
+            | PreviewExample::Code(source)) => Scene::Markdown(MarkdownSample {
+                source,
+                paragraphs: matches!(example, PreviewExample::Typography(_))
+                    .then(|| plinth_preview::markdown::parse(source).blocks),
+                code: matches!(example, PreviewExample::Code(_)),
+                setting,
+                layout: None,
+            }),
             PreviewExample::Task => Scene::Task,
             PreviewExample::Toolbar => Scene::Toolbar,
         };
@@ -269,8 +324,11 @@ impl WritingPreview {
             Scene::Typing(keys) => keys.last().unwrap().at + 1460,
             Scene::Markdown(_) => 3680,
             Scene::Bullets(_) => 3640,
-            Scene::Files(_) => 3920,
+            Scene::Files(_) | Scene::Diff(_) => 3920,
+            Scene::Workspace(WorkspaceSample::Outline) => 5110,
+            Scene::Workspace(_) => 3960,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
+            Scene::Motion(_) => 3020,
             Scene::Task => 3080,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
         }
@@ -282,10 +340,12 @@ impl WritingPreview {
         } else {
             // 减弱动态效果时保留最能说明功能的一帧。
             match self.setting {
+                Setting::UiAnimations | Setting::Motion(_) => 1200,
                 Setting::MarkdownAutoPair => 1920,
                 Setting::MarkdownTabEscape => 1100,
                 Setting::MarkdownDiagramCollapseTall => 700,
                 Setting::MarkdownTableHorizontalScroll => 1400,
+                Setting::TabBarMode => 1850,
                 _ if matches!(&self.scene, Scene::Files(file) if file.asks()) => 2100,
                 _ => self.duration() - FADE_OUT - 1,
             }
@@ -320,6 +380,26 @@ impl WritingPreview {
                     GLIDE_MS
                 };
                 (i, t - keys[i].at, after, motion)
+            }
+            Scene::Motion(_) => {
+                let (index, age, next, _) = steps(&[0, 480, 1740]);
+                (index, age, next, if index == 0 { 0 } else { SLIDE_MS })
+            }
+            Scene::Workspace(sample) => {
+                let (i, age, next, _) = steps(sample.stages());
+                let motion = match sample {
+                    _ if i == 0 => 0,
+                    WorkspaceSample::Filter { .. } if i <= WorkspaceSample::RULE.len() => 0,
+                    WorkspaceSample::Menu if i == 2 => 0,
+                    WorkspaceSample::Menu => GLIDE_MS,
+                    WorkspaceSample::Outline if i < 4 => GLIDE_MS,
+                    _ => SLIDE_MS,
+                };
+                (i, age, next, motion)
+            }
+            Scene::Markdown(page) if page.typography() => {
+                let (i, age, next, _) = steps(&[0, 830]);
+                (i, age, next, if i == 0 { 0 } else { SLIDE_MS })
             }
             Scene::Markdown(_) if self.setting == Setting::MarkdownTableHorizontalScroll => {
                 if t < 750 {
@@ -363,7 +443,12 @@ impl WritingPreview {
                     (1 + typed as usize, 0, next, 0)
                 }
             }
-            Scene::Files(file) => steps(file.stages()),
+            Scene::Diff(_) => steps(&[0, 540, 980, 1380]),
+            Scene::Files(file) => {
+                let (i, age, next, motion) = steps(file.stages());
+                let downloading = i == 1 && self.setting == Setting::ImageLocalizeRemote;
+                (i, age, next, if downloading { TRAVEL_MS } else { motion })
+            }
             Scene::Clipboard(_) => steps(&[0, 450, 1140, 1410]),
             Scene::Link => steps(&[0, 450, 1140, 1410, 2010, 2210]),
             Scene::Typewriter | Scene::Focus { .. } => {
@@ -868,7 +953,10 @@ mod tests {
             }
             let parsed = parse(page.source);
             if setting == MarkdownMathEnabled {
-                assert!(matches!(parsed.blocks.as_slice(), [Block::Math(..)]));
+                assert!(matches!(
+                    parsed.blocks.as_slice(),
+                    [Block::Paragraph(_), Block::Math(..)]
+                ));
                 continue;
             }
             if setting == MarkdownExtCallouts {

@@ -17,7 +17,6 @@ use crate::app::preview::markdown::properties::popup::PropertyInput;
 use crate::app::{App, Focus, ScrollArea};
 #[allow(unused_imports)]
 use crate::icons;
-use crate::layout::drawn_scroll;
 use crate::theme::Palette;
 
 mod block_handles;
@@ -127,7 +126,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    let scroll = drawn_scroll(app.clamp_markdown_scroll(laid.pending()));
+    app.prepare_markdown_viewport(laid.pending());
+    let scroll = app.preview.markdown.drawn.visual_offset();
     let origin_y = laid.origin_y(area.y, scroll);
     if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
         let targets =

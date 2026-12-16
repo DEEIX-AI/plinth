@@ -7,7 +7,8 @@ use plinth_editor::{EXPAND_DIRS, Workspace, natural_cmp};
 use plinth_i18n::t;
 
 use super::*;
-use crate::layout::tree_row_slot_at_height;
+use crate::layout::folding_row;
+use crate::ui::ScrollViewport;
 
 mod menu;
 
@@ -102,15 +103,85 @@ pub(crate) struct StickyRow {
 }
 
 /// 文件树中某个纵坐标对应的槽位内容。
-enum TreeSlot {
+pub(crate) enum TreeSlot {
     /// 文件树条目，参数为条目序号（从 0 起）。
     Entry(usize),
     /// 新建时插进来输入名字的那一行。
     Inserted,
     /// 收起动画里正在收回的子行。
-    Removed,
+    Removed(usize),
     /// 没有内容（空白）。
     Empty,
+}
+
+/// 同一套槽位映射用于绘制、命中、置顶目录和滚动条。收起的子行仍占有槽位，
+/// 但只露出其中一部分。输入行也占一个槽位，不对应文件。
+pub(crate) struct TreeRows {
+    pub(crate) view: ScrollViewport,
+    pub(crate) height: f32,
+    count: usize,
+    inserted: Option<usize>,
+    block: Option<(usize, usize)>,
+    removed: usize,
+    hidden: f32,
+}
+
+impl TreeRows {
+    pub(crate) fn visible(&self) -> std::ops::Range<usize> {
+        let range = self.view.visible_rows(self.height, self.count);
+        // 折叠和拖动过程中，下方的行可能进入可见区域。
+        let extra = 1 + (self.hidden / self.height).ceil() as usize;
+        range.start..(range.end + extra).min(self.count)
+    }
+
+    pub(crate) fn row(&self, v: usize) -> (Rect, Rect) {
+        folding_row(self.view, v, self.height, self.block, self.hidden)
+    }
+
+    fn entry_row(&self, index: usize) -> (Rect, Rect) {
+        let mut v = index;
+        if self.block.is_some_and(|(start, _)| index >= start) {
+            v += self.removed;
+        }
+        if self.inserted.is_some_and(|at| v >= at) {
+            v += 1;
+        }
+        self.row(v)
+    }
+
+    pub(crate) fn slot(&self, v: usize) -> TreeSlot {
+        if v >= self.count {
+            return TreeSlot::Empty;
+        }
+        let v = match self.inserted {
+            Some(at) if v == at => return TreeSlot::Inserted,
+            Some(at) if v > at => v - 1,
+            _ => v,
+        };
+        if let Some((start, end)) = self.block
+            && self.removed > 0
+            && v >= start
+        {
+            if v < end {
+                return TreeSlot::Removed(v - start);
+            }
+            return TreeSlot::Entry(v - self.removed);
+        }
+        TreeSlot::Entry(v)
+    }
+
+    fn at(&self, y: f32) -> TreeSlot {
+        let mut local = self.view.content_y(y);
+        if local < 0.0 {
+            return TreeSlot::Empty;
+        }
+        if let Some((_, end)) = self.block
+            && local >= end as f32 * self.height - self.hidden
+        {
+            local += self.hidden;
+        }
+        self.slot((local / self.height).floor() as usize)
+    }
 }
 
 /// 侧栏的显示动画：从露出比例 `from` 开始，朝 `Sidebar::visible` 对应的一端过渡。
@@ -260,7 +331,7 @@ impl App {
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
         self.panels.sidebar.motion = self
-            .clock(SIDEBAR_ANIMATION)
+            .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
             .map(|clock| SidebarMotion { from, clock });
         self.relayout();
         self.request_redraw();
@@ -326,7 +397,7 @@ impl App {
             self.panels.sidebar.auto_hidden = true;
             self.panels.sidebar.peek = false;
             self.panels.sidebar.motion = if prev_w >= SIDEBAR_AUTO_HIDE_WIDTH {
-                self.clock(SIDEBAR_ANIMATION)
+                self.motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
                     .map(|clock| SidebarMotion { from, clock })
             } else {
                 None
@@ -347,7 +418,7 @@ impl App {
                 let from = self.sidebar_shown();
                 self.panels.sidebar.visible = true;
                 self.panels.sidebar.motion = self
-                    .clock(SIDEBAR_ANIMATION)
+                    .motion_clock(plinth_config::Motion::Sidebar, SIDEBAR_ANIMATION)
                     .map(|clock| SidebarMotion { from, clock });
                 self.request_redraw();
             }
@@ -504,13 +575,15 @@ impl App {
         change(ws);
         let count = ws.rows().len().abs_diff(before);
 
-        self.panels.tree.motion = self.clock(TREE_ANIMATION).map(|clock| TreeMotion {
-            parent: index,
-            count,
-            expanding,
-            removed,
-            clock,
-        });
+        self.panels.tree.motion = self
+            .motion_clock(plinth_config::Motion::Fold, TREE_ANIMATION)
+            .map(|clock| TreeMotion {
+                parent: index,
+                count,
+                expanding,
+                removed,
+                clock,
+            });
         self.request_redraw();
     }
 
@@ -537,11 +610,10 @@ impl App {
         if self.hits.tree_segments.is_empty() && self.panels.tree.hover_segment.is_none() {
             return;
         }
-        let (x, y) = self.pointer.mouse;
-        let segment = matches!(self.hover_at(x, y), Hover::TreeRow(_))
-            .then(|| self.tree_row_at(y))
-            .flatten()
-            .and_then(|row| self.tree_segment_at(row, x));
+        let segment = match self.pointer.hover {
+            Hover::TreeRow(row) => self.tree_segment_at(row, self.pointer.mouse.0),
+            _ => None,
+        };
         if segment != self.panels.tree.hover_segment {
             self.panels.tree.hover_segment = segment;
             self.request_redraw();
@@ -645,58 +717,34 @@ impl App {
         self.tree_sticky_at(y).is_none() && matches!(self.tree_slot_at(y), TreeSlot::Empty)
     }
 
-    /// 返回文件树中纵坐标 `y` 处的槽位，不考虑固定在顶部的目录。
-    ///
-    /// 排布规则与绘制（`view/workspace/sidebar.rs` 的 `draw_tree`）相同：目录展开或收起的动画中，
-    /// 子行位置不变，只露出已显示的那一段，下方的行向上收起尚未显示的高度；正在收回的子行
-    /// 已不在文件树中，对应 [`TreeSlot::Removed`]；新建时插入的那一行也不是条目，
-    /// 对应 [`TreeSlot::Inserted`]。
-    fn tree_slot_at(&self, y: f32) -> TreeSlot {
-        let Some(ws) = self.editor.workspace.as_ref() else {
-            return TreeSlot::Empty;
-        };
-        let rows = ws.rows().len();
-        let row_height = self.tree_row_height();
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
-        let content_y = y - self.layout.tree.y + scroll;
-
-        if content_y < 0.0 {
-            return TreeSlot::Empty;
-        }
-
+    pub(crate) fn tree_rows(&self) -> TreeRows {
+        let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
         let motion = self.panels.tree.motion.as_ref().filter(|m| m.parent < rows);
-        let shift = motion.map_or(0.0, |m| {
-            let (_, end) = m.block();
-            let hidden = m.hidden(row_height);
-            if content_y >= end as f32 * row_height - hidden {
-                hidden
-            } else {
-                0.0
-            }
-        });
-        let v = ((content_y + shift) / row_height).floor() as usize;
-
-        // 新建时插入的那一行不是条目，该行下方的行在数据中的序号要减 1。
-        let v = match self.inserted_row() {
-            Some(at) if v == at => return TreeSlot::Inserted,
-            Some(at) if v > at => v - 1,
-            _ => v,
-        };
-
-        let index = match motion {
-            Some(m) if !m.removed.is_empty() && v >= m.block().0 => {
-                if v < m.block().1 {
-                    return TreeSlot::Removed;
-                }
-                v - m.removed.len()
-            }
-            _ => v,
-        };
-        if index < rows {
-            TreeSlot::Entry(index)
-        } else {
-            TreeSlot::Empty
+        let height = self.tree_row_height();
+        let hidden = motion.map_or(0.0, |m| m.hidden(height));
+        let removed = motion.map_or(0, |m| m.removed.len());
+        let inserted = self.inserted_row();
+        let count = rows + removed + usize::from(inserted.is_some());
+        let content = self.tree_content_height(count) - hidden;
+        let view = self.scroll_viewport(
+            ScrollTarget::Tree,
+            self.layout.tree,
+            content,
+            self.panels.tree.scroll,
+        );
+        TreeRows {
+            view,
+            height,
+            count,
+            inserted,
+            block: motion.map(TreeMotion::block),
+            removed,
+            hidden,
         }
+    }
+
+    fn tree_slot_at(&self, y: f32) -> TreeSlot {
+        self.tree_rows().at(y)
     }
 
     /// 返回第 `index` 个条目所在行的上沿在窗口中的纵坐标（逻辑像素），排布规则与绘制相同。
@@ -706,24 +754,7 @@ impl App {
 
     /// 返回普通树行的位置和裁剪区域，包含目录动画和新建输入行造成的偏移。
     pub(crate) fn tree_row_geometry(&self, index: usize) -> (Rect, Rect) {
-        let rows = self
-            .editor
-            .workspace
-            .as_ref()
-            .map_or(0, |ws| ws.rows().len());
-        let motion = self.panels.tree.motion.as_ref().filter(|m| m.parent < rows);
-        let mut v = index;
-        if let Some(m) = motion.filter(|m| index > m.parent) {
-            v += m.removed.len();
-        }
-        if self.inserted_row().is_some_and(|at| v >= at) {
-            v += 1;
-        }
-        let block = motion.map(TreeMotion::block);
-        let row_height = self.tree_row_height();
-        let hidden = motion.map_or(0.0, |m| m.hidden(row_height));
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
-        tree_row_slot_at_height(self.layout.tree, scroll, v, block, hidden, row_height)
+        self.tree_rows().entry_row(index)
     }
 
     /// 返回文件树顶部最多固定的层数：不超过树高的 40%，也不超过 [`STICKY_MAX`]。
@@ -746,11 +777,12 @@ impl App {
         let mut stack: Vec<StickyRow> = Vec::new();
         let row_height = self.tree_row_height();
 
+        let layout = self.tree_rows();
         while stack.len() < self.tree_sticky_max() {
             let level = stack.len();
             let top = tree.y + level as f32 * row_height;
             // 露出的是输入名字的那一行时，取它所在的目录；是正在收回的子行时，取被收起的目录。
-            let first = match self.tree_slot_at(top) {
+            let first = match layout.at(top) {
                 TreeSlot::Entry(index) => index,
                 TreeSlot::Inserted => {
                     let Some(parent) = self
@@ -763,7 +795,7 @@ impl App {
                     };
                     parent
                 }
-                TreeSlot::Removed => match &self.panels.tree.motion {
+                TreeSlot::Removed(_) => match &self.panels.tree.motion {
                     Some(m) => m.parent,
                     None => break,
                 },
@@ -786,7 +818,7 @@ impl App {
             } else if entry.depth == level
                 && entry.kind == EntryKind::Dir
                 && entry.expanded
-                && self.tree_row_top(first) < top - 0.5
+                && layout.entry_row(first).0.y < top - 0.5
             {
                 first
             } else {
@@ -797,7 +829,7 @@ impl App {
             if count == 0 {
                 break;
             }
-            let bottom = self.tree_row_top(index + count) + row_height;
+            let bottom = layout.entry_row(index + count).0.bottom();
             let y = top.min(bottom - row_height);
             stack.push(StickyRow {
                 index,
@@ -1025,12 +1057,8 @@ impl App {
     /// 返回文件树中输入名字那一行在窗口中的矩形；不在可见范围内时返回 `None`。
     pub(in crate::app) fn name_input_rect(&self) -> Option<Rect> {
         let entry = self.panels.name_input.as_ref()?;
-        let tree = self.layout.tree;
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
-        let row_height = self.tree_row_height();
-        let y = tree.y + entry.index as f32 * row_height - scroll;
-        let rect = Rect::new(tree.x, y, tree.w, row_height);
-        (rect.bottom() > tree.y && rect.y < tree.bottom()).then_some(rect)
+        let (row, clip) = self.tree_rows().row(entry.index);
+        (row.intersect(clip).h > 0.0).then_some(row)
     }
 
     /// 提交输入的新建名称。
@@ -1232,22 +1260,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 行数变化之后（刷新、删除、切回文件树）把纵向滚动位置限制回有效范围。
-    ///
-    /// 绘制时也会限制（那里还要计入动画）；这里先限制一次，使下一帧绘制之前的点击和悬停
-    /// 按正确的行计算。
+    /// 刷新或删除后，在下一帧绘制前也要按新的内容范围命中。
     pub(in crate::app) fn clamp_tree_scroll(&mut self) {
-        let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-        self.panels.tree.scroll = self
-            .panels
-            .tree
-            .scroll
-            .clamp(0.0, self.tree_max_scroll(rows));
-    }
-
-    /// 返回文件树可滚到的位置，末尾留一行空白。
-    pub(in crate::app) fn tree_max_scroll(&self, rows: usize) -> f32 {
-        (self.tree_content_height(rows) - self.layout.tree.h).max(0.0)
+        self.panels.tree.scroll = self.tree_rows().view.metrics().offset;
     }
 
     pub(crate) fn tree_content_height(&self, rows: usize) -> f32 {

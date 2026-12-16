@@ -217,6 +217,12 @@ impl App {
         self.window.occluded = occluded;
         let unseen = self.unseen();
         if unseen {
+            // 遮挡时 redraw 会提前返回，等不到 schedule_frame 停掉刷新回调。
+            self.frame.next_frame = None;
+            #[cfg(any(target_os = "macos", windows))]
+            if let Some(link) = &mut self.frame.display_link {
+                link.set_running(false);
+            }
             self.preview.markdown.images.clear_recent();
             #[cfg(target_os = "macos")]
             if let Some(window) = &self.window.handle {
@@ -720,4 +726,17 @@ impl Default for WindowState {
             reopen_folder: None,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn occlusion_cancels_frame_retry_and_revealing_requests_a_fresh_frame() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.retry_frame(web_time::Instant::now());
+    assert!(app.frame.next_frame.is_some());
+    app.set_occluded(true);
+    assert!(app.frame.next_frame.is_none());
+    app.frame.dirty = false;
+    app.set_occluded(false);
+    assert!(app.frame.dirty);
 }

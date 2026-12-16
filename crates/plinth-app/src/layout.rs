@@ -289,31 +289,21 @@ pub fn drawn_scroll_line(line: f64, lh: f32) -> f64 {
     (line * lh).round() / lh
 }
 
-/// 返回文件树第 `v` 行（从 0 起）的位置和裁剪范围；动画中行序按展开后的状态计算。
+/// 返回可折叠列表第 `v` 行（从 0 起）的位置和裁剪范围；动画中行序按展开后的状态计算。
 ///
 /// `block` 是正在展开或收起的子行范围（行序，不含末尾），`hidden` 是该范围尚未露出的高度（像素）。
 /// 子行的位置不动，只显示已露出的一段，其余被裁剪；子行之后的行向上移动 `hidden`。
 /// 没有动画时 `block` 为 `None`。
-pub fn tree_row_slot(
-    tree: Rect,
-    scroll: f32,
+pub(crate) fn folding_row(
+    view: crate::ui::ScrollViewport,
     v: usize,
-    block: Option<(usize, usize)>,
-    hidden: f32,
-) -> (Rect, Rect) {
-    tree_row_slot_at_height(tree, scroll, v, block, hidden, TREE_ROW)
-}
-
-pub(crate) fn tree_row_slot_at_height(
-    tree: Rect,
-    scroll: f32,
-    v: usize,
-    block: Option<(usize, usize)>,
-    hidden: f32,
     height: f32,
+    block: Option<(usize, usize)>,
+    hidden: f32,
 ) -> (Rect, Rect) {
-    let y_of = |v: usize| tree.y + v as f32 * height - scroll;
-    let mut row = Rect::new(tree.x, y_of(v), tree.w, height);
+    let tree = view.clip();
+    let y_of = |i: usize| view.screen_y(i as f32 * height);
+    let mut row = view.row(v, height);
     let mut clip = tree;
 
     match block {
@@ -354,7 +344,7 @@ pub fn editor_content_height(lines: usize, view_height: f32, line_height: f32) -
 }
 
 /// 应用滚动条共享的滑块几何规格（委托给 [`plinth_cpui::ScrollbarSpec`]）。
-const APP_SCROLLBAR: plinth_cpui::ScrollbarSpec = plinth_cpui::ScrollbarSpec {
+pub(crate) const APP_SCROLLBAR: plinth_cpui::ScrollbarSpec = plinth_cpui::ScrollbarSpec {
     thickness: SCROLLBAR_THUMB,
     inset: SCROLLBAR_INSET,
     end_margin: SCROLLBAR_END,
