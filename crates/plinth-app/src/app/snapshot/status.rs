@@ -134,7 +134,8 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     use plinth_config::{StatusBarMode, WordCountUnit};
 
     let dir = sample_folder("status-styles-reset");
-    std::fs::write(dir.join("note.md"), "# Heading One\n\nAlpha beta gamma.\n").unwrap();
+    let text = "雨停以后，山路上只剩下松针的气味。溪水绕过石头，流到桥的另一边。\n\n".repeat(14);
+    std::fs::write(dir.join("note.md"), format!("# 雨后\n\n{text}")).unwrap();
 
     let mut app = app_with(&dir, false);
     app.panels.sidebar.legacy_chrome = false;
@@ -166,6 +167,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
             .count(),
         1
     );
+    assert!(app.read_word_count().is_some_and(|words| words > 300));
     shoot(&mut app, "status-floating");
     assert!(
         !app.hits
@@ -173,7 +175,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
             .iter()
             .any(|(_, item)| matches!(item, StatusItem::EncodingEol | StatusItem::Position))
     );
-    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(15, 25);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(6, 25);
     app.track_words();
     for _ in 0..100 {
         app.poll_words();
@@ -198,6 +200,10 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
             .any(|(_, i)| *i == StatusItem::SaveState)
     );
     assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
+
+    app.open_status_menu(StatusItem::SaveState);
+    shoot(&mut app, "status-file-details");
+    app.dismiss_popup();
 
     // 启用 AutoFade 后：闲置透明度淡出，悬停胶囊后立即清晰。
     app.config.status_bar_auto_fade = Some(true);

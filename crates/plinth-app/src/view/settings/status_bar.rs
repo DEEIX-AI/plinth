@@ -56,27 +56,21 @@ pub(super) fn draw_styles(app: &App, frame: &mut Frame<'_>, layout: &SettingsLay
     }
 }
 
-/// 三种样式共享同一篇缩略稿，只改变底栏占用的空间和位置。
+/// 窗口内容留空，只展示底栏的位置。
 fn draw_window(frame: &mut Frame<'_>, app: &App, window: Rect, mode: StatusBarMode, clip: Rect) {
     let p = &app.palette;
     let ink = p.text;
     let line = |frame: &mut Frame<'_>, x, y, w, h, color| {
         frame.rect_clipped(Rect::new(x, y, w, h), color, h / 2.0, clip);
     };
-    let body = window.inset((window.w * 0.18).round(), 0.0);
-    for (dy, width, height, opacity) in [
-        (12.0, 0.45, 4.0, 0.34),
-        (23.0, 1.0, 2.5, 0.16),
-        (30.0, 0.91, 2.5, 0.16),
-        (37.0, 0.68, 2.5, 0.16),
-    ] {
+    for offset in [10.0, 16.0, 22.0] {
         line(
             frame,
-            body.x,
-            body.y + dy,
-            (body.w * width).round(),
-            height,
-            ink.alpha(opacity),
+            window.x + offset - 2.0,
+            window.y + 8.0,
+            4.0,
+            4.0,
+            ink.alpha(0.22),
         );
     }
     // 位置、保存标记与字数以和编辑器相同的左右关系排列。
@@ -85,8 +79,8 @@ fn draw_window(frame: &mut Frame<'_>, app: &App, window: Rect, mode: StatusBarMo
         StatusBarMode::Bar => {
             let y = window.bottom() - 15.0;
             frame.rect_clipped(
-                Rect::new(window.x, y, window.w, 1.0),
-                ink.alpha(0.13),
+                Rect::new(window.x, y, window.w, 15.0),
+                p.accent.alpha(0.09),
                 0.0,
                 clip,
             );
