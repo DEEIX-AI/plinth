@@ -178,10 +178,8 @@ impl App {
         let wheel = move |app: &mut App| {
             if !app.wheel_json(delta) && !app.wheel_zoom(delta, fresh) {
                 app.scroll_by_wheel(delta, true);
-                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled)
-                    && let Some(pull) = &mut app.scroll.wheel.pull
-                {
-                    pull.release();
+                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    app.scroll.wheel.release_gesture();
                 }
             }
         };

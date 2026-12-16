@@ -155,8 +155,6 @@ impl App {
             return;
         }
         self.disk.loads.held = false;
-        #[cfg(target_os = "macos")]
-        self.sample_native_scroll();
         self.settle_animations();
         self.advance_wheel_glide();
         self.advance_fling(Instant::now());

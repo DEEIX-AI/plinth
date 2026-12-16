@@ -698,7 +698,7 @@ impl App {
         self.clear_table_selection_overlay();
         self.clear_block_selection_overlay();
         self.preview.markdown.selection = None;
-        let scroll = self.preview.markdown.scroll();
+        let scroll = self.preview.markdown.drawn.visual_offset();
         let origin_y = self
             .preview
             .markdown

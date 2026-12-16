@@ -253,10 +253,14 @@ impl App {
             | ScrollTarget::Outline
             | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
+        self.refresh_scroll_hover(target);
+        self.request_redraw();
+    }
+
+    pub(super) fn refresh_scroll_hover(&mut self, target: ScrollTarget) {
         if target.moves_rows() {
             self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
         }
-        self.request_redraw();
     }
 
     pub(crate) fn card_grid_scrollbar(&self) -> Option<(ScrollTarget, Rect, f32, f32)> {
@@ -378,14 +382,7 @@ impl App {
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
-            ScrollTarget::Tree => {
-                if self.sidebar_flat_list() {
-                    self.flat_notes_max_scroll()
-                } else {
-                    let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-                    self.tree_max_scroll(rows)
-                }
-            }
+            ScrollTarget::Tree => self.sidebar_viewport().metrics().max_offset(),
             ScrollTarget::Library if self.library_shown() => {
                 let grid = crate::app::workspace::library::Grid::new(
                     self.layout.editor,

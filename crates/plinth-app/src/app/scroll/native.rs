@@ -1,9 +1,9 @@
 //! macOS 的垂直触控板滚动。`AppKit` 决定逐帧位置；这里负责把合法位置交给原来的
 //! 文档或面板，越界部分只用于绘制和命中测试。
 
+use super::elastic::{Owner, ScrollDriver};
 use super::*;
 use crate::macos::scroll::{Gesture, ScrollView};
-use plinth_editor::panes::PaneId;
 
 pub(super) struct NativeSession {
     view: ScrollView,
@@ -11,64 +11,51 @@ pub(super) struct NativeSession {
 }
 
 pub(super) struct Track {
-    pub(super) target: ScrollTarget,
-    pane: PaneId,
-    doc: Option<DocumentId>,
-    position: f32,
-    max: f32,
-    height: f32,
+    pub(super) owner: Owner,
+    metrics: crate::ui::ScrollMetrics,
     pub(super) offset: f32,
 }
 
 impl Track {
     fn new(app: &App, target: ScrollTarget) -> Option<Self> {
-        let (position, max, height) = app.scroll_range(target)?;
+        let metrics = app.scroll_metrics(target)?;
         // 超出 f32 的逐像素精度时，保留编辑器原有的 f64 行坐标滚动。
-        if max >= (1u32 << f32::MANTISSA_DIGITS) as f32 {
+        if metrics.max_offset() >= (1u32 << f32::MANTISSA_DIGITS) as f32 {
             return None;
         }
         Some(Self {
-            target,
-            pane: app.editor.panes.focused,
-            doc: app.editor.active().map(|d| d.id),
-            position,
-            max,
-            height,
+            owner: Owner::of(app, target),
+            metrics,
             offset: 0.0,
         })
     }
 
-    pub(super) fn matches(&self, app: &App) -> bool {
-        self.target == ScrollTarget::Tree
-            || (self.pane == app.editor.panes.focused
-                && self.doc == app.editor.active().map(|d| d.id))
-    }
-
     // 异步回调到达时可能已跳转、重排、切换文档。旧视图不能把当前位置改回去。
     fn valid(&self, app: &App) -> bool {
-        self.matches(app)
-            && app
-                .scroll_range(self.target)
-                .is_some_and(|(pos, max, height)| {
-                    (pos - self.position).abs() < 0.5 && max == self.max && height == self.height
-                })
+        let target = self.owner.target();
+        self.owner == Owner::of(app, target)
+            && app.scroll_metrics(target).is_some_and(|m| {
+                (m.offset - self.metrics.offset).abs() < 0.5
+                    && m.content == self.metrics.content
+                    && m.viewport == self.metrics.viewport
+            })
     }
 
     fn sample(&mut self, app: &mut App, y: f32) -> bool {
         if !y.is_finite() || !self.valid(app) {
             return false;
         }
-        let pos = y.clamp(0.0, self.max);
+        let pos = self.metrics.clamp(y);
         let offset = (pos - y).round();
-        if pos != self.position || offset != self.offset {
-            if pos != self.position {
-                if let ScrollTarget::Editor(id) = self.target {
-                    app.scroll_editor_by_pixels(id, 0.0, self.position - pos);
+        if pos != self.metrics.offset || offset != self.offset {
+            if pos != self.metrics.offset {
+                if let ScrollTarget::Editor(id) = self.owner.target() {
+                    app.scroll_editor_by_pixels(id, 0.0, self.metrics.offset - pos);
                 } else {
-                    app.set_pane_scroll(self.target, pos);
+                    app.set_pane_scroll(self.owner.target(), pos);
                 }
             }
-            self.position = pos;
+            self.metrics.offset = pos;
             self.offset = offset;
             app.request_redraw();
         }
@@ -83,15 +70,18 @@ impl App {
             return false;
         };
         let Some(event) = Gesture::current(window, dy) else {
-            self.scroll.wheel.native = None;
+            self.scroll.wheel.driver = ScrollDriver::Idle;
             return false;
         };
-        let previous = self.scroll.wheel.native.take();
+        let previous = match std::mem::take(&mut self.scroll.wheel.driver) {
+            ScrollDriver::Native(session) => Some(session),
+            _ => None,
+        };
         if !self.can_stretch() {
             return false;
         }
-        let session = if let Some(s) =
-            previous.filter(|s| s.track.valid(self) && (s.track.target == target || event.momentum))
+        let session = if let Some(s) = previous
+            .filter(|s| s.track.valid(self) && (s.track.owner.target() == target || event.momentum))
         {
             s
         } else {
@@ -101,38 +91,41 @@ impl App {
             let Some(track) = Track::new(self, target) else {
                 return false;
             };
-            let Some(view) = ScrollView::new(window, track.height, track.max, track.position)
-            else {
+            let Some(view) = ScrollView::new(window, track.metrics) else {
                 return false;
             };
             NativeSession { view, track }
         };
         session.view.forward(&event);
-        self.scroll.wheel.native = Some(session);
+        self.scroll.wheel.driver = ScrollDriver::Native(session);
         true
     }
 
-    pub(in crate::app) fn sample_native_scroll(&mut self) {
-        let Some(mut session) = self.scroll.wheel.native.take() else {
+    pub(super) fn sample_native_scroll(&mut self) {
+        let ScrollDriver::Native(mut session) = std::mem::take(&mut self.scroll.wheel.driver)
+        else {
             return;
         };
         let Some(y) = session.view.take_position() else {
-            self.scroll.wheel.native = Some(session);
+            self.scroll.wheel.driver = ScrollDriver::Native(session);
             return;
         };
         if !self.animations_on() {
             return;
         }
         let track = &mut session.track;
-        let valid = if track.pane != self.editor.panes.focused && track.target != ScrollTarget::Tree
-        {
-            self.with_pane(track.pane, |app| track.sample(app, y))
-        } else {
-            track.sample(self, y)
+        let target = track.owner.target();
+        let valid = match track.owner {
+            Owner::Pane(pane, ..) if pane != self.editor.panes.focused => {
+                self.with_pane(pane, |app| track.sample(app, y))
+            }
+            _ => track.sample(self, y),
         };
         if valid {
-            self.scroll.wheel.native = Some(session);
+            self.scroll.wheel.driver = ScrollDriver::Native(session);
         }
+        // 悬停命中必须读到刚放回去的这一帧回弹位置。
+        self.refresh_scroll_hover(target);
     }
 }
 

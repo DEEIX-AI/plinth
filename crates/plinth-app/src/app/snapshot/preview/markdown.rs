@@ -551,6 +551,10 @@ fn edge_pull_never_changes_the_saved_reading_position() {
     assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
     app.on_wheel_event(pixel(-280.0), TouchPhase::Moved);
     assert!(app.preview.markdown.scroll() > 0.0);
+    // 新输入已经改变逻辑位置，下一帧提交前仍应命中屏幕上看到的字。
+    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    paint(&mut app);
+    assert_ne!(app.preview.markdown.offset_at(x, moved), Some(1));
     assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
     app.config.ui_animations = Some(false);
     app.on_wheel_event(pixel(500.0), TouchPhase::Started);
@@ -630,6 +634,12 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     assert_eq!(app.tree_row_at(tree.y + offset * 0.5), None);
     let y = tree.y + offset + app.tree_row_height() * 0.5;
     assert_eq!(app.tree_row_at(y), Some(0));
+    // 两种视图共用侧栏，但不能继承对方的越界位置。
+    use crate::app::workspace::SidebarFileMode;
+    app.panels.sidebar.file_mode = SidebarFileMode::FlatList;
+    app.sync_flat_notes();
+    assert_eq!(app.flat_row_at(tree.y + 1.0), Some(0));
+    app.panels.sidebar.file_mode = SidebarFileMode::Tree;
     let first = app.editor.workspace.as_ref().unwrap().rows()[0]
         .path
         .clone();

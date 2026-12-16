@@ -1,6 +1,6 @@
 //! 可编辑 Markdown 的源码行号。
 
-use super::{App, FontKind, Frame, Rect, drawn_scroll};
+use super::{App, FontKind, Frame, Rect};
 
 /// 原文行号的右边离正文左边的距离（逻辑像素）：与编辑区行号栏和文字之间的间距相近。
 const NUMBER_GAP: f32 = 12.0;
@@ -30,10 +30,7 @@ pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect) 
         return;
     }
     let lit = selected_rows(laid, rope, &doc.selection);
-    let top = laid.content_y(
-        drawn_scroll(app.preview.markdown.scroll())
-            - app.edge_offset(crate::app::ScrollTarget::Markdown),
-    );
+    let top = laid.content_y(app.preview.markdown.drawn.visual_offset());
     let lines = laid.source_lines(rope, top..top + area.h);
     for (line, y) in lines {
         let number = (line + 1).to_string();

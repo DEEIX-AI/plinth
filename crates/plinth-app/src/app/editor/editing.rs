@@ -320,10 +320,7 @@ impl App {
     pub(in crate::app) fn pos_at(&self, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
         let t = self.layout.text;
-        let y = y - self.edge_offset(crate::app::ScrollTarget::Editor(doc.id));
-        let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
-            .floor()
-            .max(0.0) as usize;
+        let row = self.editor_row_at(doc, y);
 
         if row >= doc.row_count() {
             return Some(doc.text().end_pos());

@@ -2,7 +2,9 @@
 
 use super::*;
 
+use crate::app::ScrollTarget;
 use crate::app::scroll::set_scroll_line;
+use crate::layout::APP_SCROLLBAR;
 
 impl App {
     /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或笔记库卡片）。
@@ -307,42 +309,24 @@ impl App {
                 }
             }
             Drag::Scrollbar {
-                bar: Scrollbar::Tree,
+                bar:
+                    bar
+                    @ (Scrollbar::Tree | Scrollbar::Outline | Scrollbar::Panel | Scrollbar::Markdown),
                 grab,
             } => {
-                let tree = self.layout.tree;
-
-                if self.sidebar_flat_list() {
-                    let content = self.panels.sidebar.flat_notes.content_height();
-                    if let Some(thumb) =
-                        scrollbar_thumb(tree, self.panels.sidebar.flat_notes.scroll, content)
-                    {
-                        self.panels.sidebar.flat_notes.scroll = scroll_for_thumb(
-                            tree.y,
-                            tree.h,
-                            thumb.h,
-                            y,
-                            grab,
-                            self.flat_notes_max_scroll(),
-                        );
-                    }
-                } else {
-                    let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-                    let content = self.tree_content_height(rows);
-
-                    if let Some(thumb) = scrollbar_thumb(tree, self.panels.tree.scroll, content) {
-                        self.panels.tree.scroll = scroll_for_thumb(
-                            tree.y,
-                            tree.h,
-                            thumb.h,
-                            y,
-                            grab,
-                            self.tree_max_scroll(rows),
-                        );
-                    }
+                let (target, view) = match bar {
+                    Scrollbar::Tree => (ScrollTarget::Tree, self.sidebar_viewport()),
+                    Scrollbar::Panel => (ScrollTarget::Results, self.results_viewport()),
+                    Scrollbar::Outline => (
+                        ScrollTarget::Outline,
+                        self.outline_viewport(self.layout.outline),
+                    ),
+                    _ => (ScrollTarget::Markdown, self.markdown_viewport()),
+                };
+                if let Some(to) = view.drag_to(APP_SCROLLBAR, y, grab) {
+                    self.set_pane_scroll(target, to);
+                    self.request_redraw();
                 }
-
-                self.request_redraw();
             }
             Drag::Scrollbar {
                 bar: Scrollbar::Picker,
@@ -353,36 +337,6 @@ impl App {
                 {
                     self.overlays.picker.scroll =
                         scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
-                }
-                self.request_redraw();
-            }
-            Drag::Scrollbar {
-                bar: Scrollbar::Panel,
-                grab,
-            } => {
-                let results = self.panel_parts().results;
-                let content = (self.panels.global.rows().len() as f32 + 1.0) * TREE_ROW;
-                if let Some(thumb) = scrollbar_thumb(results, 0.0, content) {
-                    self.panels.global.scroll = scroll_for_thumb(
-                        results.y,
-                        results.h,
-                        thumb.h,
-                        y,
-                        grab,
-                        self.results_max_scroll(),
-                    );
-                }
-                self.request_redraw();
-            }
-            Drag::Scrollbar {
-                bar: Scrollbar::Outline,
-                grab,
-            } => {
-                let list = self.outline_list();
-                let max = self.outline_max_scroll();
-                if let Some(thumb) = scrollbar_thumb(list, 0.0, max + list.h) {
-                    self.panels.outline.scroll =
-                        scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
                 }
                 self.request_redraw();
             }
@@ -402,18 +356,6 @@ impl App {
                         scroll_for_thumb(track.y, track.h, thumb.h, y, grab, content - track.h);
                     self.set_pane_scroll(target, scroll);
                     self.request_redraw();
-                }
-            }
-            Drag::Scrollbar {
-                bar: Scrollbar::Markdown,
-                grab,
-            } => {
-                let area = self.preview.markdown.area;
-                let content = self.preview.markdown.height;
-                if let Some(thumb) = scrollbar_thumb(area, 0.0, content) {
-                    let max = content - area.h;
-                    let to = scroll_for_thumb(area.y, area.h, thumb.h, y, grab, max);
-                    self.scroll_markdown_to(to);
                 }
             }
             Drag::Scrollbar {

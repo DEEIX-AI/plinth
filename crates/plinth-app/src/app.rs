@@ -80,7 +80,7 @@ pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::{OUTLINE_PAD_Y, OUTLINE_ROW_H};
+pub(crate) use workspace::outline::OUTLINE_ROW_H;
 pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
 pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
@@ -92,6 +92,7 @@ pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;
 use workspace::tree::SidebarMotion;
+pub(crate) use workspace::tree::TreeSlot;
 pub use workspace::tree::{NameInput, TreeMotion};
 pub use workspace::tree_drag::TreeDrag;
 pub use workspace::tree_label::{LabelCause, LabelView, TreeLabels};

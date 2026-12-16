@@ -11,9 +11,9 @@ use super::overflow::{
     chain_current, chain_folded, draw_chain, draw_old_label, entry_display_label, label_key,
     label_width, part_name, split_notebook_file_badge,
 };
+use crate::app::TreeSlot;
 use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, NameInput, TreeMotion};
-use crate::layout::tree_row_slot_at_height;
 use crate::view::controls::list::{CHAIN_GAP, FADE_FROM, NAME_FADE};
 
 /// 绘制文件树：选中行和悬停行是内缩的圆角块。
@@ -44,7 +44,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let rows = ws.rows();
-    let row_height = app.tree_row_height();
+    let layout = app.tree_rows();
+    let row_height = layout.height;
+    app.panels.tree.scroll = layout.view.metrics().offset;
 
     // 目录为空时居中显示一句提示，说明新建文件的方式，与搜索、提交视图的空列表相同；
     // 双击空白处即在根目录新建文件（见 `click_tree`）。正在输入新建的名称时不显示提示。
@@ -59,10 +61,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制后放回，这样循环中读取 `app` 时不需要复制整棵文件树。
     let mut name_input = app.panels.name_input.take();
     let editing = name_input.as_ref().map(|e| e.index);
-    let inserted = name_input
-        .as_ref()
-        .filter(|e| e.renaming.is_none())
-        .map(|e| e.index);
     let mut ime = None;
 
     // 目录展开或收起的动画中，按展开后的行序排布：收起时把正在收起的子行插回原位。子行区域
@@ -73,48 +71,24 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .motion
         .as_ref()
         .filter(|m| m.parent < rows.len());
-    let block = motion.map(TreeMotion::block);
     let removed: &[Entry] = motion.map_or(&[], |m| m.removed.as_slice());
     let reveal = motion.map_or(1.0, TreeMotion::reveal);
-    let hidden = motion.map_or(0.0, |m| m.hidden(row_height));
-    let total = rows.len() + removed.len() + usize::from(inserted.is_some());
-
-    // 内容高度与点击、拖动滚动条使用的相同（见 `tree_max_scroll`：末尾多留一行），动画中减去
-    // 尚未露出的高度。行数变少之后（收起目录、外部删除了文件），滚动位置在这里夹回有效范围；
-    // 收起动画中，滚动位置随露出的高度平滑回收。
-    let content = app.tree_content_height(total) - hidden;
-    let scroll = app
-        .panels
-        .tree
-        .scroll
-        .clamp(0.0, (content - tree.h).max(0.0));
-    // 固定在顶部的目录按该滚动位置计算，因此先写回 `app.panels.tree.scroll`。
-    app.panels.tree.scroll = scroll;
-    let logical_scroll = drawn_scroll(scroll);
-    let scroll = logical_scroll - app.edge_offset(crate::app::ScrollTarget::Tree);
     let animate_drag = app.animations_on();
     app.panels.tree.drag_fx.step(
         app.panels.tree.drag.as_ref(),
         Some(ws),
         tree,
-        scroll,
+        layout.view.visual_offset(),
         row_height,
         animate_drag,
     );
 
     // 返回按展开后的行序数的第 `v` 行对应的条目，以及该条目在文件树数据中的行号；正在收起的子行
     // 已不在文件树数据中，行号为 `None`。
-    let entry_at = |v: usize| -> (&Entry, Option<usize>) {
-        match block {
-            Some((start, end)) if !removed.is_empty() && v >= start => {
-                if v < end {
-                    (&removed[v - start], None)
-                } else {
-                    (&rows[v - removed.len()], Some(v - removed.len()))
-                }
-            }
-            _ => (&rows[v], Some(v)),
-        }
+    let entry_at = |v| match layout.slot(v) {
+        TreeSlot::Entry(i) => Some((&rows[i], Some(i))),
+        TreeSlot::Removed(i) => Some((&removed[i], None)),
+        TreeSlot::Inserted | TreeSlot::Empty => None,
     };
 
     // 拖动时（也包括从系统文件管理器拖着文件经过），作为放置目标的目录连同其已展开的子行铺一层
@@ -141,16 +115,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                         return None;
                     }
                     let first = start + usize::from(merged);
-                    let (top, _) =
-                        tree_row_slot_at_height(tree, scroll, first, block, hidden, row_height);
-                    let (last, clip) = tree_row_slot_at_height(
-                        tree,
-                        scroll,
-                        start + count,
-                        block,
-                        hidden,
-                        row_height,
-                    );
+                    let (top, _) = layout.row(first);
+                    let (last, clip) = layout.row(start + count);
                     let bottom = last.bottom().min(clip.bottom());
                     Some(Rect::new(
                         tree.x + 8.0,
@@ -173,8 +139,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    let first = (scroll / row_height).floor().max(0.0) as usize;
-    let visible = (tree.h / row_height).ceil() as usize + 1 + (hidden / row_height).ceil() as usize;
     let notebook = app.notebook_sidebar();
     if let Some(slot) = app.panels.tree.drag_fx.slot_rect() {
         let slot = slot.intersect(tree);
@@ -193,14 +157,13 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .flatten();
     if notebook {
         let mut active_slot = None;
-        for v in first..(first + visible).min(total) {
+        for v in layout.visible() {
             if editing == Some(v) {
                 continue;
             }
-            let (entry, _) = entry_at(match inserted {
-                Some(at) if v > at => v - 1,
-                _ => v,
-            });
+            let Some((entry, _)) = entry_at(v) else {
+                continue;
+            };
             if active_file_path.is_some_and(|p| p == entry.path.as_path()) {
                 let hidden_by_drag = app.panels.tree.drag_fx.row_hidden(&entry.path)
                     || app
@@ -211,8 +174,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                         .as_ref()
                         .is_some_and(|g| !g.into_folder && g.path == entry.path);
                 if !hidden_by_drag {
-                    let (mut row, row_clip) =
-                        tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
+                    let (mut row, row_clip) = layout.row(v);
                     row.y += app.panels.tree.drag_fx.row_shift(&entry.path);
                     active_slot = Some((v, row, row_clip));
                 }
@@ -242,9 +204,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let mut row_actions = Vec::new();
     let mut gliding_row: Option<(Rect, f32, Option<usize>)> = None;
 
-    for v in first..(first + visible).min(total) {
-        let (mut row, row_clip) =
-            tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
+    for v in layout.visible() {
+        let (mut row, row_clip) = layout.row(v);
 
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
@@ -255,11 +216,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             continue;
         }
 
-        // 输入行占用一个显示槽位，其后的条目在数据中的行号比显示槽位号小 1，位置不变。
-        let (entry, index) = entry_at(match inserted {
-            Some(at) if v > at => v - 1,
-            _ => v,
-        });
+        let Some((entry, index)) = entry_at(v) else {
+            continue;
+        };
 
         let dy = app.panels.tree.drag_fx.row_shift(&entry.path);
         row.y += dy;
@@ -343,7 +302,10 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     {
         let insert_row_idx =
             crate::app::workspace::tree_drag_fx::reorder_insert_row_index(ws, reorder);
-        let line_y = (tree.y + insert_row_idx as f32 * row_height - scroll)
+        let line_y = layout
+            .row(insert_row_idx)
+            .0
+            .y
             .clamp(tree.y + 1.5, (tree.bottom() - 1.5).max(tree.y + 1.5));
         let depth = if reorder.parent_dir == ws.root {
             0
@@ -412,7 +374,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     {
         let (dx, dy) = (glide.dx.pos, glide.dy.pos);
         let target_x = tree.x + 8.0;
-        let target_y = tree.y + dir_idx as f32 * row_height - scroll + 1.0;
+        let target_y = layout.row(dir_idx).0.y + 1.0;
         let alpha = (dx.hypot(dy) / 36.0).clamp(0.0, 0.85);
         if alpha > 0.02 {
             let card = Rect::new(
@@ -431,15 +393,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.tree_row_actions = row_actions;
     app.panels.tree.labels.end_frame();
 
-    draw_scrollbar(
-        app,
-        frame,
-        ScrollArea::Tree,
-        0,
-        tree,
-        logical_scroll,
-        content,
-    );
+    draw_viewport_scrollbar(app, frame, ScrollArea::Tree, 0, layout.view);
 
     // 侧栏宽度固定，内容宽度不超过可见区域，禁止横向滚动。
     app.panels.tree.content_w = tree.w;

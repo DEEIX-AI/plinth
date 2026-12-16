@@ -344,7 +344,7 @@ impl App {
             }
         }
 
-        self.settle_pull();
+        self.sample_scroll_driver();
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
@@ -491,7 +491,7 @@ impl App {
             || self.motion.fold_motion.is_some()
             || self.motion.diff_fold.is_some()
             || self.scroll.glide.is_some()
-            || self.scroll.wheel.pull.is_some()
+            || self.scroll.wheel.needs_scroll_frame()
             || self.scroll.wheel.glide.is_some()
             || !self.scroll.pane_glides.is_empty()
             || self.scroll.fling.is_some()

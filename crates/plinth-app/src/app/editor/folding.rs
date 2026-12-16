@@ -208,16 +208,21 @@ impl App {
         }
         let tab_width = self.editor.active_tab_width();
         let line_height = self.fonts.line_height;
-        let doc = self.editor.active_mut()?;
+        let scroll = self.editor_view_line(self.editor.active()?);
         let offset = (y - self.layout.text.y) / line_height;
-        let row = (f64::from(offset) + doc.scroll_line).floor() as usize;
+        let position = scroll + f64::from(offset);
+        if position < 0.0 {
+            return None;
+        }
+        let row = position.floor() as usize;
+        let doc = self.editor.active_mut()?;
         if row >= doc.row_count() {
             return None;
         }
         // 自动换行时箭头只绘制在一行的第一个显示行旁边。第一个显示行已滚出编辑区顶部时，
         // 箭头绘制在最上方的可见显示行旁边，行号同样按此规则绘制；点击该处同样作用于这一行。
         let (line, part) = doc.line_and_part(row);
-        let pinned = offset < 1.0 && (doc.row_of(line) as f64) < doc.scroll_line;
+        let pinned = offset < 1.0 && (doc.row_of(line) as f64) < scroll;
         if part > 0 && !pinned {
             return None;
         }

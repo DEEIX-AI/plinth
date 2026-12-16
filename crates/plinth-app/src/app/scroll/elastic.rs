@@ -7,11 +7,48 @@ use plinth_editor::panes::PaneId;
 const IDLE: Duration = Duration::from_millis(90);
 const RELEASE: Duration = Duration::from_millis(300);
 
+/// 同一手势只有一个位置来源。原生驱动由系统通知唤醒，合成回弹才需要持续请求帧。
+#[derive(Default)]
+pub(super) enum ScrollDriver {
+    #[default]
+    Idle,
+    Spring(Pull),
+    #[cfg(target_os = "macos")]
+    Native(super::native::NativeSession),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    Sidebar { flat: bool },
+    Pane(PaneId, Option<DocumentId>, ScrollTarget),
+}
+
+impl Owner {
+    pub(super) fn of(app: &App, target: ScrollTarget) -> Self {
+        if target == ScrollTarget::Tree {
+            Self::Sidebar {
+                flat: app.sidebar_flat_list(),
+            }
+        } else {
+            Self::Pane(
+                app.editor.panes.focused,
+                app.editor.active().map(|d| d.id),
+                target,
+            )
+        }
+    }
+
+    pub(super) fn target(self) -> ScrollTarget {
+        match self {
+            Self::Sidebar { .. } => ScrollTarget::Tree,
+            Self::Pane(_, _, target) => target,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-pub(in crate::app) struct Pull {
-    target: ScrollTarget,
-    pane: PaneId,
-    doc: Option<DocumentId>,
+pub(super) struct Pull {
+    owner: Owner,
     offset: f32,
     // 同一帧的绘制和点按共享一个采样值，避免两次读取时钟落在不同的行。
     shown: f32,
@@ -25,9 +62,26 @@ impl Pull {
         let t = t.min(1.0);
         self.offset * (1.0 + 5.0 * t) * (1.0 - t).powi(5)
     }
+}
 
-    pub(in crate::app) fn release(&mut self) {
-        self.release = self.release.min(Instant::now());
+impl Wheel {
+    pub(in crate::app) fn release_gesture(&mut self) {
+        if let ScrollDriver::Spring(pull) = &mut self.driver {
+            pull.release = pull.release.min(Instant::now());
+        }
+    }
+
+    pub(in crate::app) fn needs_scroll_frame(&self) -> bool {
+        matches!(self.driver, ScrollDriver::Spring(_))
+    }
+
+    fn displacement(&self) -> Option<(Owner, f32)> {
+        match &self.driver {
+            ScrollDriver::Idle => None,
+            ScrollDriver::Spring(pull) => Some((pull.owner, pull.shown)),
+            #[cfg(target_os = "macos")]
+            ScrollDriver::Native(s) => Some((s.track.owner, s.track.offset)),
+        }
     }
 }
 
@@ -49,29 +103,22 @@ fn pull_delta(scroll: f32, max: f32, offset: f32, dy: f32, limit: f32) -> (f32, 
 }
 
 impl App {
-    pub(super) fn scroll_range(&self, target: ScrollTarget) -> Option<(f32, f32, f32)> {
-        let (scroll, max, height) = match target {
+    pub(super) fn scroll_metrics(&self, target: ScrollTarget) -> Option<crate::ui::ScrollMetrics> {
+        let view = match target {
             ScrollTarget::Editor(id) => {
                 let doc = self.editor.active().filter(|d| d.id == id)?;
-                let lh = self.fonts.line_height;
-                (
-                    (doc.scroll_line as f32) * lh,
-                    self.max_scroll_line() as f32 * lh,
-                    self.layout.text.h,
-                )
+                let pos = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
+                crate::ui::ScrollViewport::new(self.scroll_track(), self.content_height(), pos)
             }
-            ScrollTarget::Markdown | ScrollTarget::Tree | ScrollTarget::Outline => {
-                let pos = self.pane_scroll(target)?;
-                let height = match target {
-                    ScrollTarget::Tree => self.layout.tree.h,
-                    ScrollTarget::Markdown => self.preview.markdown.area.h,
-                    _ => self.layout.editor.h,
-                };
-                (pos, self.pane_max(target), height)
+            ScrollTarget::Markdown if self.preview.markdown.doc.is_some() => {
+                self.markdown_viewport()
             }
+            ScrollTarget::Tree => self.sidebar_viewport(),
+            ScrollTarget::Outline => self.outline_viewport(self.layout.outline),
             _ => return None,
         };
-        (max > 0.0 && height >= 24.0 && (height + max).is_finite()).then_some((scroll, max, height))
+        let m = view.metrics();
+        (m.can_scroll() && m.viewport >= 24.0 && m.content.is_finite()).then_some(m)
     }
 
     pub(super) fn can_stretch(&self) -> bool {
@@ -83,92 +130,88 @@ impl App {
             && self.animations_on()
     }
 
-    pub(super) fn elastic_delta(&mut self, target: ScrollTarget, dy: f32) -> f32 {
-        // 真实的 macOS 窗口只用原生弹性，无法取得手势时按普通滚轮处理。
+    /// 返回交给普通滚动的剩余位移。原生视图接管事件后由系统回调决定位置。
+    pub(super) fn vertical_delta(&mut self, target: ScrollTarget, dy: f32) -> Option<f32> {
         #[cfg(target_os = "macos")]
         if self.window.handle.is_some() {
-            return dy;
+            return (!self.forward_scroll(target, dy)).then_some(dy);
         }
+        Some(self.spring_delta(target, dy))
+    }
+
+    fn spring_delta(&mut self, target: ScrollTarget, dy: f32) -> f32 {
         if dy == 0.0 || !dy.is_finite() {
             return 0.0;
         }
-        let Some((scroll, max, height)) = self.scroll_range(target) else {
-            self.scroll.wheel.pull = None;
+        let previous = std::mem::take(&mut self.scroll.wheel.driver);
+        let Some(metrics) = self.scroll_metrics(target) else {
             return dy;
         };
-        if (self.scroll.wheel.pull.is_none() && (0.0..=max).contains(&(scroll - dy)))
+        let now = Instant::now();
+        let owner = Owner::of(self, target);
+        let offset = match previous {
+            ScrollDriver::Spring(pull) if pull.owner == owner => pull.position(now),
+            _ => 0.0,
+        };
+        if (offset == 0.0 && (0.0..=metrics.max_offset()).contains(&(metrics.offset - dy)))
             || !self.can_stretch()
         {
-            self.scroll.wheel.pull = None;
             return dy;
         }
-        let now = Instant::now();
-        let offset = self.current_pull(target).map_or(0.0, |p| p.position(now));
-        let limit = (height * 0.14).min(if target == ScrollTarget::Tree {
+        let limit = (metrics.viewport * 0.14).min(if target == ScrollTarget::Tree {
             64.0
         } else {
             96.0
         });
-        let (delta, next) = pull_delta(scroll.clamp(0.0, max), max, offset, dy, limit);
-        self.scroll.wheel.pull = (next.abs() > 0.01).then_some(Pull {
-            target,
-            pane: self.editor.panes.focused,
-            doc: self.editor.active().map(|doc| doc.id),
-            offset: next,
-            shown: next.round(),
-            release: now + IDLE,
-        });
+        let (delta, next) = pull_delta(metrics.offset, metrics.max_offset(), offset, dy, limit);
+        if next.abs() > 0.01 {
+            self.scroll.wheel.driver = ScrollDriver::Spring(Pull {
+                owner,
+                offset: next,
+                shown: next.round(),
+                release: now + IDLE,
+            });
+        }
         delta
     }
 
-    fn current_pull(&self, target: ScrollTarget) -> Option<Pull> {
-        self.scroll.wheel.pull.filter(|p| {
-            p.target == target
-                && (target == ScrollTarget::Tree
-                    || (p.pane == self.editor.panes.focused
-                        && p.doc == self.editor.active().map(|doc| doc.id)))
-        })
-    }
-
     pub(in crate::app) fn cancel_elastic(&mut self) -> bool {
-        let changed = self.scroll.wheel.pull.take().is_some();
-        #[cfg(target_os = "macos")]
-        if let Some(session) = self.scroll.wheel.native.take() {
-            return changed || session.track.offset != 0.0;
-        }
+        let changed = self.stretched();
+        self.scroll.wheel.driver = ScrollDriver::Idle;
         changed
     }
 
     pub(in crate::app) fn stretched(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self
-            .scroll
+        self.scroll
             .wheel
-            .native
-            .as_ref()
-            .is_some_and(|s| s.track.offset != 0.0)
-        {
-            return true;
-        }
-        self.scroll.wheel.pull.is_some()
+            .displacement()
+            .is_some_and(|(_, dy)| dy != 0.0)
     }
 
-    pub(crate) fn edge_offset(&self, target: ScrollTarget) -> f32 {
-        #[cfg(target_os = "macos")]
-        if let Some(s) = &self.scroll.wheel.native
-            && s.track.target == target
-            && s.track.matches(self)
-        {
-            return s.track.offset;
-        }
-        self.current_pull(target).map_or(0.0, |p| p.shown)
+    pub(in crate::app) fn edge_offset(&self, target: ScrollTarget) -> f32 {
+        self.scroll
+            .wheel
+            .displacement()
+            .filter(|(owner, _)| *owner == Owner::of(self, target))
+            .map_or(0.0, |(_, dy)| dy)
     }
 
-    pub(in crate::app) fn settle_pull(&mut self) {
-        if let Some(pull) = &mut self.scroll.wheel.pull {
-            pull.shown = pull.position(Instant::now()).round();
-            if pull.shown == 0.0 || !self.animations_on() {
-                self.scroll.wheel.pull = None;
+    pub(in crate::app) fn sample_scroll_driver(&mut self) {
+        match &mut self.scroll.wheel.driver {
+            ScrollDriver::Idle => {}
+            #[cfg(target_os = "macos")]
+            ScrollDriver::Native(_) => self.sample_native_scroll(),
+            ScrollDriver::Spring(pull) => {
+                let before = pull.shown;
+                let target = pull.owner.target();
+                pull.shown = pull.position(Instant::now()).round();
+                let changed = pull.shown != before;
+                if pull.shown == 0.0 || !self.animations_on() {
+                    self.scroll.wheel.driver = ScrollDriver::Idle;
+                }
+                if changed {
+                    self.refresh_scroll_hover(target);
+                }
             }
         }
     }

@@ -462,32 +462,30 @@ impl App {
         self.panels.sidebar.flat_notes.invalidate();
     }
 
-    pub(crate) fn flat_notes_max_scroll(&self) -> f32 {
-        (self.panels.sidebar.flat_notes.content_height() - self.layout.tree.h).max(0.0)
+    pub(crate) fn flat_notes_has_scrollbar(&self) -> bool {
+        self.sidebar_flat_list() && self.flat_viewport().metrics().can_scroll()
     }
 
-    pub(crate) fn flat_notes_has_scrollbar(&self) -> bool {
-        self.sidebar_flat_list() && self.flat_notes_max_scroll() > 0.0
+    pub(crate) fn flat_viewport(&self) -> crate::ui::ScrollViewport {
+        let notes = &self.panels.sidebar.flat_notes;
+        self.scroll_viewport(
+            ScrollTarget::Tree,
+            self.layout.tree,
+            notes.content_height(),
+            notes.scroll,
+        )
     }
 
     pub(crate) fn flat_row_at(&self, y: f32) -> Option<usize> {
-        let tree = self.layout.tree;
-        if !tree.contains(tree.x, y) {
-            return None;
-        }
-        let y_in = y - tree.y + crate::layout::drawn_scroll(self.panels.sidebar.flat_notes.scroll)
-            - self.edge_offset(crate::app::ScrollTarget::Tree);
-        if y_in < 0.0 {
-            return None;
-        }
-        let index = (y_in / super::flat_list::FLAT_ROW) as usize;
-        (index < self.panels.sidebar.flat_notes.items.len()).then_some(index)
+        self.flat_viewport().row_at(
+            y,
+            super::flat_list::FLAT_ROW,
+            self.panels.sidebar.flat_notes.items.len(),
+        )
     }
 
     pub(crate) fn clamp_flat_scroll(&mut self) {
-        let max = self.flat_notes_max_scroll();
-        self.panels.sidebar.flat_notes.scroll =
-            self.panels.sidebar.flat_notes.scroll.clamp(0.0, max);
+        self.panels.sidebar.flat_notes.scroll = self.flat_viewport().metrics().offset;
     }
 
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {

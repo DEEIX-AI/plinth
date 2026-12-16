@@ -54,7 +54,7 @@ pub(crate) struct ScrollView {
 }
 
 impl ScrollView {
-    pub(crate) fn new(window: &Arc<Window>, height: f32, max: f32, y: f32) -> Option<Self> {
+    pub(crate) fn new(window: &Arc<Window>, metrics: crate::ui::ScrollMetrics) -> Option<Self> {
         let parent = ns_view(window)?;
         let document = document_class()?;
         let frame = |h: f32| CGRect::new(CGPoint::ZERO, CGSize::new(1.0, f64::from(h)));
@@ -62,9 +62,10 @@ impl ScrollView {
         // NSScrollView 持有空文档；hidden 排除命中测试和可见绘制。
         unsafe {
             let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSScrollView), alloc];
-            let view: Retained<AnyObject> = msg_send![alloc, initWithFrame: frame(height)];
+            let view: Retained<AnyObject> =
+                msg_send![alloc, initWithFrame: frame(metrics.viewport)];
             let alloc: objc2::rc::Allocated<AnyObject> = msg_send![document, alloc];
-            let doc: Retained<AnyObject> = msg_send![alloc, initWithFrame: frame(height + max)];
+            let doc: Retained<AnyObject> = msg_send![alloc, initWithFrame: frame(metrics.content)];
             let () = msg_send![&*view, setHidden: true];
             let () = msg_send![&*view, setDrawsBackground: false];
             // Plinth 已扣除标题栏高度，不能再让 AppKit 加一份顶部安全区。
@@ -85,7 +86,7 @@ impl ScrollView {
                     }
                 })?;
             let () = msg_send![parent, addSubview: &*view];
-            let () = msg_send![&*clip, scrollToPoint: CGPoint::new(0.0, f64::from(y))];
+            let () = msg_send![&*clip, scrollToPoint: CGPoint::new(0.0, f64::from(metrics.offset))];
             Some(Self {
                 view,
                 clip,

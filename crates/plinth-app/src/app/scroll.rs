@@ -14,6 +14,7 @@ pub(crate) mod glide;
 #[cfg(target_os = "macos")]
 mod native;
 pub(crate) mod target;
+mod viewport;
 pub(crate) mod wheel;
 
 pub use editor::ScrollGlide;

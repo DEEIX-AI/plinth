@@ -725,23 +725,28 @@ impl App {
         }
     }
 
-    /// 返回结果列表的最大滚动位置（逻辑像素）。
+    /// 笔记列表的标题和匹配行高度不同，所有操作都使用排版后的总高度。
+    pub(crate) fn results_viewport(&self) -> crate::ui::ScrollViewport {
+        let state = &self.panels.global;
+        crate::ui::ScrollViewport::new(
+            self.panel_parts().results,
+            state.content_height,
+            state.scroll,
+        )
+    }
+
     pub(in crate::app) fn results_max_scroll(&self) -> f32 {
-        (self.panels.global.content_height - self.panel_parts().results.h).max(0.0)
+        self.results_viewport().metrics().max_offset()
     }
 
     fn clamp_results_scroll(&mut self) {
-        self.panels.global.scroll = self
-            .panels
-            .global
-            .scroll
-            .clamp(0.0, self.results_max_scroll());
+        self.panels.global.scroll = self.results_viewport().metrics().offset;
     }
 
     /// 返回窗口纵坐标 `y`（逻辑像素）处的结果行序号；没有对应的行时返回 `None`。
     pub(in crate::app) fn result_row_at(&self, y: f32) -> Option<usize> {
-        let results = self.panel_parts().results;
-        let y_in = y - results.y + self.panels.global.scroll;
+        let view = self.results_viewport();
+        let y_in = view.content_y(y);
         if y_in < 0.0 {
             return None;
         }
@@ -752,9 +757,7 @@ impl App {
             let (top, h) = layout[index];
             return (y_in < top + h).then_some(index);
         }
-        let index = (y_in / TREE_ROW).floor();
-        (index >= 0.0 && (index as usize) < self.panels.global.rows().len())
-            .then_some(index as usize)
+        view.row_at(y, TREE_ROW, self.panels.global.rows().len())
     }
 
     /// 返回第 `index` 个结果行的「替换」（替换行展开时才有）和「从结果中移除」按钮：写全名的
@@ -787,10 +790,9 @@ impl App {
 
     /// 返回第 `index` 个结果行在窗口中的矩形。
     pub(crate) fn result_row_rect(&self, index: usize) -> Rect {
-        let results = self.panel_parts().results;
+        let view = self.results_viewport();
         let (top, h) = self.panels.global.row_span(index);
-        let y = results.y + top - self.panels.global.scroll;
-        Rect::new(results.x, y, results.w, h)
+        Rect::new(view.clip().x, view.screen_y(top), view.clip().w, h)
     }
 
     /// 滚动结果列表，使第 `index` 个结果行进入可见范围。

@@ -662,9 +662,11 @@ impl App {
         } else {
             0.0
         };
-        let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-        let scroll = (self.panels.tree.scroll + push / row_height * EDGE_SPEED)
-            .clamp(0.0, self.tree_max_scroll(rows));
+        let scroll = self
+            .tree_rows()
+            .view
+            .metrics()
+            .scroll_by(push / row_height * EDGE_SPEED);
         if scroll != self.panels.tree.scroll {
             self.panels.tree.scroll = scroll;
             // 文件树滚动后，鼠标下方的行改变，需要重新计算放置目标。

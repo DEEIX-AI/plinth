@@ -431,6 +431,26 @@ fn sidebar_thumb(frame: &mut Frame<'_>, p: &Palette, track: Rect, thumb: Rect, l
     );
 }
 
+/// 只让内容参与越界位移，滑块和上下边缘遮罩始终按合法滚动位置绘制。
+pub(in crate::view) fn draw_viewport_scrollbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: ScrollArea,
+    owner: u64,
+    view: crate::ui::ScrollViewport,
+) {
+    let metrics = view.metrics();
+    draw_scrollbar(
+        app,
+        frame,
+        area,
+        owner,
+        view.clip(),
+        metrics.offset,
+        metrics.content,
+    );
+}
+
 /// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
 ///
 /// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。

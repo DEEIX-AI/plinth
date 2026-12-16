@@ -27,11 +27,8 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let logical_scroll = drawn_scroll(app.panels.sidebar.flat_notes.scroll);
-    let scroll = logical_scroll - app.edge_offset(crate::app::ScrollTarget::Tree);
-    let content = app.panels.sidebar.flat_notes.content_height();
-    let first = (scroll / FLAT_ROW).floor().max(0.0) as usize;
-    let visible = (tree.h / FLAT_ROW).ceil() as usize + 1;
+    let view = app.flat_viewport();
+    let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 3.0);
     let active_path = app
         .editor
         .active()
@@ -75,12 +72,11 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     });
     if let Some(idx) = active_slot {
         let content_y = idx as f32 * FLAT_ROW;
-        let row = Rect::new(tree.x, tree.y + content_y - scroll, tree.w, FLAT_ROW);
         let mut pill = app.motion.sidebar_pill.get();
         let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
         // 与树形视图共享动画状态，切换模式时直接就位。
         let key = (total as u64) | sheet_bit | (1 << 62);
-        let moving_card = pill.step_row(key, content_y, row.inset(8.0, 3.0), app.animations_on());
+        let moving_card = pill.step_row(key, content_y, card_at(idx), app.animations_on());
         app.motion.sidebar_pill.set(pill);
         frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
         frame.rect_clipped(
@@ -100,25 +96,12 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         app.motion.sidebar_pill.set(pill);
     }
 
-    for i in first..(first + visible).min(total) {
+    for i in view.visible_rows(FLAT_ROW, total) {
         let item = &app.panels.sidebar.flat_notes.items[i];
-        let row = Rect::new(
-            tree.x,
-            tree.y + i as f32 * FLAT_ROW - scroll,
-            tree.w,
-            FLAT_ROW,
-        );
-        if row.bottom() <= tree.y || row.y >= tree.bottom() {
-            continue;
-        }
+        let row = view.row(i, FLAT_ROW);
         let selected = active_path.is_some_and(|path| path == item.path.as_path());
         let hovered = hovered_index == Some(i);
-        let card = Rect::new(
-            tree.x + 8.0,
-            row.y + 3.0,
-            (tree.w - 16.0).max(0.0),
-            FLAT_ROW - 6.0,
-        );
+        let card = card_at(i);
         if selected {
             if app.focus == crate::app::Focus::Tree {
                 let ring = card.inset(0.625, 0.625);
@@ -285,13 +268,5 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    draw_scrollbar(
-        app,
-        frame,
-        ScrollArea::Tree,
-        0,
-        tree,
-        logical_scroll,
-        content,
-    );
+    draw_viewport_scrollbar(app, frame, ScrollArea::Tree, 0, view);
 }

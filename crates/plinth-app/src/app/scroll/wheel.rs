@@ -109,9 +109,7 @@ impl WheelGlide {
 /// 滚轮与触控板滚动的状态。
 #[derive(Default)]
 pub struct Wheel {
-    #[cfg(target_os = "macos")]
-    pub(super) native: Option<super::native::NativeSession>,
-    pub(in crate::app) pull: Option<super::elastic::Pull>,
+    pub(super) driver: super::elastic::ScrollDriver,
     /// 鼠标滚轮滚动的过渡状态；没有进行中的过渡时为 `None`。
     pub(crate) glide: Option<WheelGlide>,
     /// 上一次鼠标滚轮整格滚动的时刻，用于按两格的间隔确定过渡时长。
@@ -209,13 +207,15 @@ impl App {
         self.settle_glide_of(target);
         self.scroll.fling = None;
         let vertical = gesture && !line && axis == Axis::Vertical;
-        #[cfg(target_os = "macos")]
-        if vertical && self.forward_scroll(target, dy) {
-            return;
-        }
-        if !vertical {
+        let dy = if vertical {
+            let Some(delta) = self.vertical_delta(target, dy) else {
+                return;
+            };
+            delta
+        } else {
             self.cancel_elastic();
-        }
+            dy
+        };
         let glide = self
             .wheel_glides(delta)
             .then(|| self.next_wheel_glide())
@@ -225,11 +225,6 @@ impl App {
             Some(clock) => self.start_wheel_glide((dx, dy), clock),
             None => {
                 let shift = self.wheel_shift(dx, line);
-                let dy = if vertical {
-                    self.elastic_delta(target, dy)
-                } else {
-                    dy
-                };
                 self.scroll_target_by(target, origin, shift, (dx, dy));
             }
         }
