@@ -712,6 +712,48 @@ fn finish_card_matches_shadow_under_opaque_rounded_card() {
 }
 
 #[test]
+fn joined_tab_shadow_matches_full_width_drawing_through_clips() {
+    let (w, h) = (460, 180);
+    let background = 0xfff3_f3f4;
+    let card = IRect::new(12, 88, 430, 70);
+    let shadow = RawShadow {
+        blur: 9.5,
+        offset_y: -2.5,
+        color: 0x9000_0000,
+        alpha: 144.0,
+    };
+    // 透明层把卡片上缘的计算范围扩到整幅图，作为逐像素的全宽对照。
+    let reference = RawShadow {
+        offset_y: -(h as f32),
+        alpha: 0.0,
+        ..shadow
+    };
+    for x0 in [card.x0, 180, card.x1 - 100] {
+        let tab = RawJoinedTab {
+            x0,
+            x1: x0 + 100,
+            y0: 16,
+            top_r: 8.0,
+            flare_r: 18.5,
+        };
+        let render = |layers: &[RawShadow], clip| {
+            let mut pixels = vec![background; w * h];
+            canvas(&mut pixels, w, h).finish_card(card, 12.0, background, Some(tab), layers, clip);
+            pixels
+        };
+        for clip in [
+            ALL,
+            IRect::new(120, 5, 80, 130),
+            IRect::new(400, 10, 37, 40),
+        ] {
+            let expected = render(&[shadow, reference], clip);
+            let actual = render(&[shadow], clip);
+            assert!(actual == expected, "tab x={x0}, clip={clip:?}");
+        }
+    }
+}
+
+#[test]
 fn finish_card_with_joined_tab_keeps_tab_and_flares_clean() {
     let (w, h) = (180usize, 140usize);
     let outer_bg = 0xfff3_f3f4u32;

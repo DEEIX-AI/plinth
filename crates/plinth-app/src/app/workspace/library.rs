@@ -314,8 +314,9 @@ impl Library {
             || self.transition.is_some()
     }
 
-    pub(in crate::app) fn settle_animations(&mut self) {
-        if self.transition.as_ref().is_some_and(FolderTransition::done) {
+    pub(in crate::app) fn settle_animations(&mut self, shown: bool) {
+        // 等待中的过渡只有在绘制卡片网格时才会启动。提前离开网格时直接释放快照。
+        if !shown || self.transition.as_ref().is_some_and(FolderTransition::done) {
             self.transition = None;
         }
     }

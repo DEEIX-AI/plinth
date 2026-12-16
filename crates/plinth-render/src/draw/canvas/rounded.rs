@@ -541,9 +541,21 @@ impl Canvas<'_> {
                         }
                     }
                 }
-            } else if y < card.y0 && shape.joined.is_some() {
-                for (i, p) in self.span(y, v.x0, v.x1).iter_mut().enumerate() {
-                    let px = (v.x0 + i as i32) as f32 + 0.5;
+            } else if y < card.y0
+                && let Some(tab) = shape.joined
+            {
+                // 高于卡片阴影的行只可能受到标签及其反圆角的影响，跳过顶栏其余像素。
+                let (start, end) = if y < card.y0 - top_spread {
+                    let margin = side_spread.max(tab.flare_r.ceil() as i32 + 1);
+                    (v.x0.max(tab.x0 - margin), v.x1.min(tab.x1 + margin))
+                } else {
+                    (v.x0, v.x1)
+                };
+                if start >= end {
+                    continue;
+                }
+                for (i, p) in self.span(y, start, end).iter_mut().enumerate() {
+                    let px = (start + i as i32) as f32 + 0.5;
                     let cov =
                         ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0) * 255.0) as u32;
                     if cov > 0 {

@@ -350,7 +350,7 @@ impl App {
         self.panels.global.names.settle();
         settle(&mut self.panels.outline.popover_motion, |m| m.1);
         self.preview.markdown.settle_animations();
-        self.library.settle_animations();
+        self.library.settle_animations(self.library_shown());
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
         settle(&mut self.motion.fold_motion, |m| m.clock);
@@ -471,14 +471,9 @@ impl App {
     pub(crate) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
-            || (self
-                .hits
-                .cloud_badges
-                .iter()
-                .any(|(badge, status)| badge.w > 0.0 && badge.h > 0.0 && status.transferring())
-                && self.animations_on())
-            || self.library.animating()
-            || (self.library_shown() && self.library.loading_visual() && self.animations_on())
+            || (self.library_shown()
+                && (self.library.animating()
+                    || (self.library.loading_visual() && self.animations_on())))
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()
             || self.panels.outline.popover_motion.is_some()

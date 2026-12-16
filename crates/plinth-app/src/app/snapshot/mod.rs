@@ -47,8 +47,8 @@ const SCALE: f32 = 2.0;
 ///
 /// 内容固定为一组覆盖常见情形的文件：普通文本、名字很长的文件（文件树里放不下，用于截短与
 /// 悬停展开）、几种按名字识别图标的文件、`src` 子目录，以及含 NUL 字节的 `data.bin`（按二进制
-/// 打开）。进程号放在上一级目录名中，`name` 对应的目录名不含进程号：该目录名会绘制到项目名和
-/// 状态栏里，不含进程号才能让不同次运行的截图逐像素一致。
+/// 打开）。每个测试线程独占上级目录，避免清理时删掉其他线程正在创建的目录。
+/// 画面中的项目名仍只用 `name`，保持截图一致。
 struct ScratchDirs(Vec<(PathBuf, PathBuf)>);
 
 impl Drop for ScratchDirs {
@@ -66,7 +66,11 @@ std::thread_local! {
 }
 
 pub(super) fn sample_folder(name: &str) -> PathBuf {
-    let parent = std::env::temp_dir().join(format!("plinth-snapshot-{}", std::process::id()));
+    let parent = std::env::temp_dir().join(format!(
+        "plinth-snapshot-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
