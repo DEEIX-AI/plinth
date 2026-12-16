@@ -656,7 +656,13 @@ impl App {
             let sample = self.focus == Focus::FontSample;
             match &event.logical_key {
                 Key::Named(NamedKey::Tab) => {
-                    self.focus = if sample {
+                    self.focus = if self
+                        .settings
+                        .font_subpage()
+                        .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
+                    {
+                        Focus::Settings
+                    } else if sample {
                         Focus::FontSearch
                     } else {
                         Focus::FontSample

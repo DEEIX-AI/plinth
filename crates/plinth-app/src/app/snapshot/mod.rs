@@ -413,6 +413,21 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .search_clear
             .unwrap(),
+        SettingsPart::FontTab(tab) => {
+            layout.font_subpage_layout.as_ref().unwrap().tab_rects[tab as usize]
+        }
+        SettingsPart::FontPackageAction(idx) => {
+            let row = layout
+                .font_subpage_layout
+                .as_ref()
+                .unwrap()
+                .catalog_rows
+                .iter()
+                .find(|(i, _)| *i == idx)
+                .unwrap()
+                .1;
+            crate::layout::FontSubpageLayout::package_button(row)
+        }
         SettingsPart::FontCatalogRefresh => layout.font_subpage_layout.as_ref().unwrap().refresh,
         SettingsPart::FontCatalogFilter(f) => {
             layout

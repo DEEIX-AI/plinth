@@ -1453,3 +1453,71 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
         assert!(app.active_font_chain().is_empty());
     }
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn font_library_online_is_browsable_offline() {
+    use crate::app::settings::{FontFilter, FontTab};
+    use crate::font_library::{Failure, PACKAGES, Status};
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    let side = crate::theme::SETTINGS_W;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(side, side, SCALE);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::UiFont);
+    let original = app.active_font_chain();
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Online));
+    let rows = app.filtered_catalog_indices();
+    assert_eq!(rows.len(), PACKAGES.len());
+    let layout = app.settings_layout().font_subpage_layout.unwrap();
+    let (first, row) = layout.catalog_rows[0];
+    let b = crate::layout::FontSubpageLayout::package_button(row);
+    assert_eq!(
+        layout.part_at(b.x + 5., b.y + 5.),
+        Some(SettingsPart::FontPackageAction(first))
+    );
+    assert_eq!(
+        layout.part_at(layout.sample.x + 5., layout.sample.y + 5.),
+        None
+    );
+    shoot(&mut app, "font-online");
+    {
+        let mut library = app.link.shared.font_library.borrow_mut();
+        library.transfers.insert(rows[0], Status::Progress(46));
+        library
+            .transfers
+            .insert(rows[1], Status::Failed(Failure::Network));
+    }
+    shoot(&mut app, "font-online-progress");
+    app.font_subpage_set_filter(FontFilter::Pixel);
+    assert_eq!(app.filtered_catalog_indices().len(), 2);
+    app.font_subpage_set_filter(FontFilter::Monospace);
+    assert_eq!(app.filtered_catalog_indices().len(), 1);
+    app.font_subpage_set_filter(FontFilter::All);
+    app.settings
+        .font_subpage_mut()
+        .unwrap()
+        .search
+        .set_text("更纱黑体");
+    let matches = app.filtered_catalog_indices();
+    assert!(
+        matches
+            .iter()
+            .any(|&idx| PACKAGES[idx].family == "Sarasa Mono SC")
+    );
+    app.font_subpage_submit_custom();
+    assert_eq!(app.active_font_chain(), original);
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Downloaded));
+    assert!(app.filtered_catalog_indices().is_empty());
+    shoot(&mut app, "font-downloaded-empty");
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Local));
+    assert_eq!(
+        app.filtered_catalog_indices().len(),
+        plinth_render::installed_fonts().len()
+    );
+}

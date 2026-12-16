@@ -25,7 +25,7 @@ pub(crate) mod themes;
 mod toggles;
 mod typography;
 
-pub use font_subpage::{FontFacet, FontFilter, FontSubpageState, missing_count};
+pub use font_subpage::{FontFacet, FontFilter, FontSubpageState, FontTab, missing_count};
 pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
 pub use theme_studio::{ThemeStudioPart, ThemeStudioState};

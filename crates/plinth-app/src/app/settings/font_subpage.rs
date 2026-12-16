@@ -13,9 +13,11 @@ use crate::layout::Setting;
 pub const MAX_FONT_CHAIN: usize = 16;
 
 mod catalog;
+mod online;
 mod recommendations;
 pub use catalog::{FontFacet, FontFilter, missing_count};
 use catalog::{FontFilters, Profile};
+pub use online::FontTab;
 
 /// 限制每行并排比较的样本，避免粘贴全文时对整个字库重复排版。
 pub const SAMPLE_LIMIT: usize = 64;
@@ -34,6 +36,7 @@ pub struct FontSubpageState {
     pub sample: TextField,
     /// 展开已选字体时记住列表位置，收起时回到刚才比较的位置。
     pub chain_return_scroll: Option<f32>,
+    pub tab: FontTab,
     pub filters: FontFilters,
     pub profiles: Vec<Profile>,
     pub custom_error: Option<String>,
@@ -52,6 +55,7 @@ impl FontSubpageState {
             return_scroll,
             return_selected,
             search: TextField::with_text("", false),
+            tab: FontTab::Local,
             filters,
             sample: TextField::with_text("", false),
             chain_return_scroll: None,
@@ -427,6 +431,11 @@ impl App {
         let Some(sub) = self.settings.font_subpage() else {
             return;
         };
+        if sub.tab == FontTab::Online {
+            self.focus = Focus::Settings;
+            self.request_redraw();
+            return;
+        }
         let raw = sub.search.text().trim().to_owned();
         if raw.is_empty() {
             return;
@@ -598,11 +607,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前筛选条件和搜索词返回匹配的 [`installed_fonts`] 下标列表。
+    /// 按当前筛选条件和搜索词返回下标。在线页查内置清单，其余页查已安装字族。
     pub(crate) fn filtered_catalog_indices(&self) -> Vec<usize> {
         let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
+        if sub.tab == FontTab::Online {
+            return sub.online_indices();
+        }
+        let library = self.link.shared.font_library.borrow();
         let query = sub.search.text();
         let fonts = installed_fonts();
         let sample = sub.specimen();
@@ -611,7 +624,9 @@ impl App {
             .zip(&sub.profiles)
             .enumerate()
             .filter(|(_, (font, profile))| {
-                font.matches_query(query) && sub.filters.matches(profile, font, sample)
+                (sub.tab != FontTab::Downloaded || library.package_for(&font.name).is_some())
+                    && font.matches_query(query)
+                    && sub.filters.matches(profile, font, sample)
             })
             .map(|(idx, _)| idx)
             .collect::<Vec<_>>();

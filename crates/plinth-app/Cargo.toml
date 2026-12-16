@@ -37,6 +37,7 @@ roxmltree.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2.workspace = true
 arboard.workspace = true
 notify.workspace = true
 

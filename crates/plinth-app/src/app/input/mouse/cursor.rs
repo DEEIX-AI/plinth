@@ -290,6 +290,8 @@ impl App {
                     | SettingsPart::FontSampleClear
                     | SettingsPart::FontFacet(_)
                     | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontTab(_)
+                    | SettingsPart::FontPackageAction(_)
                     | SettingsPart::FontCatalogRefresh
                     | SettingsPart::FontCatalogFilter(_)
                     | SettingsPart::FontCatalogRow(_),

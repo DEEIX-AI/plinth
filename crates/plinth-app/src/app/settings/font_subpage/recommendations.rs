@@ -96,7 +96,7 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
         &[Interface, Heading, Round],
     ),
     (
-        &["源ノ角ゴシック", "Source Han Sans JP"],
+        &["源ノ角ゴシック", "Source Han Sans JP", "Source Han Sans"],
         &[Interface, Reading],
     ),
     (
@@ -108,7 +108,7 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
         &[Reading, Interface, Legible],
     ),
     (
-        &["源ノ明朝", "Source Han Serif JP"],
+        &["源ノ明朝", "Source Han Serif JP", "Source Han Serif"],
         &[Reading, Heading, Book],
     ),
     (
@@ -122,11 +122,14 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
     (&["애플명조", "AppleMyungjo"], &[Reading, Heading, Book]),
     (&["애플고딕", "AppleGothic"], &[Interface, Reading]),
     (&["프리텐다드", "Pretendard"], &[Interface, Reading]),
-    (&["본고딕", "Source Han Sans KR"], &[Interface, Reading]),
+    (
+        &["본고딕", "Source Han Sans KR", "Source Han Sans K"],
+        &[Interface, Reading],
+    ),
     (&["사라사 고딕 K", "Sarasa Gothic K"], &[Interface, Reading]),
     (&["나눔고딕", "Nanum Gothic"], &[Reading, Interface]),
     (
-        &["본명조", "Source Han Serif KR"],
+        &["본명조", "Source Han Serif KR", "Source Han Serif K"],
         &[Reading, Heading, Book],
     ),
     (&["나눔명조", "Nanum Myeongjo"], &[Reading, Heading, Book]),
@@ -141,11 +144,19 @@ const PICKS: &[(&[&str], &[FontFilter])] = &[
     (&["D2Coding"], &[Code, Terminal, Legible]),
     (&["사라사 고딕 등폭 K", "Sarasa Mono K"], &[Code, Terminal]),
     (
-        &["缝合像素 12px · 比例", "Fusion Pixel 12px Proportional"],
+        &[
+            "缝合像素 12px · 比例",
+            "Fusion Pixel 12px Proportional",
+            "Fusion Pixel 12px Prop zh-Hans",
+        ],
         &[Heading, Pixel],
     ),
     (
-        &["缝合像素 12px · 等宽", "Fusion Pixel 12px Monospaced"],
+        &[
+            "缝合像素 12px · 等宽",
+            "Fusion Pixel 12px Monospaced",
+            "Fusion Pixel 12px Mono zh-Hans",
+        ],
         &[Heading, Code, Pixel],
     ),
     (

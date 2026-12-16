@@ -1,7 +1,7 @@
 //! 外观与主题工作室共用的字体链、试排和字库筛选布局。
 
 use super::*;
-use crate::app::settings::{FontFacet, FontFilter, FontSubpageState};
+use crate::app::settings::{FontFacet, FontFilter, FontSubpageState, FontTab};
 use plinth_i18n::t;
 
 /// 顶部实时合成效果预览头高度（仅在已配置自定义字体时展开）。
@@ -45,6 +45,9 @@ pub struct FontSubpageLayout {
     pub chain_separators: Vec<Rect>,
     /// 统一已安装字库容器卡片（搜索、试排、多维筛选与结果）。
     pub catalog_card: Rect,
+    pub tab: FontTab,
+    pub tab_track: Rect,
+    pub tab_rects: Vec<Rect>,
     pub search: Rect,
     pub search_clear: Option<Rect>,
     pub refresh: Rect,
@@ -55,7 +58,7 @@ pub struct FontSubpageLayout {
     pub filter_rects: Vec<(FontFilter, Rect)>,
     pub custom_error_rect: Option<Rect>,
     pub catalog_toolbar_sep: Rect,
-    /// `(installed_fonts 下标, 行矩形)`。
+    /// 本机和已下载页使用字族下标，在线页使用清单下标。
     pub catalog_rows: Vec<(usize, Rect)>,
     pub catalog_separators: Vec<Rect>,
     pub content_h: f32,
@@ -81,32 +84,60 @@ impl FontSubpageLayout {
         let chain_summary = Rect::new(x, body.y + 2.0, group_w, SUMMARY_H);
         let mut y = chain_summary.bottom() + 6.0;
         let catalog_top = y;
-        let toolbar_y = y + TOOLBAR_PAD;
-        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
-        let refresh = Rect::new(
-            x + group_w - TOOLBAR_PAD - refresh_box_w,
-            toolbar_y,
-            refresh_box_w,
-            SETTINGS_CONTROL_H,
-        );
+        let tab = state.tab;
+        let mut toolbar_y = y + TOOLBAR_PAD;
         let search_x = x + TOOLBAR_PAD;
-        let search_w = (refresh.x - TOOLBAR_GAP - search_x).max(80.0);
+        let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
+        let tab_track = Rect::new(search_x, toolbar_y, width, SETTINGS_CONTROL_H);
+        let mut tab_rects = Vec::new();
+        if !crate::font_library::PACKAGES.is_empty() {
+            let cell = width / FontTab::ALL.len() as f32;
+            for i in 0..FontTab::ALL.len() {
+                tab_rects.push(Rect::new(
+                    search_x + i as f32 * cell,
+                    toolbar_y,
+                    cell,
+                    SETTINGS_CONTROL_H,
+                ));
+            }
+            toolbar_y = tab_track.bottom() + 8.0;
+        }
+        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
+        let refresh = if tab == FontTab::Local {
+            Rect::new(
+                x + group_w - TOOLBAR_PAD - refresh_box_w,
+                toolbar_y,
+                refresh_box_w,
+                SETTINGS_CONTROL_H,
+            )
+        } else {
+            Rect::default()
+        };
+        let search_w = if tab == FontTab::Local {
+            (refresh.x - TOOLBAR_GAP - search_x).max(80.0)
+        } else {
+            width
+        };
         let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
         let search_clear =
             (!state.search.text().is_empty()).then(|| search_clear_button(search, search.right()));
-        let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
         let sample = Rect::new(search_x, search.bottom() + 8.0, width, SETTINGS_CONTROL_H);
-        let sample_clear =
-            (!state.sample.text().is_empty()).then(|| search_clear_button(sample, sample.right()));
+        let sample_clear = (tab != FontTab::Online && !state.sample.text().is_empty())
+            .then(|| search_clear_button(sample, sample.right()));
         y = sample.bottom() + 10.0;
         let filters = &state.filters;
         // 下拉项始终由本机菜单或应用的浮层承载。六个触发按钮等分整行，
         // 窗口过窄时稳定地分成两行，不随当前选中的文案来回换行。
         let gap = FilterLine::GAP;
-        let columns = if width >= 438.0 { 6 } else { 3 };
+        let facets = if tab == FontTab::Local {
+            &FontFacet::ALL[..]
+        } else {
+            &FontFacet::ALL[..5]
+        };
+        let columns = if width >= 438.0 { facets.len() } else { 3 };
         let cell = ((width + gap) / columns as f32 - gap).max(0.0);
         let mut facet_rects = Vec::new();
-        for (i, facet) in FontFacet::ALL.into_iter().enumerate() {
+        for (i, &facet) in facets.iter().enumerate() {
             if i > 0 && i % columns == 0 {
                 y += FilterLine::HEIGHT + gap;
             }
@@ -120,6 +151,9 @@ impl FontSubpageLayout {
             FontFilter::Complete,
             FontFilter::All,
         ] {
+            if tab == FontTab::Online && filter == FontFilter::Complete {
+                continue;
+            }
             if filter != FontFilter::All || !filters.is_empty() {
                 filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
             }
@@ -224,6 +258,9 @@ impl FontSubpageLayout {
             chain_rows,
             chain_separators,
             catalog_card,
+            tab,
+            tab_track,
+            tab_rects,
             search,
             search_clear,
             refresh,
@@ -244,12 +281,24 @@ impl FontSubpageLayout {
         (self.content_h - self.scroll_body.h).max(0.0)
     }
 
+    pub fn package_button(row: Rect) -> Rect {
+        Rect::new(
+            row.right() - SETTINGS_INSET - 78.0,
+            row.y + (row.h - SETTINGS_CONTROL_H) * 0.5,
+            78.0,
+            SETTINGS_CONTROL_H,
+        )
+    }
+
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if !self.body.contains(x, y) {
             return None;
         }
         if self.has_chain && self.chain_summary.contains(x, y) {
             return Some(SettingsPart::FontChainToggle);
+        }
+        if let Some(i) = self.tab_rects.iter().position(|r| r.contains(x, y)) {
+            return Some(SettingsPart::FontTab(FontTab::ALL[i]));
         }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::FontCatalogSearchClear);
@@ -260,7 +309,7 @@ impl FontSubpageLayout {
         if self.sample_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::FontSampleClear);
         }
-        if self.sample.contains(x, y) {
+        if self.tab != FontTab::Online && self.sample.contains(x, y) {
             return Some(SettingsPart::FontSample);
         }
         if let Some(&(facet, _)) = self.facet_rects.iter().find(|(_, r)| r.contains(x, y)) {
@@ -294,8 +343,12 @@ impl FontSubpageLayout {
             }
             return None;
         }
-        if let Some(&(installed_idx, _)) = self.catalog_rows.iter().find(|(_, r)| r.contains(x, y))
+        if let Some(&(installed_idx, row)) =
+            self.catalog_rows.iter().find(|(_, r)| r.contains(x, y))
         {
+            if self.tab != FontTab::Local && Self::package_button(row).contains(x, y) {
+                return Some(SettingsPart::FontPackageAction(installed_idx));
+            }
             return Some(SettingsPart::FontCatalogRow(installed_idx));
         }
         None

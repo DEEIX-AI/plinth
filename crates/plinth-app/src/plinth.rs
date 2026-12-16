@@ -172,6 +172,7 @@ pub enum UpdateState {
 /// 同步（见 [`Plinth::sync_config`]）。
 #[derive(Debug, Default)]
 pub struct Shared {
+    pub(crate) font_library: RefCell<crate::font_library::Library>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
@@ -366,6 +367,11 @@ impl Plinth {
     /// 创建还没有窗口的应用；`proxy` 是事件循环的代理（测试中为 `None`），`template` 是新建
     /// 窗口用的（没有时不能新建窗口）。
     pub fn new(proxy: Option<EventLoopProxy<Envelope>>, template: Option<Template>) -> Plinth {
+        let shared = Rc::<Shared>::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        if proxy.is_some() {
+            shared.font_library.borrow_mut().restore();
+        }
         Plinth {
             proxy,
             windows: Vec::new(),
@@ -374,7 +380,7 @@ impl Plinth {
             menu_window: None,
             active: None,
             next_key: 0,
-            shared: Rc::default(),
+            shared,
             template,
             quitting: None,
             launches: None,

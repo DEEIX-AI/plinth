@@ -132,6 +132,8 @@ use crate::view;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTransfer(usize, crate::font_library::Change),
     /// 用户主题目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ThemeFilesChanged,

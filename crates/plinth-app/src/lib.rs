@@ -14,6 +14,7 @@ mod cli;
 mod crash;
 mod extensions;
 mod field;
+mod font_library;
 mod frame_log;
 mod icons;
 mod instance;

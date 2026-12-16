@@ -190,35 +190,66 @@ impl FontFamily {
     }
 }
 
-static FONTS: RwLock<Option<Arc<[FontFamily]>>> = RwLock::new(None);
+#[derive(Default)]
+struct Catalog {
+    system: Option<Arc<[FontFamily]>>,
+    application: Vec<FontFamily>,
+    combined: Option<Arc<[FontFamily]>>,
+}
+
+impl Catalog {
+    fn rebuild(&mut self) {
+        self.combined = self.system.as_ref().map(|fonts| {
+            if self.application.is_empty() {
+                return Arc::clone(fonts);
+            }
+            let mut all = fonts.to_vec();
+            all.extend_from_slice(&self.application);
+            sorted(all).into()
+        });
+    }
+}
+
+static FONTS: std::sync::LazyLock<RwLock<Catalog>> = std::sync::LazyLock::new(RwLock::default);
+
+/// 解析单个应用私有字体，使用与系统目录一模一样的字形、覆盖率和别名检查。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_application_font(path: &std::path::Path) -> Option<FontFamily> {
+    let mut font = scan(std::iter::once(&path.to_owned())).pop()?;
+    font.system = false;
+    Some(font)
+}
+
+/// 替换仅本进程可见的字库。保留系统字体的扫描结果和同名优先级。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_application_fonts(fonts: Vec<FontFamily>) {
+    let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    catalog.application = fonts;
+    catalog.rebuild();
+}
 
 /// 返回已安装的字族，按名字排序（不区分大小写）。
 ///
 /// 第一次调用时读取字体文件，字体多时耗时明显，应先在后台线程调用一次；之后直接返回缓存结果。
 /// 需要立即识别运行期间新安装的字体时，调用 [`refresh_installed_fonts`]。
 pub fn installed_fonts() -> Arc<[FontFamily]> {
-    if let Some(cached) = FONTS
+    if let Some(cached) = &FONTS
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
+        .combined
     {
         return Arc::clone(cached);
     }
-    let loaded: Arc<[FontFamily]> = sorted(list()).into();
-    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
-    if let Some(existing) = guard.as_ref() {
-        return Arc::clone(existing);
-    }
-    *guard = Some(Arc::clone(&loaded));
-    loaded
+    refresh_installed_fonts()
 }
 
-/// 重新扫描系统与用户字库并更新缓存。
+/// 重新扫描系统与用户字库。扫描期间新增或移除的应用字体由写锁内的合并保留。
 pub fn refresh_installed_fonts() -> Arc<[FontFamily]> {
-    let loaded: Arc<[FontFamily]> = sorted(list()).into();
-    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
-    *guard = Some(Arc::clone(&loaded));
-    loaded
+    let system = sorted(list()).into();
+    let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    catalog.system = Some(system);
+    catalog.rebuild();
+    catalog.combined.clone().unwrap_or_default()
 }
 
 /// 返回规范化后的名字与 `name` 相同的已安装字族在

@@ -161,6 +161,18 @@ impl FontFilters {
         }
     }
 
+    pub(super) fn matches_package(
+        &self,
+        tags: &[FontFilter],
+        uses: &[FontFilter],
+        role: FontFilter,
+    ) -> bool {
+        self.selected.iter().all(|&f| match f {
+            FontFilter::Recommended => uses.contains(&role),
+            _ => tags.contains(&f) || uses.contains(&f),
+        })
+    }
+
     pub fn matches(&self, profile: &Profile, font: &FontFamily, sample: &str) -> bool {
         self.selected.iter().all(|&filter| match filter {
             FontFilter::Complete => specimen_chars(sample).all(|c| font.covers(c)),
@@ -203,6 +215,16 @@ pub struct Profile {
     pub rank: Option<usize>,
 }
 
+pub(super) fn role(setting: Setting) -> FontFilter {
+    use FontFilter::*;
+    match setting {
+        Setting::UiFont => Interface,
+        Setting::HeadingFont => Heading,
+        Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont => Code,
+        _ => Reading,
+    }
+}
+
 impl Profile {
     pub fn style(&self) -> Option<FontFilter> {
         FontFacet::Style
@@ -229,12 +251,7 @@ impl Profile {
                 .filter(|(_, probe)| probe.chars().all(|c| font.covers(c)))
                 .map(|&(f, _)| f),
         );
-        let role = match setting {
-            Setting::UiFont => Interface,
-            Setting::HeadingFont => Heading,
-            Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont => Code,
-            _ => Reading,
-        };
+        let role = role(setting);
         let mut rank = None;
         let mut names = vec![key(&font.name)];
         names.extend(
