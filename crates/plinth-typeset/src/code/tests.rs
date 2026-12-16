@@ -311,6 +311,64 @@ fn huge_fenced_code_block_patch_preserves_line_numbers() {
 }
 
 #[test]
+fn focused_code_keeps_content_position_and_copy_without_container_indent() {
+    for source in [
+        "4. Run\n\n    ```bash\n    python3 工作台/a.py --check\n      echo ok\n    ```",
+        "- ```bash\n  python3 工作台/a.py --check\n    echo ok\n  ```",
+        ">  ```bash\n>  python3 工作台/a.py --check\n>    echo ok\n>  ```",
+        "  ```bash\n  python3 工作台/a.py --check\n    echo ok\n  ```",
+    ] {
+        let parsed = plinth_markdown::parse(source);
+        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let raw = Raw::new(
+            source.into(),
+            leaf.range.clone(),
+            leaf.range.end,
+            source.find("python3").unwrap(),
+            false,
+            None,
+        );
+        crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            let mut snapshot = |active: Option<&Raw>| {
+                let laid = cx.layout_block_with_options(
+                    &parsed.blocks[0],
+                    620.0,
+                    env,
+                    active,
+                    BlockLayoutOptions {
+                        code_toolbar: true,
+                        ..Default::default()
+                    },
+                );
+                let mut spans = Vec::new();
+                for item in &laid.items {
+                    match item {
+                        Item::Code { text, .. } => assert_eq!(
+                            text.as_ref(),
+                            "python3 工作台/a.py --check\n  echo ok",
+                            "{source}"
+                        ),
+                        Item::Text {
+                            text,
+                            x,
+                            baseline,
+                            color,
+                            ..
+                        } if text.contains("python3") || text.contains("echo") => {
+                            spans.push((*x, *baseline, *color))
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(spans.len(), 2, "{source}");
+                spans
+            };
+            assert_eq!(snapshot(None), snapshot(Some(&raw)), "{source}");
+        });
+    }
+}
+
+#[test]
 fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
     for source in [
         "```html\n<span style=\"color:red\">正文</span>\n```",

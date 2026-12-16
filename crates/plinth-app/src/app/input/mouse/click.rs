@@ -34,6 +34,21 @@ impl App {
         self.taps.clear();
         self.scroll.keyed = false;
         let (x, y) = self.pointer.mouse;
+        if self.preview.markdown.suggest.code_badge.is_some()
+            && !self
+                .hits
+                .suggest_card
+                .is_some_and(|card| card.contains(x, y))
+            && !self
+                .preview
+                .markdown
+                .suggest
+                .anchor
+                .is_some_and(|r| r.contains(x, y))
+        {
+            self.clear_markdown_trigger();
+            self.request_redraw();
+        }
         // 折叠动画期间绘制的是展开状态，而点击按的是折叠后的布局：先取消动画，使显示直接到位。
         self.motion.fold_motion = None;
         // 跳转过渡期间绘制的是插值位置，而命中测试按滚动位置换算：过渡停在屏幕上显示的位置。

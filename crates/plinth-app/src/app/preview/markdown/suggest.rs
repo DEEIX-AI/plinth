@@ -17,7 +17,7 @@ use plinth_richtext::{
     },
     overlay::{ActiveOverlay, ControlOverlay, ControlSession, OverlayEpoch, TriggerId},
 };
-use winit::keyboard::Key;
+use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 
@@ -25,6 +25,7 @@ use super::*;
 pub(crate) const SUGGEST_ROWS: usize = 8;
 /// 列表最多显示的行数；项数更多时可以滚动。
 pub(crate) const SUGGEST_VISIBLE: usize = 10;
+pub(crate) const LIST_ROW: f32 = 28.0;
 /// 往光标前看多少个字找 `](`：地址写在一行里，很长的一行不必整行读出。
 const LOOK_BACK: usize = 512;
 
@@ -83,13 +84,27 @@ pub(crate) struct Suggest {
     seen: Option<(DocumentId, u64)>,
     /// 最近选过的代码块语言 id，最近的在前。
     pub(crate) recent_languages: Vec<String>,
-    /// 列表显示的第一项：项数多于可见行数时可以滚动，用键盘换选中项时随之滚动。
-    pub(crate) first: usize,
-    /// 滚轮累计的、不足一行的位移（逻辑像素）。
-    wheel: f32,
+    /// 以逻辑像素计，与滚动条和可见窗口共用。
+    pub(crate) scroll: f32,
+    /// 点击浮条时保存开围栏的字节位置，独立于文档光标。
+    pub(crate) code_badge: Option<usize>,
+    typeahead: Option<(String, web_time::Instant)>,
 }
 
 impl Suggest {
+    pub(crate) fn metrics(&self, card: Option<plinth_render::Rect>) -> crate::ui::ScrollMetrics {
+        let height = card.map_or(SUGGEST_VISIBLE as f32 * LIST_ROW, |r| {
+            (r.h - 2.0 * crate::app::POPUP_PAD).max(0.0)
+        });
+        crate::ui::ScrollMetrics::new(height, self.hits.len() as f32 * LIST_ROW, self.scroll)
+    }
+
+    fn reveal(&mut self, card: Option<plinth_render::Rect>) {
+        self.scroll = self
+            .metrics(card)
+            .ensure_visible(self.selected as f32 * LIST_ROW, LIST_ROW);
+    }
+
     /// 切换文档或重置预览会话时清空宿主的候选与触发镜像状态，保留最近语言历史。
     pub(super) fn reset_for_doc_change(&mut self) {
         self.at = None;
@@ -100,8 +115,9 @@ impl Suggest {
         self.basis = None;
         self.dismissed = None;
         self.seen = None;
-        self.first = 0;
-        self.wheel = 0.0;
+        self.scroll = 0.0;
+        self.code_badge = None;
+        self.typeahead = None;
     }
 }
 
@@ -114,6 +130,8 @@ impl App {
         }
         suggest.seen = self.editor.active().map(|doc| (doc.id, doc.revision));
         suggest.anchor = None;
+        suggest.code_badge = None;
+        suggest.typeahead = None;
         suggest.token = None;
         self.hits.suggest_card = None;
         self.hits.suggest_token = None;
@@ -219,6 +237,13 @@ impl App {
             return;
         }
         let suggest = &mut self.preview.markdown.suggest;
+        // 按钮菜单只跟踪原文版本，不能用光标前的文字重新触发补全。
+        if suggest.code_badge.is_some() {
+            if suggest.seen != now {
+                self.clear_markdown_trigger();
+            }
+            return;
+        }
         // 列表关着、文档也没改：不必读光标前的文字。
         if suggest.at.is_none() && suggest.dismissed.is_none() && suggest.seen == now {
             return;
@@ -324,7 +349,7 @@ impl App {
         let selected = if refiltered { 0 } else { suggest.selected };
         suggest.selected = selected.min(hits.len().saturating_sub(1));
         if refiltered {
-            suggest.first = 0;
+            suggest.scroll = 0.0;
         }
         (suggest.hits, suggest.basis) = (hits, Some(basis));
         let md = &mut self.preview.markdown;
@@ -557,7 +582,7 @@ impl App {
         suggest.basis = Some((target.alert.tag().to_owned(), picker_len));
         suggest.hits = hits;
         suggest.selected = selected;
-        suggest.first = 0;
+        suggest.scroll = 0.0;
         self.request_redraw();
     }
 
@@ -585,13 +610,6 @@ impl App {
         }
         self.prepare_badge_trigger();
         self.focus = Focus::Editor;
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = plinth_core::Selection::point(target.end_char);
-        }
-        if self.markdown_live() {
-            self.start_live_editing();
-        }
         let hits = self.language_hits("");
         let current_query = target.query;
         let target_id = if current_query.is_empty() {
@@ -624,7 +642,9 @@ impl App {
         suggest.basis = Some((current_query, picker_len));
         suggest.hits = hits;
         suggest.selected = selected;
-        suggest.first = first;
+        suggest.scroll = first as f32 * LIST_ROW;
+        suggest.code_badge = Some(fence_byte);
+        suggest.typeahead = None;
         self.request_redraw();
     }
 
@@ -720,12 +740,52 @@ impl App {
     /// 列表画出来了时处理不带修饰键的 ↑↓（换选中的一项）、回车和 Tab（写入）、Esc（关掉），
     /// 返回是否处理了这个键。
     ///
-    /// 输入法正在组字时不接管：按键交给输入法。
+    /// 点击语言按钮打开的菜单还支持键入定位，输入法正在组字时仍由输入法处理。
     pub(in crate::app) fn suggest_key(&mut self, key: &Key) -> bool {
         let m = self.pointer.modifiers;
         let modified = m.shift_key() || m.control_key() || m.alt_key() || m.super_key();
         let shown = self.hits.suggest_card.is_some();
         let composing = !self.preedit_at(Focus::Editor).is_empty();
+        if shown
+            && self.preview.markdown.suggest.code_badge.is_some()
+            && self.focus == Focus::Editor
+            && !composing
+            && !m.control_key()
+            && !m.alt_key()
+            && !m.super_key()
+            && matches!(
+                key,
+                Key::Character(_)
+                    | Key::Named(NamedKey::Backspace | NamedKey::Delete | NamedKey::Space)
+            )
+        {
+            // 连续键入只移动菜单高亮项，确认之前不写 Markdown。
+            let now = web_time::Instant::now();
+            let mut query = self
+                .preview
+                .markdown
+                .suggest
+                .typeahead
+                .take()
+                .filter(|(_, at)| now.duration_since(*at).as_millis() < 900)
+                .map_or_else(String::new, |(query, _)| query);
+            if let Key::Character(input) = key {
+                query.push_str(input);
+            } else if *key == Key::Named(NamedKey::Backspace) {
+                query.pop();
+            } else {
+                return true;
+            }
+            let found = self.language_hits(&query).into_iter().next();
+            let suggest = &mut self.preview.markdown.suggest;
+            if let Some(i) = found.and_then(|hit| suggest.hits.iter().position(|h| *h == hit)) {
+                suggest.typeahead = Some((query, now));
+                suggest.selected = i;
+                suggest.reveal(self.hits.suggest_card);
+                self.request_overlay_redraw();
+            }
+            return true;
+        }
         let Some(key) = super::live::to_live_key(key) else {
             return false;
         };
@@ -776,11 +836,7 @@ impl App {
                     suggest.selected = next;
                 }
                 // 选中项移出可见范围时滚动列表。
-                let (selected, shown) = (suggest.selected, SUGGEST_VISIBLE.min(n));
-                suggest.first = suggest
-                    .first
-                    .min(selected)
-                    .max((selected + 1).saturating_sub(shown));
+                suggest.reveal(self.hits.suggest_card);
             }
             LiveKey::Enter | LiveKey::Tab => {
                 let selected = suggest.selected;
@@ -793,39 +849,30 @@ impl App {
         if self.preview.markdown.suggest.at.is_none() {
             self.hits.suggest_card = None;
         }
-        self.request_redraw();
+        if self.preview.markdown.suggest.code_badge.is_some() {
+            self.request_overlay_redraw();
+        } else {
+            self.request_redraw();
+        }
         true
     }
 
     /// 鼠标 `(x, y)` 在列表上、项数多于可见行数时按滚轮位移 `dy` 滚动列表，返回是否已处理。
     pub(in crate::app) fn scroll_suggest(&mut self, (x, y): (f32, f32), dy: f32) -> bool {
-        let over = self
-            .hits
-            .suggest_card
-            .is_some_and(|card| card.contains(x, y));
-        let suggest = &mut self.preview.markdown.suggest;
-        let n = suggest.hits.len();
-        if !over {
+        let card = self.hits.suggest_card;
+        if !card.is_some_and(|r| r.contains(x, y)) {
+            if self.preview.markdown.suggest.code_badge.is_some() && dy != 0.0 {
+                self.clear_markdown_trigger();
+                self.request_redraw();
+            }
             return false;
         }
-        if n <= SUGGEST_VISIBLE {
-            return true;
+        let suggest = &mut self.preview.markdown.suggest;
+        let scroll = suggest.metrics(card).scroll_by(-dy);
+        if scroll != suggest.scroll {
+            suggest.scroll = scroll;
+            self.request_overlay_redraw();
         }
-        let Some(row) = self
-            .hits
-            .suggest
-            .first()
-            .map(|(r, _)| r.h)
-            .filter(|h| *h > 0.0)
-        else {
-            return true;
-        };
-        suggest.wheel -= dy;
-        let steps = (suggest.wheel / row).trunc();
-        suggest.wheel -= steps * row;
-        let first = suggest.first as isize + steps as isize;
-        suggest.first = first.clamp(0, (n - SUGGEST_VISIBLE) as isize) as usize;
-        self.request_redraw();
         true
     }
 
@@ -1013,10 +1060,30 @@ impl App {
         let Some(plan) = self.editor.active().and_then(|doc| {
             let rope = doc.text().rope()?;
             let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
-            plan_accept_code_language(rope, start, &lang_id, from_badge, crlf)
+            let mut plan = plan_accept_code_language(rope, start, &lang_id, from_badge, crlf)?;
+            if from_badge {
+                // 只替换语言标记，保留选区在正文中的位置和方向。
+                let remap = |pos: usize| {
+                    if pos <= plan.replace.start {
+                        pos
+                    } else {
+                        plan.replace.start
+                            + plan.insert.chars().count()
+                            + pos.saturating_sub(plan.replace.end)
+                    }
+                };
+                plan.selection = plinth_core::Selection::new(
+                    remap(doc.selection.anchor),
+                    remap(doc.selection.head),
+                );
+            }
+            Some(plan)
         }) else {
             return;
         };
+        if from_badge && let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+        }
         if !self.apply_suggest_plan(plan) {
             return;
         }

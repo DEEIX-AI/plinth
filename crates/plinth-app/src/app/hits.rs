@@ -88,11 +88,8 @@ pub struct Hits {
     )>,
     /// 编辑区顶部钉住的各行，绘制时记录，点击和悬停时使用。
     pub(crate) sticky: Vec<StickyRow>,
-    /// 上一帧绘制了复制按钮的代码块的内容；按钮在 `links` 中只记录 `COPY`，点击时才取这里的
-    /// 文字。
-    ///
-    /// 与排版结果共用同一段文字：鼠标停在代码块上时每帧都要绘制按钮，无需每帧复制整块。
-    pub(crate) markdown_copy: Option<std::sync::Arc<str>>,
+    /// 复制链接序号 → 代码块源码起点与正文。与排版结果共享文字，避免悬停时逐帧复制。
+    pub(crate) markdown_copy: std::collections::HashMap<usize, (usize, std::sync::Arc<str>)>,
     /// 上一帧绘制了全屏按钮的图的源码。
     ///
     /// `links` 中的按钮只记录 `EXPAND`，点击时从这里取源码，绘制时不必复制源码。
@@ -251,7 +248,7 @@ impl Hits {
         markdown_codes.clear();
         markdown_widget_actions.clear();
         sticky.clear();
-        *markdown_copy = None;
+        markdown_copy.clear();
         *markdown_expand = None;
         *markdown_table_bar = None;
         markdown_tables.clear();

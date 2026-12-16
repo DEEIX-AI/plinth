@@ -315,9 +315,32 @@ fn js_template_interpolation_and_regex() {
 }
 
 #[test]
+fn shell_cli_arguments_are_not_plain_text() {
+    use TokenKind::{Function, Keyword, String as Path};
+    let (tokens, _) = lex(
+        "a.bash",
+        "  python3 工作台/flow_router.py --check | my-tool -q",
+        LineState::Normal,
+    );
+    assert_eq!(
+        tokens,
+        [
+            ("python3".into(), Function),
+            ("工作台/flow_router.py".into(), Path),
+            ("--check".into(), Keyword),
+            ("my-tool".into(), Function),
+            ("-q".into(), Keyword),
+        ]
+    );
+    let (tokens, _) = lex("a.sh", "FOO=42; echo '--flag' # --quiet", LineState::Normal);
+    assert!(!tokens.iter().any(|(_, k)| matches!(k, Function | Keyword)));
+}
+
+#[test]
 fn shell_heredocs() {
     let (tokens, next) = lex("a.sh", "cat <<EOF | grep x # c", LineState::Normal);
-    assert_eq!(tokens[0], ("<<EOF".into(), TokenKind::Keyword));
+    assert_eq!(tokens[0], ("cat".into(), TokenKind::Function));
+    assert_eq!(tokens[1], ("<<EOF".into(), TokenKind::Keyword));
     assert_eq!(tokens.last(), Some(&("# c".into(), TokenKind::Comment)));
     let body = next;
     assert!(matches!(body, LineState::Heredoc(_)));

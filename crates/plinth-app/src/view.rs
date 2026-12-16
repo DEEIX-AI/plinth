@@ -240,6 +240,14 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 不同浮层截取底图的时机不同，不能复用彼此的快照。
+#[derive(PartialEq)]
+pub(crate) enum BackdropLayer {
+    Modal,
+    Picker,
+    CodeLanguages(usize),
+}
+
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
 ///
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
@@ -272,10 +280,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         && !app.animating();
     let picker_static = app.picker_backdrop_eligible() && !app.animating();
     if modal_static
-        && app
-            .frame
-            .backdrop
-            .restore(frame, frame.bounds(), &(), Color::hex(0).alpha(0.0))
+        && app.frame.backdrop.restore(
+            frame,
+            frame.bounds(),
+            &BackdropLayer::Modal,
+            Color::hex(0).alpha(0.0),
+        )
     {
         if dialog_open {
             app.overlays.tooltip.link.take();
@@ -288,10 +298,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if picker_static
-        && app
-            .frame
-            .backdrop
-            .restore(frame, frame.bounds(), &(), Color::hex(0).alpha(0.0))
+        && app.frame.backdrop.restore(
+            frame,
+            frame.bounds(),
+            &BackdropLayer::Picker,
+            Color::hex(0).alpha(0.0),
+        )
     {
         app.hits.picker_parts.clear();
         if app.overlays.picker.property.is_some() {
@@ -307,7 +319,33 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.overlays.tooltip.link.take();
         return;
     }
-    if !dialog_open && !alert_open && !popup_open && !picker_static {
+    // 菜单只改变可见候选项。与快速打开共用一份底图缓冲，滚动时跳过文档重排和绘制。
+    let languages = app
+        .preview
+        .markdown
+        .suggest
+        .code_badge
+        .filter(|_| {
+            !dialog_open
+                && !alert_open
+                && !popup_open
+                && !app.overlays.picker.open
+                && !app.settings.open
+                && app.settings.motion.is_none()
+                && !app.dragging()
+                && !app.animating()
+        })
+        .map(BackdropLayer::CodeLanguages);
+    if let Some(layer) = &languages
+        && app
+            .frame
+            .backdrop
+            .restore(frame, frame.bounds(), layer, Color::hex(0).alpha(0.0))
+    {
+        suggest::draw_suggest(app, frame);
+        return;
+    }
+    if !dialog_open && !alert_open && !popup_open && !picker_static && languages.is_none() {
         app.frame.backdrop.clear();
     }
     app.hits.clear();
@@ -499,7 +537,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
     }
     if picker_static {
-        app.frame.backdrop.capture(frame, frame.bounds(), ());
+        app.frame
+            .backdrop
+            .capture(frame, frame.bounds(), BackdropLayer::Picker);
     }
     if picker_open {
         if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
@@ -522,6 +562,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_notices(app, frame);
     }
 
+    if let Some(layer) = languages {
+        app.frame.backdrop.capture(frame, frame.bounds(), layer);
+    }
     suggest::draw_suggest(app, frame);
     draw_tree_drag(app, frame);
     draw_tab_drag(app, frame);
@@ -542,7 +585,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         && app.motion.dialog_card.motion.is_none()
         && app.motion.alert_card.motion.is_none()
     {
-        app.frame.backdrop.capture(frame, frame.bounds(), ());
+        app.frame
+            .backdrop
+            .capture(frame, frame.bounds(), BackdropLayer::Modal);
     }
     dialog::draw_ghost(app, frame);
     if dialog_open {

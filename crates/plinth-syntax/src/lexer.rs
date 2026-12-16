@@ -1167,6 +1167,13 @@ impl Lexer<'_> {
             return end;
         }
 
+        if language.variables == Variables::Shell
+            && let Some((end, kind)) = self.shell_word(i)
+        {
+            self.push(i, end, kind);
+            return end;
+        }
+
         if c.is_ascii_digit() && language.code_tokens && (i == 0 || !is_ident(chars[i - 1])) {
             return self.number(i);
         }

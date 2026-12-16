@@ -45,7 +45,6 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) selection: Option<(usize, usize)>,
     pub(super) live_selection: Option<(usize, usize)>,
     pub(super) selection_color: Color,
-    pub(super) live_caret: Option<usize>,
     pub(super) focused: Option<usize>,
     pub(super) focus_sentence: Option<std::ops::Range<usize>>,
     pub(super) focus_active: bool,
@@ -856,7 +855,7 @@ fn draw_code_item(
     frame: &mut Frame<'_>,
     ctx: &BlockDrawCtx<'_>,
     block_idx: usize,
-    code: (Rect, &str, &str, Option<u32>, bool),
+    code: (Rect, &std::sync::Arc<str>, &str, Option<u32>, bool),
     area: Rect,
     hits: &mut Hits,
 ) {
@@ -864,16 +863,26 @@ fn draw_code_item(
     let p = ctx.palette;
     let mouse = ctx.mouse;
     hits.markdown_codes.push(r);
-    let hovered = r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+    let start = ctx.laid.block_range(block_idx).map_or(0, |br| br.start);
+    let source = start + fence.unwrap_or_default() as usize;
+    let can_pick = fence.is_some() && ctx.can_pick_code_lang;
+    let open = can_pick && ctx.md.suggest.code_badge == Some(source);
+    let copied = ctx.md.copied_code.is_some_and(|(key, _)| key == source);
     let button = plinth_typeset::code_copy_button(r);
-    let leftmost = if diagram {
-        Rect {
-            x: button.x - button.w - 4.0,
-            ..button
-        }
-    } else {
-        button
+    let over = |rect: Rect| rect.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+    // 悬浮条跨过上边缘，指针移到外侧半段时仍需保持可见。
+    if !open && !copied && !over(r) && !over(Rect::new(r.x, button.y, r.w, button.h)) {
+        return;
+    }
+    if button.x < r.x || button.bottom() <= area.y {
+        return;
+    }
+    let expand = Rect {
+        x: button.x - button.w,
+        ..button
     };
+    let show_expand = diagram && expand.x >= r.x;
+    let left = if show_expand { expand.x } else { button.x };
     let label = if lang.is_empty() {
         t!("preview-markdown-code-plain")
     } else if lang.eq_ignore_ascii_case("mermaid") {
@@ -881,72 +890,75 @@ fn draw_code_item(
     } else {
         plinth_syntax::resolve_fence(lang).map_or(lang, |l| l.name)
     };
-    let can_pick = fence.is_some() && ctx.can_pick_code_lang;
-    let label_size = ctx.label_size;
-    let lang_w = (frame.measure(FontKind::Ui, label_size, label) + 16.0).ceil();
-    let active_block = ctx.live_caret.is_some_and(|c| {
-        ctx.laid
-            .block_range(block_idx)
-            .is_some_and(|br| br.start <= c && c <= br.end)
-    });
-    let lang_rect = if hovered {
-        let x = leftmost.x - lang_w - 4.0;
-        (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
-    } else if (!diagram && !lang.is_empty()) || (can_pick && active_block) {
-        let x = r.right() - lang_w - 6.0;
-        (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
-    } else {
-        None
-    };
-    if let Some(lang_rect) = lang_rect {
-        let pill_hovered = can_pick && lang_rect.contains(mouse.0, mouse.1);
-        if hovered || (lang.is_empty() && can_pick && active_block) {
-            frame.rect_clipped(lang_rect, p.editor_bg, 6.0, area);
-            let bg_alpha = if pill_hovered {
-                0.14
-            } else if hovered {
-                0.08
-            } else {
-                0.05
-            };
-            frame.rect_clipped(lang_rect, p.text.alpha(bg_alpha), 6.0, area);
-        }
-        let ink = if pill_hovered {
-            p.text
-        } else if hovered {
-            p.text_muted
+    let size = ctx.label_size;
+    let padding = if can_pick { 28.0 } else { 16.0 };
+    let room = (left - r.x - 11.0 - padding).min(160.0);
+    let label = crate::view::ellipsize(frame, label, size, room.max(0.0));
+    let width = (frame.measure(FontKind::Ui, size, &label) + padding).ceil();
+    let badge = (room >= size && (can_pick || !lang.is_empty()))
+        .then(|| Rect::new(left - width - 3.0, button.y, width, button.h));
+    let x = badge.map_or(left, |b| b.x);
+    let strip = Rect::new(x, button.y, button.right() - x, button.h);
+    super::draw_capsule(frame, p, strip.inset(-2.0, -2.0), 9.0, area);
+    let cy = button.y + button.h * 0.5;
+    let ink = |frame: &mut Frame<'_>, rect: Rect, active: bool| {
+        if active {
+            let hover = &p.popup_ui.controls.ghost.hover;
+            frame.rect_clipped(rect, hover.background, 6.0, area);
+            hover.foreground
         } else {
-            p.text_muted.alpha(p.text_muted.a * 0.8)
-        };
-        let ty = lang_rect.y + lang_rect.h * 0.5 + label_size * 0.35;
+            p.text_muted
+        }
+    };
+    if let Some(b) = badge {
+        let color = ink(frame, b, can_pick && (open || over(b)));
         frame.text(
             FontKind::Ui,
-            label_size,
-            lang_rect.x + 8.0,
-            ty,
-            label,
-            ink,
+            size,
+            b.x + 8.0,
+            cy + size * 0.35,
+            &label,
+            color,
             area,
         );
-        if can_pick && let Some(fence) = fence {
-            let abs_fence =
-                ctx.laid.block_range(block_idx).map_or(0, |br| br.start) + fence as usize;
+        frame.rect_clipped(
+            Rect::new(left - 2.0, cy - 6.0, 1.0, 12.0),
+            p.separator,
+            0.0,
+            area,
+        );
+        if can_pick {
+            icons::chevron(
+                frame,
+                (b.right() - 10.0, cy),
+                7.0,
+                icons::Direction::Down,
+                color,
+                area,
+            );
             hits.push_control(
-                lang_rect,
-                ControlHandle::CodeLanguageBadge(ByteOffset::range(abs_fence..abs_fence)),
+                b,
+                ControlHandle::CodeLanguageBadge(ByteOffset::range(source..source)),
             );
         }
     }
-    if hovered {
-        code_button(frame, p, button, area, icons::copy);
-        hits.markdown_links.push((button, COPY.to_owned()));
-        hits.markdown_copy = Some(std::sync::Arc::from(text));
-        // 图的复制按钮左侧另有全屏查看按钮。
-        if diagram {
-            code_button(frame, p, leftmost, area, icons::expand);
-            hits.markdown_links.push((leftmost, EXPAND.to_owned()));
-            hits.markdown_expand = Some(std::sync::Arc::from(text));
-        }
+    let center = (button.x + button.w * 0.5, cy);
+    let color = ink(frame, button, over(button));
+    if copied {
+        icons::check(frame, center, 12.0, p.accent, area);
+    } else {
+        icons::copy(frame, center, color, area);
+    }
+    hits.markdown_copy.insert(
+        hits.markdown_links.len(),
+        (source, std::sync::Arc::clone(text)),
+    );
+    hits.markdown_links.push((button, COPY.to_owned()));
+    if show_expand {
+        let color = ink(frame, expand, over(expand));
+        icons::expand(frame, (expand.x + expand.w * 0.5, cy), color, area);
+        hits.markdown_links.push((expand, EXPAND.to_owned()));
+        hits.markdown_expand = Some(std::sync::Arc::clone(text));
     }
 }
 
@@ -986,20 +998,6 @@ fn property_button(handle: &PropertyControl) -> bool {
                     | NestedAction::AddItem
             )
     )
-}
-
-/// 绘制代码块或图右上角的一个按钮：不透明底色遮住下方内容，中间绘制图标 `icon`。
-fn code_button(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    button: Rect,
-    clip: Rect,
-    icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
-) {
-    frame.rect_clipped(button, p.editor_bg, 6.0, clip);
-    frame.rect_clipped(button, p.text.alpha(0.08), 6.0, clip);
-    let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    icon(frame, center, p.text_muted, clip);
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

@@ -156,6 +156,8 @@ pub(crate) struct MarkdownPreview {
     pub diagram: Option<DiagramView>,
     /// 鼠标所在代码块在 `codes` 中的序号。
     pub code_hover: Option<usize>,
+    /// 当前文档中刚复制的代码块的源码起点与反馈到期时间。
+    pub(crate) copied_code: Option<(usize, web_time::Instant)>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
@@ -347,6 +349,7 @@ impl Default for MarkdownPreview {
             anchor_flash: None,
             diagram: None,
             code_hover: None,
+            copied_code: None,
             image_hover: None,
             table_hover: None,
             table_drag: None,
@@ -669,6 +672,7 @@ impl MarkdownPreview {
         self.first_parse_since = None;
         self.cost = None;
         self.code_hover = None;
+        self.copied_code = None;
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
