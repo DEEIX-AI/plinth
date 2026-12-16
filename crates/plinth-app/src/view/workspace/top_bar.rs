@@ -702,11 +702,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
 
     if let Some((index, left)) = lifted {
         let tab = Rect::new(left, top, labels[index].width, tab_h);
-        let lift_radius = match style {
-            plinth_config::TabStyle::Joined => 7.0,
-            plinth_config::TabStyle::Pill => PILL_TAB_RADIUS,
+        // 连体标签的底边与编辑区相接，拖动时阴影不能越过这条接缝。
+        let (lift_radius, shadow_height) = match style {
+            plinth_config::TabStyle::Joined => (7.0, area.h),
+            plinth_config::TabStyle::Pill => (PILL_TAB_RADIUS, area.h + 10.0),
         };
-        let shadow_clip = Rect::new(area.x - 12.0, area.y, area.w + 24.0, area.h + 10.0)
+        let shadow_clip = Rect::new(area.x - 12.0, area.y, area.w + 24.0, shadow_height)
             .intersect(app.layout.window);
         let covered = frame.covered(tab, lift_radius);
         let shadow_color = Color::hex(0x000000).alpha(if p.dark { 0.34 } else { 0.11 });
