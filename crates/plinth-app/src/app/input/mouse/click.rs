@@ -14,6 +14,14 @@ impl App {
         button: MouseButton,
         native_click_count: Option<u8>,
     ) {
+        // 按屏幕上可见的位置命中行，再取消回弹，避免点中相邻文件或文字。
+        self.dispatch_mouse_down(button, native_click_count);
+        if self.scroll.wheel.pull.take().is_some() {
+            self.request_redraw();
+        }
+    }
+
+    fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
         self.taps.clear();
         self.scroll.keyed = false;
         let (x, y) = self.pointer.mouse;

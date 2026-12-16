@@ -210,13 +210,16 @@ impl App {
         let scrolled = self.begin_scroll_frame();
         let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
         let scale = renderer.scale_factor();
-        let cur_scroll = self
-            .clean_editor_scroll_snapshot(scale)
-            .map(ScrollSnapshot::Text)
-            .or_else(|| {
-                self.clean_markdown_scroll_snapshot(scale)
-                    .map(ScrollSnapshot::Markdown)
-            });
+        let cur_scroll = if self.scroll.wheel.pull.is_some() {
+            None
+        } else {
+            self.clean_editor_scroll_snapshot(scale)
+                .map(ScrollSnapshot::Text)
+                .or_else(|| {
+                    self.clean_markdown_scroll_snapshot(scale)
+                        .map(ScrollSnapshot::Markdown)
+                })
+        };
         let mut scroll_delta = None;
         if !full_redraw_forced() && !renderer.is_invalidated() {
             if let FrameDamage::Partial(rects) = pending_damage {
@@ -247,7 +250,7 @@ impl App {
                 } else {
                     0.0
                 };
-                let mut safe_top = cur.text_area.y;
+                let mut safe_top = cur.text_area.y + crate::theme::SCROLL_VEIL;
                 if corner_r > 0.0 {
                     safe_top = safe_top.max(self.layout.card.y + corner_r);
                 }
@@ -348,7 +351,7 @@ impl App {
                 } else {
                     0.0
                 };
-                let mut safe_top_raw = cur.area.y;
+                let mut safe_top_raw = cur.area.y + crate::theme::SCROLL_VEIL;
                 if corner_r > 0.0 {
                     safe_top_raw = safe_top_raw.max(self.layout.card.y + corner_r);
                 }

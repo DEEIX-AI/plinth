@@ -127,7 +127,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    let scroll = drawn_scroll(app.clamp_markdown_scroll(laid.pending()));
+    let logical_scroll = drawn_scroll(app.clamp_markdown_scroll(laid.pending()));
+    app.preview.markdown.drawn_pull = app.edge_offset(crate::app::ScrollTarget::Markdown);
+    let scroll = logical_scroll - app.preview.markdown.drawn_pull;
     let origin_y = laid.origin_y(area.y, scroll);
     if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
         let targets =

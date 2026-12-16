@@ -97,6 +97,8 @@ fn round_trips_through_json() {
         ui_sidebar_transparency: Some(67),
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
+        ui_editor_surface: Some(SurfaceStyle::Flat),
+        ui_sidebar_surface: Some(SurfaceStyle::Card),
         ui_tab_bar_mode: Some(TabBarMode::Always),
         ui_tab_style: Some(TabStyle::Pill),
         ui_icon_style: Some(IconStyle::Filled),

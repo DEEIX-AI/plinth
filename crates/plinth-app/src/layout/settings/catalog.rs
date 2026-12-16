@@ -267,7 +267,11 @@ pub enum Setting {
     StatusBarAutoFade,
     /// 外观 → 排版：正文段落方向与块级 RTL 镜像。
     TextDirection,
-    /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
+    /// 主区域的表面样式。
+    EditorSurface,
+    /// 固定侧栏的表面样式。
+    SidebarSurface,
+    /// 工作区布局预设。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
@@ -802,6 +806,12 @@ const TAB_BAR_MODE_LABELS: [Label; 2] = [
     || t!("settings-tab-bar-mode-always-short"),
 ];
 
+const SURFACE_LABELS: [Label; 3] = [
+    || t!("settings-surface-theme"),
+    || t!("settings-surface-flat"),
+    || t!("settings-surface-card"),
+];
+
 const TAB_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tab-style-joined"),
     || t!("settings-tab-style-pill"),
@@ -986,6 +996,7 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::EditorSurface | Setting::SidebarSurface => Some(&SURFACE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),

@@ -30,7 +30,10 @@ pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect) 
         return;
     }
     let lit = selected_rows(laid, rope, &doc.selection);
-    let top = laid.content_y(drawn_scroll(app.preview.markdown.scroll()));
+    let top = laid.content_y(
+        drawn_scroll(app.preview.markdown.scroll())
+            - app.edge_offset(crate::app::ScrollTarget::Markdown),
+    );
     let lines = laid.source_lines(rope, top..top + area.h);
     for (line, y) in lines {
         let number = (line + 1).to_string();

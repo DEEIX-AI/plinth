@@ -1126,6 +1126,16 @@
           "description": "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
           "type": "boolean"
         },
+        "editorSurface": {
+          "default": "theme",
+          "description": "Editor surface in the writing workspace. 主区域外观。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
+          ],
+          "type": "string"
+        },
         "fileIcons": {
           "default": "system",
           "description": "Use Plinth or system icons for files and folders. 文件和文件夹使用 Plinth 图标或系统图标。",
@@ -1204,6 +1214,16 @@
           "enum": [
             "compact",
             "comfortable"
+          ],
+          "type": "string"
+        },
+        "sidebarSurface": {
+          "default": "theme",
+          "description": "Sidebar surface in the writing workspace. 侧栏外观。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
           ],
           "type": "string"
         },

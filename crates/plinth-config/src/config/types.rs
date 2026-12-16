@@ -466,6 +466,32 @@ impl TabBarMode {
     }
 }
 
+/// 编辑区和侧栏各自的表面样式。未指定时遵从主题。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfaceStyle {
+    /// 保留主题设计。
+    #[default]
+    Theme,
+    /// 铺满区域。
+    Flat,
+    /// 内缩的圆角卡片。
+    Card,
+}
+
+impl SurfaceStyle {
+    /// 设置中显示的顺序。
+    pub const ALL: [Self; 3] = [Self::Theme, Self::Flat, Self::Card];
+
+    /// 配置文件中的名称。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Theme => "theme",
+            Self::Flat => "flat",
+            Self::Card => "card",
+        }
+    }
+}
+
 /// 写作工作区多标签的绘制样式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TabStyle {

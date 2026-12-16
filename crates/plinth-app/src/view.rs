@@ -373,6 +373,17 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
         if let Some((side, radius)) = app.sidebar_card() {
             frame.rect(layout.sidebar, app.palette.editor_bg);
+            if app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card) {
+                let covered = frame.covered(side, radius);
+                frame.shadow(
+                    side,
+                    radius,
+                    6.0,
+                    1.0,
+                    app.palette.shadow.alpha(0.10),
+                    Some(covered),
+                );
+            }
             frame.rounded(side, app.palette.sidebar_bg, radius);
         }
         if sidebar_backdrop_translucent(app) {
@@ -753,7 +764,6 @@ fn draw_card_outline(
 
     let Some(jt) = joined else {
         let rest = [
-            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
             Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
             Stroke::Line(card.x + r, card.y - 0.5, card.right() - r, card.y - 0.5),
             Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
@@ -775,23 +785,14 @@ fn draw_card_outline(
     let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
     let side_bottom = (card.y - fr).max(tab.y + tr);
 
-    if flush_left {
-        frame.stroke(
-            &[Stroke::Line(
-                card.x - 0.5,
-                card.bottom() - r,
-                card.x - 0.5,
-                tab.y + tr,
-            )],
-            1.0,
-            border,
-            clip,
-        );
-    } else {
-        let mut left_shapes = vec![
-            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
-            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
-        ];
+    if !flush_left {
+        let mut left_shapes = vec![Stroke::Arc(
+            card.x + r,
+            card.y + r,
+            r + 0.5,
+            -PI,
+            -FRAC_PI_2,
+        )];
         let x0 = card.x + r;
         let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
         if x1 > x0 {

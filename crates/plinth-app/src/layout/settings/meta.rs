@@ -27,6 +27,8 @@ impl Setting {
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::EditorSurface => t!("settings-editor-surface"),
+            Setting::SidebarSurface => t!("settings-sidebar-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
             Setting::FileIcons => t!("settings-file-icons"),
@@ -309,6 +311,8 @@ impl Setting {
             Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::EditorSurface => Some(t!("settings-editor-surface-desc")),
+            Setting::SidebarSurface => Some(t!("settings-sidebar-surface-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
             Setting::FileIcons => Some(t!("settings-file-icons-desc")),
@@ -541,6 +545,8 @@ impl Setting {
             | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
+            | Setting::EditorSurface
+            | Setting::SidebarSurface
             | Setting::TabStyle
             | Setting::IconStyle
             | Setting::FileIcons

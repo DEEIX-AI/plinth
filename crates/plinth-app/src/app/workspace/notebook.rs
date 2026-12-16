@@ -141,20 +141,28 @@ impl App {
     /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
     pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
         let layout = self.active_theme.layout;
-        let inset = f32::from(layout.sidebar_inset?);
+        let (inset, radius) = match self.config.ui_sidebar_surface.unwrap_or_default() {
+            plinth_config::SurfaceStyle::Flat => return None,
+            plinth_config::SurfaceStyle::Card => {
+                (crate::theme::CARD_MARGIN, crate::theme::RADIUS_ISLAND)
+            }
+            plinth_config::SurfaceStyle::Theme => (
+                f32::from(layout.sidebar_inset?),
+                f32::from(layout.sidebar_radius.unwrap_or(0)),
+            ),
+        };
         let side = self.layout.sidebar;
         if !self.notebook_sidebar()
             || self.panels.sidebar.peek
-            || self.panels.sidebar.view != SidebarView::Files
+            || !(self.panels.sidebar.view == SidebarView::Files
+                || (self.panels.sidebar.view == SidebarView::Search
+                    && self.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card)))
             || side.w <= 2.0 * inset
             || side.h <= 2.0 * inset
         {
             return None;
         }
-        Some((
-            side.inset(inset, inset),
-            f32::from(layout.sidebar_radius.unwrap_or(0)),
-        ))
+        Some((side.inset(inset, inset), radius))
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
@@ -467,7 +475,8 @@ impl App {
         if !tree.contains(tree.x, y) {
             return None;
         }
-        let y_in = y - tree.y + self.panels.sidebar.flat_notes.scroll;
+        let y_in = y - tree.y + crate::layout::drawn_scroll(self.panels.sidebar.flat_notes.scroll)
+            - self.edge_offset(crate::app::ScrollTarget::Tree);
         if y_in < 0.0 {
             return None;
         }

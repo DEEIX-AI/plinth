@@ -37,9 +37,12 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let hidden = motion_ref.map_or(0.0, |m| m.hidden(app.fonts.line_height));
 
     // `scroll_line` 以显示行计；折叠隐藏的行不显示，因此屏幕上显示的是文件中若干段连续的行。
+    let pull = app.edge_offset(crate::app::ScrollTarget::Editor(
+        app.editor.documents[index].id,
+    ));
     let lh = app.fonts.line_height;
     let doc = &mut app.editor.documents[index];
-    let scroll = drawn_scroll_line(doc.scroll_line, lh);
+    let scroll = drawn_scroll_line(doc.scroll_line, lh) - f64::from(pull / lh);
     let first_row = scroll.floor().max(0.0) as usize;
     // 动画中变化的行仅收起了一部分，因此下方额外绘制与这些行数量相同的行。
     let rows = (layout.text.h / app.fonts.line_height).ceil() as usize

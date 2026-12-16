@@ -59,7 +59,7 @@ impl MarkdownPreview {
 
     /// 窗口坐标 `(x, y)` 是否落在预览正文栏内，或落在可横向展开的宽表格可视区域内。
     pub(crate) fn in_content_at(&self, x: f32, y: f32) -> bool {
-        let (area_y, scroll) = (self.area.y, self.scroll());
+        let (area_y, scroll) = (self.area.y + self.drawn_pull, self.scroll());
         self.session
             .layout
             .as_ref()
@@ -71,7 +71,7 @@ impl MarkdownPreview {
         self.session
             .layout
             .as_ref()?
-            .offset_at(self.area.y, self.scroll(), x, y)
+            .offset_at(self.area.y + self.drawn_pull, self.scroll(), x, y)
             .map(|offset| offset.0)
     }
 
@@ -80,12 +80,12 @@ impl MarkdownPreview {
         self.session
             .layout
             .as_ref()?
-            .source_at(self.area.y, self.scroll(), x, y)
+            .source_at(self.area.y + self.drawn_pull, self.scroll(), x, y)
     }
 
     /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`，返回是否滚动了。
     pub(crate) fn scroll_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
-        let (area_y, scroll) = (self.area.y, self.scroll());
+        let (area_y, scroll) = (self.area.y + self.drawn_pull, self.scroll());
         let Some(key) = self
             .session
             .layout

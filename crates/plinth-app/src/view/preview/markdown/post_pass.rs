@@ -163,7 +163,7 @@ pub(super) fn draw_post_overlays(
         ScrollArea::Markdown,
         owner,
         area,
-        scroll,
+        crate::layout::drawn_scroll(app.preview.markdown.scroll()),
         content,
     );
 }

@@ -90,7 +90,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .clamp(0.0, (content - tree.h).max(0.0));
     // 固定在顶部的目录按该滚动位置计算，因此先写回 `app.panels.tree.scroll`。
     app.panels.tree.scroll = scroll;
-    let scroll = drawn_scroll(scroll);
+    let logical_scroll = drawn_scroll(scroll);
+    let scroll = logical_scroll - app.edge_offset(crate::app::ScrollTarget::Tree);
     let animate_drag = app.animations_on();
     app.panels.tree.drag_fx.step(
         app.panels.tree.drag.as_ref(),
@@ -430,7 +431,15 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.tree_row_actions = row_actions;
     app.panels.tree.labels.end_frame();
 
-    draw_scrollbar(app, frame, ScrollArea::Tree, 0, tree, scroll, content);
+    draw_scrollbar(
+        app,
+        frame,
+        ScrollArea::Tree,
+        0,
+        tree,
+        logical_scroll,
+        content,
+    );
 
     // 侧栏宽度固定，内容宽度不超过可见区域，禁止横向滚动。
     app.panels.tree.content_w = tree.w;
@@ -567,41 +576,6 @@ fn draw_tree_entry(
     };
 
     let cy = icon_center_y(app, row, app.fonts.ui);
-
-    if notebook {
-        const GUIDE_END_INSET: f32 = 4.0;
-        let depth_offset = app.tree_depth_offset();
-        let guide_color = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.07)
-        } else {
-            Color::hex(0x000000).alpha(0.065)
-        };
-        let rows = ws.map(|w| w.rows());
-        for level in 0..entry.depth {
-            let gx = app
-                .tree_columns(row.x, level + depth_offset)
-                .disclosure_x
-                .round();
-            if gx >= clip.x && gx < clip.right() {
-                let is_first = index
-                    .and_then(|i| rows.map(|r| i == 0 || r[i - 1].depth <= level))
-                    .unwrap_or(false);
-                let is_last = index
-                    .and_then(|i| rows.map(|r| i + 1 >= r.len() || r[i + 1].depth <= level))
-                    .unwrap_or(false);
-                let top = row.y + if is_first { GUIDE_END_INSET } else { 0.0 };
-                let bottom = row.bottom() - if is_last { GUIDE_END_INSET } else { 0.0 };
-                if bottom > top {
-                    frame.rect_clipped(
-                        Rect::new(gx, top, 1.0, bottom - top),
-                        guide_color,
-                        0.0,
-                        clip,
-                    );
-                }
-            }
-        }
-    }
 
     // 被拿起的原行（变暗显示时）不画选中底色与焦点环；归位滑行中的行随浮卡淡出逐渐恢复。
     let lifted = app.tree_dragging().is_some_and(|d| {

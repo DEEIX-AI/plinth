@@ -396,7 +396,9 @@ impl GlobalSearch {
 impl App {
     /// 返回侧栏中顶栏以下的区域，搜索面板绘制在这里。
     pub(crate) fn panel_rect(&self) -> Rect {
-        let s = self.layout.sidebar;
+        let s = self
+            .sidebar_card()
+            .map_or(self.layout.sidebar, |(rect, _)| rect);
         let top = s.y.max(TOP_BAR_END);
         let bottom = if self.notebook_sidebar() {
             (s.bottom() - super::notebook::FOOTER).max(top)

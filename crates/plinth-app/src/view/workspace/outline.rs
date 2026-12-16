@@ -206,7 +206,8 @@ fn draw_heading_list(
     let items = &app.panels.outline.items;
     let content_h = items.len() as f32 * OUTLINE_ROW_H;
     let max_scroll = (content_h - list.h).max(0.0);
-    let scroll = drawn_scroll(app.panels.outline.scroll.clamp(0.0, max_scroll));
+    let scroll = drawn_scroll(app.panels.outline.scroll.clamp(0.0, max_scroll))
+        - app.edge_offset(crate::app::ScrollTarget::Outline);
     app.panels.outline.scroll = app.panels.outline.scroll.clamp(0.0, max_scroll);
 
     let min_heading = app.panels.outline.min_heading.max(1);

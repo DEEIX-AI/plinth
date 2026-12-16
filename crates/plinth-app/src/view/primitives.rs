@@ -383,6 +383,54 @@ pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, car
     }
 }
 
+fn scroll_veil(frame: &mut Frame<'_>, area: Rect, bg: Color, distance: f32, top: bool) {
+    if distance <= 0.0 || area.h < SCROLL_VEIL * 2.0 {
+        return;
+    }
+    let strength = (distance / SCROLL_VEIL).min(1.0);
+    for i in 0..SCROLL_VEIL as usize {
+        let n = i as f32;
+        let y = if top {
+            area.y + n
+        } else {
+            area.bottom() - n - 1.0
+        };
+        let opacity = 1.0 - (n + 0.5) / SCROLL_VEIL;
+        frame.rect(
+            Rect::new(area.x, y, area.w, 1.0),
+            bg.alpha(strength * opacity * opacity),
+        );
+    }
+}
+
+/// 滑块变细时保留靠外的一边，交互仍使用完整的轨道和抓取距离。
+fn sidebar_thumb(frame: &mut Frame<'_>, p: &Palette, track: Rect, thumb: Rect, look: ThumbLook) {
+    if look.opacity <= 0.0 {
+        return;
+    }
+    let right = thumb.right() - 2.0;
+    let width = 3.0 + (thumb.w - 3.0) * look.heat;
+    let track_w = thumb.w + 2.0;
+    if look.heat > 0.0 {
+        let rail = Rect::new(
+            right - track_w + 1.0,
+            track.y + SCROLLBAR_END,
+            track_w,
+            (track.h - 2.0 * SCROLLBAR_END).max(0.0),
+        );
+        frame.rounded(
+            rail,
+            p.text.alpha(0.055 * look.opacity * look.heat),
+            track_w * 0.5,
+        );
+    }
+    frame.rounded(
+        Rect::new(right - width, thumb.y, width, thumb.h),
+        look.color(p.scrollbar, p.scrollbar_active),
+        width * 0.5,
+    );
+}
+
 /// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
 ///
 /// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。
@@ -400,7 +448,27 @@ pub(in crate::view) fn draw_scrollbar(
     let look = app.scrollbar_look(area, owner, scroll, thumb.map(|_| track));
 
     if let Some(thumb) = thumb {
-        draw_thumb(frame, &app.palette, thumb, look);
+        if app.writing_workspace() {
+            match area {
+                ScrollArea::Tree | ScrollArea::Panel => {
+                    let bg = workspace_sidebar_bg(app);
+                    scroll_veil(frame, track, bg, scroll, true);
+                    scroll_veil(frame, track, bg, content - track.h - scroll, false);
+                }
+                ScrollArea::Markdown | ScrollArea::Editor => {
+                    scroll_veil(frame, track, app.palette.editor_bg, scroll, true);
+                }
+                _ => {}
+            }
+        }
+        if matches!(
+            area,
+            ScrollArea::Tree | ScrollArea::Panel | ScrollArea::Outline
+        ) {
+            sidebar_thumb(frame, &app.palette, track, thumb, look);
+        } else {
+            draw_thumb(frame, &app.palette, thumb, look);
+        }
     }
     look
 }

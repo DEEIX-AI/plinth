@@ -357,6 +357,16 @@ impl Config {
             "config-layout-preset-invalid",
             name = name
         )),
+        enum_field!("editorSurface", ui_editor_surface, SurfaceStyle, |name| t!(
+            "config-surface-invalid",
+            name = name
+        )),
+        enum_field!(
+            "sidebarSurface",
+            ui_sidebar_surface,
+            SurfaceStyle,
+            |name| t!("config-surface-invalid", name = name)
+        ),
         enum_field!("tabBarMode", ui_tab_bar_mode, TabBarMode, |name| t!(
             "config-tab-bar-mode-invalid",
             name = name

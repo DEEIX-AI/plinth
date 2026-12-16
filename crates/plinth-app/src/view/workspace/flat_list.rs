@@ -27,7 +27,8 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let scroll = drawn_scroll(app.panels.sidebar.flat_notes.scroll);
+    let logical_scroll = drawn_scroll(app.panels.sidebar.flat_notes.scroll);
+    let scroll = logical_scroll - app.edge_offset(crate::app::ScrollTarget::Tree);
     let content = app.panels.sidebar.flat_notes.content_height();
     let first = (scroll / FLAT_ROW).floor().max(0.0) as usize;
     let visible = (tree.h / FLAT_ROW).ceil() as usize + 1;
@@ -290,5 +291,13 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    draw_scrollbar(app, frame, ScrollArea::Tree, 0, tree, scroll, content);
+    draw_scrollbar(
+        app,
+        frame,
+        ScrollArea::Tree,
+        0,
+        tree,
+        logical_scroll,
+        content,
+    );
 }

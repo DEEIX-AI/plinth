@@ -457,6 +457,7 @@ impl App {
                 | Hover::DocAction(_)
                 | Hover::Crumb(_)
                 | Hover::Status(_)
+                | Hover::Scrollbar(Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline)
                 | Hover::TreeRowAction(..)
                 | Hover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,

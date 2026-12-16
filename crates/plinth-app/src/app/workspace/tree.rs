@@ -657,7 +657,8 @@ impl App {
         };
         let rows = ws.rows().len();
         let row_height = self.tree_row_height();
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll)
+            - self.edge_offset(crate::app::ScrollTarget::Tree);
         let content_y = y - self.layout.tree.y + scroll;
 
         if content_y < 0.0 {
@@ -722,7 +723,8 @@ impl App {
         let block = motion.map(TreeMotion::block);
         let row_height = self.tree_row_height();
         let hidden = motion.map_or(0.0, |m| m.hidden(row_height));
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll)
+            - self.edge_offset(crate::app::ScrollTarget::Tree);
         tree_row_slot_at_height(self.layout.tree, scroll, v, block, hidden, row_height)
     }
 
@@ -1026,7 +1028,8 @@ impl App {
     pub(in crate::app) fn name_input_rect(&self) -> Option<Rect> {
         let entry = self.panels.name_input.as_ref()?;
         let tree = self.layout.tree;
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll)
+            - self.edge_offset(crate::app::ScrollTarget::Tree);
         let row_height = self.tree_row_height();
         let y = tree.y + entry.index as f32 * row_height - scroll;
         let rect = Rect::new(tree.x, y, tree.w, row_height);

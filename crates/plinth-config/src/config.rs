@@ -66,6 +66,10 @@ pub struct Config {
     pub ui_persistent_tabs: Option<bool>,
     /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
     pub ui_layout_preset: Option<LayoutPreset>,
+    /// 主区域的表面样式。
+    pub ui_editor_surface: Option<SurfaceStyle>,
+    /// 固定侧栏的表面样式。
+    pub ui_sidebar_surface: Option<SurfaceStyle>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
     /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。

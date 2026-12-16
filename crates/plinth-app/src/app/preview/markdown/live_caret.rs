@@ -363,7 +363,9 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return false;
         };
-        let content_y = y - (self.preview.markdown.area.y - self.preview.markdown.scroll());
+        let content_y = y
+            - (self.preview.markdown.area.y + self.preview.markdown.drawn_pull
+                - self.preview.markdown.scroll());
         row_affinity(laid, source, content_y)
     }
 

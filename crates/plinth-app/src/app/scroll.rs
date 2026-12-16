@@ -8,6 +8,7 @@
 use super::*;
 
 pub(crate) mod editor;
+mod elastic;
 pub(crate) mod fling;
 pub(crate) mod glide;
 pub(crate) mod target;

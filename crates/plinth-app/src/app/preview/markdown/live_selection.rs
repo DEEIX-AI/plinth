@@ -118,7 +118,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|layout| {
                     let preview = &self.preview.markdown;
-                    y >= preview.area.y + layout.body_bottom() - preview.scroll()
+                    y >= preview.area.y + preview.drawn_pull + layout.body_bottom()
+                        - preview.scroll()
                 });
         let mut source = if tail {
             self.editor
@@ -271,7 +272,7 @@ impl App {
             .as_ref()
             .is_some_and(|layout| {
                 let preview = &self.preview.markdown;
-                y >= preview.area.y + layout.body_bottom() - preview.scroll()
+                y >= preview.area.y + preview.drawn_pull + layout.body_bottom() - preview.scroll()
             });
         if self
             .preview

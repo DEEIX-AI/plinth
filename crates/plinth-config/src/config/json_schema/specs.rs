@@ -287,6 +287,18 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Workspace layout preset: minimal, document, or workbench. 界面布局预设：极简沉浸、清透文档、全面工作台。",
                 ),
                 e(
+                    "editorSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Editor surface in the writing workspace. 主区域外观。",
+                ),
+                e(
+                    "sidebarSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Sidebar surface in the writing workspace. 侧栏外观。",
+                ),
+                e(
                     "tabBarMode",
                     Some(TabBarMode::MultiOnly.name()),
                     enum_names(&TabBarMode::ALL, TabBarMode::name),
