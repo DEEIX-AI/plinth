@@ -606,6 +606,10 @@ impl App {
         }
         self.window.hidden = false;
         self.window.reopen_folder = None;
+        // macOS 可复用最后一个已关闭的窗口。回到开始页时不再沿用上篇文档的独立模式。
+        if self.is_start_home() {
+            self.leave_standalone_doc();
+        }
         if self.editor.root().is_none()
             && self.editor.documents.is_empty()
             && self.config.effective_startup_behavior()

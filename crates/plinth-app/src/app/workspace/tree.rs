@@ -313,6 +313,16 @@ impl App {
         self.panels.sidebar.view = SidebarView::Files;
     }
 
+    /// 独立文档窗口被用作普通窗口时，恢复工作区的布局偏好。
+    pub(in crate::app) fn leave_standalone_doc(&mut self) {
+        if !self.window.standalone_doc {
+            return;
+        }
+        self.window.standalone_doc = false;
+        self.window.standalone_status_bar = false;
+        self.restore_panel_width();
+    }
+
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
         self.panels.sidebar.visible
@@ -322,6 +332,10 @@ impl App {
     ///
     /// 动画中途反向时从当前位置继续。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
+        // 独立文档没有文件导航，不能为它留出一整列空白。
+        if visible && self.window.standalone_doc && self.panels.sidebar.view == SidebarView::Files {
+            return;
+        }
         self.panels.sidebar.auto_hidden = false;
         self.panels.sidebar.focus_hidden = false;
         if visible {

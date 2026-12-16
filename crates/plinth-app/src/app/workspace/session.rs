@@ -257,6 +257,8 @@ impl App {
     /// 侧栏停在原来的视图上（在「搜索」里换目录还在「搜索」，查的内容不变、在新目录里重新搜），
     /// 不跳回文件树；新目录不是 Git 仓库时「提交」视图没有了，由 `git_folder_changed` 回到文件树。
     pub(super) fn folder_opened(&mut self) {
+        // 目录已成功打开。必须先切换窗口模式，侧栏布局和会话恢复才能识别这个工作区。
+        self.leave_standalone_doc();
         self.reset_folder_views();
         self.refresh_project_attribution();
         self.watch_folder();
