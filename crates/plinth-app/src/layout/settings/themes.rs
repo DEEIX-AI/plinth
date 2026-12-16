@@ -3,6 +3,24 @@
 use plinth_i18n::t;
 use plinth_render::Rect;
 
+/// 普通外观设置只开放三个独立颜色，其余控件色随它们派生。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorRole {
+    Background,
+    Foreground,
+    Accent,
+}
+
+impl ColorRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Background => t!("settings-color-background"),
+            Self::Foreground => t!("settings-color-foreground"),
+            Self::Accent => t!("settings-color-accent"),
+        }
+    }
+}
+
 pub(crate) const BAR_H: f32 = 28.0;
 pub(crate) const BAR_GAP: f32 = 8.0;
 pub(crate) const BAR_BOTTOM_GAP: f32 = 10.0;
@@ -186,4 +204,54 @@ fn wrapped_palette_buttons_stay_in_the_row_and_keep_their_actions() {
         );
     }
     assert_eq!(parts.buttons().last().unwrap().0, ColorwayAction::Customize);
+}
+
+pub(crate) const SWATCH_HEIGHT: f32 = 38.0;
+const SWATCH_COUNT: usize = 10;
+
+/// Samples are suggestions. The same field accepts any six-digit RGB value.
+impl ColorRole {
+    pub fn samples(self, dark: bool) -> [u32; SWATCH_COUNT] {
+        match (self, dark) {
+            (Self::Background, false) => [
+                0xffffff, 0xf8f8f8, 0xf3f4f6, 0xfaf7f0, 0xf5efdf, 0xf9f1ed, 0xf7f0f5, 0xf3f1fc,
+                0xeff5fb, 0xeff6f0,
+            ],
+            (Self::Background, true) => [
+                0x09090b, 0x151515, 0x222326, 0x292621, 0x2d2622, 0x2c2226, 0x272132, 0x1c2030,
+                0x152432, 0x142824,
+            ],
+            (Self::Foreground, false) => [
+                0x0a0a0c, 0x222222, 0x353535, 0x484848, 0x463727, 0x512d38, 0x452f55, 0x30375a,
+                0x233c50, 0x244b40,
+            ],
+            (Self::Foreground, true) => [
+                0xffffff, 0xf0f0ef, 0xe1e1e3, 0xc2c4ca, 0xeee3c9, 0xf6dce2, 0xebdaf8, 0xdce1ff,
+                0xd3e6f7, 0xd2e9de,
+            ],
+            (Self::Accent, false) => [
+                0x48484c, 0xb04440, 0xb65a1b, 0x906812, 0x35764e, 0x137a79, 0x3673b2, 0x505aca,
+                0x8851ba, 0xb34177,
+            ],
+            (Self::Accent, true) => [
+                0xdddddf, 0xff8982, 0xf4a262, 0xe7c470, 0x79ca90, 0x65ccc5, 0x76b5fc, 0x9ca5ff,
+                0xc8a0fa, 0xf693bf,
+            ],
+        }
+    }
+}
+
+/// Drawing and hit testing use the same bounds, including the spacing between dots.
+pub(crate) fn swatches(row: Rect) -> impl Iterator<Item = (Option<usize>, Rect)> {
+    let area = row.inset(crate::theme::SETTINGS_INSET, 0.0);
+    let reset = 58.0_f32.min(area.w);
+    let slot = ((area.w - reset) / SWATCH_COUNT as f32).clamp(0.0, 33.0);
+    let y = row.bottom() - SWATCH_HEIGHT;
+    (0..=SWATCH_COUNT).map(move |i| {
+        if i == SWATCH_COUNT {
+            (None, Rect::new(area.right() - reset, y, reset, 30.0))
+        } else {
+            (Some(i), Rect::new(area.x + slot * i as f32, y, slot, 30.0))
+        }
+    })
 }

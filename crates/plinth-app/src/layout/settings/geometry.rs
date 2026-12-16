@@ -88,6 +88,7 @@ pub enum SettingsPart {
     ThemeMixReset,
     /// 点击主题色样或自定义色盘。
     Colorway(themes::ColorwayAction),
+    ThemeSwatch(Setting, Option<usize>),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
     /// 「工作区」列表：重命名内置工作区。
@@ -525,7 +526,7 @@ impl SettingsLayout {
                 .items
                 .into_iter()
                 .partition(|setting| !searching && setting.is_theme_action());
-            let has_theme_bar = !searching && items.contains(&Setting::Theme);
+            let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
             let in_group = items;
@@ -561,6 +562,21 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                if matches!(setting, Setting::ThemeColor { .. }) {
+                    let control = control_rect(setting, row, editing, measure);
+                    if editing {
+                        row.h += themes::SWATCH_HEIGHT;
+                    }
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
                 if setting == Setting::StatusBarMode && !searching {
                     // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
                     row.h = 122.0;
@@ -610,7 +626,11 @@ impl SettingsLayout {
                     && let Some(labels) = setting.segmented_labels()
                 {
                     let (track, segs) = compute_segments(row, labels, &mut |text| {
-                        measure(SettingsMeasure::SmallText(text))
+                        if setting == Setting::Theme {
+                            0.0
+                        } else {
+                            measure(SettingsMeasure::SmallText(text))
+                        }
                     });
                     (track, Some(segs))
                 } else {
@@ -799,6 +819,12 @@ impl SettingsLayout {
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        if matches!(row.setting, Setting::ThemeColor { .. })
+            && row.row.h > SETTINGS_ROW
+            && let Some((index, _)) = themes::swatches(row.row).find(|(_, r)| r.contains(x, y))
+        {
+            return Some(SettingsPart::ThemeSwatch(row.setting, index));
+        }
         if row.preview.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::Preview(row.setting));
         }

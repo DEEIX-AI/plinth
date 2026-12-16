@@ -68,7 +68,10 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
+        if editing.is_some()
+            && part != editing.map(SettingsPart::Field)
+            && !matches!(part, Some(SettingsPart::ThemeSwatch(..)))
+        {
             self.settings_leave_field();
         }
         let studio_editing = self
@@ -316,6 +319,18 @@ impl App {
             }
             Some(SettingsPart::StatusBarReset) => {
                 self.reset_status_bar_defaults();
+            }
+            Some(SettingsPart::ThemeSwatch(setting, index)) => {
+                if let crate::layout::Setting::ThemeColor { dark, role } = setting {
+                    if let Some(i) = index {
+                        let hex = plinth_theme::format_hex_rgb(plinth_theme::Rgba::hex(
+                            role.samples(dark)[i],
+                        ));
+                        self.commit_theme_color(dark, role, Some(&hex));
+                    } else {
+                        self.commit_theme_color(dark, role, None);
+                    }
+                }
             }
             Some(SettingsPart::Colorway(action)) => {
                 use crate::layout::settings::themes::ColorwayAction;

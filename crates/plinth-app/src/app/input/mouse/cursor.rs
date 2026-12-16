@@ -249,7 +249,8 @@ impl App {
                 _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
                 Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
                 Some(SettingsPart::Field(s))
-                    if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                    if (matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                        && !matches!(s, crate::layout::Setting::ThemeColor { .. }))
                         || s.stepper_editable()
                         || editing == Some(s) =>
                 {
@@ -324,6 +325,7 @@ impl App {
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::Colorway(_)
+                    | SettingsPart::ThemeSwatch(..)
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderRename(_)

@@ -191,6 +191,8 @@ pub struct Config {
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。
     pub dark_theme: Option<String>,
+    /// 每套预设分别记忆浅色、深色下的背景、文字和强调色。
+    pub theme_colors: BTreeMap<String, String>,
     /// 按主题 ID 记忆配色选项，浅深色共用。
     pub theme_colorways: BTreeMap<String, String>,
     /// 按主题 ID 记忆阅读节奏。

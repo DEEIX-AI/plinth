@@ -425,25 +425,11 @@ impl App {
             .as_ref()
             .filter(|preview| preview.variant(dark).is_some())
             .cloned()
-            .unwrap_or_else(|| {
-                let base = self.themes.select(self.configured_theme(dark), dark);
-                let colorway = self.config.theme_colorways.get(&base.meta.id);
-                let rhythm = self.config.theme_rhythms.get(&base.meta.id);
-                if colorway.is_none() && rhythm.is_none() {
-                    base
-                } else {
-                    std::sync::Arc::new(
-                        base.customized(colorway.map(String::as_str), rhythm.map(String::as_str)),
-                    )
-                }
-            });
+            .unwrap_or_else(|| self.preset_theme(dark));
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
-        let effective = match self.configured_accent_color() {
-            Some(accent) => variant.palette.with_accent(accent),
-            None => variant.palette,
-        };
+        let effective = self.palette_for_preset(&chosen.meta.id, variant.palette);
         if self.palette.dark != dark
             || self.palette.base != effective
             || self.active_theme.as_ref() != chosen.as_ref()

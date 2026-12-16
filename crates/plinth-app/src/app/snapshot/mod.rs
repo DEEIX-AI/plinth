@@ -514,6 +514,12 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
         SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],
+        SettingsPart::ThemeSwatch(setting, index) => {
+            crate::layout::settings::themes::swatches(layout.row(setting).unwrap().row)
+                .find(|(i, _)| *i == index)
+                .unwrap()
+                .1
+        }
         SettingsPart::Colorway(action) => layout.colorways.unwrap().button(action).unwrap(),
         SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
         SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),

@@ -341,6 +341,11 @@ pub enum Setting {
     LightTheme,
     /// 深色外观使用的主题。
     DarkTheme,
+    /// 每个明暗模式独立的核心配色。
+    ThemeColor {
+        dark: bool,
+        role: themes::ColorRole,
+    },
     /// 当前主题在清单中提供的可选配色或阅读节奏。
     ThemeOption(plinth_theme::ThemeOption),
     /// 打开全细粒度主题工作室二级页面。

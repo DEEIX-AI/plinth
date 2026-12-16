@@ -36,6 +36,7 @@ pub enum SettingsPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modules {
     pub terminal: bool,
+    pub theme_tools: bool,
     pub theme_colorways: bool,
     pub theme_rhythms: bool,
     pub icon_packs: bool,
@@ -131,6 +132,8 @@ impl SettingsPage {
                     *setting = Setting::FileIconThemes;
                 }
                 section.items.retain(|setting| match setting {
+                    Setting::ThemeStudio => modules.theme_tools,
+                    setting if setting.is_theme_action() => modules.theme_tools,
                     Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                         modules.theme_colorways
                     }
@@ -141,10 +144,27 @@ impl SettingsPage {
                 });
             }
         }
+        sections.retain(|section| !section.items.is_empty());
         sections
     }
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
+        let palette = |dark| {
+            use themes::ColorRole::*;
+            let preset = if dark {
+                Setting::DarkTheme
+            } else {
+                Setting::LightTheme
+            };
+            let mut items = vec![preset];
+            items.extend(
+                [Background, Foreground, Accent].map(|role| Setting::ThemeColor { dark, role }),
+            );
+            Section {
+                title: Some(preset.label()),
+                items,
+            }
+        };
         let group = |title, items| Section {
             title: Some(title),
             items,
@@ -205,10 +225,7 @@ impl SettingsPage {
                     t!("settings-section-theme"),
                     vec![
                         Setting::Theme,
-                        Setting::LightTheme,
-                        Setting::DarkTheme,
                         Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
-                        Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
                         Setting::ThemeStudio,
                         #[cfg(not(target_arch = "wasm32"))]
                         Setting::InstallTheme,
@@ -216,9 +233,12 @@ impl SettingsPage {
                         Setting::ThemesDirectory,
                     ],
                 ),
+                palette(false),
+                palette(true),
                 group(
                     t!("settings-section-fonts"),
                     vec![
+                        Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
                         Setting::UiFont,
                         Setting::BodyFont,
                         Setting::HeadingFont,

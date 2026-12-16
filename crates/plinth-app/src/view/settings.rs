@@ -25,7 +25,6 @@ use crate::icons::Direction;
 use crate::layout::{
     Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, settings_thumb,
 };
-use plinth_config::ThemeChoice;
 use plinth_i18n::t;
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -630,6 +629,9 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    if let Setting::ThemeColor { dark, role } = row.setting {
+        return themes::draw_color(app, frame, row, dark, role, clip);
+    }
     if row.setting == Setting::StatusBarMode && !layout.searching {
         status_bar::draw_styles(app, frame, layout, clip);
         return None;
@@ -693,8 +695,13 @@ fn draw_row(
             .map_or(room - badge_reserve, |r| r.x - x - 4.0)
             .max(0.0)
     };
-    let label =
-        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+    let title = match row.setting {
+        Setting::LightTheme | Setting::DarkTheme if !layout.searching => {
+            t!("settings-color-preset")
+        }
+        _ => row.setting.label(),
+    };
+    let label = widgets::truncate_medium_end(frame, title, app.fonts.ui, max_label_width);
     if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
         && layout.colorways.is_some()
     {
@@ -819,10 +826,7 @@ fn draw_row(
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
-            let enabled = !matches!(
-                (row.setting, app.theme_choice),
-                (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
-            );
+            let enabled = true;
             if row.setting.opens_font_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
@@ -940,6 +944,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let menu_open = app.settings_menu_open(row.setting);
 
     let (configured, placeholder) = match row.setting {
+        Setting::ThemeColor { .. } => (None, "#RRGGBB"),
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
             t!("settings-terminal-font-default"),

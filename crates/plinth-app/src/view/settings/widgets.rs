@@ -548,6 +548,21 @@ pub(super) fn segmented(
             },
             _ => to,
         });
+    if setting == Setting::Theme {
+        segmented_pills(
+            app,
+            frame,
+            track,
+            segs,
+            &["", "", ""],
+            active,
+            None,
+            slot,
+            clip,
+        );
+        super::themes::mode_icons(app, frame, segs, active, clip);
+        return;
+    }
     let resolved_labels: Vec<&'static str> = labels.iter().map(|f| f()).collect();
     segmented_pills(
         app,

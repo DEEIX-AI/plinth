@@ -7,6 +7,7 @@ mod actions;
 mod adopt;
 pub(crate) mod agent_probe;
 mod card;
+mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
@@ -402,12 +403,6 @@ impl App {
                 .settings_button_spec(setting)
                 .filter(|spec| spec.enabled)
                 .map(|_| SettingsPart::Action(setting)),
-            SettingsPart::Action(Setting::LightTheme) if self.theme_choice == ThemeChoice::Dark => {
-                None
-            }
-            SettingsPart::Action(Setting::DarkTheme) if self.theme_choice == ThemeChoice::Light => {
-                None
-            }
             SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset
                 if !self.sidebar_vibrancy_on() =>
             {
@@ -621,7 +616,10 @@ impl App {
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
-            theme_colorways: self.theme_preview.is_none(),
+            theme_tools: self.config.ui_developer_mode == Some(true)
+                || self.theme_preview.is_some(),
+            theme_colorways: self.config.ui_developer_mode == Some(true)
+                && self.theme_preview.is_none(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }

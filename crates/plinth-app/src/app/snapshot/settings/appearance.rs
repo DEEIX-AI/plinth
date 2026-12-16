@@ -1115,6 +1115,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let path = sample_folder("theme-options").join("config.json");
     let mut app = blank_app(false);
     app.store.config_path = Some(path.clone());
+    app.config.ui_developer_mode = Some(true);
     app.config.ui_animations = Some(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
     let colors = Setting::ThemeOption(Colorway);
@@ -1257,6 +1258,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     let root = dir.join("themes");
     let mut app = blank_app(false);
     app.store.config_path = Some(dir.join("config.json"));
+    app.config.ui_developer_mode = Some(true);
     app.config.ui_animations = Some(false);
     assert!(app.themes.scan(&root).is_empty());
     assert_eq!(app.themes.ensure_directory().unwrap(), root);
@@ -1930,4 +1932,96 @@ templates = "templates"
     ));
     settings.choose_file_icons(1);
     assert_eq!(Config::load_from(&path).0.ui_file_icon_theme, None);
+}
+
+#[test]
+fn appearance_pick_colors_independently_and_restore_the_preset() {
+    use crate::layout::settings::themes::ColorRole::{Accent, Background, Foreground};
+    let dir = sample_folder("appearance-palette");
+    let path = dir.join("config.json");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 748.0, SCALE);
+    app.config.ui_animations = Some(false);
+    app.store.config_path = Some(path.clone());
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "appearance-light");
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::ThemeStudio).is_none());
+    assert!(layout.colorways.is_none());
+    assert_eq!(layout.theme_bar.shuffle.w, 0.0);
+    assert_eq!(layout.segment_rects(Setting::Theme).unwrap().len(), 3);
+    let bg = Setting::ThemeColor {
+        dark: false,
+        role: Background,
+    };
+    let fg = Setting::ThemeColor {
+        dark: false,
+        role: Foreground,
+    };
+    let accent = Setting::ThemeColor {
+        dark: true,
+        role: Accent,
+    };
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
+    assert_eq!(app.theme_choice, ThemeChoice::Light);
+    let original = app.palette.editor_bg;
+    click_part(&mut app, SettingsPart::Field(bg));
+    shoot(&mut app, "appearance-swatches");
+    click_part(&mut app, SettingsPart::ThemeSwatch(bg, Some(3)));
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
+    click_part(&mut app, SettingsPart::Field(fg));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#442C1C")
+    });
+    app.settings_commit_field();
+    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
+    click_part(&mut app, SettingsPart::Field(fg));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("ffffff")
+    });
+    app.settings_commit_field();
+    assert!(app.settings.error.is_some());
+    app.settings_cancel_field();
+    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
+    click_part(&mut app, SettingsPart::Action(Setting::DarkTheme));
+    assert!(app.overlays.context_menu.is_some());
+    app.dismiss_popup();
+    let light = app.palette.base;
+    click_part(&mut app, SettingsPart::Field(accent));
+    click_part(&mut app, SettingsPart::ThemeSwatch(accent, Some(5)));
+    assert_eq!(app.palette.base, light);
+    assert_eq!(
+        Config::load_from(&path).0.theme_colors,
+        app.config.theme_colors
+    );
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x65ccc5));
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(620.0, 748.0, SCALE);
+    app.relayout();
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "appearance-dark");
+    click_part(&mut app, SettingsPart::Field(accent));
+    shoot(&mut app, "appearance-dark-swatches");
+    app.settings_cancel_field();
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
+    assert_eq!(app.palette.base, light);
+    click_part(&mut app, SettingsPart::Field(bg));
+    click_part(&mut app, SettingsPart::ThemeSwatch(bg, None));
+    assert_eq!(app.palette.editor_bg, original);
+    assert_eq!(app.config.theme_colors.len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
 }
