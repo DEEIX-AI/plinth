@@ -830,6 +830,22 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        self.text_family_with_fallback(family, size, x, baseline, text, color, color, clip)
+    }
+
+    /// 按指定字族试排，用独立颜色标出实际由界面字体链补绘的字符。
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_family_with_fallback(
+        &mut self,
+        family: &str,
+        size: f32,
+        x: f32,
+        baseline: f32,
+        text: &str,
+        color: Color,
+        fallback_color: Color,
+        clip: Rect,
+    ) -> f32 {
         let faded = self.faded(color);
         let clip_px = clip
             .intersect(self.limit)
@@ -897,7 +913,7 @@ impl<'a> Frame<'a> {
                     (pen, baseline),
                     c,
                     resolved,
-                    color,
+                    fallback_color,
                     clip,
                 );
                 pen += resolved.advance;

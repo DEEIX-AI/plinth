@@ -113,6 +113,12 @@ impl App {
                 self.focus = Focus::FontSearch;
                 self.click_field(x, y);
             }
+            Some(SettingsPart::FontSample) => {
+                self.focus = Focus::FontSample;
+                self.click_field(x, y);
+            }
+            Some(SettingsPart::FontSampleClear) => self.font_subpage_clear_sample(),
+            Some(SettingsPart::FontFacet(facet)) => self.font_subpage_open_facet(facet),
             Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
             Some(SettingsPart::FontCatalogRefresh) => self.font_subpage_refresh_catalog(),
             Some(SettingsPart::FontCatalogFilter(filter)) => {
@@ -318,6 +324,7 @@ impl App {
                     self.focus,
                     Focus::Setting
                         | Focus::FontSearch
+                        | Focus::FontSample
                         | Focus::ThemeStudioField
                         | Focus::ThemeStudioSource
                 ) {

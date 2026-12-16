@@ -347,7 +347,7 @@ impl App {
         };
         studio.color_picker = None;
         let subpage = FontSubpageState::new_for_studio(slot, studio, return_scroll);
-        self.enter_settings_subpage(ActiveSubpage::Font(subpage), Setting::ThemeStudio);
+        self.enter_settings_subpage(ActiveSubpage::Font(Box::new(subpage)), Setting::ThemeStudio);
     }
 
     pub(crate) fn theme_studio_shuffle(&mut self) {

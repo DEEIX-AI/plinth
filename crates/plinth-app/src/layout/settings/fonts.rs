@@ -1,14 +1,15 @@
-//! 外观页「字体与降级链」二级页面的简化几何布局与命中检测（Obsidian 风格极简骨架）。
+//! 外观与主题工作室共用的字体链、试排和字库筛选布局。
 
 use super::*;
-use crate::app::settings::FontFilter;
+use crate::app::settings::{FontFacet, FontFilter, FontSubpageState};
+use plinth_i18n::t;
 
 /// 顶部实时合成效果预览头高度（仅在已配置自定义字体时展开）。
 pub const FONT_CHAIN_PREVIEW_H: f32 = 44.0;
 /// 降级链中每一行的高度（逻辑像素）。
 pub const FONT_CHAIN_ROW_H: f32 = 42.0;
 /// 已安装字库目录中每一行的高度（逻辑像素）。
-pub const FONT_CATALOG_ROW_H: f32 = 42.0;
+pub const FONT_CATALOG_ROW_H: f32 = 68.0;
 const EMPTY_HINT_H: f32 = 28.0;
 const TOOLBAR_PAD: f32 = 12.0;
 const TOOLBAR_GAP: f32 = 10.0;
@@ -39,12 +40,15 @@ pub struct FontSubpageLayout {
     pub reset_button: Rect,
     pub chain_rows: Vec<FontChainRowLayout>,
     pub chain_separators: Vec<Rect>,
-    /// 统一已安装字库容器卡片（顶部内嵌搜索栏 + 三路筛选胶囊 + 下方字体列表）。
+    /// 统一已安装字库容器卡片（搜索、试排、多维筛选与结果）。
     pub catalog_card: Rect,
     pub search: Rect,
     pub search_clear: Option<Rect>,
     pub refresh: Rect,
-    pub filter_track: Rect,
+    pub sample: Rect,
+    pub sample_clear: Option<Rect>,
+    pub facet_rects: Vec<(FontFacet, Rect)>,
+    pub count: Rect,
     pub filter_rects: Vec<(FontFilter, Rect)>,
     pub custom_error_rect: Option<Rect>,
     pub catalog_toolbar_sep: Rect,
@@ -55,19 +59,17 @@ pub struct FontSubpageLayout {
 }
 
 impl FontSubpageLayout {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn compute(
         body: Rect,
-        setting: Setting,
+        state: &FontSubpageState,
         chain_len: usize,
         catalog_indices: &[usize],
-        search_non_empty: bool,
-        has_custom_error: bool,
         scroll: f32,
-        reset_w: f32,
-        refresh_w: f32,
-        _filter_widths: [f32; 5],
+        mut measure: impl FnMut(&str) -> f32,
     ) -> Self {
+        let setting = state.setting;
+        let reset_w = measure(t!("settings-font-reset"));
+        let refresh_w = measure(t!("settings-font-refresh"));
         let x = body.x + SETTINGS_PAD;
         let group_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
         let scroll_body = body;
@@ -131,7 +133,6 @@ impl FontSubpageLayout {
             y += 14.0;
         }
 
-        // 统一字库卡片：第一行搜索栏 + 刷新按钮，第二行 5 段国际化筛选胶囊，下方实时字体列表。
         let catalog_top = y;
         let toolbar_y = y + TOOLBAR_PAD;
         let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
@@ -144,23 +145,47 @@ impl FontSubpageLayout {
         let search_x = x + TOOLBAR_PAD;
         let search_w = (refresh.x - TOOLBAR_GAP - search_x).max(80.0);
         let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
-        let search_clear = search_non_empty.then(|| search_clear_button(search, search.right()));
-
-        let filter_y = toolbar_y + SETTINGS_CONTROL_H + 8.0;
-        let track_w = (group_w - TOOLBAR_PAD * 2.0).max(160.0);
-        let filter_track = Rect::new(x + TOOLBAR_PAD, filter_y, track_w, SETTINGS_CONTROL_H);
-        let inner = filter_track.inset(2.0, 2.0);
-        let seg_w = inner.w / FontFilter::ALL.len() as f32;
-        let mut filter_rects = Vec::with_capacity(FontFilter::ALL.len());
-        for (i, filter) in FontFilter::ALL.into_iter().enumerate() {
-            filter_rects.push((
-                filter,
-                Rect::new(inner.x + i as f32 * seg_w, inner.y, seg_w, inner.h),
-            ));
+        let search_clear =
+            (!state.search.text().is_empty()).then(|| search_clear_button(search, search.right()));
+        let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
+        let sample = Rect::new(search_x, search.bottom() + 8.0, width, SETTINGS_CONTROL_H);
+        let sample_clear =
+            (!state.sample.text().is_empty()).then(|| search_clear_button(sample, sample.right()));
+        y = sample.bottom() + 10.0;
+        let filters = &state.filters;
+        let mut facet_rects = Vec::new();
+        let mut filter_rects = Vec::new();
+        // 依据实际翻译和已选值换行，绘制与点击始终共享同一组坐标。
+        let mut line = FilterLine::new(search_x, y, width);
+        for facet in FontFacet::ALL {
+            let label = filters
+                .selected(facet)
+                .map_or_else(|| facet.label(), FontFilter::label);
+            facet_rects.push((facet, line.next(measure(label) + 32.0)));
         }
-        y = filter_y + SETTINGS_CONTROL_H + 10.0;
-
-        let custom_error_rect = if has_custom_error {
+        if let Some(facet) = filters.expanded {
+            line.new_row();
+            for &choice in facet.options() {
+                filter_rects.push((choice, line.next(measure(choice.label()) + 20.0)));
+            }
+        }
+        line.new_row();
+        for filter in [
+            FontFilter::Recommended,
+            FontFilter::Complete,
+            FontFilter::All,
+        ] {
+            if filter != FontFilter::All || !filters.is_empty() {
+                filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
+            }
+        }
+        let result = t!(
+            "settings-font-results",
+            count = catalog_indices.len().to_string()
+        );
+        let count = line.right_aligned(measure(&result) + 4.0);
+        y = count.bottom() + 10.0;
+        let custom_error_rect = if state.custom_error.is_some() {
             let err = Rect::new(x + SETTINGS_INSET, y - 4.0, sep_w, CUSTOM_ERR_H);
             y += CUSTOM_ERR_H;
             Some(err)
@@ -200,7 +225,10 @@ impl FontSubpageLayout {
             search,
             search_clear,
             refresh,
-            filter_track,
+            sample,
+            sample_clear,
+            facet_rects,
+            count,
             filter_rects,
             custom_error_rect,
             catalog_toolbar_sep,
@@ -243,6 +271,15 @@ impl FontSubpageLayout {
         if self.search.contains(x, y) {
             return Some(SettingsPart::FontCatalogSearch);
         }
+        if self.sample_clear.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::FontSampleClear);
+        }
+        if self.sample.contains(x, y) {
+            return Some(SettingsPart::FontSample);
+        }
+        if let Some(&(facet, _)) = self.facet_rects.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(SettingsPart::FontFacet(facet));
+        }
         if self.refresh.contains(x, y) {
             return Some(SettingsPart::FontCatalogRefresh);
         }
@@ -254,5 +291,47 @@ impl FontSubpageLayout {
             return Some(SettingsPart::FontCatalogRow(installed_idx));
         }
         None
+    }
+}
+
+struct FilterLine {
+    left: f32,
+    width: f32,
+    x: f32,
+    y: f32,
+}
+
+impl FilterLine {
+    const HEIGHT: f32 = 26.0;
+    const GAP: f32 = 6.0;
+
+    fn new(left: f32, y: f32, width: f32) -> Self {
+        Self {
+            left,
+            width,
+            x: left,
+            y,
+        }
+    }
+
+    fn new_row(&mut self) {
+        self.x = self.left;
+        self.y += Self::HEIGHT + Self::GAP;
+    }
+
+    fn next(&mut self, w: f32) -> Rect {
+        let width = w.ceil().min(self.width);
+        if self.x > self.left && self.x + width > self.left + self.width {
+            self.new_row();
+        }
+        let r = Rect::new(self.x, self.y, width, Self::HEIGHT);
+        self.x = r.right() + Self::GAP;
+        r
+    }
+
+    fn right_aligned(&mut self, width: f32) -> Rect {
+        let mut r = self.next(width);
+        r.x = self.left + self.width - r.w;
+        r
     }
 }

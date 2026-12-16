@@ -51,6 +51,7 @@ impl App {
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
+            Focus::FontSample => self.settings.font_subpage_mut().map(|sub| &mut sub.sample),
             Focus::FontSearch => self.settings.font_subpage_mut().map(|sub| &mut sub.search),
             Focus::ThemeStudioField => self
                 .settings
@@ -114,9 +115,10 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
-                Focus::FontSearch => {
+                Focus::FontSearch | Focus::FontSample => {
                     self.settings.scroll = 0.0;
                     if let Some(sub) = self.settings.font_subpage_mut() {
+                        sub.limit_sample();
                         sub.custom_error = None;
                     }
                 }

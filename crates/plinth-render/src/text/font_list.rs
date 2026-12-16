@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::Font;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::font::attribute::Style;
@@ -122,11 +121,43 @@ pub struct FontFamily {
     pub latin: bool,
     /// 是否包含常见中文汉字字形。
     pub cjk: bool,
+    coverage: Coverage,
     /// 字族中常规体所在的文件。
     pub(crate) file: FontFile,
 }
 
+// 字库扫描时仅保留常规体的连续码位区间。试排时无需重开文件，也不经过系统回退链。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Coverage(Arc<[(u32, u32)]>);
+
+impl Coverage {
+    fn read(font: &Font) -> Self {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for (cp, _) in font.charmap().unicodes() {
+            if let Some((_, end)) = runs.last_mut()
+                && cp == *end + 1
+            {
+                *end = cp;
+            } else {
+                runs.push((cp, cp));
+            }
+        }
+        Self(runs.into())
+    }
+
+    fn contains(&self, ch: char) -> bool {
+        let cp = u32::from(ch);
+        let i = self.0.partition_point(|&(_, end)| end < cp);
+        self.0.get(i).is_some_and(|&(start, _)| start <= cp)
+    }
+}
+
 impl FontFamily {
+    /// 常规体是否直接映射此 Unicode 字符。不会查询后备字体或推断复杂文本的塑形结果。
+    pub fn covers(&self, ch: char) -> bool {
+        self.coverage.contains(ch)
+    }
+
     /// 判断字族是否精确匹配给定名称（不区分大小写、空格与连字符，支持本地化名与别名）。
     pub fn matches_name(&self, query: &str) -> bool {
         let target = normalize(query);
@@ -280,6 +311,7 @@ fn list() -> Vec<FontFamily> {
                 system,
                 latin: details.latin,
                 cjk: details.cjk,
+                coverage: details.coverage,
                 file,
             })
         })
@@ -314,6 +346,7 @@ fn is_single_font_file(path: &std::path::Path) -> bool {
 
 #[cfg(target_os = "macos")]
 struct FontDetails {
+    coverage: Coverage,
     localized_name: Option<String>,
     aliases: Vec<String>,
     monospace: bool,
@@ -331,6 +364,7 @@ fn file_details(file: &FontFile, primary: &str) -> Option<FontDetails> {
     let (monospace, serif, latin, cjk) =
         inspect_traits(&selected.font, primary, &aliases, localized_name.as_deref());
     Some(FontDetails {
+        coverage: Coverage::read(&selected.font),
         localized_name,
         aliases,
         monospace,
@@ -357,7 +391,8 @@ fn list() -> Vec<FontFamily> {
     .into_iter()
     .filter_map(|(name, monospace, serif, system, latin, cjk, path)| {
         let p = std::path::Path::new(path);
-        super::face::web_font_data(p)?;
+        let data = super::face::web_font_data(p)?;
+        let selected = super::face::select(&data, None, None)?;
         Some(FontFamily {
             name: name.to_owned(),
             localized_name: None,
@@ -367,6 +402,7 @@ fn list() -> Vec<FontFamily> {
             system,
             latin,
             cjk,
+            coverage: Coverage::read(&selected.font),
             file: FontFile::first(p),
         })
     })
@@ -412,6 +448,10 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 continue;
             }
             let rank = regular_rank(&font);
+            let key = normalize(&name);
+            if found.get(&key).is_some_and(|(best, _)| *best <= rank) {
+                continue;
+            }
             let (localized_name, aliases) = super::face::localized_family_names(&font, &name);
             let (monospace, serif, latin, cjk) =
                 inspect_traits(&font, &name, &aliases, localized_name.as_deref());
@@ -428,17 +468,14 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 system,
                 latin,
                 cjk,
+                coverage: Coverage::read(&font),
                 file: FontFile {
                     path: path.clone(),
                     postscript,
                     index,
                 },
             };
-            let key = normalize(&name);
-            let closer = found.get(&key).is_none_or(|(best, _)| rank < *best);
-            if closer {
-                found.insert(key, (rank, family));
-            }
+            found.insert(key, (rank, family));
         }
     }
     found.into_values().map(|(_, family)| family).collect()

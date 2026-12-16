@@ -387,6 +387,24 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::FontChainRemove(i) => {
             layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].remove
         }
+        SettingsPart::FontSample => layout.font_subpage_layout.as_ref().unwrap().sample,
+        SettingsPart::FontSampleClear => layout
+            .font_subpage_layout
+            .as_ref()
+            .unwrap()
+            .sample_clear
+            .unwrap(),
+        SettingsPart::FontFacet(facet) => {
+            layout
+                .font_subpage_layout
+                .as_ref()
+                .unwrap()
+                .facet_rects
+                .iter()
+                .find(|(f, _)| *f == facet)
+                .unwrap()
+                .1
+        }
         SettingsPart::FontCatalogSearch => layout.font_subpage_layout.as_ref().unwrap().search,
         SettingsPart::FontCatalogSearchClear => layout
             .font_subpage_layout

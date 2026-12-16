@@ -1,4 +1,4 @@
-//! 外观页「字体与降级链」二级页面的简化绘制（Obsidian 风格清单 + 渐进展开的降级链预览）。
+//! 字体链与本地字体库。应用前用同一句样文比较常规体和回退字形。
 
 use plinth_i18n::t;
 use plinth_render::{Faux, FontKind, Frame, Rect, find_installed_family, installed_fonts};
@@ -6,8 +6,7 @@ use plinth_render::{Faux, FontKind, Frame, Rect, find_installed_family, installe
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
-use crate::app::settings::FontFilter;
-use crate::field::TextField;
+use crate::app::settings::{FontFilter, missing_count};
 use crate::icons::Direction;
 use crate::layout::fonts::FONT_CATALOG_ROW_H;
 use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
@@ -86,22 +85,16 @@ fn draw_chain_section(
     }
 
     if sub.chain_preview.bottom() >= clip.y && sub.chain_preview.y <= clip.bottom() {
-        let (kind, size, bold, sample) = match sub.setting {
-            Setting::UiFont => (FontKind::Ui, 14.0, false, "界面排版 · Workspace 0123"),
-            Setting::BodyFont => (
-                FontKind::Body,
-                14.5,
-                false,
-                "春江潮水连海平 · Typography 0123",
-            ),
-            Setting::HeadingFont => (FontKind::Heading, 16.0, true, "章节标题 Heading · 2026"),
-            _ => (
-                FontKind::Mono,
-                13.0,
-                false,
-                "fn fallback(f: &Font) -> Glyph { 0 != O }",
-            ),
+        let (kind, size, bold) = match sub.setting {
+            Setting::UiFont => (FontKind::Ui, 14.0, false),
+            Setting::BodyFont => (FontKind::Body, 14.5, false),
+            Setting::HeadingFont => (FontKind::Heading, 16.0, true),
+            _ => (FontKind::Mono, 13.0, false),
         };
+        let Some(state) = app.settings.font_subpage() else {
+            return;
+        };
+        let sample = state.specimen();
         let preview_room =
             (sub.reset_button.x - 12.0 - (sub.chain_preview.x + SETTINGS_INSET)).max(0.0);
         let specimen_rect = Rect::new(
@@ -267,11 +260,7 @@ fn draw_catalog_section(
     widgets::card_surface(frame, p, sub.catalog_card, clip);
 
     let search_focused = app.focus == Focus::FontSearch;
-    let mut search_field = app
-        .settings
-        .font_subpage_mut()
-        .map(|s| std::mem::take(&mut s.search))
-        .unwrap_or_else(|| TextField::with_text("", false));
+    let mut search_field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
     let caret = widgets::search_field(
         app,
         frame,
@@ -285,25 +274,64 @@ fn draw_catalog_section(
             trailing_limit: sub.search.right() - 8.0,
         },
     );
-    if let Some(s) = app.settings.font_subpage_mut() {
-        s.search = search_field;
-    }
+    app.settings.font_subpage_mut()?.search = search_field;
+    let sample_caret = draw_sample_field(app, frame, sub, clip);
+    let caret = sample_caret.or(caret);
+    let state = app.settings.font_subpage()?;
+    draw_catalog_controls(app, frame, sub, state, clip);
+    draw_catalog_rows(app, frame, sub, state, clip);
+    caret
+}
 
-    let active_filter = app
-        .settings
-        .font_subpage()
-        .map_or(FontFilter::All, |s| s.filter);
-    let segs: Vec<Rect> = sub.filter_rects.iter().map(|(_, r)| *r).collect();
-    let labels: Vec<&str> = sub.filter_rects.iter().map(|(f, _)| f.label()).collect();
-    widgets::segmented_pills(
-        app,
+fn draw_catalog_controls(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    state: &crate::app::settings::FontSubpageState,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let filters = &state.filters;
+    for &(facet, rect) in &sub.facet_rects {
+        let selection = filters.selected(facet);
+        let expanded = filters.expanded == Some(facet);
+        let label = selection.map_or_else(|| facet.label(), FontFilter::label);
+        draw_filter(
+            app,
+            frame,
+            rect,
+            label,
+            selection.is_some() || expanded,
+            Some(if expanded {
+                Direction::Up
+            } else {
+                Direction::Down
+            }),
+            clip,
+        );
+    }
+    for &(filter, rect) in &sub.filter_rects {
+        draw_filter(
+            app,
+            frame,
+            rect,
+            filter.label(),
+            filters.active(filter),
+            None,
+            clip,
+        );
+    }
+    let count = t!(
+        "settings-font-results",
+        count = sub.catalog_rows.len().to_string()
+    );
+    ui_text_small(
         frame,
-        sub.filter_track,
-        &segs,
-        &labels,
-        active_filter.index(),
-        None,
-        None,
+        app,
+        sub.count.x,
+        sub.count,
+        &count,
+        p.text_muted,
         clip,
     );
     widgets::button_sized(
@@ -317,15 +345,20 @@ fn draw_catalog_section(
         clip,
     );
 
-    let custom_error = app
-        .settings
-        .font_subpage()
-        .and_then(|s| s.custom_error.clone());
-    if let (Some(err_rect), Some(err)) = (sub.custom_error_rect, custom_error) {
-        let shown = ellipsize(frame, &err, app.fonts.ui_small, err_rect.w);
+    if let (Some(err_rect), Some(err)) = (sub.custom_error_rect, state.custom_error.as_deref()) {
+        let shown = ellipsize(frame, err, app.fonts.ui_small, err_rect.w);
         ui_text_small(frame, app, err_rect.x, err_rect, &shown, p.error, clip);
     }
+}
 
+fn draw_catalog_rows(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    state: &crate::app::settings::FontSubpageState,
+    clip: Rect,
+) {
+    let p = &app.palette;
     let divider = widgets::row_divider(p);
     frame.rect_clipped(sub.catalog_toolbar_sep, divider, 0.0, clip);
     for &sep in &sub.catalog_separators {
@@ -354,7 +387,7 @@ fn draw_catalog_section(
             widgets::desc_color(p),
             clip,
         );
-        return caret;
+        return;
     }
 
     let installed = installed_fonts();
@@ -378,94 +411,188 @@ fn draw_catalog_section(
             );
         }
 
-        let mut name_x = row.x + SETTINGS_INSET;
+        let title = Rect::new(
+            row.x + SETTINGS_INSET,
+            row.y + 5.0,
+            row.w - SETTINGS_INSET * 2.0,
+            24.0,
+        );
+        let specimen = Rect::new(title.x, title.bottom(), title.w, 31.0);
+        let mut left = title.x;
         if let Some(pos) = rank {
             let label = format!("#{}", pos + 1);
             let pill_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &label) + 12.0;
-            let pill = Rect::new(name_x, row.y + (row.h - 20.0) / 2.0, pill_w, 20.0);
+            let pill = Rect::new(left, title.y + 2.0, pill_w, 20.0);
             draw_rank_pill(app, frame, pill, &label, pos == 0, clip);
-            name_x = pill.right() + 10.0;
+            left = pill.right() + 8.0;
+        }
+        let mut right = title.right();
+        let sample = state.specimen();
+        let missing = missing_count(family, sample);
+        if missing > 0 {
+            let label = t!("settings-font-missing", count = missing.to_string());
+            let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
+            right -= width;
+            ui_text_small(frame, app, right, title, &label, p.text_muted, clip);
+            right -= 10.0;
+        }
+        let style = state
+            .profiles
+            .get(installed_idx)
+            .and_then(|profile| profile.style());
+        for tag in [
+            style.map(FontFilter::label),
+            family.monospace.then(|| t!("settings-font-tag-mono")),
+            family.serif.then(|| t!("settings-font-tag-serif")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, tag) + 12.0;
+            if right - left < w + 134.0 {
+                break;
+            }
+            let badge = Rect::new(right - w, title.y + 2.0, w, 20.0);
+            widgets::badge(app, frame, badge, tag, widgets::BadgeTone::Neutral, clip);
+            right = badge.x - 6.0;
         }
 
-        let mut right_edge = row.right() - SETTINGS_INSET;
-        for (flag, tag, tone) in [
-            (
-                family.monospace,
-                t!("settings-font-tag-mono"),
-                widgets::BadgeTone::Neutral,
-            ),
-            (
-                family.serif,
-                t!("settings-font-tag-serif"),
-                widgets::BadgeTone::Neutral,
-            ),
-        ] {
-            if !flag {
-                continue;
-            }
-            let badge_w = frame.measure(FontKind::Ui, app.fonts.ui_small, tag) + 12.0;
-            if (right_edge - name_x) > badge_w + 80.0 {
-                let badge = Rect::new(
-                    right_edge - badge_w,
-                    row.y + (row.h - 19.0) / 2.0,
-                    badge_w,
-                    19.0,
-                );
-                widgets::badge(app, frame, badge, tag, tone, clip);
-                right_edge = badge.x - 6.0;
-            }
-        }
-
-        let name_room = (right_edge - name_x - 8.0).max(0.0);
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
-        let (primary_label, secondary_label, use_family_font) = match &family.localized_name {
-            Some(loc) if zh => (loc.as_str(), Some(family.name.as_str()), family.cjk),
-            Some(loc) => (family.name.as_str(), Some(loc.as_str()), family.latin),
-            None => (family.name.as_str(), None, family.latin),
+        let (name, alias) = match family.localized_name.as_deref() {
+            Some(loc) if zh => (loc, Some(family.name.as_str())),
+            other => (family.name.as_str(), other),
         };
-        let end_x = draw_catalog_primary(
-            app,
+        let shown = truncate_end(frame, name, app.fonts.ui, (right - left - 4.0).max(0.0));
+        let end = ui_text(
             frame,
-            &family.name,
-            primary_label,
-            use_family_font,
-            name_x,
-            row,
-            name_room,
+            app,
+            left,
+            title,
+            &shown,
             widgets::title_color(p),
             clip,
         );
-        if let Some(alt) = secondary_label {
-            let gap = 8.0;
-            let alt_room = (right_edge - (end_x + gap)).max(0.0);
-            if alt_room >= 56.0 {
-                let shown_alt = truncate_end(frame, alt, app.fonts.ui_small, alt_room);
-                ui_text_small(frame, app, end_x + gap, row, &shown_alt, p.text_muted, clip);
+        if let Some(alias) = alias
+            && right - end > 76.0
+        {
+            let alt = truncate_end(frame, alias, app.fonts.ui_small, right - end - 12.0);
+            ui_text_small(frame, app, end + 8.0, title, &alt, p.text_muted, clip);
+        }
+
+        let size = app.fonts.ui + 3.0;
+        let metrics = frame.metrics(FontKind::Ui, size);
+        let baseline = baseline_in(specimen, metrics.ascent, metrics.descent);
+        let mut area = specimen;
+        if hovered {
+            area.w -= 26.0;
+            let point = (specimen.right() - 8.0, center(specimen).1);
+            if rank.is_some() {
+                icons::close(frame, point, 8.0, p.text_muted, clip);
+            } else {
+                icons::plus(frame, point, 10.0, p.text_muted, clip);
             }
-        } else if family.cjk && family.name.is_ascii() && end_x + 48.0 <= right_edge {
-            let sample = "  永字";
-            let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
-            let y = baseline_in(row, metrics.ascent, metrics.descent);
-            frame.text_family(
-                &family.name,
-                app.fonts.ui,
-                end_x,
-                y,
-                sample,
-                p.text_muted,
-                clip,
-            );
+        }
+        frame.text_family_with_fallback(
+            &family.name,
+            size,
+            area.x,
+            baseline,
+            sample,
+            p.text,
+            widgets::desc_color(p),
+            area.intersect(clip),
+        );
+    }
+}
+
+fn draw_sample_field(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    sub: &FontSubpageLayout,
+    clip: Rect,
+) -> Option<Rect> {
+    let p = &app.palette;
+    let r = sub.sample;
+    let state = app.settings.font_subpage_mut()?;
+    let placeholder = state.default_sample();
+    let mut field = std::mem::take(&mut state.sample);
+    let focused = app.focus == Focus::FontSample;
+    let hovered = widgets::hovered_rect(app, r, clip, None);
+    frame.rect_clipped(r, widgets::pill_bg(p, hovered), RADIUS_ROW, clip);
+    if focused {
+        let outline = icons::rounded_outline(r.x, r.y, r.w, r.h, RADIUS_ROW);
+        frame.stroke(&outline, 1.0, p.accent, clip);
+    }
+    let start = ui_text_small(
+        frame,
+        app,
+        r.x + 10.0,
+        r,
+        t!("settings-font-sample-label"),
+        p.text_muted,
+        clip,
+    ) + 12.0;
+    let mut end = r.right() - 10.0;
+    if let Some(clear) = sub.sample_clear {
+        widgets::close_button(app, frame, clear, 8.0, clip, None);
+        end = clear.x - 4.0;
+    } else if !focused {
+        let hint = t!("settings-font-sample-hint");
+        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, hint);
+        if end - start - w > frame.measure(FontKind::Ui, app.fonts.ui, placeholder) + 14.0 {
+            ui_text_small(frame, app, end - w, r, hint, widgets::desc_color(p), clip);
+            end -= w + 10.0;
         }
     }
+    let rect = Rect::new(start, r.y, (end - start).max(0.0), r.h);
+    let caret = fields::draw_bar_field(app, frame, rect, &mut field, placeholder, focused);
+    app.settings.font_subpage_mut()?.sample = field;
     caret
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_catalog_primary(
+fn draw_filter(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    active: bool,
+    direction: Option<Direction>,
+    clip: Rect,
+) {
+    let hovered = widgets::hovered_rect(app, rect, clip, None);
+    let colors = app
+        .palette
+        .controls()
+        .filter_button(active)
+        .resolve(true, hovered, false);
+    frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
+    ui_text_small(
+        frame,
+        app,
+        rect.x + 10.0,
+        rect,
+        label,
+        colors.foreground,
+        rect.intersect(clip),
+    );
+    if let Some(dir) = direction {
+        icons::chevron(
+            frame,
+            (rect.right() - 11.0, center(rect).1),
+            6.0,
+            dir,
+            colors.foreground,
+            clip,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_family_label(
     app: &App,
     frame: &mut Frame<'_>,
     family: &str,
-    label: &str,
     use_family_font: bool,
     x: f32,
     row: Rect,
@@ -473,6 +600,7 @@ fn draw_catalog_primary(
     color: Color,
     clip: Rect,
 ) -> f32 {
+    let label = family;
     let shown = if label.contains(['/', '\\']) {
         ellipsize(frame, label, app.fonts.ui, max_w)
     } else {
@@ -485,21 +613,4 @@ fn draw_catalog_primary(
     } else {
         ui_text(frame, app, x, row, &shown, color, clip)
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_family_label(
-    app: &App,
-    frame: &mut Frame<'_>,
-    family: &str,
-    latin: bool,
-    x: f32,
-    row: Rect,
-    max_w: f32,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    draw_catalog_primary(
-        app, frame, family, family, latin, x, row, max_w, color, clip,
-    )
 }

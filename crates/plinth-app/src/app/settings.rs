@@ -25,7 +25,7 @@ pub(crate) mod themes;
 mod toggles;
 mod typography;
 
-pub use font_subpage::{FontFilter, FontSubpageState};
+pub use font_subpage::{FontFacet, FontFilter, FontSubpageState, missing_count};
 pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
 pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
@@ -256,6 +256,7 @@ impl App {
                 | Focus::KeySearch
                 | Focus::SettingsSearch
                 | Focus::FontSearch
+                | Focus::FontSample
                 | Focus::ThemeStudioField
                 | Focus::ThemeStudioSource
         ) {
@@ -516,14 +517,12 @@ impl App {
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             colorways: self.colorway_strip(),
             sync_folders: &sync_folders,
-            font_subpage: font_subpage.map(|sub| sub.setting),
+            font_subpage,
             font_subpage_title,
             theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,
-            font_search_non_empty: font_subpage.is_some_and(|sub| !sub.search.text().is_empty()),
-            font_custom_has_error: font_subpage.is_some_and(|sub| sub.custom_error.is_some()),
             status_bar_mode: self.status_bar_mode(),
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {

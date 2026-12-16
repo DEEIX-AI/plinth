@@ -112,6 +112,9 @@ pub enum SettingsPart {
     FontCatalogSearch,
     /// 字体二级页面：清空已安装字库搜索框。
     FontCatalogSearchClear,
+    FontSample,
+    FontSampleClear,
+    FontFacet(crate::app::settings::FontFacet),
     /// 字体二级页面：刷新本机已安装字库。
     FontCatalogRefresh,
     /// 字体二级页面：切换已安装字库筛选器。
@@ -149,7 +152,7 @@ pub struct SettingsView<'a> {
     /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
-    pub font_subpage: Option<Setting>,
+    pub font_subpage: Option<&'a crate::app::settings::FontSubpageState>,
     /// 从主题工作室进入字体二级页时的自定义标题（例如具体槽位名）。
     pub font_subpage_title: Option<&'a str>,
     /// 若已进入主题工作室二级页面，则为当前状态与活动主题。
@@ -163,10 +166,6 @@ pub struct SettingsView<'a> {
     pub font_chain_len: usize,
     /// 已安装字库筛选后的下标列表。
     pub font_catalog_indices: &'a [usize],
-    /// 字体库搜索框是否非空。
-    pub font_search_non_empty: bool,
-    /// 自定义字体输入框是否存在错误提示。
-    pub font_custom_has_error: bool,
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
 }
@@ -321,8 +320,6 @@ impl SettingsLayout {
             detail_subpage,
             font_chain_len,
             font_catalog_indices,
-            font_search_non_empty,
-            font_custom_has_error,
             status_bar_mode,
         } = view;
         let searching = !query.trim().is_empty();
@@ -416,7 +413,7 @@ impl SettingsLayout {
         let active_font_subpage = (!searching && page == SettingsPage::Appearance)
             .then_some(font_subpage)
             .flatten()
-            .filter(|s| s.opens_font_subpage());
+            .filter(|s| s.setting.opens_font_subpage());
         let active_theme_studio =
             (!searching && page == SettingsPage::Appearance && active_font_subpage.is_none())
                 .then_some(theme_studio)
@@ -437,6 +434,7 @@ impl SettingsLayout {
             None
         };
         let subpage_back = active_font_subpage
+            .map(|s| s.setting)
             .or(active_theme_studio.map(|_| Setting::ThemeStudio))
             .or(active_detail_subpage)
             .map(|sub_setting| {
@@ -452,22 +450,14 @@ impl SettingsLayout {
                     back_h,
                 )
             });
-        let font_subpage_layout = active_font_subpage.map(|sub_setting| {
-            let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
-            let refresh_w = measure(SettingsMeasure::SmallText(t!("settings-font-refresh")));
-            let filter_widths = crate::app::settings::FontFilter::ALL
-                .map(|f| measure(SettingsMeasure::SmallText(f.label())));
+        let font_subpage_layout = active_font_subpage.map(|state| {
             super::fonts::FontSubpageLayout::compute(
                 body,
-                sub_setting,
+                state,
                 font_chain_len,
                 font_catalog_indices,
-                font_search_non_empty,
-                font_custom_has_error,
                 scroll,
-                reset_w,
-                refresh_w,
-                filter_widths,
+                |text| measure(SettingsMeasure::SmallText(text)),
             )
         });
         let theme_studio_layout = active_theme_studio.map(|(studio, active_theme)| {
@@ -698,7 +688,7 @@ impl SettingsLayout {
             status_bar_reset,
             status_bar_panel,
             sync_folders,
-            font_subpage: active_font_subpage,
+            font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
             detail_subpage: active_detail_subpage,
             subpage_back,
