@@ -731,6 +731,13 @@ impl MenuPillGlide {
         }
     }
 
+    /// 只对列表内的选中行变化做插值。滚动、回弹和拖拽已在 row 的屏幕坐标中，
+    /// 不能再让高亮条追着这一帧的文件名滑动。
+    pub(crate) fn step_row(&mut self, key: u64, content_y: f32, row: Rect, animate: bool) -> Rect {
+        let (y, h) = self.step(key, content_y, row.h, animate);
+        Rect::new(row.x, row.y + (y - content_y), row.w, h)
+    }
+
     /// 返回当前帧高亮条的 `(y, h)`（带 25% 首帧前导系数），若尚未初始化或切菜单则直接吸附。
     pub(crate) fn step(
         &mut self,

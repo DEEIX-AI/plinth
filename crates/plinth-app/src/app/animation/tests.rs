@@ -35,3 +35,21 @@ fn menu_pill_glide_applies_lead_in_and_snaps_on_context_change() {
     assert_eq!(pill.step(2, 180.0, 28.0, false), (180.0, 28.0));
     assert!(!pill.animating());
 }
+
+#[test]
+fn selected_row_moves_with_the_list_even_mid_glide() {
+    let mut pill = MenuPillGlide::default();
+    let row = |y| Rect::new(8.0, y, 180.0, 25.0);
+    // 保持同一文件选中。从常规滚动到触顶再回弹，不能产生第二个动画。
+    for y in [102.0, 150.0, 189.0, 164.0, 150.0] {
+        assert_eq!(pill.step_row(1, 378.0, row(y), true), row(y));
+        assert!(!pill.animating());
+    }
+    // 切换文件途中发生滚动时，已启动的动画保留进度，完整叠加列表位移。
+    pill.step_row(1, 432.0, row(204.0), true);
+    assert!(pill.animating());
+    pill.clock = Some(Clock::frozen(Duration::from_millis(40), MENU_PILL_GLIDE));
+    let before = pill.step_row(1, 432.0, row(204.0), true);
+    let after = pill.step_row(1, 432.0, row(171.0), true);
+    assert!((before.y - after.y - 33.0).abs() < 0.001);
+}

@@ -214,23 +214,23 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                     let (mut row, row_clip) =
                         tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
                     row.y += app.panels.tree.drag_fx.row_shift(&entry.path);
-                    active_slot = Some((row, row_clip));
+                    active_slot = Some((v, row, row_clip));
                 }
                 break;
             }
         }
-        if let Some((row, row_clip)) = active_slot {
+        if let Some((v, row, row_clip)) = active_slot {
             let mut pill = app.motion.sidebar_pill.get();
             let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
             let key = (ws.root.as_os_str().len() as u64) | sheet_bit;
-            let (py, ph) = pill.step(
+            let selected = pill.step_row(
                 key,
-                row.y + 1.0,
-                (row_height - 2.0).max(0.0),
+                v as f32 * row_height,
+                row.inset(0.0, 1.0),
                 app.animations_on(),
             );
             app.motion.sidebar_pill.set(pill);
-            draw_active_row(app, frame, Rect::new(row.x, py, row.w, ph), row_clip);
+            draw_active_row(app, frame, selected, row_clip);
         } else {
             let mut pill = app.motion.sidebar_pill.get();
             pill.reset();

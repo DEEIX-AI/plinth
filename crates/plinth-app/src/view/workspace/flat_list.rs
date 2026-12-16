@@ -72,30 +72,24 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             .items
             .iter()
             .position(|item| item.path.as_path() == ap)
-            .map(|idx| {
-                let row_y = tree.y + idx as f32 * FLAT_ROW - scroll;
-                Rect::new(
-                    tree.x + 8.0,
-                    row_y + 3.0,
-                    (tree.w - 16.0).max(0.0),
-                    FLAT_ROW - 6.0,
-                )
-            })
     });
-    if let Some(target_card) = active_slot {
+    if let Some(idx) = active_slot {
+        let content_y = idx as f32 * FLAT_ROW;
+        let row = Rect::new(tree.x, tree.y + content_y - scroll, tree.w, FLAT_ROW);
         let mut pill = app.motion.sidebar_pill.get();
         let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
-        let (py, ph) = pill.step(
-            (total as u64) | sheet_bit,
-            target_card.y,
-            target_card.h,
-            app.animations_on(),
-        );
+        // 与树形视图共享动画状态，切换模式时直接就位。
+        let key = (total as u64) | sheet_bit | (1 << 62);
+        let moving_card = pill.step_row(key, content_y, row.inset(8.0, 3.0), app.animations_on());
         app.motion.sidebar_pill.set(pill);
-        let moving_card = Rect::new(target_card.x, py, target_card.w, ph);
         frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
         frame.rect_clipped(
-            Rect::new(moving_card.x + 5.0, py + (ph - 14.0) * 0.5, 2.5, 14.0),
+            Rect::new(
+                moving_card.x + 5.0,
+                moving_card.y + (moving_card.h - 14.0) * 0.5,
+                2.5,
+                14.0,
+            ),
             p.accent,
             1.25,
             tree,
