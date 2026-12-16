@@ -176,7 +176,22 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => {
                 self.settings.selected = setting;
-                self.pick(Pick::InstallTheme);
+                if self.extensions_enabled() {
+                    use crate::app::{AlertButton, UserEvent};
+                    self.show_alert(
+                        t!("settings-install-theme"),
+                        t!("settings-extensions-beta-notice"),
+                        vec![
+                            AlertButton::new(t!("catalog-more-themes")),
+                            AlertButton::new(t!("settings-install-theme")),
+                            AlertButton::cancel(t!("common-cancel")),
+                        ],
+                        None,
+                        |i, _| (i < 2).then_some(UserEvent::ThemeSource(i == 0)),
+                    );
+                } else {
+                    self.pick(Pick::InstallTheme);
+                }
                 return;
             }
             Setting::ThemeStudio => {

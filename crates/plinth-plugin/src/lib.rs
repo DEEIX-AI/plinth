@@ -11,6 +11,8 @@ use plinth_ext::{
     validate::{check_package_tree, read_package_text, resolve_safe_file},
 };
 
+/// Verified release catalog for the desktop extension browser.
+pub mod catalog;
 /// 可手动调用的本机进程命令。
 pub mod commands;
 pub mod fields;

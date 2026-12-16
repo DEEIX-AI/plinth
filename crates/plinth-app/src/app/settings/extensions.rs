@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use plinth_i18n::t;
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
 
@@ -26,6 +27,8 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         self.reset_plugin_runs();
         if !self.extensions_enabled() {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.reset_catalog();
             self.extensions.deactivate();
             #[cfg(not(target_arch = "wasm32"))]
             self.close_revoked_plugin_tabs();
@@ -111,6 +114,7 @@ impl App {
     }
 
     /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
         let Some(entry) = self.extensions.entries.get(index) else {
             return;

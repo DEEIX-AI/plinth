@@ -309,12 +309,15 @@ impl App {
             Some(SettingsPart::SyncFolderRename(i)) => self.start_rename_workspace(i),
             Some(SettingsPart::SyncFolderPin(i)) => self.toggle_pin_sync_folder(i),
             Some(SettingsPart::SyncFolderRemove(i)) => self.remove_sync_folder(i),
+            #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::ExtensionToggle(i)) => self.toggle_extension(i),
-            Some(SettingsPart::Plugin(_action)) =>
-            {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.manage_plugin(_action)
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => {
+                self.focus = Focus::ExtensionSearch;
+                self.click_field(x, y);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(action)) => self.manage_plugin(action),
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

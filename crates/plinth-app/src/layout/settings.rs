@@ -32,11 +32,13 @@ pub use catalog::{
 pub(crate) use catalog::{OPEN_FOLDER_OPTIONS, language_label, open_folder_label};
 pub use controls::*;
 pub use fonts::{FontPanel, FontSubpageLayout};
+#[cfg(not(target_arch = "wasm32"))]
+pub use geometry::PluginAction;
 pub(crate) use geometry::SettingsMeasure;
 #[allow(unused_imports)]
 pub use geometry::{
-    PluginAction, SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines,
-    description_room, settings_thumb, settings_track,
+    SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines, description_room,
+    settings_thumb, settings_track,
 };
 pub use keys::*;
 pub use meta::*;

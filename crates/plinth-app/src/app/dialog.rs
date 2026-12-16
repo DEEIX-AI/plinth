@@ -203,7 +203,10 @@ impl App {
         }
         self.finish_name_input();
         #[cfg(not(target_arch = "wasm32"))]
-        let in_settings = matches!(kind, FormKind::PluginRepository(_)) && self.settings.open;
+        let in_settings = matches!(
+            kind,
+            FormKind::PluginRepository(_) | FormKind::Plugin { .. }
+        ) && self.settings.open;
         #[cfg(target_arch = "wasm32")]
         let in_settings = false;
         if !in_settings {

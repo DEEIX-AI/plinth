@@ -1,20 +1,21 @@
-//! 设置中「扩展 (Beta)」页的几何计算：概览工具条、已安装扩展卡片与启停开关位置。
-
+//! Shared geometry for the settings search field, installed rows and store.
+use super::agent::{CARD_GAP, CARD_PAD_X};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{PluginAction, SETTINGS_CONTROL_H};
+use super::{
+    SETTINGS_BOTTOM, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W,
+    Setting, SettingsPart, wrap_text,
+};
+use crate::app::App;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{app::CatalogView, extensions::Tier};
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
-use super::PluginAction;
-use super::agent::{CARD_GAP, CARD_PAD_X, CARD_PAD_Y, TOGGLE_ROW_H, ToggleItem};
-use super::{
-    SETTINGS_BOTTOM, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H,
-    SETTINGS_SWITCH_W, Setting, SettingsPart, wrap_text,
-};
-use crate::app::App;
-use crate::extensions::Tier;
-
-const PILL_H: f32 = 20.0;
+#[cfg(not(target_arch = "wasm32"))]
 const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;
-const BTN_GAP: f32 = 8.0;
+#[cfg(not(target_arch = "wasm32"))]
+const BTN_GAP: f32 = 6.;
 
 pub(crate) struct ExtActionButton {
     pub(crate) part: SettingsPart,
@@ -23,355 +24,510 @@ pub(crate) struct ExtActionButton {
     pub(crate) label: &'static str,
 }
 
-pub(crate) struct ExtOverviewCard {
-    pub(crate) rect: Rect,
-    pub(crate) title: &'static str,
-    pub(crate) desc_lines: Vec<String>,
-    pub(crate) desc_top: f32,
-    pub(crate) toggle: ToggleItem,
-    pub(crate) toggle_group: Rect,
-    pub(crate) buttons: Vec<ExtActionButton>,
-}
-
 pub(crate) struct ExtItemCard {
-    pub(crate) buttons: Vec<ExtActionButton>,
     pub(crate) rect: Rect,
     pub(crate) title: String,
     pub(crate) meta: String,
-    pub(crate) tier_badge: (&'static str, Rect),
-    pub(crate) desc_lines: Vec<String>,
-    pub(crate) desc_top: f32,
+    pub(crate) lines: Vec<String>,
+    pub(crate) right: f32,
     pub(crate) toggle: Option<(Rect, bool)>,
-    pub(crate) status_note: Option<&'static str>,
-    pub(crate) status_is_error: bool,
+    pub(crate) error: bool,
+    pub(crate) divider: bool,
+    pub(crate) expanded: Option<bool>,
 }
 
-/// 「扩展 (Beta)」页完整几何，供绘制、滚动范围与鼠标点击共用。
 pub(crate) struct ExtensionsLayout {
-    pub(crate) overview: ExtOverviewCard,
     pub(crate) items: Vec<ExtItemCard>,
-    pub(crate) empty_card: Option<(Rect, &'static str, Vec<String>, f32)>,
+    pub(crate) buttons: Vec<ExtActionButton>,
+    pub(crate) groups: Vec<Rect>,
+    pub(crate) headings: Vec<(Rect, &'static str)>,
+    pub(crate) search: Option<Rect>,
+    pub(crate) clear: Option<Rect>,
     pub(crate) content_h: f32,
     pub(crate) body: Rect,
     pub(crate) parts: Vec<(Rect, SettingsPart)>,
 }
 
 impl ExtensionsLayout {
-    /// 返回正文的最大滚动量（逻辑像素）。
     pub(crate) fn max_scroll(&self) -> f32 {
-        (self.content_h - self.body.h).max(0.0)
+        (self.content_h - self.body.h).max(0.)
     }
-
-    /// 返回窗口坐标 `(x, y)` 处的可交互部件。
     pub(crate) fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        if !self.body.contains(x, y) {
-            return None;
-        }
-        self.parts
-            .iter()
-            .find(|(rect, _)| rect.contains(x, y))
-            .map(|&(_, part)| part)
+        self.body
+            .contains(x, y)
+            .then(|| {
+                self.parts
+                    .iter()
+                    .find(|(r, _)| r.contains(x, y))
+                    .map(|&(_, part)| part)
+            })
+            .flatten()
     }
 }
 
-/// 用给定测量函数计算「扩展 (Beta)」页几何。
+struct Page<'a> {
+    layout: ExtensionsLayout,
+    measure: &'a mut dyn FnMut(FontKind, f32, &str) -> f32,
+    x: f32,
+    y: f32,
+    width: f32,
+    size: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    busy: bool,
+}
+
+struct Row {
+    title: String,
+    meta: String,
+    description: String,
+    toggle: Option<(SettingsPart, bool)>,
+    action: Option<(SettingsPart, &'static str)>,
+    details: Option<(SettingsPart, bool)>,
+    controls: Vec<(SettingsPart, &'static str)>,
+    error: bool,
+}
+
+impl Page<'_> {
+    fn heading(&mut self, text: &'static str) {
+        self.layout.headings.push((
+            Rect::new(self.x + CARD_PAD_X, self.y, self.width, 24.),
+            text,
+        ));
+        self.y += 28.;
+    }
+
+    fn end_group(&mut self, top: f32) {
+        if self.y > top {
+            self.layout
+                .groups
+                .push(Rect::new(self.x, top, self.width, self.y - top));
+            self.y += CARD_GAP;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toolbar(&mut self, actions: &[(SettingsPart, &'static str)]) {
+        let above = Rect::new(self.x, self.y - 12., self.width, 0.);
+        let row = action_row(
+            actions,
+            above,
+            self.size,
+            self.busy,
+            &mut self.layout.parts,
+            self.measure,
+        );
+        if let Some(b) = row.last() {
+            self.y = b.rect.bottom() + 8.;
+        }
+        self.layout.buttons.extend(row);
+    }
+
+    fn row(&mut self, top: f32, row: Row) {
+        let x = self.x + CARD_PAD_X;
+        let y = self.y;
+        let width = (self.width - CARD_PAD_X * 2.).max(0.);
+        let mut right = x + width;
+        let mut toggle = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let controls = &row.controls;
+        #[cfg(target_arch = "wasm32")]
+        let _ = (&row.action, &row.controls);
+        if let Some((part, on)) = row.toggle {
+            right -= SETTINGS_SWITCH_W;
+            let track = Rect::new(
+                right,
+                y + 10. + (22. - SETTINGS_SWITCH_H) * 0.5,
+                SETTINGS_SWITCH_W,
+                SETTINGS_SWITCH_H,
+            );
+            toggle = Some((track, on));
+            self.layout.parts.push((track, part));
+            right -= 10.;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((part, label)) = row.action {
+            let w = ((self.measure)(FontKind::Ui, self.size, label) + 22.).min(width);
+            let rect = Rect::new(right - w, y + 10., w, SETTINGS_CONTROL_H);
+            right = rect.x - 10.;
+            if !self.busy {
+                self.layout.parts.push((rect, part));
+            }
+            self.layout.buttons.push(ExtActionButton {
+                rect,
+                part,
+                label,
+                enabled: !self.busy,
+            });
+        }
+        let mut lines = Vec::new();
+        for para in row.description.lines() {
+            lines.extend(
+                wrap_text(para, (right - x).max(1.), |s| {
+                    (self.measure)(FontKind::Ui, self.size, s)
+                })
+                .into_iter()
+                .map(str::to_owned),
+            );
+        }
+        let bottom = y + 32. + lines.len() as f32 * SETTINGS_DESC_LINE;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.busy
+            && let Some((part, _)) = row.details
+        {
+            let available = (right - self.x).max(0.);
+            self.layout.parts.push((
+                Rect::new(self.x, y, available, 32. + SETTINGS_DESC_LINE),
+                part,
+            ));
+        }
+        self.y = bottom + 10.;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !controls.is_empty() {
+            let buttons = action_row(
+                controls,
+                Rect::new(x, bottom - 4., width, 0.),
+                self.size,
+                self.busy,
+                &mut self.layout.parts,
+                self.measure,
+            );
+            if let Some(b) = buttons.last() {
+                self.y = b.rect.bottom() + 10.;
+            }
+            self.layout.buttons.extend(buttons);
+        }
+        self.layout.items.push(ExtItemCard {
+            rect: Rect::new(self.x, y, self.width, self.y - y),
+            title: row.title,
+            meta: row.meta,
+            lines,
+            right,
+            toggle,
+            error: row.error,
+            divider: y > top,
+            expanded: row.details.map(|(_, v)| v),
+        });
+    }
+}
+
 pub(crate) fn compute(
     app: &App,
     body: Rect,
     measure: &mut dyn FnMut(FontKind, f32, &str) -> f32,
 ) -> ExtensionsLayout {
-    let x = body.x + SETTINGS_PAD;
-    let card_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
-    let inner_w = (card_w - CARD_PAD_X * 2.0).max(0.0);
-    let ui_size = app.fonts.ui;
-    let small_size = app.fonts.ui_small;
-    let scroll = crate::layout::drawn_scroll(app.settings.scroll).max(0.0);
-    let start_y = body.y + 4.0 - scroll;
-
-    let mut y = start_y;
-    let mut parts = Vec::new();
-
-    // 1. 顶部概览与工具条卡片
-    let ov_title = t!("plugin-manager");
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let busy = app.plugin_transfer_active();
-    #[cfg(target_arch = "wasm32")]
-    let busy = false;
-
-    let desc_top = y + CARD_PAD_Y + 28.0;
-    let desc_text = t!("settings-extensions-beta-notice");
-    let desc_lines: Vec<String> =
-        wrap_text(desc_text, inner_w, |s| measure(FontKind::Ui, small_size, s))
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-    let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
-    let toggle_top = desc_top + desc_h + 12.0;
-    let toggle_group = Rect::new(x + CARD_PAD_X, toggle_top, inner_w, TOGGLE_ROW_H);
-    let track = Rect::new(
-        toggle_group.right() - super::SETTINGS_INSET - SETTINGS_SWITCH_W,
-        toggle_group.y + (TOGGLE_ROW_H - SETTINGS_SWITCH_H) / 2.0,
-        SETTINGS_SWITCH_W,
-        SETTINGS_SWITCH_H,
-    );
-    parts.push((track, SettingsPart::Switch(Setting::ExperimentalExtensions)));
-    let toggle = ToggleItem {
-        row: toggle_group,
-        track,
-        setting: Setting::ExperimentalExtensions,
-        label: t!("settings-extensions-enable"),
+    let start = body.y + 4. - crate::layout::drawn_scroll(app.settings.scroll).max(0.);
+    let mut p = Page {
+        layout: ExtensionsLayout {
+            items: vec![],
+            buttons: vec![],
+            groups: vec![],
+            headings: vec![],
+            search: None,
+            clear: None,
+            content_h: 0.,
+            body,
+            parts: vec![],
+        },
+        x: body.x + SETTINGS_PAD,
+        y: start,
+        width: (body.w - SETTINGS_PAD * 2.).max(0.),
+        size: app.fonts.ui_small,
+        measure,
+        #[cfg(not(target_arch = "wasm32"))]
+        busy: app.plugin_transfer_active(),
     };
-    // Actions wrap independently of the card title and master switch.
-    #[cfg(target_arch = "wasm32")]
-    let actions = Vec::new();
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut actions = Vec::new();
+    p.heading(t!("plugin-manager"));
+    let options_top = p.y;
+    p.row(
+        options_top,
+        Row {
+            title: t!("settings-extensions-enable").into(),
+            meta: String::new(),
+            description: if app.extensions_enabled() {
+                t!("settings-extensions-beta-notice")
+            } else {
+                t!("plugin-off-detail")
+            }
+            .into(),
+            toggle: Some((
+                SettingsPart::Switch(Setting::ExperimentalExtensions),
+                app.extensions_enabled(),
+            )),
+            details: None,
+            action: None,
+            controls: vec![],
+            error: false,
+        },
+    );
+    p.end_group(options_top);
     #[cfg(not(target_arch = "wasm32"))]
     if app.extensions_enabled() {
-        actions.push((
-            SettingsPart::Plugin(PluginAction::Install),
-            if busy {
+        p.browser(app);
+    }
+    p.layout.content_h = p.y - start + SETTINGS_BOTTOM;
+    p.layout
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Page<'_> {
+    fn browser(&mut self, app: &App) {
+        use CatalogView::*;
+        use PluginAction::*;
+        use SettingsPart::Plugin;
+        let browser = app.extension_browser();
+        let query = app.settings.extension_query.text().trim().to_lowercase();
+        let search = Rect::new(self.x, self.y, self.width, SETTINGS_CONTROL_H + 6.);
+        self.layout.search = Some(search);
+        if !app.settings.extension_query.text().is_empty() {
+            let clear = Rect::new(
+                search.right() - 26.,
+                search.y + (search.h - 20.) * 0.5,
+                20.,
+                20.,
+            );
+            self.layout.clear = Some(clear);
+            if !self.busy {
+                self.layout.parts.push((clear, Plugin(ClearSearch)));
+            }
+        }
+        if !self.busy {
+            self.layout.parts.push((search, Plugin(Search)));
+        }
+        self.y = search.bottom() + 10.;
+        let releases: std::collections::HashMap<_, _> = browser
+            .releases
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.id.as_str(), (i, r)))
+            .collect();
+        let installed: std::collections::HashMap<_, _> = app
+            .extensions
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e))
+            .collect();
+        let backups = &app.extensions.backups;
+
+        if matches!(browser.view, Installed | All) {
+            self.heading(t!("catalog-installed"));
+            self.toolbar(&[
+                (
+                    SettingsPart::Action(Setting::ExtensionsDirectory),
+                    t!("settings-extensions-open-dir"),
+                ),
+                (
+                    SettingsPart::Action(Setting::ExtensionsReload),
+                    t!("settings-extensions-reload"),
+                ),
+                (Plugin(Install), t!("plugin-choose-install")),
+            ]);
+            let top = self.y;
+            for (i, e) in app.extensions.entries.iter().enumerate() {
+                let release = releases.get(e.id.as_str());
+                let summary = if e.description.is_empty() {
+                    release.map_or(e.id.as_str(), |(_, r)| r.description())
+                } else {
+                    &e.description
+                };
+                if !query.is_empty()
+                    && ![&e.name, &e.id, &e.author, summary]
+                        .into_iter()
+                        .any(|s: &str| s.to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                let expanded = browser.expanded.contains(&e.id);
+                let callable = app.extensions.supports_process(&e.id);
+                let toggle =
+                    (e.is_valid() && (e.tier == Tier::L0 || callable) && e.platform_supported)
+                        .then_some((SettingsPart::ExtensionToggle(i), e.enabled));
+                let mut description = summary.to_owned();
+                if !e.is_valid() {
+                    description = e.errors.join(" · ");
+                } else if !e.platform_supported {
+                    description
+                        .push_str(&format!("\n{}", t!("settings-extensions-unsupported-os")));
+                } else if !callable && e.tier == Tier::L1 {
+                    description.push_str(&format!("\n{}", t!("settings-extensions-l1-pending")));
+                }
+                let mut controls = vec![];
+                if expanded {
+                    let access = if e.permissions.is_empty() {
+                        t!("plugin-resources")
+                    } else {
+                        t!("plugin-local-manual")
+                    };
+                    description.push_str(&format!("\n{} · {}", e.id, access));
+                    if !e.author.is_empty() {
+                        description.push_str(&format!(" · {}", e.author));
+                    }
+                    if e.managed {
+                        if e.enabled
+                            && app
+                                .extensions
+                                .commands
+                                .iter()
+                                .any(|c| c.id == e.id && !c.schema.settings.is_empty())
+                        {
+                            controls.push((Plugin(Options(i)), t!("catalog-options")));
+                        }
+                        if !e.permissions.is_empty() {
+                            controls.push((Plugin(Permissions(i)), t!("plugin-permissions")));
+                        }
+                        controls.push((Plugin(Update(i)), t!("plugin-choose-update")));
+                        if let Some(j) = backups.iter().position(|b| b.id == e.id) {
+                            controls.push((Plugin(Restore(j)), t!("plugin-restore")));
+                        }
+                    }
+                    controls.push((Plugin(Reveal(i)), t!("catalog-reveal")));
+                    if e.managed {
+                        controls.push((Plugin(Remove(i)), t!("plugin-remove")));
+                    }
+                }
+                let action = release
+                    .filter(|(_, r)| e.managed && r.compatible() && r.newer_than(&e.version))
+                    .map(|(j, _)| (Plugin(Download(*j)), t!("plugin-update")));
+                self.row(
+                    top,
+                    Row {
+                        title: if e.name.is_empty() {
+                            e.id.clone()
+                        } else {
+                            e.name.clone()
+                        },
+                        meta: e.version.clone(),
+                        description,
+                        toggle,
+                        action,
+                        controls,
+                        details: Some((Plugin(Details(i)), expanded)),
+                        error: !e.is_valid(),
+                    },
+                );
+            }
+            for (i, b) in backups.iter().enumerate() {
+                if installed.contains_key(b.id.as_str()) || !b.id.to_lowercase().contains(&query) {
+                    continue;
+                }
+                self.row(
+                    top,
+                    Row {
+                        title: b.id.clone(),
+                        meta: t!("plugin-backup-source").into(),
+                        description: t!("plugin-removed-note").into(),
+                        action: Some((Plugin(Restore(i)), t!("plugin-restore"))),
+                        toggle: None,
+                        details: None,
+                        error: false,
+                        controls: vec![],
+                    },
+                );
+            }
+            if self.y == top {
+                self.heading(if query.is_empty() {
+                    t!("settings-extensions-empty-title")
+                } else {
+                    t!("catalog-no-match")
+                });
+            } else {
+                self.end_group(top);
+            }
+        }
+        self.heading(t!("catalog-store"));
+        if browser.view == Installed {
+            self.toolbar(&[
+                (Plugin(Browse(All)), t!("catalog-discover")),
+                (Plugin(Browse(Updates)), Updates.label()),
+            ]);
+            return;
+        }
+        let mut filters = CatalogView::GROUPS
+            .into_iter()
+            .chain([Updates])
+            .map(|v| (Plugin(Browse(v)), v.label()))
+            .collect::<Vec<_>>();
+        filters.push((
+            Plugin(Refresh),
+            if self.busy {
                 t!("plugin-processing")
             } else {
-                t!("plugin-choose-install")
+                t!("catalog-refresh")
             },
         ));
-        actions.push((
-            SettingsPart::Action(Setting::ExtensionsDirectory),
-            t!("settings-extensions-open-dir"),
-        ));
-        actions.push((
-            SettingsPart::Action(Setting::ExtensionsReload),
-            t!("settings-extensions-reload"),
-        ));
-    }
-    let buttons = action_row(
-        &actions,
-        toggle_group,
-        small_size,
-        busy,
-        &mut parts,
-        measure,
-    );
-    let ov_h = buttons
-        .last()
-        .map_or(toggle_group.bottom(), |b| b.rect.bottom())
-        - y
-        + CARD_PAD_Y;
-    let overview = ExtOverviewCard {
-        rect: Rect::new(x, y, card_w, ov_h),
-        title: ov_title,
-        desc_lines,
-        desc_top,
-        toggle,
-        toggle_group,
-        buttons,
-    };
-    y = overview.rect.bottom() + CARD_GAP;
-
-    // 2. 已扫描的扩展列表或空状态卡片
-    let mut items = Vec::with_capacity(app.extensions.entries.len());
-    let mut empty_card = None;
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let backups = &app.extensions.backups;
-    #[cfg(not(target_arch = "wasm32"))]
-    let has_backups = !backups.is_empty();
-    #[cfg(target_arch = "wasm32")]
-    let has_backups = false;
-    if app.extensions.entries.is_empty() && !has_backups {
-        let (empty_title, empty_desc) = if app.extensions_enabled() {
-            (
-                t!("settings-extensions-empty-title"),
-                t!("settings-extensions-empty-desc"),
-            )
-        } else {
-            (t!("plugin-off-title"), t!("plugin-off-detail"))
-        };
-        let edesc_top = y + CARD_PAD_Y + 26.0;
-        let edesc_lines: Vec<String> = wrap_text(empty_desc, inner_w, |s| {
-            measure(FontKind::Ui, small_size, s)
-        })
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let edesc_h = (edesc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
-        let eh = (edesc_top + edesc_h - y) + CARD_PAD_Y;
-        empty_card = Some((
-            Rect::new(x, y, card_w, eh),
-            empty_title,
-            edesc_lines,
-            edesc_top,
-        ));
-        y += eh;
-    } else {
-        for (idx, entry) in app.extensions.entries.iter().enumerate() {
-            let title = if entry.name.is_empty() {
-                entry.id.clone()
-            } else {
-                entry.name.clone()
-            };
-            let tier_text = match entry.tier {
-                Tier::L0 => t!("plugin-resources"),
-                Tier::L1 => t!("plugin-process"),
-            };
-            let title_w = measure(FontKind::Ui, ui_size, &title);
-            let tier_w = measure(FontKind::Ui, small_size, tier_text) + 12.0;
-            let tier_rect = Rect::new(
-                (x + CARD_PAD_X + title_w + 8.0)
-                    .min(x + card_w - CARD_PAD_X - SETTINGS_SWITCH_W - tier_w - 10.0),
-                y + CARD_PAD_Y + 1.0,
-                tier_w,
-                PILL_H,
-            );
-
-            let meta = if entry.version.is_empty() {
-                entry.id.clone()
-            } else if entry.author.is_empty() {
-                format!("{} · v{}", entry.id, entry.version)
-            } else {
-                format!("{} · v{} · {}", entry.id, entry.version, entry.author)
-            };
-
-            let callable = app.extensions.supports_process(&entry.id);
-            let toggle = if entry.is_valid()
-                && (entry.tier == Tier::L0 || callable)
-                && entry.platform_supported
-            {
-                let track = Rect::new(
-                    x + card_w - CARD_PAD_X - SETTINGS_SWITCH_W,
-                    y + CARD_PAD_Y + (22.0 - SETTINGS_SWITCH_H) / 2.0,
-                    SETTINGS_SWITCH_W,
-                    SETTINGS_SWITCH_H,
-                );
-                parts.push((track, SettingsPart::ExtensionToggle(idx)));
-                Some((track, entry.enabled))
-            } else {
-                None
-            };
-
-            let (status_note, status_is_error) = if !entry.is_valid() {
-                (None, true)
-            } else if !entry.platform_supported {
-                (Some(t!("settings-extensions-unsupported-os")), false)
-            } else if callable {
-                (Some(t!("plugin-local-manual")), false)
-            } else if entry.tier == Tier::L1 {
-                (Some(t!("settings-extensions-l1-pending")), false)
-            } else {
-                (None, false)
-            };
-
-            let idesc_top = y + CARD_PAD_Y + 46.0;
-            let body_text = if !entry.errors.is_empty() {
-                entry.errors.join("；")
-            } else if entry.description.is_empty() {
-                entry.dir.display().to_string()
-            } else {
-                entry.description.clone()
-            };
-            let mut idesc_lines = Vec::new();
-            for line in wrap_text(&body_text, inner_w, |s| {
-                measure(FontKind::Ui, small_size, s)
-            }) {
-                idesc_lines.push(line.to_owned());
-            }
-            if let Some(note) = status_note {
-                idesc_lines.push(note.to_owned());
-            }
-            let idesc_h = (idesc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
-            let mut actions = Vec::new();
-            if entry.managed {
-                actions.push((
-                    SettingsPart::Plugin(PluginAction::Update(idx)),
-                    t!("plugin-choose-update"),
-                ));
-                if !entry.permissions.is_empty() {
-                    actions.push((
-                        SettingsPart::Plugin(PluginAction::Permissions(idx)),
-                        t!("plugin-permissions"),
-                    ));
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(i) = backups.iter().position(|b| b.id == entry.id) {
-                    actions.push((
-                        SettingsPart::Plugin(PluginAction::Restore(i)),
-                        t!("plugin-restore"),
-                    ));
-                }
-                actions.push((
-                    SettingsPart::Plugin(PluginAction::Remove(idx)),
-                    t!("plugin-remove"),
-                ));
-            }
-            let desc = Rect::new(x + CARD_PAD_X, idesc_top, inner_w, idesc_h);
-            let buttons = action_row(&actions, desc, small_size, busy, &mut parts, measure);
-            let card_h = buttons.last().map_or(desc.bottom(), |b| b.rect.bottom()) - y + CARD_PAD_Y;
-
-            items.push(ExtItemCard {
-                buttons,
-                rect: Rect::new(x, y, card_w, card_h),
-                title,
-                meta,
-                tier_badge: (tier_text, tier_rect),
-                desc_lines: idesc_lines,
-                desc_top: idesc_top,
-                toggle,
-                status_note,
-                status_is_error,
-            });
-            y += card_h + CARD_GAP;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        for (i, backup) in backups.iter().enumerate() {
-            if app.extensions.entries.iter().any(|e| e.id == backup.id) {
+        self.toolbar(&filters);
+        let top = self.y;
+        for (i, r) in browser.releases.iter().enumerate() {
+            let local = installed.get(r.id.as_str());
+            let update = local.is_some_and(|e| e.managed && r.newer_than(&e.version));
+            if !browser.matches(r, update, &query) || (browser.view == All && local.is_some()) {
                 continue;
             }
-            let label = t!("plugin-backup-source");
-            let bw = measure(FontKind::Ui, small_size, label) + 12.;
-            let badge = Rect::new(x + card_w - CARD_PAD_X - bw, y + CARD_PAD_Y, bw, PILL_H);
-            let meta = Rect::new(x + CARD_PAD_X, y + CARD_PAD_Y + 24., inner_w, 18.);
-            let buttons = action_row(
-                &[(
-                    SettingsPart::Plugin(PluginAction::Restore(i)),
-                    t!("plugin-restore"),
-                )],
-                meta,
-                small_size,
-                busy,
-                &mut parts,
-                measure,
-            );
-            let h = buttons.last().map_or(meta.bottom(), |b| b.rect.bottom()) - y + CARD_PAD_Y;
-            items.push(ExtItemCard {
-                buttons,
-                rect: Rect::new(x, y, card_w, h),
-                title: backup.id.clone(),
-                meta: t!("plugin-removed-note").to_owned(),
-                tier_badge: (label, badge),
-                desc_lines: Vec::new(),
-                desc_top: meta.bottom(),
-                toggle: None,
-                status_note: None,
-                status_is_error: false,
+            let publisher = if r.official {
+                t!("catalog-official")
+            } else {
+                t!("catalog-community")
+            };
+            let access = if r.needs_process() {
+                t!("plugin-process")
+            } else {
+                t!("plugin-resources")
+            };
+            let mut description = format!("{}\n{}", r.description(), access);
+            if !r.compatible() {
+                description.push_str(&format!(
+                    " · {}",
+                    t!("catalog-requires", version = r.min_plinth.as_str())
+                ));
+            } else if let Some(e) = local {
+                description.push_str(&format!(
+                    " · {}",
+                    t!("catalog-active", version = e.version.as_str())
+                ));
+            }
+            let action = (r.compatible() && (local.is_none() || update)).then(|| {
+                (
+                    Plugin(Download(i)),
+                    if update {
+                        t!("plugin-update")
+                    } else {
+                        t!("plugin-install")
+                    },
+                )
             });
-            y += h + CARD_GAP;
+            self.row(
+                top,
+                Row {
+                    title: r.name.clone(),
+                    meta: format!(
+                        "{}   {} · {}",
+                        r.version,
+                        publisher,
+                        r.repository.split('/').next().unwrap_or_default()
+                    ),
+                    description,
+                    action,
+                    toggle: None,
+                    details: None,
+                    controls: vec![],
+                    error: false,
+                },
+            );
         }
-        y -= CARD_GAP;
-    }
-
-    let content_h = (y - start_y) + 4.0 + SETTINGS_BOTTOM;
-    ExtensionsLayout {
-        overview,
-        items,
-        empty_card,
-        content_h,
-        body,
-        parts,
+        if self.y == top {
+            self.heading(if self.busy {
+                t!("plugin-processing")
+            } else if browser.view == Updates {
+                t!("catalog-current")
+            } else {
+                t!("catalog-no-match")
+            });
+        } else {
+            self.end_group(top);
+        }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn action_row(
     actions: &[(SettingsPart, &'static str)],
     above: Rect,

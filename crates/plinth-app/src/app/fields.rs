@@ -49,6 +49,7 @@ impl App {
                 }
             }
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
+            Focus::ExtensionSearch => Some(&mut self.settings.extension_query),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
             Focus::FontSample => self.settings.font_subpage_mut().map(|sub| &mut sub.sample),
@@ -116,6 +117,10 @@ impl App {
                 Focus::Setting => self.settings_live_font(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
+                Focus::ExtensionSearch => {
+                    self.settings.scroll = 0.;
+                    self.settings.cache = None;
+                }
                 Focus::BaseSearch => self.base_search_changed(),
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {

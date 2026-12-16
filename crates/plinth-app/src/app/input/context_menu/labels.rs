@@ -160,6 +160,12 @@ impl App {
             }
             MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
             #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::MoreExtensions(view) => MenuLabel::plain(match view {
+                crate::app::CatalogView::Icons => t!("catalog-more-icons"),
+                crate::app::CatalogView::Languages => t!("catalog-more-languages"),
+                _ => t!("catalog-more-themes"),
+            }),
+            #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::InstallLanguage(index) => {
                 let name = crate::app::plugins::languages::AVAILABLE
                     .get(index)

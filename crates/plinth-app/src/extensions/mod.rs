@@ -2,4 +2,6 @@
 
 pub(crate) mod registry;
 
-pub(crate) use registry::{ExtensionRegistry, Tier};
+pub(crate) use registry::ExtensionRegistry;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use registry::Tier;

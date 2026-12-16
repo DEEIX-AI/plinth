@@ -7,6 +7,7 @@ use plinth_editor::shell::{Cancel, PLUGIN_TEXT_LIMIT, Shell, capture_background}
 use plinth_i18n::t;
 use plinth_plugin::commands::{self, Context, Invocation};
 use plinth_plugin::fields::{Field, Values};
+pub(crate) mod catalog;
 mod language;
 pub(super) mod languages;
 mod manager;
@@ -25,6 +26,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
+    browser: catalog::Browser,
     number: u64,
     task: Option<Task>,
     form: Option<forms::Draft>,

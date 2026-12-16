@@ -671,3 +671,88 @@ fn invalid_language_updates_keep_original_and_cannot_run_code() {
         "common-save = Enregistrer"
     );
 }
+
+fn catalog_fixture(version: &str) -> (serde_json::Value, Vec<u8>) {
+    let folder = scratch(&format!("catalog-source-{version}"));
+    let json = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":version,"winc":">=0.3.0",
+        "contributes":{"snippets":[{"language":"markdown","path":"notes.json"}]}
+    });
+    fs::write(folder.join("plugin.json"), json.to_string()).unwrap();
+    fs::write(
+        folder.join("notes.json"),
+        r#"{"Notes":{"prefix":"notes","body":"My Notes"}}"#,
+    )
+    .unwrap();
+    let data = plugin::pack(&folder).unwrap();
+    let entry = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":version,"minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":plinth_ext::sha256_hex(&data),"categories":["writing"],"permissions":[],
+        "summary":{"en":"Notes","zh":"笔记"}
+    });
+    (entry, data)
+}
+
+fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Release>, String> {
+    crate::catalog::parse(
+        &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":entries})).unwrap(),
+    )
+}
+
+#[test]
+fn catalog_rejects_spoofed_sources_and_duplicate_ids() {
+    let (item, _) = catalog_fixture("1.1.0");
+    assert!(parse_catalog(&[item.clone(), item.clone()]).is_err());
+    for (key, value) in [
+        ("repository", "writer/ink@invalid"),
+        ("asset", "../bad.zip"),
+        ("tag", "../../ref"),
+        ("id", "plinth.ink"),
+        ("sha256", "bad"),
+        ("minPlinth", "v1"),
+    ] {
+        let mut malformed = item.clone();
+        malformed[key] = value.into();
+        assert!(parse_catalog(&[malformed]).is_err(), "{key}");
+    }
+    assert!(crate::catalog::parse(br#"{"schema":2,"extensions":[]}"#).is_err());
+}
+
+#[test]
+fn catalog_stages_only_matching_newer_releases_and_leaves_cancelled_changes_uninstalled() {
+    let root = scratch("catalog-install");
+    let (entry, zip) = catalog_fixture("1.2.0");
+    for (key, bad) in [
+        ("id", "writer.paper".into()),
+        ("version", "2.0.0".into()),
+        ("permissions", serde_json::json!([{"kind":"process"}])),
+        ("minPlinth", "999.0.0".into()),
+    ] {
+        let mut changed = entry.clone();
+        changed[key] = bad;
+        let release = parse_catalog(&[changed]).unwrap().remove(0);
+        assert!(release.stage(&root, &zip, None).is_err(), "{key}");
+    }
+    let release = parse_catalog(&[entry]).unwrap().remove(0);
+    assert!(release.stage(&root, &zip[1..], None).is_err());
+    drop(release.stage(&root, &zip, None).unwrap());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    release.stage(&root, &zip, None).unwrap().apply().unwrap();
+    assert!(release.stage(&root, &zip, Some("1.2.0")).is_err());
+    let (next, data) = catalog_fixture("1.10.0");
+    let update = parse_catalog(&[next]).unwrap().remove(0);
+    assert!(update.stage(&root, &data, Some("1.1.0")).is_err());
+    update
+        .stage(&root, &data, Some("1.2.0"))
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(
+        plugin::inspect(&root.join("writer.ink"))
+            .unwrap()
+            .manifest
+            .version,
+        "1.10.0"
+    );
+}

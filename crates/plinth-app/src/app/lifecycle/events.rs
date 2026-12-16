@@ -562,7 +562,17 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
             #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ThemeSource(discover) => {
+                if discover {
+                    self.open_catalog_category(crate::app::CatalogView::Themes);
+                } else {
+                    self.pick(crate::app::Pick::InstallTheme);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginSource(target, index) => self.plugin_source(target, index),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ExtensionCatalog(result) => self.finish_catalog(result),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginPrepared(result) => self.review_plugin_change(result),
             #[cfg(not(target_arch = "wasm32"))]

@@ -793,6 +793,7 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     app.prepare_local_plugin(None, archive);
     approve(&mut app);
     assert!(!app.extensions.entries[0].enabled);
+    manage_click(&mut app, Details(0));
     manage_click(&mut app, Permissions(0));
     assert!(app.overlays.alert.as_ref().unwrap().detail.contains("tr"));
     app.alert_key(&Key::Named(NamedKey::Escape), false);
@@ -1035,4 +1036,136 @@ fn install_and_switch_language_packs_from_general_settings() {
     )));
     assert!(app.extensions.state.active_locale.is_none());
     assert_eq!(t!("settings-title"), "Settings");
+}
+
+#[test]
+fn catalog_filters_locally_and_restores_installed_view_on_error() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, _) = manager("extension-catalog-filters");
+    let item = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["writing","icons"],"permissions":[],
+        "summary":{"en":"Notes","zh":"笔记"}
+    });
+    app.finish_catalog(Err("offline".into()));
+    assert_eq!(app.extension_browser().view, Installed);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":[item]})).unwrap(),
+    ));
+    manage_click(&mut app, Browse(All));
+    let count = |app: &App| {
+        app.extensions_layout(plinth_render::Rect::new(0., 0., 640., 920.))
+            .items
+            .len()
+            - 1
+    };
+    assert_eq!(count(&app), 1);
+    app.manage_plugin(Browse(Themes));
+    assert_eq!(count(&app), 0);
+    app.manage_plugin(Browse(Icons));
+    assert_eq!(count(&app), 1);
+    manage_click(&mut app, Search);
+    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
+    app.settings.extension_query.set_text("none");
+    assert_eq!(count(&app), 0);
+    manage_click(&mut app, ClearSearch);
+    assert_eq!(app.settings.extension_query.text(), "");
+    app.settings.extension_query.set_text(" WRITER ");
+    assert_eq!(count(&app), 1);
+    app.manage_plugin(Browse(Updates));
+    assert_eq!(count(&app), 0);
+    app.open_catalog_category(Writing);
+    assert_eq!(count(&app), 1);
+    for (rect, _) in app
+        .extensions_layout(plinth_render::Rect::new(0., 0., 320., 1200.))
+        .parts
+    {
+        assert!(rect.x >= 0. && rect.right() <= 320.);
+    }
+    app.set_experimental_extensions(false);
+    assert!(app.extension_browser().releases.is_empty());
+}
+
+#[test]
+#[ignore = "requires access to the published GitHub catalog"]
+fn published_catalog_installs_official_resources_only_after_confirmation() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("extension-catalog-live");
+    manage_click(&mut app, Browse(All));
+    assert_eq!(
+        app.extension_browser().view,
+        All,
+        "{:?}",
+        app.overlays.alert.as_ref().map(|a| &a.detail)
+    );
+    let ids: Vec<_> = app
+        .extension_browser()
+        .releases
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.official && !r.needs_process() && r.compatible())
+        .map(|(i, r)| (i, r.id.clone()))
+        .collect();
+    assert!(!ids.is_empty());
+    shoot(&mut app, "extension-catalog");
+    for (i, id) in ids {
+        app.manage_plugin(Download(i));
+        assert!(!root.join(&id).exists());
+        assert!(app.overlays.alert.as_ref().unwrap().detail.contains(&id));
+        app.alert_key(&Key::Named(NamedKey::Escape), false);
+        assert!(!root.join(&id).exists());
+        app.manage_plugin(Download(i));
+        approve(&mut app);
+        assert!(root.join(&id).join("plugin.json").is_file());
+        assert!(
+            app.extensions
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.is_valid())
+        );
+    }
+    shoot(&mut app, "extension-installed");
+    app.manage_plugin(Browse(Updates));
+    assert_eq!(
+        app.extensions_layout(app.settings_layout().body)
+            .items
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn expanded_extension_options_commit_only_after_approval_without_executing() {
+    use crate::layout::PluginAction::{Details, Options};
+    let src = r#"{
+      "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"tr"}],
+      "contributes":{
+        "commands":[{"id":"upper","title":"Upper","command":"tr","args":["a-z","A-Z"],"in":"background","shell":false}],
+        "settings":[{"key":"enabled","title":"Enabled","type":"boolean","default":false}]
+      }
+    }"#;
+    let (mut app, dir) = setup("catalog-options", src);
+    app.extensions.test_root = Some(dir.join("extensions"));
+    app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
+    app.settings.motion = None;
+    app.settings.standalone = true;
+    manage_click(&mut app, Details(0));
+    manage_click(&mut app, Options(0));
+    press_first_action(&mut app);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(!app.extensions.state.config.contains_key("test.words"));
+    manage_click(&mut app, Options(0));
+    press_first_action(&mut app);
+    approve(&mut app);
+    let state = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    assert_eq!(state.config["test.words"]["enabled"], true);
+    assert!(app.settings.open && app.plugin_runs.task.is_none());
+    assert!(app.plugin_context(&app.extensions.commands[0]).is_none());
+    manage_click(&mut app, Details(0));
+    assert!(app.extension_browser().expanded.is_empty());
 }

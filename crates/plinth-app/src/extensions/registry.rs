@@ -19,6 +19,13 @@ use plinth_theme::Theme;
 
 /// 扩展目录中扫描出的一条扩展条目（含有效 L0/L1 与损坏诊断）。
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "package details are shown only in the desktop manager"
+    )
+)]
 pub(crate) struct ExtensionEntry {
     pub(crate) managed: bool,
     pub(crate) permissions: Vec<String>,
@@ -34,6 +41,7 @@ pub(crate) struct ExtensionEntry {
     pub(crate) dir: PathBuf,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ExtensionEntry {
     pub(crate) fn is_valid(&self) -> bool {
         self.errors.is_empty()
@@ -165,14 +173,9 @@ pub(crate) struct ExtensionRegistry {
 }
 
 impl ExtensionRegistry {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn supports_process(&self, id: &str) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.commands.iter().any(|x| x.id == id);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = id;
-            false
-        }
+        self.commands.iter().any(|x| x.id == id)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {

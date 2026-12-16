@@ -460,10 +460,18 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FileIconThemes => (0..plinth_config::FileIcons::ALL.len()
-                + self.icon_pack_count())
-                .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
-                .collect(),
+            MenuTarget::FileIconThemes => {
+                let entries = (0..plinth_config::FileIcons::ALL.len() + self.icon_pack_count())
+                    .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true));
+                #[cfg(not(target_arch = "wasm32"))]
+                let entries = entries.chain(self.extensions_enabled().then(|| {
+                    MenuEntry::Item(
+                        MenuCommand::MoreExtensions(crate::app::CatalogView::Icons),
+                        !self.plugin_transfer_active(),
+                    )
+                }));
+                entries.collect()
+            }
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
@@ -517,6 +525,13 @@ impl App {
                                 .map(|i| MenuEntry::Item(MenuCommand::InstallLanguage(i), ready)),
                         );
                     }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.extensions_enabled() {
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::MoreExtensions(crate::app::CatalogView::Languages),
+                        !self.plugin_transfer_active(),
+                    ));
                 }
                 entries
             }

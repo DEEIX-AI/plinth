@@ -17,6 +17,8 @@ mod input;
 mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 mod plugins;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use plugins::catalog::CatalogView;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
@@ -151,6 +153,11 @@ pub enum UserEvent {
     /// 选择本机目录、压缩包或 Git 源。
     #[cfg(not(target_arch = "wasm32"))]
     PluginSource(Option<String>, usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    ThemeSource(bool),
+    /// 已验证的公共扩展索引。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExtensionCatalog(Result<Vec<plinth_plugin::catalog::Release>, String>),
     /// 已校验的副本和实际来源。
     #[cfg(not(target_arch = "wasm32"))]
     PluginPrepared(Result<(Box<plinth_plugin::Change>, String), String>),
@@ -421,6 +428,8 @@ pub enum Focus {
     Settings,
     /// 设置中「快捷键」页的搜索框。
     KeySearch,
+    /// 扩展管理页内的本地筛选。
+    ExtensionSearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
     /// 外观 → 字体二级页的字体库搜索与自定义输入栏。

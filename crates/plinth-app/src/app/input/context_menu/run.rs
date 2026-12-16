@@ -28,6 +28,11 @@ impl App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
+        if let MenuCommand::MoreExtensions(view) = command {
+            self.open_catalog_category(view);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let MenuCommand::Plugin(i) = command {
             self.invoke_plugin_menu(i, &menu.target);
             return;

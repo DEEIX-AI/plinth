@@ -20,6 +20,46 @@ impl App {
         };
         let entry = |i: usize| self.extensions.entries.get(i).filter(|e| e.managed);
         match action {
+            PluginAction::Browse(view) => self.browse_extensions(view),
+            PluginAction::Refresh => self.refresh_catalog(),
+            PluginAction::Search => self.focus = crate::app::Focus::ExtensionSearch,
+            PluginAction::ClearSearch => {
+                self.settings.extension_query.set_text("");
+                self.settings.scroll = 0.;
+                self.focus = crate::app::Focus::ExtensionSearch;
+                self.reset_blink();
+                self.request_redraw();
+            }
+            PluginAction::Details(i) => {
+                if let Some(e) = self.extensions.entries.get(i) {
+                    let expanded = &mut self.plugin_runs.browser.expanded;
+                    if !expanded.remove(&e.id) {
+                        expanded.insert(e.id.clone());
+                    }
+                    self.settings.cache = None;
+                    self.request_redraw();
+                }
+            }
+            PluginAction::Reveal(i) => {
+                if let Some(e) = self.extensions.entries.get(i)
+                    && let Err(err) = crate::system::reveal_in_file_manager(&e.dir)
+                {
+                    self.package_error(&err.to_string());
+                }
+            }
+            PluginAction::Options(i) => {
+                let Some(e) = entry(i) else { return };
+                if let Some(command) = self
+                    .extensions
+                    .commands
+                    .iter()
+                    .find(|c| c.id == e.id && !c.schema.settings.is_empty())
+                    .cloned()
+                {
+                    self.begin_plugin_form(command, plinth_plugin::interface::Target::Settings);
+                }
+            }
+            PluginAction::Download(i) => self.download_extension(i),
             PluginAction::Install => self.choose_plugin_source(None),
             PluginAction::Update(i) => {
                 if let Some(e) = entry(i) {
@@ -160,7 +200,7 @@ impl App {
         });
     }
 
-    fn prepare_plugin(&mut self, work: impl FnOnce() -> Prepared + Send + 'static) {
+    pub(super) fn prepare_plugin(&mut self, work: impl FnOnce() -> Prepared + Send + 'static) {
         self.plugin_worker(move || UserEvent::PluginPrepared(work()));
     }
 

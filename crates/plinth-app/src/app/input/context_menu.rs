@@ -251,6 +251,8 @@ pub enum MenuCommand {
     SettingsExternalLocale(usize),
     #[cfg(not(target_arch = "wasm32"))]
     InstallLanguage(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
     ExternalFileOpen(usize),
@@ -666,7 +668,9 @@ impl MenuCommand {
                 }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Plugin(_) | MenuCommand::InstallLanguage(_) => "",
+            MenuCommand::Plugin(_)
+            | MenuCommand::InstallLanguage(_)
+            | MenuCommand::MoreExtensions(_) => "",
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             #[cfg(not(target_arch = "wasm32"))]

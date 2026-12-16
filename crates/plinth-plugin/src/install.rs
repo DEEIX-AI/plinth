@@ -175,7 +175,11 @@ pub fn pack(root: &Path) -> Result<Vec<u8>, String> {
 
 fn unpack(path: &Path) -> Result<Vec<Entry>, String> {
     let data = read(path, PACKAGE_MAX_BYTES * 2)?;
-    let zip = Archive::open(&data).map_err(|e| format!("invalid zip: {e:?}"))?;
+    unpack_bytes(&data)
+}
+
+fn unpack_bytes(data: &[u8]) -> Result<Vec<Entry>, String> {
+    let zip = Archive::open(data).map_err(|e| format!("invalid zip: {e:?}"))?;
     if zip.entry_count() > MAX_ENTRIES {
         return Err("too many entries".into());
     }

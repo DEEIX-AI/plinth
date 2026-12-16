@@ -259,6 +259,12 @@ impl App {
                 {
                     CursorIcon::Text
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => {
+                    CursorIcon::Pointer
+                }
                 Some(
                     SettingsPart::KeySearch
                     | SettingsPart::SearchField
@@ -334,8 +340,6 @@ impl App {
                     | SettingsPart::SyncFolderRename(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
-                    | SettingsPart::ExtensionToggle(_)
-                    | SettingsPart::Plugin(_)
                     | SettingsPart::FontChainReset
                     | SettingsPart::FontChainRemove(_)
                     | SettingsPart::FontSampleClear

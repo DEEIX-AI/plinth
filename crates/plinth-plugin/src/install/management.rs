@@ -47,6 +47,40 @@ impl Change {
     /// Refuses implicit overwrites, mismatched IDs and incompatible packages.
     pub fn stage(root: &Path, source: &Path, replace: Option<&str>) -> Result<Self, String> {
         let (staging, pkg) = prepare(source, root)?;
+        Self::from_package(root, staging, pkg, replace)
+    }
+
+    pub(crate) fn catalog_archive(
+        root: &Path,
+        data: &[u8],
+        permissions: &[serde_json::Value],
+        replace: Option<&str>,
+    ) -> Result<Self, String> {
+        let entries = unpack_bytes(data)?;
+        let manifest = entries
+            .iter()
+            .find(|e| e.name == "plugin.json")
+            .ok_or("missing plugin.json")?;
+        let document: serde_json::Value =
+            serde_json::from_slice(&manifest.bytes).map_err(|e| e.to_string())?;
+        if document
+            .get("permissions")
+            .map_or(!permissions.is_empty(), |v| {
+                v.as_array().map(Vec::as_slice) != Some(permissions)
+            })
+        {
+            return Err(t!("catalog-invalid").to_owned());
+        }
+        let (staging, pkg) = prepare_entries(root, entries)?;
+        Self::from_package(root, staging, pkg, replace)
+    }
+
+    fn from_package(
+        root: &Path,
+        staging: Staging,
+        pkg: Package,
+        replace: Option<&str>,
+    ) -> Result<Self, String> {
         let id = &pkg.manifest.id;
         if !pkg.can_activate() {
             return Err(t!("plugin-nothing-supported", id = id.as_str()));

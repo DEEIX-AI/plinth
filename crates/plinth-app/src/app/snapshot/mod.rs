@@ -526,6 +526,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::SyncFolderRename(i) => layout.sync_folders.rows[i].rename,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
+        #[cfg(not(target_arch = "wasm32"))]
         SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_) => {
             app.extensions_layout(layout.body)
                 .parts
