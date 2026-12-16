@@ -184,7 +184,7 @@ impl App {
 
     pub(in crate::app) fn default_sidebar_width(&self) -> f32 {
         if self.writing_workspace() {
-            crate::theme::MIN_PANEL_WIDTH
+            crate::theme::DEFAULT_WRITING_PANEL_WIDTH
         } else {
             crate::theme::DEFAULT_PANEL_WIDTH
         }

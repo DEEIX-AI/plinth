@@ -145,6 +145,56 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
 }
 
 #[test]
+fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
+    use crate::app::workspace::notebook::SidebarTarget;
+
+    let (mut app, root) = note_app("writing-narrow-sidebar");
+    app.state.panel_width = None;
+    app.restore_panel_width();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.w, 230.0);
+    let y = app.layout.tree.y + 40.0;
+    app.on_mouse_move(app.layout.sidebar.right(), y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(200.0, y);
+    assert_eq!(app.layout.sidebar.w, 200.0);
+    app.on_mouse_move(140.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.state.panel_width, Some(180.0));
+
+    app.panels.sidebar.width = app.default_sidebar_width();
+    app.restore_panel_width();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.w, 180.0);
+    let nav = &app.panels.sidebar.navigation;
+    assert!(nav.folder_menu.right() <= nav.search.x);
+    assert!(nav.search.right() <= nav.new_menu.x);
+    assert!(nav.new_menu.right() <= app.layout.sidebar.right());
+    for (button, target) in [
+        (nav.search, SidebarTarget::Search),
+        (nav.new_menu, SidebarTarget::NewMenu),
+        (nav.new_folder, SidebarTarget::NewFolder),
+        (nav.collapse_all, SidebarTarget::CollapseAll),
+    ] {
+        assert_eq!(
+            app.notebook_sidebar_at(button.x + button.w / 2.0, button.y + button.h / 2.0),
+            Some(target)
+        );
+    }
+    let bar = nav.explorer_bar;
+    app.on_mouse_move(bar.x + 10.0, bar.y + bar.h / 2.0);
+    shoot(&mut app, "writing-narrow-sidebar");
+
+    let splitter = (app.layout.sidebar.right(), y);
+    click(&mut app, splitter);
+    click(&mut app, splitter);
+    assert_eq!(app.layout.sidebar.w, 230.0);
+    assert_eq!(app.state.panel_width, Some(230.0));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
     let mint = root.join("薄荷.md");

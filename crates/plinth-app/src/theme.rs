@@ -416,13 +416,10 @@ pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2
 pub const SIDEBAR_LIST_GAP: f32 = SIDEBAR_GAP / 2.0;
 /// 侧栏的默认宽度。
 pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
-/// 侧栏的最小宽度。
-///
-/// macOS 上要恰好放下顶部的红绿灯（右端 80）、侧栏开关和靠右的视图切换（文件、搜索、提交三段
-/// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
-/// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
-/// 合计 227；取 230 留出余量。
-pub const MIN_PANEL_WIDTH: f32 = 230.0;
+/// 写作工作区首次打开和双击分隔条时使用的宽度。
+pub const DEFAULT_WRITING_PANEL_WIDTH: f32 = 230.0;
+/// 侧栏拖拽和恢复已保存宽度时的下限，给工作区名称、搜索和新建按钮留出空间。
+pub const MIN_PANEL_WIDTH: f32 = 180.0;
 /// 窗口宽度窄于该阈值时自动收起停靠侧栏，并在写作工作区中将侧栏按钮切换为浮动圆角 Sheet 模式。
 pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = 720.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
