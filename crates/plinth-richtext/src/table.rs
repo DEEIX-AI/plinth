@@ -125,8 +125,8 @@ impl<D: Copy + Eq> TableSelection<D> {
 /// 若已存在同表格的活跃选区，直接更新其焦点格；否则从当前正文光标所在单元格扩展到目标格
 /// （同一单元格时返回 `None`，交回格内文本选区处理）。
 pub fn shift_click_table_selection<D: Copy + Eq>(
-    doc: D,
-    revision: u64,
+    opts: plinth_markdown::ParseOptions,
+    (doc, revision): (D, u64),
     rope: &Rope,
     hit: &TableHit,
     clicked_cell: (usize, usize),
@@ -144,7 +144,7 @@ pub fn shift_click_table_selection<D: Copy + Eq>(
     }
     let end = hit.range.end.min(rope.len_bytes());
     let text = rope.get_byte_slice(hit.range.start..end)?.to_string();
-    let origin = cells::cell_at(&text, caret - hit.range.start)?;
+    let origin = cells::cell_at(opts, &text, caret - hit.range.start)?;
     (origin != clicked_cell).then(|| TableSelection {
         doc,
         revision,
@@ -552,6 +552,7 @@ pub fn cell_in_visible(hit: &TableHit, x: f32, y: f32) -> Option<(usize, usize)>
 
 /// 单击单元格空白处时，将命中的原文偏移落定到 `(row, col)` 的默认光标处；命中已在格内时原样保留。
 pub fn snap_click_byte_to_cell(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: &Range<usize>,
     row: usize,
@@ -563,10 +564,10 @@ pub fn snap_click_byte_to_cell(
         && let Some(slice) = rope.get_byte_slice(table_range.start..end)
     {
         let text = slice.to_string();
-        if let Some(bounds) = cells::cell_bounds(&text, row, col) {
+        if let Some(bounds) = cells::cell_bounds(opts, &text, row, col) {
             let abs = (table_range.start + bounds.start)..=(table_range.start + bounds.end);
             if hit_byte.is_none_or(|s| !abs.contains(&s))
-                && let Some(caret) = cells::cell_caret(&text, row, col)
+                && let Some(caret) = cells::cell_caret(opts, &text, row, col)
             {
                 return Some(table_range.start + caret);
             }
@@ -577,6 +578,7 @@ pub fn snap_click_byte_to_cell(
 
 /// 同一单元格内拖动选区时，将命中字节偏移夹紧在 `(row, col)` 边界内；无法解析表格切片时返回 `None`。
 pub fn clamp_drag_byte_to_cell(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: &Range<usize>,
     row: usize,
@@ -586,15 +588,17 @@ pub fn clamp_drag_byte_to_cell(
     let end = table_range.end.min(rope.len_bytes());
     let slice = rope.get_byte_slice(table_range.start..end)?;
     let text = slice.to_string();
-    let bounds = cells::cell_bounds(&text, row, col)?;
+    let bounds = cells::cell_bounds(opts, &text, row, col)?;
     let min_byte = table_range.start + bounds.start;
     let max_byte = table_range.start + bounds.end;
-    let fallback = table_range.start + cells::cell_caret(&text, row, col).unwrap_or(bounds.start);
+    let fallback =
+        table_range.start + cells::cell_caret(opts, &text, row, col).unwrap_or(bounds.start);
     Some(hit_byte.map_or(fallback, |s| s.clamp(min_byte, max_byte)))
 }
 
 /// 将点击选出的字符选区与落点位置限制在指定单元格内容范围内（如双击选词不跨出 `|` 边界）。
 pub fn clamp_selection_to_cell(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: &Range<usize>,
     row: usize,
@@ -608,7 +612,7 @@ pub fn clamp_selection_to_cell(
     }
     let slice = rope.get_byte_slice(table_range.start..end)?;
     let text = slice.to_string();
-    let content = cells::cell_content_bounds(&text, row, col)?;
+    let content = cells::cell_content_bounds(opts, &text, row, col)?;
     let lo = rope.byte_to_char((table_range.start + content.start).min(end));
     let hi = rope.byte_to_char((table_range.start + content.end).min(end));
     Some((
@@ -620,23 +624,40 @@ pub fn clamp_selection_to_cell(
 pub use plinth_markdown::cells::Step as TableStep;
 
 /// 查询表格第 `(row, col)` 个单元格的建议光标相对字节偏移。
-pub fn table_cell_caret_byte(table_text: &str, row: usize, col: usize) -> Option<usize> {
-    cells::cell_caret(table_text, row, col)
+pub fn table_cell_caret_byte(
+    opts: plinth_markdown::ParseOptions,
+    table_text: &str,
+    row: usize,
+    col: usize,
+) -> Option<usize> {
+    cells::cell_caret(opts, table_text, row, col)
 }
 
 /// 根据相对表格文本起点的字节偏移，定位所在的单元格 `(row, col)`。
-pub fn table_cell_at(table_text: &str, rel_byte: usize) -> Option<(usize, usize)> {
-    cells::cell_at(table_text, rel_byte)
+pub fn table_cell_at(
+    opts: plinth_markdown::ParseOptions,
+    table_text: &str,
+    rel_byte: usize,
+) -> Option<(usize, usize)> {
+    cells::cell_at(opts, table_text, rel_byte)
 }
 
 /// 将表格第 `row` 行格式化为制表符分隔的剪贴板文本。
-pub fn copy_table_row(table_text: &str, row: usize) -> Option<String> {
-    cells::copy_row(table_text, row)
+pub fn copy_table_row(
+    opts: plinth_markdown::ParseOptions,
+    table_text: &str,
+    row: usize,
+) -> Option<String> {
+    cells::copy_row(opts, table_text, row)
 }
 
 /// 将表格第 `col` 列格式化为按行分隔的剪贴板文本。
-pub fn copy_table_column(table_text: &str, col: usize) -> Option<String> {
-    cells::copy_column(table_text, col)
+pub fn copy_table_column(
+    opts: plinth_markdown::ParseOptions,
+    table_text: &str,
+    col: usize,
+) -> Option<String> {
+    cells::copy_column(opts, table_text, col)
 }
 
 /// 表格矩形多单元格选区激活时对按键的语义路由结果。
@@ -733,14 +754,17 @@ mod tests {
         let rope = Rope::from_str(md);
         let range = 0..md.len();
 
-        let snapped = snap_click_byte_to_cell(&rope, &range, 1, 0, Some(0)).unwrap();
+        let snapped =
+            snap_click_byte_to_cell(Default::default(), &rope, &range, 1, 0, Some(0)).unwrap();
         assert_eq!(&md[snapped..snapped + "中文".len()], "中文");
 
-        let dragged = clamp_drag_byte_to_cell(&rope, &range, 1, 1, Some(0)).unwrap();
+        let dragged =
+            clamp_drag_byte_to_cell(Default::default(), &rope, &range, 1, 1, Some(0)).unwrap();
         assert!(&md[dragged..].starts_with(" $|x|$"));
 
         let word_full = Selection::new(0, rope.len_chars());
-        let (clamped, pos) = clamp_selection_to_cell(&rope, &range, 1, 1, word_full, 0).unwrap();
+        let (clamped, pos) =
+            clamp_selection_to_cell(Default::default(), &rope, &range, 1, 1, word_full, 0).unwrap();
         let selected_bytes = rope.char_to_byte(clamped.anchor)..rope.char_to_byte(clamped.head);
         assert_eq!(&md[selected_bytes], "$|x|$");
         assert_eq!(pos, clamped.anchor);
@@ -749,10 +773,16 @@ mod tests {
     #[test]
     fn table_cell_helpers_and_selection_key_routes_behave_accurately() {
         let md = "| 标题 | 备注 |\n| --- | --- |\n| 一 | 二 |\n";
-        let caret = table_cell_caret_byte(md, 1, 1).unwrap();
+        let caret = table_cell_caret_byte(Default::default(), md, 1, 1).unwrap();
         assert_eq!(&md[caret..caret + "二".len()], "二");
-        assert_eq!(copy_table_row(md, 1).as_deref(), Some("一\t二"));
-        assert_eq!(copy_table_column(md, 0).as_deref(), Some("标题\n一"));
+        assert_eq!(
+            copy_table_row(Default::default(), md, 1).as_deref(),
+            Some("一\t二")
+        );
+        assert_eq!(
+            copy_table_column(Default::default(), md, 0).as_deref(),
+            Some("标题\n一")
+        );
 
         assert_eq!(
             route_table_selection_key(Some(LiveKey::Escape), false, false, false, false),

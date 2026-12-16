@@ -228,7 +228,11 @@ fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
             super::click(&mut app, (cx, cy));
             let caret = app.live_caret_source().unwrap();
             let text = doc_text(&app);
-            assert_eq!(cells::cell_at(&text, caret), Some((r, c)), "cell ({r},{c})");
+            assert_eq!(
+                cells::cell_at(Default::default(), &text, caret),
+                Some((r, c)),
+                "cell ({r},{c})"
+            );
             seen_offsets.push(caret);
         }
     }
@@ -243,7 +247,10 @@ fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
     settle(&mut app);
     let caret = app.live_caret_source().unwrap();
     let text = doc_text(&app);
-    assert_eq!(cells::cell_at(&text, caret), Some((2, 2)));
+    assert_eq!(
+        cells::cell_at(Default::default(), &text, caret),
+        Some((2, 2))
+    );
     assert!(text.ends_with("|  |  | Z |\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -337,4 +344,60 @@ fn navigating_omitted_cells_is_read_only_until_the_first_input() {
     settle(&mut app);
     assert_eq!(doc_text(&app), table.replace("| 雨棚 |", "| 雨棚 | 3 |"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clearing_the_displayed_column_respects_disabled_math_and_undo() {
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+    let dir = sample_folder("md-columns-math-off");
+    let path = dir.join("live.md");
+    let source =
+        "| 输入 | 单位 | 姓名 |\n| --- | --- | --- |\n| $a|b$ | 秦青 |\n| $c|d$ | 张三 |\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = blank_app(false);
+    app.config.markdown_math_enabled = Some(false);
+    app.open_path(&path);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let h = &app.hits.markdown_tables[0];
+    let x = h.rect.x + h.cols[0] + h.cols[1] / 2.0;
+    let y = h.rect.y + h.rows[0] + h.rows[1] / 2.0;
+    let end = y + (h.rows[1] + h.rows[2]) / 2.0;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, end);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.run_action(crate::keymap::Action::Copy));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("b$\nd$"));
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        source.replace("b$ ", "  ").replace("d$ ", "  ")
+    );
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+}
+
+#[test]
+fn soft_break_in_an_omitted_cell_never_selects_the_next_rows_value() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let table = "| A | B | C |\n|---|---|---|\n| 雨棚 |\n| 灯架 | 10 | 小宁 |\n";
+    let (mut app, _dir) = live_doc("md-missing-break", table);
+    put_caret(&mut app, "雨棚", false);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+    settle(&mut app);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    app.pointer.modifiers = ModifiersState::empty();
+    settle(&mut app);
+    assert_eq!(doc_text(&app), table.replace("| 雨棚 |", "| 雨棚 | <br> |"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), table);
 }

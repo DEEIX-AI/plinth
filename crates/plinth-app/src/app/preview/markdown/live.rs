@@ -147,6 +147,9 @@ impl App {
                             TableStep::Next
                         });
                     }
+                    Some(LiveKey::Enter) if self.pointer.modifiers.shift_key() => {
+                        return self.fill_missing_cell("\n");
+                    }
                     Some(LiveKey::Enter) => return self.live_table_step(TableStep::Down),
                     Some(LiveKey::Backspace | LiveKey::Delete) => return true,
                     _ if is_character || live_key == Some(LiveKey::Space) => return false,
@@ -174,7 +177,9 @@ impl App {
                     {
                         let end = sel.range.end.min(rope.len_bytes());
                         let text = rope.byte_slice(sel.range.start..end).to_string();
-                        if let Some(rel) = table_cell_caret_byte(&text, r, c) {
+                        if let Some(rel) =
+                            table_cell_caret_byte(self.markdown_parse_options(), &text, r, c)
+                        {
                             let pos = rope.byte_to_char((sel.range.start + rel).min(end));
                             if let Some(doc) = self.editor.active_mut() {
                                 doc.goal_cell = None;

@@ -88,8 +88,8 @@ impl App {
             && let Some(rope) = doc.text().rope()
             && let active = self.active_table_selection()
             && let Some(next) = plinth_richtext::table::shift_click_table_selection(
-                doc.id,
-                doc.revision,
+                self.markdown_parse_options(),
+                (doc.id, doc.revision),
                 rope,
                 hit,
                 (*r1, *c1),
@@ -133,9 +133,12 @@ impl App {
             && let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
         {
-            if let Some(cell) =
-                plinth_richtext::commands::missing_table_cell(rope, &hit.range, (*r, *c))
-            {
+            if let Some(cell) = plinth_richtext::commands::missing_table_cell(
+                self.markdown_parse_options(),
+                rope,
+                &hit.range,
+                (*r, *c),
+            ) {
                 source = Some(cell.anchor);
                 missing = Some(super::TableSelection {
                     doc: doc.id,
@@ -147,7 +150,12 @@ impl App {
                 });
             } else {
                 source = plinth_richtext::table::snap_click_byte_to_cell(
-                    rope, &hit.range, *r, *c, source,
+                    self.markdown_parse_options(),
+                    rope,
+                    &hit.range,
+                    *r,
+                    *c,
+                    source,
                 );
             }
         }
@@ -180,6 +188,7 @@ impl App {
             && let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
             && let Some((clamped, pos)) = plinth_richtext::table::clamp_selection_to_cell(
+                self.markdown_parse_options(),
                 rope,
                 &hit.range,
                 *r,
@@ -317,9 +326,14 @@ impl App {
                 return;
             };
             let hit_byte = self.preview.markdown.source_at(x, y);
-            let Some(source) =
-                plinth_richtext::table::clamp_drag_byte_to_cell(rope, &hit.range, r0, c0, hit_byte)
-            else {
+            let Some(source) = plinth_richtext::table::clamp_drag_byte_to_cell(
+                self.markdown_parse_options(),
+                rope,
+                &hit.range,
+                r0,
+                c0,
+                hit_byte,
+            ) else {
                 return;
             };
             let Some(target) = self.selection_target(source, drag.unit) else {

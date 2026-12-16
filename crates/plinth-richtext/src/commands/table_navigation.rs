@@ -104,8 +104,16 @@ pub fn plan_table_step_from(
     };
     let before = (0..line).rev().map(row);
     let after = (line + 1..table.len_lines()).map(row);
-    let width = cells::cells(&table.get_line(1)?.to_string()).len();
-    let target = cells::step_in_rows(caret, step, row(line), before, after, width, missing_col)?;
+    let width = cells::cells(leaf.parse_options, &table.get_line(1)?.to_string()).len();
+    let target = cells::step_in_rows(
+        leaf.parse_options,
+        caret,
+        step,
+        row(line),
+        before,
+        after,
+        (width, missing_col),
+    )?;
     let missing_cell = target.missing_col.map(|col| {
         (
             table.byte_to_line(target.select.start).saturating_sub(1),
@@ -157,6 +165,7 @@ impl MissingCell {
 
 /// Look at only the separator and the target row, even for a very large table.
 pub fn missing_table_cell(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     range: &Range<usize>,
     (row, col): (usize, usize),
@@ -168,10 +177,10 @@ pub fn missing_table_cell(
     let index = row.checked_add(1)?;
     let line = table.get_line(index)?.to_string();
     let line = line.trim_end_matches(['\r', '\n']);
-    let actual = cells::cells(line);
+    let actual = cells::cells(opts, line);
     if col < actual.len()
         || line.trim().is_empty()
-        || col >= cells::cells(&table.get_line(1)?.to_string()).len()
+        || col >= cells::cells(opts, &table.get_line(1)?.to_string()).len()
     {
         return None;
     }

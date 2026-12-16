@@ -469,12 +469,18 @@ pub fn plan_table_tool(
         return Some(diff_replace_plan(rope, range.start, &text, &new, 0, true));
     }
     let change = parse_table_change(op)?;
-    let (new, at) = cells::change(&text, caret_byte.saturating_sub(range.start), change)?;
+    let (new, at) = cells::change(
+        leaf.parse_options,
+        &text,
+        caret_byte.saturating_sub(range.start),
+        change,
+    )?;
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
 }
 
 /// 按视觉行列坐标 `(row, col)` 规划表格修改（用于悬停手柄与行列菜单操作）。
 pub fn plan_table_op(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: Range<usize>,
     row: usize,
@@ -492,12 +498,13 @@ pub fn plan_table_op(
         return Some(diff_replace_plan(rope, range.start, &text, &new, 0, true));
     }
     let change = parse_table_change(op)?;
-    let (new, at) = cells::change_at(&text, row, col, change)?;
+    let (new, at) = cells::change_at(opts, &text, row, col, change)?;
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
 }
 
 /// 清空表格矩形选区 `rows × cols` 内的单元格内容并保留表格边框结构。
 pub fn plan_clear_cells(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: Range<usize>,
     rows: std::ops::RangeInclusive<usize>,
@@ -508,7 +515,7 @@ pub fn plan_clear_cells(
         return None;
     }
     let text = rope.byte_slice(range.clone()).to_string();
-    let (new, at) = cells::clear_cells(&text, rows, cols)?;
+    let (new, at) = cells::clear_cells(opts, &text, rows, cols)?;
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
 }
 
@@ -591,7 +598,7 @@ fn table_edit_context(
     }
     let a = (rope.char_to_byte(from) - start).min(text.len());
     let b = (rope.char_to_byte(to) - start).min(text.len());
-    cells::cells(&text)
+    cells::cells(leaf.parse_options, &text)
         .into_iter()
         .find(|c| c.segment.start <= a && b <= c.segment.end)?;
     Some((text, a, b))
@@ -894,7 +901,11 @@ pub fn fenced_delete_blocked(rope: &Rope, fenced: &Fenced, caret_char: usize) ->
 }
 
 /// 规划表格内的退格边界保护：禁止删穿 `|` 或分隔行，在左边界处回退至上一格末尾。
-fn plan_table_backspace(rope: &Rope, caret_char: usize) -> Option<BackspaceAction> {
+fn plan_table_backspace(
+    opts: plinth_markdown::ParseOptions,
+    rope: &Rope,
+    caret_char: usize,
+) -> Option<BackspaceAction> {
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
     let start = rope.line_to_byte(line);
@@ -903,7 +914,7 @@ fn plan_table_backspace(rope: &Rope, caret_char: usize) -> Option<BackspaceActio
     if cells::is_delimiter(&text) || at == 0 {
         return Some(BackspaceAction::Consume);
     }
-    let row = cells::cells(&text);
+    let row = cells::cells(opts, &text);
     let Some(last) = row.last() else {
         return Some(BackspaceAction::Consume);
     };
@@ -931,7 +942,11 @@ fn plan_table_backspace(rope: &Rope, caret_char: usize) -> Option<BackspaceActio
 }
 
 /// 规划表格内的向前删除边界保护：禁止删穿 `|` 或分隔行，在右边界处跳至下一格开头。
-fn plan_table_delete(rope: &Rope, caret_char: usize) -> Option<DeleteAction> {
+fn plan_table_delete(
+    opts: plinth_markdown::ParseOptions,
+    rope: &Rope,
+    caret_char: usize,
+) -> Option<DeleteAction> {
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
     let start = rope.line_to_byte(line);
@@ -940,7 +955,7 @@ fn plan_table_delete(rope: &Rope, caret_char: usize) -> Option<DeleteAction> {
     if cells::is_delimiter(&text) || at >= text.len() {
         return Some(DeleteAction::Consume);
     }
-    let row = cells::cells(&text);
+    let row = cells::cells(opts, &text);
     let Some(first) = row.first() else {
         return Some(DeleteAction::Consume);
     };
@@ -976,8 +991,8 @@ pub fn plan_backspace(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<BackspaceAction> {
-    if leaf.is_some_and(|l| l.table) {
-        return plan_table_backspace(rope, caret_char);
+    if let Some(leaf) = leaf.filter(|l| l.table) {
+        return plan_table_backspace(leaf.parse_options, rope, caret_char);
     }
     if leaf.is_some_and(|l| !l.prose) {
         return None;
@@ -1157,7 +1172,7 @@ pub fn plan_backspace(
                     target_line -= 1;
                 }
                 let row_text = line_text(rope, target_line);
-                if let Some(last_cell) = cells::cells(&row_text).last() {
+                if let Some(last_cell) = cells::cells(parsed?.parse_options, &row_text).last() {
                     rope.byte_to_char(rope.line_to_byte(target_line) + last_cell.content.end)
                 } else {
                     line_end(rope, target_line)
@@ -1232,8 +1247,8 @@ pub fn plan_delete(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<DeleteAction> {
-    if leaf.is_some_and(|l| l.table) {
-        return plan_table_delete(rope, caret_char);
+    if let Some(leaf) = leaf.filter(|l| l.table) {
+        return plan_table_delete(leaf.parse_options, rope, caret_char);
     }
     if leaf.is_none_or(|l| !l.prose) {
         return None;
@@ -1258,7 +1273,7 @@ pub fn plan_delete(
     if !prose {
         if bridge.leaf_at(to_byte).is_some_and(|l| l.table) {
             let row_text = line_text(rope, below);
-            if let Some(first_cell) = cells::cells(&row_text).first() {
+            if let Some(first_cell) = cells::cells(parsed?.parse_options, &row_text).first() {
                 to = rope.byte_to_char(rope.line_to_byte(below) + first_cell.content.start);
             }
         }
@@ -1311,7 +1326,7 @@ fn select_all_local(
         let row = std::borrow::Cow::<str>::from(rope.line(line));
         let row_text = row.trim_end_matches(['\r', '\n']);
         let rel = caret_byte.saturating_sub(line_start).min(row_text.len());
-        let cells = plinth_markdown::cells::cells(row_text);
+        let cells = plinth_markdown::cells::cells(leaf.parse_options, row_text);
         let cell = cells
             .iter()
             .find(|cell| cell.segment.start <= rel && rel <= cell.segment.end)?;

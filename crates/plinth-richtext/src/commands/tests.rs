@@ -76,8 +76,15 @@ fn writing_commands_and_fenced_exit_produce_atomic_plans() {
     let updated = apply_plan(md, &added);
     assert_eq!(updated.lines().count(), 4);
 
-    let inserted = plan_table_op(&table_rope, 0..md.len(), 0, 1, "insert-col:2")
-        .expect("应支持按边界坐标插入列");
+    let inserted = plan_table_op(
+        Default::default(),
+        &table_rope,
+        0..md.len(),
+        0,
+        1,
+        "insert-col:2",
+    )
+    .expect("应支持按边界坐标插入列");
     assert_eq!(
         apply_plan(md, &inserted),
         "| A | B |  |\n| --- | --- |---|\n| 1 | 2 |  |\n"
@@ -95,7 +102,7 @@ fn writing_commands_and_fenced_exit_produce_atomic_plans() {
         "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"
     );
 
-    let cleared = plan_clear_cells(&table_rope, 0..md.len(), 0..=1, 1..=1)
+    let cleared = plan_clear_cells(Default::default(), &table_rope, 0..md.len(), 0..=1, 1..=1)
         .expect("应清空指定列的选中单元格并保留表格结构");
     assert_eq!(
         apply_plan(md, &cleared),

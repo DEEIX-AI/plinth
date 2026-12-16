@@ -107,14 +107,14 @@ pub(super) fn filter_math_event<'a>(
     }
 }
 
-fn line_table_spans(line: &str, options: Options) -> Vec<Range<usize>> {
+fn line_table_spans(line: &str, options: Options, single_dollar: bool) -> Vec<Range<usize>> {
     if !line.contains('|') || !line.contains(['$', '`']) {
         return Vec::new();
     }
     Parser::new_ext(line, options - Options::ENABLE_TABLES)
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            let event = filter_math_event(event, &range, line, true);
+            let event = filter_math_event(event, &range, line, single_dollar);
             (matches!(
                 event,
                 Event::InlineMath(_) | Event::DisplayMath(_) | Event::Code(_)
@@ -124,17 +124,26 @@ fn line_table_spans(line: &str, options: Options) -> Vec<Range<usize>> {
         .collect()
 }
 
-pub(super) fn table_spans(line: &str) -> Vec<Range<usize>> {
+pub(super) fn table_spans(opts: crate::ParseOptions, line: &str) -> Vec<Range<usize>> {
     if !line.contains('|')
-        || (!line.contains(['$', '`']) && !line.contains("\\(") && !line.contains("\\["))
+        || (!line.contains(['$', '`'])
+            && !line.contains("\\(")
+            && !line.contains("\\[")
+            && !line.contains("\\begin{"))
     {
         return Vec::new();
     }
-    let masked = super::delims::mask(line, super::options());
-    line_table_spans(&masked, super::options())
+    let opts = opts.effective();
+    let options = opts.cmark_options();
+    let (latex, _, _) = protected_latex(line, options, opts.math_latex_delimiters);
+    line_table_spans(&latex, options, opts.math_single_dollar)
 }
 
-fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range<usize>>) {
+fn mask_table_pipes(
+    latex: &str,
+    options: Options,
+    single_dollar: bool,
+) -> (Option<String>, Vec<Range<usize>>) {
     if !options.contains(Options::ENABLE_TABLES)
         || !latex.contains(['$', '`'])
         || !latex.contains('|')
@@ -145,7 +154,7 @@ fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range
     let mut candidates = Vec::new();
     let mut start = 0;
     for line in latex.split_inclusive('\n') {
-        for span in line_table_spans(line, options) {
+        for span in line_table_spans(line, options, single_dollar) {
             let range = start + span.start..start + span.end;
             let out = masked.get_or_insert_with(|| latex.to_owned());
             let mut escaped = false;
@@ -192,16 +201,15 @@ fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range
     (Some(masked), confirmed)
 }
 
-pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Option<Protected> {
+// The full parser and the immediate editing path must mask exactly the same
+// delimiters, even when the user disables math or selects strict Markdown.
+fn protected_latex(
+    source: &str,
+    options: Options,
+    latex_delims: bool,
+) -> (Cow<'_, str>, bool, Vec<usize>) {
     if !options.contains(Options::ENABLE_MATH) {
-        let (masked, table_spans) = mask_table_pipes(source, options);
-        return Some(Protected {
-            text: masked?,
-            latex: source.to_owned(),
-            has_latex_delims: false,
-            swapped: Vec::new(),
-            table_spans,
-        });
+        return (Cow::Borrowed(source), false, Vec::new());
     }
     let masked_delims = if latex_delims {
         super::delims::mask(source, options)
@@ -216,7 +224,17 @@ pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Opt
             (Cow::Owned(protected.into_owned()), swapped)
         }
     };
-    let (table_masked, table_spans) = mask_table_pipes(&latex, options);
+    (latex, has_latex_delims, swapped)
+}
+
+fn protect(
+    source: &str,
+    options: Options,
+    single_dollar: bool,
+    latex_delims: bool,
+) -> Option<Protected> {
+    let (latex, has_latex_delims, swapped) = protected_latex(source, options, latex_delims);
+    let (table_masked, table_spans) = mask_table_pipes(&latex, options, single_dollar);
     if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
         return None;
     }
@@ -341,7 +359,7 @@ fn source_events_inner<const REWRITE: bool>(
         }
         return SourceEvents::Buffered(events.into_iter());
     }
-    if let Some(protected) = protect(text, options, latex_delims) {
+    if let Some(protected) = protect(text, options, single_dollar, latex_delims) {
         return SourceEvents::Buffered(
             protected_events::<REWRITE>(text, 0, options, single_dollar, &protected).into_iter(),
         );
@@ -363,7 +381,7 @@ fn parse_events<const REWRITE: bool>(
     latex_delims: bool,
 ) -> Vec<(Event<'_>, Range<usize>)> {
     let base = range.start;
-    if let Some(protected) = protect(&text[range.clone()], options, latex_delims) {
+    if let Some(protected) = protect(&text[range.clone()], options, single_dollar, latex_delims) {
         return protected_events::<REWRITE>(text, base, options, single_dollar, &protected);
     }
     OffsetEvents::<REWRITE>(Parser::new_ext(&text[range], options).into_offset_iter())

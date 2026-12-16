@@ -27,7 +27,12 @@ impl App {
         }
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        let cell = commands::missing_table_cell(rope, &sel.range, sel.focus)?;
+        let cell = commands::missing_table_cell(
+            self.markdown_parse_options(),
+            rope,
+            &sel.range,
+            sel.focus,
+        )?;
         (doc.selection.is_empty() && self.live_caret_source() == Some(cell.anchor)).then_some(cell)
     }
 
@@ -64,7 +69,7 @@ impl App {
         };
         let plan = if let Some(cell) = self.selected_missing_cell() {
             let (row, col) = cell.position;
-            commands::plan_table_op(rope, live.leaf.clone(), row, col, op)
+            commands::plan_table_op(live.parse_options, rope, live.leaf.clone(), row, col, op)
         } else {
             commands::plan_table_tool(rope, &live, caret, op)
         };
@@ -89,7 +94,9 @@ impl App {
         };
         let rows = sel.rows();
         let cols = sel.cols();
-        let Some(plan) = commands::plan_clear_cells(rope, sel.range, rows, cols) else {
+        let Some(plan) =
+            commands::plan_clear_cells(self.markdown_parse_options(), rope, sel.range, rows, cols)
+        else {
             return false;
         };
         self.focus = Focus::Editor;
@@ -132,6 +139,7 @@ impl App {
         let Some(slice) = rope.get_byte_slice(range.clone()) else {
             return false;
         };
+        let opts = self.markdown_parse_options();
         let text = slice.to_string();
         match op {
             "copy-table" => {
@@ -140,7 +148,7 @@ impl App {
                 return true;
             }
             "copy-row" => {
-                if let Some(row_text) = copy_table_row(&text, row) {
+                if let Some(row_text) = copy_table_row(opts, &text, row) {
                     self.set_clipboard(row_text, false);
                     self.flash(t!("preview-table-row-copied"));
                     return true;
@@ -148,7 +156,7 @@ impl App {
                 return false;
             }
             "copy-column" => {
-                if let Some(col_text) = copy_table_column(&text, col) {
+                if let Some(col_text) = copy_table_column(opts, &text, col) {
                     self.set_clipboard(col_text, false);
                     self.flash(t!("preview-table-column-copied"));
                     return true;
@@ -159,8 +167,9 @@ impl App {
                 if readonly {
                     return false;
                 }
-                if let Some(row_text) = copy_table_row(&text, row)
-                    && let Some(plan) = commands::plan_table_op(rope, range, row, col, "delete-row")
+                if let Some(row_text) = copy_table_row(opts, &text, row)
+                    && let Some(plan) =
+                        commands::plan_table_op(opts, rope, range, row, col, "delete-row")
                 {
                     self.focus = Focus::Editor;
                     self.apply_edit_plan(plan, true);
@@ -176,9 +185,9 @@ impl App {
                 if readonly {
                     return false;
                 }
-                if let Some(col_text) = copy_table_column(&text, col)
+                if let Some(col_text) = copy_table_column(opts, &text, col)
                     && let Some(plan) =
-                        commands::plan_table_op(rope, range, row, col, "delete-column")
+                        commands::plan_table_op(opts, rope, range, row, col, "delete-column")
                 {
                     self.focus = Focus::Editor;
                     self.apply_edit_plan(plan, true);
@@ -203,7 +212,7 @@ impl App {
                 else {
                     return false;
                 };
-                let caret = plinth_richtext::table_cell_caret_byte(&text, 0, 0)
+                let caret = plinth_richtext::table_cell_caret_byte(opts, &text, 0, 0)
                     .map_or(range.start, |rel| range.start + rel);
                 let pos = rope.byte_to_char(caret.min(range.end));
                 let doc_id = doc.id;
@@ -235,7 +244,7 @@ impl App {
         if readonly {
             return false;
         }
-        let Some(plan) = commands::plan_table_op(rope, range, row, col, op) else {
+        let Some(plan) = commands::plan_table_op(opts, rope, range, row, col, op) else {
             return false;
         };
         self.focus = Focus::Editor;
@@ -358,9 +367,14 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
-        let Some((plan, rows, cols)) =
-            commands::plan_paste_table_tsv(rope, sel.range.clone(), sel.rows(), sel.cols(), tsv)
-        else {
+        let Some((plan, rows, cols)) = commands::plan_paste_table_tsv(
+            self.markdown_parse_options(),
+            rope,
+            sel.range.clone(),
+            sel.rows(),
+            sel.cols(),
+            tsv,
+        ) else {
             return false;
         };
         let removed_bytes =
@@ -432,10 +446,13 @@ impl App {
             return false;
         };
         let text = slice.to_string();
-        let Some((r, c)) = table_cell_at(&text, caret.saturating_sub(range.start)) else {
+        let Some((r, c)) =
+            table_cell_at(live.parse_options, &text, caret.saturating_sub(range.start))
+        else {
             return false;
         };
-        let Some((plan, _, _)) = commands::plan_paste_table_tsv(rope, range, r..=r, c..=c, grid)
+        let Some((plan, _, _)) =
+            commands::plan_paste_table_tsv(live.parse_options, rope, range, r..=r, c..=c, grid)
         else {
             return false;
         };

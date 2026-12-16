@@ -4,6 +4,7 @@
 //! 另外还处理插入、删除行和列，修改列的对齐方式（[`change`]）。切分只用当前原文（GFM 的
 //! 规则：`|` 分格，`\|` 不分；两头的 `|` 可有可无），不依赖解析结果，输入快于后台解析时也正确。
 
+use crate::ParseOptions;
 use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 
@@ -21,10 +22,12 @@ pub struct Cell {
 }
 
 /// 切分表格的一行 `line`（不含换行符），返回这一行的各个单元格。
-pub fn cells(line: &str) -> Vec<Cell> {
+pub fn cells(opts: ParseOptions, line: &str) -> Vec<Cell> {
     let bytes = line.as_bytes();
     let mut pipes = Vec::new();
-    let mut spans = super::math_source::table_spans(line).into_iter().peekable();
+    let mut spans = super::math_source::table_spans(opts, line)
+        .into_iter()
+        .peekable();
     let mut escaped = false;
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'|' && !escaped {
@@ -148,7 +151,7 @@ pub struct Target {
 /// 返回光标在表格原文 `text` 的 `caret` 处（字节偏移）按 `step` 走到的单元格。
 ///
 /// 光标在表头下面那一行或不在任何一格中时返回 `None`。
-pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
+pub fn step(opts: ParseOptions, text: &str, caret: usize, step: Step) -> Option<Target> {
     let bytes = text.as_bytes();
     let start = memrchr(b'\n', bytes.get(..caret)?).map_or(0, |i| i + 1);
     let end = memchr(b'\n', &bytes[caret..]).map_or(text.len(), |i| caret + i);
@@ -169,35 +172,35 @@ pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
             *start += line.len() + 1;
             Some((offset, line))
         });
-    let width = cells(text.lines().nth(1)?).len();
+    let width = cells(opts, text.lines().nth(1)?).len();
     step_in_rows(
+        opts,
         caret,
         step,
         (start, &text[start..end]),
         before,
         after,
-        width,
-        None,
+        (width, None),
     )
 }
 
-/// 在当前行与惰性相邻行中走一步，`width` 为分隔行声明的列数。
+/// 在当前行与惰性相邻行中走一步，最后一项为分隔行声明的列数和当前省略列。
 /// 针对同一行尾的多个省略格，`missing_col` 提供当前的视觉列号。
 pub fn step_in_rows<S: AsRef<str>>(
+    opts: ParseOptions,
     caret: usize,
     step: Step,
     (start, line): (usize, S),
     before: impl Iterator<Item = (usize, S)>,
     after: impl Iterator<Item = (usize, S)>,
-    width: usize,
-    missing_col: Option<usize>,
+    (width, missing_col): (usize, Option<usize>),
 ) -> Option<Target> {
     let line = line.as_ref().trim_end_matches(['\r', '\n']);
     let offset = caret.checked_sub(start)?;
     if width == 0 || offset > line.len() || line.trim().is_empty() || is_delimiter(line) {
         return None;
     }
-    let current = cells(line);
+    let current = cells(opts, line);
     let col = missing_col
         .filter(|&col| col < width && col >= current.len())
         .unwrap_or_else(|| column_at(&current, offset, width));
@@ -209,7 +212,7 @@ pub fn step_in_rows<S: AsRef<str>>(
             for (at, row) in before {
                 let line = row.as_ref().trim_end_matches(['\r', '\n']);
                 if !line.trim().is_empty() && !is_delimiter(line) {
-                    return Some(target(&cells(line), at, at + line.len(), width - 1));
+                    return Some(target(&cells(opts, line), at, at + line.len(), width - 1));
                 }
             }
             Some(target(&current, start, end, 0))
@@ -231,7 +234,7 @@ pub fn step_in_rows<S: AsRef<str>>(
                     append_at = at + line.len();
                     continue;
                 }
-                return Some(target(&cells(line), at, at + line.len(), col));
+                return Some(target(&cells(opts, line), at, at + line.len(), col));
             }
             Some(append(append_at, width, col))
         }
@@ -308,6 +311,7 @@ pub enum Change {
 }
 
 struct ParsedTable<'a> {
+    opts: ParseOptions,
     lines: Vec<&'a str>,
     starts: Vec<usize>,
     end: usize,
@@ -326,8 +330,12 @@ impl ParsedTable<'_> {
             return None;
         }
         let row = here - usize::from(here > self.delim);
-        let row_cells = cells(line);
-        let col = column_at(&row_cells, at, cells(self.lines[self.delim]).len());
+        let row_cells = cells(self.opts, line);
+        let col = column_at(
+            &row_cells,
+            at,
+            cells(self.opts, self.lines[self.delim]).len(),
+        );
         let Some(cell) = row_cells.get(col) else {
             return Some((row, col, 0));
         };
@@ -349,12 +357,17 @@ impl ParsedTable<'_> {
             (!range.is_empty()).then_some(range)
         };
         let rows = clamp(rows, self.visual.len().checked_sub(1)?)?;
-        let cols = clamp(cols, cells(self.lines[self.delim]).len().checked_sub(1)?)?;
+        let cols = clamp(
+            cols,
+            cells(self.opts, self.lines[self.delim])
+                .len()
+                .checked_sub(1)?,
+        )?;
         Some((rows, cols))
     }
 }
 
-fn parse_table(text: &str) -> Option<ParsedTable<'_>> {
+fn parse_table(opts: ParseOptions, text: &str) -> Option<ParsedTable<'_>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let starts: Vec<usize> = lines
         .iter()
@@ -374,6 +387,7 @@ fn parse_table(text: &str) -> Option<ParsedTable<'_>> {
         return None;
     }
     Some(ParsedTable {
+        opts,
         lines,
         starts,
         end,
@@ -387,20 +401,31 @@ fn parse_table(text: &str) -> Option<ParsedTable<'_>> {
 ///
 /// 插入后光标位于新单元格开头，修改对齐或删除后留在同一或相邻单元格。光标位于分隔行上、
 /// 不在任何单元格中、或修改无效时返回 `None`。只修改表格本身的行（至第一个空行为止）。
-pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize)> {
-    let parsed = parse_table(text)?;
+pub fn change(
+    opts: ParseOptions,
+    text: &str,
+    caret: usize,
+    change: Change,
+) -> Option<(String, usize)> {
+    let parsed = parse_table(opts, text)?;
     let (row, col, offset) = parsed.locate(caret)?;
     apply_change(parsed, row, col, offset, change)
 }
 
 /// 按视觉行列坐标 `(row, col)`（`row = 0` 为表头，`1..` 为数据行）直接修改表格原文 `text`。
-pub fn change_at(text: &str, row: usize, col: usize, change: Change) -> Option<(String, usize)> {
-    let parsed = parse_table(text)?;
+pub fn change_at(
+    opts: ParseOptions,
+    text: &str,
+    row: usize,
+    col: usize,
+    change: Change,
+) -> Option<(String, usize)> {
+    let parsed = parse_table(opts, text)?;
     if !matches!(change, Change::InsertRowAt(_)) && row >= parsed.visual.len() {
         return None;
     }
     let visual_row = row.min(parsed.visual.len() - 1);
-    let cols = cells(parsed.lines[parsed.delim]).len();
+    let cols = cells(opts, parsed.lines[parsed.delim]).len();
     if !matches!(change, Change::InsertColumnAt(_) | Change::InsertRowAt(_)) && col >= cols {
         return None;
     }
@@ -414,42 +439,48 @@ pub fn change_at(text: &str, row: usize, col: usize, change: Change) -> Option<(
 }
 
 /// 返回字节偏移 `caret`（相对 `text` 起点）所在的视觉 `(row, col)`；位于分隔行或不在表格内时为 `None`。
-pub fn cell_at(text: &str, caret: usize) -> Option<(usize, usize)> {
-    parse_table(text)?
+pub fn cell_at(opts: ParseOptions, text: &str, caret: usize) -> Option<(usize, usize)> {
+    parse_table(opts, text)?
         .locate(caret)
         .map(|(row, col, _)| (row, col))
 }
 
 /// 返回视觉第 `row` 行、第 `col` 列单元格（含左右留白，不含 `|`）相对 `text` 起点的字节范围。
-pub fn cell_bounds(text: &str, row: usize, col: usize) -> Option<Range<usize>> {
-    let parsed = parse_table(text)?;
+pub fn cell_bounds(opts: ParseOptions, text: &str, row: usize, col: usize) -> Option<Range<usize>> {
+    let parsed = parse_table(opts, text)?;
     let line_idx = *parsed.visual.get(row)?;
-    let cell = cells(parsed.lines[line_idx]).into_iter().nth(col)?;
+    let cell = cells(opts, parsed.lines[line_idx]).into_iter().nth(col)?;
     let start = parsed.starts[line_idx];
     Some(start + cell.segment.start..start + cell.segment.end)
 }
 
 /// 返回视觉第 `row` 行、第 `col` 列单元格有效内容（不含左右留白与 `|`）相对 `text` 起点的字节范围。
-pub fn cell_content_bounds(text: &str, row: usize, col: usize) -> Option<Range<usize>> {
-    let parsed = parse_table(text)?;
+pub fn cell_content_bounds(
+    opts: ParseOptions,
+    text: &str,
+    row: usize,
+    col: usize,
+) -> Option<Range<usize>> {
+    let parsed = parse_table(opts, text)?;
     let line_idx = *parsed.visual.get(row)?;
-    let cell = cells(parsed.lines[line_idx]).into_iter().nth(col)?;
+    let cell = cells(opts, parsed.lines[line_idx]).into_iter().nth(col)?;
     let start = parsed.starts[line_idx];
     Some(start + cell.content.start..start + cell.content.end)
 }
 
 /// 按制表符/换行分隔复制 `rows × cols` 矩形选区内各单元格的文本。
 pub fn copy_cells(
+    opts: ParseOptions,
     text: &str,
     rows: RangeInclusive<usize>,
     cols: RangeInclusive<usize>,
 ) -> Option<String> {
-    let parsed = parse_table(text)?;
+    let parsed = parse_table(opts, text)?;
     let (rows, cols) = parsed.rectangle(rows, cols)?;
     let out = rows
         .map(|r| {
             let line = parsed.lines[parsed.visual[r]];
-            let row_cells = cells(line);
+            let row_cells = cells(opts, line);
             cols.clone()
                 .map(|c| {
                     row_cells
@@ -466,38 +497,39 @@ pub fn copy_cells(
 
 /// 清空 `rows × cols` 矩形选区内各单元格的内容并保留表格结构，返回新全文与左上角选中格光标位置。
 pub fn clear_cells(
+    opts: ParseOptions,
     text: &str,
     rows: RangeInclusive<usize>,
     cols: RangeInclusive<usize>,
 ) -> Option<(String, usize)> {
-    let parsed = parse_table(text)?;
+    let parsed = parse_table(opts, text)?;
     let (rows, cols) = parsed.rectangle(rows, cols)?;
     let (r0, c0) = (*rows.start(), *cols.start());
     let mut out: Vec<String> = parsed.lines.iter().map(|l| (*l).to_owned()).collect();
     for r in rows {
         let line_idx = parsed.visual[r];
-        out[line_idx] = edit_row(parsed.lines[line_idx], *cols.end() + 1, |row| {
+        out[line_idx] = edit_row(opts, parsed.lines[line_idx], *cols.end() + 1, |row| {
             for c in cols.clone() {
                 row[c] = Cow::Borrowed("  ");
             }
         });
     }
     let new = out.join("\n");
-    let caret = cell_caret(&new, r0, c0).unwrap_or(0);
+    let caret = cell_caret(opts, &new, r0, c0).unwrap_or(0);
     Some((new, caret))
 }
 
 /// 返回视觉第 `row` 行、第 `col` 列单元格内容起点的字节偏移（相对 `text` 起点）。
-pub fn cell_caret(text: &str, row: usize, col: usize) -> Option<usize> {
-    cell_content_bounds(text, row, col).map(|range| range.start)
+pub fn cell_caret(opts: ParseOptions, text: &str, row: usize, col: usize) -> Option<usize> {
+    cell_content_bounds(opts, text, row, col).map(|range| range.start)
 }
 
 /// 以制表符分隔复制第 `row` 行所有单元格的文本。
-pub fn copy_row(text: &str, row: usize) -> Option<String> {
-    let parsed = parse_table(text)?;
+pub fn copy_row(opts: ParseOptions, text: &str, row: usize) -> Option<String> {
+    let parsed = parse_table(opts, text)?;
     let line_idx = *parsed.visual.get(row)?;
     let line = parsed.lines[line_idx];
-    let joined = cells(line)
+    let joined = cells(opts, line)
         .into_iter()
         .map(|c| line[c.content].trim())
         .collect::<Vec<_>>()
@@ -506,9 +538,9 @@ pub fn copy_row(text: &str, row: usize) -> Option<String> {
 }
 
 /// 以换行符分隔复制第 `col` 列所有视觉行单元格的文本。
-pub fn copy_column(text: &str, col: usize) -> Option<String> {
-    let parsed = parse_table(text)?;
-    let cols = cells(parsed.lines[parsed.delim]).len();
+pub fn copy_column(opts: ParseOptions, text: &str, col: usize) -> Option<String> {
+    let parsed = parse_table(opts, text)?;
+    let cols = cells(opts, parsed.lines[parsed.delim]).len();
     if col >= cols {
         return None;
     }
@@ -517,7 +549,7 @@ pub fn copy_column(text: &str, col: usize) -> Option<String> {
         .iter()
         .map(|&line_idx| {
             let line = parsed.lines[line_idx];
-            cells(line)
+            cells(opts, line)
                 .into_iter()
                 .nth(col)
                 .map_or("", |c| line[c.content].trim())
@@ -535,6 +567,7 @@ fn apply_change(
     change: Change,
 ) -> Option<(String, usize)> {
     let ParsedTable {
+        opts,
         lines,
         end,
         delim,
@@ -542,7 +575,7 @@ fn apply_change(
         ..
     } = parsed;
     let here = visual[visual_row];
-    let cols = cells(lines[delim]).len();
+    let cols = cells(opts, lines[delim]).len();
     if col >= cols {
         return None;
     }
@@ -614,7 +647,9 @@ fn apply_change(
             }
             for (i, line) in out[..end].iter_mut().enumerate() {
                 let fill = if i == delim { "---" } else { "  " };
-                *line = edit_row(lines[i], cols, |row| row.insert(at, Cow::Borrowed(fill)));
+                *line = edit_row(opts, lines[i], cols, |row| {
+                    row.insert(at, Cow::Borrowed(fill))
+                });
             }
             (here, at, 0)
         }
@@ -623,7 +658,7 @@ fn apply_change(
                 return None;
             }
             for (i, line) in out[..end].iter_mut().enumerate() {
-                *line = edit_row(lines[i], cols, |row| {
+                *line = edit_row(opts, lines[i], cols, |row| {
                     row.remove(col);
                 });
             }
@@ -640,7 +675,7 @@ fn apply_change(
                 return None;
             }
             for (i, line) in out[..end].iter_mut().enumerate() {
-                *line = edit_row(lines[i], cols, |row| {
+                *line = edit_row(opts, lines[i], cols, |row| {
                     let moved = row.remove(col);
                     row.insert(target, moved);
                 });
@@ -653,7 +688,7 @@ fn apply_change(
                 let mut rows: Vec<(String, String)> = out[body_start..end]
                     .iter()
                     .map(|line| {
-                        let key = cells(line)
+                        let key = cells(opts, line)
                             .into_iter()
                             .nth(col)
                             .map(|c| line[c.content].trim().to_owned())
@@ -676,7 +711,7 @@ fn apply_change(
         }
         Change::Align(align) => {
             let line = &mut out[delim];
-            let seg = cells(line).into_iter().nth(col)?.segment;
+            let seg = cells(opts, line).into_iter().nth(col)?.segment;
             let inner = &line[seg.clone()];
             let dashes = inner.bytes().filter(|&b| b == b'-').count().max(3);
             let lead = &inner[..inner.len() - inner.trim_start().len()];
@@ -694,7 +729,7 @@ fn apply_change(
         }
     };
     let start: usize = out[..line].iter().map(|l| l.len() + 1).sum();
-    let Some(cell) = cells(&out[line]).into_iter().nth(col) else {
+    let Some(cell) = cells(opts, &out[line]).into_iter().nth(col) else {
         // The next row after a deletion or sort may omit the caret's column.
         let caret = start + out[line].trim_end_matches('\r').len();
         return Some((out.join("\n"), caret));
@@ -710,12 +745,18 @@ fn apply_change(
 
 /// Edit the same logical columns the renderer shows. Preserve authored segments,
 /// indentation, line endings and any extra source cells outside the visible grid.
-fn edit_row<'a>(line: &'a str, width: usize, edit: impl FnOnce(&mut Vec<Cow<'a, str>>)) -> String {
-    let cells = cells(line);
+fn edit_row<'a>(
+    opts: ParseOptions,
+    line: &'a str,
+    width: usize,
+    edit: impl FnOnce(&mut Vec<Cow<'a, str>>),
+) -> String {
+    let cells = cells(opts, line);
     let start = cells
         .first()
         .map_or(line.trim_end().len(), |c| c.segment.start);
     let end = cells.last().map_or(start, |c| c.segment.end);
+    let original_first = cells.first().map(|c| &line[c.segment.clone()]);
     let mut row: Vec<_> = cells
         .into_iter()
         .map(|c| Cow::Borrowed(&line[c.segment]))
@@ -728,7 +769,13 @@ fn edit_row<'a>(line: &'a str, width: usize, edit: impl FnOnce(&mut Vec<Cow<'a, 
     let mut out = String::with_capacity(line.len());
     out.push_str(&line[..start]);
     let needs_border = |value: &Cow<'_, str>| row.len() == 1 || value.trim().is_empty();
-    if !out.ends_with('|') && row.first().is_some_and(needs_border) {
+    // An interior cell can be arbitrary Markdown, including indentation or a
+    // block opener. Frame a new first cell instead of guessing its block type.
+    if !out.ends_with('|')
+        && row
+            .first()
+            .is_some_and(|first| needs_border(first) || Some(first.as_ref()) != original_first)
+    {
         out.push('|');
     }
     for (i, value) in row.iter().enumerate() {
@@ -742,6 +789,9 @@ fn edit_row<'a>(line: &'a str, width: usize, edit: impl FnOnce(&mut Vec<Cow<'a, 
         out.push_str(value);
     }
     if !line[end..].starts_with('|') && row.last().is_some_and(needs_border) {
+        if out.ends_with('\\') {
+            out.push(' ');
+        }
         out.push('|');
     }
     out.push_str(&line[end..]);
@@ -751,12 +801,13 @@ fn edit_row<'a>(line: &'a str, width: usize, edit: impl FnOnce(&mut Vec<Cow<'a, 
 /// 将制表符/换行分隔的 `tsv` 写入以 `(rows.start, cols.start)` 为起点的矩形选区（单值自动平铺，
 /// 多格按需自动增补末尾行与右侧列），返回新表格原文、左上角格光标与填充后的矩形坐标。
 pub fn paste_tsv(
+    opts: ParseOptions,
     text: &str,
     rows: RangeInclusive<usize>,
     cols: RangeInclusive<usize>,
     tsv: &str,
 ) -> Option<(String, usize, RangeInclusive<usize>, RangeInclusive<usize>)> {
-    let parsed = parse_table(text)?;
+    let parsed = parse_table(opts, text)?;
     let (r0, c0) = (*rows.start(), *cols.start());
     let (r_sel_end, c_sel_end) = (*rows.end(), *cols.end());
     if r0 >= parsed.visual.len() {
@@ -784,7 +835,7 @@ pub fn paste_tsv(
     } else {
         r0 + g_rows - 1
     };
-    let initial_cols = cells(parsed.lines[parsed.delim]).len();
+    let initial_cols = cells(opts, parsed.lines[parsed.delim]).len();
     let target_c_end = if fill_single {
         c_sel_end.min(initial_cols.saturating_sub(1))
     } else {
@@ -793,10 +844,11 @@ pub fn paste_tsv(
 
     if target_c_end >= initial_cols {
         for _ in initial_cols..=target_c_end {
-            let cur_cols = parse_table(&working)
-                .map(|p| cells(p.lines[p.delim]).len())
+            let cur_cols = parse_table(opts, &working)
+                .map(|p| cells(opts, p.lines[p.delim]).len())
                 .unwrap_or(0);
             working = change_at(
+                opts,
                 &working,
                 0,
                 cur_cols.saturating_sub(1),
@@ -805,15 +857,15 @@ pub fn paste_tsv(
             .0;
         }
     }
-    let cur_visual = parse_table(&working)?.visual.len();
+    let cur_visual = parse_table(opts, &working)?.visual.len();
     if target_r_end >= cur_visual {
         for _ in cur_visual..=target_r_end {
-            let v_len = parse_table(&working)?.visual.len();
-            working = change_at(&working, 0, 0, Change::InsertRowAt(v_len))?.0;
+            let v_len = parse_table(opts, &working)?.visual.len();
+            working = change_at(opts, &working, 0, 0, Change::InsertRowAt(v_len))?.0;
         }
     }
 
-    let parsed = parse_table(&working)?;
+    let parsed = parse_table(opts, &working)?;
     let mut out: Vec<String> = parsed.lines.iter().map(|l| (*l).to_owned()).collect();
     let encode_cell = |raw: &str| {
         let mut out_s = String::with_capacity(raw.len());
@@ -833,7 +885,7 @@ pub fn paste_tsv(
     };
     for r in r0..=target_r_end {
         let line_idx = parsed.visual[r];
-        out[line_idx] = edit_row(parsed.lines[line_idx], target_c_end + 1, |row| {
+        out[line_idx] = edit_row(opts, parsed.lines[line_idx], target_c_end + 1, |row| {
             for c in c0..=target_c_end {
                 let val = if fill_single {
                     grid[0][0]
@@ -848,7 +900,7 @@ pub fn paste_tsv(
         });
     }
     let final_text = out.join("\n");
-    let caret = cell_caret(&final_text, r0, c0).unwrap_or(0);
+    let caret = cell_caret(opts, &final_text, r0, c0).unwrap_or(0);
     Some((final_text, caret, r0..=target_r_end, c0..=target_c_end))
 }
 

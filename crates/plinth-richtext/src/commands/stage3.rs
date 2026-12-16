@@ -88,6 +88,7 @@ pub(super) fn plan_callout_backspace(rope: &Rope, caret_char: usize) -> Option<B
 
 /// 将制表符/换行分隔的多格文本粘贴到表格矩形选区中（按需自动扩充行与列），返回编辑方案及更新后的选区。
 pub fn plan_paste_table_tsv(
+    opts: plinth_markdown::ParseOptions,
     rope: &Rope,
     table_range: Range<usize>,
     rows: RangeInclusive<usize>,
@@ -99,7 +100,7 @@ pub fn plan_paste_table_tsv(
         return None;
     }
     let text = rope.byte_slice(range.clone()).to_string();
-    let (new, caret, rows, cols) = cells::paste_tsv(&text, rows, cols, tsv)?;
+    let (new, caret, rows, cols) = cells::paste_tsv(opts, &text, rows, cols, tsv)?;
     Some((
         diff_replace_plan(rope, range.start, &text, &new, caret, true),
         rows,
@@ -146,7 +147,7 @@ pub fn plan_table_empty_last_row_exit(
     if here <= delim || here + 1 != non_empty_end {
         return None;
     }
-    let row_cells = cells::cells(lines[here]);
+    let row_cells = cells::cells(leaf.parse_options, lines[here]);
     if row_cells.is_empty() || !row_cells.iter().all(|c| c.content.is_empty()) {
         return None;
     }

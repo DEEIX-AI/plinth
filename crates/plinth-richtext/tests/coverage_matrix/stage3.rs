@@ -68,8 +68,15 @@ fn table_move_to_paste_tsv_and_empty_last_row_enter_exit() {
     let r3 = Rope::from_str(base);
     let p3 = markdown::parse(base);
     let range = p3.leaves[0].range.clone();
-    let (plan, rows, cols) =
-        commands::plan_paste_table_tsv(&r3, range, 1..=1, 1..=1, "x|y\tz\na\tb").unwrap();
+    let (plan, rows, cols) = commands::plan_paste_table_tsv(
+        Default::default(),
+        &r3,
+        range,
+        1..=1,
+        1..=1,
+        "x|y\tz\na\tb",
+    )
+    .unwrap();
     let (after_paste, _) = apply_edit_plan(base, &plan);
     assert_eq!(rows, 1..=2);
     assert_eq!(cols, 1..=2);
@@ -81,8 +88,16 @@ fn table_move_to_paste_tsv_and_empty_last_row_enter_exit() {
     // MoveRowTo / MoveColumnTo 直接规划。
     let multi =
         "| C1 | C2 | C3 |\n| --- | --- | --- |\n| r1 | a | b |\n| r2 | c | d |\n| r3 | e | f |\n";
-    let (moved_r, _) = cells::change_at(multi, 1, 0, cells::Change::MoveRowTo(3)).unwrap();
+    let (moved_r, _) =
+        cells::change_at(Default::default(), multi, 1, 0, cells::Change::MoveRowTo(3)).unwrap();
     assert!(moved_r.contains("| r2 | c | d |\n| r3 | e | f |\n| r1 | a | b |"));
-    let (moved_c, _) = cells::change_at(multi, 0, 0, cells::Change::MoveColumnTo(2)).unwrap();
+    let (moved_c, _) = cells::change_at(
+        Default::default(),
+        multi,
+        0,
+        0,
+        cells::Change::MoveColumnTo(2),
+    )
+    .unwrap();
     assert!(moved_c.starts_with("| C2 | C3 | C1 |"));
 }
