@@ -185,11 +185,17 @@ impl App {
             return;
         }
         if url == crate::app::preview::markdown::laid::COPY {
-            let Some(code) = self.hits.markdown_copy.clone() else {
+            let Some(&(source, ref code)) = self.hits.markdown_copy.get(&index) else {
                 return;
             };
-            self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
+            self.preview.markdown.copied_code = None;
+            if self.set_clipboard(code.to_string(), false) {
+                let until = web_time::Instant::now() + std::time::Duration::from_millis(1600);
+                self.preview.markdown.copied_code = Some((source, until));
+            } else {
+                self.flash(t!("editor-paste-clipboard-unavailable"));
+            }
+            self.request_redraw();
             return;
         }
         if let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) {

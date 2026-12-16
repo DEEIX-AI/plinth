@@ -199,6 +199,16 @@ impl App {
             return;
         }
 
+        if self.pointer.drag == Drag::None
+            && self.preview.markdown.suggest.code_badge.is_some()
+            && self.hits.suggest_card.is_some_and(|r| r.contains(x, y))
+        {
+            let hover = self.hover_here(x, y);
+            self.set_hover(hover);
+            self.update_cursor_icon();
+            return;
+        }
+
         // 鼠标位于全屏查看的图上或正在拖动图时，被遮住的部件不响应悬停；
         // 正在拖动侧栏分隔条、滚动条、标签等外部部件时不截断拖动。
         if !self.has_active_drag() && self.diagram_view_mouse_move(x, y) {

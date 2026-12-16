@@ -352,6 +352,120 @@ fn choose_code_language(app: &mut App, language: &str) {
 }
 
 #[test]
+fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
+    use crate::app::preview::markdown::laid::COPY;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "# 工作台脚本\n\n4. 先检查变更，再应用到工作区。\n\n    ```bash\n    python3 工作台/flow_router.py --check\n    python3 工作台/flow_router.py --apply\n    ```\n\n### 处理结果\n\n```python\ndef report(count):\n    if count > 0:\n        print(\"Updated\", count)\n```\n";
+    let (mut app, dir) = live_doc("md-code-tools", source);
+    let block = app.hits.markdown_codes[0];
+    let point = |app: &App| {
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(source.find("python3").unwrap())
+            .unwrap()
+    };
+    let start = point(&app);
+    super::click(&mut app, (block.x + 56.0, block.y + block.h / 2.0));
+    settle(&mut app);
+    assert_eq!(start, point(&app));
+    let selection = app.editor.active().unwrap().selection;
+    let scroll = app.preview.markdown.scroll();
+    shoot(&mut app, "code-hover");
+    open_code_language_badge(&mut app);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    assert_eq!(block, app.hits.markdown_codes[0]);
+    assert_eq!(scroll, app.preview.markdown.scroll());
+    assert_eq!(start, point(&app));
+    let card = app.hits.suggest_card.unwrap();
+    let anchor = app.preview.markdown.suggest.anchor.unwrap();
+    assert!(card.y >= anchor.bottom() || card.bottom() <= anchor.y);
+    shoot(&mut app, "code-menu");
+    let before = app.preview.markdown.suggest.scroll;
+    let dy = if before > 5.0 { 5.0 } else { -5.0 };
+    app.on_mouse_move(card.x + 20.0, card.y + 40.0);
+    paint(&mut app);
+    let scale = app.frame.renderer.as_ref().unwrap().scale_factor();
+    let reuses = app.frame.backdrop.reuses();
+    app.scroll_by_wheel(
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+            0.,
+            f64::from(dy * scale),
+        )),
+        true,
+    );
+    paint(&mut app);
+    assert!(
+        app.frame.backdrop.reuses() > reuses,
+        "menu scroll should reuse the editor"
+    );
+    assert_eq!(app.preview.markdown.suggest.scroll, before - dy);
+    assert_eq!(app.preview.markdown.scroll(), scroll);
+    assert_eq!(app.hits.suggest_card, Some(card));
+    assert!(app.suggest_key(&Key::Character("p".into())));
+    assert!(app.suggest_key(&Key::Named(NamedKey::Backspace)));
+    assert!(app.suggest_key(&Key::Character("py".into())));
+    assert!(
+        matches!(&app.preview.markdown.suggest.hits[app.preview.markdown.suggest.selected],
+        crate::app::preview::markdown::suggest::Hit::Language { id, .. } if id == "python")
+    );
+    assert_eq!(doc_text(&app), source);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Escape)));
+    paint(&mut app);
+    assert!(app.hits.suggest_card.is_none());
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    open_code_language_badge(&mut app);
+    let copy = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u == COPY)
+        .unwrap()
+        .0;
+    let center = (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5);
+    super::click(&mut app, center);
+    shoot(&mut app, "code-copied");
+    assert!(app.hits.suggest_card.is_none());
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("python3 工作台/flow_router.py --check\npython3 工作台/flow_router.py --apply")
+    );
+    let (key, _) = app.preview.markdown.copied_code.unwrap();
+    app.preview.markdown.copied_code = Some((key, web_time::Instant::now()));
+    let _ = app.tick();
+    assert!(app.preview.markdown.copied_code.is_none());
+    app.clipboard.unavailable = true;
+    super::click(&mut app, center);
+    assert!(app.preview.markdown.copied_code.is_none());
+    assert_eq!(doc_text(&app), source);
+    open_code_language_badge(&mut app);
+    assert!(app.suggest_key(&Key::Character("py".into())));
+    paint(&mut app);
+    let selected = app.preview.markdown.suggest.selected;
+    let row = app
+        .hits
+        .suggest
+        .iter()
+        .find(|(_, i)| *i == selected)
+        .unwrap()
+        .0;
+    super::click(&mut app, (row.x + 40.0, row.y + row.h / 2.0));
+    settle(&mut app);
+    assert!(app.hits.suggest_card.is_none());
+    assert_eq!(doc_text(&app), source.replacen("bash", "python", 1));
+    assert_eq!(
+        app.editor.active().unwrap().selection.head,
+        selection.head + 2
+    );
+    assert_eq!(app.hits.markdown_codes[0], block);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn code_language_badge_keeps_attributes_on_an_empty_code_block() {
     let (mut app, dir) = live_doc("md-code-lang-empty-badge", "```rust {1}\n```\n");
     open_code_language_badge(&mut app);

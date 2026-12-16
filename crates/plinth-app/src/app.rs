@@ -1174,7 +1174,9 @@ impl App {
             }
         }
 
-        if overlay_only {
+        let language_hover = self.preview.markdown.suggest.code_badge.is_some()
+            && matches!((prev_hover, hover), (Hover::Suggest(_), Hover::Suggest(_)));
+        if overlay_only || language_hover {
             self.request_overlay_redraw();
         } else {
             let passive_image_hover = |h: Hover| matches!(h, Hover::None | Hover::MarkdownImage);

@@ -802,7 +802,38 @@ impl Cx<'_, '_> {
         let count = text.split('\n').count();
         let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
         let depth = if fenced { raw.quote_depth } else { 0 };
-        let prefix = |line: &str| plinth_markdown::enter::quote_prefix_bytes(line, depth);
+        // 列表标记和开围栏前的缩进属于 Markdown 容器。原文可能刚改过，
+        // 以当前开围栏的列数为上限，不能把代码自身的缩进一起 trim 掉。
+        let quote = |line: &str| plinth_markdown::enter::quote_prefix_bytes(line, depth);
+        let indent = if fenced {
+            let before = block
+                .get(..leaf.start)
+                .unwrap_or_default()
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default();
+            let spaces = text.len() - text.trim_start_matches(' ').len();
+            plinth_markdown::enter::indent_columns(&before[quote(before)..]) + spaces
+        } else {
+            0
+        };
+        let prefix = |line: &str| {
+            let mut skip = quote(line);
+            let mut col = 0;
+            for b in line[skip..].bytes().take(indent) {
+                let next = match b {
+                    b' ' => col + 1,
+                    b'\t' => col + 4 - col % 4,
+                    _ => break,
+                };
+                if next > indent {
+                    break;
+                }
+                col = next;
+                skip += 1;
+            }
+            skip
+        };
         let last = text.rsplit('\n').next().unwrap_or_default();
         let has_close = fenced && count > 1 && is_fence(&last[prefix(last)..]);
         let body_lines = if fenced && count > 1 {
@@ -841,6 +872,7 @@ impl Cx<'_, '_> {
             && self.style.code == plinth_theme::CodeStyle::Flat
             && self.colors.elements.code_border.is_none()
             && has_tools
+            && indent == 0
             && count >= block::HUGE_CODE_LINES
             && blanks.is_empty();
         let mut line_spans = if record {
@@ -854,7 +886,7 @@ impl Cx<'_, '_> {
         let number_color = self.colors.muted.alpha(self.colors.muted.a * 0.6);
         for (i, line) in text.split('\n').enumerate() {
             // 引用标记属于外层，不参与代码着色。光标和源码范围仍以未剥离的原行为准。
-            let skip = prefix(line);
+            let skip = if i == 0 { 0 } else { prefix(line) };
             let source = u32::try_from(start + skip).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
@@ -961,11 +993,21 @@ impl Cx<'_, '_> {
         // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码（直接按字节切片，避免拷贝整块行表）。
         let mut code_item = None;
         if has_tools {
-            let body = block::fenced_body(text);
+            let body = if depth == 0 && indent == 0 {
+                block::fenced_body(text).into()
+            } else {
+                text.split('\n')
+                    .skip(1)
+                    .take(count.saturating_sub(1 + usize::from(has_close)))
+                    .map(|line| &line[prefix(line)..])
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into()
+            };
             code_item = Some(out.items.len() as u32);
             out.items.push(Item::Code {
                 rect,
-                text: body.into(),
+                text: body,
                 lang: lang.into(),
                 fence: Some(u32::try_from(leaf.start).unwrap_or(0)),
                 diagram: false,
