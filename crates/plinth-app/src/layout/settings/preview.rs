@@ -15,6 +15,8 @@ pub(crate) enum PreviewExample {
     Markdown(&'static str),
     Code(&'static str),
     Clipboard(&'static str),
+    Files,
+    Bullets(&'static str),
     Link,
     Toolbar,
     Task,
@@ -51,12 +53,23 @@ impl Setting {
                 Clipboard(t!("settings-demo-clipboard"))
             }
             Self::MarkdownLinkClick => Link,
+            Self::MarkdownDropFileAction
+            | Self::CompactFolders
+            | Self::HideMarkdownExt
+            | Self::AutoUpdateLinksOnRename
+            | Self::ImageFolder
+            | Self::ImageName
+            | Self::ImageRelativePath
+            | Self::ImageEscapeUrl => Files,
             Self::NewDocDefaultH1 => keys("", t!("settings-demo-heading-word"), 480),
             Self::HeadingShortcutsTypora => keys(t!("settings-demo-heading-word"), "", 800),
             Self::SelectionToolbar => Toolbar,
             Self::MarkdownTaskStrikethrough => Task,
             Self::MarkdownHideSyntax => Markdown(t!("settings-demo-hide-syntax")),
             Self::MarkdownPreserveLineBreaks => Markdown(t!("settings-demo-line-break")),
+            Self::MarkdownBulletMarker => Bullets(t!("settings-demo-task-second")),
+            Self::MarkdownFrontMatterView => Markdown(t!("settings-demo-properties")),
+            Self::MarkdownHideEmptyFrontMatter => Markdown(t!("settings-demo-empty-properties")),
             Self::MarkdownExtHighlight => Markdown(t!("settings-demo-highlight")),
             Self::MarkdownExtSuperSub => Markdown("H~2~O   ·   x^2^ + y^2^"),
             Self::MarkdownExtWikiLinks => Markdown(t!("settings-demo-wiki")),
@@ -64,6 +77,10 @@ impl Setting {
             Self::MarkdownExtToc => Markdown(t!("settings-demo-toc")),
             Self::MarkdownCodeLineNumbers => Code("const x = 3;\nconst y = 4;\nx + y;"),
             Self::MarkdownCodeWordWrap => Code("const path = \"notes/travel/kyoto.md\";"),
+            Self::MarkdownTableHorizontalScroll => Markdown(t!("settings-demo-train")),
+            Self::MarkdownMermaidEnabled => Markdown(t!("settings-demo-flow")),
+            Self::MarkdownDiagramCollapseTall => Markdown(t!("settings-demo-long-flow")),
+            Self::MarkdownMathAlign => Markdown(t!("settings-demo-equation")),
             Self::MarkdownExtComments => Markdown(t!("settings-demo-comment")),
             Self::MarkdownExtEmoji => Markdown(t!("settings-demo-emoji")),
             Self::MarkdownExtAutolink => Markdown("https://example.com"),
@@ -145,6 +162,17 @@ impl SettingsLayout {
             Setting::MarkdownMathEnabled | Setting::MarkdownLinkClick => 120.0,
             Setting::MarkdownFocus => 146.0,
             Setting::MarkdownTypewriter | Setting::MarkdownTypewriterSyncFocus => 154.0,
+            Setting::MarkdownTableHorizontalScroll | Setting::MarkdownDiagramCollapseTall => 166.0,
+            Setting::MarkdownFrontMatterView => 196.0,
+            Setting::MarkdownMermaidEnabled => 138.0,
+            Setting::MarkdownHideEmptyFrontMatter | Setting::MarkdownMathAlign => 120.0,
+            Setting::MarkdownBulletMarker => 104.0,
+            Setting::CompactFolders | Setting::MarkdownDropFileAction => 138.0,
+            Setting::HideMarkdownExt | Setting::AutoUpdateLinksOnRename => 124.0,
+            Setting::ImageFolder
+            | Setting::ImageName
+            | Setting::ImageRelativePath
+            | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,
         };
         // 顶部固定标题不算可用空间。两边都够时尽量向组外展开，

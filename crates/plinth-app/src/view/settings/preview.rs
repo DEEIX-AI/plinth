@@ -2,6 +2,7 @@
 
 mod actions;
 mod document;
+mod files;
 use super::*;
 use crate::app::settings::preview::{Moment, Scene, Stroke};
 use plinth_render::{Faux, FillRule, Path, StrokeStyle};
@@ -135,6 +136,8 @@ fn draw_panel(
     let moment = d.moment(app.animations_on());
     match &d.scene {
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
+        Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),
+        Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),
         Scene::Link => actions::link(app, frame, card, &moment),
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
         Scene::Toolbar => document::selection(app, frame, card, &moment),

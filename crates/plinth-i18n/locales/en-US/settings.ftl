@@ -810,6 +810,38 @@ settings-markdown-tab-escape = Tab Escapes Formatting
 settings-markdown-tab-escape-desc = Press Tab to jump past closing formatting marks or pairs
 settings-demo-key-space = Space
 settings-demo-heading-word = Field notes
+settings-demo-properties = ---
+    City: Kyoto
+    ---
+    Field notes
+settings-demo-empty-properties = ---
+    { "{}" }
+    ---
+    Field notes
+settings-demo-train = | Train | From | To | Departs | Arrives | Seat |
+    | --- | --- | --- | --- | --- | --- |
+    | IC 23 | Berlin | Hamburg | 08:00 | 09:48 | 06A |
+    | IC 42 | Leipzig | Dresden | 09:15 | 10:28 | 12F |
+settings-demo-flow = ```mermaid
+    flowchart LR
+    A[Draft] --> B[Publish]
+    ```
+settings-demo-long-flow = ```mermaid
+    flowchart TD
+    A[Draft] --> B[Review]
+    B --> C[Format]
+    C --> D[Publish]
+    ```
+settings-demo-equation = Pythagorean theorem
+    $$a^2 + b^2 = c^2$$
+settings-demo-tree-root = Travel
+settings-demo-tree-child = Kyoto
+settings-demo-tree-note = Itinerary
+settings-demo-tree-map = Map
+settings-demo-rename = Spring
+settings-demo-rename-to = Spring trip
+settings-demo-update-links = Update links?
+settings-demo-update = Update
 settings-demo-clipboard = Pack **film**
 settings-demo-link = Trip list
 settings-demo-line-break = A sea breeze.

@@ -219,7 +219,12 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         app.open_settings_page(Some(SettingsPage::Editor));
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
-        for (page, count) in [(SettingsPage::Editor, 19), (SettingsPage::Markdown, 18)] {
+        for (page, count) in [
+            (SettingsPage::Editor, 20),
+            (SettingsPage::Markdown, 25),
+            (SettingsPage::Workspace, 3),
+            (SettingsPage::Images, 4),
+        ] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
             let examples: Vec<_> = layout
@@ -279,6 +284,134 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         assert!(app.editor.active().is_none());
         app.settings_show_page(SettingsPage::Appearance);
         assert!(app.settings_layout().status_preview.is_some());
+    }
+}
+
+#[test]
+fn writing_preview_tables_diagrams_and_properties_use_real_blocks() {
+    use crate::app::settings::preview::Scene;
+    use Setting::*;
+    use plinth_typeset::Item;
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Markdown));
+    for setting in [
+        MarkdownTableHorizontalScroll,
+        MarkdownDiagramCollapseTall,
+        MarkdownMermaidEnabled,
+        MarkdownMathAlign,
+        MarkdownFrontMatterView,
+        MarkdownHideEmptyFrontMatter,
+        MarkdownBulletMarker,
+    ] {
+        show(&mut app, setting);
+        for ms in [500, 2550] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("detail-{setting:?}-{ms}"));
+        }
+        let preview = app.settings.preview.as_ref().unwrap();
+        if let Scene::Markdown(sample) = &preview.scene {
+            let layout = sample.layout.as_ref().unwrap();
+            let first = &layout.blocks[0];
+            match setting {
+                MarkdownTableHorizontalScroll => assert!(first.scroller(0).unwrap().max() > 0.0),
+                MarkdownDiagramCollapseTall => {
+                    assert!(layout.expanded.as_ref().unwrap().height > first.height)
+                }
+                MarkdownMermaidEnabled => assert!(
+                    first
+                        .items()
+                        .iter()
+                        .any(|i| matches!(i, Item::Code { diagram: true, .. }))
+                ),
+                MarkdownMathAlign | MarkdownFrontMatterView => {
+                    assert_eq!(layout.blocks.len(), 2, "{setting:?}")
+                }
+                MarkdownHideEmptyFrontMatter => assert_eq!(layout.blocks.len(), 1),
+                _ => unreachable!(),
+            }
+        }
+        app.cursor_left();
+    }
+}
+
+#[test]
+fn writing_preview_respects_file_actions_and_property_display() {
+    use crate::app::settings::preview::{FileSample, Scene};
+    use plinth_config::{DropFileAction, FrontMatterView, LinkUpdatePolicy};
+
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Editor));
+    let capture = |app: &mut App, setting, ms, name: &str| {
+        app.cursor_left();
+        show(app, setting);
+        app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+        shoot(app, name);
+        if matches!(&app.settings.preview.as_ref().unwrap().scene, Scene::Files(file) if file.asks())
+        {
+            for ms in [2500, 3120] {
+                app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+                shoot(app, &format!("{name}-{ms}"));
+            }
+        }
+        assert!(app.editor.active().is_none());
+    };
+    for choice in [DropFileAction::InsertLink, DropFileAction::Ask] {
+        app.config.markdown_drop_file_action = Some(choice);
+        capture(
+            &mut app,
+            Setting::MarkdownDropFileAction,
+            2100,
+            &format!("drop-{choice:?}"),
+        );
+        assert!(matches!(app.settings.preview.as_ref().unwrap().scene,
+            Scene::Files(FileSample::Drop { action, .. }) if action == choice));
+    }
+    app.settings_show_page(SettingsPage::Workspace);
+    for choice in [LinkUpdatePolicy::Never, LinkUpdatePolicy::Ask] {
+        app.config.auto_update_links_on_rename = Some(choice);
+        capture(
+            &mut app,
+            Setting::AutoUpdateLinksOnRename,
+            2100,
+            &format!("rename-{choice:?}"),
+        );
+        assert!(matches!(app.settings.preview.as_ref().unwrap().scene,
+            Scene::Files(FileSample::Rename { policy, .. }) if policy == choice));
+    }
+    app.settings_show_page(SettingsPage::Images);
+    capture(&mut app, Setting::ImageEscapeUrl, 2300, "image-escape");
+    app.settings_show_page(SettingsPage::Markdown);
+    for view in [FrontMatterView::Source, FrontMatterView::Hidden] {
+        app.config.markdown_front_matter_view = Some(view);
+        let setting = Setting::MarkdownFrontMatterView;
+        capture(&mut app, setting, 2300, &format!("properties-{view:?}"));
+        let Scene::Markdown(page) = &app.settings.preview.as_ref().unwrap().scene else {
+            panic!("missing property preview");
+        };
+        let sheet = page.layout.as_ref().unwrap();
+        assert_eq!(
+            sheet.blocks.len(),
+            if view == FrontMatterView::Hidden {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(sheet.height() <= app.settings_layout().preview(setting).unwrap().h - 20.0);
     }
 }
 

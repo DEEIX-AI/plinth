@@ -11,6 +11,10 @@ use plinth_richtext::{
 };
 use ropey::Rope;
 
+mod files;
+pub(crate) use crate::app::lifecycle::window::strip_markdown_ext;
+pub(crate) use files::FileSample;
+
 const TITLE_DELAY: Duration = Duration::from_millis(350);
 const LEAVE_DELAY: Duration = Duration::from_millis(120);
 const ICON_FADE: Duration = Duration::from_millis(150);
@@ -30,6 +34,7 @@ const FADE_OUT: u64 = 280;
 const FADE_IN: u64 = 140;
 const LINE_MS: u64 = 1420;
 const GLIDE_MS: u64 = 300;
+const TRAVEL_MS: u64 = 1350;
 
 #[derive(Debug)]
 pub(crate) struct Stroke {
@@ -46,7 +51,7 @@ pub(crate) struct Stroke {
 pub(crate) struct MarkdownSample {
     pub source: &'static str,
     pub code: bool,
-    pub preserve_breaks: bool,
+    pub setting: Setting,
     pub layout: Option<SampleLayout>,
 }
 
@@ -103,7 +108,7 @@ impl MarkdownSample {
     pub fn typing(&self, ms: u64) -> (&str, u64) {
         const START: u64 = 250;
         // 先停在第一行末尾，单独显示一次回车，再输入第二行。中英文共用相同的节奏。
-        if self.preserve_breaks
+        if self.setting == Setting::MarkdownPreserveLineBreaks
             && let Some((first, second)) = self.source.split_once('\n')
         {
             if ms < 500 {
@@ -140,6 +145,7 @@ pub(crate) struct SampleLayout {
     pub width: f32,
     pub theme_rev: u64,
     pub blocks: Vec<plinth_typeset::LaidBlock>,
+    pub expanded: Option<Box<plinth_typeset::LaidBlock>>,
 }
 
 impl SampleLayout {
@@ -161,6 +167,8 @@ impl std::fmt::Debug for MarkdownSample {
 pub(crate) enum Scene {
     Markdown(MarkdownSample),
     Clipboard(ClipboardSample),
+    Files(FileSample),
+    Bullets(&'static str),
     Link,
     Toolbar,
     Task,
@@ -191,19 +199,37 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
+    pub fn stage(&self, index: usize) -> f32 {
+        match self.index.cmp(&index) {
+            std::cmp::Ordering::Less => 0.0,
+            std::cmp::Ordering::Equal => self.glide(),
+            std::cmp::Ordering::Greater => 1.0,
+        }
+    }
+
     pub fn glide(&self) -> f32 {
         let u = (self.age as f32 / GLIDE_MS as f32).min(1.0);
         1.0 - (1.0 - u).powi(3)
     }
+
+    /// 持续滚动有独立的加速和减速段。时间轴在同一个时刻停止唤醒。
+    pub fn travel(&self) -> f32 {
+        let t = (self.age as f32 / TRAVEL_MS as f32).min(1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
 }
 
 impl WritingPreview {
-    fn new(setting: Setting, paragraph: bool, started: Instant) -> Self {
+    fn new(setting: Setting, config: &plinth_config::Config, started: Instant) -> Self {
         let scene = match setting
             .preview_example()
             .expect("preview entry must have a scene")
         {
-            PreviewExample::Focus => Scene::Focus { paragraph },
+            PreviewExample::Focus => Scene::Focus {
+                paragraph: config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph,
+            },
+            PreviewExample::Bullets(second) => Scene::Bullets(second),
+            PreviewExample::Files => Scene::Files(FileSample::new(setting, config)),
             PreviewExample::Typewriter => Scene::Typewriter,
             PreviewExample::Clipboard(source) => Scene::Clipboard(ClipboardSample::new(
                 source,
@@ -219,7 +245,7 @@ impl WritingPreview {
                 Scene::Markdown(MarkdownSample {
                     source,
                     code: matches!(example, PreviewExample::Code(_)),
-                    preserve_breaks: setting == Setting::MarkdownPreserveLineBreaks,
+                    setting,
                     layout: None,
                 })
             }
@@ -242,6 +268,8 @@ impl WritingPreview {
         match &self.scene {
             Scene::Typing(keys) => keys.last().unwrap().at + 1460,
             Scene::Markdown(_) => 3680,
+            Scene::Bullets(_) => 3640,
+            Scene::Files(_) => 3920,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
             Scene::Task => 3080,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
@@ -256,6 +284,9 @@ impl WritingPreview {
             match self.setting {
                 Setting::MarkdownAutoPair => 1920,
                 Setting::MarkdownTabEscape => 1100,
+                Setting::MarkdownDiagramCollapseTall => 700,
+                Setting::MarkdownTableHorizontalScroll => 1400,
+                _ if matches!(&self.scene, Scene::Files(file) if file.asks()) => 2100,
                 _ => self.duration() - FADE_OUT - 1,
             }
         };
@@ -290,6 +321,20 @@ impl WritingPreview {
                 };
                 (i, t - keys[i].at, after, motion)
             }
+            Scene::Markdown(_) if self.setting == Setting::MarkdownTableHorizontalScroll => {
+                if t < 750 {
+                    (0, t, 750, 0)
+                } else {
+                    (1, t - 750, fade, TRAVEL_MS)
+                }
+            }
+            Scene::Markdown(_) if self.setting == Setting::MarkdownDiagramCollapseTall => {
+                if t < 1050 {
+                    steps(&[0, 800, 1050])
+                } else {
+                    (2, t - 1050, fade, TRAVEL_MS)
+                }
+            }
             Scene::Markdown(page) => {
                 // 给原文留出阅读时间，收起标记后保留完整排版。打字时只在下一个字出现时刷新。
                 if t < MarkdownSample::REVEAL_MS {
@@ -301,6 +346,24 @@ impl WritingPreview {
             }
             Scene::Toolbar => steps(&[0, 450, 1000, 1930]),
             Scene::Task => steps(&[0, 800]),
+            Scene::Bullets(second) => {
+                // 回车后先保留空标记，再按字出现。行内文本变化之间无需重绘。
+                const START: u64 = 1180;
+                if t < START {
+                    steps(&[0, 680, START])
+                } else {
+                    let len = second.chars().count() as u64;
+                    let step = 1050 / len.clamp(1, 1050);
+                    let typed = ((t - START) / step + 1).min(len);
+                    let next = if typed < len {
+                        START + typed * step
+                    } else {
+                        fade
+                    };
+                    (1 + typed as usize, 0, next, 0)
+                }
+            }
+            Scene::Files(file) => steps(file.stages()),
             Scene::Clipboard(_) => steps(&[0, 450, 1140, 1410]),
             Scene::Link => steps(&[0, 450, 1140, 1410, 2010, 2210]),
             Scene::Typewriter | Scene::Focus { .. } => {
@@ -414,8 +477,7 @@ impl App {
     }
 
     fn new_writing_preview(&mut self, setting: Setting) -> WritingPreview {
-        let paragraph = setting == Setting::MarkdownFocus && self.segmented_index(setting) == 2;
-        let mut preview = WritingPreview::new(setting, paragraph, Instant::now());
+        let mut preview = WritingPreview::new(setting, &self.config, Instant::now());
         preview.transition = self.clock(PANEL_IN).map(|c| (true, c));
         preview
     }
@@ -682,7 +744,7 @@ mod tests {
     use super::*;
 
     fn script(setting: Setting) -> Vec<Stroke> {
-        let preview = WritingPreview::new(setting, false, Instant::now());
+        let preview = WritingPreview::new(setting, &Default::default(), Instant::now());
         let Scene::Typing(keys) = preview.scene else {
             panic!("expected typing preview")
         };
@@ -784,7 +846,7 @@ mod tests {
             MarkdownMathSingleDollar,
             MarkdownMathLatexDelimiters,
         ] {
-            let p = WritingPreview::new(setting, false, Instant::now());
+            let p = WritingPreview::new(setting, &Default::default(), Instant::now());
             let Scene::Markdown(page) = &p.scene else {
                 panic!("{setting:?}")
             };
@@ -799,7 +861,6 @@ mod tests {
             assert_eq!(page.typing(ms - 1).0, page.source);
             assert_eq!(p.moment(false).glide(), 1.0);
             if setting == MarkdownPreserveLineBreaks {
-                assert!(page.preserve_breaks);
                 let first = page.source.split_once('\n').unwrap().0;
                 assert_eq!(page.typing(0).0, first);
                 assert_eq!(page.typing(500).0, format!("{first}\n"));
@@ -841,7 +902,11 @@ mod tests {
 
     #[test]
     fn writing_preview_glides_then_sleeps_until_the_next_key_and_repeats() {
-        let p = WritingPreview::new(Setting::MarkdownTabEscape, false, Instant::now());
+        let p = WritingPreview::new(
+            Setting::MarkdownTabEscape,
+            &Default::default(),
+            Instant::now(),
+        );
         assert_eq!(p.sample(0).delay, 760);
         assert_eq!(p.sample(760).glide(), 0.0);
         assert_eq!(p.sample(850).delay, 16);

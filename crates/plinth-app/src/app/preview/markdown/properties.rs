@@ -300,6 +300,19 @@ impl App {
         let source = id
             .filter(|&id| self.property_shows_source(id))
             .and_then(|_| self.property_source_text());
+        Self::localized_property_panel(
+            &fields,
+            source,
+            id.is_none_or(|id| !md.property_collapsed.contains(&id)),
+        )
+    }
+
+    /// 只使用给定的字段。设置示例不读当前笔记或工作区属性配置。
+    pub(crate) fn localized_property_panel(
+        fields: &[Field],
+        source: Option<String>,
+        open: bool,
+    ) -> plinth_preview::markdown::Block {
         let format_date = |year: i32, month: u32, day: u32| {
             t!(
                 "properties-date-display",
@@ -321,12 +334,7 @@ impl App {
             unsupported_value: t!("properties-unsupported-value"),
             format_date: Some(&format_date),
         };
-        properties::panel_with_labels(
-            &fields,
-            source,
-            id.is_none_or(|id| !md.property_collapsed.contains(&id)),
-            &labels,
-        )
+        properties::panel_with_labels(fields, source, open, &labels)
     }
 
     fn property_source_text(&self) -> Option<String> {

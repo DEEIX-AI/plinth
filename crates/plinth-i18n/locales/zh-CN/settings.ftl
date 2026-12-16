@@ -806,6 +806,38 @@ settings-markdown-tab-escape = Tab 跳出行内格式
 settings-markdown-tab-escape-desc = 按 Tab / Shift+Tab 跳出加粗、代码、公式或配对符号
 settings-demo-key-space = 空格
 settings-demo-heading-word = 旅行手记
+settings-demo-properties = ---
+    城市: 京都
+    ---
+    旅行手记
+settings-demo-empty-properties = ---
+    { "{}" }
+    ---
+    旅行手记
+settings-demo-train = | 车次 | 出发站 | 到达站 | 发车 | 到达 | 座位 |
+    | --- | --- | --- | --- | --- | --- |
+    | G12 | 上海虹桥 | 北京南 | 08:00 | 12:36 | 06A |
+    | G24 | 杭州东 | 南京南 | 09:15 | 10:28 | 12F |
+settings-demo-flow = ```mermaid
+    flowchart LR
+    A[草稿] --> B[发布]
+    ```
+settings-demo-long-flow = ```mermaid
+    flowchart TD
+    A[草稿] --> B[校对]
+    B --> C[排版]
+    C --> D[发布]
+    ```
+settings-demo-equation = 勾股定理
+    $$a^2 + b^2 = c^2$$
+settings-demo-tree-root = 旅行
+settings-demo-tree-child = 京都
+settings-demo-tree-note = 行程
+settings-demo-tree-map = 地图
+settings-demo-rename = 春游
+settings-demo-rename-to = 春游计划
+settings-demo-update-links = 更新引用链接？
+settings-demo-update = 更新
 settings-demo-clipboard = 带上**相机**
 settings-demo-link = 旅行待办
 settings-demo-line-break = 海风吹过，

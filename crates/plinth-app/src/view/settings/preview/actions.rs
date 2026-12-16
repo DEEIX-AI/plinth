@@ -4,15 +4,6 @@ use crate::app::settings::preview::ClipboardSample;
 use crate::icons::UiIcon;
 use crate::view::preview::markdown as editor;
 
-/// 先选中或指向，再按下，最后原位过渡至结果。
-fn reveal(m: &Moment) -> f32 {
-    match m.index {
-        0..=2 => 0.0,
-        3 => m.glide(),
-        _ => 1.0,
-    }
-}
-
 pub(super) fn clipboard(
     app: &App,
     frame: &mut Frame<'_>,
@@ -24,7 +15,7 @@ pub(super) fn clipboard(
     let clip = input_well(app, frame, card);
     let cy = center(clip).1;
     let size = app.fonts.ui + 2.0;
-    let shown = reveal(m);
+    let shown = m.stage(3);
     let x = clip.x + 4.0;
     frame.with_opacity(m.opacity, |frame| {
         let press = if m.index == 2 {
@@ -110,7 +101,7 @@ pub(super) fn link(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
     let clip = card.inset(20.0, 12.0);
     let p = &app.palette;
     let title = t!("settings-demo-link");
-    let shown = reveal(m);
+    let shown = m.stage(3);
     if shown < 1.0 {
         frame.with_opacity(m.opacity * (1.0 - shown), |frame| {
             let size = app.fonts.ui + 2.0;
@@ -204,7 +195,7 @@ pub(super) fn link(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
     });
 }
 
-fn checklist(app: &App, frame: &mut Frame<'_>, area: Rect, title: &str) {
+pub(super) fn checklist(app: &App, frame: &mut Frame<'_>, area: Rect, title: &str) {
     let p = &app.palette;
     let size = app.fonts.ui + 4.0;
     let metrics = frame.metrics(FontKind::Heading, size);
