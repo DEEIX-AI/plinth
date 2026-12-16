@@ -2,6 +2,43 @@
 
 use super::*;
 
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+#[test]
+fn system_file_icons_align_with_rename_and_keep_disclosure_targets() {
+    let root = sample_folder("system-file-icons");
+    let note = root.join("周报.md");
+    std::fs::write(&note, "# 周报\n").unwrap();
+    let mut app = app_with(&note, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.relayout();
+    paint(&mut app);
+    assert!(app.notebook_sidebar());
+    let before = app.tree_columns(app.layout.tree.x, 0);
+    app.config.ui_file_icons = Some(plinth_config::FileIcons::System);
+    shoot(&mut app, "workspace-file-icons");
+    let icons = app.tree_columns(app.layout.tree.x, 0);
+    let x = icons.icon_x.unwrap();
+    assert_eq!(icons.disclosure_x, before.disclosure_x);
+    assert!(icons.hits_disclosure(icons.disclosure_x));
+    assert!(!icons.hits_disclosure(x));
+    assert!(icons.label_x >= x + 16.0);
+    let note = app.editor.active().unwrap().path.clone().unwrap();
+    app.start_rename(&note);
+    paint(&mut app);
+    let input = app.panels.name_input.as_ref().unwrap();
+    assert_eq!(input.field.view.area.x, icons.label_x);
+    app.close_name_input();
+    app.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::FlatList;
+    paint(&mut app);
+    assert!(app.sidebar_flat_list());
+    app.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
+    app.config.ui_file_icons = None;
+    assert_eq!(
+        app.tree_columns(app.layout.tree.x, 0).label_x,
+        before.label_x
+    );
+}
+
 #[test]
 fn new_entry_row_follows_the_selection_and_reports_errors() {
     let dir = sample_folder("new-row-dir");

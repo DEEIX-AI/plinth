@@ -615,7 +615,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                 }
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-            let text_x = draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0;
+            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
             let color = strip.colors.resolve(ghost.active, false).foreground;
             ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
         });
@@ -1015,7 +1015,7 @@ fn draw_tab(
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         icons::with_emphasized(active, || {
-            draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
+            draw_file_icon(frame, app, icon, &icon_name, view) + 7.0
         })
     };
     let deleted = doc.is_deleted_on_disk();

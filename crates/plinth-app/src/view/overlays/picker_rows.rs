@@ -366,7 +366,7 @@ pub(super) fn draw_unified_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
                 Some((dir, name)) => (dir, name),
                 None => ("", file.path),
             };
-            draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+            draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
 
             let matched = app.picker_matched(i);
             let dir_len = file

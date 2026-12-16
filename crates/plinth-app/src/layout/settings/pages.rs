@@ -277,6 +277,8 @@ impl SettingsPage {
                     Setting::TabBarMode,
                     Setting::TabStyle,
                     Setting::IconStyle,
+                    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+                    Setting::FileIcons,
                     Setting::UiZoom,
                     Setting::UiAnimations,
                 ];

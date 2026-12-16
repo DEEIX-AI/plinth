@@ -515,6 +515,29 @@ impl IconStyle {
     }
 }
 
+/// 文件和文件夹的图标来源。独立于操作按钮的 [`IconStyle`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileIcons {
+    /// 沿用当前布局的内置文件图标和显示方式。
+    #[default]
+    Plinth,
+    /// 按文件类型使用桌面系统的图标。
+    System,
+}
+
+impl FileIcons {
+    /// 外观设置分段控件的选项顺序。
+    pub const ALL: [Self; 2] = [Self::Plinth, Self::System];
+
+    /// 配置文件中的名称。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plinth => "plinth",
+            Self::System => "system",
+        }
+    }
+}
+
 /// 侧栏文件树右键菜单风格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TreeMenuStyle {

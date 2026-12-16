@@ -752,7 +752,7 @@ impl CardBrush<'_> {
             let ext_text = ellipsize(frame, &ext, ext_size, (panel.w - 16.0).max(0.0));
             let ext_w = frame.measure_faux(FontKind::Ui, BOLD, ext_size, &ext_text);
             let (cx, cy) = center(panel);
-            draw_file_icon(
+            draw_file_glyph(
                 frame,
                 self.p,
                 (cx - icons::FILE_WIDTH / 2.0, cy - ext_size * 0.65),
@@ -1422,13 +1422,7 @@ pub(in crate::view) fn draw_card_drag(app: &App, frame: &mut Frame<'_>) {
         );
         frame.stroke(&outline, 1.0, p.chrome_border(), area);
         let cy = icon_center_y(app, rect, app.fonts.ui);
-        icons::folder(
-            frame,
-            (rect.x + 12.0, (cy - 6.0).round()),
-            false,
-            p.folder,
-            rect,
-        );
+        draw_folder_icon(frame, app, (rect.x + 12.0, cy), &drag.name, rect);
         let text_x = rect.x + 34.0;
         let text_w = (rect.right() - 12.0 - text_x).max(0.0);
         let label = ellipsize(frame, &drag.name, app.fonts.ui, text_w);

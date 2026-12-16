@@ -1126,6 +1126,15 @@
           "description": "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
           "type": "boolean"
         },
+        "fileIcons": {
+          "default": "plinth",
+          "description": "Use Plinth or system icons for files and folders. 文件和文件夹使用 Plinth 图标或系统图标。",
+          "enum": [
+            "plinth",
+            "system"
+          ],
+          "type": "string"
+        },
         "font": {
           "description": "UI font family for sidebar, tabs, and status bar. 界面字体（侧栏、标签、状态栏）。",
           "type": "string"

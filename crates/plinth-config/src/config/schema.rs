@@ -377,6 +377,10 @@ impl Config {
             "config-icon-style-invalid",
             name = name
         )),
+        enum_field!("fileIcons", ui_file_icons, FileIcons, |name| t!(
+            "config-file-icons-invalid",
+            name = name
+        )),
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
         enum_field!(
             "treeMenuStyle",

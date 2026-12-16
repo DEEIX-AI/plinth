@@ -29,6 +29,7 @@ impl Setting {
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
+            Setting::FileIcons => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -310,6 +311,7 @@ impl Setting {
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
+            Setting::FileIcons => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -541,6 +543,7 @@ impl Setting {
             | Setting::TabBarMode
             | Setting::TabStyle
             | Setting::IconStyle
+            | Setting::FileIcons
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus

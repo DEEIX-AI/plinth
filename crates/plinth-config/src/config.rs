@@ -72,6 +72,8 @@ pub struct Config {
     pub ui_tab_style: Option<TabStyle>,
     /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
     pub ui_icon_style: Option<IconStyle>,
+    /// 文件与文件夹图标来源，默认保留当前布局的内置图标。
+    pub ui_file_icons: Option<FileIcons>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。

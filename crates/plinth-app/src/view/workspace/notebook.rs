@@ -259,7 +259,24 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 );
             }
             let cy = center(*row).1;
-            if *is_dir {
+            let raw = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if app.file_icons().prefers_icons() {
+                let kind = if *is_dir {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+                draw_tree_icon(
+                    frame,
+                    app,
+                    (row.x + 13.0 - icons::FOLDER_WIDTH * 0.5, cy),
+                    IconTarget::entry(kind, raw, false),
+                    *row,
+                );
+            } else if *is_dir {
                 icons::with_emphasized(true, || {
                     icons::ui(
                         frame,
@@ -285,10 +302,6 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             let label_cow = if *is_dir {
                 plinth_editor::display_name(path)
             } else {
-                let raw = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default();
                 std::borrow::Cow::Borrowed(app.note_display_name(raw))
             };
             let text_x = row.x + 25.0;

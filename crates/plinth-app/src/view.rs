@@ -15,6 +15,7 @@ use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::animation::{Card, dialog_curve, reveal};
+use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
     App, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
@@ -1161,37 +1162,25 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
             );
         }
         if let Some(x) = columns.icon_x {
-            if kind == EntryKind::Dir {
-                icons::folder(frame, (x, (cy - 6.0).round()), expanded, p.folder, card);
-            } else {
-                draw_file_icon(frame, &p, (x + 1.5, cy), &raw_name, card);
-            }
+            let target = IconTarget::entry(kind, &raw_name, expanded);
+            draw_tree_icon(frame, app, (x, cy), target, card);
         }
         (columns.label_x, row)
     } else {
         let cy = center(card).1;
         if pill_icon {
-            if kind == EntryKind::Dir {
-                if notebook {
-                    icons::ui(
-                        frame,
-                        icons::UiIcon::Folder,
-                        (card.x + 17.0, cy),
-                        14.0,
-                        p.folder,
-                        card,
-                    );
-                } else {
-                    icons::folder(
-                        frame,
-                        (card.x + 10.0, (cy - 6.0).round()),
-                        false,
-                        p.folder,
-                        card,
-                    );
-                }
+            if notebook && kind == EntryKind::Dir && !app.file_icons().prefers_icons() {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::Folder,
+                    (card.x + 17.0, cy),
+                    14.0,
+                    p.folder,
+                    card,
+                );
             } else {
-                draw_file_icon(frame, &p, (card.x + 11.5, cy), &raw_name, card);
+                let target = IconTarget::entry(kind, &raw_name, false);
+                draw_tree_icon(frame, app, (card.x + 10.0, cy), target, card);
             }
             (card.x + 30.0, card)
         } else {
@@ -1240,7 +1229,7 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
     let (card, icon_x, cy) = draw_drag_card(app, frame, name);
-    draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &file, card);
+    draw_file_icon(frame, app, (icon_x + 1.5, cy), &file, card);
 }
 
 /// 在鼠标右下方画拖动时的卡片和名称 `name`（按住 `⌥` 时注明复制），返回卡片、图标的横坐标和

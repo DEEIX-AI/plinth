@@ -16,6 +16,7 @@ mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
+mod file_icons;
 mod files;
 mod folder_menu;
 mod icloud;
@@ -47,6 +48,7 @@ pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
 pub use drag::dragging_out;
+pub(crate) use file_icons::file_icon;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
 #[cfg_attr(test, allow(unused_imports))]

@@ -451,7 +451,7 @@ fn draw_file_hit_row(
         icons::with_emphasized(
             is_current || app.overlays.picker.selected == row_index,
             || {
-                draw_file_icon(frame, p, (row.x + PAD_X + 2.0, cy), raw_name, clip);
+                draw_file_icon(frame, app, (row.x + PAD_X + 2.0, cy), raw_name, clip);
             },
         );
     }

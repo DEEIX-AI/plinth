@@ -1006,7 +1006,7 @@ fn draw_file_row(
         icons::chevron_turned(frame, chevron, 6.0, angle, p.text_dim, clip);
     }
 
-    draw_file_icon(frame, p, (row.x + PANEL_LEFT, cy), text.name, clip);
+    draw_file_icon(frame, app, (row.x + PANEL_LEFT, cy), text.name, clip);
     let x = row.x + PANEL_TEXT;
 
     // 右端的匹配数绘制为与按钮同高的胶囊，右边缘与按钮对齐；

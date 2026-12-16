@@ -674,46 +674,30 @@ fn draw_tree_entry(
                 );
             });
         }
-        if let Some(x) = columns.icon_x {
-            if entry.kind == EntryKind::Dir {
-                icons::folder(
-                    frame,
-                    (x, (cy - 6.0).round()),
-                    entry.expanded,
-                    p.folder,
-                    clip,
-                );
+    } else if entry.kind == EntryKind::Dir {
+        let angle = open * FRAC_PI_2;
+        icons::chevron_turned(
+            frame,
+            (columns.disclosure_x, cy),
+            columns.disclosure_size,
+            angle,
+            p.text_dim,
+            clip,
+        );
+    }
+    if let Some(x) = columns.icon_x {
+        if notebook && !app.file_icons().prefers_icons() && entry.kind == EntryKind::File {
+            let (glyph, _) = p.file_icon(&entry.name);
+            let color = if active_file {
+                app.theme_variant().tree_selected_text.unwrap_or(p.accent)
             } else {
-                let (glyph, _) = p.file_icon(&entry.name);
-                let color = if active_file {
-                    app.theme_variant().tree_selected_text.unwrap_or(p.accent)
-                } else {
-                    p.folder
-                };
-                icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
-            }
-        }
-    } else {
-        if entry.kind == EntryKind::Dir {
-            let angle = open * FRAC_PI_2;
-            icons::chevron_turned(
-                frame,
-                (columns.disclosure_x, cy),
-                columns.disclosure_size,
-                angle,
-                p.text_dim,
-                clip,
-            );
-        }
-
-        if let Some(x) = columns.icon_x {
+                p.folder
+            };
+            icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
+        } else {
             icons::with_emphasized(selected, || {
-                if entry.kind == EntryKind::Dir {
-                    let top = (cy - 6.0).round();
-                    icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
-                } else {
-                    draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
-                }
+                let target = IconTarget::entry(entry.kind, &entry.name, entry.expanded);
+                draw_tree_icon(frame, app, (x, cy), target, clip);
             });
         }
     }
@@ -1016,11 +1000,8 @@ fn draw_name_input(
         );
     }
     if let Some(x) = columns.icon_x {
-        if kind == EntryKind::Dir {
-            icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
-        } else {
-            draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
-        }
+        let target = IconTarget::entry(kind, entry.field.text(), true);
+        draw_tree_icon(frame, app, (x, cy), target, row_clip);
     }
 
     // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。

@@ -41,6 +41,10 @@ impl App {
                 .iter()
                 .position(|&s| s == self.effective_tab_style())
                 .unwrap_or(0),
+            Setting::FileIcons => plinth_config::FileIcons::ALL
+                .iter()
+                .position(|&choice| choice == self.effective_file_icons())
+                .unwrap_or(0),
             Setting::IconStyle => plinth_config::IconStyle::ALL
                 .iter()
                 .position(|&s| s == self.effective_icon_style())
@@ -229,6 +233,14 @@ impl App {
             Setting::TabStyle => {
                 if let Some(&choice) = plinth_config::TabStyle::ALL.get(index) {
                     self.set_tab_style(choice);
+                }
+            }
+            Setting::FileIcons => {
+                if let Some(&choice) = plinth_config::FileIcons::ALL.get(index) {
+                    self.config.ui_file_icons = Some(choice);
+                    self.settings.cache = None;
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             Setting::IconStyle => {

@@ -195,7 +195,23 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 第 2 行：加粗标题（文件名主干） + 非 Markdown（或开启显示扩展名时）微芯片扩展名徽章。
-        let title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
+        let mut title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
+        if app.file_icons().prefers_icons() {
+            let name = item
+                .path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            draw_tree_icon(
+                frame,
+                app,
+                (text_x, center(title_row).1),
+                IconTarget::File(name),
+                tree,
+            );
+            title_row.x += 20.0;
+            title_row.w = (text_right - title_row.x).max(0.0);
+        }
         let is_md =
             item.ext.eq_ignore_ascii_case(".md") || item.ext.eq_ignore_ascii_case(".markdown");
         let ext_chip = (!item.ext.is_empty() && !(app.hide_markdown_ext() && is_md))
@@ -208,7 +224,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             (ext.as_str(), tw, tw + badge_pad_x * 2.0)
         });
         let reserve = chip_metrics.map_or(0.0, |(_, _, cw)| cw + 8.0);
-        let stem_room = (text_w - reserve).max(20.0);
+        let stem_room = (title_row.w - reserve).max(20.0);
         let stem = crate::layout::fit_text(&item.stem, stem_room, false, |t| {
             frame.measure_faux(FontKind::Ui, bold, size, t)
         });
@@ -217,7 +233,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             FontKind::Ui,
             bold,
             size,
-            text_x,
+            title_row.x,
             baseline,
             &stem,
             if hovered && !selected {
@@ -229,7 +245,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         );
         if let Some((ext, tw, chip_w)) = chip_metrics {
             let stem_w = frame.measure_faux(FontKind::Ui, bold, size, &stem);
-            let chip_x = (text_x + stem_w + 6.0).min((text_right - chip_w).max(text_x));
+            let chip_x = (title_row.x + stem_w + 6.0).min((text_right - chip_w).max(title_row.x));
             if chip_x + chip_w <= text_right + 1.0 {
                 let chip_h = 14.0_f32;
                 let chip = Rect::new(

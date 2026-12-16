@@ -261,7 +261,7 @@ fn draw_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts, view: &Place
 
         let cy = icon_center_y(app, row, app.fonts.ui);
         let icon = (row.x + PICKER_ICON_X, cy);
-        draw_file_icon(frame, p, icon, file_name(place), clip);
+        draw_file_icon(frame, app, icon, file_name(place), clip);
 
         // 文件名平时用次要色，选中的那一行用正文色。
         let name = if bookmarks { "" } else { file_name(place) };

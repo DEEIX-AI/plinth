@@ -342,6 +342,15 @@ impl App {
         })
     }
 
+    /// 仅在提供系统图标的桌面平台采用用户的文件图标选择。
+    pub(crate) fn effective_file_icons(&self) -> plinth_config::FileIcons {
+        if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+            self.config.ui_file_icons.unwrap_or_default()
+        } else {
+            plinth_config::FileIcons::Plinth
+        }
+    }
+
     /// 界面图标风格（智能 / 线性 / 填充），默认智能。
     pub(crate) fn effective_icon_style(&self) -> plinth_config::IconStyle {
         self.config.ui_icon_style.unwrap_or_default()

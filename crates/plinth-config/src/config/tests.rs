@@ -100,6 +100,7 @@ fn round_trips_through_json() {
         ui_tab_bar_mode: Some(TabBarMode::Always),
         ui_tab_style: Some(TabStyle::Pill),
         ui_icon_style: Some(IconStyle::Filled),
+        ui_file_icons: Some(FileIcons::System),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
         ui_sidebar_auto_peek: Some(false),

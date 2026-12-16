@@ -1264,7 +1264,8 @@ impl App {
             left - self.panels.tree.scroll_x,
             depth,
             self.notebook_sidebar(),
-            self.active_theme.layout.tree_icons.unwrap_or_default(),
+            self.file_icons().prefers_icons()
+                || self.active_theme.layout.tree_icons.unwrap_or_default(),
         )
     }
 

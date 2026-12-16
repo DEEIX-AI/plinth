@@ -10,6 +10,7 @@ pub(crate) mod diff;
 pub(crate) mod editor;
 pub(crate) mod export;
 mod fields;
+pub(crate) mod file_icons;
 pub(crate) mod hits;
 pub(crate) mod import;
 mod input;
@@ -147,6 +148,9 @@ pub enum UserEvent {
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
+    /// 后台完成一个文件类型的系统图标查询。
+    #[cfg(any(windows, target_os = "linux"))]
+    FileIconReady(String, Option<plinth_preview::image::Pixels>),
     /// 快速打开的文件索引已建好。
     Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。

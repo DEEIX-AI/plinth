@@ -94,6 +94,8 @@ pub(in crate::app) enum ScrollSnapshot {
 
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {
+    /// 本窗口按类型缓存的文件和目录图标。
+    pub(in crate::app) system_icons: super::file_icons::SystemIcons,
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<Renderer>,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。

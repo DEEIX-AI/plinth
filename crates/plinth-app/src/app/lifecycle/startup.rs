@@ -250,6 +250,7 @@ impl App {
             auto_save_watch: Default::default(),
             notice: Default::default(),
             frame: crate::app::lifecycle::FrameState {
+                system_icons: crate::app::file_icons::SystemIcons::new(proxy.as_ref()),
                 renderer: None,
                 next_frame: None,
                 #[cfg(any(target_os = "macos", windows))]

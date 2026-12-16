@@ -6,7 +6,7 @@ use super::*;
 use crate::plinth::{Plinth, WindowKey};
 
 #[cfg(target_os = "macos")]
-fn vibrancy_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
+fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     let path = sample_folder(name).join("config.json");
     let mut plinth = Plinth::new(None, None);
     let main = plinth.add_detached(blank_app(false));
@@ -28,8 +28,36 @@ fn vibrancy_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn settings_file_icons_are_searchable_persistent_and_synced() {
+    use plinth_config::FileIcons;
+    let (mut plinth, main, key, path) = appearance_windows("settings-file-icons");
+    let settings = plinth.app(key);
+    let item = Setting::FileIcons;
+    let layout = settings.settings_layout();
+    assert!(Setting::found("文件图标", settings.settings_modules()).contains(&item));
+    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+    let style = settings.config.ui_icon_style;
+    settings.settings.scroll =
+        (layout.row(item).unwrap().row.y - layout.body.y - 80.0).clamp(0.0, layout.max_scroll());
+    paint_once(settings);
+    for (index, choice) in [(1, FileIcons::System), (0, FileIcons::Plinth)] {
+        let settings = plinth.app(key);
+        click_part(settings, SettingsPart::Segment(item, index));
+        assert_eq!(settings.effective_file_icons(), choice);
+        assert_eq!(settings.config.ui_icon_style, style);
+        if choice == FileIcons::System {
+            shoot(settings, "settings-file-icons");
+        }
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(main).effective_file_icons(), choice);
+        assert_eq!(Config::load_from(&path).0.ui_file_icons, Some(choice));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
-    let (mut plinth, main, key, path) = vibrancy_windows("settings-vibrancy");
+    let (mut plinth, main, key, path) = appearance_windows("settings-vibrancy");
     let settings = plinth.app(key);
     let item = Setting::SidebarVibrancy;
     let layout = settings.settings_layout();
@@ -50,7 +78,7 @@ fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
-    let (mut plinth, main, key, path) = vibrancy_windows("glass-slider");
+    let (mut plinth, main, key, path) = appearance_windows("glass-slider");
     let settings = plinth.app(key);
     let item = Setting::SidebarTransparency;
     assert!(Setting::found("透明度", settings.settings_modules()).contains(&item));
@@ -114,7 +142,7 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
-    let (mut plinth, _, key, _) = vibrancy_windows("glass-pointer");
+    let (mut plinth, _, key, _) = appearance_windows("glass-pointer");
     let settings = plinth.app(key);
     let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     settings.window_cursor_moved(sx, sy, true);
@@ -132,7 +160,7 @@ fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_cancelled_drag_discards_preview() {
-    let (mut plinth, main, key, path) = vibrancy_windows("glass-cancel");
+    let (mut plinth, main, key, path) = appearance_windows("glass-cancel");
     let settings = plinth.app(key);
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     settings.on_mouse_move(x, y);

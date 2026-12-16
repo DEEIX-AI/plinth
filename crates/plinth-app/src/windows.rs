@@ -2,6 +2,8 @@
 //! 以及文件拖进拖出时的鼠标位置和系统拖放。
 
 mod display_link;
+mod file_icons;
+pub(crate) use file_icons::file_icon;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;

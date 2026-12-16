@@ -180,6 +180,10 @@ impl App {
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
             Setting::TabStyle => tab_style_label(self.effective_tab_style()),
             Setting::IconStyle => icon_style_label(self.effective_icon_style()),
+            Setting::FileIcons => match self.effective_file_icons() {
+                plinth_config::FileIcons::Plinth => t!("settings-file-icons-plinth"),
+                plinth_config::FileIcons::System => t!("settings-file-icons-system"),
+            },
             Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())

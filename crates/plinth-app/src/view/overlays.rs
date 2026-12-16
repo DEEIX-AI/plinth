@@ -622,7 +622,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
             draw_pick_row(app, frame, row, i, clip);
             let cy = icon_center_y(app, row, app.fonts.ui);
             let icon_x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
-            icons::folder(frame, (icon_x, cy - 6.0), false, p.folder, clip);
+            draw_folder_icon(frame, app, (icon_x, cy), rel, clip);
             let room = (row.right() - 12.0 - row.x - PICKER_TEXT_X).max(0.0);
             let shown = ellipsize(frame, rel, app.fonts.ui, room);
             ui_text(frame, app, row.x + PICKER_TEXT_X, row, &shown, p.text, clip);
@@ -660,7 +660,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
         let cy = icon_center_y(app, row, app.fonts.ui);
         icons::with_emphasized(app.overlays.picker.selected == i, || {
-            draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+            draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
         });
 
         // 查询命中的字用强调色标出，文件名和目录名分别标注。
@@ -967,13 +967,17 @@ fn draw_folder_rows(
                 if app.recent_group(folder).is_some() {
                     icons::folders(frame, (x, cy - 6.0), p.folder, clip);
                 } else {
-                    icons::folder(frame, (x, cy - 6.0), false, p.folder, clip);
+                    let name = folder
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    draw_folder_icon(frame, app, (x, cy), name, clip);
                 }
                 app.recent_title(folder)
             }
             Recent::File(file) => {
                 let name = plinth_editor::display_name(file).into_owned();
-                draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), &name, clip);
+                draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), &name, clip);
                 name
             }
         };

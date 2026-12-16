@@ -275,6 +275,8 @@ pub enum Setting {
     TabStyle,
     /// 界面图标风格（智能 / 线性 / 填充）。
     IconStyle,
+    /// 文件和文件夹的图标来源。
+    FileIcons,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
@@ -958,6 +960,11 @@ const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
     || t!("settings-sidebar-density-comfortable"),
 ];
 
+const FILE_ICON_LABELS: [Label; 2] = [
+    || t!("settings-file-icons-plinth"),
+    || t!("settings-file-icons-system"),
+];
+
 const ICON_STYLE_LABELS: [Label; 3] = [
     || t!("settings-icon-style-smart"),
     || t!("settings-icon-style-regular"),
@@ -981,6 +988,7 @@ impl Setting {
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
+            Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
