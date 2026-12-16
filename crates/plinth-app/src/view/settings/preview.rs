@@ -3,6 +3,8 @@
 mod actions;
 mod document;
 mod files;
+mod window;
+mod workspace;
 use super::*;
 use crate::app::settings::preview::{Moment, Scene, Stroke};
 use plinth_render::{Faux, FillRule, Path, StrokeStyle};
@@ -70,8 +72,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     let Some(mut card) = layout.preview(d.setting) else {
         return;
     };
+    let moment = d.moment(app.animations_on());
     if let Scene::Markdown(page) = &d.scene
-        && let Some(layout) = document::prepare(app, frame, page, card)
+        && let Some(layout) = document::prepare(app, frame, page, card, &moment)
         && let Some(preview) = &mut app.settings.preview
         && let Scene::Markdown(page) = &mut preview.scene
     {
@@ -91,7 +94,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     if let Some(row) = layout.row(d.setting) {
         card.y += if card.y < row.row.y { offset } else { -offset };
     }
-    frame.with_opacity(opacity, |frame| draw_panel(app, frame, layout, card, d));
+    frame.with_opacity(opacity, |frame| {
+        draw_panel(app, frame, layout, card, d, moment)
+    });
 }
 
 fn draw_panel(
@@ -100,6 +105,7 @@ fn draw_panel(
     layout: &SettingsLayout,
     card: Rect,
     d: &crate::app::settings::preview::WritingPreview,
+    moment: Moment,
 ) {
     let p = &app.palette;
     super::super::draw_card_frame(frame, p, card, 12.0);
@@ -133,8 +139,8 @@ fn draw_panel(
             );
         }
     }
-    let moment = d.moment(app.animations_on());
     match &d.scene {
+        Scene::Workspace(sample) => workspace::draw(app, frame, card, sample, &moment),
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
         Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),
         Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),

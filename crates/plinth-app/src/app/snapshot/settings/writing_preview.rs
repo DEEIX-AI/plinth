@@ -222,7 +222,8 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         for (page, count) in [
             (SettingsPage::Editor, 20),
             (SettingsPage::Markdown, 25),
-            (SettingsPage::Workspace, 3),
+            (SettingsPage::Workspace, 9),
+            (SettingsPage::Appearance, 5),
             (SettingsPage::Images, 4),
         ] {
             app.settings_show_page(page);
@@ -234,7 +235,10 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .map(|r| r.setting)
                 .collect();
             assert_eq!(examples.len(), count);
-            assert!(layout.status_preview.is_none());
+            assert_eq!(
+                layout.status_preview.is_some(),
+                page == SettingsPage::Appearance
+            );
             for setting in examples {
                 show(&mut app, setting);
                 let at = match setting {
@@ -285,6 +289,77 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         app.settings_show_page(SettingsPage::Appearance);
         assert!(app.settings_layout().status_preview.is_some());
     }
+}
+
+#[test]
+fn writing_preview_workspace_and_page_samples_are_isolated() {
+    use crate::app::settings::preview::{Scene, WorkspaceSample};
+    use Setting::*;
+    use plinth_config::{FileTreeSortOrder, FileTreeVisibility, LayoutPreset};
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.config.file_tree_sort_order = Some(FileTreeSortOrder::CreatedDesc);
+    app.config.files_visibility = Some(FileTreeVisibility::SupportedOnly);
+    app.config.ui_layout_preset = Some(LayoutPreset::Workbench);
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
+    app.config.markdown_first_line_indent = Some(2);
+    let before = app.config.clone();
+    app.open_settings_page(Some(SettingsPage::Workspace));
+    for (setting, times) in [
+        (Outline, &[370, 1360, 2850, 4120][..]),
+        (FileTreeSortOrder, &[1220, 2050]),
+        (FilesExclude, &[840, 2200]),
+        (FilesVisibility, &[1850]),
+        (TreeMenuStyle, &[2670]),
+        (SidebarDensity, &[1850]),
+        (LayoutPreset, &[2100]),
+        (TabBarMode, &[500, 2020]),
+        (FirstLineIndent, &[500, 2020]),
+        (ParagraphSpacing, &[500, 2020]),
+        (ContentWidth, &[500, 2020]),
+    ] {
+        if setting == LayoutPreset {
+            app.settings_show_page(SettingsPage::Appearance);
+        }
+        show(&mut app, setting);
+        for &ms in times {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("workspace-{setting:?}-{ms}"));
+        }
+        match &app.settings.preview.as_ref().unwrap().scene {
+            Scene::Workspace(WorkspaceSample::Sort { positions, .. }) => {
+                assert_eq!(*positions, [2, 0, 1])
+            }
+            Scene::Workspace(WorkspaceSample::Filter { visible, .. }) => {
+                let expected = if setting == FilesExclude {
+                    [true, false, true, true]
+                } else {
+                    [true, true, false, true]
+                };
+                assert_eq!(*visible, expected);
+            }
+            Scene::Markdown(page) => {
+                let layout = page.layout.as_ref().unwrap();
+                assert_eq!(layout.blocks.len(), 2);
+                assert_eq!(
+                    layout.indent,
+                    if setting == FirstLineIndent { 2.0 } else { 0.0 }
+                );
+            }
+            _ => {}
+        }
+        assert!(app.hits.outline.is_empty() && app.overlays.context_menu.is_none());
+        app.cursor_left();
+    }
+    assert_eq!(app.config, before);
+    assert!(app.editor.active().is_none() && app.editor.workspace.is_none());
 }
 
 #[test]

@@ -289,7 +289,7 @@ fn draw_heading_list(
 }
 
 /// 绘制右上角的固定/取消固定按钮图标：使用置顶（`Pin`）图标，未固定为线条风格，固定为实心填充风格。
-fn draw_pin_icon(
+pub(in crate::view) fn draw_pin_icon(
     frame: &mut Frame<'_>,
     p: &Palette,
     center_pt: (f32, f32),

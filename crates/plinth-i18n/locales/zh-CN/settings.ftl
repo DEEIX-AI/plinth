@@ -834,6 +834,15 @@ settings-demo-tree-root = 旅行
 settings-demo-tree-child = 京都
 settings-demo-tree-note = 行程
 settings-demo-tree-map = 地图
+settings-demo-page = 雨停了，屋檐的水落在石阶上。远处传来车铃声，有人骑车穿过小巷。
+
+    推开窗，栀子花开了。
+settings-demo-shore = 海边手记
+settings-demo-tides = 潮汐
+settings-demo-tower = 灯塔
+settings-demo-shore-line = 清晨，沿海岸出发。
+settings-demo-tides-line = 退潮，礁石露出水面。
+settings-demo-tower-line = 天黑前，灯亮了。
 settings-demo-rename = 春游
 settings-demo-rename-to = 春游计划
 settings-demo-update-links = 更新引用链接？

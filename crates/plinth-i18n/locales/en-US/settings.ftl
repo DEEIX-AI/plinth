@@ -838,6 +838,15 @@ settings-demo-tree-root = Travel
 settings-demo-tree-child = Kyoto
 settings-demo-tree-note = Itinerary
 settings-demo-tree-map = Map
+settings-demo-page = The rain stopped. A bicycle bell rang down the lane.
+
+    I opened the window.
+settings-demo-shore = Coastal notes
+settings-demo-tides = Tides
+settings-demo-tower = Lighthouse
+settings-demo-shore-line = We set off at dawn.
+settings-demo-tides-line = The rocks emerged.
+settings-demo-tower-line = A light at dusk.
 settings-demo-rename = Spring
 settings-demo-rename-to = Spring trip
 settings-demo-update-links = Update links?

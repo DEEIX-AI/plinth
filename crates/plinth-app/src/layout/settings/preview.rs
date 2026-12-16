@@ -13,9 +13,11 @@ pub(crate) enum PreviewExample {
         start_ms: u64,
     },
     Markdown(&'static str),
+    Typography(&'static str),
     Code(&'static str),
     Clipboard(&'static str),
     Files,
+    Workspace,
     Bullets(&'static str),
     Link,
     Toolbar,
@@ -53,6 +55,17 @@ impl Setting {
                 Clipboard(t!("settings-demo-clipboard"))
             }
             Self::MarkdownLinkClick => Link,
+            Self::Outline
+            | Self::FileTreeSortOrder
+            | Self::FilesVisibility
+            | Self::FilesExclude
+            | Self::TreeMenuStyle
+            | Self::SidebarDensity
+            | Self::LayoutPreset
+            | Self::TabBarMode => Workspace,
+            Self::FirstLineIndent | Self::ParagraphSpacing | Self::ContentWidth => {
+                Typography(t!("settings-demo-page"))
+            }
             Self::MarkdownDropFileAction
             | Self::CompactFolders
             | Self::HideMarkdownExt
@@ -169,6 +182,11 @@ impl SettingsLayout {
             Setting::MarkdownBulletMarker => 104.0,
             Setting::CompactFolders | Setting::MarkdownDropFileAction => 138.0,
             Setting::HideMarkdownExt | Setting::AutoUpdateLinksOnRename => 124.0,
+            Setting::Outline | Setting::LayoutPreset => 168.0,
+            Setting::FileTreeSortOrder | Setting::SidebarDensity | Setting::TabBarMode => 144.0,
+            Setting::FilesVisibility | Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
+            Setting::FirstLineIndent | Setting::ParagraphSpacing => 154.0,
+            Setting::ContentWidth => 176.0,
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::ImageRelativePath
