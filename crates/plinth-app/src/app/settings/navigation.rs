@@ -179,6 +179,17 @@ impl App {
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
         self.clear_writing_preview();
+        if self.settings.font_subpage().is_some_and(|s| s.show_filters)
+            && let Some(panel) = self
+                .settings_layout()
+                .font_subpage_layout
+                .and_then(|s| s.panel)
+            && let Some(state) = self.settings.font_subpage_mut()
+        {
+            state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
+            self.request_redraw();
+            return;
+        }
         let (_, max) = self.settings_scroll_area();
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);

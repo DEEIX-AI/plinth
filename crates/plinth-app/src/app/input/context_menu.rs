@@ -14,6 +14,7 @@ use plinth_i18n::t;
 use plinth_render::Image;
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::app::settings::{FontFacet, FontFilter};
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
@@ -242,8 +243,10 @@ pub enum MenuCommand {
     /// Preset selected for editing in the Export Presets Manager subpage.
     ExportSubpagePreset(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
-    /// 字库筛选下拉项，None 仅清除这个维度。
-    FontFacet(FontFacet, Option<FontFilter>),
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTag(plinth_theme::font_catalog::FontTag, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    ResetFontTags,
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
@@ -664,8 +667,10 @@ impl MenuCommand {
             MenuCommand::Plugin(_) => "",
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
-            MenuCommand::FontFacet(_, Some(filter)) => filter.label(),
-            MenuCommand::FontFacet(_, None) => t!("settings-font-filter-any"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::FontTag(tag, _) => FontFilter::Tag(tag).label(),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::ResetFontTags => t!("settings-font-tags-reset"),
             MenuCommand::FontDefault => t!("settings-font-default"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
@@ -983,7 +988,9 @@ pub enum MenuTarget {
     /// Preset selector dropdown inside the Export Presets Manager subpage.
     ExportSubpagePreset,
     SettingsLanguage,
-    FontFacet(FontFacet),
+    /// 以字族键而非可变化的行号定位，避免后台下载改变排序后改错字体。
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTags(String, Vec<plinth_theme::font_catalog::FontTag>),
     OpenFolderMode,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,

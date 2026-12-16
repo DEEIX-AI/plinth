@@ -9,6 +9,7 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
         localized_name: None,
         aliases: Vec::new(),
         monospace: false,
+        pixel_grid: false,
         serif: false,
         system: false,
         latin: true,
@@ -35,6 +36,7 @@ fn font_family_matches_localized_aliases_and_normalized_queries() {
         localized_name: Some("思源黑体".to_owned()),
         aliases: vec!["SourceHanSansSC-Regular".to_owned()],
         monospace: false,
+        pixel_grid: false,
         serif: false,
         system: false,
         latin: true,
@@ -141,5 +143,25 @@ fn coverage_handles_gaps_and_non_bmp_characters() {
     }
     for c in ['0', 'E', '汉', char::MAX] {
         assert!(!coverage.contains(c));
+    }
+}
+
+#[test]
+fn pixel_grid_is_independent_of_family_name_and_fixed_pitch() {
+    for family in installed_fonts().iter() {
+        if family.matches_name("Departure Mono") {
+            assert!(family.pixel_grid);
+        } else if [
+            "Menlo",
+            "Monaco",
+            "SF Mono",
+            "JetBrains Mono",
+            "Courier New",
+        ]
+        .iter()
+        .any(|name| family.matches_name(name))
+        {
+            assert!(!family.pixel_grid, "{}", family.name);
+        }
     }
 }

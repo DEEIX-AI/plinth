@@ -2,6 +2,8 @@
 //! Plinth 私有字库。目录随应用发布，只有点击下载才访问上游。
 use std::collections::BTreeMap;
 
+pub(crate) mod advice;
+
 use crate::app::settings::FontFilter;
 use plinth_render::FontFamily;
 
@@ -78,6 +80,7 @@ pub(crate) enum Managed {
 /// 所有窗口共享同一份下载进度。关闭设置窗口不会丢弃后台任务的结果。
 #[derive(Default, Debug)]
 pub(crate) struct Library {
+    pub tag_edits: advice::TagEdits,
     pub imported: BTreeMap<String, FontFamily>,
     pub importing: bool,
     pub installed: BTreeMap<usize, FontFamily>,
@@ -86,10 +89,6 @@ pub(crate) struct Library {
 
 impl Library {
     // 只按已注册的字族名查找私有副本，避免别名命中同名的其他字体。
-    pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.imported.is_empty()
-    }
-
     pub fn owns(&self, family: &str) -> bool {
         self.imported.contains_key(family) || self.installed.values().any(|f| f.name == family)
     }
@@ -113,8 +112,19 @@ impl Library {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Library {
+    pub fn edit_tags(
+        &mut self,
+        family: &str,
+        change: Option<(plinth_theme::font_catalog::FontTag, bool)>,
+    ) -> Result<(), Failure> {
+        let dir = storage::directory().ok_or(Failure::Disk)?;
+        self.tag_edits = storage::save_tag_edit(&dir, family, change)?;
+        Ok(())
+    }
+
     pub fn restore(&mut self) {
         if let Some(dir) = storage::directory() {
+            self.tag_edits = storage::read_tag_edits(&dir).unwrap_or_default();
             self.imported = imports::restore(&dir)
                 .into_iter()
                 .map(|f| (f.name.clone(), f))

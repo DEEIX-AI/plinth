@@ -1,6 +1,7 @@
 //! GUI 无关的 Plinth 主题数据、配色推导与排版样式。
 
 mod draft;
+pub mod font_catalog;
 pub mod generator;
 mod interaction;
 mod manifest;

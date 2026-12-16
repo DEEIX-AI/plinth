@@ -250,6 +250,8 @@ impl App {
             // 可点击控件上显示手形，其余位置显示箭头。
             let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
             let icon = match self.settings_part_at(x, y) {
+                _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
+                Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
                 Some(SettingsPart::Field(s))
                     if matches!(s.control(), SettingControl::Font | SettingControl::Text)
                         || s.stepper_editable()
@@ -333,10 +335,7 @@ impl App {
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_)
-                    | SettingsPart::FontChainToggle
                     | SettingsPart::FontChainReset
-                    | SettingsPart::FontChainUp(_)
-                    | SettingsPart::FontChainDown(_)
                     | SettingsPart::FontChainRemove(_)
                     | SettingsPart::FontSampleClear
                     | SettingsPart::FontFacet(_)

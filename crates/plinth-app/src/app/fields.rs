@@ -80,6 +80,13 @@ impl App {
 
     /// 修改当前输入框；`edit` 返回文字是否发生变化，变化时同步依赖该文字的状态。
     pub(super) fn edit_field(&mut self, edit: impl FnOnce(&mut TextField) -> bool) {
+        let sample_height = if self.focus == Focus::FontSample {
+            self.settings
+                .font_subpage()
+                .map(crate::layout::FontSubpageLayout::row_height)
+        } else {
+            None
+        };
         let Some(field) = self.focused_field() else {
             return;
         };
@@ -122,10 +129,15 @@ impl App {
                         if !search {
                             sub.limit_sample();
                         }
-                        // 普通试排仅改变行内文字，保留正在比较的字体位置。
+                        // 默认样文有附加字符行。切换时保留列表顶端的字族和行内位置。
                         if search || sub.filters.active(super::settings::FontFilter::Complete) {
-                            sub.chain_return_scroll = None;
                             self.settings.scroll = 0.0;
+                        } else if let Some(old) = sample_height {
+                            let height = crate::layout::FontSubpageLayout::row_height(sub);
+                            if height != old {
+                                self.settings.scroll = (self.settings.scroll * height / old)
+                                    .min(self.settings_scroll_area().1);
+                            }
                         }
                     }
                 }

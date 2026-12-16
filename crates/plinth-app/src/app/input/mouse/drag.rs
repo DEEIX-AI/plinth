@@ -118,6 +118,26 @@ impl App {
                     self.drag_settings_scrollbar(y, grab);
                     true
                 }
+                Drag::FontChain { .. } => {
+                    if let Some(layout) = self.settings_layout().font_subpage_layout
+                        && let Some(sub) = self.settings.font_subpage_mut()
+                    {
+                        let r = layout.chain_card;
+                        if layout.drop_index(x, y).is_some() {
+                            let dy = if y < r.y + 10. {
+                                -8.
+                            } else if y > r.bottom() - 10. {
+                                8.
+                            } else {
+                                0.
+                            };
+                            sub.chain_scroll =
+                                (layout.chain_offset + dy).clamp(0., layout.chain_max_scroll);
+                        }
+                    }
+                    self.request_redraw();
+                    true
+                }
                 Drag::SettingsCard { grab } => {
                     self.drag_settings_card(x, y, grab);
                     true
@@ -476,6 +496,7 @@ impl App {
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None
+            | Drag::FontChain { .. }
             | Drag::SettingsCard { .. }
             | Drag::SidebarTransparency { .. }
             | Drag::StudioColorPicker { .. } => {}

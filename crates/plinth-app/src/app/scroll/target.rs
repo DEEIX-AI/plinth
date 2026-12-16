@@ -176,8 +176,18 @@ impl App {
                 self.pointer.mouse = mouse;
             }
             ScrollTarget::Settings(true) => {
-                let in_source_editor = self
-                    .settings_layout()
+                let layout = self.settings_layout();
+                if let Some(fonts) = &layout.font_subpage_layout
+                    && fonts.panel.is_none()
+                    && fonts.chain_max_scroll > 0.
+                    && fonts.chain_card.contains(x, y)
+                    && let Some(sub) = self.settings.font_subpage_mut()
+                {
+                    sub.chain_scroll = (fonts.chain_offset - dy).clamp(0., fonts.chain_max_scroll);
+                    self.request_redraw();
+                    return;
+                }
+                let in_source_editor = layout
                     .theme_studio_layout
                     .as_ref()
                     .and_then(|s| s.source_editor_rect())

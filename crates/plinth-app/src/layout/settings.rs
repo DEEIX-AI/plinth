@@ -31,7 +31,7 @@ pub use catalog::{
 };
 pub(crate) use catalog::{OPEN_FOLDER_OPTIONS, language_label, open_folder_label};
 pub use controls::*;
-pub use fonts::FontSubpageLayout;
+pub use fonts::{FontPanel, FontSubpageLayout};
 pub(crate) use geometry::SettingsMeasure;
 #[allow(unused_imports)]
 pub use geometry::{

@@ -1,5 +1,6 @@
 //! 全量本地字库的候选筛选与中西文搭配组合池构建。
 
+use crate::font_catalog::{self, FontTag};
 use std::collections::HashMap;
 
 /// 传入随机生成器的本地已安装字体特征描述。
@@ -13,6 +14,8 @@ pub struct FontCandidate<'a> {
     pub cjk: bool,
     /// 是否为等宽字体。
     pub monospace: bool,
+    /// 已解析的代码字体优先级。None 不参与代码搭配，数值越小越优先。
+    pub code_rank: Option<usize>,
     /// 是否包含基本拉丁字形。
     pub latin: bool,
 }
@@ -61,7 +64,11 @@ pub(super) fn candidates_from_names<'a>(names: &[&'a str]) -> Vec<FontCandidate<
         .iter()
         .map(|&name| {
             let lower = name.to_ascii_lowercase();
-            let monospace = lower.contains("mono")
+            let code_rank = font_catalog::find(&[font_catalog::key(name)])
+                .filter(|(_, tags)| tags.contains(&FontTag::Code))
+                .map(|(rank, _)| rank);
+            let monospace = code_rank.is_some()
+                || lower.contains("mono")
                 || lower.contains("code")
                 || lower.contains("menlo")
                 || lower.contains("consolas")
@@ -83,6 +90,7 @@ pub(super) fn candidates_from_names<'a>(names: &[&'a str]) -> Vec<FontCandidate<
                 localized_name: None,
                 cjk,
                 monospace,
+                code_rank,
                 latin: true,
             }
         })
@@ -198,28 +206,21 @@ pub(super) fn pairings(
         &["LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "Xingkai SC"],
         &available,
     );
-    let mut mono_fonts = pick_installed(
-        &[
-            "Maple Mono",
-            "MonoLisa",
-            "JetBrains Mono",
-            "SF Mono",
-            "Menlo",
-            "Fira Code",
-            "Cascadia Code",
-            "Departure Mono",
-            "Consolas",
-            "Monaco",
-            "DejaVu Sans Mono",
-        ],
-        &available,
-    );
+    // 使用调用方已经解析的分类，避免按名字二次筛选时丢掉别名或用户校正。
+    let mut coding = safe_installed
+        .iter()
+        .filter(|f| f.latin && f.monospace)
+        .filter_map(|f| f.code_rank.map(|rank| (rank, f.name)))
+        .collect::<Vec<_>>();
+    coding.sort_unstable();
+    coding.dedup();
+    let mono_fonts: Vec<_> = coding
+        .into_iter()
+        .map(|(_, name)| name.to_owned())
+        .collect();
 
     // 全字库仍可供手选。自动搭配仅采用已知适合长文的字体，避免误取符号、展示或花体字。
     for cand in safe_installed.iter().filter(|_| preferred.is_none()) {
-        if cand.monospace && !mono_fonts.iter().any(|f| f == cand.name) && mono_fonts.len() < 12 {
-            mono_fonts.push(cand.name.to_owned());
-        }
         if cand.cjk && cand.latin && !cand.monospace {
             let lower = cand.name.to_ascii_lowercase();
             let looks_serif =
