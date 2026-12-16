@@ -368,14 +368,7 @@ pub(in crate::view) fn draw_caret(
     let preedit = app.preedit_at(Focus::Editor);
 
     if preedit.is_empty() {
-        let scroll = app.editor.active().map_or((0.0, 0.0), |doc| {
-            (
-                doc.scroll_x,
-                (doc.scroll_line * app.fonts.line_height as f64) as f32,
-            )
-        });
-        let (gx, gy, _) = app.glide_caret((x, y, app.fonts.line_height), scroll, false);
-        caret_bar(app, frame, gx, gy, clip);
+        caret_bar(app, frame, x, y, clip);
         return Rect::new(x, y, 2.0, app.fonts.line_height);
     }
 

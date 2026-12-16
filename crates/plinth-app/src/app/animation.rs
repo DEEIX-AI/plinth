@@ -74,12 +74,6 @@ pub(crate) const LIBRARY_ENTER_ANIMATION: Duration = Duration::from_millis(360);
 pub(crate) const LIBRARY_EXIT_ANIMATION: Duration = Duration::from_millis(340);
 /// 笔记库同级切换目录或从笔记返回目录时的过渡时长。
 pub(crate) const LIBRARY_SWITCH_ANIMATION: Duration = Duration::from_millis(280);
-/// 编辑器主光标（硬件/软件）位置平滑插值的时间常数（秒）：指数衰减约 0.036s 带来跟手而不拖沓的滑动感。
-pub(crate) const CARET_GLIDE_TAU: f32 = 0.036;
-/// 主光标位移超过此阈值（逻辑像素）时直接瞬移，避免跨屏跳转时长时间滑行。
-const CARET_GLIDE_SNAP_DIST: f32 = 640.0;
-/// 主光标距离目标小于此阈值（逻辑像素）时吸附到终点并结束滑动。
-const CARET_GLIDE_SETTLE_EPS: f32 = 0.2;
 /// 菜单及快速打开面板高亮选中条滑动的过渡时长（附带首帧 25% 前导跃迁）。
 pub(super) const MENU_PILL_GLIDE: Duration = Duration::from_millis(100);
 
@@ -430,15 +424,6 @@ impl App {
             }
             self.motion.popup_pill.set(pill);
         }
-        if !self.animations_on()
-            || self.focus != Focus::Editor
-            || !self.ime.preedit.is_empty()
-            || !self.window.focused
-        {
-            let mut caret = self.motion.caret_glide.get();
-            caret.reset();
-            self.motion.caret_glide.set(caret);
-        }
         self.show_update_notice();
         self.tabs.slides.retain(|s| !s.done());
         self.tabs.closing.retain(|g| !g.clock.done());
@@ -482,10 +467,8 @@ impl App {
         self.frame.next_frame = Some(started + self.frame.frame_interval);
     }
 
-    /// 是否存在除主光标滑行之外的动画正在进行。
-    ///
-    /// 拆分此方法使仅主光标在滑行时 macOS 硬件 `CALayer` 光标层仍可保持启用。
-    pub(crate) fn non_caret_animating(&self) -> bool {
+    /// 是否有动画正在进行，包括滚动条的淡入、淡出与变色。
+    pub(crate) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
             || (self
@@ -558,34 +541,6 @@ impl App {
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
-    }
-
-    /// 是否有动画正在进行，包括滚动条的淡入、淡出、变色与主光标滑行。
-    pub(crate) fn animating(&self) -> bool {
-        self.non_caret_animating() || self.motion.caret_glide.get().is_gliding()
-    }
-
-    /// 步进并返回平滑插值后的主光标矩形参数 `(x, y, h)`（逻辑像素）。
-    pub(crate) fn glide_caret(
-        &self,
-        target: (f32, f32, f32),
-        scroll: (f32, f32),
-        live: bool,
-    ) -> (f32, f32, f32) {
-        let animate = self.animations_on() && self.ime.preedit.is_empty();
-        let doc = self.editor.active().map(|d| d.id);
-        let pane = self.editor.panes.focused.0 as usize;
-        let win = (self.layout.window.w, self.layout.window.h);
-        let mut glide = self.motion.caret_glide.get();
-        let out = glide.step(
-            target,
-            scroll,
-            (doc, pane, live, win),
-            animate,
-            Instant::now(),
-        );
-        self.motion.caret_glide.set(glide);
-        out
     }
 }
 
@@ -733,126 +688,12 @@ pub(crate) struct Motions {
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
     /// 外部唤起跳转定位时目标行的脉冲高亮（`(文档 ID, 0-based 行号, 时钟)`）。
     pub(crate) jump_pulse: Option<(DocumentId, usize, Clock)>,
-    /// 编辑器主光标（纯文本与所见即所得预览共用）的平滑滑行插值状态。
-    pub(crate) caret_glide: std::cell::Cell<CaretGlide>,
     /// 快速打开（`⌘P`）选中高亮条的平滑滑动状态。
     pub(crate) picker_pill: std::cell::Cell<MenuPillGlide>,
     /// 窗口内菜单选中/悬停高亮条的平滑滑动状态。
     pub(crate) popup_pill: std::cell::Cell<MenuPillGlide>,
     /// 侧栏文件树/文档列表当前选中高亮条的平滑滑动状态。
     pub(crate) sidebar_pill: std::cell::Cell<MenuPillGlide>,
-}
-
-/// 编辑器主光标位置与高度的指数平滑状态。
-///
-/// 采用 `tau = 0.036s` 的指数插值，并在文档/窗格切换、跨屏跳转（`> 640px`）、调整窗口大小、
-/// 输入法组字或关闭动画时直接吸附；滚轮滚动视口时会先按视口滚动量补偿当前坐标，避免拖影。
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct CaretGlide {
-    active: bool,
-    gliding: bool,
-    doc: Option<plinth_editor::DocumentId>,
-    pane: usize,
-    live: bool,
-    window_size: (f32, f32),
-    scroll: (f32, f32),
-    cur: (f32, f32, f32),
-    target: (f32, f32, f32),
-    last_step: Option<Instant>,
-}
-
-impl CaretGlide {
-    /// 光标当前是否仍在向目标滑行。
-    pub(crate) fn is_gliding(&self) -> bool {
-        self.gliding
-    }
-
-    /// 清除平滑状态，下次绘制时直接吸附到新位置。
-    pub(crate) fn reset(&mut self) {
-        self.active = false;
-        self.gliding = false;
-        self.last_step = None;
-    }
-
-    /// 按当前目标位置 `target = (x, y, h)`、视口滚动量 `scroll` 与上下文推进一帧插值。
-    pub(crate) fn step(
-        &mut self,
-        target: (f32, f32, f32),
-        scroll: (f32, f32),
-        context: (Option<plinth_editor::DocumentId>, usize, bool, (f32, f32)),
-        animate: bool,
-        now: Instant,
-    ) -> (f32, f32, f32) {
-        let (doc, pane, live, window_size) = context;
-        let same_context = self.active
-            && self.doc == doc
-            && self.pane == pane
-            && self.live == live
-            && (self.window_size.0 - window_size.0).abs() < 0.5
-            && (self.window_size.1 - window_size.1).abs() < 0.5;
-        if !animate || !same_context {
-            self.active = true;
-            self.gliding = false;
-            self.doc = doc;
-            self.pane = pane;
-            self.live = live;
-            self.window_size = window_size;
-            self.scroll = scroll;
-            self.cur = target;
-            self.target = target;
-            self.last_step = Some(now);
-            return target;
-        }
-
-        // 先扣除本帧视口滚动位移，确保滚动页面时光标紧贴所在文本行。
-        let dsx = scroll.0 - self.scroll.0;
-        let dsy = scroll.1 - self.scroll.1;
-        self.cur.0 -= dsx;
-        self.cur.1 -= dsy;
-        self.scroll = scroll;
-
-        let dx = target.0 - self.cur.0;
-        let dy = target.1 - self.cur.1;
-        let dh = target.2 - self.cur.2;
-        if dx.hypot(dy) > CARET_GLIDE_SNAP_DIST
-            || (dx.abs() < CARET_GLIDE_SETTLE_EPS
-                && dy.abs() < CARET_GLIDE_SETTLE_EPS
-                && dh.abs() < CARET_GLIDE_SETTLE_EPS)
-        {
-            self.cur = target;
-            self.target = target;
-            self.gliding = false;
-            self.last_step = Some(now);
-            return target;
-        }
-
-        let dt = self
-            .last_step
-            .map_or(1.0 / 60.0, |prev| {
-                now.saturating_duration_since(prev).as_secs_f32()
-            })
-            .clamp(1.0 / 240.0, 0.05);
-        let alpha = 1.0 - (-dt / CARET_GLIDE_TAU).exp();
-        self.cur = (
-            self.cur.0 + dx * alpha,
-            self.cur.1 + dy * alpha,
-            self.cur.2 + dh * alpha,
-        );
-        self.target = target;
-        self.last_step = Some(now);
-
-        let rx = (target.0 - self.cur.0).abs();
-        let ry = (target.1 - self.cur.1).abs();
-        let rh = (target.2 - self.cur.2).abs();
-        if rx < CARET_GLIDE_SETTLE_EPS && ry < CARET_GLIDE_SETTLE_EPS && rh < CARET_GLIDE_SETTLE_EPS
-        {
-            self.cur = target;
-            self.gliding = false;
-        } else {
-            self.gliding = true;
-        }
-        self.cur
-    }
 }
 
 /// 菜单与快速打开列表选中高亮条的平滑纵向滑动状态（含首帧 25% 前导跃迁）。

@@ -3,6 +3,39 @@
 use super::*;
 
 #[test]
+fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
+    let (mut app, _dir) = live_doc("caret-first-frame", "第一段正文\n\n第二段正文\n");
+    app.config.ui_animations = Some(true);
+    app.window.focused = true;
+    app.focus = Focus::Editor;
+    let mut base = app.palette.base;
+    base.caret = plinth_render::Color::hex(0xff00ff);
+    app.palette =
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+
+    for mode in [PreviewMode::Preview, PreviewMode::Source] {
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        for pos in [3, 11, 1] {
+            app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(pos);
+            app.blink.visible = true;
+            paint_once(&mut app);
+
+            // 第一帧画出的光标应与输入法候选框锚点重合，不能还在旧位置与目标之间。
+            let caret = app.ime.cursor.unwrap();
+            let x = (caret.x.round() * SCALE) as usize;
+            let y = ((caret.y + caret.h / 2.0) * SCALE) as usize;
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            assert_eq!(
+                image.pixels[y * image.width as usize + x],
+                0xffff00ff,
+                "{mode:?} {pos}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_caret_paragraph_keeps_its_look() {
     use winit::keyboard::{Key, NamedKey};
 
