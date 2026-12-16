@@ -1,7 +1,9 @@
 //! 字库筛选的维度与本机字族索引。只有字形覆盖来自字符映射，场景与风格是选字建议。
+use crate::font_library::advice::{Advice, TagEdits};
 use crate::layout::Setting;
 use plinth_i18n::t;
 use plinth_render::FontFamily;
+use plinth_theme::font_catalog::FontTag::{self, *};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontFacet {
@@ -48,8 +50,21 @@ impl FontFacet {
             ],
             Self::Shape => &[Sans, Serif],
             Self::Width => &[Monospace, Proportional],
-            Self::Usage => &[Interface, Reading, Heading, Code, Terminal],
-            Self::Style => &[Pixel, Hand, Round, Book, Geometric, Legible],
+            Self::Usage => &[
+                Tag(Interface),
+                Tag(Reading),
+                Tag(Heading),
+                Tag(Code),
+                Tag(Terminal),
+            ],
+            Self::Style => &[
+                Tag(Pixel),
+                Tag(Hand),
+                Tag(Round),
+                Tag(Book),
+                Tag(Geometric),
+                Tag(Legible),
+            ],
             Self::Source => &[System, Other],
         }
     }
@@ -68,17 +83,7 @@ pub enum FontFilter {
     Serif,
     Monospace,
     Proportional,
-    Interface,
-    Reading,
-    Heading,
-    Code,
-    Terminal,
-    Pixel,
-    Hand,
-    Round,
-    Book,
-    Geometric,
-    Legible,
+    Tag(FontTag),
     System,
     Other,
     Recommended,
@@ -100,17 +105,17 @@ impl FontFilter {
             Self::Serif => t!("settings-font-filter-serif"),
             Self::Monospace => t!("settings-font-filter-monospace"),
             Self::Proportional => t!("settings-font-filter-proportional"),
-            Self::Interface => t!("settings-font-filter-ui"),
-            Self::Reading => t!("settings-font-filter-reading"),
-            Self::Heading => t!("settings-font-filter-heading"),
-            Self::Code => t!("settings-font-filter-code"),
-            Self::Terminal => t!("settings-font-filter-terminal"),
-            Self::Pixel => t!("settings-font-filter-pixel"),
-            Self::Hand => t!("settings-font-filter-hand"),
-            Self::Round => t!("settings-font-filter-round"),
-            Self::Book => t!("settings-font-filter-book"),
-            Self::Geometric => t!("settings-font-filter-geo"),
-            Self::Legible => t!("settings-font-filter-legible"),
+            Self::Tag(Interface) => t!("settings-font-filter-ui"),
+            Self::Tag(Reading) => t!("settings-font-filter-reading"),
+            Self::Tag(Heading) => t!("settings-font-filter-heading"),
+            Self::Tag(Code) => t!("settings-font-filter-code"),
+            Self::Tag(Terminal) => t!("settings-font-filter-terminal"),
+            Self::Tag(Pixel) => t!("settings-font-filter-pixel"),
+            Self::Tag(Hand) => t!("settings-font-filter-hand"),
+            Self::Tag(Round) => t!("settings-font-filter-round"),
+            Self::Tag(Book) => t!("settings-font-filter-book"),
+            Self::Tag(Geometric) => t!("settings-font-filter-geo"),
+            Self::Tag(Legible) => t!("settings-font-filter-legible"),
             Self::System => t!("settings-font-filter-system"),
             Self::Other => t!("settings-font-filter-other"),
             Self::Recommended => t!("settings-font-filter-recommended"),
@@ -144,10 +149,6 @@ impl FontFilters {
         self.selected.contains(&filter)
     }
 
-    pub fn len(&self) -> usize {
-        self.selected.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.selected.is_empty()
     }
@@ -165,16 +166,8 @@ impl FontFilters {
         }
     }
 
-    pub(super) fn matches_package(
-        &self,
-        tags: &[FontFilter],
-        uses: &[FontFilter],
-        role: FontFilter,
-    ) -> bool {
-        self.selected.iter().all(|&f| match f {
-            FontFilter::Recommended => uses.contains(&role),
-            _ => tags.contains(&f) || uses.contains(&f),
-        })
+    pub(super) fn matches_tags(&self, profile: &Profile) -> bool {
+        self.selected.iter().all(|f| profile.tags.contains(f))
     }
 
     pub fn matches(&self, profile: &Profile, font: &FontFamily, sample: &str) -> bool {
@@ -215,16 +208,18 @@ pub fn missing_count(font: &FontFamily, sample: &str) -> usize {
 
 #[derive(Debug)]
 pub struct Profile {
-    tags: Vec<FontFilter>,
+    pub(super) tags: Vec<FontFilter>,
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    pub(super) family: String,
     pub rank: Option<usize>,
 }
 
-pub(super) fn role(setting: Setting) -> FontFilter {
-    use FontFilter::*;
+fn role(setting: Setting) -> FontTag {
     match setting {
         Setting::UiFont => Interface,
         Setting::HeadingFont => Heading,
-        Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont => Code,
+        Setting::TerminalFont => Terminal,
+        Setting::CodeFont | Setting::EditorFont => Code,
         _ => Reading,
     }
 }
@@ -253,7 +248,7 @@ impl Profile {
             .find(|f| self.tags.contains(f))
     }
 
-    pub fn new(font: &FontFamily, setting: Setting) -> Self {
+    pub(super) fn new(font: &FontFamily, setting: Setting, edits: &TagEdits) -> Self {
         use FontFilter::*;
         let mut tags = vec![
             if font.system { System } else { Other },
@@ -270,86 +265,22 @@ impl Profile {
                 .filter(|(_, probe)| probe.chars().all(|c| font.covers(c)))
                 .map(|&(f, _)| f),
         );
-        let role = role(setting);
-        let mut rank = None;
-        let mut names = vec![key(&font.name)];
-        names.extend(
-            font.localized_name
-                .iter()
-                .chain(&font.aliases)
-                .map(|name| key(name)),
-        );
-        let pick = super::recommendations::find(&names);
-        if let Some((i, uses)) = pick {
-            tags.extend_from_slice(uses);
-            if uses.contains(&role) {
-                rank = Some(i);
-                tags.push(Recommended);
-            }
-        }
-        let includes = |parts: &[&str]| {
-            names
-                .iter()
-                .any(|name| parts.iter().any(|part| name.contains(part)))
-        };
-        if includes(&[
-            "pixel",
-            "zpix",
-            "像素",
-            "点阵",
-            "點陣",
-            "dotgothic",
-            "bitmap",
-            "unifont",
-            "pixeloid",
-        ]) || names.iter().any(|s| s == "silver")
-        {
-            tags.extend([Pixel, Heading]);
-        }
-        if includes(&[
-            "wenkai", "kaiti", "hand", "script", "chancery", "brush", "楷", "手写", "手寫", "行書",
-            "行书",
-        ]) {
-            tags.extend([Hand, Heading]);
-        }
-        if includes(&["rounded", "maru", "圆体", "圓體", "丸ゴ"]) {
-            tags.extend([Round, Heading]);
-        }
-        if includes(&["hyperlegible", "bizud", "opendyslexic"]) {
-            tags.push(Legible);
-        }
-        // 字宽是测量结果，用途是推荐。不能把所有等宽字体（如宋体或打字机体）都算进编程字体。
-        if includes(&[
-            "firacode",
-            "sourcecode",
-            "cascadiacode",
-            "coding",
-            "sarasamono",
-            "maplemono",
-            "jetbrainsmono",
-            "victormono",
-            "monaspace",
-            "commitmono",
-            "plemoljp",
-        ]) {
-            tags.push(Code);
-        }
-        if includes(&["terminal", "sarasaterm", "iosevka", "nerdfont"]) {
-            tags.extend([Code, Terminal]);
-        }
-        if pick.is_none() && !font.monospace && !tags.contains(&Pixel) && !tags.contains(&Hand) {
-            if font.serif {
-                tags.extend([Reading, Heading]);
-            } else if font.system {
-                tags.extend([Interface, Reading]);
-            }
-        }
-        Self { tags, rank }
+        Self::from_advice(tags, Advice::installed(font, edits), setting)
     }
-}
 
-pub(super) fn key(name: &str) -> String {
-    name.to_ascii_lowercase().replace([' ', '-', '_'], "")
+    pub(super) fn from_advice(mut tags: Vec<FontFilter>, advice: Advice, setting: Setting) -> Self {
+        let rank = advice.rank.filter(|_| advice.tags.contains(&role(setting)));
+        tags.extend(advice.tags.into_iter().map(FontFilter::Tag));
+        if rank.is_some() {
+            tags.push(FontFilter::Recommended);
+        }
+        Self {
+            tags,
+            rank,
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            family: advice.family,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -364,8 +295,8 @@ mod tests {
             Recommended,
             Serif,
             Monospace,
-            Pixel,
-            Code,
+            Tag(Pixel),
+            Tag(Code),
             Simplified,
             Complete,
         ] {
@@ -376,7 +307,7 @@ mod tests {
         assert_eq!(filters.selected(FontFacet::Shape), Some(Sans));
         assert!(!filters.active(Serif));
         assert!(filters.active(Monospace));
-        filters.toggle(Pixel);
+        filters.toggle(Tag(Pixel));
         assert!(filters.selected(FontFacet::Style).is_none());
         filters.toggle(All);
         assert!(filters.is_empty());
@@ -385,7 +316,7 @@ mod tests {
     #[test]
     fn font_library_recommendations_match_installed_names_and_sample_is_bounded() {
         use super::super::{FontSubpageState, SAMPLE_LIMIT};
-        let mut state = FontSubpageState::new(Setting::BodyFont, 0.0, None);
+        let mut state = FontSubpageState::new(Setting::BodyFont, 0.0, None, &TagEdits::new());
         state.sample.set_text(&"永".repeat(128));
         state.limit_sample();
         assert_eq!(state.specimen(), "永".repeat(SAMPLE_LIMIT));
@@ -393,9 +324,49 @@ mod tests {
             .iter()
             .filter(|f| f.matches_name("Menlo") || f.matches_name("JetBrains Mono"))
         {
-            assert!(Profile::new(font, Setting::CodeFont).rank.is_some());
-            assert!(Profile::new(font, Setting::BodyFont).rank.is_none());
+            assert!(
+                Profile::new(font, Setting::CodeFont, &TagEdits::new())
+                    .rank
+                    .is_some()
+            );
+            assert!(
+                Profile::new(font, Setting::BodyFont, &TagEdits::new())
+                    .rank
+                    .is_none()
+            );
             assert_eq!(missing_count(font, "漢漢字 A "), 2);
         }
+    }
+
+    #[test]
+    fn local_pixel_filters_combine_with_measured_coverage_and_user_edits() {
+        let fonts = plinth_render::installed_fonts();
+        let Some(mut font) = fonts
+            .iter()
+            .find(|f| PROBES[0].1.chars().all(|c| f.covers(c)))
+            .cloned()
+        else {
+            return;
+        };
+        font.name = "Departure Mono".into();
+        font.localized_name = None;
+        font.aliases.clear();
+        font.monospace = true;
+        let mut filters = FontFilters::default();
+        for f in [
+            FontFilter::Latin,
+            FontFilter::Monospace,
+            FontFilter::Tag(Pixel),
+            FontFilter::Tag(Code),
+        ] {
+            filters.toggle(f);
+        }
+        let profile = Profile::new(&font, Setting::CodeFont, &TagEdits::new());
+        assert!(filters.matches(&profile, &font, ""));
+        let edits = TagEdits::from([(profile.family.clone(), [(Pixel, false)].into())]);
+        let profile = Profile::new(&font, Setting::CodeFont, &edits);
+        assert!(!filters.matches(&profile, &font, ""));
+        filters.toggle(FontFilter::Tag(Pixel));
+        assert!(filters.matches(&profile, &font, ""));
     }
 }

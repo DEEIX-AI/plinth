@@ -26,6 +26,7 @@ fn all_64_light_and_dark_seeds_pass_strict_wcag_validation() {
             localized_name: None,
             cjk: false,
             monospace: false,
+            code_rank: None,
             latin: true,
         },
         FontCandidate {
@@ -33,6 +34,7 @@ fn all_64_light_and_dark_seeds_pass_strict_wcag_validation() {
             localized_name: Some("思源黑体"),
             cjk: true,
             monospace: false,
+            code_rank: None,
             latin: true,
         },
         FontCandidate {
@@ -40,6 +42,7 @@ fn all_64_light_and_dark_seeds_pass_strict_wcag_validation() {
             localized_name: None,
             cjk: false,
             monospace: true,
+            code_rank: Some(0),
             latin: true,
         },
         FontCandidate {
@@ -47,6 +50,7 @@ fn all_64_light_and_dark_seeds_pass_strict_wcag_validation() {
             localized_name: Some("霞鹜文楷"),
             cjk: true,
             monospace: false,
+            code_rank: None,
             latin: true,
         },
     ];
@@ -73,6 +77,7 @@ fn locking_individual_dimensions_preserves_locked_layers_across_rerolls() {
             localized_name: None,
             cjk: false,
             monospace: false,
+            code_rank: None,
             latin: true,
         },
         FontCandidate {
@@ -80,6 +85,7 @@ fn locking_individual_dimensions_preserves_locked_layers_across_rerolls() {
             localized_name: None,
             cjk: false,
             monospace: true,
+            code_rank: Some(0),
             latin: true,
         },
     ];
@@ -266,4 +272,12 @@ fn single_reroll_preserves_other_dimensions_and_all_locked_is_a_noop() {
         assert_eq!(old.palette.editor_bg, new.palette.editor_bg);
         assert_ne!(old.palette.accent, new.palette.accent);
     }
+}
+
+#[test]
+fn departure_is_available_for_code_but_never_suggested_for_prose() {
+    let fonts = ["Inter", "PingFang SC", "Departure Mono"];
+    let recipe = randomize(1, false, &ThemeLocks::default(), None, &fonts);
+    assert_eq!(recipe.draft.mono_font, ["Departure Mono"]);
+    assert_eq!(recipe.draft.body_font, ["Inter"]);
 }

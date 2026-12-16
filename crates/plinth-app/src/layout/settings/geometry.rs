@@ -104,13 +104,10 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
-    FontChainToggle,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
-    /// 字体二级页面：上移第 `usize` 项字体优先级。
-    FontChainUp(usize),
-    /// 字体二级页面：下移第 `usize` 项字体优先级。
-    FontChainDown(usize),
+    /// 拖动已选字体，松开后应用新的优先顺序。
+    FontChainDrag(usize),
     /// 字体二级页面：从降级链移除第 `usize` 项。
     FontChainRemove(usize),
     /// 字体二级页面：已安装字库搜索与自定义输入栏。

@@ -1,13 +1,14 @@
 //! 字体链与本机、在线、已下载字体。应用前用同一句样文比较常规体和回退字形。
 
 use plinth_i18n::t;
-use plinth_render::{Faux, FontKind, Frame, Rect, find_installed_family, installed_fonts};
+use plinth_render::{FontKind, Frame, Rect, find_installed_family, installed_fonts};
 
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
 use crate::app::settings::{FontFilter, FontTab, missing_count};
 use crate::icons::Direction;
+mod panel;
 use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
 
 pub(super) fn draw(
@@ -19,19 +20,23 @@ pub(super) fn draw(
     let chain = app.active_font_chain();
     let clip = sub.scroll_body;
     let caret = frame.within(sub.body, |frame| {
-        draw_chain_summary(app, frame, sub, &chain);
-        let caret = draw_catalog_section(app, frame, sub, sub.body);
-        frame.within(clip, |frame| {
-            if !sub.chain_rows.is_empty() {
-                draw_chain_section(app, frame, sub, &chain, clip);
-            }
-            if let Some(state) = app.settings.font_subpage() {
-                draw_catalog_rows(app, frame, sub, state, clip);
-            }
-        });
+        if !chain.is_empty() {
+            draw_chain_section(app, frame, sub, &chain);
+        }
+        let caret = draw_inputs(app, frame, sub);
+        panel::bar(app, frame, sub);
+        widgets::card_surface(frame, &app.palette, sub.catalog_card, sub.body);
+        if let Some(state) = app.settings.font_subpage() {
+            frame.within(clip, |frame| {
+                draw_catalog_rows(app, frame, sub, state, clip)
+            });
+        }
         caret
     });
-
+    if let Some(panel) = &sub.panel {
+        frame.within(sub.body, |frame| panel::draw(app, frame, sub, panel));
+        return None;
+    }
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
         ScrollArea::Settings,
@@ -43,190 +48,144 @@ pub(super) fn draw(
         let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
         frame.rounded(thumb, color, 2.0);
     }
-    caret.filter(|r| r.bottom() >= sub.body.y && r.y <= sub.body.bottom())
+    caret
 }
 
-fn draw_chain_summary(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, chain: &[String]) {
-    let p = &app.palette;
-    let rect = sub.chain_summary;
-    let clip = sub.body;
-    let left = rect.x + 6.0;
-    if chain.is_empty() {
+fn draw_inputs(app: &mut App, frame: &mut Frame<'_>, sub: &FontSubpageLayout) -> Option<Rect> {
+    let mut field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
+    let caret = widgets::search_field(
+        app,
+        frame,
+        &mut field,
+        widgets::SearchField {
+            palette: &app.palette,
+            rect: sub.search,
+            placeholder: if sub.tab == FontTab::Online {
+                t!("settings-font-online-search")
+            } else {
+                t!("settings-font-search-placeholder")
+            },
+            focused: app.focus == Focus::FontSearch,
+            clear: sub.search_clear,
+            trailing_limit: sub.search.right() - 8.,
+        },
+    );
+    app.settings.font_subpage_mut()?.search = field;
+    if sub.tab == FontTab::Online {
         let hint = truncate_end(
             frame,
-            match sub.tab {
-                FontTab::Online => t!("settings-font-online-summary"),
-                FontTab::Downloaded => t!("settings-font-downloaded-summary"),
-                FontTab::Local => t!("settings-font-chain-empty"),
-            },
+            t!("settings-font-online-hint"),
             app.fonts.ui_small,
-            rect.w - 12.0,
+            sub.sample.w,
         );
-        ui_text_small(frame, app, left, rect, &hint, p.text_muted, clip);
-        return;
-    }
-    let expanded = !sub.chain_rows.is_empty();
-    let hovered = widgets::hovered_rect(app, rect, clip, None);
-    let colors = p.controls().ghost.resolve(true, hovered, false);
-    frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
-    let action = if expanded {
-        t!("settings-font-chain-collapse")
+        ui_text_small(
+            frame,
+            app,
+            sub.sample.x,
+            sub.sample,
+            &hint,
+            app.palette.text_muted,
+            sub.body,
+        );
+        caret
     } else {
-        t!("settings-font-chain-manage")
-    };
-    let right = rect.right() - 22.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, action);
-    let caption = t!("settings-font-chain-count", count = chain.len().to_string());
-    let x = ui_text_small(frame, app, left, rect, &caption, p.text_muted, clip) + 10.0;
-    let joined = chain.join("  →  ");
-    let summary = truncate_end(
-        frame,
-        &joined,
-        app.fonts.ui_small,
-        (right - x - 12.0).max(0.0),
-    );
-    ui_text_small(frame, app, x, rect, &summary, colors.foreground, clip);
-    ui_text_small(frame, app, right, rect, action, colors.foreground, clip);
-    icons::chevron(
-        frame,
-        (rect.right() - 10.0, center(rect).1),
-        6.0,
-        if expanded {
-            Direction::Up
-        } else {
-            Direction::Down
-        },
-        colors.foreground,
-        clip,
-    );
+        draw_sample_field(app, frame, sub, sub.body).or(caret)
+    }
 }
 
-fn draw_chain_section(
-    app: &App,
-    frame: &mut Frame<'_>,
-    sub: &FontSubpageLayout,
-    chain: &[String],
-    clip: Rect,
-) {
+fn draw_chain_section(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, chain: &[String]) {
     let p = &app.palette;
-    frame.rect_clipped(sub.chain_card, widgets::canvas_bg(p), 0.0, clip);
-    let divider = widgets::row_divider(p);
-    for &sep in &sub.chain_separators {
-        frame.rect_clipped(sep, divider, 0.0, clip);
-    }
-
-    if sub.chain_preview.bottom() >= clip.y && sub.chain_preview.y <= clip.bottom() {
-        let (kind, size, bold) = match sub.setting {
-            Setting::UiFont => (FontKind::Ui, 14.0, false),
-            Setting::BodyFont => (FontKind::Body, 14.5, false),
-            Setting::HeadingFont => (FontKind::Heading, 16.0, true),
-            _ => (FontKind::Mono, 13.0, false),
-        };
-        let Some(state) = app.settings.font_subpage() else {
-            return;
-        };
-        let sample = state.specimen();
-        let preview_room =
-            (sub.reset_button.x - 12.0 - (sub.chain_preview.x + SETTINGS_INSET)).max(0.0);
-        let specimen_rect = Rect::new(
-            sub.chain_preview.x + SETTINGS_INSET,
-            sub.chain_preview.y,
-            preview_room,
-            sub.chain_preview.h,
-        );
-        let metrics = frame.metrics(kind, size);
-        let baseline = baseline_in(specimen_rect, metrics.ascent, metrics.descent);
-        let shown = ellipsize(frame, sample, size, specimen_rect.w);
-        frame.text_faux(
-            kind,
-            Faux {
-                bold,
-                italic: false,
-                weight: None,
-            },
-            size,
-            specimen_rect.x,
-            baseline,
-            &shown,
-            widgets::title_color(p),
-            specimen_rect.intersect(clip),
-        );
-
-        widgets::button_sized(
-            app,
-            frame,
-            sub.reset_button,
-            t!("settings-font-reset"),
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            true,
-            clip,
-        );
-    }
-
-    let len = chain.len();
-    for (i, (entry, row_layout)) in chain.iter().zip(&sub.chain_rows).enumerate() {
-        let row = row_layout.row;
-        if row.bottom() < clip.y || row.y > clip.bottom() {
+    let clip = sub.chain_card;
+    let header = sub.chain_header;
+    let title = truncate_end(
+        frame,
+        t!("settings-font-chain-order"),
+        app.fonts.ui_small,
+        (sub.reset_button.x - header.x - 12.).max(0.),
+    );
+    ui_text_small(
+        frame,
+        app,
+        header.x + 2.,
+        header,
+        &title,
+        p.text_muted,
+        sub.body,
+    );
+    widgets::button_sized(
+        app,
+        frame,
+        sub.reset_button,
+        t!("settings-font-reset"),
+        app.fonts.ui_small,
+        ButtonRole::Normal,
+        true,
+        sub.body,
+    );
+    widgets::card_surface(frame, p, clip, sub.body);
+    let fonts = installed_fonts();
+    let drag = app.font_chain_drag();
+    for (i, (entry, layout)) in chain.iter().zip(&sub.chain_rows).enumerate() {
+        let row = layout.row;
+        if row.bottom() <= clip.y || row.y >= clip.bottom() {
             continue;
         }
-        let rank_label = format!("#{}", i + 1);
-        let rank_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &rank_label) + 12.0;
-        let rank_rect = Rect::new(
-            row.x + SETTINGS_INSET,
-            row.y + (row.h - 20.0) / 2.0,
-            rank_w,
-            20.0,
-        );
-        draw_rank_pill(app, frame, rank_rect, &rank_label, i == 0, clip);
-
-        draw_chain_icon_btn(
-            app,
-            frame,
-            row_layout.up,
-            i > 0,
-            clip,
-            |frame, center, color, clip| {
-                icons::chevron(frame, center, 6.0, Direction::Up, color, clip);
-            },
-        );
-        draw_chain_icon_btn(
-            app,
-            frame,
-            row_layout.down,
-            i + 1 < len,
-            clip,
-            |frame, center, color, clip| {
-                icons::chevron(frame, center, 6.0, Direction::Down, color, clip);
-            },
-        );
-        draw_chain_icon_btn(
-            app,
-            frame,
-            row_layout.remove,
-            true,
-            clip,
-            |frame, center, color, clip| {
-                icons::close(frame, center, 6.0, color, clip);
-            },
-        );
-
-        let name_x = rank_rect.right() + 10.0;
-        let name_room = (row_layout.up.x - 10.0 - name_x).max(0.0);
-        let installed = installed_fonts();
-        let latin_name = find_installed_family(entry)
-            .and_then(|idx| installed.get(idx))
-            .is_none_or(|fam| fam.latin);
+        if i > 0 {
+            let sep = Rect::new(
+                row.x + SETTINGS_INSET,
+                row.y,
+                row.w - 2. * SETTINGS_INSET,
+                1.,
+            );
+            frame.rect_clipped(sep, widgets::row_divider(p), 0., clip);
+        }
+        if drag.is_some_and(|(from, _)| from == i) {
+            frame.rect_clipped(row.inset(3., 1.), p.accent.alpha(0.12), RADIUS_ROW, clip);
+        }
+        let font = find_installed_family(entry).and_then(|idx| fonts.get(idx));
+        let x = row.x + SETTINGS_INSET;
         draw_family_label(
             app,
             frame,
             entry,
-            latin_name,
-            name_x,
+            font.is_some_and(|f| f.latin),
+            x,
             row,
-            name_room,
+            (layout.remove.x - x - 6.).max(0.),
             widgets::title_color(p),
             clip,
         );
+        draw_chain_icon_btn(
+            app,
+            frame,
+            layout.remove,
+            true,
+            clip,
+            |frame, center, color, clip| {
+                icons::close(frame, center, 7., color, clip);
+            },
+        );
+        draw_chain_icon_btn(app, frame, layout.grip, chain.len() > 1, clip, icons::menu);
+    }
+    if let Some((from, (x, y))) = drag
+        && let Some(to) = sub.drop_index(x, y)
+        && from != to
+    {
+        let target = sub.chain_rows[to].row;
+        let line_y = if to < from {
+            target.y
+        } else {
+            target.bottom() - 2.
+        };
+        frame.rect_clipped(
+            Rect::new(clip.x + 8., line_y, clip.w - 16., 2.),
+            p.accent,
+            1.,
+            clip,
+        );
+    }
+    if let Some(thumb) = settings_thumb(clip, sub.chain_offset, sub.chain_max_scroll) {
+        frame.rounded(thumb, p.scrollbar, 2.);
     }
 }
 
@@ -278,205 +237,6 @@ fn draw_chain_icon_btn(
         p.text_muted
     };
     icon(frame, center(rect), color, clip);
-}
-
-fn draw_catalog_section(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    sub: &FontSubpageLayout,
-    clip: Rect,
-) -> Option<Rect> {
-    let p = &app.palette;
-    widgets::card_surface(frame, p, sub.catalog_card, clip);
-
-    let caret = if sub.empty_library {
-        None
-    } else {
-        let search_focused = app.focus == Focus::FontSearch;
-        let mut search_field = std::mem::take(&mut app.settings.font_subpage_mut()?.search);
-        let caret = widgets::search_field(
-            app,
-            frame,
-            &mut search_field,
-            widgets::SearchField {
-                palette: &app.palette,
-                rect: sub.search,
-                placeholder: if sub.tab == FontTab::Online {
-                    t!("settings-font-online-search")
-                } else {
-                    t!("settings-font-search-placeholder")
-                },
-                focused: search_focused,
-                clear: sub.search_clear,
-                trailing_limit: sub.search.right() - 8.0,
-            },
-        );
-        app.settings.font_subpage_mut()?.search = search_field;
-        let sample_caret = if sub.tab == FontTab::Online {
-            let hint = truncate_end(
-                frame,
-                t!("settings-font-online-hint"),
-                app.fonts.ui_small,
-                sub.sample.w,
-            );
-            ui_text_small(
-                frame,
-                app,
-                sub.sample.x,
-                sub.sample,
-                &hint,
-                app.palette.text_muted,
-                clip,
-            );
-            None
-        } else {
-            draw_sample_field(app, frame, sub, clip)
-        };
-        sample_caret.or(caret)
-    };
-    let state = app.settings.font_subpage()?;
-    draw_catalog_controls(app, frame, sub, state, clip);
-    frame.rect_clipped(
-        sub.catalog_toolbar_sep,
-        widgets::row_divider(&app.palette),
-        0.0,
-        clip,
-    );
-    caret
-}
-
-fn draw_catalog_controls(
-    app: &App,
-    frame: &mut Frame<'_>,
-    sub: &FontSubpageLayout,
-    state: &crate::app::settings::FontSubpageState,
-    clip: Rect,
-) {
-    let p = &app.palette;
-    let filters = &state.filters;
-    if !sub.tab_rects.is_empty() {
-        let labels = [
-            t!("settings-font-local"),
-            t!("settings-font-online"),
-            t!("settings-font-mine"),
-        ];
-        widgets::segmented_pills(
-            app,
-            frame,
-            sub.tab_track,
-            &sub.tab_rects,
-            &labels,
-            state.tab as usize,
-            None,
-            None,
-            clip,
-        );
-        let busy = app.link.shared.font_library.borrow().importing;
-        widgets::button_sized(
-            app,
-            frame,
-            sub.import,
-            if busy {
-                t!("settings-font-importing")
-            } else {
-                t!("settings-font-import")
-            },
-            app.fonts.ui_small,
-            ButtonRole::Normal,
-            !busy,
-            clip,
-        );
-    }
-    if let (Some(rect), Some(message)) = (
-        sub.custom_error_rect,
-        state
-            .custom_error
-            .as_deref()
-            .or(state.import_note.as_deref()),
-    ) {
-        let shown = ellipsize(frame, message, app.fonts.ui_small, rect.w);
-        ui_text_small(
-            frame,
-            app,
-            rect.x,
-            rect,
-            &shown,
-            if state.custom_error.is_some() {
-                p.error
-            } else {
-                p.text_muted
-            },
-            clip,
-        );
-    }
-    if sub.empty_library {
-        return;
-    }
-    let mut label = t!("settings-font-filters").to_owned();
-    if !filters.is_empty() {
-        label.push_str(&format!("  {}", filters.len()));
-    }
-    draw_filter(
-        app,
-        frame,
-        sub.filter_toggle,
-        &label,
-        state.show_filters || !filters.is_empty(),
-        Some(if state.show_filters {
-            Direction::Up
-        } else {
-            Direction::Down
-        }),
-        clip,
-    );
-    for &(facet, rect) in &sub.facet_rects {
-        let selection = filters.selected(facet);
-        let expanded = app.font_facet_open(facet);
-        let label = selection.map_or_else(|| facet.label(), FontFilter::label);
-        draw_filter(
-            app,
-            frame,
-            rect,
-            label,
-            selection.is_some() || expanded,
-            Some(if expanded {
-                Direction::Up
-            } else {
-                Direction::Down
-            }),
-            clip,
-        );
-    }
-    for &(filter, rect) in &sub.filter_rects {
-        draw_filter(
-            app,
-            frame,
-            rect,
-            filter.label(),
-            filters.active(filter),
-            None,
-            clip,
-        );
-    }
-    let count = t!(
-        "settings-font-results",
-        count = sub.catalog_rows.len().to_string()
-    );
-    ui_text_small(
-        frame,
-        app,
-        sub.count.x,
-        sub.count,
-        &count,
-        p.text_muted,
-        clip,
-    );
-    if sub.tab == FontTab::Local {
-        let hover = widgets::hovered_rect(app, sub.refresh, clip, None);
-        let colors = p.controls().ghost.resolve(true, hover, false);
-        frame.rect_clipped(sub.refresh, colors.background, RADIUS_ROW, clip);
-        icons::refresh(frame, center(sub.refresh), colors.foreground, clip);
-    }
 }
 
 fn size_label(bytes: u64) -> String {
@@ -616,13 +376,18 @@ fn draw_online_row(app: &App, frame: &mut Frame<'_>, index: usize, row: Rect, cl
         let message = truncate_end(frame, reason, app.fonts.ui_small, bottom.w);
         ui_text_small(frame, app, left, bottom, &message, p.error, clip);
     } else {
-        let uses = pkg.uses();
+        let uses = app
+            .settings
+            .font_subpage()
+            .into_iter()
+            .flat_map(|state| state.online_tags(index));
         let detail = pkg
             .tags
             .iter()
             .take(3)
             .filter(|&&f| f != FontFilter::Proportional)
-            .chain(uses.iter().take(2))
+            .copied()
+            .chain(uses.take(2))
             .map(|f| f.label())
             .collect::<Vec<_>>()
             .join("  ·  ");
@@ -722,7 +487,7 @@ fn draw_catalog_rows(
             row
         };
         let rank = app.active_font_chain_position(&family.name);
-        let hovered = widgets::hovered_rect(app, row, clip, None);
+        let hovered = !state.show_filters && widgets::hovered_rect(app, row, clip, None);
         if hovered {
             frame.rect_clipped(row, p.hover_fill(), RADIUS_ROW, clip);
         } else if rank.is_some() {
@@ -751,8 +516,10 @@ fn draw_catalog_rows(
         }
         let mut right = title.right();
         let sample = state.specimen();
-        let missing = missing_count(family, sample);
-        if missing > 0 && !state.sample.text().is_empty() {
+        if !state.show_charset()
+            && let missing = missing_count(family, sample)
+            && missing > 0
+        {
             let label = t!("settings-font-missing", count = missing.to_string());
             let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
             right -= width;
@@ -840,8 +607,16 @@ fn draw_catalog_rows(
             (Some(_), false) => icons::check(frame, point, 4.5, ink, clip),
             (None, _) => icons::plus(frame, point, 9.0, ink, clip),
         }
-        frame.text_family_with_fallback(
+        let role = match sub.setting {
+            Setting::UiFont => FontKind::Ui,
+            Setting::HeadingFont => FontKind::Heading,
+            Setting::BodyFont => FontKind::Body,
+            Setting::TerminalFont => FontKind::Terminal,
+            _ => FontKind::Mono,
+        };
+        frame.preview_family(
             &family.name,
+            role,
             size,
             area.x,
             baseline,
@@ -850,6 +625,37 @@ fn draw_catalog_rows(
             widgets::desc_color(p),
             area.intersect(clip),
         );
+        if state.show_charset() {
+            for (line, text) in crate::app::settings::FontSubpageState::CHARSET
+                .iter()
+                .enumerate()
+            {
+                let r = Rect::new(
+                    specimen.x,
+                    specimen.bottom() + 18. * line as f32,
+                    specimen.w,
+                    18.,
+                );
+                if r.bottom() <= clip.y || r.y >= clip.bottom() {
+                    continue;
+                }
+                let width = frame.measure_family(&family.name, app.fonts.ui_small, text);
+                let size = app.fonts.ui_small * (r.w / width.max(1.)).min(1.);
+                let metrics = frame.metrics(FontKind::Ui, size);
+                let baseline = baseline_in(r, metrics.ascent, metrics.descent);
+                frame.preview_family(
+                    &family.name,
+                    role,
+                    size,
+                    r.x,
+                    baseline,
+                    text,
+                    p.text,
+                    widgets::desc_color(p),
+                    r.intersect(clip),
+                );
+            }
+        }
     }
 }
 
@@ -914,7 +720,9 @@ fn draw_filter(
         .controls()
         .filter_button(active)
         .resolve(true, hovered, false);
-    frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
+    if direction.is_some() || active || hovered {
+        frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
+    }
     let trailing = if direction.is_some() { 18.0 } else { 8.0 };
     let room = (rect.w - trailing - 6.0).max(0.0);
     let shown = truncate_end(frame, label, app.fonts.ui_small, room);
@@ -963,7 +771,15 @@ fn draw_family_label(
     if use_family_font {
         let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
         let y = baseline_in(row, metrics.ascent, metrics.descent);
-        frame.text_family(family, app.fonts.ui, x, y, &shown, color, clip)
+        frame.text_family(
+            family,
+            app.fonts.ui,
+            x,
+            y,
+            &shown,
+            color,
+            clip.intersect(Rect::new(x, row.y, max_w, row.h)),
+        )
     } else {
         ui_text(frame, app, x, row, &shown, color, clip)
     }

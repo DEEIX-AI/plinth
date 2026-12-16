@@ -380,18 +380,15 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap(),
         SettingsPart::Close => layout.close,
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
-        SettingsPart::FontChainToggle => layout.font_subpage_layout.as_ref().unwrap().chain_summary,
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
-        SettingsPart::FontChainUp(i) => {
-            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].up
-        }
-        SettingsPart::FontChainDown(i) => {
-            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].down
+        SettingsPart::FontChainDrag(i) => {
+            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].grip
         }
         SettingsPart::FontChainRemove(i) => {
             layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].remove
         }
+        SettingsPart::FontFilters => layout.font_subpage_layout.as_ref().unwrap().filter_toggle,
         SettingsPart::FontSample => layout.font_subpage_layout.as_ref().unwrap().sample,
         SettingsPart::FontSampleClear => layout
             .font_subpage_layout
@@ -399,17 +396,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .sample_clear
             .unwrap(),
-        SettingsPart::FontFacet(facet) => {
-            layout
-                .font_subpage_layout
-                .as_ref()
-                .unwrap()
-                .facet_rects
-                .iter()
-                .find(|(f, _)| *f == facet)
-                .unwrap()
-                .1
-        }
         SettingsPart::FontCatalogSearch => layout.font_subpage_layout.as_ref().unwrap().search,
         SettingsPart::FontCatalogSearchClear => layout
             .font_subpage_layout
@@ -417,10 +403,26 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .search_clear
             .unwrap(),
-        SettingsPart::FontFilters => layout.font_subpage_layout.as_ref().unwrap().filter_toggle,
-        SettingsPart::FontImport => layout.font_subpage_layout.as_ref().unwrap().import,
-        SettingsPart::FontTab(tab) => {
-            layout.font_subpage_layout.as_ref().unwrap().tab_rects[tab as usize]
+        SettingsPart::FontImport
+        | SettingsPart::FontCatalogRefresh
+        | SettingsPart::FontCatalogFilter(_)
+        | SettingsPart::FontFacet(_)
+        | SettingsPart::FontTab(_) => {
+            let panel = layout
+                .font_subpage_layout
+                .as_ref()
+                .unwrap()
+                .panel
+                .as_ref()
+                .unwrap();
+            match part {
+                SettingsPart::FontImport => panel.import,
+                SettingsPart::FontCatalogRefresh => panel.refresh,
+                SettingsPart::FontCatalogFilter(crate::app::settings::FontFilter::All) => {
+                    panel.reset
+                }
+                _ => panel.chips.iter().find(|(p, _)| *p == part).unwrap().1,
+            }
         }
         SettingsPart::FontPackageAction(idx) => {
             let row = layout
@@ -433,18 +435,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 .unwrap()
                 .1;
             crate::layout::FontSubpageLayout::package_button(row)
-        }
-        SettingsPart::FontCatalogRefresh => layout.font_subpage_layout.as_ref().unwrap().refresh,
-        SettingsPart::FontCatalogFilter(f) => {
-            layout
-                .font_subpage_layout
-                .as_ref()
-                .unwrap()
-                .filter_rects
-                .iter()
-                .find(|(k, _)| *k == f)
-                .unwrap()
-                .1
         }
         SettingsPart::FontCatalogRow(idx) => {
             layout

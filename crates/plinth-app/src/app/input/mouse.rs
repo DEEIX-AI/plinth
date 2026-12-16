@@ -43,6 +43,22 @@ impl App {
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
         // 拖动标签时悬停目标被清除，松开后重新判断鼠标下方的部件。
+        if let Drag::FontChain { from } = self.pointer.drag {
+            if button == MouseButton::Left {
+                self.pointer.drag = Drag::None;
+                let (x, y) = self.pointer.mouse;
+                if let Some(to) = self
+                    .settings_layout()
+                    .font_subpage_layout
+                    .and_then(|sub| sub.drop_index(x, y))
+                {
+                    self.font_subpage_move(from, to);
+                }
+                self.update_cursor_icon();
+                self.request_redraw();
+            }
+            return;
+        }
         let was_tab = self.tab_dragging();
         self.pointer.drag_scrolled_at = None;
         if button == MouseButton::Left {
