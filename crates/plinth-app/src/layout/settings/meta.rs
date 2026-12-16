@@ -133,8 +133,7 @@ impl Setting {
             Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
-            Setting::Repository => "GitHub",
-            Setting::License => t!("settings-license"),
+            Setting::Documentation => t!("settings-documentation"),
             Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
             Setting::TerminalShell => t!("settings-terminal-shell"),
@@ -266,7 +265,6 @@ impl Setting {
             Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
-            Setting::Tribute => t!("settings-tribute"),
         }
     }
 
@@ -482,7 +480,6 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
-            Setting::Tribute => Some(t!("settings-tribute-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
@@ -713,14 +710,12 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version
-            | Setting::SyncStatusOverview
-            | Setting::SyncFormWorkspace
-            | Setting::Tribute => SettingControl::CopyValue,
+            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
+                SettingControl::CopyValue
+            }
             Setting::ReleaseNotes
             | Setting::Website
-            | Setting::Repository
-            | Setting::License
+            | Setting::Documentation
             | Setting::AgentInstallGuide => SettingControl::Link,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory

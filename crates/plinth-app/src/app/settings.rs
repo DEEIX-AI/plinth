@@ -816,11 +816,6 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
-        if setting == Setting::Tribute {
-            self.set_clipboard(t!("settings-tribute-value").to_owned(), false);
-            self.flash_done(t!("settings-copied"));
-            return;
-        }
         if setting == Setting::SyncFormWorkspace {
             let text = self.sync_form_workspace_label();
             self.set_clipboard(text, false);

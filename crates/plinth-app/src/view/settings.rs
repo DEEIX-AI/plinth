@@ -308,9 +308,17 @@ fn draw_nav_row(
     icons::with_emphasized(current, || match page {
         SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
         SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
+        SettingsPage::Interface => icons::ui(
+            frame,
+            icons::UiIcon::PanelLeft,
+            icon,
+            15.0,
+            icon_color,
+            layout.nav,
+        ),
         SettingsPage::Editor => icons::compose_new(frame, icon, icon_color, layout.nav),
         SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
-        SettingsPage::Workspace => icons::folder_small(frame, icon, icon_color, layout.nav),
+        SettingsPage::Files => icons::folder_small(frame, icon, icon_color, layout.nav),
         SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
         SettingsPage::Workspaces => icons::ui(
             frame,
@@ -613,6 +621,34 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    if row.setting == Setting::Version && !layout.searching {
+        let center = row.row.y + row.row.h / 2.0;
+        let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
+        super::workspace::start::draw_app_icon(frame, tile, clip);
+        let left = tile.right() + 14.0;
+        let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
+        let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
+        widgets::label_bold(
+            frame,
+            app,
+            app.fonts.ui + 7.0,
+            (left, title),
+            crate::layout::PRODUCT_NAME,
+            p.text,
+            clip,
+        );
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (left, subtitle),
+            &crate::layout::platform_label(),
+            p.text_muted,
+            clip,
+        );
+        draw_link(app, frame, row, clip);
+        return None;
+    }
     let dimmed = app.setting_dimmed(row.setting);
     let result_hovered = layout.searching
         && app.settings.preview.is_none()

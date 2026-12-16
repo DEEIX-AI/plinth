@@ -715,22 +715,15 @@ pub(crate) fn help_entries() -> Vec<DesktopEntry> {
     use DesktopEntry::{Divider, Link};
 
     vec![
-        Link(
-            t!("menu-quick-start"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "#get-started"),
-        ),
+        Link(t!("menu-quick-start"), crate::layout::documentation_url()),
         MarkdownReference.into(),
         ReleaseNotes.into(),
-        Link(t!("settings-website"), env!("CARGO_PKG_HOMEPAGE")),
+        Link(t!("settings-website"), crate::layout::website_url()),
         Link(
             t!("menu-report-issue"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose"),
         ),
         Divider,
-        Link(
-            t!("settings-license"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/LICENSE"),
-        ),
         Link(
             t!("menu-privacy"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),

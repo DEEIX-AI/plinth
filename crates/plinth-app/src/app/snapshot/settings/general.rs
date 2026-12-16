@@ -7,6 +7,59 @@ use super::*;
 use crate::plinth::{ExternalOpenPlan, Plinth};
 
 #[test]
+fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
+    for dark in [false, true] {
+        let mut app = blank_app(dark);
+        app.panels.sidebar.legacy_chrome = false;
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(800.0, 618.0, SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::About));
+        let layout = app.settings_layout();
+        assert_eq!(
+            layout
+                .rows
+                .iter()
+                .map(|row| row.setting)
+                .collect::<Vec<_>>(),
+            [
+                Setting::Version,
+                Setting::ReleaseNotes,
+                Setting::Website,
+                Setting::Documentation,
+            ]
+        );
+        assert_eq!(layout.max_scroll(), 0.0);
+        assert_eq!(Setting::CopyDiagnostics.page(), Some(SettingsPage::General));
+        assert!(Setting::found("诊断", app.settings_modules()).contains(&Setting::CopyDiagnostics));
+        assert!(
+            Setting::found("外观 动效", app.settings_modules()).contains(&Setting::UiAnimations)
+        );
+        for setting in [Setting::Website, Setting::Documentation] {
+            let url = crate::layout::about_link(setting).unwrap();
+            assert!(url.starts_with("https://plinthwrite.vercel.app/"));
+        }
+        shoot(&mut app, if dark { "about-dark" } else { "about-light" });
+        if !dark {
+            for (page, name) in [
+                (SettingsPage::Interface, "interface"),
+                (SettingsPage::Workspaces, "workspaces"),
+                (SettingsPage::Files, "files"),
+                (SettingsPage::General, "general"),
+                (SettingsPage::Appearance, "type"),
+            ] {
+                app.settings_show_page(page);
+                shoot(&mut app, name);
+            }
+        }
+    }
+}
+
+#[test]
 fn external_file_open_choice_and_plan_route_correctly() {
     let dir = search_folder("settings-external-open");
     let ws = dir.join("ws");
@@ -144,6 +197,7 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     assert!(!settings.switch_on(item));
     for enabled in [true, false] {
         let settings = plinth.app(key);
+        settings.settings_scroll_setting_into_view(item);
         paint(settings);
         click_part(settings, SettingsPart::Switch(item));
         assert_eq!(settings.switch_on(item), enabled);

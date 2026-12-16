@@ -216,12 +216,10 @@ fn draw_recent(
     }
 }
 
-fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, clip: Rect) {
-    let p = &app.palette;
-    let tile = Rect::new(x, y + 2.0, 40.0, 40.0);
+pub(in crate::view) fn draw_app_icon(frame: &mut Frame<'_>, tile: Rect, clip: Rect) {
     if let Some(pixels) = app_icon() {
         // icon.svg 在 1024×1024 画布内居中绘制 920×920 圆角底板（四周各有 52 透明边距）。
-        let inset = 40.0 * (52.0 / 920.0);
+        let inset = tile.w * (52.0 / 920.0);
         let icon_rect = Rect::new(
             tile.x - inset,
             tile.y - inset,
@@ -230,6 +228,12 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
         );
         frame.pixels_scaled(icon_rect, pixels.width, pixels.height, &pixels.rgba, clip);
     }
+}
+
+fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, clip: Rect) {
+    let p = &app.palette;
+    let tile = Rect::new(x, y + 2.0, 40.0, 40.0);
+    draw_app_icon(frame, tile, clip);
 
     let text_x = x + 54.0;
     let text_w = (w - 54.0).max(0.0);

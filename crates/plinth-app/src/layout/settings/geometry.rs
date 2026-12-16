@@ -104,7 +104,7 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
-    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
     /// 恢复动效总开关的系统偏好和各项默认值。
     MotionReset,
@@ -202,7 +202,7 @@ pub struct SettingsLayout {
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
     /// 不标出当前页。
     pub searching: bool,
-    /// 右侧顶部：「设置 › 外观」和关闭按钮。
+    /// 右侧顶部：「设置 › 主题与排版」和关闭按钮。
     pub header: Rect,
     /// 关闭按钮。
     pub close: Rect,
@@ -222,16 +222,16 @@ pub struct SettingsLayout {
     pub rows: Vec<SettingRow>,
     /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
     pub segments: Vec<(Setting, Vec<Rect>)>,
-    /// 外观页「主题」顶栏操作按钮的布局。
+    /// 主题与排版页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
     pub(crate) colorways: Option<themes::ColorwayParts>,
-    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
     /// 动效分组的恢复默认按钮。
     pub motion_reset: Option<Rect>,
-    /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
+    /// 界面与动效页「状态栏」标题右侧的「恢复默认」按钮。
     pub status_bar_reset: Option<Rect>,
-    /// 外观页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
+    /// 界面与动效页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
     pub status_bar_panel: super::status_bar::StatusBarPanelLayout,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
@@ -241,7 +241,7 @@ pub struct SettingsLayout {
     pub theme_studio: bool,
     /// 若处于通用表单或预设管理类二级详情页面，则为对应的入口设置项。
     pub detail_subpage: Option<Setting>,
-    /// 标题栏中可点击的「← 外观」返回按钮区域。
+    /// 标题栏中可点击的「← 主题与排版」返回按钮区域。
     pub subpage_back: Option<Rect>,
     /// 二级详情页顶部标题覆盖文字。
     pub subpage_title: Option<String>,
@@ -501,7 +501,7 @@ impl SettingsLayout {
                 (false, title) => title.map(str::to_owned),
             };
             if let Some(title) = heading {
-                let reset = if searching || source != SettingsPage::Appearance {
+                let reset = if searching {
                     None
                 } else if section.items.contains(&Setting::StatusBarMode) {
                     Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
@@ -598,9 +598,13 @@ impl SettingsLayout {
                 } else {
                     (control_rect(setting, row, editing, measure), None)
                 };
-                row.h = row_height(setting, row, control, &mut |text| {
-                    measure(SettingsMeasure::SmallText(text))
-                });
+                row.h = if setting == Setting::Version && !searching {
+                    88.0
+                } else {
+                    row_height(setting, row, control, &mut |text| {
+                        measure(SettingsMeasure::SmallText(text))
+                    })
+                };
                 let dy = (row.h - SETTINGS_ROW) / 2.0;
                 control.y += dy;
                 if let Some(mut segs) = seg_rects.take() {

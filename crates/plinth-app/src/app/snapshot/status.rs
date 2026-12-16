@@ -142,7 +142,7 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
 
     // 通过设置面板切换为 Bar（底部通栏）、开关芯片并点击「恢复默认」。
     app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
+    app.settings_show_page(SettingsPage::Interface);
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     // 此前开启了 AutoFade，故「恢复默认」此时可点击。
@@ -326,7 +326,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.run_menu_command(MenuCommand::StatusTextDirection(2));
     assert_eq!(app.markdown_text_direction(), TextDirection::Rtl);
 
-    // 5. Settings Appearance > Typography > TextDirection segmented control updates config.
+    // 5. Settings Themes & Type > Typography > TextDirection segmented control updates config.
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     app.settings_scroll_setting_into_view(Setting::TextDirection);

@@ -25,17 +25,17 @@ pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
     }
 }
 
-/// 外观页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
+/// 主题与排版页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
 pub const FONT_SIZE_OPTIONS: [f32; 6] = [12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
-/// 外观页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
+/// 主题与排版页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
 pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.0, 1.25, 1.375, 1.5, 1.625, 2.0];
 /// Markdown 正文的附加字间距（Tailwind v3 `tracking-*` 档位，em）。
 pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0.1];
-/// 外观页「内容宽度」的可选预设值（Tailwind v3 `container` 档位，逻辑像素）。
+/// 主题与排版页「内容宽度」的可选预设值（Tailwind v3 `container` 档位，逻辑像素）。
 pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
-/// 外观页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
+/// 主题与排版页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
 pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
-/// 外观页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭）。
+/// 主题与排版页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭）。
 pub const FIRST_LINE_INDENT_OPTIONS: [u8; 4] = [0, 1, 2, 4];
 
 const FONT_SIZE_TIER_LABELS: [Label; 6] = [
@@ -259,13 +259,13 @@ pub enum Setting {
     DeveloperMode,
     RemoteImages,
     UiZoom,
-    /// 外观 → 界面：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
+    /// 界面与动效 → 状态栏：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
     StatusBarMode,
-    /// 外观 → 状态栏：有选中文字时显示“已选 / 总数”。
+    /// 界面与动效 → 状态栏：有选中文字时显示“已选 / 总数”。
     StatusBarShowSelection,
-    /// 外观 → 状态栏：悬浮胶囊闲置时自动淡出。
+    /// 界面与动效 → 状态栏：悬浮胶囊闲置时自动淡出。
     StatusBarAutoFade,
-    /// 外观 → 排版：正文段落方向与块级 RTL 镜像。
+    /// 主题与排版 → 排版：正文段落方向与块级 RTL 镜像。
     TextDirection,
     /// 主区域的表面样式。
     EditorSurface,
@@ -442,10 +442,8 @@ pub enum Setting {
     ReleaseNotes,
     /// 「关于」页的官网链接。
     Website,
-    /// 「关于」页的源代码仓库（GitHub）链接。
-    Repository,
-    /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
-    License,
+    /// 在线使用文档。
+    Documentation,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
     /// 终端面板的位置：编辑区下方或右侧。
@@ -504,15 +502,15 @@ pub enum Setting {
     ExternalFileOpen,
     /// 通用页（macOS）：关闭最后一个窗口时退出应用。
     QuitOnLastWindowClose,
-    /// 外观页：状态栏和统计弹窗的字数统计单位。
+    /// 界面与动效页：状态栏和统计弹窗的字数统计单位。
     WordCountUnit,
-    /// 外观页：界面过渡与微交互动效开关。
+    /// 界面与动效页：界面过渡与微交互动效开关。
     UiAnimations,
-    /// 外观页：独立动效偏好。
+    /// 界面与动效页：独立动效偏好。
     Motion(plinth_config::Motion),
-    /// 外观页（macOS）：工作区侧栏、窗口外缘与设置分类栏的原生毛玻璃开关。
+    /// 界面与动效页（macOS）：工作区侧栏、窗口外缘与设置分类栏的原生毛玻璃开关。
     SidebarVibrancy,
-    /// 外观页（macOS）：透过主题底色显示的原生毛玻璃比例。
+    /// 界面与动效页（macOS）：透过主题底色显示的原生毛玻璃比例。
     SidebarTransparency,
     /// 编辑与写作页：中文与英文数字间自动加空格。
     AutoSpaceCjk,
@@ -680,12 +678,10 @@ pub enum Setting {
     SyncFormSave,
     /// 同步二级页：移除当前工作区同步绑定。
     SyncFormRemove,
-    /// 关于页：一键复制环境与版本诊断信息。
+    /// 通用页：一键复制环境与版本诊断信息。
     CopyDiagnostics,
-    /// 关于页：打开本地日志与崩溃记录目录。
+    /// 通用页：打开本地日志与崩溃记录目录。
     OpenLogsDirectory,
-    /// 关于页：产品灵感与致谢信息。
-    Tribute,
 }
 
 impl Setting {
@@ -752,7 +748,11 @@ impl Setting {
             }
             pages
         });
-        PAGES.get(&self).copied()
+        let key = match self {
+            Setting::FileIconThemes => Setting::FileIcons,
+            _ => self,
+        };
+        PAGES.get(&key).copied()
     }
 }
 

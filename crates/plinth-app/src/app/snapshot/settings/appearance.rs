@@ -7,12 +7,12 @@ use plinth_theme::font_catalog::FontTag;
 use crate::plinth::{Plinth, WindowKey};
 
 #[cfg(target_os = "macos")]
-fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
+fn interface_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     let path = sample_folder(name).join("config.json");
     let mut plinth = Plinth::new(None, None);
     let main = plinth.add_detached(blank_app(false));
     plinth.app(main).store.config_path = Some(path.clone());
-    let settings = plinth.settings_for_test(main, SettingsPage::Appearance);
+    let settings = plinth.settings_for_test(main, SettingsPage::Interface);
     let key = settings.link.key.unwrap();
     let side = crate::theme::SETTINGS_W;
     settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
@@ -31,7 +31,7 @@ fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
 #[test]
 fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
     use plinth_config::Motion;
-    let (mut plinth, main, key, path) = appearance_windows("motion-settings");
+    let (mut plinth, main, key, path) = interface_windows("motion-settings");
     let settings = plinth.app(key);
     let layout = settings.settings_layout();
     let top = layout.row(Setting::UiAnimations).unwrap().row.y;
@@ -80,7 +80,7 @@ fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
 #[test]
 fn settings_file_icons_are_searchable_persistent_and_synced() {
     use plinth_config::FileIcons;
-    let (mut plinth, main, key, path) = appearance_windows("settings-file-icons");
+    let (mut plinth, main, key, path) = interface_windows("settings-file-icons");
     let settings = plinth.app(key);
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
@@ -109,7 +109,7 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
-    let (mut plinth, main, key, path) = appearance_windows("settings-vibrancy");
+    let (mut plinth, main, key, path) = interface_windows("settings-vibrancy");
     let settings = plinth.app(key);
     let item = Setting::SidebarVibrancy;
     let layout = settings.settings_layout();
@@ -130,7 +130,7 @@ fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
-    let (mut plinth, main, key, path) = appearance_windows("glass-slider");
+    let (mut plinth, main, key, path) = interface_windows("glass-slider");
     let settings = plinth.app(key);
     let item = Setting::SidebarTransparency;
     assert!(Setting::found("透明度", settings.settings_modules()).contains(&item));
@@ -194,7 +194,7 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
-    let (mut plinth, _, key, _) = appearance_windows("glass-pointer");
+    let (mut plinth, _, key, _) = interface_windows("glass-pointer");
     let settings = plinth.app(key);
     let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     settings.window_cursor_moved(sx, sy, true);
@@ -212,7 +212,7 @@ fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_cancelled_drag_discards_preview() {
-    let (mut plinth, main, key, path) = appearance_windows("glass-cancel");
+    let (mut plinth, main, key, path) = interface_windows("glass-cancel");
     let settings = plinth.app(key);
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     settings.on_mouse_move(x, y);
@@ -233,7 +233,7 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
         app.settings.standalone = true;
-        app.open_settings_page(Some(SettingsPage::Appearance));
+        app.open_settings_page(Some(SettingsPage::Interface));
         let side = crate::theme::SETTINGS_W;
         app.frame
             .renderer
@@ -1826,7 +1826,7 @@ fn font_library_online_is_browsable_offline() {
 #[test]
 fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
     use plinth_config::SurfaceStyle::{Card, Flat};
-    let (mut plinth, main, key, path) = appearance_windows("settings-surfaces");
+    let (mut plinth, main, key, path) = interface_windows("settings-surfaces");
     let settings = plinth.app(key);
     let layout = settings.settings_layout();
     settings.settings.scroll =
@@ -1847,7 +1847,7 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
 #[test]
 fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
     use crate::app::file_icons::{FileIcon, IconTarget};
-    let (mut plinth, _, key, path) = appearance_windows("plugin-file-icons");
+    let (mut plinth, _, key, path) = interface_windows("plugin-file-icons");
     let settings = plinth.app(key);
     let root = path.parent().unwrap().join("test-packages");
     let pack = root.join("acme.example");

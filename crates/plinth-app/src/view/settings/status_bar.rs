@@ -1,4 +1,4 @@
-//! 设置 › 外观 › 状态栏 分组开关芯片与标题栏「恢复默认」动作绘制。
+//! 设置 › 界面与动效 › 状态栏 分组开关芯片与标题栏「恢复默认」动作绘制。
 
 use plinth_i18n::t;
 use plinth_render::{Frame, Rect};
@@ -8,7 +8,7 @@ use crate::layout::{SettingsLayout, SettingsPage};
 
 /// 绘制「状态栏」分组标题右侧的「恢复默认」链接与 4 组 13 个圆角开关芯片。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    if layout.page != SettingsPage::Appearance || layout.searching {
+    if layout.page != SettingsPage::Interface || layout.searching {
         return;
     }
     let p = &app.palette;

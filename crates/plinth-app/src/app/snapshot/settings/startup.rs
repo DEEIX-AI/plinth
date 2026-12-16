@@ -35,7 +35,7 @@ fn hidden_files_switch_menu_and_shortcut_share_state_without_changing_filters() 
     assert_eq!(app.config.files_show_hidden, Some(false));
     assert!(!has(&app, ".env"));
 
-    app.open_settings_page(Some(SettingsPage::Workspace));
+    app.open_settings_page(Some(SettingsPage::Workspaces));
     app.set_files_visibility(FileTreeVisibility::All);
     assert!(!has(&app, ".git") && !has(&app, ".notes"));
     let setting = Setting::ShowHiddenFiles;
@@ -69,7 +69,7 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     assert!(!app.switch_on(Setting::MarkdownTabEscape));
 
     // Workspace toggles, segmented controls and exclude text field
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Files);
     app.settings_scroll_setting_into_view(Setting::DefaultLineEnding);
     paint(&mut app);
     click_part(
@@ -91,6 +91,7 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     assert_eq!(app.config.insert_final_newline, Some(false));
     assert!(!app.desktop_menu_state(action).checked);
 
+    app.settings_show_page(SettingsPage::Workspaces);
     app.settings_start_editing(Setting::FilesExclude);
     app.settings
         .editing
@@ -129,8 +130,8 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
     let mut app = app_with(&dir, false);
     app.open_settings();
 
-    // 1. WordCountUnit inside Appearance > Status Bar opens its Choice menu and updates config.
-    app.settings_show_page(SettingsPage::Appearance);
+    // 1. WordCountUnit inside Interface > Status Bar opens its Choice menu and updates config.
+    app.settings_show_page(SettingsPage::Interface);
     app.settings_scroll_setting_into_view(Setting::WordCountUnit);
     paint(&mut app);
     assert!(app.settings_layout().row(Setting::WordCountUnit).is_some());
@@ -145,7 +146,7 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
     // 2. Activating TemplatesFolder creates `<root>/templates` when absent.
     #[cfg(not(target_arch = "wasm32"))]
     {
-        app.settings_show_page(SettingsPage::Workspace);
+        app.settings_show_page(SettingsPage::Files);
         app.settings.selected = Setting::TemplatesFolder;
         app.settings_activate();
         assert!(dir.join("templates").is_dir());
@@ -153,7 +154,7 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
 
     // 3. ClearRecentFiles clears recent history when non-empty.
     app.state.recent.push(dir.clone());
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Files);
     assert!(
         app.settings_button_spec(Setting::ClearRecentFiles)
             .unwrap()

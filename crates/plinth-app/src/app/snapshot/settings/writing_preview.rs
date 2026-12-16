@@ -222,10 +222,12 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         for (page, count) in [
             (SettingsPage::Editor, 20),
             (SettingsPage::Markdown, 23),
-            (SettingsPage::Workspace, 5),
+            (SettingsPage::Files, 1),
+            (SettingsPage::Workspaces, 4),
+            (SettingsPage::Appearance, 3),
             (
-                SettingsPage::Appearance,
-                6 + plinth_config::Motion::ALL.len(),
+                SettingsPage::Interface,
+                3 + plinth_config::Motion::ALL.len(),
             ),
             (SettingsPage::Images, 5),
         ] {
@@ -240,7 +242,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             assert_eq!(examples.len(), count);
             assert_eq!(
                 layout.status_preview.is_some(),
-                page == SettingsPage::Appearance
+                page == SettingsPage::Interface
             );
             for setting in examples {
                 show(&mut app, setting);
@@ -287,7 +289,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         }
         assert_eq!(app.config, before);
         assert!(app.editor.active().is_none());
-        app.settings_show_page(SettingsPage::Appearance);
+        app.settings_show_page(SettingsPage::Interface);
         assert!(app.settings_layout().status_preview.is_some());
     }
 }
@@ -311,7 +313,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
     app.config.markdown_first_line_indent = Some(2);
     let before = app.config.clone();
-    app.open_settings_page(Some(SettingsPage::Workspace));
+    app.open_settings_page(Some(SettingsPage::Workspaces));
     for (setting, times) in [
         (Outline, &[370, 1360, 2850, 4120][..]),
         (FilesExclude, &[840, 2200]),
@@ -323,8 +325,9 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
         (ParagraphSpacing, &[500, 2020]),
         (ContentWidth, &[500, 2020]),
     ] {
-        if setting == LayoutPreset {
-            app.settings_show_page(SettingsPage::Appearance);
+        let page = setting.page().unwrap();
+        if app.settings.selected.page() != Some(page) {
+            app.settings_show_page(page);
         }
         show(&mut app, setting);
         for &ms in times {
@@ -358,7 +361,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
         .unwrap()
         .resize_offscreen(625.0, 618.0, SCALE);
     app.relayout();
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Workspaces);
     app.settings_scroll_setting_into_view(FilesExclude);
     shoot(&mut app, "files-mode-all");
     assert!(
@@ -561,7 +564,7 @@ fn writing_preview_respects_file_actions_and_property_display() {
         assert!(matches!(app.settings.preview.as_ref().unwrap().scene,
             Scene::Files(FileSample::Drop { action, .. }) if action == choice));
     }
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Files);
     for choice in [LinkUpdatePolicy::Never, LinkUpdatePolicy::Ask] {
         app.config.auto_update_links_on_rename = Some(choice);
         capture(

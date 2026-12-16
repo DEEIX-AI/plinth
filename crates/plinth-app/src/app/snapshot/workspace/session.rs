@@ -611,11 +611,11 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
     app.archive_discarded_drafts(&[empty_id]);
     assert_eq!(std::fs::read_dir(&discarded_dir).unwrap().count(), before);
 
-    // 3. 验证「文件与同步」设置页渲染恢复目录入口。
+    // 3. 验证「文件与保存」设置页渲染恢复目录入口。
     #[cfg(not(target_arch = "wasm32"))]
     {
         app.open_settings();
-        app.settings_show_page(SettingsPage::Workspace);
+        app.settings_show_page(SettingsPage::Files);
         paint(&mut app);
         assert!(
             app.settings_layout()
