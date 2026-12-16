@@ -282,3 +282,62 @@ fn copy_across_folders_encodes_the_filename_once_and_preserves_url_suffixes() {
     assert!(created.is_empty());
     assert_eq!(rewritten, source.replace("图%23", "../原稿/图%23"));
 }
+
+#[test]
+fn moving_and_pasting_use_the_same_destinations_without_editing_examples() {
+    let root = std::env::temp_dir().join("plinth-address-spans");
+    let src = root.join("原稿/文章.md");
+    let dst = root.join("发布/文章.md");
+    let source = concat!(
+        "[例 `](demo.png)` 文字](a.md&#35;段落) 和 [![图](图.png)](a.md)\n\n",
+        "[链接][id]\n\n[id]:\n  &#97;.md?x=1&amp;y=2 \"标题\"\n\n",
+        "`[示例](a.md)`\n\n```md\n[id]: a.md\n```\n"
+    );
+    let expected = concat!(
+        "[例 `](demo.png)` 文字](../原稿/a.md&#35;段落) 和 [![图](../原稿/图.png)](../原稿/a.md)\n\n",
+        "[链接][id]\n\n[id]:\n  ../原稿/a.md?x=1&amp;y=2 \"标题\"\n\n",
+        "`[示例](a.md)`\n\n```md\n[id]: a.md\n```\n"
+    );
+    let (pasted, created) =
+        rewrite_cross_doc_markdown(source, &src, &dst, None, false, Some(&root));
+    assert!(created.is_empty());
+    assert_eq!(pasted, expected);
+    let (moved, count) = plinth_preview::relocate::rewrite_relocated_note_text(
+        source, &root, &dst, &src, &dst, true, false,
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(moved, expected);
+}
+
+#[test]
+fn copied_reference_images_and_html_attributes_keep_their_own_targets() {
+    let root = std::env::temp_dir().join(format!("plinth-ref-copy-{}", std::process::id()));
+    let src = root.join("原稿");
+    let dst = root.join("发布");
+    let assets = dst.join("assets");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    fs::write(src.join("AT&T.png"), b"selected").unwrap();
+    let source = concat!(
+        "[链接][id] ![图][id] ![重复][id]\n\n[id]: AT&amp;T.png&#63;foo=2\n\n",
+        "<a title=\"href='demo'\" href='a.md?x=1&amp;y=2'>详情</a>\n"
+    );
+    let (pasted, created) = rewrite_cross_doc_markdown(
+        source,
+        &src.join("a.md"),
+        &dst.join("b.md"),
+        Some(&assets),
+        true,
+        Some(&root),
+    );
+    assert_eq!(created.len(), 1);
+    assert_eq!(fs::read(&created[0]).unwrap(), b"selected");
+    assert_eq!(
+        pasted,
+        source
+            .replace("AT&amp;T.png", "assets/AT%26T.png")
+            .replace("href='a.md", "href='../原稿/a.md")
+    );
+    let _ = fs::remove_dir_all(root);
+}

@@ -10,7 +10,7 @@ pub fn encode_link_path(path: &str) -> String {
     encode_path(path, true)
 }
 
-/// 仅编码会被误读为查询、锚点、百分号转义的字符和控制字符。保留可读的空格、括号等。
+/// 仅编码会被误读为查询、锚点、字符实体、百分号转义的字符和控制字符。保留可读的空格、括号等。
 /// 参数是磁盘路径，不含 URL 的查询或锚点。
 pub fn encode_path_delimiters(path: &str) -> String {
     encode_path(path, false)
@@ -29,7 +29,7 @@ fn encode_path(path: &str, full: bool) -> String {
         let b = ch as u8;
         let keep_drive_colon = has_windows_drive && byte_idx == 1 && b == b':';
         let encode = b.is_ascii_control()
-            || matches!(b, b'%' | b'#' | b'?')
+            || matches!(b, b'%' | b'#' | b'?' | b'&')
             || full
                 && (b == b' '
                     || matches!(
