@@ -543,7 +543,7 @@ impl SettingsLayout {
             #[cfg(not(target_arch = "wasm32"))]
             if has_sync_folders {
                 sync_folders = sync::compute(x, &mut y, group_w, sync_items, &mut |text| {
-                    measure(SettingsMeasure::SmallText(text))
+                    measure(SettingsMeasure::UiText(text))
                 });
             }
             #[cfg(target_arch = "wasm32")]
