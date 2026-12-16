@@ -222,6 +222,7 @@ impl App {
             | Focus::KeySearch
             | Focus::SettingsSearch
             | Focus::FontSearch
+            | Focus::FontSample
             | Focus::ThemeStudioField
             | Focus::ThemeStudioSource
             | Focus::Dialog => {}
@@ -656,8 +657,29 @@ impl App {
             }
             return;
         }
-        if self.focus == Focus::FontSearch {
+        if matches!(self.focus, Focus::FontSearch | Focus::FontSample) {
+            let sample = self.focus == Focus::FontSample;
             match &event.logical_key {
+                Key::Named(NamedKey::Tab) => {
+                    self.focus = if self
+                        .settings
+                        .font_subpage()
+                        .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
+                    {
+                        Focus::Settings
+                    } else if sample {
+                        Focus::FontSearch
+                    } else {
+                        Focus::FontSample
+                    };
+                    self.reset_blink();
+                    self.request_redraw();
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Escape) if sample => {
+                    self.focus = Focus::Settings;
+                    self.request_redraw();
+                }
+                _ if cmd && base == "f" => self.font_subpage_focus_search(),
                 Key::Named(NamedKey::Enter) => self.font_subpage_submit_custom(),
                 Key::Named(NamedKey::Escape)
                     if self
@@ -739,23 +761,27 @@ impl App {
             return;
         }
 
-        if self.settings.font_subpage().is_some() {
+        if let Some(sub) = self.settings.font_subpage() {
             match &event.logical_key {
+                Key::Named(NamedKey::Escape) if sub.chain_return_scroll.is_some() => {
+                    self.font_subpage_toggle_chain()
+                }
+                Key::Named(NamedKey::Tab) => self.font_subpage_focus_search(),
                 Key::Named(NamedKey::Escape | NamedKey::Backspace) => {
                     self.close_font_subpage();
                 }
                 Key::Named(NamedKey::ArrowLeft) if self.pointer.modifiers.alt_key() => {
                     self.close_font_subpage();
                 }
-                Key::Named(NamedKey::ArrowDown) => self.settings_scroll_by(46.0),
-                Key::Named(NamedKey::ArrowUp) => self.settings_scroll_by(-46.0),
+                Key::Named(NamedKey::ArrowDown) => self.settings_scroll_by(-46.0),
+                Key::Named(NamedKey::ArrowUp) => self.settings_scroll_by(46.0),
                 Key::Named(NamedKey::PageDown) => {
                     let page = self.settings_scroll_area().0.h * 0.85;
-                    self.settings_scroll_by(page);
+                    self.settings_scroll_by(-page);
                 }
                 Key::Named(NamedKey::PageUp) => {
                     let page = self.settings_scroll_area().0.h * 0.85;
-                    self.settings_scroll_by(-page);
+                    self.settings_scroll_by(page);
                 }
                 _ if cmd && base == "f" => self.font_subpage_focus_search(),
                 _ => {}

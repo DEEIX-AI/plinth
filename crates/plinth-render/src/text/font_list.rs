@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::Font;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::font::attribute::Style;
@@ -122,11 +121,43 @@ pub struct FontFamily {
     pub latin: bool,
     /// 是否包含常见中文汉字字形。
     pub cjk: bool,
+    coverage: Coverage,
     /// 字族中常规体所在的文件。
     pub(crate) file: FontFile,
 }
 
+// 字库扫描时仅保留常规体的连续码位区间。试排时无需重开文件，也不经过系统回退链。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Coverage(Arc<[(u32, u32)]>);
+
+impl Coverage {
+    fn read(font: &Font) -> Self {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for (cp, _) in font.charmap().unicodes() {
+            if let Some((_, end)) = runs.last_mut()
+                && cp == *end + 1
+            {
+                *end = cp;
+            } else {
+                runs.push((cp, cp));
+            }
+        }
+        Self(runs.into())
+    }
+
+    fn contains(&self, ch: char) -> bool {
+        let cp = u32::from(ch);
+        let i = self.0.partition_point(|&(_, end)| end < cp);
+        self.0.get(i).is_some_and(|&(start, _)| start <= cp)
+    }
+}
+
 impl FontFamily {
+    /// 常规体是否直接映射此 Unicode 字符。不会查询后备字体或推断复杂文本的塑形结果。
+    pub fn covers(&self, ch: char) -> bool {
+        self.coverage.contains(ch)
+    }
+
     /// 判断字族是否精确匹配给定名称（不区分大小写、空格与连字符，支持本地化名与别名）。
     pub fn matches_name(&self, query: &str) -> bool {
         let target = normalize(query);
@@ -159,35 +190,66 @@ impl FontFamily {
     }
 }
 
-static FONTS: RwLock<Option<Arc<[FontFamily]>>> = RwLock::new(None);
+#[derive(Default)]
+struct Catalog {
+    system: Option<Arc<[FontFamily]>>,
+    application: Vec<FontFamily>,
+    combined: Option<Arc<[FontFamily]>>,
+}
+
+impl Catalog {
+    fn rebuild(&mut self) {
+        self.combined = self.system.as_ref().map(|fonts| {
+            if self.application.is_empty() {
+                return Arc::clone(fonts);
+            }
+            let mut all = fonts.to_vec();
+            all.extend_from_slice(&self.application);
+            sorted(all).into()
+        });
+    }
+}
+
+static FONTS: std::sync::LazyLock<RwLock<Catalog>> = std::sync::LazyLock::new(RwLock::default);
+
+/// 解析单个应用私有字体，使用与系统目录一模一样的字形、覆盖率和别名检查。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_application_font(path: &std::path::Path) -> Option<FontFamily> {
+    let mut font = scan(std::iter::once(&path.to_owned())).pop()?;
+    font.system = false;
+    Some(font)
+}
+
+/// 替换仅本进程可见的字库。保留系统字体的扫描结果和同名优先级。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_application_fonts(fonts: Vec<FontFamily>) {
+    let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    catalog.application = fonts;
+    catalog.rebuild();
+}
 
 /// 返回已安装的字族，按名字排序（不区分大小写）。
 ///
 /// 第一次调用时读取字体文件，字体多时耗时明显，应先在后台线程调用一次；之后直接返回缓存结果。
 /// 需要立即识别运行期间新安装的字体时，调用 [`refresh_installed_fonts`]。
 pub fn installed_fonts() -> Arc<[FontFamily]> {
-    if let Some(cached) = FONTS
+    if let Some(cached) = &FONTS
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
+        .combined
     {
         return Arc::clone(cached);
     }
-    let loaded: Arc<[FontFamily]> = sorted(list()).into();
-    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
-    if let Some(existing) = guard.as_ref() {
-        return Arc::clone(existing);
-    }
-    *guard = Some(Arc::clone(&loaded));
-    loaded
+    refresh_installed_fonts()
 }
 
-/// 重新扫描系统与用户字库并更新缓存。
+/// 重新扫描系统与用户字库。扫描期间新增或移除的应用字体由写锁内的合并保留。
 pub fn refresh_installed_fonts() -> Arc<[FontFamily]> {
-    let loaded: Arc<[FontFamily]> = sorted(list()).into();
-    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
-    *guard = Some(Arc::clone(&loaded));
-    loaded
+    let system = sorted(list()).into();
+    let mut catalog = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    catalog.system = Some(system);
+    catalog.rebuild();
+    catalog.combined.clone().unwrap_or_default()
 }
 
 /// 返回规范化后的名字与 `name` 相同的已安装字族在
@@ -280,6 +342,7 @@ fn list() -> Vec<FontFamily> {
                 system,
                 latin: details.latin,
                 cjk: details.cjk,
+                coverage: details.coverage,
                 file,
             })
         })
@@ -314,6 +377,7 @@ fn is_single_font_file(path: &std::path::Path) -> bool {
 
 #[cfg(target_os = "macos")]
 struct FontDetails {
+    coverage: Coverage,
     localized_name: Option<String>,
     aliases: Vec<String>,
     monospace: bool,
@@ -331,6 +395,7 @@ fn file_details(file: &FontFile, primary: &str) -> Option<FontDetails> {
     let (monospace, serif, latin, cjk) =
         inspect_traits(&selected.font, primary, &aliases, localized_name.as_deref());
     Some(FontDetails {
+        coverage: Coverage::read(&selected.font),
         localized_name,
         aliases,
         monospace,
@@ -357,7 +422,8 @@ fn list() -> Vec<FontFamily> {
     .into_iter()
     .filter_map(|(name, monospace, serif, system, latin, cjk, path)| {
         let p = std::path::Path::new(path);
-        super::face::web_font_data(p)?;
+        let data = super::face::web_font_data(p)?;
+        let selected = super::face::select(&data, None, None)?;
         Some(FontFamily {
             name: name.to_owned(),
             localized_name: None,
@@ -367,6 +433,7 @@ fn list() -> Vec<FontFamily> {
             system,
             latin,
             cjk,
+            coverage: Coverage::read(&selected.font),
             file: FontFile::first(p),
         })
     })
@@ -412,6 +479,10 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 continue;
             }
             let rank = regular_rank(&font);
+            let key = normalize(&name);
+            if found.get(&key).is_some_and(|(best, _)| *best <= rank) {
+                continue;
+            }
             let (localized_name, aliases) = super::face::localized_family_names(&font, &name);
             let (monospace, serif, latin, cjk) =
                 inspect_traits(&font, &name, &aliases, localized_name.as_deref());
@@ -428,17 +499,14 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 system,
                 latin,
                 cjk,
+                coverage: Coverage::read(&font),
                 file: FontFile {
                     path: path.clone(),
                     postscript,
                     index,
                 },
             };
-            let key = normalize(&name);
-            let closer = found.get(&key).is_none_or(|(best, _)| rank < *best);
-            if closer {
-                found.insert(key, (rank, family));
-            }
+            found.insert(key, (rank, family));
         }
     }
     found.into_values().map(|(_, family)| family).collect()

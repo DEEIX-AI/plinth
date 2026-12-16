@@ -942,7 +942,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.set_accent_color(Some("#B45309".to_owned()));
     maybe_shoot(&mut app, "v2_02_appearance_dark");
 
-    // 3. 字体二级页面：5 段国际化 Tab（全部 / 推荐 / 系统 / 衬线 / 等宽）+ 零乱码渲染
+    // 3. 字库的推荐、字形和字宽分别独立筛选。
     app.set_theme_choice(ThemeChoice::Light);
     app.set_accent_color(None);
     app.open_font_subpage(Setting::UiFont);
@@ -952,9 +952,11 @@ fn appearance_typography_accent_and_font_picker_ux() {
     assert!(!app.filtered_catalog_indices().is_empty());
     maybe_shoot(&mut app, "v2_05_font_picker_recommended");
 
+    app.font_subpage_set_filter(FontFilter::All);
     app.font_subpage_set_filter(FontFilter::Serif);
     maybe_shoot(&mut app, "v2_06_font_picker_serif");
 
+    app.font_subpage_set_filter(FontFilter::All);
     app.font_subpage_set_filter(FontFilter::Monospace);
     maybe_shoot(&mut app, "v2_07_font_picker_mono");
 
@@ -1303,4 +1305,249 @@ fn settings_delete_saved_themes_without_selecting_them() {
     assert!(!app.config.theme_colorways.contains_key(&copy));
     assert!(!app.config.theme_rhythms.contains_key(&copy));
     assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
+}
+
+#[test]
+fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
+    use crate::app::settings::{FontFacet, FontFilter, missing_count};
+    use SettingsPart::{FontCatalogFilter as Filter, FontFacet as Facet};
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    let side = crate::theme::SETTINGS_W;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(side, side, SCALE);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::UiFont);
+    let original = app.active_font_chain();
+    let fonts = plinth_render::installed_fonts();
+    assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
+    shoot(&mut app, "font-library");
+    let font_layout = |app: &App| app.settings_layout().font_subpage_layout.unwrap();
+    let initial = font_layout(&app);
+    use winit::keyboard::{Key, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+    let press = |app: &mut App, key| {
+        app.on_key_press(
+            &crate::app::input::keyboard::KeyPress {
+                state: winit::event::ElementState::Pressed,
+                logical_key: Key::Named(key),
+                physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+                location: KeyLocation::Standard,
+                text: None,
+                repeat: false,
+            },
+            "",
+            None,
+        );
+    };
+    if app.settings_scroll_area().1 > 0.0 {
+        press(&mut app, NamedKey::ArrowDown);
+        assert!(app.settings.scroll > 0.0);
+        press(&mut app, NamedKey::ArrowUp);
+        assert_eq!(app.settings.scroll, 0.0);
+        press(&mut app, NamedKey::PageDown);
+        assert!(app.settings.scroll > 0.0);
+        let scrolled = font_layout(&app);
+        assert_eq!(initial.search, scrolled.search);
+        assert_eq!(initial.sample, scrolled.sample);
+        assert_eq!(initial.facet_rects, scrolled.facet_rects);
+        assert_eq!(initial.filter_rects, scrolled.filter_rects);
+        assert!(scrolled.catalog_rows[0].1.y < initial.catalog_rows[0].1.y);
+        assert_eq!(
+            scrolled.part_at(scrolled.search.x + 5.0, scrolled.search.y + 5.0),
+            Some(SettingsPart::FontCatalogSearch)
+        );
+        shoot(&mut app, "font-scrolled");
+        press(&mut app, NamedKey::PageUp);
+        assert_eq!(app.settings.scroll, 0.0);
+    }
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.focus, Focus::FontSearch);
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.focus, Focus::FontSample);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.focus, Focus::Settings);
+    click_part(&mut app, Facet(FontFacet::Language));
+    assert!(app.font_facet_open(FontFacet::Language));
+    assert_eq!(initial.catalog_rows, font_layout(&app).catalog_rows);
+    assert!(app.menu_checked(MenuCommand::FontFacet(FontFacet::Language, None)));
+    shoot(&mut app, "font-languages");
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Language,
+        Some(FontFilter::Simplified),
+    ));
+    assert!(
+        app.settings
+            .font_subpage()
+            .unwrap()
+            .specimen()
+            .contains("简")
+    );
+    click_part(&mut app, Facet(FontFacet::Shape));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Shape,
+        Some(FontFilter::Serif),
+    ));
+    let subset = app.filtered_catalog_indices();
+    assert!(
+        subset
+            .iter()
+            .all(|&i| fonts[i].serif && fonts[i].covers('简'))
+    );
+    #[cfg(target_os = "macos")]
+    assert!(!subset.is_empty());
+    click_part(&mut app, SettingsPart::FontSample);
+    assert_eq!(app.focus, Focus::FontSample);
+    let text = "山色有无中 · Chapter 01";
+    app.edit_field(|field| field.insert(text));
+    click_part(&mut app, Filter(FontFilter::Complete));
+    let filtered = app.filtered_catalog_indices();
+    assert_eq!(
+        filtered,
+        subset
+            .into_iter()
+            .filter(|&i| missing_count(&fonts[i], text) == 0)
+            .collect::<Vec<_>>()
+    );
+    shoot(&mut app, "font-comparison");
+    click_part(&mut app, Facet(FontFacet::Shape));
+    assert!(app.menu_checked(MenuCommand::FontFacet(
+        FontFacet::Shape,
+        Some(FontFilter::Serif)
+    )));
+    app.run_menu_command(MenuCommand::FontFacet(FontFacet::Shape, None));
+    let filters = &app.settings.font_subpage().unwrap().filters;
+    assert!(!filters.active(FontFilter::Serif));
+    assert!(filters.active(FontFilter::Simplified) && filters.active(FontFilter::Complete));
+    click_part(&mut app, Facet(FontFacet::Style));
+    press(&mut app, NamedKey::Escape);
+    assert!(app.overlays.context_menu.is_none());
+    assert!(app.settings.font_subpage().is_some());
+    click_part(&mut app, Filter(FontFilter::All));
+    assert_eq!(app.settings.font_subpage().unwrap().specimen(), text);
+    assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
+    click_part(&mut app, SettingsPart::FontSampleClear);
+    click_part(&mut app, Facet(FontFacet::Style));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Style,
+        Some(FontFilter::Pixel),
+    ));
+    shoot(&mut app, "font-pixel");
+    let pixel = app.filtered_catalog_indices();
+    for name in ["Zpix", "Silver"] {
+        if let Some(i) = plinth_render::find_installed_family(name) {
+            assert!(pixel.contains(&i));
+        }
+    }
+    click_part(&mut app, Filter(FontFilter::Complete));
+    assert!(
+        app.filtered_catalog_indices()
+            .iter()
+            .all(|i| pixel.contains(i))
+    );
+    shoot(&mut app, "font-pixel-covered");
+    click_part(&mut app, Filter(FontFilter::All));
+    click_part(&mut app, SettingsPart::FontCatalogSearch);
+    app.edit_field(|field| field.insert("__no_such_family_39187__"));
+    assert!(app.filtered_catalog_indices().is_empty());
+    click_part(&mut app, SettingsPart::FontCatalogSearchClear);
+    assert_eq!(app.active_font_chain(), original);
+    assert!(app.close_font_subpage());
+    app.apply_theme(ThemeChoice::Dark);
+    app.open_font_subpage(Setting::CodeFont);
+    assert!(
+        app.filtered_catalog_indices()
+            .iter()
+            .all(|&i| fonts[i].monospace)
+    );
+    click_part(&mut app, Filter(FontFilter::Recommended));
+    click_part(&mut app, Facet(FontFacet::Usage));
+    shoot(&mut app, "font-code");
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Usage,
+        Some(FontFilter::Code),
+    ));
+    let indices = app.filtered_catalog_indices();
+    if let Some(&idx) = indices.first() {
+        let before = font_layout(&app).catalog_rows;
+        click_part(&mut app, SettingsPart::FontCatalogRow(idx));
+        assert_eq!(before, font_layout(&app).catalog_rows);
+        shoot(&mut app, "font-selected");
+        click_part(&mut app, SettingsPart::FontChainToggle);
+        assert_eq!(app.active_font_chain_position(&fonts[idx].name), Some(0));
+        shoot(&mut app, "font-chain");
+        click_part(&mut app, SettingsPart::FontChainRemove(0));
+        assert!(app.active_font_chain().is_empty());
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn font_library_online_is_browsable_offline() {
+    use crate::app::settings::{FontFilter, FontTab};
+    use crate::font_library::{Failure, PACKAGES, Status};
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.settings.standalone = true;
+    let side = crate::theme::SETTINGS_W;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(side, side, SCALE);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_font_subpage(Setting::UiFont);
+    let original = app.active_font_chain();
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Online));
+    let rows = app.filtered_catalog_indices();
+    assert_eq!(rows.len(), PACKAGES.len());
+    let layout = app.settings_layout().font_subpage_layout.unwrap();
+    let (first, row) = layout.catalog_rows[0];
+    let b = crate::layout::FontSubpageLayout::package_button(row);
+    assert_eq!(
+        layout.part_at(b.x + 5., b.y + 5.),
+        Some(SettingsPart::FontPackageAction(first))
+    );
+    assert_eq!(
+        layout.part_at(layout.sample.x + 5., layout.sample.y + 5.),
+        None
+    );
+    shoot(&mut app, "font-online");
+    {
+        let mut library = app.link.shared.font_library.borrow_mut();
+        library.transfers.insert(rows[0], Status::Progress(46));
+        library
+            .transfers
+            .insert(rows[1], Status::Failed(Failure::Network));
+    }
+    shoot(&mut app, "font-online-progress");
+    app.font_subpage_set_filter(FontFilter::Pixel);
+    assert_eq!(app.filtered_catalog_indices().len(), 2);
+    app.font_subpage_set_filter(FontFilter::Monospace);
+    assert_eq!(app.filtered_catalog_indices().len(), 1);
+    app.font_subpage_set_filter(FontFilter::All);
+    app.settings
+        .font_subpage_mut()
+        .unwrap()
+        .search
+        .set_text("更纱黑体");
+    let matches = app.filtered_catalog_indices();
+    assert!(
+        matches
+            .iter()
+            .any(|&idx| PACKAGES[idx].family == "Sarasa Mono SC")
+    );
+    app.font_subpage_submit_custom();
+    assert_eq!(app.active_font_chain(), original);
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Downloaded));
+    assert!(app.filtered_catalog_indices().is_empty());
+    shoot(&mut app, "font-downloaded-empty");
+    click_part(&mut app, SettingsPart::FontTab(FontTab::Local));
+    assert_eq!(
+        app.filtered_catalog_indices().len(),
+        plinth_render::installed_fonts().len()
+    );
 }

@@ -14,6 +14,7 @@ use plinth_i18n::t;
 use plinth_render::Image;
 
 use super::*;
+use crate::app::settings::{FontFacet, FontFilter};
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
@@ -240,6 +241,8 @@ pub enum MenuCommand {
     /// Preset selected for editing in the Export Presets Manager subpage.
     ExportSubpagePreset(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
+    /// 字库筛选下拉项，None 仅清除这个维度。
+    FontFacet(FontFacet, Option<FontFilter>),
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
@@ -661,6 +664,8 @@ impl MenuCommand {
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
+            MenuCommand::FontFacet(_, Some(filter)) => filter.label(),
+            MenuCommand::FontFacet(_, None) => t!("settings-font-filter-any"),
             MenuCommand::FontDefault => t!("settings-font-default"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
@@ -978,6 +983,7 @@ pub enum MenuTarget {
     /// Preset selector dropdown inside the Export Presets Manager subpage.
     ExportSubpagePreset,
     SettingsLanguage,
+    FontFacet(FontFacet),
     OpenFolderMode,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,

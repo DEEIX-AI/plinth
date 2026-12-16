@@ -133,6 +133,8 @@ use crate::view;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    #[cfg(not(target_arch = "wasm32"))]
+    FontTransfer(usize, crate::font_library::Change),
     /// 用户主题目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ThemeFilesChanged,
@@ -393,6 +395,8 @@ pub enum Focus {
     SettingsSearch,
     /// 外观 → 字体二级页的字体库搜索与自定义输入栏。
     FontSearch,
+    /// 字库的临时试排样文，不写入字体配置。
+    FontSample,
     /// 外观 → 主题工作室二级页的内联属性输入框。
     ThemeStudioField,
     /// 外观 → 主题工作室二级页的 TOML 多行源码编辑器。

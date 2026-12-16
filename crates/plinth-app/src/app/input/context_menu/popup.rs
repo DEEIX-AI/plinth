@@ -1166,6 +1166,10 @@ impl App {
             MenuCommand::FileTreeSortOrder(i) => {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
             }
+            MenuCommand::FontFacet(facet, value) => self
+                .settings
+                .font_subpage()
+                .is_some_and(|sub| sub.filters.selected(facet) == value),
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
                     || self.extensions.active_localization_index().is_none())

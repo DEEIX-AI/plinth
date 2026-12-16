@@ -4,6 +4,7 @@ use plinth_i18n::t;
 use plinth_render::{find_installed_family, installed_fonts};
 
 use super::fields::font_error;
+use super::{MenuTarget, menu_below};
 use crate::app::{App, Focus};
 use crate::field::TextField;
 use crate::layout::Setting;
@@ -11,46 +12,15 @@ use crate::layout::Setting;
 /// 单条字体链最多允许的配置项数（与用户心智一致且防止配置无限增长）。
 pub const MAX_FONT_CHAIN: usize = 16;
 
-/// 已安装字库的 5 路筛选条件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FontFilter {
-    #[default]
-    All,
-    Recommended,
-    System,
-    Serif,
-    Monospace,
-}
+mod catalog;
+mod online;
+mod recommendations;
+pub use catalog::{FontFacet, FontFilter, missing_count};
+use catalog::{FontFilters, Profile};
+pub use online::FontTab;
 
-impl FontFilter {
-    pub const ALL: [Self; 5] = [
-        Self::All,
-        Self::Recommended,
-        Self::System,
-        Self::Serif,
-        Self::Monospace,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => t!("settings-font-filter-all"),
-            Self::Recommended => t!("settings-font-filter-recommended"),
-            Self::System => t!("settings-font-filter-system"),
-            Self::Serif => t!("settings-font-filter-serif"),
-            Self::Monospace => t!("settings-font-filter-monospace"),
-        }
-    }
-
-    pub const fn index(self) -> usize {
-        match self {
-            Self::All => 0,
-            Self::Recommended => 1,
-            Self::System => 2,
-            Self::Serif => 3,
-            Self::Monospace => 4,
-        }
-    }
-}
+/// 限制每行并排比较的样本，避免粘贴全文时对整个字库重复排版。
+pub const SAMPLE_LIMIT: usize = 64;
 
 /// 字体二级页面状态（位于 `02 · 外观` 或「主题工作室」内下钻，按 `Esc` 或点击 `<` 返回按钮恢复）。
 #[derive(Debug)]
@@ -63,17 +33,21 @@ pub struct FontSubpageState {
     pub return_scroll: f32,
     pub return_selected: Option<Setting>,
     pub search: TextField,
-    pub filter: FontFilter,
+    pub sample: TextField,
+    /// 展开已选字体时记住列表位置，收起时回到刚才比较的位置。
+    pub chain_return_scroll: Option<f32>,
+    pub tab: FontTab,
+    pub filters: FontFilters,
+    pub profiles: Vec<Profile>,
     pub custom_error: Option<String>,
 }
 
 impl FontSubpageState {
     pub fn new(setting: Setting, return_scroll: f32, return_selected: Option<Setting>) -> Self {
-        let filter = if setting == Setting::CodeFont {
-            FontFilter::Monospace
-        } else {
-            FontFilter::All
-        };
+        let mut filters = FontFilters::default();
+        if matches!(setting, Setting::CodeFont | Setting::TerminalFont) {
+            filters.toggle(FontFilter::Monospace);
+        }
         Self {
             setting,
             studio_slot: None,
@@ -81,7 +55,11 @@ impl FontSubpageState {
             return_scroll,
             return_selected,
             search: TextField::with_text("", false),
-            filter,
+            tab: FontTab::Local,
+            filters,
+            sample: TextField::with_text("", false),
+            chain_return_scroll: None,
+            profiles: Self::profiles(setting),
             custom_error: None,
         }
     }
@@ -93,19 +71,59 @@ impl FontSubpageState {
         return_scroll: f32,
     ) -> Self {
         let setting = studio_slot_setting(slot);
-        let filter = match slot {
-            6 => FontFilter::Monospace,
-            _ => FontFilter::All,
-        };
-        Self {
-            setting,
-            studio_slot: Some(slot),
-            return_studio: Some(studio),
-            return_scroll,
-            return_selected: Some(Setting::ThemeStudio),
-            search: TextField::with_text("", false),
-            filter,
-            custom_error: None,
+        let mut sub = Self::new(setting, return_scroll, Some(Setting::ThemeStudio));
+        sub.studio_slot = Some(slot);
+        sub.return_studio = Some(studio);
+        if slot == 7 {
+            sub.filters = FontFilters::default();
+        }
+        sub
+    }
+
+    fn profiles(setting: Setting) -> Vec<Profile> {
+        installed_fonts()
+            .iter()
+            .map(|font| Profile::new(font, setting))
+            .collect()
+    }
+
+    pub fn default_sample(&self) -> &'static str {
+        use FontFilter::*;
+        let code = matches!(
+            self.setting,
+            Setting::CodeFont | Setting::TerminalFont | Setting::EditorFont
+        ) || self.filters.active(Code)
+            || self.filters.active(Terminal);
+        match self.filters.selected(FontFacet::Language) {
+            Some(Latin) if code => "let x = 0x1F; // O0 l1I != {}",
+            Some(Latin) => "The quick brown fox jumps 0123",
+            Some(Simplified) => "简体中文，春风又绿江南岸。",
+            Some(Traditional) => "繁體中文，春風又綠江南岸。",
+            Some(Japanese) => "日本語のフォントを試す。あいうえお",
+            Some(Korean) => "한글 글꼴을 미리 봅니다. 가나다",
+            Some(Greek) => "Ελληνικά · Αθήνα 0123",
+            Some(Cyrillic) => "Пример текста · Аа Бб 0123",
+            _ if code => t!("settings-font-sample-code"),
+            _ if self.setting == Setting::HeadingFont => t!("settings-font-sample-heading"),
+            _ if self.setting == Setting::UiFont => t!("settings-font-sample-ui"),
+            _ => t!("settings-font-sample-body"),
+        }
+    }
+
+    pub fn specimen(&self) -> &str {
+        let value = self.sample.text();
+        if value.trim().is_empty() {
+            self.default_sample()
+        } else {
+            value
+        }
+    }
+
+    pub fn limit_sample(&mut self) {
+        if let Some((end, _)) = self.sample.text().char_indices().nth(SAMPLE_LIMIT) {
+            let text = self.sample.text()[..end].to_owned();
+            self.sample.set_text(&text);
+            self.sample.set_caret(end, false);
         }
     }
 }
@@ -144,11 +162,11 @@ impl App {
         self.settings_leave_field();
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
-        let subpage = crate::app::settings::ActiveSubpage::Font(FontSubpageState::new(
+        let subpage = super::ActiveSubpage::Font(Box::new(FontSubpageState::new(
             setting,
             return_scroll,
             return_selected,
-        ));
+        )));
         self.enter_settings_subpage(subpage, setting);
     }
 
@@ -319,6 +337,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = None;
         }
+        self.clamp_chain_scroll();
     }
 
     /// 从已安装字库切换某个字族：已在链中则移出，未在链中则追加到末尾作为降级。
@@ -353,6 +372,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
+        self.clamp_chain_scroll();
     }
 
     /// 上移（`delta = -1`）或下移（`delta = 1`）当前链中下标 `index` 的字体优先级。
@@ -374,6 +394,21 @@ impl App {
         }
     }
 
+    /// 当移除最后一个字体或恢复默认时收起管理区；缩短长链后不保留越界滚动量。
+    fn clamp_chain_scroll(&mut self) {
+        if self
+            .settings
+            .font_subpage()
+            .is_some_and(|sub| sub.chain_return_scroll.is_some())
+        {
+            if self.active_font_chain().is_empty() {
+                self.font_subpage_toggle_chain();
+            } else {
+                self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
+            }
+        }
+    }
+
     /// 移除当前链中下标为 `index` 的字体。
     pub(crate) fn font_subpage_remove(&mut self, index: usize) {
         if self.settings.font_subpage().is_none() {
@@ -388,6 +423,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
+        self.clamp_chain_scroll();
     }
 
     /// 提交搜索/自定义输入栏中的字体名、字体路径或唯一匹配字族并追加到当前降级链末尾。
@@ -395,6 +431,11 @@ impl App {
         let Some(sub) = self.settings.font_subpage() else {
             return;
         };
+        if sub.tab == FontTab::Online {
+            self.focus = Focus::Settings;
+            self.request_redraw();
+            return;
+        }
         let raw = sub.search.text().trim().to_owned();
         if raw.is_empty() {
             return;
@@ -453,14 +494,74 @@ impl App {
         }
     }
 
-    /// 切换已安装字库 3 路筛选器，并将列表滚动位置归零。
-    pub(crate) fn font_subpage_set_filter(&mut self, filter: FontFilter) {
-        if let Some(sub) = self.settings.font_subpage_mut()
-            && sub.filter != filter
+    pub(crate) fn font_subpage_open_facet(&mut self, facet: FontFacet) {
+        let Some(layout) = self.settings_layout().font_subpage_layout else {
+            return;
+        };
+        let Some(&(_, button)) = layout.facet_rects.iter().find(|(f, _)| *f == facet) else {
+            return;
+        };
+        self.focus = Focus::Settings;
+        self.open_context_menu(MenuTarget::FontFacet(facet), menu_below(button));
+    }
+
+    pub(crate) fn font_facet_open(&self, facet: FontFacet) -> bool {
+        self.overlays
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| menu.target == MenuTarget::FontFacet(facet))
+    }
+
+    pub(in crate::app) fn font_subpage_choose(
+        &mut self,
+        facet: FontFacet,
+        value: Option<FontFilter>,
+    ) {
+        let Some(sub) = self.settings.font_subpage() else {
+            return;
+        };
+        let selected = sub.filters.selected(facet);
+        // 菜单是单选项。再次点击已勾选的值时保持选择和滚动位置。
+        if selected != value
+            && let Some(change) = value.or(selected)
         {
-            sub.filter = filter;
+            self.font_subpage_set_filter(change);
+        }
+    }
+
+    pub(crate) fn font_subpage_toggle_chain(&mut self) {
+        let scroll = self.settings.scroll;
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            let previous = sub.chain_return_scroll.take();
+            if previous.is_none() {
+                sub.chain_return_scroll = Some(scroll);
+            }
+            self.settings.scroll = previous.unwrap_or(0.0).min(self.settings_scroll_area().1);
+            self.focus = Focus::Settings;
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn font_subpage_set_filter(&mut self, filter: FontFilter) {
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.filters.toggle(filter);
+            sub.chain_return_scroll = None;
             sub.custom_error = None;
+            self.focus = Focus::Settings;
             self.settings.scroll = 0.0;
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn font_subpage_clear_sample(&mut self) {
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.sample.set_text("");
+            if sub.filters.active(FontFilter::Complete) {
+                sub.chain_return_scroll = None;
+                self.settings.scroll = 0.0;
+            }
+            self.focus = Focus::FontSample;
+            self.reset_blink();
             self.request_redraw();
         }
     }
@@ -469,6 +570,7 @@ impl App {
     pub(crate) fn font_subpage_clear_search(&mut self) {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.search.set_text("");
+            sub.chain_return_scroll = None;
             sub.custom_error = None;
             self.settings.scroll = 0.0;
             self.focus = Focus::FontSearch;
@@ -489,7 +591,14 @@ impl App {
 
     /// 重新扫描本机已安装字库并刷新列表。
     pub(crate) fn font_subpage_refresh_catalog(&mut self) {
-        let _ = plinth_render::refresh_installed_fonts();
+        plinth_render::refresh_installed_fonts();
+        if let Some(renderer) = self.frame.renderer.as_mut() {
+            renderer.clear_preview_fonts();
+        }
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.profiles = FontSubpageState::profiles(sub.setting);
+            sub.chain_return_scroll = None;
+        }
         self.settings.scroll = 0.0;
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = None;
@@ -498,93 +607,32 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前筛选条件和搜索词返回匹配的 [`installed_fonts`] 下标列表。
+    /// 按当前筛选条件和搜索词返回下标。在线页查内置清单，其余页查已安装字族。
     pub(crate) fn filtered_catalog_indices(&self) -> Vec<usize> {
         let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
+        if sub.tab == FontTab::Online {
+            return sub.online_indices();
+        }
+        let library = self.link.shared.font_library.borrow();
         let query = sub.search.text();
         let fonts = installed_fonts();
-        if sub.filter == FontFilter::Recommended {
-            let candidates: &[&str] = match sub.setting {
-                Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont => &[
-                    "JetBrains Mono",
-                    "SF Mono",
-                    "Cascadia Code",
-                    "Cascadia Mono",
-                    "Fira Code",
-                    "Maple Mono",
-                    "IBM Plex Mono",
-                    "Hack",
-                    "Menlo",
-                    "Consolas",
-                    "Source Code Pro",
-                    "Monaco",
-                    "Sarasa Mono SC",
-                    "Sarasa Term SC",
-                ],
-                Setting::HeadingFont => &[
-                    "New York",
-                    "SF Pro",
-                    "Inter",
-                    "Georgia",
-                    "Baskerville",
-                    "Palatino",
-                    "Iowan Old Style",
-                    "Playfair Display",
-                    "Merriweather",
-                    "Lora",
-                    "PingFang SC",
-                    "Source Han Serif SC",
-                    "Noto Serif CJK SC",
-                    "LXGW WenKai",
-                    "Songti SC",
-                ],
-                _ => &[
-                    "SF Pro",
-                    "Inter",
-                    "Helvetica Neue",
-                    "PingFang SC",
-                    "Source Han Sans SC",
-                    "Noto Sans CJK SC",
-                    "Hiragino Sans GB",
-                    "Microsoft YaHei",
-                    "Segoe UI",
-                    "New York",
-                    "Georgia",
-                    "Iowan Old Style",
-                    "Source Han Serif SC",
-                    "Noto Serif CJK SC",
-                    "LXGW WenKai",
-                    "Menlo",
-                    "JetBrains Mono",
-                ],
-            };
-            let mut result = Vec::new();
-            for &target in candidates {
-                if let Some(idx) = find_installed_family(target)
-                    && !result.contains(&idx)
-                    && fonts[idx].matches_query(query)
-                {
-                    result.push(idx);
-                }
-            }
-            return result;
-        }
-        fonts
+        let sample = sub.specimen();
+        let mut indices = fonts
             .iter()
+            .zip(&sub.profiles)
             .enumerate()
-            .filter(|(_, family)| {
-                let kind_ok = match sub.filter {
-                    FontFilter::All => true,
-                    FontFilter::Recommended => unreachable!(),
-                    FontFilter::System => family.system,
-                    FontFilter::Serif => family.serif,
-                    FontFilter::Monospace => family.monospace,
-                };
-                kind_ok && family.matches_query(query)
+            .filter(|(_, (font, profile))| {
+                (sub.tab != FontTab::Downloaded || library.package_for(&font.name).is_some())
+                    && font.matches_query(query)
+                    && sub.filters.matches(profile, font, sample)
             })
-            .map(|(i, _)| i)
-            .collect()
+            .map(|(idx, _)| idx)
+            .collect::<Vec<_>>();
+        if sub.filters.active(FontFilter::Recommended) {
+            indices.sort_by_key(|&i| sub.profiles[i].rank);
+        }
+        indices
     }
 }

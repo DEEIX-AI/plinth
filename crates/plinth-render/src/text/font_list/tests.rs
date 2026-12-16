@@ -13,6 +13,7 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
         system: false,
         latin: true,
         cjk: false,
+        coverage: Coverage::default(),
         file: FontFile::first("a.ttf"),
     };
     let names: Vec<String> = sorted(vec![
@@ -38,6 +39,7 @@ fn font_family_matches_localized_aliases_and_normalized_queries() {
         system: false,
         latin: true,
         cjk: true,
+        coverage: Coverage::default(),
         file: FontFile::first("SourceHanSansSC.otf"),
     };
     assert!(family.matches_query("source han"));
@@ -57,6 +59,8 @@ fn scanning_font_files_reads_families_and_prefers_the_regular_face() {
     assert_eq!(families.len(), 1);
     assert_eq!(families[0].name, "Menlo");
     assert!(families[0].monospace);
+    assert!(families[0].covers('A'));
+    assert!(!families[0].covers('汉'));
     assert_eq!(
         families[0].file.postscript.as_deref(),
         Some("Menlo-Regular")
@@ -127,4 +131,15 @@ fn prefilters_reject_non_text_and_supplemental_fonts_before_loading() {
     assert!(!is_rejected_font_path(Path::new(
         "/System/Library/Fonts/PingFangSC-Regular.ttf"
     )));
+}
+
+#[test]
+fn coverage_handles_gaps_and_non_bmp_characters() {
+    let coverage = Coverage(Arc::from([(65, 68), (92, 92), (0x20000, 0x20001)]));
+    for c in ['A', 'D', '\\', '𠀀'] {
+        assert!(coverage.contains(c));
+    }
+    for c in ['0', 'E', '汉', char::MAX] {
+        assert!(!coverage.contains(c));
+    }
 }

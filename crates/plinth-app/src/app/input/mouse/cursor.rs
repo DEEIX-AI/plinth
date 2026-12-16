@@ -224,6 +224,7 @@ impl App {
                     SettingsPart::KeySearch
                     | SettingsPart::SearchField
                     | SettingsPart::FontCatalogSearch
+                    | SettingsPart::FontSample
                     | SettingsPart::ThemeStudio(
                         crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(_)
                         | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
@@ -283,11 +284,16 @@ impl App {
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_)
+                    | SettingsPart::FontChainToggle
                     | SettingsPart::FontChainReset
                     | SettingsPart::FontChainUp(_)
                     | SettingsPart::FontChainDown(_)
                     | SettingsPart::FontChainRemove(_)
+                    | SettingsPart::FontSampleClear
+                    | SettingsPart::FontFacet(_)
                     | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontTab(_)
+                    | SettingsPart::FontPackageAction(_)
                     | SettingsPart::FontCatalogRefresh
                     | SettingsPart::FontCatalogFilter(_)
                     | SettingsPart::FontCatalogRow(_),

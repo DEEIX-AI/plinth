@@ -14,6 +14,13 @@ impl ApplicationHandler<Envelope> for Plinth {
         match envelope.event {
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::FontTransfer(index, change) => {
+                let changed = self.shared.font_library.borrow_mut().update(index, change);
+                for slot in self.windows.iter_mut().chain(&mut self.settings) {
+                    slot.app.font_library_changed(changed);
+                }
+            }
             UserEvent::UpdateFound(version) => {
                 *self.shared.update.borrow_mut() = version;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {

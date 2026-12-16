@@ -119,6 +119,7 @@ impl App {
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();
             }
+            Some(SettingsPart::FontChainToggle) => self.font_subpage_toggle_chain(),
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
@@ -128,12 +129,20 @@ impl App {
                 self.focus = Focus::FontSearch;
                 self.click_field(x, y);
             }
+            Some(SettingsPart::FontSample) => {
+                self.focus = Focus::FontSample;
+                self.click_field(x, y);
+            }
+            Some(SettingsPart::FontSampleClear) => self.font_subpage_clear_sample(),
+            Some(SettingsPart::FontFacet(facet)) => self.font_subpage_open_facet(facet),
             Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
+            Some(SettingsPart::FontTab(tab)) => self.font_switch_tab(tab),
+            Some(SettingsPart::FontPackageAction(idx)) => self.font_package_action(idx),
             Some(SettingsPart::FontCatalogRefresh) => self.font_subpage_refresh_catalog(),
             Some(SettingsPart::FontCatalogFilter(filter)) => {
                 self.font_subpage_set_filter(filter);
             }
-            Some(SettingsPart::FontCatalogRow(idx)) => self.font_subpage_toggle_family(idx),
+            Some(SettingsPart::FontCatalogRow(idx)) => self.font_click_catalog_row(idx),
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -333,6 +342,7 @@ impl App {
                     self.focus,
                     Focus::Setting
                         | Focus::FontSearch
+                        | Focus::FontSample
                         | Focus::ThemeStudioField
                         | Focus::ThemeStudioSource
                 ) {

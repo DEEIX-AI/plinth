@@ -455,6 +455,12 @@ impl App {
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
+            MenuTarget::FontFacet(facet) => {
+                let item = |value| MenuEntry::Item(MenuCommand::FontFacet(*facet, value), true);
+                let mut entries = vec![item(None), MenuEntry::Separator];
+                entries.extend(facet.options().iter().map(|&filter| item(Some(filter))));
+                entries
+            }
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -985,7 +991,9 @@ impl App {
         // 主题选择器需要独立的逐行删除操作，系统菜单不能提供第二个点击区域。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
         let workspace_menu = matches!(target, MenuTarget::NotebookWorkspaces { .. });
-        let min_width = if workspace_menu {
+        let min_width = if matches!(target, MenuTarget::FontFacet(_)) {
+            136.0
+        } else if workspace_menu {
             NOTEBOOK_MENU_WIDTH
         } else {
             control

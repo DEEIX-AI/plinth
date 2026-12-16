@@ -6,7 +6,7 @@ use super::*;
 #[derive(Debug)]
 pub enum ActiveSubpage {
     /// 「外观 → 字体」二级页面。
-    Font(FontSubpageState),
+    Font(Box<FontSubpageState>),
     /// 「外观 → 主题工作室」二级页面。
     ThemeStudio(Box<theme_studio::ThemeStudioState>),
     /// 「导入与导出 › 导出预设管理」二级页面。

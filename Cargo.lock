@@ -2171,6 +2171,7 @@ dependencies = [
  "ropey",
  "roxmltree",
  "serde_json",
+ "sha2",
  "unicode-segmentation",
  "wayland-backend",
  "wayland-client",

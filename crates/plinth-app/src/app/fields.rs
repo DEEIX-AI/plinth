@@ -51,6 +51,7 @@ impl App {
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
+            Focus::FontSample => self.settings.font_subpage_mut().map(|sub| &mut sub.sample),
             Focus::FontSearch => self.settings.font_subpage_mut().map(|sub| &mut sub.search),
             Focus::ThemeStudioField => self
                 .settings
@@ -114,10 +115,18 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
-                Focus::FontSearch => {
-                    self.settings.scroll = 0.0;
+                Focus::FontSearch | Focus::FontSample => {
+                    let search = self.focus == Focus::FontSearch;
                     if let Some(sub) = self.settings.font_subpage_mut() {
                         sub.custom_error = None;
+                        if !search {
+                            sub.limit_sample();
+                        }
+                        // 普通试排仅改变行内文字，保留正在比较的字体位置。
+                        if search || sub.filters.active(super::settings::FontFilter::Complete) {
+                            sub.chain_return_scroll = None;
+                            self.settings.scroll = 0.0;
+                        }
                     }
                 }
                 Focus::ThemeStudioField => {
