@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 import { extractChangelogSection } from "./check-release.mjs";
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
 import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { verifyStagedUpdates } from "./sign-updates.mjs";
+import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
+import { verificationKey } from "./update-signing.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -72,6 +75,10 @@ function releaseFiles({ version, tag, directory }) {
 
 async function assembleRelease(options) {
   const files = releaseFiles(options);
+  checkUpdateCompatibility(options.version, currentKey);
+  for (const platform of releasePlatforms) {
+    verifyStagedUpdates({ ...options, platform, key: verificationKey(currentKey) });
+  }
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
   writeFileSync(join(options.directory, CHECKSUMS_FILE), formatChecksums(entries));
   return [...files, CHECKSUMS_FILE];
@@ -120,7 +127,7 @@ function betaBranchHead({ gh, repository }) {
   }
 }
 
-function syncBetaChannel({ gh, repository, directory, version, existingBetaRelease, betaBranchSha }) {
+export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha }) {
   const feeds = releasePlatforms
     .flatMap((platform) => releaseAssets(platform, version))
     .filter((asset) => asset.feed)
@@ -158,16 +165,9 @@ function syncBetaChannel({ gh, repository, directory, version, existingBetaRelea
     }));
   }
 
-  let legacyReleaseUrl = null;
-  if (existingBetaRelease && !existingBetaRelease.draft) {
-    gh(["release", "upload", "beta", ...feeds.map((feed) => feed.path), "--repo", repository, "--clobber"]);
-    legacyReleaseUrl = existingBetaRelease.html_url;
-  }
-
-  return {
-    branchUrl: `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`,
-    legacyReleaseUrl,
-  };
+  // Clients on releases/download/beta trust the legacy key. Never copy the
+  // current signer's feeds there, even if that release already exists.
+  return `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`;
 }
 
 export function ensureReleaseStubBranch({ gh, repository }) {
@@ -223,6 +223,30 @@ function existingDraft(releases, tag) {
   if (matches.length > 1) throw new Error(`${tag} has multiple releases; remove the duplicate drafts before retrying`);
   if (matches[0] && !matches[0].draft) throw new Error(`${tag} is already published; refusing to replace its assets`);
   return matches[0];
+}
+
+export function publishDraft({ gh, repository, id, version, publishedReleases }) {
+  const prerelease = isPrerelease(version);
+  // A retry can reuse a draft whose channel was set by a different writer.
+  const release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${id}`, "--input", "-"], JSON.stringify({
+    draft: false,
+    prerelease,
+    make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
+  })));
+  if (release.tag_name !== `v${version}` || release.draft !== false || release.prerelease !== prerelease) {
+    throw new Error(`Unexpected release state after publishing v${version}. Inspect the public release before syncing update feeds.`);
+  }
+  if (prerelease && publishedReleases.some(item => !item.draft && !item.prerelease)) {
+    const latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`]));
+    if (latest.tag_name === release.tag_name) {
+      throw new Error(`v${version} reached the stable channel. Inspect releases/latest before syncing update feeds.`);
+    }
+    const stable = releaseTagSemver(latest.tag_name);
+    if (!stable || isPrerelease(stable) || latest.prerelease || latest.draft) {
+      console.warn(`::warning::Stable channel still points to ${latest.tag_name}. See release/update-migration.md.`);
+    }
+  }
+  return release;
 }
 
 const RELEASE_TAG_LINK_RE =
@@ -348,23 +372,17 @@ async function main() {
   const keepDraft = args.includes("--draft");
   if (!keepDraft) {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
-    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${releaseRepo}/releases/${release.id}`, "--input", "-"], JSON.stringify({
-      draft: false,
-      make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
-    })));
+    release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     if (shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch: Boolean(betaBranchSha) })) {
-      const betaResult = syncBetaChannel({
+      const branchUrl = syncBetaChannel({
         gh,
         repository: releaseRepo,
         directory,
         version,
-        existingBetaRelease: allReleases.find((item) => item.tag_name === "beta"),
         betaBranchSha,
       });
-      const summaryLine = betaResult.legacyReleaseUrl
-        ? `Beta update channel synced: ${betaResult.branchUrl} (legacy release: ${betaResult.legacyReleaseUrl})`
-        : `Beta update channel synced: ${betaResult.branchUrl}`;
+      const summaryLine = `Beta update channel synced: ${branchUrl}`;
       console.log(summaryLine);
       if (process.env.GITHUB_STEP_SUMMARY) {
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLine}\n`);

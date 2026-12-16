@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, copyFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { signUpdates, verifyStagedUpdates } from "./sign-updates.mjs";
+import { checkUpdateCompatibility, currentKey, legacyKey } from "./update-compat.mjs";
+import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
-import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
+import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -387,4 +392,102 @@ test("buildReleasePayload sets target_commitish to release-stub only for cross-r
   });
   assert.equal("target_commitish" in sameRepoStable, false);
   assert.equal(sameRepoStable.prerelease, false);
+});
+
+test("publishing a reused draft explicitly sets the channel and checks GitHub's response", () => {
+  const stable = { tag_name: "v0.0.8", prerelease: false, draft: false };
+  const beta = { tag_name: "v0.1.0-beta.6", prerelease: true, draft: false };
+  const publish = (returned, latest = stable, version = "0.1.0-beta.6") => {
+    const gh = (args, input) => {
+      if (args[1] === "--method") {
+        assert.deepEqual(args, ["api", "--method", "PATCH", "repos/owner/repo/releases/123", "--input", "-"]);
+        const expectedBeta = version !== "0.1.0";
+        assert.deepEqual(JSON.parse(input), { draft: false, prerelease: expectedBeta, make_latest: String(!expectedBeta) });
+        return JSON.stringify(returned);
+      }
+      assert.deepEqual(args, ["api", "repos/owner/repo/releases/latest"]);
+      return JSON.stringify(latest);
+    };
+    return publishDraft({ gh, repository: "owner/repo", id: 123, version, publishedReleases: [stable] });
+  };
+  assert.deepEqual(publish(beta), beta);
+  assert.throws(() => publish({ ...beta, prerelease: false }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, draft: true }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, tag_name: "v0.1.0-beta.5" }), /Unexpected release state/);
+  assert.throws(() => publish(beta, beta), /stable channel/);
+  const final = { ...stable, tag_name: "v0.1.0" };
+  assert.deepEqual(publish(final, final, "0.1.0"), final);
+});
+
+test("sync only writes the current beta branch and leaves the legacy beta release untouched", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "plinth-channels-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const version = "0.1.0-beta.6";
+  for (const platform of releasePlatforms) {
+    const feed = releaseAssets(platform, version).find(spec => spec.feed);
+    writeFileSync(join(directory, feed.name), "test feed");
+  }
+  const calls = [];
+  const gh = (args, input) => {
+    assert.equal(args[0], "api");
+    calls.push(args[3]);
+    if (args[3].endsWith("/trees")) {
+      const entries = JSON.parse(input).tree;
+      assert.equal(entries.length, 4);
+      assert.ok(entries.every(item => item.path.startsWith("beta/appcast-")));
+    }
+    return JSON.stringify({ sha: "test-sha" });
+  };
+  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous" });
+  assert.equal(calls.at(-1), "repos/owner/repo/git/refs/heads/update-channels");
+  assert.ok(calls.every(path => path.startsWith("repos/owner/repo/git/")));
+});
+
+test("historical trust split is explicit and a third signer cannot enter either channel", () => {
+  const version = "0.1.0-beta.6";
+  assert.deepEqual(checkUpdateCompatibility(version, currentKey), ["0.0.8", "0.1.0-beta.2", "0.1.0-beta.3"]);
+  assert.throws(() => checkUpdateCompatibility(version, legacyKey), /beta\.4.*beta\.5/);
+  const unknown = publicKey(generateKeyPairSync("ed25519").privateKey);
+  assert.throws(() => checkUpdateCompatibility(version, unknown), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility("0.1.0", currentKey), /0\.0\.8/);
+  assert.throws(() => checkUpdateCompatibility("0.1.0", legacyKey), /beta\.5/);
+  for (const [file, rejected] of [["0.1.0-beta.3", currentKey], ["0.1.0-beta.4", legacyKey]]) {
+    const feed = readFileSync(new URL(`./fixtures/appcasts/${file}.xml`, import.meta.url));
+    assert.equal(verifyFeed(feed, verificationKey(rejected)), false);
+  }
+});
+
+test("publication rejects unsigned bytes, wrong keys, substituted feeds and damaged installers", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "plinth-update-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { privateKey, publicKey: key } = generateKeyPairSync("ed25519");
+  const version = "0.1.0-beta.6";
+  for (const platform of releasePlatforms) {
+    const specs = releaseAssets(platform, version);
+    const packages = specs.filter(spec => spec.update);
+    for (const spec of packages) {
+      mkdirSync(join(directory, spec.directory), { recursive: true });
+      writeFileSync(join(directory, spec.directory, spec.name), spec.name);
+      copyFileSync(join(directory, spec.directory, spec.name), join(directory, spec.name));
+    }
+    const feed = signUpdates({ platform, version, bundle: directory, key: privateKey });
+    const path = join(directory, specs.find(spec => spec.feed).name);
+    const verify = () => verifyStagedUpdates({ platform, version, key, directory });
+    writeFileSync(path, feed);
+    verify();
+    assert.throws(() => verifyStagedUpdates({ platform, version, directory, key: verificationKey(currentKey) }), /signature/);
+    for (const altered of [feed + "unsigned", feed.replace("<!-- sparkle-", "extra<!-- sparkle-")]) {
+      writeFileSync(path, altered);
+      assert.throws(verify, /signature/);
+    }
+    const xml = feed.split("<!-- sparkle-signatures:")[0];
+    writeFileSync(path, signFeed(xml.replace("github.com", "example.org"), privateKey));
+    assert.throws(verify, /contents/);
+    writeFileSync(path, feed);
+    for (const { name } of packages) {
+      writeFileSync(join(directory, name), "damaged");
+      assert.throws(verify, /payload/);
+      writeFileSync(join(directory, name), name);
+    }
+  }
 });

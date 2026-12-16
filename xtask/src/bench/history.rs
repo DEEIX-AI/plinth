@@ -11,6 +11,15 @@ use std::path::Path;
 /// 触发趋势退化预警的最小相对增幅（百分比）。
 const REGRESSION_PCT: f64 = 15.0;
 
+/// 旧版记录没有分层，只作为同名指标的数值基线。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    P0,
+    P1,
+    P2,
+    Legacy,
+}
+
 /// 单项基准指标的测量结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MetricSample {
@@ -20,7 +29,8 @@ pub struct MetricSample {
     pub value: f64,
     /// 指标单位（`ms`、`MB` 等）。
     pub unit: String,
-    /// 若为门禁指标则为预算上限；参考指标为 `None`。
+    pub tier: Tier,
+    /// 只有 P0 使用绝对预算。
     pub budget: Option<f64>,
 }
 
@@ -52,6 +62,7 @@ pub struct TrendDiff {
     pub delta: f64,
     /// 相对变化百分比。
     pub pct: f64,
+    pub tier: Tier,
     /// 是否达到显著退化阈值。
     pub regressed: bool,
 }
@@ -84,7 +95,7 @@ impl BenchRecord {
                 }
                 None => out.push_str("null"),
             }
-            out.push('}');
+            let _ = write!(out, ",\"tier\":\"{:?}\"}}", m.tier);
         }
         out.push_str("]}");
         out
@@ -115,7 +126,18 @@ impl BenchRecord {
                 } else {
                     Some(budget_tok.parse().ok()?)
                 };
+                let tier = match extract_json_str(item, "\"tier\":\"").as_deref() {
+                    Some("P0") => Tier::P0,
+                    Some("P1") => Tier::P1,
+                    Some("P2") => Tier::P2,
+                    Some("Legacy") | None => Tier::Legacy,
+                    _ => return None,
+                };
+                if !value.is_finite() || value < 0.0 {
+                    return None;
+                }
                 metrics.push(MetricSample {
+                    tier,
                     key,
                     value,
                     unit,
@@ -150,7 +172,7 @@ pub fn append_history(path: &Path, record: &BenchRecord) -> Result<(), String> {
 }
 
 /// 读取 JSONL 历史文件中最近一条有效记录；文件不存在或为空时返回 `Ok(None)`。
-pub fn read_latest(path: &Path) -> Result<Option<BenchRecord>, String> {
+pub fn read_latest(path: &Path, passing_only: bool) -> Result<Option<BenchRecord>, String> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -161,7 +183,9 @@ pub fn read_latest(path: &Path) -> Result<Option<BenchRecord>, String> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(record) = BenchRecord::from_json_line(trimmed) {
+        if let Some(record) = BenchRecord::from_json_line(trimmed)
+            && (!passing_only || record.all_passed)
+        {
             return Ok(Some(record));
         }
     }
@@ -186,6 +210,7 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
             0.0
         };
         let noise_floor = match cur.unit.as_str() {
+            "ms" if cur.key.starts_with("search_first_") || cur.key == "paste_article_ms" => 5.0,
             "ms" => 0.25,
             "MB" => 2.0,
             _ => 0.1,
@@ -197,6 +222,7 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
         let regressed = !same_commit && pct > REGRESSION_PCT && delta > noise_floor;
         diffs.push(TrendDiff {
             key: cur.key.clone(),
+            tier: cur.tier,
             unit: cur.unit.clone(),
             baseline: base.value,
             current: cur.value,
@@ -219,14 +245,23 @@ pub fn print_comparison(baseline: &BenchRecord, diffs: &[TrendDiff]) {
         baseline.commit, baseline.timestamp_s
     );
     for diff in diffs {
-        let flag = if diff.regressed {
+        let flag = if diff.regressed && diff.tier == Tier::P1 {
+            " ✗ P1 明显退化"
+        } else if diff.regressed {
             " ⚠ 退化预警"
         } else {
             ""
         };
         println!(
-            "  {:<32} {:>7.2} -> {:>7.2}{} ({:+.2}{}, {:+.1}%){flag}",
-            diff.key, diff.baseline, diff.current, diff.unit, diff.delta, diff.unit, diff.pct,
+            "  {:?} {:<32} {:>7.2} -> {:>7.2}{} ({:+.2}{}, {:+.1}%){flag}",
+            diff.tier,
+            diff.key,
+            diff.baseline,
+            diff.current,
+            diff.unit,
+            diff.delta,
+            diff.unit,
+            diff.pct,
         );
     }
 }

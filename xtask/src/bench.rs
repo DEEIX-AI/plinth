@@ -1,6 +1,6 @@
 //! 基准（`cargo xtask bench`）：构建 release，测启动时间、空载内存和滚动帧耗时，对照预算。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -8,8 +8,9 @@ use crate::samples::{samples, samples_dir};
 use crate::{build_release, root};
 
 mod history;
+mod probe;
 use history::{
-    BenchRecord, MetricSample, append_history, compare_records, print_comparison, read_latest,
+    BenchRecord, MetricSample, Tier, append_history, compare_records, print_comparison, read_latest,
 };
 
 /// `cargo xtask bench` 的运行选项。
@@ -19,8 +20,12 @@ pub struct BenchOptions {
     pub runs: usize,
     /// 基准历史 JSONL 落盘路径（默认 `target/bench-history.jsonl`）。
     pub record_path: PathBuf,
-    /// 可选对比基线 JSONL 路径；为空时默认与 `record_path` 中的上一条记录对比。
+    /// 可选对比基线 JSONL 路径；为空时默认与 `record_path` 中最近一次通过的记录对比。
     pub compare_path: Option<PathBuf>,
+    /// 在 macOS 上额外测量终端分批输出时的渲染耗时。
+    pub terminal: bool,
+    /// 已构建的基准程序，例如隔离保存的候选版。
+    pub binary: Option<PathBuf>,
 }
 
 impl BenchOptions {
@@ -30,51 +35,11 @@ impl BenchOptions {
             runs: runs.max(1),
             record_path: root().join("target").join("bench-history.jsonl"),
             compare_path: None,
+            terminal: false,
+            binary: None,
         }
     }
 }
-
-/// 从外部启动进程到呈现文件首帧的启动预算（毫秒）。
-///
-/// 取自调参：把各样本文件的实测启动中位数向上整到 200 ms，超出即视为启动变慢。
-/// 作用范围是 `bench` 对启动中位数的判定；样本或构建方式变化后需重新标定。
-const BUDGET_STARTUP_MS: f64 = 200.0;
-/// 空载物理内存预算（MB）。
-///
-/// 取自调参：各样本文件空载时的物理内存为 40–48 MB（M4 Pro，2× 缩放，120 Hz 显示器）。
-/// 作用范围是 `bench` 对空载物理内存的判定；样本或缓存策略变化后需重新标定。
-const BUDGET_IDLE_MB: f64 = 50.0;
-/// 滚动单帧耗时的 p95 预算（毫秒）。
-///
-/// 取 120 Hz 下一帧间隔（8.3 ms）的四分之一，其余时间留给同一帧内的输入处理与合成器。
-/// 各样本文件实测的 p95 为 1.0–1.6 ms（M4 Pro）。
-const BUDGET_SCROLL_P95_MS: f64 = 2.0;
-/// 一次按键从处理到出帧的 p95 耗时预算（毫秒），用于 Vim 模式的按键与编辑区的键入。
-///
-/// 取 120 Hz 下一帧间隔（8.3 ms）的一半：按键的处理与随后一帧的绘制在同一个刷新周期内完成。
-const BUDGET_KEY_P95_MS: f64 = 4.0;
-
-/// Markdown 预览滚动单帧耗时的 p95 预算（毫秒）。
-///
-/// 预览按比例字体排版，每帧绘制的文字与图形多于等宽的代码区，预算高于 [`BUDGET_SCROLL_P95_MS`]。
-/// 本仓库的 `README.md` 实测 p95 为 1.6–1.9 ms（M4 Pro）。
-const BUDGET_PREVIEW_P95_MS: f64 = 3.0;
-
-/// 全格式真实样稿（含 Mermaid 图表、公式、宽表与本地 SVG/PNG 图片）预览滚动 p95 预算（毫秒）。
-///
-/// 本机实测 p95 约 3.2 ms，留出约 40% 抖动余量并控制在 120 Hz 帧间隔（8.3 ms）的约一半附近。
-const BUDGET_SHOWCASE_PREVIEW_P95_MS: f64 = 4.5;
-
-/// 可编辑 Markdown 预览中键入到出帧的 p95 预算（毫秒）。
-///
-/// 取 120 Hz 帧间隔（8.3 ms）的一半，与 [`BUDGET_KEY_P95_MS`] 一致；本机实测 `long.md` 约 2.1 ms、
-/// 全格式样稿约 2.2 ms，兼顾长期稳定性与退化敏感度。
-const BUDGET_LIVE_TYPING_P95_MS: f64 = 4.0;
-
-/// 可编辑 Markdown 预览中移动光标（含语法标记显隐切换）出帧的 p95 预算（毫秒）。
-///
-/// 取 120 Hz 帧间隔（8.3 ms）的一半；本机实测 `README.md` 约 2.1 ms、全格式样稿约 2.4 ms。
-const BUDGET_LIVE_MOVES_P95_MS: f64 = 4.0;
 
 /// 单次滚动/键入/预览测量的帧耗时统计与四阶段 p95 分解（毫秒）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -117,332 +82,326 @@ impl FrameStats {
     }
 }
 
-/// 跑一遍全部基准，返回所有指标是否都在预算内，并落盘历史记录与输出趋势对比。
+/// P0 使用绝对预算，P1 看同场景退化，P2 保留极限样本的趋势。
+#[derive(Clone, Copy)]
+enum Policy {
+    Core(f64),
+    Heavy,
+    Stress,
+}
+
+fn sample(policy: Policy, key: &str, value: f64, unit: &str) -> MetricSample {
+    let (tier, budget) = match policy {
+        Policy::Core(limit) => (Tier::P0, Some(limit)),
+        Policy::Heavy => (Tier::P1, None),
+        Policy::Stress => (Tier::P2, None),
+    };
+    MetricSample {
+        key: key.into(),
+        value,
+        unit: unit.into(),
+        tier,
+        budget,
+    }
+}
+
+fn passed(metrics: &[MetricSample], diffs: &[history::TrendDiff]) -> bool {
+    metrics.iter().all(|m| {
+        m.value.is_finite()
+            && m.value >= 0.0
+            && (m.tier != Tier::P0 || m.budget.is_some_and(|b| m.value <= b))
+    }) && !diffs.iter().any(|d| d.tier == Tier::P1 && d.regressed)
+}
+
+fn stress_record(record: &BenchRecord) -> BenchRecord {
+    BenchRecord {
+        metrics: record
+            .metrics
+            .iter()
+            .filter(|m| m.tier == Tier::P2)
+            .cloned()
+            .collect(),
+        all_passed: true,
+        commit: record.commit.clone(),
+        timestamp_s: record.timestamp_s,
+    }
+}
+
+/// 用一次预热排除首次加载影响。每次启动都从创建进程前计时。
+fn median(runs: usize, mut measure: impl FnMut() -> Result<f64, String>) -> Result<f64, String> {
+    measure()?;
+    let mut times = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        std::thread::sleep(Duration::from_millis(200));
+        times.push(measure()?);
+    }
+    times.sort_by(f64::total_cmp);
+    Ok(times[(runs - 1) / 2].midpoint(times[runs / 2]))
+}
+
+/// 按写作体验分层执行基准，主记录保留全部指标，另存 P2 压力档案。
 ///
 /// # Errors
 ///
-/// 构建 release、生成样本、读写历史记录或启动被测程序失败时返回错误描述。
+/// 构建、采样或历史文件读写失败时返回错误，任何层级的崩溃、缺失或超时都不冒充通过。
 pub fn bench(options: BenchOptions) -> Result<bool, String> {
-    build_release(&[])?;
-
-    samples().map_err(|e| e.to_string())?;
-
-    let exe = root().join("target/release").join(if cfg!(windows) {
-        "plinth.exe"
+    use Policy::{Core, Heavy, Stress};
+    let baseline = read_latest(
+        options
+            .compare_path
+            .as_deref()
+            .unwrap_or(&options.record_path),
+        options.compare_path.is_none(),
+    )?;
+    if options.compare_path.is_some() && baseline.is_none() {
+        return Err("指定的 --compare 文件没有有效基线".into());
+    }
+    if options.terminal && !cfg!(target_os = "macos") {
+        return Err("--terminal 仅支持 macOS".into());
+    }
+    let (exe, commit) = if let Some(path) = options.binary {
+        let exe = plinth_config::files::canonicalize(&path)
+            .map_err(|e| format!("待测程序 {} {e}", path.display()))?;
+        if !exe.is_file() || (options.terminal && !exe.with_file_name("plinth-pty").is_file()) {
+            return Err("检查待测程序和同目录的终端辅助程序".into());
+        }
+        println!("使用预先构建的程序 {}，请另存版本和哈希", exe.display());
+        (exe, "unknown".to_owned())
     } else {
-        "plinth"
-    });
+        if options.terminal {
+            crate::run(
+                Command::new(env!("CARGO"))
+                    .args(["build", "--locked", "--release", "-p", "plinth-pty"])
+                    .current_dir(root()),
+            )?;
+        }
+        build_release(&[])?;
+        (
+            root()
+                .join("target/release")
+                .join(format!("plinth{}", std::env::consts::EXE_SUFFIX)),
+            git_short_head(),
+        )
+    };
+    samples().map_err(|e| e.to_string())?;
+    let probe = probe::Probe::new(exe)?;
     let dir = samples_dir();
-    let large = dir.join("large.rs");
-    let runs = options.runs.max(1);
-    let mut ok = true;
-    let mut recorded: Vec<MetricSample> = Vec::new();
-    let baseline_path = options
-        .compare_path
-        .as_deref()
-        .unwrap_or(&options.record_path);
-    let baseline = read_latest(baseline_path)?;
-
-    let mut push_metric = |key: &str, value: f64, unit: &str, budget: Option<f64>| {
-        recorded.push(MetricSample {
-            key: key.to_owned(),
-            value,
-            unit: unit.to_owned(),
-            budget,
-        });
-    };
-
-    println!();
-    println!("{:<34} {:>10} {:>10}  结果", "指标", "实测", "预算");
-
-    // 每种样本都遵循命令行指定的次数和启动间隔。
-    for (name, key) in [
-        ("large.rs", "startup_large_rs_ms"),
-        ("huge.txt", "startup_huge_txt_ms"),
-        ("huge.rs", "startup_huge_rs_ms"),
-    ] {
-        let path = dir.join(name);
-        let mut times = Vec::with_capacity(runs);
-        for _ in 0..runs {
-            times.push(startup_once(&exe, &path)?);
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        times.sort_by(f64::total_cmp);
-        let median = times[(runs - 1) / 2].midpoint(times[runs / 2]);
-        ok &= report(
-            &format!("启动中位数（{runs} 次，{name}）"),
-            median,
-            BUDGET_STARTUP_MS,
-            "ms",
-        );
-        push_metric(key, median, "ms", Some(BUDGET_STARTUP_MS));
-    }
-
-    // 各类滚动、按键与实时编辑出帧预算校验（按表统一测量、打印阶段分解并记录历史）。
+    let article = dir.join("article-10k.md");
+    let answer = dir.join("answer-50k.md");
+    let formula = dir.join("formula-2k.md");
+    let stress = dir.join("stress-5m.md");
     let readme = root().join("README.md");
-    let long_md = dir.join("long.md");
-    let huge_txt = dir.join("huge.txt");
-    let huge_rs = dir.join("huge.rs");
-    let long_list = dir.join("long-list.md");
-    let frame_cases = [
-        (
-            large.as_path(),
-            "scroll",
-            Some("滚动 p50（large.rs）"),
-            "滚动 p95（large.rs）",
-            "scroll_large_rs_p95_ms",
-            BUDGET_SCROLL_P95_MS,
-        ),
-        (
-            huge_txt.as_path(),
-            "scroll",
-            None,
-            "滚动 p95（huge.txt）",
-            "scroll_huge_txt_p95_ms",
-            BUDGET_SCROLL_P95_MS,
-        ),
-        (
-            huge_rs.as_path(),
-            "scroll",
-            None,
-            "滚动 p95（huge.rs）",
-            "scroll_huge_rs_p95_ms",
-            BUDGET_SCROLL_P95_MS,
-        ),
-        (
-            large.as_path(),
-            "typing",
-            Some("键入到出帧 p50（large.rs）"),
-            "键入到出帧 p95（large.rs）",
-            "typing_large_rs_p95_ms",
-            BUDGET_KEY_P95_MS,
-        ),
-        (
-            long_md.as_path(),
-            "live-typing",
-            Some("预览中键入到出帧 p50（long.md）"),
-            "预览中键入到出帧 p95（long.md）",
-            "live_typing_long_md_p95_ms",
-            BUDGET_LIVE_TYPING_P95_MS,
-        ),
-        (
-            long_list.as_path(),
-            "live-list-typing",
-            None,
-            "预览中键入到出帧 p95（long-list.md）",
-            "live_typing_long_list_p95_ms",
-            BUDGET_LIVE_TYPING_P95_MS,
-        ),
-        (
-            readme.as_path(),
-            "live-moves",
-            Some("预览中移动光标出帧 p50（README.md）"),
-            "预览中移动光标出帧 p95（README.md）",
-            "live_moves_readme_p95_ms",
-            BUDGET_LIVE_MOVES_P95_MS,
-        ),
-        (
-            readme.as_path(),
-            "preview",
-            None,
-            "预览滚动 p95（README.md）",
-            "preview_readme_p95_ms",
-            BUDGET_PREVIEW_P95_MS,
-        ),
-    ];
-    for (file, mode, p50_label, p95_label, key, budget) in frame_cases {
-        let stats = scroll_once(&exe, file, mode)?;
-        if let Some(label) = p50_label {
-            println!("{label:<34} {:>8.2}ms", stats.p50);
-        }
-        ok &= report(p95_label, stats.p95, budget, "ms");
-        stats.print_phases();
-        push_metric(key, stats.p95, "ms", Some(budget));
-    }
-
-    // 仅在显式执行 bench 时测量。让正文中的失效链接数量远大于视口内的数量。
-    let diagnostics = scroll_once(&exe, &dir.join("broken-links.md"), "live-typing")?;
-    println!(
-        "失效链接密集文档键入 p95（仅供参考）       {:>8.2}ms",
-        diagnostics.p95
-    );
-    diagnostics.print_phases();
-    push_metric(
-        "live_typing_broken_links_p95_ms",
-        diagnostics.p95,
-        "ms",
-        None,
-    );
-
-    // 极端边界样本预览滚动（参考指标，跟踪宽大表格、深嵌套与密集公式的演进趋势）。
-    let extreme = dir.join("extreme.md");
-    if extreme.is_file() {
-        let stats = scroll_once(&exe, &extreme, "preview")?;
-        println!(
-            "{:<34} {:>8.2}ms",
-            "预览滚动 p95（extreme.md，仅供参考）", stats.p95
-        );
-        stats.print_phases();
-        push_metric("preview_extreme_md_p95_ms", stats.p95, "ms", None);
-    }
-
-    // 全格式实战样稿（仅在工作区存在该文件时测量，只读运行，不修改原文件）。
     let showcase = root().join("testdata/markdown/epidemic-modeling/index.md");
-    if showcase.is_file() {
-        let showcase_cases = [
-            (
-                "preview",
-                "预览滚动 p50（全格式样稿）",
-                "预览滚动 p95（全格式样稿）",
-                "preview_showcase_p95_ms",
-                BUDGET_SHOWCASE_PREVIEW_P95_MS,
-            ),
-            (
-                "live-typing",
-                "预览中键入到出帧 p50（全格式样稿）",
-                "预览中键入到出帧 p95（全格式样稿）",
-                "live_typing_showcase_p95_ms",
-                BUDGET_LIVE_TYPING_P95_MS,
-            ),
-            (
-                "live-moves",
-                "预览中移动光标出帧 p50（全格式样稿）",
-                "预览中移动光标出帧 p95（全格式样稿）",
-                "live_moves_showcase_p95_ms",
-                BUDGET_LIVE_MOVES_P95_MS,
-            ),
-        ];
-        for (mode, p50_label, p95_label, key, budget) in showcase_cases {
-            let stats = scroll_once(&exe, &showcase, mode)?;
-            println!("{p50_label:<34} {:>8.2}ms", stats.p50);
-            ok &= report(p95_label, stats.p95, budget, "ms");
-            stats.print_phases();
-            push_metric(key, stats.p95, "ms", Some(budget));
-        }
-    }
-
-    // 快速转动鼠标滚轮：帧间隔、画面落后于滚轮的格数、最后一格之后画面停止的耗时。只列出，
-    // 不对照预算。
-    let wheel = wheel_once(&exe, &large, "wheel")?;
-    for (name, key, unit) in [
-        (
-            "滚轮帧间隔 p50（large.rs，仅供参考）",
-            "interval_p50_ms",
-            "ms",
-        ),
-        (
-            "滚轮帧间隔 p95（large.rs，仅供参考）",
-            "interval_p95_ms",
-            "ms",
-        ),
-        (
-            "滚轮落后 p95（large.rs，仅供参考）",
-            "lag_p95_notches",
-            "格",
-        ),
-        (
-            "滚轮落后最大（large.rs，仅供参考）",
-            "lag_max_notches",
-            "格",
-        ),
-        ("滚轮停下后到位（large.rs，仅供参考）", "settle_ms", "ms"),
-    ] {
-        let value = field(&wheel, key).unwrap_or(f64::NAN);
-        println!("{name:<34} {value:>8.2}{unit}");
-    }
-
-    let preview_wheel = wheel_once(&exe, &long_md, "wheel-preview")?;
-    for (key, unit) in [
-        ("interval_p95_ms", "ms"),
-        ("lag_p95_notches", "notches"),
-        ("settle_ms", "ms"),
-    ] {
-        if let Some(value) = field(&preview_wheel, key).filter(|v| v.is_finite()) {
-            let metric = format!("wheel_long_md_{key}");
-            println!("{metric:<34} {value:>8.2}{unit}");
-            push_metric(&metric, value, unit, None);
-        } else {
-            eprintln!("long.md 滚轮未能取得 {key}，请检查滚动目标或超时。");
-        }
-    }
-
-    // 分帧完成的任务：大文件查找（每帧一个时间片）、跳到末尾后推算高亮。只列出，不对照预算。
-    for (name, mode, file) in [
-        (
-            "查找不存在的词（huge.txt，仅供参考）",
-            "find:zqxjwv",
-            "huge.txt",
-        ),
-        (
-            "跳到末尾推算高亮（large.rs，仅供参考）",
-            "highlight",
-            "large.rs",
-        ),
-    ] {
-        let (ms, frames) = progress_once(&exe, &dir.join(file), mode)?;
-        println!("{name:<34} {ms:>8.1}ms  {frames:.0} 帧");
-    }
-
-    for (name, key) in [
-        ("large.rs", "idle_large_rs_mb"),
-        ("minified.js", "idle_minified_js_mb"),
-        ("huge.txt", "idle_huge_txt_mb"),
-        ("huge.rs", "idle_huge_rs_mb"),
-    ] {
-        if let Some((footprint, rss)) = memory_once(&exe, &dir.join(name), "idle")? {
-            ok &= report(
-                &format!("空载物理内存（{name}）"),
-                footprint,
-                BUDGET_IDLE_MB,
-                "MB",
-            );
-            println!("{:<34} {:>8.0}MB", format!("RSS（{name}，仅供参考）"), rss);
-            push_metric(key, footprint, "MB", Some(BUDGET_IDLE_MB));
-        }
-    }
-
-    // 长文档预览空载物理内存（参考指标，用于跟踪 Markdown 长文档内存增长趋势）。
-    if let Some((footprint, _)) = memory_once(&exe, &dir.join("long.md"), "idle")? {
-        println!(
-            "{:<34} {:>8.1}MB",
-            "长文档物理内存（long.md，仅供参考）", footprint
-        );
-        push_metric("idle_long_md_mb", footprint, "MB", None);
-    }
-
-    // 打开本仓库后在全部文件中搜索、建立 ⌘P 的文件表：仓库会变大，只列出，不对照预算。
-    for (name, mode) in [
-        ("搜索「fn」后物理内存（本仓库，仅供参考）", "search:fn"),
-        ("建好 ⌘P 文件表后物理内存（本仓库，仅供参考）", "picker"),
-    ] {
-        if let Some((footprint, _)) = memory_once(&exe, &root(), mode)? {
-            println!("{name:<34} {footprint:>8.1}MB");
-        }
-    }
-
-    let record = BenchRecord {
-        commit: git_short_head(),
-        timestamp_s: (epoch_ms() / 1000.0) as u64,
-        all_passed: ok,
-        metrics: recorded,
+    let large = dir.join("large.rs");
+    let huge_rs = dir.join("huge.rs");
+    let huge_txt = dir.join("huge.txt");
+    let long_md = dir.join("long.md");
+    let runs = options.runs.max(1);
+    let mut metrics = Vec::new();
+    let mut add = |policy, key: &str, value, unit: &str| {
+        let m = sample(policy, key, value, unit);
+        let limit = m.budget.map_or(String::new(), |b| {
+            format!(" / {b:.2}{unit} {}", if value <= b { "✓" } else { "✗" })
+        });
+        println!("{:?} {key:<39} {value:>8.2}{unit}{limit}", m.tier);
+        metrics.push(m);
     };
-    if let Some(base) = baseline.as_ref() {
-        let diffs = compare_records(base, &record);
+
+    for (key, file, policy) in [
+        ("startup_blank_ms", None, Core(200.0)),
+        ("startup_article_ms", Some(&article), Core(200.0)),
+        ("startup_large_rs_ms", Some(&large), Stress),
+        ("startup_huge_txt_ms", Some(&huge_txt), Stress),
+        ("startup_huge_rs_ms", Some(&huge_rs), Stress),
+        ("startup_stress_md_ms", Some(&stress), Stress),
+    ] {
+        let ms = median(runs, || {
+            probe.timed(
+                file.map(PathBuf::as_path),
+                "startup",
+                "first_present_epoch_ms",
+            )
+        })?;
+        add(policy, key, ms, "ms");
+    }
+    let first = median(runs, || {
+        probe.timed(Some(&article), "live-first-key", "edit_present_epoch_ms")
+    })?;
+    add(Core(250.0), "first_key_article_ms", first, "ms");
+    let paste = median(5, || probe.timed(Some(&article), "live-paste", "edit_ms"))?;
+    add(Heavy, "paste_article_ms", paste, "ms");
+
+    for (file, mode, key, policy) in [
+        (
+            &article,
+            "live-typing",
+            "live_typing_article_p95_ms",
+            Core(4.0),
+        ),
+        (&article, "live-ime", "ime_article_p95_ms", Core(4.0)),
+        (&article, "live-cursor", "cursor_article_p95_ms", Core(4.0)),
+        (&article, "live-scroll", "scroll_article_p95_ms", Core(3.0)),
+        (&readme, "preview", "preview_readme_p95_ms", Core(3.0)),
+        (&readme, "live-moves", "live_moves_readme_p95_ms", Core(4.0)),
+        (&answer, "live-typing", "typing_answer_50k_p95_ms", Heavy),
+        (&answer, "live-scroll", "scroll_answer_50k_p95_ms", Heavy),
+        (&formula, "live-scroll", "scroll_formula_2k_p95_ms", Heavy),
+        (&formula, "live-typing", "typing_formula_2k_p95_ms", Heavy),
+        (&long_md, "live-typing", "live_typing_long_md_p95_ms", Heavy),
+        (
+            &dir.join("long-list.md"),
+            "live-list-typing",
+            "live_typing_long_list_p95_ms",
+            Heavy,
+        ),
+        (
+            &dir.join("broken-links.md"),
+            "live-typing",
+            "live_typing_broken_links_p95_ms",
+            Heavy,
+        ),
+        (
+            &dir.join("extreme.md"),
+            "preview",
+            "preview_extreme_md_p95_ms",
+            Heavy,
+        ),
+        (&showcase, "preview", "preview_showcase_p95_ms", Heavy),
+        (
+            &showcase,
+            "live-typing",
+            "live_typing_showcase_p95_ms",
+            Heavy,
+        ),
+        (&showcase, "live-moves", "live_moves_showcase_p95_ms", Heavy),
+        (&large, "scroll", "scroll_large_rs_p95_ms", Stress),
+        (&huge_txt, "scroll", "scroll_huge_txt_p95_ms", Stress),
+        (&huge_rs, "scroll", "scroll_huge_rs_p95_ms", Stress),
+        (&large, "typing", "typing_large_rs_p95_ms", Stress),
+        (&stress, "live-scroll", "scroll_stress_md_p95_ms", Stress),
+        (&stress, "live-typing", "typing_stress_md_p95_ms", Stress),
+    ] {
+        let (_, text) = probe.run(Some(file), mode)?;
+        let stats = FrameStats::parse(&text).map_err(|e| format!("{key} {e}"))?;
+        add(policy, key, stats.p95, "ms");
+        println!("  p50={:.2}ms", stats.p50);
+        stats.print_phases();
+        if mode == "live-ime" {
+            let slow = field(&text, "ime_over_120hz_frames").ok_or("缺少中文输入慢帧数")?;
+            add(Core(15.0), "ime_article_over_120hz", slow, "frames");
+        }
+    }
+
+    if options.terminal {
+        // 持续分批输出，确保采满 300 个有效帧。瞬时灌入会被终端合并为更少的帧。
+        let mode = "terminal:/usr/bin/yes | /usr/bin/head -n 20000 | /usr/bin/perl -ne 'BEGIN{$|=1}print; select undef,undef,undef,0.012 if $.%32==0'";
+        let (_, text) = probe.run(Some(&readme), mode)?;
+        let stats = FrameStats::parse(&text)?;
+        add(Stress, "terminal_paced_20k_p95_ms", stats.p95, "ms");
+        stats.print_phases();
+    }
+
+    for (count, key) in [
+        (1000, "search_first_1k_ms"),
+        (10_000, "search_first_10k_ms"),
+    ] {
+        let vault = probe.notes(count).map_err(|e| e.to_string())?;
+        let ms = median(5, || {
+            probe.timed(Some(&vault), "first-search:PlinthNeedle", "progress_ms")
+        })?;
+        add(Heavy, key, ms, "ms");
+    }
+
+    for (file, mode, prefix, policy) in [
+        (&large, "wheel", "wheel_large_rs", Stress),
+        (&long_md, "wheel-preview", "wheel_long_md", Heavy),
+    ] {
+        let (_, text) = probe.run(Some(file), mode)?;
+        for (key, unit) in [
+            ("interval_p50_ms", "ms"),
+            ("interval_p95_ms", "ms"),
+            ("lag_p95_notches", "notches"),
+            ("lag_max_notches", "notches"),
+            ("settle_ms", "ms"),
+        ] {
+            let value = field(&text, key).ok_or_else(|| format!("{mode} 缺少 {key}"))?;
+            add(policy, &format!("{prefix}_{key}"), value, unit);
+        }
+    }
+    for (file, mode, key) in [
+        (&huge_txt, "find:zqxjwv", "find_huge_txt_ms"),
+        (&large, "highlight", "highlight_large_rs_ms"),
+    ] {
+        let (_, text) = probe.run(Some(file), mode)?;
+        add(
+            Stress,
+            key,
+            field(&text, "progress_ms").ok_or("缺少任务耗时")?,
+            "ms",
+        );
+        println!(
+            "  {:.0} 帧",
+            field(&text, "progress_frames").ok_or("缺少任务帧数")?
+        );
+    }
+
+    if cfg!(target_os = "macos") {
+        for (file, key, policy) in [
+            (&article, "idle_article_mb", Core(50.0)),
+            (&long_md, "idle_long_md_mb", Heavy),
+            (&large, "idle_large_rs_mb", Stress),
+            (&dir.join("minified.js"), "idle_minified_js_mb", Stress),
+            (&huge_txt, "idle_huge_txt_mb", Stress),
+            (&huge_rs, "idle_huge_rs_mb", Stress),
+        ] {
+            let (mb, rss) = probe.memory(file, "idle")?;
+            add(policy, key, mb, "MB");
+            println!("  RSS={rss:.1}MB");
+        }
+        for mode in ["search:fn", "picker"] {
+            let (mb, _) = probe.memory(&root(), mode)?;
+            println!("  仓库 {mode} 参考内存 {mb:.1}MB");
+        }
+    } else {
+        println!("未测物理内存，footprint 仅在 macOS 上可用");
+    }
+
+    let mut record = BenchRecord {
+        commit,
+        timestamp_s: (epoch_ms() / 1000.0) as u64,
+        all_passed: false,
+        metrics,
+    };
+    let diffs = baseline
+        .as_ref()
+        .map_or_else(Vec::new, |base| compare_records(base, &record));
+    if let Some(base) = &baseline {
         print_comparison(base, &diffs);
     }
+    let heavy_count = record.metrics.iter().filter(|m| m.tier == Tier::P1).count();
+    let compared = diffs.iter().filter(|d| d.tier == Tier::P1).count();
+    println!("P1 已对比 {compared}/{heavy_count} 项，缺少同口径基线的项目仅建档");
+    if options.compare_path.is_some() && compared == 0 {
+        return Err("指定的基线没有可比的 P1 指标".into());
+    }
+    record.all_passed = passed(&record.metrics, &diffs);
+    let stress_path = options.record_path.with_extension("stress.jsonl");
+    append_history(&stress_path, &stress_record(&record))?;
     append_history(&options.record_path, &record)?;
-    println!("已追加基准记录：{}", options.record_path.display());
-
-    println!();
+    println!(
+        "完整记录 {}\n压力档案 {}",
+        options.record_path.display(),
+        stress_path.display()
+    );
     println!(
         "{}",
-        if ok {
-            "全部达标"
+        if record.all_passed {
+            "写作性能门禁通过"
         } else {
-            "有指标超出预算"
+            "P0 超出预算或 P1 明显退化"
         }
     );
-    Ok(ok)
+    Ok(record.all_passed)
 }
 
 /// 返回当前工作区的 git 短提交哈希，不可用时返回 `"unknown"`。
@@ -467,15 +426,6 @@ fn git_short_head() -> String {
     }
 }
 
-fn report(name: &str, value: f64, budget: f64, unit: &str) -> bool {
-    let pass = value <= budget;
-    println!(
-        "{name:<34} {value:>8.1}{unit} {budget:>8.0}{unit}  {}",
-        if pass { "✓" } else { "✗ 超出" }
-    );
-    pass
-}
-
 fn epoch_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -484,123 +434,13 @@ fn epoch_ms() -> f64 {
 
 /// 返回从 plinth 的输出里取到的 `PLINTH <key>=<value>` 中的数值。
 fn field(output: &str, key: &str) -> Option<f64> {
-    output
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
-}
-
-/// 从外部启动一次 `exe`，返回进程启动到首帧呈现的毫秒数。
-///
-/// # Errors
-///
-/// 进程启动失败，或输出里没有首帧时间戳 `first_present_epoch_ms` 时返回错误描述。
-fn startup_once(exe: &Path, file: &Path) -> Result<f64, String> {
-    let started = epoch_ms();
-    let output = Command::new(exe)
-        .arg(file)
-        .env("PLINTH_BENCH", "startup")
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let present = field(&stdout, "first_present_epoch_ms").ok_or("plinth 没有输出首帧时间戳")?;
-    Ok(present - started)
-}
-
-/// 启动后连续滚动或执行键入/光标移动，返回单帧耗时的 p50/p95 与四阶段 p95 分解。
-///
-/// `mode` 是测量模式：`scroll` 滚动文本，`preview` 先切换到只显示预览再滚动，`live-typing` /
-/// `live-moves` 在可编辑预览中键入或移动光标。
-///
-/// # Errors
-///
-/// 进程启动失败，或输出里缺少滚动耗时与帧率时返回错误描述。
-fn scroll_once(exe: &Path, file: &Path, mode: &str) -> Result<FrameStats, String> {
-    let output = Command::new(exe)
-        .arg(file)
-        .env("PLINTH_BENCH", mode)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    FrameStats::parse(&stdout)
-}
-
-/// 以滚轮测量模式打开 `file`，返回 plinth 的输出（含 `PLINTH wheel_frames=…` 一行）。
-///
-/// # Errors
-///
-/// 进程启动失败，或输出里缺少滚轮测量的结果时返回错误描述。
-fn wheel_once(exe: &Path, file: &Path, mode: &str) -> Result<String, String> {
-    let output = Command::new(exe)
-        .arg(file)
-        .env("PLINTH_BENCH", mode)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    field(&stdout, "wheel_frames").ok_or("plinth 没有输出滚轮测量结果")?;
-    Ok(stdout)
-}
-
-/// 以测量模式 `mode`（`find:…`、`highlight`）打开 `file`，返回（做完用的毫秒数，帧数）。
-///
-/// # Errors
-///
-/// 进程启动失败，或输出里缺少耗时或帧数时返回错误描述。
-fn progress_once(exe: &Path, file: &Path, mode: &str) -> Result<(f64, f64), String> {
-    let output = Command::new(exe)
-        .arg(file)
-        .env("PLINTH_BENCH", mode)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let ms = field(&stdout, "progress_ms").ok_or("plinth 没有输出耗时")?;
-    let frames = field(&stdout, "progress_frames").ok_or("plinth 没有输出帧数")?;
-    Ok((ms, frames))
-}
-
-/// 以测量模式 `mode`（即传给 `PLINTH_BENCH` 的值）打开 `path`，等 2.5 秒后采样。
-///
-/// 返回（物理内存 MB，RSS MB）；不在 macOS 上时返回 `None`。
-///
-/// # Errors
-///
-/// 进程启动失败，或 `footprint`、`ps` 的输出无法解析时返回错误描述。
-fn memory_once(exe: &Path, path: &Path, mode: &str) -> Result<Option<(f64, f64)>, String> {
-    if !cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-
-    let mut child = Command::new(exe)
-        .arg(path)
-        .env("PLINTH_BENCH", mode)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    std::thread::sleep(Duration::from_millis(2500));
-
-    let pid = child.id().to_string();
-    let footprint = Command::new("footprint")
-        .args(["-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let rss = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let _ = child.kill();
-    let _ = child.wait();
-
-    let footprint = parse_footprint(&String::from_utf8_lossy(&footprint.stdout))
-        .ok_or("无法解析 footprint 输出")?;
-    let rss_kb: f64 = String::from_utf8_lossy(&rss.stdout)
-        .trim()
-        .parse()
-        .map_err(|_| "无法解析 ps 输出")?;
-    Ok(Some((footprint, rss_kb / 1024.0)))
+    output.split_whitespace().find_map(|w| {
+        w.strip_prefix(key)?
+            .strip_prefix('=')?
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    })
 }
 
 /// 解析 `footprint` 的一行输出，把内存量换算为 MB。

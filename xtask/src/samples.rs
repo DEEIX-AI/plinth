@@ -24,7 +24,17 @@ pub fn samples() -> std::io::Result<()> {
     let dir = samples_dir();
     std::fs::create_dir_all(&dir)?;
 
-    let jobs: [(&str, Writer); 9] = [
+    let jobs: [(&str, Writer); 13] = [
+        ("article-10k.md", |p| write_article(p, 10_000)),
+        ("answer-50k.md", |p| write_article(p, 50_000)),
+        ("formula-2k.md", write_formulas),
+        ("stress-5m.md", |p| {
+            let block = "# Note\n\nMarkdown **writing** and [links](note.md).\n\n";
+            let size = 5 * 1_048_576;
+            let mut text = block.repeat(size / block.len());
+            text.push_str(&" ".repeat(size - text.len()));
+            std::fs::write(p, text)
+        }),
         ("medium.rs", |p| write_source(p, 24_000)),
         ("large.rs", |p| write_source(p, 100_000)),
         ("huge.txt", |p| write_huge(p, 100)),
@@ -301,5 +311,44 @@ fn write_minified(path: &Path, megabytes: usize) -> std::io::Result<()> {
     }
 
     out.write_all(b"\n")?;
+    out.flush()
+}
+
+/// 正文字数按汉字计，格式、数字和标点另计。
+fn write_article(path: &Path, chars: usize) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    let sentence = "在写作之前整理笔记，给每个观点配上例子。";
+    let mut left = chars;
+    let mut section = 1;
+    while left > 0 {
+        if chars >= 50_000 {
+            writeln!(
+                out,
+                "## {section}. **Summary**\n\n- [ ] Review {section}\n\n> $x_{section} + 1$\n"
+            )?;
+        }
+        for ch in sentence.chars().cycle() {
+            write!(out, "{ch}")?;
+            if ch.is_alphabetic() {
+                left -= 1;
+                if left.is_multiple_of(200) {
+                    break;
+                }
+            }
+        }
+        writeln!(out, "。\n")?;
+        section += 1;
+    }
+    out.flush()
+}
+
+fn write_formulas(path: &Path) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    for i in 1..=1000 {
+        writeln!(
+            out,
+            "第 {i} 组，令 $x_{{{i}}} = {i}$，可得\n\n$$\n\\sum_{{k=1}}^{{{i}}} \\frac{{1}}{{k^2}}\n$$\n"
+        )?;
+    }
     out.flush()
 }

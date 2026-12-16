@@ -48,7 +48,6 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 
 fn collect_dir(
     root: &Path,
-    collect_markdown: bool,
     visited_dirs: &mut HashSet<PathBuf>,
     md_files: &mut Vec<PathBuf>,
     images: &mut Vec<PathBuf>,
@@ -71,10 +70,10 @@ fn collect_dir(
         if metadata.is_dir() {
             let key = canonical_or_lexical(&path);
             if visited_dirs.insert(key) {
-                collect_dir(&path, collect_markdown, visited_dirs, md_files, images)?;
+                collect_dir(&path, visited_dirs, md_files, images)?;
             }
         } else if metadata.is_file() {
-            if collect_markdown && is_markdown_file(&path) {
+            if is_markdown_file(&path) {
                 md_files.push(path);
             } else if plinth_editor::paste::is_markdown_image(&path) {
                 images.push(path);
@@ -197,7 +196,7 @@ fn mark_referenced(
     }
 }
 
-// 自定义图片目录可能尚未创建，草稿可能尚未落盘。权限或连接错误不能当成文件不存在。
+// 草稿可能尚未落盘。权限或连接错误不能当成文件不存在。
 fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::Metadata>> {
     match plinth_backend::fs::metadata(path) {
         Ok(meta) => Ok(Some(meta)),
@@ -209,37 +208,21 @@ fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::
 /// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选。
 fn scan_unused_images(
     scope_root: &Path,
+    scope_canon: &Path,
     open_docs: &[NoteSnapshot],
-    extra_image_dir: Option<&Path>,
 ) -> std::io::Result<Vec<PathBuf>> {
-    let mut visited_dirs = HashSet::new();
-    let scope_canon = canonical_or_lexical(scope_root);
-    visited_dirs.insert(scope_canon.clone());
-
+    // 插入图片的目录可能由多个工作区共用。只在能同时扫描笔记引用的范围内收集候选。
+    let mut visited_dirs = HashSet::from([scope_canon.to_path_buf()]);
     let mut md_files = Vec::new();
     let mut images = Vec::new();
-    collect_dir(
-        scope_root,
-        true,
-        &mut visited_dirs,
-        &mut md_files,
-        &mut images,
-    )?;
-    if let Some(dir) = extra_image_dir {
-        let dir_canon = canonical_or_lexical(dir);
-        if visited_dirs.insert(dir_canon)
-            && optional_metadata(dir)?.is_some_and(|meta| meta.is_dir())
-        {
-            collect_dir(dir, false, &mut visited_dirs, &mut md_files, &mut images)?;
-        }
-    }
+    collect_dir(scope_root, &mut visited_dirs, &mut md_files, &mut images)?;
 
     let mut unique_images = Vec::new();
     let mut seen_imgs = HashSet::new();
     let mut image_by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for img in images {
-        let canon = canonical_or_lexical(&img);
-        if !seen_imgs.insert(canon.clone()) {
+        let canon = plinth_config::files::canonicalize(&img)?;
+        if !canon.starts_with(scope_canon) || !seen_imgs.insert(canon.clone()) {
             continue;
         }
         if let Some(name) = img.file_name().and_then(|n| n.to_str()) {
@@ -259,7 +242,7 @@ fn scan_unused_images(
     let mut mark_note = |md_dir: &Path, text: &str| {
         for target in extract_doc_image_targets(text) {
             visit_local_paths(&target, |path| {
-                mark_referenced(path, md_dir, &scope_canon, &image_by_name, &mut referenced);
+                mark_referenced(path, md_dir, scope_canon, &image_by_name, &mut referenced);
             });
         }
     };
@@ -345,19 +328,20 @@ impl ImageVersion {
 #[derive(Debug, PartialEq, Eq)]
 pub struct CleanupPlan {
     root: PathBuf,
-    extra: Option<PathBuf>,
+    canonical_root: PathBuf,
     images: BTreeMap<PathBuf, ImageVersion>,
 }
 
 impl CleanupPlan {
-    fn scan(root: PathBuf, extra: Option<PathBuf>, notes: &[NoteSnapshot]) -> io::Result<Self> {
-        let images = scan_unused_images(&root, notes, extra.as_deref())?
+    fn scan(root: PathBuf, notes: &[NoteSnapshot]) -> io::Result<Self> {
+        let canonical_root = plinth_config::files::canonicalize(&root)?;
+        let images = scan_unused_images(&root, &canonical_root, notes)?
             .into_iter()
             .map(|path| ImageVersion::read(&path).map(|version| (path, version)))
             .collect::<io::Result<_>>()?;
         Ok(Self {
             root,
-            extra,
+            canonical_root,
             images,
         })
     }
@@ -406,12 +390,7 @@ impl App {
     #[cfg(test)]
     pub(crate) fn image_cleanup_plan(&self) -> io::Result<Arc<CleanupPlan>> {
         let root = self.cleanup_root().ok_or(io::ErrorKind::NotFound)?;
-        CleanupPlan::scan(
-            root,
-            self.markdown_image_folder(),
-            &self.cleanup_notes().collect::<Vec<_>>(),
-        )
-        .map(Arc::new)
+        CleanupPlan::scan(root, &self.cleanup_notes().collect::<Vec<_>>()).map(Arc::new)
     }
 
     #[cfg(test)]
@@ -438,10 +417,9 @@ impl App {
             self.notify(NoticeKind::Warning, t!("workspace-unused-images-no-scope"));
             return;
         };
-        let extra = self.markdown_image_folder();
         let notes: Vec<_> = self.cleanup_notes().collect();
         let scan = move || ScanResult {
-            result: CleanupPlan::scan(root, extra, &notes),
+            result: CleanupPlan::scan(root, &notes),
             notes: notes.into_iter().map(|doc| doc.key).collect(),
             confirmed,
         };
@@ -465,7 +443,6 @@ impl App {
             return;
         };
         if self.cleanup_root().as_ref() != Some(&plan.root)
-            || self.markdown_image_folder() != plan.extra
             || self.cleanup_notes().map(|d| d.key).ne(scan.notes)
             || scan.confirmed.as_deref().is_some_and(|old| old != &plan)
         {
@@ -476,10 +453,11 @@ impl App {
             let paths: Vec<_> = plan.images.into_keys().collect();
             self.delete_entries_checked(&paths, false, move |path| {
                 let actual = plinth_backend::fs::symlink_metadata(path)?;
-                if confirmed
-                    .images
-                    .get(path)
-                    .is_none_or(|expected| expected.metadata != actual)
+                if !plinth_config::files::canonicalize(path)?.starts_with(&confirmed.canonical_root)
+                    || confirmed
+                        .images
+                        .get(path)
+                        .is_none_or(|expected| expected.metadata != actual)
                 {
                     return Err(io::Error::other(t!("workspace-unused-image-changed")));
                 }

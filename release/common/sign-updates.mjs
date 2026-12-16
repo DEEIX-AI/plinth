@@ -1,5 +1,6 @@
 // Sign native payloads and Sparkle feeds before a platform's artifact is uploaded.
-import { mkdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { verify } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseAssets, requireFile } from "./collect-assets.mjs";
@@ -8,27 +9,55 @@ import { signingKey, signBytes, signFeed, verifyFeed, verificationKey, publicKey
 
 const escape = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-function signUpdates({ platform, version, bundle, key }) {
-  const specs = releaseAssets(platform, version);
-  const packages = specs.filter((spec) => spec.update);
-  for (const spec of packages) requireFile(join(bundle, spec.directory, spec.name));
+function appcastXml(platform, version, packages, payload) {
   const items = [];
   for (const spec of packages) {
-    const file = join(bundle, spec.directory, spec.name);
-    const signature = signBytes(readFileSync(file), key);
+    const { signature, length } = payload(spec);
     const os = platform.startsWith("macos") ? "macos" : platform.split("-")[0];
     const arch = platform === "macos-arm64" ? "arm64" : "x86_64";
     const installer = os === "windows" ? ` installer="${spec.directory}"` : "";
     const url = releaseAssetUrl(version, spec.name);
-    items.push(`    <item>\n      <title>${escape(version)}</title>\n      <sparkle:version>${escape(version)}</sparkle:version>\n      <sparkle:shortVersionString>${escape(version)}</sparkle:shortVersionString>\n${os === "macos" ? "      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>\n" : ""}      <enclosure url="${escape(url)}" length="${statSync(file).size}" type="application/octet-stream" sparkle:os="${os}" arch="${arch}"${installer} sparkle:edSignature="${signature}"/>\n    </item>\n`);
+    items.push(`    <item>\n      <title>${escape(version)}</title>\n      <sparkle:version>${escape(version)}</sparkle:version>\n      <sparkle:shortVersionString>${escape(version)}</sparkle:shortVersionString>\n${os === "macos" ? "      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>\n" : ""}      <enclosure url="${escape(url)}" length="${length}" type="application/octet-stream" sparkle:os="${os}" arch="${arch}"${installer} sparkle:edSignature="${signature}"/>\n    </item>\n`);
   }
-  const xml = `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>plinth</title>\n${items.join("")}  </channel>\n</rss>\n`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>plinth</title>\n${items.join("")}  </channel>\n</rss>\n`;
+}
+
+export function signUpdates({ platform, version, bundle, key }) {
+  const specs = releaseAssets(platform, version);
+  const packages = specs.filter((spec) => spec.update);
+  const xml = appcastXml(platform, version, packages, (spec) => {
+    const path = join(bundle, spec.directory, spec.name);
+    requireFile(path);
+    const bytes = readFileSync(path);
+    return { signature: signBytes(bytes, key), length: bytes.length };
+  });
   const feed = signFeed(xml, key);
   if (!verifyFeed(feed, verificationKey(publicKey(key)))) throw new Error("Invalid appcast signature");
   const spec = specs.find((spec) => spec.feed);
   mkdirSync(join(bundle, spec.directory), { recursive: true });
   writeFileSync(join(bundle, spec.directory, spec.name), feed);
   return feed;
+}
+
+// Reconstruct the exact signed XML from the staged files. This binds every enclosure to
+// the expected platform, public URL, version, byte length and signature, including both Windows installers.
+export function verifyStagedUpdates({ platform, version, directory, key }) {
+  const specs = releaseAssets(platform, version);
+  const name = specs.find(spec => spec.feed).name;
+  const feed = readFileSync(join(directory, name));
+  if (!verifyFeed(feed, key)) throw new Error(`Incompatible or invalid update signature in ${name}`);
+  const signatures = feed.toString("utf8").matchAll(/sparkle:edSignature="([A-Za-z0-9+/=]+)"/g);
+  const xml = appcastXml(platform, version, specs.filter(spec => spec.update), (spec) => {
+    const bytes = readFileSync(join(directory, spec.name));
+    const signature = signatures.next().value?.[1];
+    if (!signature || !verify(null, bytes, key, Buffer.from(signature, "base64"))) {
+      throw new Error(`Invalid update payload signature for ${spec.name}`);
+    }
+    return { signature, length: bytes.length };
+  });
+  if (!feed.subarray(0, feed.lastIndexOf("<!-- sparkle-signatures:")).equals(Buffer.from(xml))) {
+    throw new Error(`Unexpected appcast contents in ${name}`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

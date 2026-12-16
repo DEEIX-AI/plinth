@@ -525,7 +525,8 @@ workspace-unused-image-changed = 图片已变化，已保留该文件。
 workspace-unused-images-changed = 图片引用或清理范围已变化，本次未清理。请重新扫描。
 workspace-unused-images-none = 未发现未被引用的本地图片
 workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
-workspace-unused-images-detail = 共计 { $size }：
+workspace-unused-images-detail = 仅清理扫描目录内的图片。若其他目录的笔记也在用这些图片，请取消清理。
+    共计 { $size }
 
     { $list }
 workspace-unused-images-more = 另有 { $count } 张

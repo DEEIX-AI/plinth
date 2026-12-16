@@ -639,7 +639,8 @@ workspace-unused-images-confirm = Move { $count ->
         [one] { $count } unused image
        *[other] { $count } unused images
     } to Trash?
-workspace-unused-images-detail = Total size: { $size }
+workspace-unused-images-detail = Only images in the scanned folder will be moved. Cancel if notes elsewhere also use these images.
+    Total size: { $size }
 
     { $list }
 workspace-unused-images-more = and { $count } more

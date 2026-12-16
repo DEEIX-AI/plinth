@@ -63,6 +63,10 @@ gh release view "v$version" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelea
 - **Sync website (`Loosand/plinth-site`)**: manually dispatch `.github/workflows/release-sync-website.yml` on `origin` (`gh workflow run release-sync-website.yml -R Loosand/plinth --ref "v$version" -f "release_tag=v$version"`), or run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` locally with the `wasm-bindgen` version pinned in `Cargo.lock`.
 - **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS>`, and push with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
 
+## Writing performance
+
+Follow the [writing performance standard](../docs/specs/writing-performance.md) for the local release review. Compare a clean candidate with a fixed baseline from the same machine. Keep the complete JSONL and the separate stress history together.
+
 ## Versioning and Update Channels
 
 Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSION` as the single source of truth:
@@ -100,6 +104,8 @@ Configure Actions secrets in **`Loosand/plinth`** (not in `DEEIX-AI/plinth`):
 | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional (Windows) | Base64 PFX & password for Authenticode signing (otherwise unsigned installers). |
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or `PLINTH_UPDATE_PRIVATE_KEY` without a coordinated migration plan.
+
+The [update signing migration plan](update-migration.md) records the incompatible signing keys shipped before and after beta.4. Release preparation checks the candidate key against installed clients. Publication verifies staged feeds and payloads using pinned public keys, sets the channel when publishing the draft and checks the returned release before syncing feeds. Beta publication leaves the legacy `releases/download/beta` assets alone. Check the actual `releases/latest` target separately from the fixed 0.0.8 release. Changing that target affects clients in both signing groups.
 
 ### Windows MSI migration ([#312](https://github.com/DEEIX-AI/plinth/issues/312))
 

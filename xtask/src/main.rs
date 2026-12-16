@@ -3,7 +3,7 @@
 //! ```text
 //! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
 //! cargo xtask samples          生成测试样本到 target/samples/
-//! cargo xtask bench [次数] [--record 路径] [--compare 路径]
+//! cargo xtask bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件]
 //!                              构建 release，测启动、内存、滚动，对照预算并落盘趋势（默认启动测 20 次）
 //! cargo xtask app [--target 目标] [--no-build]
 //!                              构建 release，组成临时签名的 macOS 应用 plinth.app；目标是
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }
@@ -96,6 +96,12 @@ fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--terminal" => opts.terminal = true,
+            "--binary" => {
+                opts.binary = Some(PathBuf::from(
+                    args.next().ok_or("--binary 后面要跟待测程序路径")?,
+                ));
+            }
             "--record" => {
                 opts.record_path =
                     PathBuf::from(args.next().ok_or("--record 后面要跟历史文件路径")?);

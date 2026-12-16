@@ -18,7 +18,8 @@ use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
-    App, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
+    App, BackdropLayer, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook,
+    WORD_HIGHLIGHT_COUNT,
 };
 use crate::field::{FieldView, TextField};
 use crate::icons;
@@ -238,14 +239,6 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         );
         frame.stroke(&outline, 1.5, app.palette.accent.alpha(0.55), area);
     }
-}
-
-/// 不同浮层截取底图的时机不同，不能复用彼此的快照。
-#[derive(PartialEq)]
-pub(crate) enum BackdropLayer {
-    Modal,
-    Picker,
-    CodeLanguages(usize),
 }
 
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。

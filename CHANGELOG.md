@@ -1,3 +1,22 @@
+## 0.1.0-beta.6 · 2026-12-17
+
+### ✨ Feature
+
+- Pick up a recent note from the workspace start page. A narrower window leaves more room for reference material alongside your draft.
+- Preview the palettes included with a theme and choose the ones you want to use.
+
+### ⚡ Optimization
+
+- Upload and download icons pause their animations when you switch away from Plinth, reducing idle CPU usage.
+- With multiple notes open, typing redraws less of the tab bar. File checks also run faster on Macs with Apple silicon.
+
+### 🐛 Fixed
+
+- Image cleanup skips attachments outside the scanned folder to protect images used by other workspaces.
+- The sidebar highlight stays aligned with the selected file when clicking a note or expanding and collapsing folders.
+
+**Updating on Mac**　If an older version reports a signature error, save your work, quit Plinth and download the DMG for your Mac from this release. Verify it against SHA256SUMS before replacing the app. On beta.4 or beta.5, check for updates on the beta channel.
+
 ## 0.1.0-beta.5 · 2026-12-16
 
 ### ✨ Feature

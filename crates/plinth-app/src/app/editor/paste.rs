@@ -81,7 +81,7 @@ impl App {
         }
     }
 
-    fn paste_text(&mut self, content: String) {
+    pub(in crate::app) fn paste_text(&mut self, content: String) {
         if let Some(plan) = self.markdown_paste_plan(&content) {
             self.apply_paste_plan(plan);
             return;

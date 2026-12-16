@@ -165,6 +165,46 @@ fn clean_unused_images_scans_markdown_html_wiki_and_unsaved_buffers_then_trashes
 }
 
 #[test]
+fn cleanup_only_trashes_images_in_the_scanned_workspace() {
+    let dir = sample_folder("ws-cleanup-shared");
+    let root = dir.join("A");
+    let other = dir.join("B");
+    let shared = dir.join("shared");
+    for folder in [&root, &other, &shared] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let note = root.join("note.md");
+    std::fs::write(&note, "# A").unwrap();
+    std::fs::write(other.join("note.md"), "![cover](../shared/cover.png)").unwrap();
+    std::fs::write(shared.join("cover.png"), b"shared").unwrap();
+    std::fs::write(root.join("orphan.png"), b"local").unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&note);
+    for folder in [
+        "../shared".to_owned(),
+        shared.to_string_lossy().into_owned(),
+    ] {
+        app.panels.project_image_folder = Some(folder);
+        let (scope, unused) = app.find_unused_images().unwrap();
+        assert_eq!(unused, [scope.join("orphan.png")]);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&shared, root.join("linked")).unwrap();
+        app.panels.project_image_folder = Some("linked".to_owned());
+    }
+    app.trash = |path| {
+        assert_eq!(path.file_name().unwrap(), "orphan.png");
+        Ok(())
+    };
+    let plan = app.image_cleanup_plan().unwrap();
+    app.confirm_unused_images(plan);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cleanup_protects_pending_utf16_notes_and_both_sides_of_unsaved_replacements() {
     let dir = sample_folder("ws-cleanup-drafts");
     let root = dir.join("vault");

@@ -55,8 +55,8 @@ jobs:
             sha, version, expectedSha: process.env.EXPECTED_SHA,
             expectedVersion: process.env.EXPECTED_VERSION, existingTag: tag,
           });
-          if (newTag) checkRelease();
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
+          if (newTag || tag) checkRelease();
           const channel = version.includes('-') ? 'beta' : 'stable';
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
@@ -69,6 +69,11 @@ jobs:
         run: |
           : "${PUBLIC_RELEASE_TOKEN:?Set the PUBLIC_RELEASE_TOKEN secret (Fine-grained PAT with Contents: Read and write on DEEIX-AI/plinth)}"
           : "${PLINTH_UPDATE_PRIVATE_KEY:?Set the PLINTH_UPDATE_PRIVATE_KEY secret for update manifest signing}"
+      - name: Check compatibility with installed update keys
+        if: steps.source.outputs.release-tag != ''
+        env:
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+        run: node release/common/update-compat.mjs
       - name: Check that the new version is unused
         if: steps.source.outputs.create-tag == 'true'
         env:

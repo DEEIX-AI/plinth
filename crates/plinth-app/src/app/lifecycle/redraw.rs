@@ -514,6 +514,9 @@ impl App {
     }
 
     fn step_bench_after_present(&mut self, phases: crate::frame_log::FramePhases) {
+        if self.closing.quit_requested && self.frame.bench.silent() {
+            return;
+        }
         let live_ready = self.frame.bench.silent()
             && self.markdown_live()
             && self
@@ -579,12 +582,41 @@ impl App {
                 self.frame.bench.key_handled(started.elapsed());
                 self.request_redraw();
             }
-            Next::Move { step } => {
-                // 每 10 帧按一次方向键：先向下 8 次，再向上 8 次。
+            Next::Ime(step) => {
+                use winit::event::Ime;
+                let event = match step % 5 {
+                    0 => Ime::Preedit("z".into(), Some((1, 1))),
+                    1 => Ime::Preedit("zh".into(), Some((2, 2))),
+                    2 => Ime::Preedit("zhong".into(), Some((5, 5))),
+                    3 => Ime::Preedit(String::new(), None),
+                    _ => Ime::Commit("中".into()),
+                };
                 let started = Instant::now();
-                if step % 10 == 0 {
+                self.track_editor_input(|app| {
+                    if step == 0 {
+                        app.start_live_editing();
+                    }
+                    app.on_ime(event);
+                });
+                self.frame.bench.key_handled(started.elapsed());
+                self.request_redraw();
+            }
+            Next::Paste => {
+                self.track_editor_input(|app| {
+                    app.start_live_editing();
+                    let paragraph =
+                        "## 观察记录\n\n写作时先记下想法，再补充证据，最后整理段落。\n\n";
+                    app.paste_text(paragraph.repeat(400));
+                });
+                self.request_redraw();
+            }
+            Next::Move { step, continuous } => {
+                // 连续移动与旧的每 10 帧一次分开统计，均先向下 8 次，再向上 8 次。
+                let started = Instant::now();
+                let interval = if continuous { 1 } else { 10 };
+                if step % interval == 0 {
                     self.start_live_editing();
-                    let down = (step / 10 / 8) % 2 == 0;
+                    let down = (step / interval / 8) % 2 == 0;
                     let key = match down {
                         true => winit::keyboard::NamedKey::ArrowDown,
                         false => winit::keyboard::NamedKey::ArrowUp,
@@ -625,7 +657,11 @@ impl App {
         }
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
         let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
-        if self.frame.bench.on_progress(done) {
+        if self
+            .frame
+            .bench
+            .on_progress(done, !self.panels.global.engine.results.is_empty())
+        {
             self.closing.quit_requested = true;
         }
         let scroll = self.scroll_pixels();

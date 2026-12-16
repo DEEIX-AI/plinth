@@ -54,6 +54,7 @@ pub use input::context_menu::{
 };
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
+pub(crate) use lifecycle::BackdropLayer;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
