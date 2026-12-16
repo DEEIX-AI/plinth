@@ -9,11 +9,17 @@ use std::sync::Arc;
 
 const SCROLL_WHEEL: usize = 22; // NSEventTypeScrollWheel
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GesturePhase {
+    Began,
+    Contact,
+    Momentum,
+}
+
 /// 只在当前窗口派发精确滚动事件时取原始事件。`winit` 的 `TouchPhase` 不区分手指与惯性。
 pub(crate) struct Gesture {
     event: Retained<AnyObject>,
-    pub(crate) starts: bool,
-    pub(crate) momentum: bool,
+    pub(crate) phase: GesturePhase,
 }
 
 impl Gesture {
@@ -37,8 +43,13 @@ impl Gesture {
             (precise && (phase | momentum) != 0 && (native_dy as f32 - dy).abs() < 0.01).then_some(
                 Self {
                     event,
-                    starts: phase == 1, // NSEventPhaseBegan 可以没有位移
-                    momentum: momentum != 0,
+                    phase: if momentum != 0 {
+                        GesturePhase::Momentum
+                    } else if phase == 1 {
+                        GesturePhase::Began // NSEventPhaseBegan 可以没有位移
+                    } else {
+                        GesturePhase::Contact
+                    },
                 },
             )
         }

@@ -299,7 +299,7 @@ impl App {
         let drag = drag.clone();
         if drag.unit == SelectionUnit::Character
             && let Some((block, ref range, r0, c0)) = drag.table_anchor
-            && let Some((hit, r1, c1)) = self.table_cell_in(block, x, y)
+            && let Some((r1, c1)) = self.table_cell_in(block, x, y)
         {
             if (r1, c1) != (r0, c0) {
                 self.set_table_selection_overlay(super::TableSelection {
@@ -329,7 +329,7 @@ impl App {
             let Some(source) = plinth_richtext::table::clamp_drag_byte_to_cell(
                 self.markdown_parse_options(),
                 rope,
-                &hit.range,
+                range,
                 r0,
                 c0,
                 hit_byte,

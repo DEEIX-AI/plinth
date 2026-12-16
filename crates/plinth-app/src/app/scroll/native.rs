@@ -3,7 +3,7 @@
 
 use super::elastic::{Owner, ScrollDriver};
 use super::*;
-use crate::macos::scroll::{Gesture, ScrollView};
+use crate::macos::scroll::{Gesture, GesturePhase, ScrollView};
 
 pub(super) struct NativeSession {
     view: ScrollView,
@@ -18,6 +18,13 @@ pub(super) struct Track {
 
 impl Track {
     fn new(app: &App, target: ScrollTarget) -> Option<Self> {
+        // 目录动画每帧改变可见高度。此时直接消费位移，避免不断重建原生视图并丢弃其回调。
+        if target == ScrollTarget::Tree
+            && !app.sidebar_flat_list()
+            && app.panels.tree.motion.is_some()
+        {
+            return None;
+        }
         let metrics = app.scroll_metrics(target)?;
         // 超出 f32 的逐像素精度时，保留编辑器原有的 f64 行坐标滚动。
         if metrics.max_offset() >= (1u32 << f32::MANTISSA_DIGITS) as f32 {
@@ -64,41 +71,63 @@ impl Track {
 }
 
 impl App {
-    /// 惯性保持在原来的区域。窗口不匹配或没有手势阶段时按普通滚动处理。
-    pub(super) fn forward_scroll(&mut self, target: ScrollTarget, dy: f32) -> bool {
-        let Some(window) = self.window.handle.as_ref() else {
-            return false;
-        };
-        let Some(event) = Gesture::current(window, dy) else {
-            self.scroll.wheel.driver = ScrollDriver::Idle;
-            return false;
-        };
-        let previous = match std::mem::take(&mut self.scroll.wheel.driver) {
-            ScrollDriver::Native(session) => Some(session),
-            _ => None,
-        };
-        if !self.can_stretch() {
-            return false;
+    /// 只在直接操控时选择滚动区域。惯性可以延续已有手势，不能启动新手势或打断跳转。
+    fn route_gesture(&mut self, target: ScrollTarget, dy: f32, phase: GesturePhase) {
+        let momentum = phase == GesturePhase::Momentum;
+        if !momentum {
+            self.interrupt_glide(target);
         }
-        let session = if let Some(s) = previous
-            .filter(|s| s.track.valid(self) && (s.track.owner.target() == target || event.momentum))
-        {
-            s
-        } else {
-            if (dy == 0.0 && !event.starts) || event.momentum {
-                return false;
+        let owner = Owner::of(self, target);
+        let keep = match &self.scroll.wheel.driver {
+            ScrollDriver::Native(session) => {
+                (momentum || session.track.owner == owner)
+                    && self.can_stretch()
+                    && session.track.valid(self)
             }
-            let Some(track) = Track::new(self, target) else {
-                return false;
-            };
-            let Some(view) = ScrollView::new(window, track.metrics) else {
-                return false;
-            };
-            NativeSession { view, track }
+            ScrollDriver::Direct(prev) => *prev == owner && phase != GesturePhase::Began,
+            _ => false,
         };
-        session.view.forward(&event);
-        self.scroll.wheel.driver = ScrollDriver::Native(session);
-        true
+        if keep {
+            return;
+        }
+        if self.cancel_elastic() {
+            self.request_redraw();
+        }
+        // 取消之后仍可能收到位移为零的抬手事件，它也不能重新建立归属。
+        if momentum || (phase == GesturePhase::Contact && dy == 0.0) {
+            return;
+        }
+        self.scroll.wheel.driver = if self.can_stretch()
+            && let Some(track) = Track::new(self, target)
+            && let Some(window) = self.window.handle.as_ref()
+            && let Some(view) = ScrollView::new(window, track.metrics)
+        {
+            ScrollDriver::Native(NativeSession { view, track })
+        } else {
+            ScrollDriver::Direct(owner)
+        };
+    }
+
+    pub(super) fn native_delta(
+        &mut self,
+        target: ScrollTarget,
+        dy: f32,
+        event: Option<Gesture>,
+    ) -> Option<f32> {
+        let Some(event) = event else {
+            self.interrupt_glide(target);
+            self.cancel_elastic();
+            return Some(dy);
+        };
+        self.route_gesture(target, dy, event.phase);
+        match &self.scroll.wheel.driver {
+            ScrollDriver::Native(session) => {
+                session.view.forward(&event);
+                None
+            }
+            ScrollDriver::Direct(_) => Some(dy),
+            _ => None,
+        }
     }
 
     pub(super) fn sample_native_scroll(&mut self) {
@@ -115,6 +144,7 @@ impl App {
         }
         let track = &mut session.track;
         let target = track.owner.target();
+        let before = (track.metrics.offset, track.offset);
         let valid = match track.owner {
             Owner::Pane(pane, ..) if pane != self.editor.panes.focused => {
                 self.with_pane(pane, |app| track.sample(app, y))
@@ -122,16 +152,61 @@ impl App {
             _ => track.sample(self, y),
         };
         if valid {
+            let moved = before != (track.metrics.offset, track.offset);
             self.scroll.wheel.driver = ScrollDriver::Native(session);
+            if moved {
+                self.sync_scrolled_row(target);
+            }
         }
-        // 悬停命中必须读到刚放回去的这一帧回弹位置。
-        self.refresh_scroll_hover(target);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanding_tree_scrolls_without_a_changing_native_range() {
+        let dir = crate::app::snapshot::sample_folder("tree-during-scroll");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&dir);
+        app.layout.tree.h = 64.0;
+        let target = ScrollTarget::Tree;
+        assert!(Track::new(&app, target).is_some());
+        app.panels.tree.motion = Some(TreeMotion {
+            parent: 0,
+            count: 1,
+            expanding: true,
+            removed: Vec::new(),
+            clock: Clock::frozen(Duration::from_millis(40), Duration::from_millis(160)),
+        });
+        assert!(Track::new(&app, target).is_none());
+        app.route_gesture(target, -12.0, GesturePhase::Began);
+        assert!(matches!(app.scroll.wheel.driver, ScrollDriver::Direct(_)));
+        app.scroll_target_by(target, (0.0, 0.0), false, (0.0, -12.0));
+        assert_eq!(app.panels.tree.scroll, 12.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn momentum_cannot_restart_scrolling_after_a_switch_or_cancel() {
+        let mut app = crate::app::snapshot::blank_app(false);
+        let target = ScrollTarget::Markdown;
+        app.editor.new_untitled_note();
+        app.route_gesture(target, -10.0, GesturePhase::Began);
+        app.route_gesture(target, -5.0, GesturePhase::Momentum);
+        assert!(matches!(app.scroll.wheel.driver, ScrollDriver::Direct(_)));
+
+        app.editor.new_untitled_note();
+        app.route_gesture(target, -4.0, GesturePhase::Momentum);
+        assert!(matches!(app.scroll.wheel.driver, ScrollDriver::Idle));
+
+        app.route_gesture(target, -10.0, GesturePhase::Began);
+        app.cancel_elastic();
+        app.route_gesture(target, 0.0, GesturePhase::Contact);
+        app.route_gesture(target, -2.0, GesturePhase::Momentum);
+        assert!(matches!(app.scroll.wheel.driver, ScrollDriver::Idle));
+    }
 
     #[test]
     fn native_bounds_never_save_overscroll_or_override_a_jump() {

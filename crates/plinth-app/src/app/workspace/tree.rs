@@ -608,11 +608,10 @@ impl App {
         if self.hits.tree_segments.is_empty() && self.panels.tree.hover_segment.is_none() {
             return;
         }
-        let (x, y) = self.pointer.mouse;
-        let segment = matches!(self.hover_at(x, y), Hover::TreeRow(_))
-            .then(|| self.tree_row_at(y))
-            .flatten()
-            .and_then(|row| self.tree_segment_at(row, x));
+        let segment = match self.pointer.hover {
+            Hover::TreeRow(row) => self.tree_segment_at(row, self.pointer.mouse.0),
+            _ => None,
+        };
         if segment != self.panels.tree.hover_segment {
             self.panels.tree.hover_segment = segment;
             self.request_redraw();

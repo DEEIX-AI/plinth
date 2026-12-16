@@ -13,6 +13,9 @@ pub(super) enum ScrollDriver {
     #[default]
     Idle,
     Spring(Pull),
+    /// 这次手势由应用直接滚动。只有同一区域可以继续消费它的惯性。
+    #[cfg(target_os = "macos")]
+    Direct(Owner),
     #[cfg(target_os = "macos")]
     Native(super::native::NativeSession),
 }
@@ -78,6 +81,8 @@ impl Wheel {
     fn displacement(&self) -> Option<(Owner, f32)> {
         match &self.driver {
             ScrollDriver::Idle => None,
+            #[cfg(target_os = "macos")]
+            ScrollDriver::Direct(_) => None,
             ScrollDriver::Spring(pull) => Some((pull.owner, pull.shown)),
             #[cfg(target_os = "macos")]
             ScrollDriver::Native(s) => Some((s.track.owner, s.track.offset)),
@@ -130,11 +135,27 @@ impl App {
             && self.animations_on()
     }
 
-    /// 返回交给普通滚动的剩余位移。原生视图接管事件后由系统回调决定位置。
-    pub(super) fn vertical_delta(&mut self, target: ScrollTarget, dy: f32) -> Option<f32> {
+    /// 用户直接控制滚动时，将跳转过渡停在屏幕上显示的位置。
+    pub(super) fn interrupt_glide(&mut self, target: ScrollTarget) {
+        self.settle_glide_of(target);
+        self.scroll.fling = None;
+    }
+
+    pub(super) fn wheel_delta(
+        &mut self,
+        target: ScrollTarget,
+        dy: f32,
+        vertical: bool,
+    ) -> Option<f32> {
         #[cfg(target_os = "macos")]
-        if self.window.handle.is_some() {
-            return (!self.forward_scroll(target, dy)).then_some(dy);
+        if vertical && let Some(window) = self.window.handle.as_ref() {
+            let event = crate::macos::scroll::Gesture::current(window, dy);
+            return self.native_delta(target, dy, event);
+        }
+        self.interrupt_glide(target);
+        if !vertical {
+            self.cancel_elastic();
+            return Some(dy);
         }
         Some(self.spring_delta(target, dy))
     }
@@ -200,6 +221,8 @@ impl App {
         match &mut self.scroll.wheel.driver {
             ScrollDriver::Idle => {}
             #[cfg(target_os = "macos")]
+            ScrollDriver::Direct(_) => {}
+            #[cfg(target_os = "macos")]
             ScrollDriver::Native(_) => self.sample_native_scroll(),
             ScrollDriver::Spring(pull) => {
                 let before = pull.shown;
@@ -210,7 +233,7 @@ impl App {
                     self.scroll.wheel.driver = ScrollDriver::Idle;
                 }
                 if changed {
-                    self.refresh_scroll_hover(target);
+                    self.sync_scrolled_row(target);
                 }
             }
         }

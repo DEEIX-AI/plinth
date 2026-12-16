@@ -564,6 +564,25 @@ fn edge_pull_never_changes_the_saved_reading_position() {
 }
 
 #[test]
+fn markdown_drag_released_before_paint_reaches_the_scrolled_edge() {
+    let (mut app, dir) = live_doc("drag-scroll-edge", &"abcdefghijk\n\n".repeat(100));
+    let (x, y) = super::point_of(&app, 1);
+    let bottom = app.preview.markdown.area.bottom();
+    let before = app.preview.markdown.source_at(x, bottom - 1.0).unwrap();
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.pointer.drag_scrolled_at = Some(Instant::now() - Duration::from_millis(100));
+    app.on_mouse_move(x, bottom + 500.0);
+    app.on_mouse_up(MouseButton::Left);
+    let selected = app.markdown_caret_source().unwrap();
+    paint_once(&mut app);
+    let after = app.preview.markdown.source_at(x, bottom - 1.0).unwrap();
+    assert!(after > before);
+    assert_eq!(selected, after);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     use crate::layout::{Scrollbar, scrollbar_thumb};
     use winit::event::TouchPhase;
@@ -601,6 +620,12 @@ fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
     let pixel = |dy| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy));
     app.on_mouse_move(x, tree.y + 100.0);
     app.on_wheel_event(pixel(-480.0), TouchPhase::Started);
+    let row = app.tree_row_at(tree.y + 100.0).unwrap();
+    assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+    app.cursor_left();
+    app.on_wheel_event(pixel(-20.0), TouchPhase::Moved);
+    assert_eq!(app.pointer.hover, Hover::None);
+    app.on_mouse_move(x, tree.y + 100.0);
     shoot(&mut app, "tree-scroll");
     let scroll = app.panels.tree.scroll;
     assert!(scroll > 0.0);

@@ -44,13 +44,8 @@ impl App {
         Some((hit.clone(), row, col))
     }
 
-    /// 将 `(x, y)` 夹紧到指定块 `block` 表格的可见区域后，返回命中的单元格 `(hit, row, col)`。
-    pub(crate) fn table_cell_in(
-        &self,
-        block: usize,
-        x: f32,
-        y: f32,
-    ) -> Option<(crate::app::hits::TableHit, usize, usize)> {
+    /// 拖选时纵坐标已按自动滚动后的视口夹紧，不能再截到上一帧可见的行。
+    pub(super) fn table_cell_in(&self, block: usize, x: f32, y: f32) -> Option<(usize, usize)> {
         let doc = self.editor.active()?;
         if !self.preview.markdown.is_checked(doc.revision) {
             return None;
@@ -60,8 +55,10 @@ impl App {
             .markdown_tables
             .iter()
             .find(|hit| hit.block == block)?;
-        let (row, col) = plinth_richtext::table::cell_in_visible(hit, x, y)?;
-        Some((hit.clone(), row, col))
+        let mut hit = hit.clone();
+        hit.visible.y = hit.rect.y;
+        hit.visible.h = hit.rect.h;
+        plinth_richtext::table::cell_in_visible(&hit, x, y)
     }
 }
 

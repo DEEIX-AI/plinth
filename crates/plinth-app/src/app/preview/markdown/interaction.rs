@@ -367,7 +367,17 @@ impl App {
     pub(in crate::app) fn drag_markdown(&mut self, x: f32, y: f32) {
         self.scroll_markdown_while_dragging(y);
         let area = self.preview.markdown.area;
-        let y = y.clamp(area.y, (area.bottom() - 1.0).max(area.y));
+        let edge = y.clamp(area.y, (area.bottom() - 1.0).max(area.y));
+        // 自动滚动后，选区要延伸到新视口边缘。把该点映射回已绘制的布局，
+        // 使文字、折行和表格共用一次换算，同时保留正常点击所需的帧快照。
+        let y = if y < area.y || y > area.bottom() {
+            self.preview
+                .markdown
+                .drawn
+                .screen_y(self.markdown_viewport().content_y(edge))
+        } else {
+            edge
+        };
         if self.markdown_live() {
             self.drag_live(x, y);
             self.request_redraw();

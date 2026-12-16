@@ -54,23 +54,6 @@ pub(crate) enum ScrollTarget {
     Nothing,
 }
 
-impl ScrollTarget {
-    /// 是否为滚动后鼠标下方的行随之变化、需要重新判断悬停目标的列表。
-    fn moves_rows(self) -> bool {
-        matches!(
-            self,
-            Self::Picker
-                | Self::Tabs
-                | Self::Outline
-                | Self::Results
-                | Self::Tree
-                | Self::Library
-                | Self::Base(_)
-                | Self::TerminalStrip
-        )
-    }
-}
-
 impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的滚动目标。
     ///
@@ -253,14 +236,8 @@ impl App {
             | ScrollTarget::Outline
             | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
-        self.refresh_scroll_hover(target);
+        self.sync_scrolled_row(target);
         self.request_redraw();
-    }
-
-    pub(super) fn refresh_scroll_hover(&mut self, target: ScrollTarget) {
-        if target.moves_rows() {
-            self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
-        }
     }
 
     pub(crate) fn card_grid_scrollbar(&self) -> Option<(ScrollTarget, Rect, f32, f32)> {

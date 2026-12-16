@@ -203,18 +203,9 @@ impl App {
 
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
-        // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
-        self.settle_glide_of(target);
-        self.scroll.fling = None;
         let vertical = gesture && !line && axis == Axis::Vertical;
-        let dy = if vertical {
-            let Some(delta) = self.vertical_delta(target, dy) else {
-                return;
-            };
-            delta
-        } else {
-            self.cancel_elastic();
-            dy
+        let Some(dy) = self.wheel_delta(target, dy, vertical) else {
+            return;
         };
         let glide = self
             .wheel_glides(delta)

@@ -182,7 +182,6 @@ impl App {
             return;
         }
 
-        self.track_tree_segment();
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
         }
@@ -202,6 +201,7 @@ impl App {
         self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
         self.set_hover(hover);
+        self.track_tree_segment();
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {
             self.update_terminal_link();
         }
