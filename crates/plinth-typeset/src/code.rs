@@ -2,6 +2,28 @@
 
 use super::*;
 
+const TOOL_SIZE: f32 = 28.0;
+const TOOL_INSET: f32 = 6.0;
+
+/// 代码块右上角复制按钮的绘制和命中区域。语言标签与它等高。
+pub fn code_copy_button(code: Rect) -> Rect {
+    Rect::new(
+        code.right() - TOOL_SIZE - TOOL_INSET,
+        code.y + TOOL_INSET,
+        TOOL_SIZE,
+        TOOL_SIZE,
+    )
+}
+
+/// 悬停前后使用同一顶部间距，避免鼠标经过时引起代码、行号和光标跳动。
+pub(super) fn top_padding(pad: f32, toolbar: bool) -> f32 {
+    if toolbar {
+        pad.max(TOOL_SIZE + TOOL_INSET * 2.0)
+    } else {
+        pad
+    }
+}
+
 impl Cx<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn code(
@@ -36,7 +58,8 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         });
-        let mut top = y + pad;
+        let first_row = y + top_padding(pad, out.options.code_toolbar);
+        let mut top = first_row;
         let mut first_baseline = None;
         let row = Row {
             room: if wrap { room } else { f32::INFINITY },
@@ -91,7 +114,7 @@ impl Cx<'_, '_> {
         if self.line_numbers {
             let divider = code_x - m.cell * 0.5;
             out.items.push(Item::path(
-                vec![Stroke::Line(divider, y + pad, divider, top)],
+                vec![Stroke::Line(divider, first_row, divider, top)],
                 1.0,
                 self.colors.border,
             ));
@@ -117,7 +140,6 @@ impl Cx<'_, '_> {
             radius: self.style.code_radius,
         };
         self.code_border(rect, &mut out.items);
-        // 放在代码后面：按钮盖在文字上。
         out.items.push(Item::Code {
             rect,
             text: text.into(),

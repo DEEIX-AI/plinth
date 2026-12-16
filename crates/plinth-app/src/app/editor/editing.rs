@@ -610,6 +610,7 @@ impl App {
         use plinth_richtext::input_rules;
 
         if self.virtual_tail_active()
+            || self.selected_missing_cell().is_some()
             || text.is_empty()
             || !self.preedit_at(Focus::Editor).is_empty()
         {
@@ -788,6 +789,13 @@ impl App {
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
         let property_patch = target == EditTarget::PropertyPatch;
+        if target == EditTarget::Selection
+            && self.focus == Focus::Editor
+            && let Command::Insert(text) | Command::Paste(text) = &command
+            && self.fill_missing_cell(text)
+        {
+            return;
+        }
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(ref text) = command

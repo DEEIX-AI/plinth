@@ -18,6 +18,36 @@ fn is_table_col_mutation(op: &str) -> bool {
 }
 
 impl App {
+    // Reuse the revision-bound selection overlay for visual cells that have no
+    // source text yet. A regular single-cell selection still uses normal editing.
+    pub(in crate::app) fn selected_missing_cell(&self) -> Option<commands::MissingCell> {
+        let sel = self.active_table_selection()?;
+        if sel.anchor != sel.focus {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let cell = commands::missing_table_cell(rope, &sel.range, sel.focus)?;
+        (doc.selection.is_empty() && self.live_caret_source() == Some(cell.anchor)).then_some(cell)
+    }
+
+    pub(in crate::app) fn fill_missing_cell(&mut self, text: &str) -> bool {
+        let Some(cell) = self.selected_missing_cell() else {
+            return false;
+        };
+        if text.is_empty() {
+            return true;
+        }
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return false;
+        };
+        let plan = cell.insert(rope, text);
+        self.clear_table_selection_overlay();
+        self.apply_edit_plan(plan, true);
+        self.finish_live_edit();
+        true
+    }
+
     /// 执行表格工具栏或右键菜单「表格」中的操作 `op`。
     pub(crate) fn live_table_tool(&mut self, op: &str) -> bool {
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
@@ -32,7 +62,13 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
-        let Some(plan) = commands::plan_table_tool(rope, &live, caret, op) else {
+        let plan = if let Some(cell) = self.selected_missing_cell() {
+            let (row, col) = cell.position;
+            commands::plan_table_op(rope, live.leaf.clone(), row, col, op)
+        } else {
+            commands::plan_table_tool(rope, &live, caret, op)
+        };
+        let Some(plan) = plan else {
             return false;
         };
         self.apply_edit_plan(plan, true);
@@ -278,9 +314,19 @@ impl App {
             self.request_redraw();
             return true;
         }
-        let Some(plan) = commands::plan_table_step(rope, &live, caret, step) else {
+        let missing_col = self.selected_missing_cell().map(|cell| cell.position.1);
+        let Some(plan) = commands::plan_table_step_from(rope, &live, caret, step, missing_col)
+        else {
             return false;
         };
+        let overlay = plan.missing_cell.map(|cell| super::TableSelection {
+            doc: doc.id,
+            revision: doc.revision,
+            block: live.block,
+            range: live.leaf.clone(),
+            anchor: cell,
+            focus: cell,
+        });
         let (tx, target_selection) = plan.into_transaction(rope, doc.selection, doc.line_ending);
         if let Some(tx) = tx {
             let start = tx.changes.first().map_or(0, |c| c.start);
@@ -292,6 +338,10 @@ impl App {
             doc.goal_cell = None;
             doc.collapse_selections();
             doc.selection = target_selection;
+        }
+        self.clear_table_selection_overlay();
+        if let Some(sel) = overlay {
+            self.set_table_selection_overlay(sel);
         }
         self.finish_live_edit();
         self.reset_blink();

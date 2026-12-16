@@ -154,9 +154,12 @@ impl App {
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     pub(super) fn paste_into_editor(&mut self) {
         let table_sel = self.active_table_selection();
+        // A short row uses an overlay to locate its caret. Only actual grids
+        // should trigger rectangle paste and leave a rectangle selected.
+        let missing = self.selected_missing_cell().is_some();
         let files = self.clipboard_files();
         if !files.is_empty() {
-            if let Some(sel) = table_sel {
+            if let Some(sel) = table_sel.filter(|_| !missing) {
                 let _ = self.clear_table_selection(sel);
             }
             self.paste_files(&files);
@@ -171,14 +174,17 @@ impl App {
             .and_then(|html| plinth_preview::markdown::from_html::html_table_tsv(&html));
         if let Some(sel) = table_sel {
             if !raw_markdown
-                && let Some(tsv) = html_table_tsv
-                    .as_deref()
-                    .or_else(|| text.as_deref().filter(|t| !t.is_empty()))
+                && let Some(tsv) = html_table_tsv.as_deref().or_else(|| {
+                    text.as_deref()
+                        .filter(|t| !t.is_empty() && (!missing || t.contains('\t')))
+                })
                 && self.paste_into_table_selection(sel.clone(), tsv)
             {
                 return;
             }
-            let _ = self.clear_table_selection(sel);
+            if !missing {
+                let _ = self.clear_table_selection(sel);
+            }
         }
         let prefer_plain = !self.markdown_live()
             && self.editor.active().is_some_and(|doc| {

@@ -36,8 +36,6 @@ mod table_drag;
 mod toolbar;
 mod viewer;
 
-#[allow(unused_imports)]
-pub(crate) use items::copy_button;
 pub(in crate::view) use viewer::{draw_diagram_view, draw_standalone_mermaid};
 
 use crate::app::preview::markdown::laid::*;

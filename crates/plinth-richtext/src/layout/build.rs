@@ -342,7 +342,7 @@ impl Laid {
             )
             .with_parse_options(parsed.parse_options)
             .with_hide_syntax(key.hide_syntax);
-            let laid = cx.layout_raw(raw, key.width);
+            let laid = cx.layout_raw(raw, key.width, key.block_options());
             starts.push(0);
             tops.push(0.0);
             y = laid.height;

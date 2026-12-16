@@ -163,3 +163,81 @@ fn sorting_keeps_the_caret_on_a_utf8_boundary() {
         "| name |\n| --- |\n| a^中 |\n| aaa |"
     );
 }
+
+#[test]
+fn column_edits_and_tsv_use_the_visible_width_of_short_rows() {
+    let table = "物品 | 数量 | 人员\n--- | ---: | :---:\n雨棚 | 2\n灯架 | 10 | 小宁";
+    for op in [Change::MoveColumnRight, Change::MoveColumnTo(2)] {
+        let (moved, _) = change_at(table, 0, 1, op).unwrap();
+        assert_eq!(
+            copy_cells(&moved, 0..=2, 0..=2).unwrap(),
+            "物品\t人员\t数量\n雨棚\t\t2\n灯架\t小宁\t10"
+        );
+        let doc = crate::parse(&moved);
+        let crate::Block::Table(align, _, _) = &doc.blocks[0] else {
+            panic!("{moved}")
+        };
+        assert_eq!(
+            align,
+            &[
+                crate::Align::None,
+                crate::Align::Center,
+                crate::Align::Right
+            ]
+        );
+    }
+    let (pasted, ..) = paste_tsv(table, 1..=1, 1..=1, "3\t刘芳\n4\t小白").unwrap();
+    assert_eq!(
+        copy_cells(&pasted, 1..=2, 0..=2).unwrap(),
+        "雨棚\t3\t刘芳\n灯架\t4\t小白"
+    );
+    let (filled, ..) = paste_tsv(table, 1..=2, 2..=2, "小青").unwrap();
+    assert_eq!(copy_column(&filled, 2).unwrap(), "人员\n小青\n小青");
+}
+
+#[test]
+fn a_header_only_table_grows_below_the_separator_and_keeps_a_single_column() {
+    let text = "物品 | 数^量\n--- | ---:";
+    for (step, col) in [(Step::Next, 0), (Step::Down, 1)] {
+        let result = walk(text, step);
+        assert!(result.starts_with("物品 | 数量\n--- | ---:\n|"));
+        assert_eq!(cell_at(&result, result.find('[').unwrap()), Some((1, col)));
+    }
+    for drop in [0, 1] {
+        let (single, _) = change_at(
+            "物品 | 数量\n--- | ---:\n雨棚 | 2",
+            1,
+            drop,
+            Change::DeleteColumn,
+        )
+        .unwrap();
+        let doc = crate::parse(&single);
+        let crate::Block::Table(_, rows, _) = &doc.blocks[0] else {
+            panic!("{single}")
+        };
+        assert_eq!(rows[1][0].text, if drop == 0 { "2" } else { "雨棚" });
+    }
+}
+
+#[test]
+fn code_pipes_have_the_same_column_boundaries_in_preview_and_destructive_edits() {
+    for code in ["`a|b`", r"`a\|b`", "`` a|b ``"] {
+        let source = format!("| 代码 | 人员 |\n| --- | --- |\n| {code} | 秦青 |");
+        for math_enabled in [true, false] {
+            let doc = crate::parse_with_options(
+                &source,
+                crate::ParseOptions {
+                    math_enabled,
+                    ..Default::default()
+                },
+            );
+            let crate::Block::Table(_, rows, _) = &doc.blocks[0] else {
+                panic!("{source}")
+            };
+            assert_eq!(rows[1][0].text, "a|b");
+            assert_eq!(rows[1][1].text, "秦青");
+        }
+        let (cleared, _) = clear_cells(&source, 1..=1, 1..=1).unwrap();
+        assert!(cleared.ends_with(&format!("| {code} |  |")));
+    }
+}

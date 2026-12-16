@@ -536,15 +536,8 @@ impl Cx<'_, '_> {
             && self.raw.as_ref().is_some_and(|r| {
                 matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex" | "math" | "base"))
             });
-        let flow = if can_patch {
-            if let Some(RawKind::Fenced(lang)) = self.raw.as_ref().map(|r| r.kind.clone()) {
-                self.raw_box_into(&lang, x, y, width, true, out)
-            } else {
-                self.raw(x, y, width, &mut out.items)
-            }
-        } else {
-            self.raw(x, y, width, &mut out.items)
-        };
+        // 嵌套块不能增量更新，但应继承当前窗格的排版选项。
+        let flow = self.raw_into(x, y, width, can_patch, out);
         let boxed = self
             .raw
             .as_ref()
@@ -649,18 +642,25 @@ impl Cx<'_, '_> {
 
     /// 排版光标所在叶子块的原文（见 [`Raw`]）。
     ///
-    /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
+    /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box_into`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
-    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
+    pub(super) fn raw_into(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        record_patch: bool,
+        out: &mut Out,
+    ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow::default();
         };
         match &raw.kind {
             RawKind::Fenced(lang) => {
                 let lang = lang.clone();
-                return self.raw_box(&lang, x, y, width, out);
+                return self.raw_box_into(&lang, x, y, width, record_patch, out);
             }
-            RawKind::Html => return self.raw_box("html", x, y, width, out),
+            RawKind::Html => return self.raw_box_into("html", x, y, width, false, out),
             RawKind::Prose | RawKind::Plain => {}
         }
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
@@ -684,7 +684,7 @@ impl Cx<'_, '_> {
             start += line.len() + 1;
             let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
-            self.paste(&piece, x, top, source, out);
+            self.paste(&piece, x, top, source, &mut out.items);
             top += piece.height;
         }
         Flow {
@@ -779,23 +779,6 @@ impl Cx<'_, '_> {
     /// 代码框的底色、边距、字号与排版后的代码块相同；框后光标所在的空行排在框外。围栏行只在
     /// 光标位于其上时显示，并以较淡的颜色绘制。因此点击进入代码块时外观不变、文字不移动；
     /// 用 ←→ 移出内容首尾时显示围栏，可以修改语言标识。
-    pub(super) fn raw_box(
-        &mut self,
-        lang: &str,
-        x: f32,
-        y: f32,
-        width: f32,
-        out: &mut Vec<Item>,
-    ) -> Flow {
-        let mut tmp = Out {
-            items: std::mem::take(out),
-            ..Out::default()
-        };
-        let flow = self.raw_box_into(lang, x, y, width, false, &mut tmp);
-        *out = tmp.items;
-        flow
-    }
-
     pub(super) fn raw_box_into(
         &mut self,
         lang: &str,
@@ -818,7 +801,10 @@ impl Cx<'_, '_> {
         let m = self.frame.metrics(FontKind::Mono, size);
         let count = text.split('\n').count();
         let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
-        let has_close = fenced && count > 1 && is_fence(text.rsplit('\n').next().unwrap_or(""));
+        let depth = if fenced { raw.quote_depth } else { 0 };
+        let prefix = |line: &str| plinth_markdown::enter::quote_prefix_bytes(line, depth);
+        let last = text.rsplit('\n').next().unwrap_or_default();
+        let has_close = fenced && count > 1 && is_fence(&last[prefix(last)..]);
         let body_lines = if fenced && count > 1 {
             count.saturating_sub(1 + usize::from(has_close)).max(1)
         } else {
@@ -847,13 +833,14 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         });
-        let (mut top, mut first_baseline) = (y + pad, None);
+        let has_tools = fenced && !matches!(lang, "mermaid" | "latex");
+        let first_row = y + code::top_padding(pad, has_tools && out.options.code_toolbar);
+        let (mut top, mut first_baseline) = (first_row, None);
         let mut start = leaf.start;
         let record = record_patch
             && self.style.code == plinth_theme::CodeStyle::Flat
             && self.colors.elements.code_border.is_none()
-            && fenced
-            && !matches!(lang, "mermaid" | "latex")
+            && has_tools
             && count >= block::HUGE_CODE_LINES
             && blanks.is_empty();
         let mut line_spans = if record {
@@ -866,12 +853,14 @@ impl Cx<'_, '_> {
         let mut body_line_num: u32 = 0;
         let number_color = self.colors.muted.alpha(self.colors.muted.a * 0.6);
         for (i, line) in text.split('\n').enumerate() {
-            let source = u32::try_from(start).unwrap_or(0);
+            // 引用标记属于外层，不参与代码着色。光标和源码范围仍以未剥离的原行为准。
+            let skip = prefix(line);
+            let source = u32::try_from(start + skip).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
             start += line.len() + 1;
-            // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
-            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(line)));
+            let line = &line[skip..];
+            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && has_close));
             let body_line = if fence {
                 0
             } else {
@@ -954,7 +943,7 @@ impl Cx<'_, '_> {
             let divider = code_x - m.cell * 0.5;
             let idx = out.items.len() as u32;
             out.items.push(Item::path(
-                vec![Stroke::Line(divider, y + pad, divider, top)],
+                vec![Stroke::Line(divider, first_row, divider, top)],
                 1.0,
                 self.colors.border,
             ));
@@ -971,7 +960,7 @@ impl Cx<'_, '_> {
         };
         // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码（直接按字节切片，避免拷贝整块行表）。
         let mut code_item = None;
-        if fenced && !matches!(lang, "mermaid" | "latex") {
+        if has_tools {
             let body = block::fenced_body(text);
             code_item = Some(out.items.len() as u32);
             out.items.push(Item::Code {

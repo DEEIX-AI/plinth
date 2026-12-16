@@ -55,6 +55,7 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
 mod base_embed;
 mod block;
 mod code;
+pub use code::code_copy_button;
 mod colors;
 mod diagram;
 mod inline;

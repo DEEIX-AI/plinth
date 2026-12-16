@@ -1,4 +1,4 @@
-//! Keep Markdown block and table syntax from splitting recognized mathematics.
+//! Keep Markdown block and table syntax from splitting recognized mathematics or inline code.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -10,7 +10,7 @@ pub(super) struct Protected {
     latex: String,
     has_latex_delims: bool,
     swapped: Vec<usize>,
-    table_formulas: Vec<Range<usize>>,
+    table_spans: Vec<Range<usize>>,
 }
 
 impl Protected {
@@ -22,11 +22,21 @@ impl Protected {
         orig_slice: &str,
     ) -> Event<'static> {
         if self
-            .table_formulas
+            .table_spans
             .binary_search_by_key(&local_range.start, |range| range.start)
-            .is_ok_and(|index| self.table_formulas[index] == *local_range)
+            .is_ok_and(|index| self.table_spans[index] == *local_range)
         {
             match &mut event {
+                Event::Code(value) => {
+                    // A single-line code span loses one padding space on each side
+                    // unless it is all spaces. GFM also unescapes pipes in tables.
+                    let raw = orig_slice.trim_matches('`');
+                    let code = raw
+                        .strip_prefix(' ')
+                        .and_then(|s| s.strip_suffix(' '))
+                        .unwrap_or(raw);
+                    *value = code.replace("\\|", "|").into();
+                }
                 Event::InlineMath(value) => {
                     let source = &self.latex[local_range.clone()];
                     if source.len() >= 2 {
@@ -97,37 +107,45 @@ pub(super) fn filter_math_event<'a>(
     }
 }
 
-fn line_table_formulas(line: &str, options: Options) -> Vec<Range<usize>> {
+fn line_table_spans(line: &str, options: Options) -> Vec<Range<usize>> {
+    if !line.contains('|') || !line.contains(['$', '`']) {
+        return Vec::new();
+    }
     Parser::new_ext(line, options - Options::ENABLE_TABLES)
         .into_offset_iter()
         .filter_map(|(event, range)| {
             let event = filter_math_event(event, &range, line, true);
-            (matches!(event, Event::InlineMath(_) | Event::DisplayMath(_))
-                && line[range.clone()].contains('|'))
+            (matches!(
+                event,
+                Event::InlineMath(_) | Event::DisplayMath(_) | Event::Code(_)
+            ) && line[range.clone()].contains('|'))
             .then_some(range)
         })
         .collect()
 }
 
-pub(super) fn table_formulas(line: &str) -> Vec<Range<usize>> {
+pub(super) fn table_spans(line: &str) -> Vec<Range<usize>> {
     if !line.contains('|')
-        || (!line.contains('$') && !line.contains("\\(") && !line.contains("\\["))
+        || (!line.contains(['$', '`']) && !line.contains("\\(") && !line.contains("\\["))
     {
         return Vec::new();
     }
     let masked = super::delims::mask(line, super::options());
-    line_table_formulas(&masked, super::options())
+    line_table_spans(&masked, super::options())
 }
 
 fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range<usize>>) {
-    if !options.contains(Options::ENABLE_TABLES) || !latex.contains('$') || !latex.contains('|') {
+    if !options.contains(Options::ENABLE_TABLES)
+        || !latex.contains(['$', '`'])
+        || !latex.contains('|')
+    {
         return (None, Vec::new());
     }
     let mut masked: Option<String> = None;
     let mut candidates = Vec::new();
     let mut start = 0;
     for line in latex.split_inclusive('\n') {
-        for span in line_table_formulas(line, options) {
+        for span in line_table_spans(line, options) {
             let range = start + span.start..start + span.end;
             let out = masked.get_or_insert_with(|| latex.to_owned());
             let mut escaped = false;
@@ -155,7 +173,9 @@ fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range
         match event {
             Event::Start(Tag::Table(_)) => table = true,
             Event::End(TagEnd::Table) => table = false,
-            Event::InlineMath(_) | Event::DisplayMath(_) if table && found(&candidates, &range) => {
+            Event::InlineMath(_) | Event::DisplayMath(_) | Event::Code(_)
+                if table && found(&candidates, &range) =>
+            {
                 confirmed.push(range);
             }
             _ => {}
@@ -174,7 +194,14 @@ fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range
 
 pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Option<Protected> {
     if !options.contains(Options::ENABLE_MATH) {
-        return None;
+        let (masked, table_spans) = mask_table_pipes(source, options);
+        return Some(Protected {
+            text: masked?,
+            latex: source.to_owned(),
+            has_latex_delims: false,
+            swapped: Vec::new(),
+            table_spans,
+        });
     }
     let masked_delims = if latex_delims {
         super::delims::mask(source, options)
@@ -189,7 +216,7 @@ pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Opt
             (Cow::Owned(protected.into_owned()), swapped)
         }
     };
-    let (table_masked, table_formulas) = mask_table_pipes(&latex, options);
+    let (table_masked, table_spans) = mask_table_pipes(&latex, options);
     if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
         return None;
     }
@@ -200,7 +227,7 @@ pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Opt
         latex: latex_owned,
         has_latex_delims,
         swapped,
-        table_formulas,
+        table_spans,
     })
 }
 
@@ -240,18 +267,20 @@ pub(crate) fn source_events(
     source_events_inner(text, options, true, true)
 }
 
-/// 按显式 [`ParseOptions`] 生成 Markdown 事件流，供全量解析与局部揭示共用。
-pub(crate) fn source_events_with(
+/// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
+/// 解析、光标揭示、选区和导出共用这些范围，紧排上下标的起止事件覆盖完整标记。
+pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let eff = opts.effective();
-    source_events_inner(
+    let events = source_events_inner(
         text,
         eff.cmark_options(),
         eff.math_single_dollar,
         eff.math_latex_delimiters,
-    )
+    );
+    super::scripts::expand(text, events, eff.super_sub)
 }
 
 fn source_events_inner(

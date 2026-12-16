@@ -861,7 +861,7 @@ fn draw_code_item(
     let mouse = ctx.mouse;
     hits.markdown_codes.push(r);
     let hovered = r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
-    let button = copy_button(r);
+    let button = plinth_typeset::code_copy_button(r);
     let leftmost = if diagram {
         Rect {
             x: button.x - button.w - 4.0,
@@ -996,14 +996,6 @@ fn code_button(
     frame.rect_clipped(button, p.text.alpha(0.08), 6.0, clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     icon(frame, center, p.text_muted, clip);
-}
-
-/// 返回代码块 `code`（屏幕坐标，逻辑像素）右上角的复制按钮。
-///
-/// 边长 28 逻辑像素，离代码块右边和上边各 6 逻辑像素（经验值）。
-pub(crate) fn copy_button(code: Rect) -> Rect {
-    const SIZE: f32 = 28.0;
-    Rect::new(code.right() - SIZE - 6.0, code.y + 6.0, SIZE, SIZE)
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

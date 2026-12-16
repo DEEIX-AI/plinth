@@ -53,7 +53,7 @@ fn a_clipped_link_is_filtered_like_any_other_clipboard_html() {
     let text = "链接 [甲乙](javascript:alert%281%29)\n\n后文";
     let start = text.find('乙').unwrap();
     let end = text.find('文').unwrap();
-    let (plain, html) = formatted_range(text, start..end).unwrap();
+    let (plain, html) = formatted_range(text, start..end, Default::default()).unwrap();
     assert_eq!(plain, "乙\n后");
     assert!(!html.contains("javascript:") && !html.contains(['甲', '文']));
 }

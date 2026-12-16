@@ -128,12 +128,28 @@ impl App {
         } else {
             self.live_click_source(x, y)
         };
+        let mut missing = None;
         if let Some((hit, r, c)) = &clicked_cell
             && let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
         {
-            source =
-                plinth_richtext::table::snap_click_byte_to_cell(rope, &hit.range, *r, *c, source);
+            if let Some(cell) =
+                plinth_richtext::commands::missing_table_cell(rope, &hit.range, (*r, *c))
+            {
+                source = Some(cell.anchor);
+                missing = Some(super::TableSelection {
+                    doc: doc.id,
+                    revision: doc.revision,
+                    block: hit.block,
+                    range: hit.range.clone(),
+                    anchor: (*r, *c),
+                    focus: (*r, *c),
+                });
+            } else {
+                source = plinth_richtext::table::snap_click_byte_to_cell(
+                    rope, &hit.range, *r, *c, source,
+                );
+            }
         }
         let Some(source) = source else {
             self.start_live_editing();
@@ -155,7 +171,9 @@ impl App {
         } else {
             source
         };
-        let Some((unit, mut target)) = self.selection_from_click(source, count) else {
+        let Some((unit, mut target)) =
+            self.selection_from_click(source, if missing.is_some() { 1 } else { count })
+        else {
             return;
         };
         if let Some((hit, r, c)) = &clicked_cell
@@ -211,6 +229,9 @@ impl App {
             table_anchor: clicked_cell.map(|(hit, r, c)| (hit.block, hit.range, r, c)),
         });
         self.pointer.drag = Drag::MarkdownText;
+        if let Some(sel) = missing {
+            self.set_table_selection_overlay(sel);
+        }
         if tail {
             self.open_paragraph_below_body();
         }
@@ -285,6 +306,9 @@ impl App {
                     doc.selection = Selection::point(p);
                 }
                 self.request_redraw();
+                return;
+            }
+            if self.selected_missing_cell().is_some() {
                 return;
             }
             self.clear_table_selection_overlay();

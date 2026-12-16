@@ -1,5 +1,6 @@
 //! Copy a small Markdown fragment as plain text and portable HTML.
 
+use super::ParseOptions;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag, TagEnd, html};
@@ -7,7 +8,20 @@ use pulldown_cmark::{Event, Tag, TagEnd, html};
 /// Recover boundary markers when a whole formatted span was selected by its visible text.
 /// A partial selection does not pull in any unselected words.
 pub fn include_markers(line: &str, selection: Range<usize>) -> Range<usize> {
-    include_hidden_markers(line, selection, None)
+    include_hidden_markers(line, selection, None, ParseOptions::default())
+}
+
+// 复制片段与扩展选区须识别同一组行内标签。图片只参与整段扩展。
+fn inline_format(end: TagEnd) -> bool {
+    matches!(
+        end,
+        TagEnd::Strong
+            | TagEnd::Emphasis
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link
+    )
 }
 
 /// Expand a formatted selection while keeping any syntax already shown at the layout caret.
@@ -59,34 +73,25 @@ fn math_visible_range(line: &str, range: Range<usize>) -> Range<usize> {
     (range.start + dollars)..(range.end - dollars)
 }
 
-/// 若单行选区完整覆盖了行内样式（粗体、斜体、删除线、行内代码、行内公式、高亮、链接或图片）的
+/// 若单行选区完整覆盖了行内样式（粗体、斜体、删除线、上下标、行内代码、行内公式、高亮、链接或图片）的
 /// 可见文字，则扩展选区包含其隐藏标记（未在 `revealed_at` 处显露时）。
 pub fn include_hidden_markers(
     line: &str,
     selection: Range<usize>,
     revealed_at: Option<usize>,
+    options: ParseOptions,
 ) -> Range<usize> {
     let mut result = selection.clone();
     let mut stack: Vec<(Range<usize>, Option<Range<usize>>)> = Vec::new();
     let mut code_ranges: Vec<Range<usize>> = Vec::new();
-    for (event, range) in super::source_events(line, super::options()) {
+    for (event, range) in super::source_events_with(line, options) {
         match event {
-            Event::Start(
-                Tag::Strong
-                | Tag::Emphasis
-                | Tag::Strikethrough
-                | Tag::Link { .. }
-                | Tag::Image { .. },
-            ) => {
+            Event::Start(tag)
+                if inline_format(tag.to_end()) || matches!(tag, Tag::Image { .. }) =>
+            {
                 stack.push((range, None));
             }
-            Event::End(
-                TagEnd::Strong
-                | TagEnd::Emphasis
-                | TagEnd::Strikethrough
-                | TagEnd::Link
-                | TagEnd::Image,
-            ) => {
+            Event::End(end) if inline_format(end) || end == TagEnd::Image => {
                 if let Some((syntax, Some(visible))) = stack.pop() {
                     maybe_expand_marker(
                         &mut result,
@@ -148,16 +153,16 @@ fn extend_visible(stack: &mut [(Range<usize>, Option<Range<usize>>)], range: Ran
 
 /// Preserve the formatting of a selection contained in a single visible text run.
 /// Use source offsets only for events whose visible text maps byte-for-byte to the input.
-pub fn formatted_run(line: &str, selection: Range<usize>) -> Option<(String, String)> {
+pub fn formatted_run(
+    line: &str,
+    selection: Range<usize>,
+    options: ParseOptions,
+) -> Option<(String, String)> {
     let mut tags = Vec::new();
-    for (event, range) in super::source_events(line, super::options()) {
+    for (event, range) in super::source_events_with(line, options) {
         match event {
-            Event::Start(
-                tag @ (Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }),
-            ) => tags.push(tag),
-            Event::End(
-                TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link,
-            ) => {
+            Event::Start(tag) if inline_format(tag.to_end()) => tags.push(tag),
+            Event::End(end) if inline_format(end) => {
                 tags.pop();
             }
             Event::Text(text)
@@ -194,13 +199,17 @@ pub fn formatted_run(line: &str, selection: Range<usize>) -> Option<(String, Str
 /// Render a selection that cuts through an inline format in its original context.
 /// Return `None` if the excerpt does not need its context or an endpoint cannot
 /// be mapped exactly (for example, a partial decoded entity).
-pub fn formatted_range(source: &str, selection: Range<usize>) -> Option<(String, String)> {
+pub fn formatted_range(
+    source: &str,
+    selection: Range<usize>,
+    options: ParseOptions,
+) -> Option<(String, String)> {
     if source.get(selection.clone())?.is_empty() {
         return None;
     }
     let mut boundary = false;
     let mut exact = true;
-    let events = super::source_events(source, super::options()).filter_map(|(event, range)| {
+    let events = super::source_events_with(source, options).filter_map(|(event, range)| {
         let from = range.start.max(selection.start);
         let to = range.end.min(selection.end);
         if from >= to {
@@ -210,7 +219,7 @@ pub fn formatted_range(source: &str, selection: Range<usize>) -> Option<(String,
             return Some(event);
         }
         match event {
-            Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }) => {
+            Event::Start(ref tag) if inline_format(tag.to_end()) => {
                 boundary = true;
                 Some(event)
             }
@@ -231,7 +240,12 @@ pub fn formatted_range(source: &str, selection: Range<usize>) -> Option<(String,
 /// Clipboard fallback text plus HTML for targets that support formatting.
 /// Source HTML never becomes active clipboard HTML; only safe parser events are emitted.
 pub fn formatted(markdown: &str) -> (String, String) {
-    copy_events(super::source_events(markdown, super::options()).map(|(event, _)| event))
+    formatted_with_options(markdown, ParseOptions::default())
+}
+
+/// Copy using the same Markdown dialect as the active document.
+pub fn formatted_with_options(markdown: &str, options: ParseOptions) -> (String, String) {
+    copy_events(super::source_events_with(markdown, options).map(|(event, _)| event))
 }
 
 fn copy_events<'a>(events: impl Iterator<Item = Event<'a>>) -> (String, String) {

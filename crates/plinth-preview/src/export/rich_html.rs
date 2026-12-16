@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
 
 use super::{
     escape_html_attr as esc_attr, escape_html_text as esc_text, sanitize_css_color,
@@ -41,6 +41,23 @@ pub fn render_rich_html_with_line_breaks(
     style: &RichStyle<'_>,
     preserve_line_breaks: bool,
 ) -> (String, String) {
+    render_rich_html_with_options(
+        markdown,
+        style,
+        crate::markdown::ParseOptions {
+            preserve_line_breaks,
+            ..Default::default()
+        },
+    )
+}
+
+/// 按当前文档的语法开关生成剪贴板富文本。
+pub fn render_rich_html_with_options(
+    markdown: &str,
+    style: &RichStyle<'_>,
+    options: crate::markdown::ParseOptions,
+) -> (String, String) {
+    let preserve_line_breaks = options.preserve_line_breaks;
     let fg = sanitize_css_color(style.fg, "#111111");
     let muted = sanitize_css_color(style.muted, "#666666");
     let accent = sanitize_css_color(style.accent, "#0066cc");
@@ -64,7 +81,7 @@ pub fn render_rich_html_with_line_breaks(
     let mut alignments: Vec<Alignment> = Vec::new();
     let mut col = 0usize;
 
-    for event in Parser::new_ext(body, crate::markdown_options()) {
+    for (event, _) in crate::markdown::source_events_with(body, options) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -124,6 +141,8 @@ pub fn render_rich_html_with_line_breaks(
                 Tag::Strong => html.push_str("<strong>"),
                 Tag::Emphasis => html.push_str("<em>"),
                 Tag::Strikethrough => html.push_str("<del>"),
+                Tag::Superscript => html.push_str("<sup>"),
+                Tag::Subscript => html.push_str("<sub>"),
                 Tag::Link { dest_url, .. } => {
                     let href = if sanitize_link_url(&dest_url) {
                         dest_url.as_ref()
@@ -224,6 +243,8 @@ pub fn render_rich_html_with_line_breaks(
                 TagEnd::Strong => html.push_str("</strong>"),
                 TagEnd::Emphasis => html.push_str("</em>"),
                 TagEnd::Strikethrough => html.push_str("</del>"),
+                TagEnd::Superscript => html.push_str("</sup>"),
+                TagEnd::Subscript => html.push_str("</sub>"),
                 TagEnd::Link => html.push_str("</a>"),
                 TagEnd::Table => {
                     html.push_str("</tbody></table>");

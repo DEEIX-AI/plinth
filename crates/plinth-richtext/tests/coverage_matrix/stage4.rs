@@ -80,3 +80,29 @@ fn task_preserves_check_across_list_markers_and_child_promotes_to_top() {
     .unwrap();
     assert_eq!(apply(crlf_doc, dr, &drep), "Third\r\n");
 }
+
+#[test]
+fn move_then_delete_across_ten_keeps_the_task_nested() {
+    let mut doc = (1..9).map(|n| format!("{n}. item\n")).collect::<String>();
+    doc.push_str("9. parent\n   - [x] child\n10. last\n");
+    let parsed = markdown::parse(&doc);
+    let units = scan_units(&doc, &parsed);
+    let target = DropTarget {
+        insert_at: units[8].range.start,
+        list_context: Some((0, ListMarker::Ordered('.'))),
+    };
+    let (range, rep, _) =
+        plan_move_units(&doc, &parsed, &[units[10].range.clone()], &target, false).unwrap();
+    let next = apply(&doc, range, &rep);
+    assert!(
+        next.ends_with("9. last\n10. parent\n    - [x] child\n"),
+        "{next:?}"
+    );
+    let parsed = markdown::parse(&next);
+    let units = scan_units(&next, &parsed);
+    assert_eq!(units[10].list_depth, 1);
+    let (range, rep, _) =
+        plan_delete_units(&next, &parsed, &[units[8].range.clone()], false).unwrap();
+    let last = apply(&next, range, &rep);
+    assert!(last.ends_with("9. parent\n   - [x] child\n"), "{last:?}");
+}

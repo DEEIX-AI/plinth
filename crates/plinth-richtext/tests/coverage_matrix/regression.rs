@@ -493,6 +493,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        code_toolbar: false,
         code_word_wrap: true,
         table_horizontal_scroll: true,
         task_strikethrough: true,
@@ -668,4 +669,63 @@ fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
         );
     }
     let _ = commands::plan_delete(&rope, Some(&parsed), None, after_start_char, 0, Some(0));
+}
+
+#[test]
+fn renumber_keeps_nested_tasks_and_fenced_content_with_their_parent() {
+    let input = "98. 早班\r\n99. 晚班\r\n    - [x] 领队\r\n\r\n    ```md\r\n    4. 原样\r\n    ```\r\n100. 离场\r\n";
+    let expected = "98. 早班\r\n99. \r\n100. 晚班\r\n     - [x] 领队\r\n\r\n     ```md\r\n     4. 原样\r\n     ```\r\n101. 离场\r\n";
+    let caret = "98. 早班".chars().count();
+    let plan = enter_at(input, caret, false, LineEnding::CrLf).unwrap();
+    let (mut rope, mut history, selection) = apply_enter_plan(input, caret, plan, LineEnding::CrLf);
+    assert_eq!(rope.to_string(), expected);
+    assert_eq!(selection.head, "98. 早班\r\n99. ".chars().count());
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), input);
+    history.redo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), expected);
+}
+
+#[test]
+fn split_quoted_parent_across_ten_adjusts_only_its_own_children() {
+    let input = "> 9) 上下\n>    - [x] 已办\n>    > 说明\n> 10) 末尾\n\n   独立段落\n";
+    let caret = "> 9) 上".chars().count();
+    let plan = enter_at(input, caret, false, LineEnding::Lf).unwrap();
+    let (rope, _, _) = apply_enter_plan(input, caret, plan, LineEnding::Lf);
+    assert_eq!(
+        rope.to_string(),
+        "> 9) 上\n> 10) 下\n>     - [x] 已办\n>     > 说明\n> 11) 末尾\n\n   独立段落\n"
+    );
+}
+
+#[test]
+fn rollover_only_reindents_the_current_list_even_with_lazy_continuations() {
+    let input = "8. A\n9. B\n续行\n   - [x] C\n10. D\n\n1) 独立列表\n   - 另一个子项\n";
+    let expected = "8. A\n9. \n10. B\n续行\n    - [x] C\n11. D\n\n1) 独立列表\n   - 另一个子项\n";
+    let plan = enter_at(input, 4, false, LineEnding::Lf).unwrap();
+    let (rope, _, _) = apply_enter_plan(input, 4, plan, LineEnding::Lf);
+    assert_eq!(rope.to_string(), expected);
+    let parsed = markdown::parse(expected);
+    let markdown::Block::List(_, items) = &parsed.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(items.len(), 4);
+    assert!(
+        matches!(items[2].blocks.last(), Some(markdown::Block::List(_,children)) if children[0].task == Some(true))
+    );
+}
+
+#[test]
+fn rollover_preserves_independent_python_and_nested_literal_whitespace() {
+    let separate = "\n\n  ```python\n  if ok:\n      save()\n  ```\n";
+    let input = format!("8. A\n9. B\n   ```text\n   a\n    \n   b\n   ```{separate}");
+    let plan = enter_at(&input, 4, false, LineEnding::Lf).unwrap();
+    let (mut rope, mut history, _) = apply_enter_plan(&input, 4, plan, LineEnding::Lf);
+    let output = rope.to_string();
+    assert_eq!(
+        output,
+        format!("8. A\n9. \n10. B\n    ```text\n    a\n     \n    b\n    ```{separate}")
+    );
+    history.undo(&mut rope).unwrap();
+    assert_eq!(rope.to_string(), input);
 }

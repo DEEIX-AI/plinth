@@ -137,6 +137,7 @@ pub fn operation_range(
     if selection.is_empty() {
         return selection.range();
     }
+    let options = parsed.map(|doc| doc.parse_options).unwrap_or_default();
     let parsed = parsed.filter(|_| fresh);
     let chars = rope.len_chars();
     let (from, to) = (
@@ -194,6 +195,7 @@ pub fn operation_range(
                     &source,
                     selected,
                     relative_caret(range.start, source.len()),
+                    options,
                 );
                 start = start.min(range.start + expanded.start);
                 end = end.max(range.start + expanded.end);
@@ -201,7 +203,7 @@ pub fn operation_range(
             }
             start.saturating_sub(base)..(end - base).min(text.len())
         } else {
-            clipboard::include_hidden_markers(text, part, relative_caret(base, text.len()))
+            clipboard::include_hidden_markers(text, part, relative_caret(base, text.len()), options)
         };
         if let Some(marker) = enter::list_prefix(text)
             && expanded.start <= marker.end
@@ -255,6 +257,7 @@ pub fn plan_copy(
     markdown: bool,
     max_copy_bytes: u64,
 ) -> Option<CopyPayload> {
+    let options = parsed.map(|doc| doc.parse_options).unwrap_or_default();
     let parsed = parsed.filter(|_| fresh);
     let expanded = operation.clone().unwrap_or_else(|| selection.range());
     let chars = rope.len_chars();
@@ -277,10 +280,10 @@ pub fn plan_copy(
         let expanded = if operation.is_some() {
             range.clone()
         } else {
-            clipboard::include_markers(&source, range.clone())
+            clipboard::include_hidden_markers(&source, range.clone(), None, options)
         };
         if !markdown && expanded == range && (start..end) == selection.range() {
-            copied_run = clipboard::formatted_run(&source, range);
+            copied_run = clipboard::formatted_run(&source, range, options);
         }
         start = rope.byte_to_char(offset + expanded.start);
         end = rope.byte_to_char(offset + expanded.end);
@@ -296,7 +299,7 @@ pub fn plan_copy(
         let to = rope.line_to_byte((last + 1).min(rope.len_lines()));
         if to - from <= HTML_BUDGET {
             let context = Cow::<str>::from(rope.byte_slice(from..to));
-            copied_run = clipboard::formatted_range(&context, a - from..b - from);
+            copied_run = clipboard::formatted_range(&context, a - from..b - from, options);
         }
     }
 
@@ -310,7 +313,8 @@ pub fn plan_copy(
     if markdown || literal || source.len() > HTML_BUDGET {
         return Some(CopyPayload::Plain(source));
     }
-    let (plain, html) = copied_run.unwrap_or_else(|| clipboard::formatted(&source));
+    let (plain, html) =
+        copied_run.unwrap_or_else(|| clipboard::formatted_with_options(&source, options));
     if plain.is_empty() {
         Some(CopyPayload::Plain(source))
     } else {
@@ -562,12 +566,12 @@ pub fn plan_selection_replace(
     }
     if did_renumber {
         let mut end_byte = b_byte;
-        for (from, to, number) in renumbers {
+        for (from, to, replacement) in renumbers {
             if from < end_byte {
                 continue;
             }
             inserted.push_str(&rope.byte_slice(end_byte..from).to_string());
-            inserted.push_str(&number.to_string());
+            inserted.push_str(&replacement);
             end_byte = to;
         }
         b_byte = end_byte;
@@ -677,7 +681,7 @@ fn ordered_line_anchor(
     last_line: usize,
     b_byte: usize,
     below: &[String],
-) -> Vec<(usize, Range<usize>, u64)> {
+) -> Vec<enter::NumberingEdit> {
     let Some((target_depth, target_cols)) = first_ordered_target(below) else {
         return Vec::new();
     };
@@ -725,7 +729,7 @@ fn selection_renumber_changes(
     a_byte: usize,
     b_byte: usize,
     inserted: &str,
-) -> Vec<(usize, usize, u64)> {
+) -> Vec<(usize, usize, String)> {
     const MAX_BELOW: usize = 500;
     let first_line = rope.byte_to_line(a_byte);
     let last_line = rope.byte_to_line(b_byte);
@@ -782,7 +786,7 @@ fn selection_renumber_changes(
 
     raw_changes
         .into_iter()
-        .map(|(i, span, number)| {
+        .map(|(i, span, replacement)| {
             let line_base = if suffix_standalone {
                 if i == 0 {
                     b_byte
@@ -792,7 +796,7 @@ fn selection_renumber_changes(
             } else {
                 rope.line_to_byte(last_line + 1 + i)
             };
-            (line_base + span.start, line_base + span.end, number)
+            (line_base + span.start, line_base + span.end, replacement)
         })
         .collect()
 }
@@ -902,6 +906,48 @@ mod tests {
             .to_string(),
             "not_prose"
         );
+    }
+
+    #[test]
+    fn script_selection_copies_and_edits_the_same_source_as_preview() {
+        let text = "x^2^ H~2~O";
+        let rope = Rope::from_str(text);
+        let parsed = markdown::parse(text);
+        let selection = Selection::new(2, 3);
+        let full = Selection::new(0, rope.len_chars());
+        assert_eq!(
+            operation_range(&rope, selection, Some(&parsed), true, None),
+            1..4
+        );
+        assert_eq!(
+            operation_range(&rope, selection, Some(&parsed), true, Some(2)),
+            2..3
+        );
+        assert_eq!(
+            plan_copy(&rope, selection, Some(&parsed), true, None, true, 1024),
+            Some(CopyPayload::Plain("^2^".into()))
+        );
+        let copy = |sel, doc| plan_copy(&rope, sel, Some(doc), true, None, false, 1024).unwrap();
+        let CopyPayload::Formatted { html, plain } = copy(full, &parsed) else {
+            panic!()
+        };
+        assert_eq!(plain, "x2 H2O");
+        assert!(html.contains("x<sup>2</sup> H<sub>2</sub>O"), "{html}");
+        let off = markdown::parse_with_options(
+            text,
+            markdown::ParseOptions {
+                super_sub: false,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            operation_range(&rope, selection, Some(&off), true, None),
+            2..3
+        );
+        let CopyPayload::Formatted { plain, .. } = copy(full, &off) else {
+            panic!()
+        };
+        assert_eq!(plain, text);
     }
 
     #[test]

@@ -59,7 +59,7 @@ const TRAILING: &str = "?!.,:*_~'\"";
 /// 每个候选都只花常数时间（均摊）：记下各前缀下一次出现的位置，`at` 越过时才重新查找；同一段
 /// 不含空白的文字（`Token`）里的候选共用同一次扫描的结果。若每个候选都从头扫描，
 /// `www.www.www.…` 这样的文字是平方级。
-fn find(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+pub(super) fn find(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
     const PREFIXES: [&str; 3] = ["https://", "http://", "www."];
     // 各前缀不早于 `at` 的下一次出现；没有时为 `to`。
     let mut next: [Option<usize>; 3] = [None; 3];

@@ -20,7 +20,7 @@ use plinth_i18n::t;
 use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_export};
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
-use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_line_breaks};
+use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_options};
 use plinth_theme::Rgba;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -679,7 +679,7 @@ impl App {
             code_font: &code_font,
         };
         let (plain, html) =
-            render_rich_html_with_line_breaks(source, &style, self.markdown_preserve_line_breaks());
+            render_rich_html_with_options(source, &style, self.markdown_parse_options());
         let plain_key = plain.clone();
         let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
@@ -704,7 +704,10 @@ impl App {
 
     /// 将给定 Markdown 文本去除语法标记后以纯文本复制到剪贴板。
     pub(in crate::app) fn copy_markdown_source_as_plain_text(&mut self, source: &str) {
-        let (plain, _) = plinth_preview::markdown::clipboard::formatted(source);
+        let (plain, _) = plinth_preview::markdown::clipboard::formatted_with_options(
+            source,
+            self.markdown_parse_options(),
+        );
         let text = if plain.is_empty() {
             source.to_owned()
         } else {
@@ -728,7 +731,10 @@ impl App {
 
     /// 将给定 Markdown 文本渲染为干净 HTML 源码并以文本形式复制到剪贴板。
     pub(in crate::app) fn copy_markdown_source_as_html(&mut self, source: &str) {
-        let (_, html) = plinth_preview::markdown::clipboard::formatted(source);
+        let (_, html) = plinth_preview::markdown::clipboard::formatted_with_options(
+            source,
+            self.markdown_parse_options(),
+        );
         if self.clipboard.set_text(html, false) {
             self.flash_done(t!("export-copied-html"));
         } else {

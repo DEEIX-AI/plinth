@@ -27,6 +27,7 @@ pub fn options() -> Options {
 mod comment;
 pub mod convert;
 mod delims;
+mod list_numbering;
 mod math_source;
 pub mod note_links;
 mod parse_options;
@@ -78,7 +79,8 @@ pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
     })
 }
 
-pub(crate) use math_source::{source_events, source_events_with};
+pub(crate) use math_source::source_events;
+pub use math_source::source_events_with;
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -1425,6 +1427,7 @@ mod incremental;
 pub use incremental::{reparse_local, reparse_local_bounded, reparse_local_in_place};
 mod mark;
 pub mod properties;
+mod scripts;
 mod shrink;
 mod transient;
 pub use html::named_entity;
