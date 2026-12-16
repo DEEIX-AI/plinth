@@ -52,7 +52,7 @@ pub const SEARCH_DIALOG_BAR_H: f32 = 50.0;
 pub const SEARCH_DIALOG_FILTERS_H: f32 = 38.0;
 pub const SEARCH_DIALOG_FOOTER_H: f32 = 32.0;
 pub const SEARCH_DIALOG_ROW_H: f32 = 36.0;
-const SEARCH_LOCATION_ROW_H: f32 = 44.0;
+pub(crate) const SEARCH_LOCATION_ROW_H: f32 = 44.0;
 pub const SEARCH_DIALOG_PAD: f32 = 6.0;
 pub const FOLDER_POPOVER_HEADER_H: f32 = 34.0;
 pub const FOLDER_POPOVER_ROW_H: f32 = 28.0;
@@ -144,7 +144,7 @@ impl PickerParts {
             bar: Rect::new(card.x, card.y, card.w, bar_h),
             actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
             list: Rect::new(card.x, list_y, card.w, list_h),
-            row_height: if recent.is_some() {
+            row_height: if show_filters || recent.is_some() {
                 SEARCH_LOCATION_ROW_H
             } else {
                 SEARCH_DIALOG_ROW_H

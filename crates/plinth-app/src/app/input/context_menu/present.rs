@@ -896,7 +896,6 @@ impl App {
             MenuTarget::SidebarNew => vec![
                 MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
                 MenuEntry::Item(MenuCommand::NewFolder, true),
-                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFromTemplate), true),
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
             ],

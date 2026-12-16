@@ -461,8 +461,6 @@ impl SettingsPage {
                         Setting::DefaultFileExtension,
                         Setting::DefaultLineEnding,
                         Setting::FileSwitch(FileSwitch::InsertFinalNewline),
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::TemplatesFolder,
                     ],
                 ),
                 group(

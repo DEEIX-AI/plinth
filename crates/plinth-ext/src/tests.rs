@@ -18,11 +18,8 @@ id = "plinth.academic-kit"
 name = "Academic Writing Kit"
 version = "1.0.0"
 author = "Plinth"
-description = "Academic LaTeX macros and reading templates."
-tags = ["Math", "Template"]
-
-[contributes]
-templates = "templates"
+description = "Academic LaTeX macros."
+tags = ["Math"]
 
 [contributes.tex_macros]
 RR = "\\mathbb{R}"
@@ -180,7 +177,6 @@ fn load_dir_reads_all_l0_assets_and_rejects_traversal_and_symlinks() {
     let root = scratch("load-l0");
     let ext = root.join("user.pack");
     fs::create_dir_all(ext.join("locales/fr")).unwrap();
-    fs::create_dir_all(ext.join("templates")).unwrap();
     fs::create_dir_all(ext.join("snippets")).unwrap();
     fs::create_dir_all(ext.join("keymaps")).unwrap();
 
@@ -195,7 +191,8 @@ author = "User"
 description = "Full L0 bundle"
 
 [contributes]
-templates = "templates"
+# A removed contribution is ignored, even when its directory is absent.
+templates = "missing"
 snippets = "snippets/slash.toml"
 
 [[contributes.localizations]]
@@ -214,7 +211,6 @@ RR = "\\mathbb{R}"
     )
     .unwrap();
     fs::write(ext.join("locales/fr/ui.ftl"), "menu-file = Fichier\n").unwrap();
-    fs::write(ext.join("templates/Meeting.md"), "# Meeting\n").unwrap();
     fs::write(
         ext.join("snippets/slash.toml"),
         "[[snippets]]\nid = \"note\"\ntitle = \"Daily Note\"\nkeywords = [\"daily\", \"riji\"]\nbody = \"## Daily\\n\\n$0\"\n",
@@ -234,7 +230,6 @@ base = "vscode"
     assert!(diag.passed(), "{:?}", diag.errors);
     let loaded = loaded.unwrap();
     assert_eq!(loaded.localizations.len(), 1);
-    assert_eq!(loaded.templates.len(), 1);
     assert_eq!(loaded.snippets.len(), 1);
     assert_eq!(loaded.keymaps.len(), 1);
 
@@ -262,8 +257,10 @@ name = "Trav"
 version = "1.0.0"
 author = "User"
 description = "Traversal"
-[contributes]
-templates = "../escape"
+[[contributes.localizations]]
+locale = "fr"
+name = "French"
+dir = "../escape"
 "#,
     )
     .unwrap();
@@ -284,12 +281,14 @@ name = "Sym"
 version = "1.0.0"
 author = "User"
 description = "Symlink"
-[contributes]
-templates = "templates"
+[[contributes.localizations]]
+locale = "fr"
+name = "French"
+dir = "fr"
 "#,
         )
         .unwrap();
-        std::os::unix::fs::symlink(ext.join("templates"), link_ext.join("templates")).unwrap();
+        std::os::unix::fs::symlink(ext.join("locales/fr"), link_ext.join("fr")).unwrap();
         let (bad, diag) = load_dir(&link_ext);
         assert!(bad.is_none());
         assert!(!diag.passed());

@@ -1894,11 +1894,12 @@ templates = "templates"
             .iter()
             .any(|e| e.id == "bad" && !e.is_valid())
     );
-    assert_eq!(
-        settings.extensions.templates.len(),
-        1,
-        "{:?}",
-        settings.extensions.entries
+    assert!(
+        settings
+            .extensions
+            .entries
+            .iter()
+            .any(|e| e.id == "acme.legacy" && e.is_valid())
     );
     let item = Setting::FileIconThemes;
     settings.settings.cache = None;

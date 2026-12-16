@@ -761,6 +761,12 @@ impl MenuPillGlide {
         Rect::new(row.x, row.y + (y - content_y), row.w, h)
     }
 
+    /// 同一个文件在列表内被重新排布时，沿用当前进度并跟随这一行移动。
+    pub(crate) fn rebase_row(&mut self, content_y: f32) {
+        self.from_y += content_y - self.to_y;
+        self.to_y = content_y;
+    }
+
     /// 返回当前帧高亮条的 `(y, h)`（带 25% 首帧前导系数），若尚未初始化或切菜单则直接吸附。
     pub(crate) fn step(
         &mut self,

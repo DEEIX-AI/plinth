@@ -2,59 +2,19 @@
 //! 文件，按名字或上级目录筛选。
 //!
 //! 目录回车在此窗口打开（窗口里开着别的目录时按 `editor.openFolderInNewWindow` 决定），文件在
-//! 此窗口的标签中打开；按住 `⌥` 在新窗口打开，与开始页、项目名菜单中 `⌥` 的含义相同。开始页和
-//! 此面板中的同名目录按 [`parents`] 区分。
+//! 此窗口的标签中打开；按住 `⌥` 在新窗口打开，与开始页、项目名菜单中 `⌥` 的含义相同。此面板中的同名目录按上级路径区分。
 
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
 
-/// 返回最近目录 `folder` 在列表中显示的两部分：目录名，以及淡色显示的上级目录（用户主目录
-/// 缩写为 `~`）。
-pub(crate) fn folder_label(folder: &Path) -> (String, String) {
-    let name = plinth_editor::display_name(folder).into_owned();
-    let parent = folder
-        .parent()
-        .map(|p| plinth_editor::display_path(p, None))
-        .unwrap_or_default();
-    (name, parent)
-}
-
 /// 最近目录在列表中淡色显示的上级目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Parent {
-    /// 上级目录的显示写法（用户主目录缩写为 `~`，远端目录写成 `目标:/路径`）。
+    /// 工作区内显示相对路径，其他位置显示绝对路径。
     pub(crate) text: String,
     /// 最近列表中另有同名目录时，[`Self::text`] 中区分各同名目录所需的末尾一段的起点（字节
     /// 下标，见 [`distinct_start`]）；没有同名目录时为 `None`。
     pub(crate) keep: Option<usize>,
-}
-
-/// 返回 `folders` 各目录在列表中显示的上级目录，顺序与 `folders` 相同。
-pub(crate) fn parents(folders: &[PathBuf]) -> Vec<Parent> {
-    let names: Vec<_> = folders
-        .iter()
-        .map(|f| plinth_editor::display_name(f))
-        .collect();
-    let texts: Vec<String> = (folders.iter())
-        .map(|f| {
-            f.parent()
-                .map(|p| plinth_editor::display_path(p, None))
-                .unwrap_or_default()
-        })
-        .collect();
-    (0..folders.len())
-        .map(|i| {
-            let others: Vec<&str> = (0..folders.len())
-                .filter(|&j| j != i && names[j] == names[i])
-                .map(|j| texts[j].as_str())
-                .collect();
-            let keep = (!others.is_empty()).then(|| distinct_start(&texts[i], &others));
-            Parent {
-                text: texts[i].clone(),
-                keep,
-            }
-        })
-        .collect()
 }
 
 /// 返回上级目录 `parent` 末尾能与 `others`（其他同名目录的上级目录）区分开的一段的起点（字节
@@ -170,13 +130,48 @@ impl App {
         }
     }
 
+    /// 返回 `folders` 各目录在列表中显示的上级目录，顺序与 `folders` 相同。
+    pub(crate) fn recent_parents(&self, folders: &[PathBuf]) -> Vec<Parent> {
+        let names: Vec<_> = folders
+            .iter()
+            .map(|f| plinth_editor::display_name(f))
+            .collect();
+        let texts: Vec<String> = (folders.iter())
+            .map(|f| {
+                f.parent()
+                    .map(|p| self.workspace_path_label(p))
+                    .unwrap_or_default()
+            })
+            .collect();
+        (0..folders.len())
+            .map(|i| {
+                let others: Vec<&str> = (0..folders.len())
+                    .filter(|&j| j != i && names[j] == names[i])
+                    .map(|j| texts[j].as_str())
+                    .collect();
+                let keep = (!others.is_empty()).then(|| distinct_start(&texts[i], &others));
+                Parent {
+                    text: texts[i].clone(),
+                    keep,
+                }
+            })
+            .collect()
+    }
+
     /// 面板中第 `index` 项显示的名字和上级目录：目录的名字是它的组名（见
     /// [`App::recent_title`]），文件是文件名。
     fn recent_entry_label(&self, index: usize) -> Option<(String, String)> {
-        match self.recent_entry(index)? {
-            Recent::Folder(folder) => Some((self.recent_title(folder), folder_label(folder).1)),
-            Recent::File(file) => Some(folder_label(file)),
-        }
+        let entry = self.recent_entry(index)?;
+        let name = match entry {
+            Recent::Folder(folder) => self.recent_title(folder),
+            Recent::File(file) => plinth_editor::display_name(file).into_owned(),
+        };
+        let parent = entry
+            .path()
+            .parent()
+            .map(|p| self.workspace_path_label(p))
+            .unwrap_or_default();
+        Some((name, parent))
     }
 
     /// 命令「打开最近的项目」（`⌃R`）：在面板中列出最近列表中的目录（当前目录除外）和文件。
@@ -212,7 +207,7 @@ impl App {
                 // 按显示的名字（目录的组名）查找，目录也可以按它本身的名字查找。
                 let (title, parent) = self.recent_entry_label(i)?;
                 let own = match self.recent_entry(i)? {
-                    Recent::Folder(folder) => folder_label(folder).0,
+                    Recent::Folder(folder) => plinth_editor::display_name(folder).into_owned(),
                     Recent::File(_) => title.clone(),
                 };
                 folder_rank(&needle, &title, &parent)

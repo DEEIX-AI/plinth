@@ -83,13 +83,14 @@ impl App {
         };
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
-        let picker_rows = if self.overlays.picker.open {
+        let picker_list_height = if self.overlays.picker.open {
+            let row_height = self.compact_picker_row_height();
             let room =
                 (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
-            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.overlays.picker.hits.len().clamp(1, most)
+            let most = ((room / row_height).floor() as usize).clamp(1, PICKER_MAX_ROWS);
+            self.overlays.picker.hits.len().clamp(1, most) as f32 * row_height
         } else {
-            0
+            0.0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         self.layout = Layout::compute(
@@ -98,7 +99,7 @@ impl App {
             panel,
             shown,
             rows,
-            picker_rows,
+            picker_list_height,
             self.gutter_width(),
             status_height,
         );

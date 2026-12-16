@@ -111,9 +111,9 @@ pub struct Contributes {
     /// L0：界面多语言翻译包（Fluent `.ftl` 目录）。
     #[serde(default)]
     pub localizations: Vec<LocalizationContribution>,
-    /// L0：纯 `.md` 文档模板目录。
-    #[serde(default)]
-    pub templates: Option<String>,
+    /// 仅兼容旧版清单，忽略该目录，不读文件也不再写出此字段。
+    #[serde(default, rename = "templates", skip_serializing)]
+    pub legacy_templates: Option<String>,
     /// L0：`/` 斜杠插入片段清单路径（TOML 或 JSON）。
     #[serde(default)]
     pub snippets: Option<String>,

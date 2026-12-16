@@ -71,8 +71,6 @@ pub struct LoadedExtension {
     pub theme_dirs: Vec<PathBuf>,
     /// L0 语言包集合，每项含语言标签、展示名及 `.ftl` 源码列表 `(文件名, 源码)`。
     pub localizations: Vec<LoadedLocalization>,
-    /// L0 文档模板列表 `(模板名, Markdown 正文)`。
-    pub templates: Vec<LoadedTemplate>,
     /// L0 `/` 斜杠片段列表。
     pub snippets: Vec<crate::manifest::SnippetEntry>,
     /// L0 自定义键位方案列表。
@@ -88,15 +86,6 @@ pub struct LoadedLocalization {
     pub name: String,
     /// 目录内按文件名排序的 `.ftl` 文件 `(文件名, 内容)`。
     pub sources: Vec<(String, String)>,
-}
-
-/// 已加载的 L0 Markdown 模板。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadedTemplate {
-    /// 展示标题（取自文件名去掉 `.md` 后缀）。
-    pub title: String,
-    /// 纯 Markdown 正文内容。
-    pub content: String,
 }
 
 /// 已加载的 L0 自定义键位方案。
@@ -201,11 +190,6 @@ fn validate_contributes_static(manifest: &Manifest, diag: &mut Diagnostics) {
             diag.errors
                 .push(format!("contributes.localizations: {err}"));
         }
-    }
-    if let Some(tpl) = &c.templates
-        && let Err(err) = relative_path(tpl)
-    {
-        diag.errors.push(format!("contributes.templates: {err}"));
     }
     if let Some(snip) = &c.snippets
         && let Err(err) = relative_path(snip)
@@ -341,7 +325,7 @@ pub fn parse_keymap_file(ext: &str, text: &str) -> Result<KeymapFile, String> {
 
 /// 轻量级扫描扩展目录：仅校验目录名、防符号链接、`plinth-extension.toml` 与脚本标记。
 ///
-/// 适用于启动时批量扫描大量未启用扩展，避免读取模板/语言包等具体资源内容。
+/// 适用于启动时批量扫描大量未启用扩展，避免读取语言包等具体资源内容。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn scan_manifest_only(dir: &Path) -> (Option<ManifestSummary>, Diagnostics) {
     let mut diag = Diagnostics::default();
@@ -417,17 +401,6 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
         }
     }
 
-    let mut templates = Vec::new();
-    if let Some(tpl_rel) = &c.templates {
-        match resolve_safe_dir(dir, tpl_rel) {
-            Ok(tpl_dir) => match read_templates_dir(&tpl_dir) {
-                Ok(items) => templates = items,
-                Err(err) => diag.errors.push(format!("{tpl_rel}: {err}")),
-            },
-            Err(err) => diag.errors.push(format!("contributes.templates: {err}")),
-        }
-    }
-
     let mut snippets = Vec::new();
     if let Some(snip_rel) = &c.snippets {
         match resolve_safe_file(dir, snip_rel) {
@@ -498,7 +471,6 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
             dir: dir.to_path_buf(),
             theme_dirs,
             localizations,
-            templates,
             snippets,
             keymaps,
         }),
@@ -731,39 +703,6 @@ fn read_ftl_dir(dir: &Path) -> Result<Vec<(String, String)>, String> {
             .to_owned();
         let content = read_limited_string(&path, MANIFEST_MAX_BYTES)?;
         out.push((name, content));
-    }
-    Ok(out)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn read_templates_dir(dir: &Path) -> Result<Vec<LoadedTemplate>, String> {
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("{}: symbolic links are prohibited", path.display()));
-        }
-        if meta.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
-            paths.push(path);
-        }
-    }
-    paths.sort();
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        let content = read_limited_string(&path, MANIFEST_MAX_BYTES)?;
-        out.push(LoadedTemplate { title, content });
     }
     Ok(out)
 }

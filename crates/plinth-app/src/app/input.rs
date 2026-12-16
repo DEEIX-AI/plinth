@@ -390,7 +390,6 @@ impl App {
             RecordKeys => return false,
 
             NewFile => self.new_file(),
-            NewFromTemplate => self.open_template_picker(),
             NewWindow => self.new_window(None),
             MoveTabToWindow => self.move_active_to_new_window(),
             OpenFile => self.pick(Pick::Open),

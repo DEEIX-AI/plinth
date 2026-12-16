@@ -504,6 +504,49 @@ fn sidebar_click_uses_event_position_even_when_cursor_has_left() {
 }
 
 #[test]
+fn floating_editor_has_a_continuous_border_on_all_four_sides() {
+    let (mut app, root) = note_app("writing-card-outline");
+    app.config.ui_animations = Some(false);
+    app.open_path(&root.join("薄荷.md"));
+    app.set_sidebar(true);
+    for joined in [false, true] {
+        if joined {
+            app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+            app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+            app.relayout();
+        }
+        shoot(&mut app, if joined { "card-joined" } else { "card-solo" });
+        let card = app.layout.card;
+        assert!(app.layout.card_radius > 0.0);
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.image().unwrap();
+        let scale = renderer.scale_factor();
+        let pixel = |x: f32, y: f32| {
+            image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize]
+        };
+        let x = card.x + card.w * 0.75;
+        let y = card.y + card.h * 0.5;
+        // 阴影会令各边的亮度略有差异。逐边比较描线和外侧背景，防止漏画或重复描边。
+        let edges = [
+            (card.x - 0.5, y, -2.0, 0.0),
+            (card.right() + 0.5, y, 2.0, 0.0),
+            (x, card.y - 0.5, 0.0, -2.0),
+            (x, card.bottom() + 0.5, 0.0, 2.0),
+        ];
+        let reference = pixel(x, card.bottom() + 0.5) & 0xff;
+        for (x, y, dx, dy) in edges {
+            let edge = pixel(x, y) & 0xff;
+            let outside = pixel(x + dx, y + dy) & 0xff;
+            assert!(
+                edge + 6 < outside && edge.abs_diff(reference) <= 4,
+                "joined={joined} ({x}, {y}): edge={edge}, outside={outside}, bottom={reference}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
     let mint = root.join("薄荷.md");
@@ -813,12 +856,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
         .collect();
     assert_eq!(
         icons,
-        [
-            UiIcon::FilePlus,
-            UiIcon::FolderPlus,
-            UiIcon::FileText,
-            UiIcon::WorkspacePlus
-        ]
+        [UiIcon::FilePlus, UiIcon::FolderPlus, UiIcon::WorkspacePlus]
     );
     app.dismiss_popup();
 

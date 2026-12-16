@@ -389,9 +389,6 @@ pub enum Setting {
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,
-    /// 打开当前工作区新建笔记的自定义模板目录。
-    #[cfg(not(target_arch = "wasm32"))]
-    TemplatesFolder,
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
