@@ -73,8 +73,8 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
-            Setting::ThemePalette { .. } => t!("settings-palette"),
-            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+            Setting::ThemePalette { .. }
+            | Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 t!("settings-theme-colorway")
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
@@ -588,7 +588,7 @@ impl Setting {
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
-            Setting::ThemePalette { .. } => SettingControl::Text,
+            Setting::ThemePalette { .. } => SettingControl::Choice,
             Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
                 SettingControl::Choice
             }

@@ -412,8 +412,8 @@ impl App {
         let target = match setting {
             Setting::LightTheme => MenuTarget::LightTheme,
             Setting::DarkTheme => MenuTarget::DarkTheme,
-            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
-                self.open_theme_palette();
+            Setting::ThemePalette { dark } => {
+                self.step_colorway(dark, true);
                 return;
             }
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),

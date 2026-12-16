@@ -37,7 +37,7 @@ pub enum SettingsPage {
 pub struct Modules {
     pub terminal: bool,
     pub theme_tools: bool,
-    pub theme_colorways: bool,
+    pub(crate) theme_colorways: [Option<themes::ColorwayStrip>; 2],
     pub theme_rhythms: bool,
     pub icon_packs: bool,
 }
@@ -133,8 +133,8 @@ impl SettingsPage {
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
-                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
-                        modules.theme_colorways
+                    Setting::ThemePalette { dark } => {
+                        modules.theme_colorways[*dark as usize].is_some()
                     }
                     Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                         modules.theme_rhythms
@@ -148,17 +148,6 @@ impl SettingsPage {
     }
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
-        let palette = |dark| {
-            let preset = if dark {
-                Setting::DarkTheme
-            } else {
-                Setting::LightTheme
-            };
-            Section {
-                title: Some(preset.label()),
-                items: vec![preset, Setting::ThemePalette { dark }],
-            }
-        };
         let group = |title, items| Section {
             title: Some(title),
             items,
@@ -219,12 +208,13 @@ impl SettingsPage {
                     t!("settings-section-theme"),
                     vec![
                         Setting::Theme,
-                        Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
+                        Setting::LightTheme,
+                        Setting::ThemePalette { dark: false },
+                        Setting::DarkTheme,
+                        Setting::ThemePalette { dark: true },
                         Setting::ThemeStudio,
                     ],
                 ),
-                palette(false),
-                palette(true),
                 group(
                     t!("settings-section-fonts"),
                     vec![

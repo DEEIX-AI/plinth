@@ -202,11 +202,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
+    themes::draw_inactive_preview(app, frame, layout);
     preview::draw(app, frame, layout);
-    let picker_caret = layout
-        .color_panel
-        .and_then(|panel| themes::draw_picker(app, frame, panel, layout.body));
-    let caret = picker_caret.or(caret).or(search_caret);
+    let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
     }
@@ -543,9 +541,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, layout, row, body));
         preview::draw_trigger(app, frame, row, hovered_group, body);
     }
-    if let Some(parts) = layout.colorways {
-        themes::draw_colorways(app, frame, parts, body);
-    }
     themes::draw(app, frame, layout);
     if let Some(reset) = layout.status_bar_reset {
         widgets::reset_link(
@@ -605,7 +600,9 @@ fn draw_row(
 
     let x = row.row.x + SETTINGS_INSET;
     if let Setting::ThemePalette { dark } = row.setting {
-        themes::draw_palette(app, frame, row, dark, layout.color_panel, clip);
+        if let Some(parts) = layout.colorways[dark as usize] {
+            themes::draw_colorways(app, frame, row, dark, parts, clip);
+        }
         return None;
     }
     if row.setting == Setting::StatusBarMode && !layout.searching {
@@ -671,26 +668,8 @@ fn draw_row(
             .map_or(room - badge_reserve, |r| r.x - x - 4.0)
             .max(0.0)
     };
-    let title = match row.setting {
-        Setting::LightTheme | Setting::DarkTheme if !layout.searching => {
-            t!("settings-color-preset")
-        }
-        _ => row.setting.label(),
-    };
-    let label = widgets::truncate_medium_end(frame, title, app.fonts.ui, max_label_width);
-    if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
-        && layout.colorways.is_some()
-    {
-        let kind = plinth_theme::ThemeOption::Colorway;
-        let name = app.theme_option_name(kind, app.theme_option_index(kind));
-        let mut area = row.row;
-        area.y += (area.h - SETTINGS_ROW_TALL) * 0.5;
-        let (top, bottom) = two_lines(area);
-        widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
-        let name = ellipsize(frame, name, app.fonts.ui_small, room);
-        ui_text_small(frame, app, x, bottom, &name, widgets::desc_color(p), clip);
-        return None;
-    }
+    let label =
+        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),

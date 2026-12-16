@@ -618,6 +618,7 @@ impl App {
     /// - 不在输入框里：`↑` `↓` 在设置项之间移动，`Tab` / `⇧Tab` 也经过预览入口，`←` `→` 改值，`↩` 或空格激活，
     ///   `Esc`、`⌘,` 或 `⌘W` 关闭浮层。
     fn on_key_settings(&mut self, event: &KeyPress, base: &str, cmd: bool) {
+        self.preview_colorway(None);
         let shift = self.pointer.modifiers.shift_key();
         if self.dismiss_hover_preview() && matches!(event.logical_key, Key::Named(NamedKey::Escape))
         {

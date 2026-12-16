@@ -37,7 +37,6 @@ impl App {
         self.settings_leave_field();
 
         let current = match setting {
-            Setting::ThemePalette { dark } => Some(self.start_theme_palette(dark)),
             Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
@@ -90,9 +89,6 @@ impl App {
         self.settings.selected = setting;
         self.settings.editing = Some((setting, field));
         self.settings.editing_original = current;
-        if matches!(setting, Setting::ThemePalette { .. }) {
-            self.settings_scroll_setting_into_view(setting);
-        }
         self.settings.error = None;
         self.focus = Focus::Setting;
         self.reset_blink();
@@ -147,10 +143,6 @@ impl App {
             return;
         }
         self.settings_commit_field();
-        if self.settings.color_picker.is_some() {
-            self.settings_cancel_field();
-            return;
-        }
         let error = self.settings.error.take();
         self.settings_cancel_field();
         self.settings.error = error;
@@ -182,7 +174,6 @@ impl App {
             return;
         };
 
-        self.end_theme_picker();
         let original = self.settings.editing_original.take();
         if setting.control() == SettingControl::Font {
             *self.font_setting(setting) = original;
@@ -204,10 +195,6 @@ impl App {
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
-        if let Setting::ThemePalette { dark } = setting {
-            self.commit_theme_palette(dark);
-            return;
-        }
         if self.commit_typography_field(setting, value.as_deref()) {
             return;
         }
@@ -362,7 +349,6 @@ impl App {
 
     pub(in crate::app) fn finish_setting_edit(&mut self) {
         self.settings.editing = None;
-        self.end_theme_picker();
         self.settings.editing_original = None;
         self.settings.error = None;
         self.focus = Focus::Settings;

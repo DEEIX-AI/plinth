@@ -425,6 +425,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_foreground(focused);
                 // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
                 if !focused {
+                    if self.settings.open {
+                        self.preview_colorway(None);
+                        self.settings.hover = None;
+                    }
                     self.taps.clear();
                     self.cancel_elastic();
                     self.cancel_touch();

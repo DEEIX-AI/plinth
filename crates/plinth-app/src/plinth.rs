@@ -587,7 +587,7 @@ impl Plinth {
         }
     }
 
-    /// 某个窗口更新了随机主题实时预览：同步给其他窗口。
+    /// 某个窗口更新了主题或配色的实时预览，同步给其他窗口。
     fn sync_preview_theme(&mut self) {
         let Some(from) = self
             .windows
@@ -599,8 +599,10 @@ impl Plinth {
         };
         let key = from.key;
         let preview = from.app.theme_preview.clone();
+        let colorway = from.app.settings.colorway_preview.clone();
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             if slot.key != key {
+                slot.app.settings.colorway_preview.clone_from(&colorway);
                 slot.app.adopt_theme_preview(preview.clone());
             }
             slot.preview_theme_rev = slot.app.theme_preview_rev;

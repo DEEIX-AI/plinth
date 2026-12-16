@@ -8,6 +8,7 @@ impl App {
     /// 点在卡片外面（遮罩上）时关闭设置，不会同时点到下方的内容。正在编辑时，点到输入框
     /// 以外的地方先离开输入框（见 [`App::settings_leave_field`]），再处理这次点击。
     pub(super) fn click_settings(&mut self, x: f32, y: f32) {
+        self.preview_colorway(None);
         let layout = self.settings_layout();
         let part = self.settings_part_in(&layout, x, y);
 
@@ -49,10 +50,6 @@ impl App {
         }
         self.settings.preview_focus = false;
         if !layout.card.contains(x, y) {
-            if self.settings.color_picker.is_some() {
-                self.settings_leave_field();
-                return;
-            }
             self.close_settings();
             return;
         }
@@ -72,15 +69,7 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        // Picking a whole palette supersedes the draft for this mode. Only publish the final choice.
-        if let Some(SettingsPart::PaletteSample { dark, .. }) = part
-            && editing == Some(crate::layout::Setting::ThemePalette { dark })
-        {
-            self.settings_cancel_field();
-        } else if editing.is_some()
-            && part != editing.map(SettingsPart::Field)
-            && !matches!(part, Some(SettingsPart::ThemePicker(_)))
-        {
+        if editing.is_some() && part != editing.map(SettingsPart::Field) {
             self.settings_leave_field();
         }
         let studio_editing = self
@@ -195,9 +184,7 @@ impl App {
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
                 self.settings.selected = setting;
-                if editing == Some(setting) && self.settings.color_picker.is_some() {
-                    self.settings_leave_field();
-                } else if editing == Some(setting) {
+                if editing == Some(setting) {
                     // 已经在编辑这一项时：点击定位光标，拖动选择文字。
                     self.focus = Focus::Setting;
                     self.click_field(x, y);
@@ -331,40 +318,7 @@ impl App {
             Some(SettingsPart::StatusBarReset) => {
                 self.reset_status_bar_defaults();
             }
-            Some(SettingsPart::PaletteSample { dark, sample }) => {
-                self.select_palette_sample(dark, sample);
-            }
-            Some(SettingsPart::ThemePicker(part)) => {
-                use crate::layout::settings::themes::PickerPart;
-                let Some(panel) = layout.color_panel else {
-                    return;
-                };
-                let rect = match part {
-                    PickerPart::Plane => panel.plane,
-                    PickerPart::Hue => panel.hue,
-                    PickerPart::Preset(index) => return self.pick_theme_sample(index),
-                    PickerPart::Role(role) => return self.edit_theme_role(role),
-                    PickerPart::Hex => {
-                        self.focus = Focus::Setting;
-                        return self.click_field(x, y);
-                    }
-                    PickerPart::Reset => return self.reset_theme_ink(),
-                    PickerPart::Body => return,
-                };
-                self.focus = Focus::Setting;
-                self.pointer.drag = Drag::ThemeColor { part, rect };
-                self.drag_theme_ink(part, rect, x, y);
-            }
-            Some(SettingsPart::Colorway(action)) => {
-                use crate::layout::settings::themes::ColorwayAction;
-                let kind = plinth_theme::ThemeOption::Colorway;
-                self.settings.selected = crate::layout::Setting::ThemeOption(kind);
-                match action {
-                    ColorwayAction::Select(i) => self.select_theme_option(kind, i, self.theme_rev),
-                    ColorwayAction::Customize => self.open_theme_palette(),
-                    ColorwayAction::ResetAccent => self.set_accent_color(None),
-                }
-            }
+            Some(SettingsPart::Colorway(dark, action)) => self.choose_colorway(dark, action),
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(

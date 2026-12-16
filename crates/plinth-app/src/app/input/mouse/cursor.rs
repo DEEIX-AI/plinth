@@ -249,10 +249,9 @@ impl App {
                 _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
                 Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
                 Some(SettingsPart::Field(s))
-                    if !matches!(s, crate::layout::Setting::ThemePalette { .. })
-                        && (matches!(s.control(), SettingControl::Font | SettingControl::Text)
-                            || s.stepper_editable()
-                            || editing == Some(s)) =>
+                    if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                        || s.stepper_editable()
+                        || editing == Some(s) =>
                 {
                     CursorIcon::Text
                 }
@@ -274,17 +273,6 @@ impl App {
                 Some(SettingsPart::ThemeStudio(
                     crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
-                Some(SettingsPart::ThemePicker(part)) => {
-                    use crate::layout::settings::themes::PickerPart;
-                    match part {
-                        PickerPart::Plane | PickerPart::Hue => CursorIcon::Crosshair,
-                        PickerPart::Hex => CursorIcon::Text,
-                        PickerPart::Preset(_) | PickerPart::Role(_) | PickerPart::Reset => {
-                            CursorIcon::Pointer
-                        }
-                        PickerPart::Body => CursorIcon::Default,
-                    }
-                }
                 Some(SettingsPart::PreviewBody) => CursorIcon::Default,
                 Some(SettingsPart::TypographyReset) => {
                     if self.typography_is_default() {
@@ -335,8 +323,7 @@ impl App {
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
-                    | SettingsPart::PaletteSample { .. }
-                    | SettingsPart::Colorway(_)
+                    | SettingsPart::Colorway(..)
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderRename(_)

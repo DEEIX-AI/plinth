@@ -775,11 +775,6 @@ enum Drag {
         track: Rect,
         value: u8,
     },
-    /// 在外观页拖动选色，允许指针越过边缘精确选到端点。
-    ThemeColor {
-        part: crate::layout::settings::themes::PickerPart,
-        rect: Rect,
-    },
     /// 在主题工作室的拾色器色域面或滑条内拖动选色。
     StudioColorPicker {
         channel: crate::app::settings::theme_studio::StudioColorChannel,

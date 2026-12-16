@@ -341,7 +341,7 @@ pub enum Setting {
     LightTheme,
     /// 深色外观使用的主题。
     DarkTheme,
-    /// 每个明暗模式独立的核心配色。
+    /// 主题包声明的配色。相同主题在两个模式下共享一行。
     ThemePalette {
         dark: bool,
     },
@@ -699,10 +699,7 @@ impl Setting {
         let has = |text: &str| text.to_lowercase().contains(query);
         has(self.label())
             || self.description().is_some_and(has)
-            || (matches!(self, Self::ThemePalette { .. })
-                && themes::ColorRole::ALL
-                    .into_iter()
-                    .any(|role| has(role.label())))
+            || (matches!(self, Self::ThemePalette { .. }) && has(t!("settings-palette")))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见

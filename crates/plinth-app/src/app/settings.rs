@@ -112,7 +112,7 @@ pub struct SettingsState {
     pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
-    pub(crate) color_picker: Option<colors::Picker>,
+    pub(crate) colorway_preview: Option<(String, crate::layout::settings::themes::ColorwayAction)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -222,6 +222,7 @@ impl App {
             return;
         }
 
+        self.preview_colorway(None);
         self.settings_cancel_field();
         self.cancel_key_edit();
         self.clear_theme_preview();
@@ -527,7 +528,6 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
-            colorways: self.colorway_strip(),
             sync_folders: &sync_folders,
             font_subpage,
             font_subpage_title,
@@ -619,8 +619,7 @@ impl App {
             terminal: self.terminal_enabled(),
             theme_tools: self.config.ui_developer_mode == Some(true)
                 || self.theme_preview.is_some(),
-            theme_colorways: self.config.ui_developer_mode == Some(true)
-                && self.theme_preview.is_none(),
+            theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }

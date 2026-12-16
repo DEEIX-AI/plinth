@@ -59,6 +59,7 @@ impl App {
         self.pointer.cursor_inside = false;
         if self.settings.open {
             self.settings.hover = None;
+            self.preview_colorway(None);
             self.dismiss_hover_preview();
             self.settings.preview_hover = Default::default();
         }

@@ -73,6 +73,7 @@ impl App {
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
     /// 位于搜索框中。
     pub(in crate::app) fn settings_show_page(&mut self, page: SettingsPage) {
+        self.preview_colorway(None);
         self.clear_writing_preview();
         // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
         if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
@@ -182,12 +183,8 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
-        if self.settings.color_picker.is_some() {
-            if matches!(self.pointer.drag, Drag::ThemeColor { .. }) {
-                return;
-            }
-            self.settings_leave_field();
-        }
+        self.preview_colorway(None);
+        self.settings.hover = None;
         self.clear_writing_preview();
         if self.settings.font_subpage().is_some_and(|s| s.show_filters)
             && let Some(panel) = self
@@ -239,16 +236,7 @@ impl App {
         self.settings.keyboard = true;
 
         if let Setting::ThemePalette { dark } = setting {
-            use crate::layout::settings::themes::PaletteSample;
-            let (_, selected) = self.theme_swatches(dark);
-            let samples = PaletteSample::ALL;
-            let next = match samples.iter().position(|&s| Some(s) == selected) {
-                Some(i) if forward => (i + 1).min(samples.len() - 1),
-                Some(i) => i.saturating_sub(1),
-                None if forward => 0,
-                None => samples.len() - 1,
-            };
-            self.select_palette_sample(dark, samples[next]);
+            self.step_colorway(dark, forward);
             return;
         }
         match setting.control() {
@@ -277,21 +265,6 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
-            SettingControl::Choice
-                if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) =>
-            {
-                use plinth_theme::ThemeOption::Colorway;
-                let current = self.theme_option_index(Colorway);
-                let last = self.active_theme.options.labels(Colorway).len();
-                let next = if forward {
-                    (current + 1).min(last)
-                } else {
-                    current.saturating_sub(1)
-                };
-                if current != next {
-                    self.select_theme_option(Colorway, next, self.theme_rev);
-                }
-            }
             SettingControl::Choice if forward && setting.opens_font_subpage() => {
                 self.open_font_subpage(setting);
             }
