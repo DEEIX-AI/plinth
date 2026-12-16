@@ -278,9 +278,10 @@ impl App {
                 // 精确通知只核验命中的文件。全量检查只核验前台文档，避免每次聚焦重读所有标签。
                 let verify =
                     paths.is_some() || self.editor.active().is_some_and(|d| d.id == doc.id);
-                let probe = doc
-                    .disk_probe()
-                    .filter(|_| verify && !plinth_backend::is_remote(path));
+                // Web 只使用虚拟文件系统，没有桌面端的远程主机路径。
+                #[cfg(not(target_arch = "wasm32"))]
+                let verify = verify && !plinth_backend::is_remote(path);
+                let probe = doc.disk_probe().filter(|_| verify);
                 checks.push((doc.id, ticket, path.clone(), probe));
             }
         }
