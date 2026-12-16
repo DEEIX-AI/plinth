@@ -1,4 +1,4 @@
-//! Typed bundled SVG icon registry (MingCute v1.60 and Plinth icons, see assets/icons/LICENSE).
+//! Typed bundled SVG icon registry (`MingCute` v1.60 and Plinth icons, see `assets/icons/LICENSE`).
 //!
 //! Every [`UiIcon`] embeds both `regular/` (outline) and `filled/` variants and resolves lazily per
 //! [`IconStyle`] choice (`Smart`, `Regular`, `Filled`) before rendering through `plinth_render`.

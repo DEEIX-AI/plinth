@@ -644,7 +644,7 @@ fn overwrite_choices_do_not_authorize_a_newer_disk_version() {
 
 #[test]
 fn same_stamp_notifications_and_refocus_check_the_saved_bytes() {
-    let dir = plinth_config::files::canonicalize(&sample_folder("watch-matching-stamp")).unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("watch-matching-stamp")).unwrap();
     let path = dir.join("note.md");
     std::fs::write(&path, "one").unwrap();
     let stamp = path.metadata().unwrap().modified().unwrap();
@@ -692,7 +692,7 @@ fn same_stamp_notifications_and_refocus_check_the_saved_bytes() {
 #[test]
 fn duplicate_dirty_text_preserves_encoding_line_endings_and_original() {
     use plinth_editor::{Command, Encoding};
-    let dir = plinth_config::files::canonicalize(&sample_folder("duplicate-encoded")).unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("duplicate-encoded")).unwrap();
     for encoding in [Encoding::Utf16Le, Encoding::Utf8Bom, Encoding::Utf16Be] {
         let path = dir.join(format!("{encoding:?}.md"));
         let original = encoding.encode("正文\r\n").unwrap();
