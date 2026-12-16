@@ -102,7 +102,7 @@ impl App {
             MenuCommand::ThemeBuiltin(i) => {
                 let title = crate::theme::registry::ThemeRegistry::builtins()
                     .get(i)
-                    .map(|t| crate::theme::registry::theme_name(t))
+                    .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();
                 MenuLabel::plain(title)
             }

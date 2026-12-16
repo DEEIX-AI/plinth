@@ -1,6 +1,6 @@
 schema_version = 1
 id = "plinth.github"
-name = "GitHub"
+name = "Compass"
 version = "1.0.0"
 author = "Plinth"
 description = "Technical writing with ruled headings, framed code and a striped table grid."

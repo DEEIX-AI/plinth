@@ -260,15 +260,15 @@ fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
             .iter()
             .map(|t| {
                 let colorways = 1 + t.options.labels(ThemeOption::Colorway).len();
-                (t.meta.name.as_str(), colorways)
+                (t.meta.id.as_str(), t.meta.name.as_str(), colorways)
             })
             .collect::<Vec<_>>(),
         [
-            ("Default", 1),
-            ("GitHub", 1),
-            ("Newsprint", 1),
-            ("Pastel", 4),
-            ("Ignorance", 8),
+            ("plinth.default", "Default", 1),
+            ("plinth.github", "Compass", 1),
+            ("plinth.newsprint", "Type", 1),
+            ("plinth.pastel", "Cloud", 4),
+            ("plinth.ignorance", "Study", 8),
         ]
     );
     assert_eq!(themes[0].variant(false).unwrap().palette, PLINTH_DAY);

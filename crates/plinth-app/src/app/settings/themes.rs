@@ -8,7 +8,19 @@ use plinth_theme::Scheme;
 use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
 
 use super::*;
-use crate::theme::registry::{ThemeRegistry, theme_name};
+use crate::theme::registry::ThemeRegistry;
+
+/// 旧中文名仅供搜索。所有语言统一显示主题清单中的名称。
+fn builtin_search_alias(id: &str) -> Option<&'static str> {
+    match id {
+        plinth_theme::DEFAULT_THEME_ID => Some("默认"),
+        "plinth.github" => Some("尺规"),
+        "plinth.newsprint" => Some("活字"),
+        "plinth.pastel" => Some("云笺"),
+        "plinth.ignorance" => Some("书斋"),
+        _ => None,
+    }
+}
 
 /// 外观设置页「随机主题」的临时预览状态。
 #[derive(Debug, Default)]
@@ -113,7 +125,11 @@ impl App {
             let title = recipe.summary(zh).title;
             return format!("{title} · {}", t!("settings-theme-mix-previewing"));
         }
-        theme_name(&self.themes.select(self.configured_theme(dark), dark)).to_owned()
+        self.themes
+            .select(self.configured_theme(dark), dark)
+            .meta
+            .name
+            .clone()
     }
 
     /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
@@ -135,7 +151,7 @@ impl App {
         let Some(theme) = ThemeRegistry::builtins().get(index) else {
             return;
         };
-        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme_name(theme).to_owned());
+        self.apply_selected_theme_id(dark, theme.meta.id.clone(), theme.meta.name.clone());
     }
 
     /// 选择自定义主题（`dark` 为槽位极性，`custom_index` 指向 `ThemeRegistry::custom`）。
@@ -489,7 +505,7 @@ impl App {
                 custom_index: None,
                 builtin_index: Some(index),
                 id: theme.meta.id.clone(),
-                name: theme_name(theme).to_owned(),
+                name: theme.meta.name.clone(),
             });
         }
         for dark in [self.palette.dark, !self.palette.dark] {
@@ -542,13 +558,14 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, row)| {
-                    let by_name = rate(&query, &row.name);
-                    let by_id = rate(&query, &row.id);
-                    let best = match (by_name, by_id) {
-                        (Some(a), Some(b)) => a.min(b),
-                        (Some(a), None) | (None, Some(a)) => a,
-                        (None, None) => return None,
-                    };
+                    let alias = row
+                        .builtin_index
+                        .and_then(|_| builtin_search_alias(&row.id));
+                    let best = [row.name.as_str(), row.id.as_str()]
+                        .into_iter()
+                        .chain(alias)
+                        .filter_map(|text| rate(&query, text))
+                        .min()?;
                     Some((best, index))
                 })
                 .collect();

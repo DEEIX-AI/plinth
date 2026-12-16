@@ -384,8 +384,8 @@ pub(super) fn roll_blocks_layer(draft: &mut ThemeDraft, choice: Blocks) -> (Stri
     }
     let m = match choice {
         Blocks::Grid => BlockMood {
-            name_zh: "GitHub 质感",
-            name_en: "GitHub",
+            name_zh: "Compass",
+            name_en: "Compass",
             quote: QuoteStyle::Bar,
             quote_bar_w: 4.0,
             quote_radius: 2.0,

@@ -523,7 +523,6 @@ settings-theme-error-dir-not-found = 找不到主题目录。
 settings-theme-used-when-dark = 深色外观时将使用「{ $name }」
 settings-theme-used-when-light = 浅色外观时将使用「{ $name }」
 settings-light-theme = 浅色主题
-settings-theme-default-name = 默认
 settings-theme-option-default = 主题默认
 settings-theme-colorway = 主题配色
 settings-theme-palette-copy = { $name } · 自定义

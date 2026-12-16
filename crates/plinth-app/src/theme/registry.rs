@@ -8,15 +8,6 @@
 use plinth_theme::Theme;
 use std::sync::Arc;
 
-/// 默认主题在 UI 内跟随语言，其余主题保留作者命名。
-pub(crate) fn theme_name(theme: &Theme) -> &str {
-    if theme.meta.id == plinth_theme::DEFAULT_THEME_ID {
-        plinth_i18n::t!("settings-theme-default-name")
-    } else {
-        &theme.meta.name
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ThemeLoadErrors = Vec<(Option<String>, String)>;
 

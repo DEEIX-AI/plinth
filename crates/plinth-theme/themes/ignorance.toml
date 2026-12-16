@@ -1,7 +1,7 @@
 # Adapted from Ignorance by ignorance-shiyao. See Ignorance.LICENSE.
 schema_version = 1
 id = "plinth.ignorance"
-name = "Ignorance"
+name = "Study"
 version = "1.0.0"
 author = "Plinth"
 description = "Serif titles, twin list dots and an inset file tree in eight colorways."

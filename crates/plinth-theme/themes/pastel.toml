@@ -1,9 +1,10 @@
+# Inspired by Typora 2 Pastel.
 schema_version = 1
 id = "plinth.pastel"
-name = "Pastel"
+name = "Cloud"
 version = "1.0.0"
 author = "Plinth"
-description = "Native study of Typora 2 Pastel with a shared gradient and inset paper."
+description = "An inset writing surface over a shared gradient in four colorways."
 color_scheme = "auto"
 default_colorway_name = "Lavender"
 default_colorway_name_zh = "薰衣草"

@@ -37,7 +37,16 @@ impl App {
         } else {
             self.themes
                 .saved_draft(&source_theme.meta.id, dark)
-                .unwrap_or_else(|| ThemeDraft::from_theme(&source_theme, dark))
+                .unwrap_or_else(|| {
+                    let mut draft = ThemeDraft::from_theme(&source_theme, dark);
+                    if !plinth_theme::installable_id(&source_theme.meta.id) {
+                        draft.name = t!(
+                            "settings-theme-palette-copy",
+                            name = source_theme.meta.name.as_str()
+                        );
+                    }
+                    draft
+                })
         };
 
         let seed = self.next_theme_mix_seed();
@@ -50,7 +59,7 @@ impl App {
         let id = format!("custom.palette-{seed:016x}");
         let theme = &self.active_theme;
         let kind = plinth_theme::ThemeOption::Colorway;
-        let title = crate::theme::registry::theme_name(theme);
+        let title = theme.meta.name.as_str();
         let base = if theme.options.labels(kind).len() > 0 {
             format!(
                 "{title} · {}",

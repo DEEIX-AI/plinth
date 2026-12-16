@@ -985,6 +985,32 @@ fn settings_sidebar_neutral_for_every_adaptive_theme() {
 }
 
 #[test]
+fn builtin_themes_show_english_names_and_keep_chinese_search_aliases() {
+    let mut app = blank_app(false);
+    for (id, chinese, english) in [
+        ("plinth.default", "默认", "Default"),
+        ("plinth.github", "尺规", "Compass"),
+        ("plinth.newsprint", "活字", "Type"),
+        ("plinth.pastel", "云笺", "Cloud"),
+        ("plinth.ignorance", "书斋", "Study"),
+    ] {
+        app.config.light_theme = Some(id.into());
+        app.config.dark_theme = Some(id.into());
+        assert_eq!(app.theme_dropdown_label(false), english);
+        assert_eq!(app.theme_dropdown_label(true), english);
+        app.open_theme_picker();
+        for query in [chinese, english, id] {
+            app.overlays.picker.input.set_text(query);
+            app.theme_picker_refresh();
+            let picker = &app.overlays.picker;
+            let row = &picker.theme_rows()[picker.hits[0]];
+            assert_eq!((row.id.as_str(), row.name.as_str()), (id, english));
+        }
+        app.close_picker();
+    }
+}
+
+#[test]
 fn theme_options_follow_the_active_theme_and_persist_independently() {
     use crate::theme::registry::ThemeRegistry;
     use plinth_theme::ThemeOption::{Colorway, Rhythm};
@@ -1045,6 +1071,12 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let studio = app.settings.theme_studio().unwrap();
     assert_eq!(studio.tab, ThemeStudioTab::Colors);
     assert!(studio.draft.id.starts_with("custom.palette-"));
+    assert!(
+        studio
+            .draft
+            .name
+            .starts_with(&app.theme_dropdown_label(false))
+    );
     assert!(studio.draft.is_adaptive());
     assert_eq!(studio.draft.backdrop, mint);
     assert!(studio.diagnostics_errors.is_empty());
@@ -1080,6 +1112,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
         .unwrap()
         .0;
     app.select_custom_theme(false, custom);
+    assert_eq!(app.theme_dropdown_label(false), external.meta.name);
     assert_eq!(app.theme_option_index(Colorway), 0);
     assert_eq!(app.theme_option_index(Rhythm), 0);
     app.select_theme_option(Colorway, 2, rev);

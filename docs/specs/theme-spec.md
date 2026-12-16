@@ -5,15 +5,17 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 
 ## 内置主题
 
-外观设置、主题工作室与命令行共用下面五个自适应主题。默认主题沿用 Plinth 原有的浅色和深色配色、排版与工作区布局。快速选择器按当前外观展示每个内置主题。用户主题包和扩展提供的主题另计。
+Plinth 提供 Default 和「文人书房」系列的四个主题。五个主题都支持浅色和深色外观。用户安装的主题和扩展提供的主题另计。
 
-| 名称 | ID | 主要特征 |
-| --- | --- | --- |
-| 默认 | `plinth.default` | 沿用 Plinth 的默认文件树、编辑卡片和文稿排版 |
-| [GitHub](../../crates/plinth-theme/themes/github.toml) | `plinth.github` | 一二级标题下划线、网格与隔行底色 |
-| [Newsprint](../../crates/plinth-theme/themes/newsprint.toml) | `plinth.newsprint` | 窄栏、暖纸色、衬线字体 |
-| [Pastel](../../crates/plinth-theme/themes/pastel.toml) | `plinth.pastel` | 四组渐变背景，编辑区内收 |
-| [Ignorance](../../crates/plinth-theme/themes/ignorance.toml) | `plinth.ignorance` | 八组配色、内收文件侧栏、双圆点列表和紧凑阅读节奏 |
+| 主题名 | 中文搜索别名 | 配置 ID | 主要特征 |
+| --- | --- | --- | --- |
+| Default | 默认 | `plinth.default` | 沿用 Plinth 原有的文件树、编辑卡片和文稿排版 |
+| [Compass](../../crates/plinth-theme/themes/github.toml) | 尺规 | `plinth.github` | 一二级标题下划线、网格与隔行底色 |
+| [Type](../../crates/plinth-theme/themes/newsprint.toml) | 活字 | `plinth.newsprint` | 窄栏、暖纸色、衬线字体 |
+| [Cloud](../../crates/plinth-theme/themes/pastel.toml) | 云笺 | `plinth.pastel` | 四组渐变背景，编辑区内收 |
+| [Study](../../crates/plinth-theme/themes/ignorance.toml) | 书斋 | `plinth.ignorance` | 八组配色、内收文件侧栏、双圆点列表和紧凑阅读节奏 |
+
+外观设置、主题工作室、快速选择器与命令行 `plinth-cli theme list` 统一显示英文主题名。快速选择器还支持按中文别名或配置 ID 搜索。配置 ID 沿用旧值，已有的主题选择、配色和阅读节奏无需迁移。
 
 工作区文件树跟随主题。设置窗口的分类栏、搜索框、图标和选中态只跟随浅色或深色外观。右侧的主题色样与控件仍可反映当前配色。
 
@@ -81,7 +83,7 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 
 ## 工作区、配色与阅读节奏
 
-在「设置 → 外观」为浅色和深色分别选择主题。「主题配色」只显示当前生效主题的色样。以 [Pastel](../../crates/plinth-theme/themes/pastel.toml) 为例，点色样可切换薰衣草、薄荷、晴空和玫瑰。左侧显示当前配色，指向色样可查看名称。窗口较窄时色样自动换行。用键盘选中配色行后，左右键切换预设，回车打开自定义色盘。
+在「设置 → 外观」为浅色和深色分别选择主题。「主题配色」只显示当前生效主题的色样。以 [Cloud](../../crates/plinth-theme/themes/pastel.toml) 为例，点色样可切换薰衣草、薄荷、晴空和玫瑰。左侧显示当前配色，指向色样可查看名称。窗口较窄时色样自动换行。用键盘选中配色行后，左右键切换预设，回车打开自定义色盘。
 
 点色样末尾的彩色加号，直接进入工作室的「色彩系统」。即使主题只提供一种配色，也可以基于它创建副本。自适应主题沿用当前配色的浅色和深色两套颜色，保留窗口布局。有渐变背景的主题可以分别调整起点、中点、终点及已有的光晕。「保存主题」将副本加入主题列表，原包不变。放弃未保存的编辑可返回之前的主题。
 
@@ -91,11 +93,11 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 
 `[layout]` 的长度均用逻辑像素，同一主题的明暗变体共用。所有字段可省略，缺省时沿用应用布局。写作工作区采用单栏且展开侧栏时能看到完整卡片。收起侧栏后卡片贴边。独立文档、分栏和过窄的窗口使用宿主布局。
 
-| 字段 | 可用值 | Pastel 的处理 |
+| 字段 | 可用值 | Cloud 的设置 |
 | --- | --- | --- |
 | `surface_inset`、`surface_radius`、`surface_gap` | 各 0–32 | 编辑卡片距窗口边缘 8，圆角 8，距侧栏 8 |
 | `tabs_inside` | 布尔值 | 标签置于卡片内，用户指定的标签样式优先 |
-| `sidebar_inset`、`sidebar_radius` | 各 0–32 | Pastel 的侧栏融入背景。Ignorance 的固定文件侧栏内收 8，圆角 14 |
+| `sidebar_inset`、`sidebar_radius` | 各 0–32 | Cloud 的侧栏融入背景。Study 的固定文件侧栏内收 8，圆角 14 |
 | `tree_icons` | 布尔值 | 工作区的文件和文件夹显示图标 |
 | `tree_radius` | 0–20 | 选中行圆角 10，0 表示直角 |
 | `tree_selection_inset` | 0–32 | 当前文档选中条左右各留 8，0 表示铺满行宽 |
@@ -172,7 +174,7 @@ tree_selected_text = "#f2f6fb"
 
 ### 定义渐变和联动颜色
 
-下例摘取 Pastel 的浅色基础配色字段。主题的其余基础色仍按上文填写。
+下例摘取 Cloud 的浅色基础配色字段。主题的其余基础色仍按上文填写。
 
 ```toml
 [light.palette.backdrop]
@@ -196,7 +198,7 @@ bar_color = "$ink.bar"
 - `backdrop` 在侧栏与编辑卡片外沿共享窗口坐标。必填 `stops` 提供三个不透明颜色。`angle` 从正上方顺时针计 0–360°，默认 180°。`middle` 为 0.01–0.99，默认 0.5。可选 `glow` 从左上向外渐隐，`reach` 为 0.01–1，默认 1。开启系统毛玻璃后实际颜色会受背后窗口影响。
 - 每套 `palette.inks` 最多定义 64 个颜色字面量，键由 1–32 个小写英文字母、数字或下划线组成。`chrome`、`syntax` 和文档元素可通过 `$ink.键名` 引用它们。每个使用该规则的明暗变体和配色都要定义对应键。
 - 每个 `[[colorways]]` 都提供完整色表。自适应包使用 `[colorways.light]` 和 `[colorways.dark]`，单模式只写相应一侧。变体的背景与命名色写在 `[colorways.light.backdrop]`、`[colorways.light.inks]` 等表内。引用的语义色会重新求值，固定颜色保持不变。加载时校验全部配色。
-- 顶层 `default_colorway_name` 和 `default_colorway_name_zh` 可为基础色表命名。Pastel 的默认配色为薰衣草，三个备选 ID 分别为 `mint`、`sky` 和 `rose`。
+- 顶层 `default_colorway_name` 和 `default_colorway_name_zh` 可为基础色表命名。Cloud 的默认配色为薰衣草，三个备选 ID 分别为 `mint`、`sky` 和 `rose`。
 
 ### 添加可选的阅读节奏
 

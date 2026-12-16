@@ -79,7 +79,7 @@ impl SectionBuilder<'_> {
                 items.push((
                     i,
                     Rect::new(rx, ry, cell_w, GRID_CARD_H),
-                    crate::theme::registry::theme_name(entry).to_owned(),
+                    entry.meta.name.clone(),
                     palette.editor_bg,
                     palette.accent,
                     active,

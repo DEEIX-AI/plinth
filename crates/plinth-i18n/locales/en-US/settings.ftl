@@ -527,7 +527,6 @@ settings-theme-error-dir-not-found = Theme directory not found.
 settings-theme-used-when-dark = { $name } will be used in Dark appearance
 settings-theme-used-when-light = { $name } will be used in Light appearance
 settings-light-theme = Light theme
-settings-theme-default-name = Default
 settings-theme-option-default = Theme default
 settings-theme-colorway = Colorway
 settings-theme-palette-copy = { $name } · Custom

@@ -1,6 +1,6 @@
 schema_version = 1
 id = "plinth.newsprint"
-name = "Newsprint"
+name = "Type"
 version = "1.0.0"
 author = "Plinth"
 description = "Warm newsprint paper, a narrow column and traditional serif typography."
