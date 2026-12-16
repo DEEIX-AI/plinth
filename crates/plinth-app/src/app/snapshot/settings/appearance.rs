@@ -35,12 +35,14 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
     assert!(Setting::found("文件图标", settings.settings_modules()).contains(&item));
-    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+    assert_eq!(settings.config.ui_file_icons, None);
+    assert_eq!(settings.effective_file_icons(), FileIcons::System);
+    assert_eq!(settings.segmented_index(item), 1);
     let style = settings.config.ui_icon_style;
     settings.settings.scroll =
         (layout.row(item).unwrap().row.y - layout.body.y - 80.0).clamp(0.0, layout.max_scroll());
     paint_once(settings);
-    for (index, choice) in [(1, FileIcons::System), (0, FileIcons::Plinth)] {
+    for (index, choice) in [(0, FileIcons::Plinth), (1, FileIcons::System)] {
         let settings = plinth.app(key);
         click_part(settings, SettingsPart::Segment(item, index));
         assert_eq!(settings.effective_file_icons(), choice);

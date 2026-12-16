@@ -306,7 +306,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "fileIcons",
-                    Some(FileIcons::Plinth.name()),
+                    Some(FileIcons::default().name()),
                     enum_names(&FileIcons::ALL, FileIcons::name),
                     "Use Plinth or system icons for files and folders. 文件和文件夹使用 Plinth 图标或系统图标。",
                 ),

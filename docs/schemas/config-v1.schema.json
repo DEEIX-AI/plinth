@@ -1127,7 +1127,7 @@
           "type": "boolean"
         },
         "fileIcons": {
-          "default": "plinth",
+          "default": "system",
           "description": "Use Plinth or system icons for files and folders. 文件和文件夹使用 Plinth 图标或系统图标。",
           "enum": [
             "plinth",

@@ -77,7 +77,7 @@ impl App {
 }
 
 impl Resolver<'_> {
-    /// 显式选择图标源时预留图标列，即使某个位图仍在加载也不会挤动文字。
+    /// 使用系统图标时预留图标列，即使某个位图仍在加载也不会挤动文字。
     pub(crate) fn prefers_icons(&self) -> bool {
         self.provider.is_some()
     }

@@ -519,9 +519,9 @@ impl IconStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileIcons {
     /// 沿用当前布局的内置文件图标和显示方式。
-    #[default]
     Plinth,
     /// 按文件类型使用桌面系统的图标。
+    #[default]
     System,
 }
 
