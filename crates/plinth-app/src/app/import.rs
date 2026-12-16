@@ -181,9 +181,6 @@ impl App {
         if let Some(ws) = self.editor.workspace.as_mut() {
             ws.refresh();
         }
-        if self.library_shown() {
-            self.refresh_library();
-        }
 
         if outcome.open_after {
             if let Some(entry) = &report.entry_document {

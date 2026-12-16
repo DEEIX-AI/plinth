@@ -9,7 +9,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent, UnifiedHit,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -312,15 +312,6 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
     if picker.hits.is_empty() || picker.selected >= picker.hits.len() {
         return;
     }
-    let special_mode =
-        !picker.is_search() || app.picker_lists_commands() || app.picker_lists_symbols();
-    if !special_mode
-        && picker.unified.is_empty()
-        && (app.editor.root().is_none() || app.picker_indexing())
-    {
-        return;
-    }
-
     let mode_key: u64 = if picker.is_folders() {
         1
     } else if picker.is_local_history() {
@@ -447,13 +438,13 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-folder-count",
                 count = app_mut.overlays.picker.folder_hits.len()
             )
-        } else if !app_mut.overlays.picker.unified.is_empty()
+        } else if !app_mut.overlays.picker.hits.is_empty()
             && (!app_mut.overlays.picker.input.text().trim().is_empty()
                 || app_mut.editor.root().is_none())
         {
             t!(
                 "workspace-picker-unified-results",
-                count = app_mut.overlays.picker.unified.len()
+                count = app_mut.overlays.picker.hits.len()
             )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
@@ -543,8 +534,12 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
-    if !app.overlays.picker.unified.is_empty() {
-        draw_unified_rows(app, frame, &parts);
+    if !app.overlays.picker.hits.is_empty()
+        && !app.picker_lists_headings()
+        && app.overlays.picker.filter == PickerFilter::All
+        && !app.overlays.picker.recent_only
+    {
+        draw_quick_open_rows(app, frame, &parts);
         return;
     }
     if app.editor.root().is_none() {

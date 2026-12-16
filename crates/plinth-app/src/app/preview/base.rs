@@ -477,7 +477,6 @@ impl App {
     pub(crate) fn base_visible(&self) -> bool {
         !self.settings.standalone
             && !self.settings.open
-            && !self.library_shown()
             && self.editor.active().is_some_and(|doc| {
                 !doc.is_pending()
                     && doc.preview_kind() == Some(PreviewKind::Base)
@@ -697,7 +696,7 @@ impl App {
     }
 
     pub(crate) fn base_query_root(&self, doc_path: Option<&Path>) -> Option<PathBuf> {
-        let lib = self.library_root().map(Path::to_path_buf);
+        let lib = self.editor.root().map(Path::to_path_buf);
         match (lib, doc_path) {
             (Some(root), Some(path)) => {
                 let canon_root = plinth_config::files::canonicalize(&root).unwrap_or(root.clone());

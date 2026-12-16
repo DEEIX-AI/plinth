@@ -337,7 +337,6 @@ impl App {
             Target::ProjectName => self.open_project_menu(),
             Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
-            Target::Library(target) => self.press_library(target),
             Target::Json(target) => self.click_json(target, x, y),
             Target::Base(target) => self.click_base(target, x, y),
             Target::NewTab => self.new_tab(),

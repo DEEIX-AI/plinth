@@ -215,7 +215,6 @@ impl App {
             || !self.extensions.state.is_l1_enabled(&entry.id, &entry.hash)
             || self.settings.standalone
             || self.settings.open
-            || self.library_shown()
             || self.diff_active()
         {
             return None;

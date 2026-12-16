@@ -195,21 +195,6 @@ pub(in crate::view) fn draw_file_icon(
     x + icons::FILE_WIDTH
 }
 
-/// 内置文件标识，也用于卡片封面插图。
-pub(in crate::view) fn draw_file_glyph(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    (x, cy): (f32, f32),
-    file_name: &str,
-    clip: Rect,
-) -> f32 {
-    let (glyph, color) = p.file_icon(file_name);
-    // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使图标
-    // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
-    icons::file(frame, (x, cy - 7.5), glyph, color, clip);
-    x + icons::FILE_WIDTH
-}
-
 pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
@@ -300,11 +285,31 @@ pub(in crate::view) fn draw_card_frame(
     rect: Rect,
     radius: f32,
 ) {
+    draw_floating_frame(frame, p, rect, radius, (16.0, 4.0, p.shadow));
+}
+
+fn draw_floating_frame(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    (blur, offset, color): (f32, f32, Color),
+) {
     let covered = frame.covered(rect, radius);
-    frame.shadow(rect, radius, 16.0, 4.0, p.shadow, Some(covered));
+    frame.shadow(rect, radius, blur, offset, color, Some(covered));
     let edge = rect.inset(-1.0, -1.0);
     frame.rect_except(edge, p.popup_bg, radius + 1.0, covered);
     frame.rect_except(edge, p.popup_border, radius + 1.0, covered);
+}
+
+pub(in crate::view) fn draw_quick_open_frame(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+) {
+    let shadow = p.shadow.alpha(p.shadow.a * 0.4);
+    draw_floating_frame(frame, p, rect, radius, (10.0, 2.0, shadow));
 }
 
 /// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
@@ -316,9 +321,10 @@ pub(in crate::view) fn blend_card(
     frame: &mut Frame<'_>,
     p: &Palette,
     (rect, shot): (Rect, &plinth_render::Snapshot),
-    radius: f32,
+    card: Card,
     (fade, scale): (f32, f32),
 ) {
+    let radius = card.radius();
     let shown = Rect::new(
         rect.x + rect.w * (1.0 - scale) / 2.0,
         rect.y + rect.h * (1.0 - scale) / 2.0,
@@ -326,7 +332,11 @@ pub(in crate::view) fn blend_card(
         rect.h * scale,
     );
     frame.with_opacity(fade, |frame| {
-        draw_card_frame(frame, p, shown, radius * scale)
+        if card == Card::QuickOpen {
+            draw_quick_open_frame(frame, p, shown, radius * scale);
+        } else {
+            draw_card_frame(frame, p, shown, radius * scale);
+        }
     });
     frame.blend_snapshot(shot, radius, fade, scale);
 }
@@ -343,30 +353,41 @@ pub(in crate::view) fn draw_moving_card(
     rect: Rect,
     draw: impl FnOnce(&mut App, &mut Frame<'_>),
 ) {
+    let card = if card == Card::Picker && app.product_search_dialog() {
+        Card::QuickOpen
+    } else {
+        card
+    };
     // 两份快照复用上一帧的缓冲区：面板打开期间每帧都要保存快照，若每帧新分配数 MB，
     // macOS 的分配器会保留已释放的大块内存，物理内存占用增加数十 MB。
-    let mut shot = app
-        .card_fx(card)
-        .shot
-        .take()
-        .map(|(_, s)| s)
-        .unwrap_or_default();
-    let Some((true, clock)) = app.card_fx(card).motion else {
-        draw(app, frame);
-        frame.snapshot_into(rect, &mut shot);
-        app.card_fx(card).shot = Some((rect, shot));
-        return;
-    };
-    let mut base = app.card_fx(card).base.take().unwrap_or_default();
-    frame.snapshot_into(rect.inset(-CARD_SHADOW, -CARD_SHADOW), &mut base);
-    draw(app, frame);
-    frame.snapshot_into(rect, &mut shot);
-    frame.restore_tinted(&base, Color::hex(0).alpha(0.0));
-    let curve = dialog_curve(true, clock);
-    blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
     let fx = app.card_fx(card);
-    fx.shot = Some((rect, shot));
-    fx.base = Some(base);
+    let mut shot = crate::app::animation::CardSnapshot {
+        rect,
+        card,
+        pixels: fx.shot.take().map(|last| last.pixels).unwrap_or_default(),
+    };
+    let opening = match fx.motion {
+        Some((true, clock)) => {
+            let mut base = fx.base.take().unwrap_or_default();
+            frame.snapshot_into(rect.inset(-CARD_SHADOW, -CARD_SHADOW), &mut base);
+            Some((clock, base))
+        }
+        _ => None,
+    };
+    draw(app, frame);
+    frame.snapshot_into(rect, &mut shot.pixels);
+    if let Some((clock, base)) = opening {
+        frame.restore_tinted(&base, Color::hex(0).alpha(0.0));
+        blend_card(
+            frame,
+            &app.palette,
+            (rect, &shot.pixels),
+            card,
+            dialog_curve(true, clock),
+        );
+        app.card_fx(card).base = Some(base);
+    }
+    app.card_fx(card).shot = Some(shot);
 }
 
 /// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
@@ -375,11 +396,11 @@ pub(in crate::view) fn draw_moving_card(
 pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
     let p = &app.palette.clone();
     let scale = frame.scale();
-    if let Some((clock, rect, shot)) = app.card_fx(card).closing()
-        && shot.covers(rect, scale)
+    if let Some((clock, shot)) = app.card_fx(card).closing()
+        && shot.pixels.covers(shot.rect, scale)
     {
         let curve = dialog_curve(false, clock);
-        blend_card(frame, p, (rect, shot), card.radius(), curve);
+        blend_card(frame, p, (shot.rect, &shot.pixels), shot.card, curve);
     }
 }
 

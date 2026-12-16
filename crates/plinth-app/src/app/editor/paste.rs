@@ -40,6 +40,9 @@ impl App {
     ///
     /// 焦点在输入框时插入文本；在编辑区时粘贴文件、文本或图片，在文件树中粘贴文件或图片。
     pub(in crate::app) fn paste(&mut self) {
+        if self.focus == Focus::Editor && self.start_page_shown() {
+            self.open_picker();
+        }
         self.clear_markdown_trigger();
         match self.focus {
             focus if focus.is_field() || self.has_seamless_popover() => {

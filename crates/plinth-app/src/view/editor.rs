@@ -19,6 +19,7 @@ pub(super) use caret::*;
 pub(super) use glyphs::*;
 pub(crate) use minimap::MinimapRows;
 pub(in crate::view) use picture::*;
+pub(in crate::view) use placeholder::draw_keycap;
 use placeholder::*;
 pub(crate) use ruler::*;
 use sticky::*;
@@ -67,10 +68,9 @@ pub(in crate::view) fn kind_shade(p: &Palette, kind: HunkKind) -> DiffShade {
     }
 }
 
-/// 编辑区绘制的结果：由上层绘制的非编辑器视图（笔记库、开始页、差异）交回调用方分发。
+/// 编辑区绘制的结果：由上层绘制的非编辑器视图（开始页、差异）交回调用方分发。
 pub(super) enum PaneView {
     Drawn,
-    Library,
     Start,
     Diff(usize),
 }
@@ -78,7 +78,7 @@ pub(super) enum PaneView {
 /// 绘制编辑区：当前标签是文本时绘制文本区（见 `area`）。
 ///
 /// 当前标签是图片、SVG、Markdown 的预览或无法显示的文件时，改为绘制相应的预览或说明；
-/// 笔记库主页、开始页、差异和日志视图交由调用方继续绘制。
+/// 开始页、差异和日志视图交由调用方继续绘制。
 pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
     // Markdown、PDF 预览与占位页按钮绘制时重新填充；不显示时清除旧命中。
     app.preview.markdown.area = Rect::default();
@@ -88,11 +88,6 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
     app.hits.placeholder.clear();
-
-    if app.library_shown() {
-        app.preview.picture_cache = None;
-        return PaneView::Library;
-    }
 
     let Some(index) = app.editor.active else {
         // 没有标签：释放缩放后的预览缓存，避免继续占用内存。
@@ -187,9 +182,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         // 取回后显示排版后的 Markdown。
         DrawPlan::Reading(reading) => {
             match reading {
-                // 本地笔记库关闭后，旧主页不再指向任何目录。
-                plinth_editor::Reading::Library => {}
-                plinth_editor::Reading::NewTab => draw_new_tab(app, frame),
+                plinth_editor::Reading::NewTab => return PaneView::Start,
                 plinth_editor::Reading::Loading => {
                     let name = app.editor.documents[index].name().into_owned();
                     draw_placeholder(app, frame, t!("editor-reading", name = name), &[]);

@@ -166,7 +166,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "startupBehavior",
                     Some(StartupBehavior::RestoreFilesAndFolders.name()),
                     enum_names(&StartupBehavior::ALL, StartupBehavior::name),
-                    "Default action on startup: new-file, restore-folders, or restore-files-and-folders. 启动行为：新建草稿、恢复文件夹、恢复文件夹和标签。",
+                    "Choose the start page (new-file), restore folders or restore folders and files. 可显示开始页、恢复文件夹或恢复文件夹和文件。",
                 ),
                 e(
                     "externalFileOpen",
@@ -182,7 +182,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 s(
                     "defaultFileLocation",
                     None,
-                    "Default folder used when starting with new-file or opening file dialogs. 默认新建与文件对话框目录。",
+                    "Default folder for the start page and file dialogs. 开始页和文件对话框使用的默认文件夹。",
                 ),
                 b(
                     "openFolderInNewWindow",

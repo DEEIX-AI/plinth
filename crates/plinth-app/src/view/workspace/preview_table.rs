@@ -4,7 +4,7 @@ use plinth_preview::markdown::Align;
 use plinth_render::Faux;
 
 use super::*;
-use crate::app::workspace::library::PreviewTable;
+use crate::app::workspace::notes::PreviewTable;
 use crate::layout::{fit_text, wrap_text};
 
 /// 在摘要的可用空间里绘制完整的行，返回绘制内容底部的位置。

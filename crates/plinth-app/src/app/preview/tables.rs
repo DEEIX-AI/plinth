@@ -145,7 +145,7 @@ impl App {
 
     /// 当前文档正在等待首次表格读取完成时，返回开始等待的时刻（供 [`App::holding_frame`] 使用）。
     pub(in crate::app) fn table_holding_first_load(&self, id: DocumentId) -> Option<Instant> {
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
             return None;
         }
         let doc = self.editor.active().filter(|d| d.id == id)?;

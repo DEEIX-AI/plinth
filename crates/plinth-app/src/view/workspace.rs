@@ -4,7 +4,6 @@ use super::*;
 
 pub(super) mod doc_chrome;
 pub(super) mod flat_list;
-pub(super) mod library;
 pub(super) mod note_search;
 mod notebook;
 pub(super) mod outline;
@@ -16,3 +15,34 @@ pub(super) mod top_bar;
 
 pub(in crate::view) use super::controls::list::retracting_color;
 pub(in crate::view) use super::controls::{over, segment_colors};
+
+/// 开始页、单文件侧栏和快速打开共用标题与父目录的排列方式。
+pub(in crate::view) fn draw_location_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    name: &str,
+    parent: Option<&std::path::Path>,
+    clip: Rect,
+) {
+    let title = ellipsize(frame, name, app.fonts.ui, row.w);
+    let Some(parent) = parent.filter(|_| row.h >= 34.0) else {
+        ui_text(frame, app, row.x, row, &title, app.palette.text, clip);
+        return;
+    };
+    let mid = center(row).1 + 1.0;
+    let top = Rect::new(row.x, mid - 17.0, row.w, 17.0);
+    let bottom = Rect::new(row.x, mid, row.w, 15.0);
+    let location = app.workspace_path_label(parent);
+    let location = ellipsize(frame, &location, app.fonts.ui_small, row.w);
+    ui_text(frame, app, row.x, top, &title, app.palette.text, clip);
+    ui_text_small(
+        frame,
+        app,
+        row.x,
+        bottom,
+        &location,
+        app.palette.text_muted,
+        clip,
+    );
+}

@@ -536,10 +536,10 @@ impl App {
                 menu
             }
             MenuTarget::NotebookWorkspaces { roots } => {
-                notebook_workspace_entries(roots, self.library_root().is_some())
+                notebook_workspace_entries(roots, self.editor.root().is_some())
             }
             MenuTarget::NotebookWorkspaceItem(path) => {
-                let not_active = self.library_root() != Some(path.as_path());
+                let not_active = self.editor.root() != Some(path.as_path());
                 vec![
                     MenuEntry::Item(MenuCommand::WorkspacePinToggle, true),
                     MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
@@ -1371,14 +1371,14 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
 
 pub(super) fn notebook_workspace_entries(
     roots: &[PathBuf],
-    has_library_root: bool,
+    has_workspace_root: bool,
 ) -> Vec<MenuEntry> {
     let mut menu: Vec<MenuEntry> = (0..roots.len())
         .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true))
         .collect();
     menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
     menu.push(MenuEntry::Separator);
-    menu.push(MenuEntry::Item(MenuCommand::Reveal, has_library_root));
+    menu.push(MenuEntry::Item(MenuCommand::Reveal, has_workspace_root));
     menu.push(MenuEntry::Separator);
     menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
     menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));

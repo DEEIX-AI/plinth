@@ -773,9 +773,9 @@ pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
 
 /// 返回「启动选项」设置中选项 `choice` 的名字。
 pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'static str {
-    use plinth_config::StartupBehavior::{NewFile, RestoreFilesAndFolders, RestoreFolders};
+    use plinth_config::StartupBehavior::{RestoreFilesAndFolders, RestoreFolders, StartPage};
     match choice {
-        NewFile => t!("settings-startup-behavior-new-file"),
+        StartPage => t!("settings-startup-behavior-start-page"),
         RestoreFolders => t!("settings-startup-behavior-restore-folders"),
         RestoreFilesAndFolders => t!("settings-startup-behavior-restore-files-and-folders"),
     }

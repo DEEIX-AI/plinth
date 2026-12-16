@@ -16,10 +16,7 @@ impl App {
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
-            _ if self.tree_dragging().is_some()
-                || self.tab_dragging()
-                || self.library.card_drag.as_ref().is_some_and(|d| d.started) =>
-            {
+            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
                 return Hover::None;
             }
             _ => {}
@@ -64,7 +61,6 @@ impl App {
             Target::AppMenuButton => Hover::AppMenuButton,
             Target::SidebarButton => Hover::SidebarButton,
             Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
-            Target::Library(target) => Hover::Library(target),
             Target::Json(target) => Hover::Json(target),
             Target::Base(target) => Hover::Base(target),
             Target::NewTab => Hover::NewTab,
@@ -412,8 +408,6 @@ impl App {
             } else {
                 CursorIcon::Default
             }
-        } else if self.library.card_drag.as_ref().is_some_and(|d| d.started) {
-            CursorIcon::Grabbing
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 plinth_editor::panes::Axis::Row => CursorIcon::ColResize,
@@ -490,7 +484,8 @@ impl App {
                 | Hover::MarkdownLink(_)
                 | Hover::ImageAction(_)
                 | Hover::PickerPart(_)
-                | Hover::Library(_)
+                | Hover::Start(_)
+                | Hover::Placeholder(_)
                 | Hover::DocAction(_)
                 | Hover::Crumb(_)
                 | Hover::Status(_)

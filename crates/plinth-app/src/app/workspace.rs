@@ -20,13 +20,13 @@ pub(crate) mod flat_list;
 pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod history;
-pub(crate) mod library;
 pub(in crate::app) mod link_rewrite;
 pub(super) mod loading;
 pub(crate) mod local_history;
 pub(crate) mod note_links;
 pub(crate) mod note_search;
 pub(crate) mod notebook;
+pub(crate) mod notes;
 pub(crate) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
@@ -153,6 +153,8 @@ pub(in crate::app) struct ClosedTab {
 
 /// 本窗口最近关闭的标签、最近切换到的文件和最近使用的命令。
 pub(crate) struct History {
+    /// 开始页的最近项目只在本窗口中展开。
+    pub(crate) start_recent_expanded: bool,
     /// 最近切换到的文件，最近的在前。
     ///
     /// 快速打开（`⌘P`）未输入查询时先列出这些文件（当前文件除外），回车即可切回上一个文件。

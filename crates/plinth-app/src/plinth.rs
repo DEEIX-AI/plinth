@@ -1336,7 +1336,7 @@ impl Plinth {
             .find(|slot| Some(slot.key) == active)
             .is_none_or(|slot| {
                 slot.app.config.effective_startup_behavior()
-                    != plinth_config::StartupBehavior::NewFile
+                    != plinth_config::StartupBehavior::StartPage
             });
         let others: Vec<PathBuf> = (self.windows.iter())
             .filter(|slot| reopen && Some(slot.key) != active)

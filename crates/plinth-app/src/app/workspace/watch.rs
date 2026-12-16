@@ -210,7 +210,7 @@ impl App {
             }
         }
 
-        self.library_paths_changed(changes.rescan, &changes.paths);
+        self.note_links_changed(changes.rescan, &changes.paths);
         self.invalidate_flat_notes();
         self.property_types_changed(changes.rescan, &changes.paths);
         self.preview

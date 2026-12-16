@@ -68,12 +68,6 @@ pub(crate) const PDF_MOTION: Duration = TREE_ANIMATION;
 pub(super) const DIALOG_IN: Duration = Duration::from_millis(220);
 /// 设置浮层消失的时长（取自调参），短于 [`DIALOG_IN`]。
 pub(super) const DIALOG_OUT: Duration = Duration::from_millis(150);
-/// 笔记库进入子文件夹时的焦点缩放过渡时长（临界阻尼弹簧曲线）。
-pub(crate) const LIBRARY_ENTER_ANIMATION: Duration = Duration::from_millis(360);
-/// 笔记库返回上级文件夹时的收缩回落过渡时长。
-pub(crate) const LIBRARY_EXIT_ANIMATION: Duration = Duration::from_millis(340);
-/// 笔记库同级切换目录或从笔记返回目录时的过渡时长。
-pub(crate) const LIBRARY_SWITCH_ANIMATION: Duration = Duration::from_millis(280);
 /// 菜单及快速打开面板高亮选中条滑动的过渡时长（附带首帧 25% 前导跃迁）。
 pub(super) const MENU_PILL_GLIDE: Duration = Duration::from_millis(100);
 
@@ -99,17 +93,24 @@ pub struct CardFx {
     shown: bool,
     /// 出现（`true`）或消失的动画；不在动画中时为 `None`。
     pub motion: Option<(bool, Clock)>,
-    /// 最近一帧绘制的卡片（位置为逻辑像素，不含阴影），用于关闭后的淡出。
-    pub shot: Option<(plinth_render::Rect, plinth_render::Snapshot)>,
+    /// 快照不含阴影，保留卡片类型以便淡出时沿用相同的圆角和阴影。
+    pub shot: Option<CardSnapshot>,
     /// 淡入途中存放卡片下方内容（连同阴影）的缓冲，每帧复用；淡入结束后释放。
     pub base: Option<plinth_render::Snapshot>,
 }
 
+#[derive(Debug)]
+pub struct CardSnapshot {
+    pub rect: plinth_render::Rect,
+    pub pixels: plinth_render::Snapshot,
+    pub card: Card,
+}
+
 impl CardFx {
     /// 卡片已关闭且正在淡出时，返回动画时钟、卡片位置和最后一帧的卡片画面。
-    pub fn closing(&self) -> Option<(Clock, plinth_render::Rect, &plinth_render::Snapshot)> {
+    pub fn closing(&self) -> Option<(Clock, &CardSnapshot)> {
         match (self.motion, &self.shot) {
-            (Some((false, clock)), Some((rect, shot))) if !self.shown => Some((clock, *rect, shot)),
+            (Some((false, clock)), Some(shot)) if !self.shown => Some((clock, shot)),
             _ => None,
         }
     }
@@ -134,6 +135,8 @@ pub enum Card {
     ///
     /// 不含位置浮窗，位置浮窗使用单独的动画。
     Picker,
+    /// 居中的快速打开浮层，与其他选择器共用动画状态。
+    QuickOpen,
     /// 编辑区顶部的输入条（跳转到行、新建分支、储藏等）。
     Bar,
     /// 窗口正中的功能对话框（新建工作树）。
@@ -147,7 +150,7 @@ impl Card {
     pub fn radius(self) -> f32 {
         match self {
             Card::Picker | Card::Bar => crate::theme::RADIUS_BAR,
-            Card::Dialog | Card::Alert => crate::theme::RADIUS_CARD,
+            Card::QuickOpen | Card::Dialog | Card::Alert => crate::theme::RADIUS_CARD,
         }
     }
 }
@@ -294,7 +297,7 @@ impl App {
     /// 返回 `card` 的动画状态。
     pub(crate) fn card_fx(&mut self, card: Card) -> &mut CardFx {
         match card {
-            Card::Picker => &mut self.overlays.picker.card,
+            Card::Picker | Card::QuickOpen => &mut self.overlays.picker.card,
             Card::Bar => &mut self.motion.bar_card,
             Card::Dialog => &mut self.motion.dialog_card,
             Card::Alert => &mut self.motion.alert_card,
@@ -305,7 +308,7 @@ impl App {
     ///
     /// 没有窗口，或动态效果已关闭（见 [`App::animations_on`]）时返回 `None`，调用方应直接跳到
     /// 动画终点。
-    pub(super) fn clock(&mut self, duration: Duration) -> Option<Clock> {
+    pub(crate) fn clock(&mut self, duration: Duration) -> Option<Clock> {
         #[cfg(target_arch = "wasm32")]
         {
             if !self.animations_on() {
@@ -369,7 +372,6 @@ impl App {
         self.panels.global.names.settle();
         settle(&mut self.panels.outline.popover_motion, |m| m.1);
         self.preview.markdown.settle_animations();
-        self.library.settle_animations(self.library_shown());
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
         settle(&mut self.motion.fold_motion, |m| m.clock);
@@ -499,9 +501,6 @@ impl App {
     pub(super) fn non_caret_animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
-            || (self.library_shown()
-                && (self.library.animating()
-                    || (self.library.loading_visual() && self.animations_on())))
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()
             || self.panels.outline.popover_motion.is_some()

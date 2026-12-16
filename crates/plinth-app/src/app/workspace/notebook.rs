@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 38.0;
 pub(crate) const EXPLORER_BAR_H: f32 = 26.0;
-const RECENT_LIMIT: usize = 2;
+const RECENT_LIMIT: usize = 6;
 /// 写作侧栏分组标题行的高度（逻辑像素）。
 pub(crate) const SECTION_H: f32 = 26.0;
 /// 写作侧栏置顶分组中每一行的高度（逻辑像素）。
@@ -42,8 +42,9 @@ pub(crate) enum SidebarTarget {
     FolderMenu,
     ViewModeToggle,
     Settings,
-    FooterBg,
+    Background,
     FlatRow(usize),
+    OpenTab(usize),
     OpenFolder,
     Recent(usize),
     MoreFolders,
@@ -66,6 +67,7 @@ pub(crate) struct Navigation {
     pub(crate) settings: Rect,
     pub(crate) footer: Rect,
     pub(crate) open_folder: Rect,
+    pub(crate) open_tabs: Vec<(Rect, usize)>,
     pub(crate) recent: Vec<(Rect, usize)>,
     pub(crate) more: Rect,
     pub(crate) sections: Vec<(Rect, SidebarSection)>,
@@ -135,7 +137,7 @@ impl App {
     }
 
     pub(crate) fn notebook_sidebar(&self) -> bool {
-        self.writing_workspace() && !self.window.standalone_doc && self.library_root().is_some()
+        self.writing_workspace() && !self.window.standalone_doc && self.editor.root().is_some()
     }
 
     /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
@@ -166,7 +168,7 @@ impl App {
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
-        self.library_root().is_some_and(|root| note_in(root, path))
+        self.editor.root().is_some_and(|root| note_in(root, path))
     }
 
     pub(crate) fn tree_depth_offset(&self) -> usize {
@@ -175,7 +177,6 @@ impl App {
 
     pub(in crate::app) fn refresh_sidebar_entries(&mut self) {
         self.panels.tree.motion = None;
-        self.refresh_library();
         self.relayout();
         self.clamp_tree_scroll();
         if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
@@ -201,19 +202,12 @@ impl App {
         }
         self.panels.sidebar.navigation = Navigation::default();
         if !self.writing_workspace() {
-            if self.panels.sidebar.view == SidebarView::Files && self.library_root().is_some() {
-                let row = super::library::HOME_ROW;
-                self.layout.tree.y += row;
-                self.layout.tree.h = (self.layout.tree.h - row).max(0.0);
-            }
             return;
         }
 
         let side = self
             .sidebar_card()
             .map_or(self.layout.sidebar, |(rect, _)| rect);
-        let bar = self.layout.sidebar_header;
-        let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
         let pinned_items = self.sidebar_pinned_items();
         let collapsed = self.panels.sidebar.collapsed_sections;
         let nav = &mut self.panels.sidebar.navigation;
@@ -296,24 +290,49 @@ impl App {
                     self.layout.tree.h = 0.0;
                     return;
                 }
-                let width = (side.w - 44.0).clamp(0.0, 212.0);
-                let x = side.x + (side.w - width) / 2.0;
-                let recent = (0..self.state.recent.len())
-                    .take(RECENT_LIMIT)
-                    .collect::<Vec<_>>();
-                let top = header.bottom();
-                let height = 64.0 + ROW * (recent.len() + 2) as f32;
-                let mut y = top + ((side.bottom() - top - height) * 0.46).max(0.0) + 56.0;
-                let clipped = |y| Rect::new(x, y, width, ROW).intersect(side);
-                let button_width = 133.0_f32.min(width);
-                nav.open_folder = Rect::new(x + (width - button_width) / 2.0, y, button_width, ROW)
-                    .intersect(side);
-                y += ROW + 14.0;
-                for i in recent {
-                    nav.recent.push((clipped(y), i));
-                    y += ROW;
+                // 与工作区侧栏的第一行对齐。按钮、文稿和最近目录共用行宽与点击区域。
+                let x = side.x + 10.0;
+                let width = (side.w - 20.0).max(0.0);
+                let top = if side.y > 0.5 {
+                    side.y + 10.0
+                } else {
+                    TOP_BAR_END + 4.0
+                };
+                let more_w = ROW.min(width * 0.25);
+                nav.open_folder =
+                    Rect::new(x, top, (width - more_w - 4.0).max(0.0), ROW).intersect(side);
+                nav.more = Rect::new(x + width - more_w, top, more_w, ROW).intersect(side);
+                let mut y = top + ROW + 16.0 + SECTION_H;
+                let tabs = self.editor.tabs();
+                const FILE_ROW: f32 = 44.0;
+                let capacity = (((side.bottom() - y) / FILE_ROW).max(0.0) as usize).min(6);
+                // 空标签页不占文稿行。从活动标签往前找，最多需要六篇文稿。
+                let is_document =
+                    |&i: &usize| tabs[i].reading != Some(plinth_editor::Reading::NewTab);
+                let end = self.editor.active.map_or(0, |i| i + 1).min(tabs.len());
+                let first = (0..end)
+                    .rev()
+                    .filter(is_document)
+                    .nth(capacity.saturating_sub(1))
+                    .unwrap_or(0);
+                for index in (first..tabs.len()).filter(is_document).take(capacity) {
+                    let doc = &tabs[index];
+                    let h = if doc.path.is_some() { FILE_ROW } else { ROW };
+                    nav.open_tabs.push((Rect::new(x, y, width, h), index));
+                    y += h;
                 }
-                nav.more = clipped(y);
+                if !nav.open_tabs.is_empty() {
+                    y += 12.0 + SECTION_H;
+                }
+                if self.config.remember_recent_files != Some(false) {
+                    for index in 0..self.state.recent.len().min(RECENT_LIMIT) {
+                        if y + ROW > side.bottom() {
+                            break;
+                        }
+                        nav.recent.push((Rect::new(x, y, width, ROW), index));
+                        y += ROW;
+                    }
+                }
                 self.layout.tree.h = 0.0;
             }
             _ => {}
@@ -335,7 +354,7 @@ impl App {
 
     /// 写作侧栏「置顶」分组要列出的条目（目录与文件，均在当前工作区内，路径归一化到根目录）。
     pub(crate) fn sidebar_pinned_items(&self) -> Vec<(PathBuf, bool)> {
-        let Some(root) = self.library_root() else {
+        let Some(root) = self.editor.root() else {
             return Vec::new();
         };
         let canon_root = plinth_config::files::canonicalize(root).ok();
@@ -401,7 +420,7 @@ impl App {
 
     pub(in crate::app) fn open_notebook_workspaces(&mut self, at: (f32, f32)) {
         use crate::app::input::context_menu::MenuTarget;
-        let Some(root) = self.library_root() else {
+        let Some(root) = self.editor.root() else {
             return;
         };
         let mut unique = Vec::new();
@@ -452,7 +471,7 @@ impl App {
     }
 
     pub(crate) fn sync_flat_notes(&mut self) {
-        let Some(root) = self.library_root().map(Path::to_path_buf) else {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
         let show_hidden = self.config.files_show_hidden == Some(true);
@@ -512,7 +531,7 @@ impl App {
                 return Some(SidebarTarget::NewMenu);
             }
             if nav.footer.contains(x, y) {
-                return Some(SidebarTarget::FooterBg);
+                return Some(SidebarTarget::Background);
             }
         }
         [
@@ -527,6 +546,11 @@ impl App {
             (nav.more, SidebarTarget::MoreFolders),
         ]
         .into_iter()
+        .chain(
+            nav.open_tabs
+                .iter()
+                .map(|&(r, i)| (r, SidebarTarget::OpenTab(i))),
+        )
         .chain(
             nav.recent
                 .iter()
@@ -555,10 +579,21 @@ impl App {
                     && !(self.flat_notes_has_scrollbar()
                         && x >= tree.right() - crate::theme::SCROLLBAR_HIT)
                 {
-                    return self.flat_row_at(y).map(SidebarTarget::FlatRow);
+                    return Some(
+                        self.flat_row_at(y)
+                            .map_or(SidebarTarget::Background, SidebarTarget::FlatRow),
+                    );
                 }
             }
-            None
+            // 没有文件夹或「文档」已折叠时，文件树高度为零，空白仍可点击。
+            let tree = self.layout.tree;
+            (self.writing_workspace()
+                && !self.window.standalone_doc
+                && self.panels.sidebar.view == SidebarView::Files
+                && tree.h == 0.0
+                && y >= tree.y
+                && self.layout.sidebar.contains(x, y))
+            .then_some(SidebarTarget::Background)
         })
     }
 
@@ -568,8 +603,6 @@ impl App {
             SidebarTarget::FilesTab => {
                 if self.panels.sidebar.view != SidebarView::Files {
                     self.show_files();
-                } else if self.editor.documents.is_empty() {
-                    self.browse_library();
                 }
             }
             SidebarTarget::Search => {
@@ -610,7 +643,11 @@ impl App {
             SidebarTarget::Settings => {
                 let _ = self.run_action(crate::keymap::Action::Settings);
             }
-            SidebarTarget::FooterBg => {}
+            SidebarTarget::Background => {
+                if !self.command_held() && !self.pointer.modifiers.shift_key() {
+                    self.return_to_new_tab();
+                }
+            }
             SidebarTarget::FlatRow(index) => {
                 let Some(path) = self
                     .panels
@@ -641,6 +678,7 @@ impl App {
                 let menu = self.panels.sidebar.navigation.tree_menu;
                 self.open_context_menu(MenuTarget::TreeTools, menu_below(menu));
             }
+            SidebarTarget::OpenTab(index) => self.activate_tab(index),
             SidebarTarget::OpenFolder => self.pick(Pick::OpenFolder),
             SidebarTarget::Recent(i) => {
                 if self.pointer.modifiers.alt_key() {
@@ -727,10 +765,9 @@ impl App {
         self.panels.sidebar.sort_by_created = false;
         let notebook = self.notebook_sidebar();
         if let Some(ws) = &mut self.editor.workspace {
-            ws.set_dir_manual_order(dir.to_path_buf(), names.clone());
+            ws.set_dir_manual_order(dir.to_path_buf(), names);
             ws.set_manual_sort(notebook);
         }
-        self.reorder_library_cards_in_place(dir, &names);
         self.remember_session();
         self.relayout();
         self.request_redraw();

@@ -170,7 +170,7 @@ fn scan(root: &Path, notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, start: &
     }
     let mut dirs = vec![start.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        for entry in library::entries(&dir).unwrap_or_default() {
+        for entry in notes::entries(&dir).unwrap_or_default() {
             if entry.kind == EntryKind::Dir {
                 dirs.push(entry.path);
             } else {
@@ -303,7 +303,7 @@ impl App {
     /// 索引中未命中、索引尚未就绪或路径不在索引覆盖范围内时返回 `None`，由调用方回退到文件系统检查，
     /// 保证新建文件尚未完成增量扫描时不会误报断链。
     pub(crate) fn indexed_note_exists(&self, target: &Path) -> Option<bool> {
-        let root = self.library_root()?;
+        let root = self.editor.root()?;
         if self.note_links.root.as_deref() != Some(root)
             || self.note_links.response.is_some()
             || self.note_links.queued.is_some()
@@ -327,7 +327,7 @@ impl App {
     }
 
     pub(crate) fn ensure_note_links(&mut self) {
-        let Some(root) = self.library_root() else {
+        let Some(root) = self.editor.root() else {
             return;
         };
         if self.note_links.root.as_deref() != Some(root) {
@@ -340,11 +340,11 @@ impl App {
         }
     }
 
-    pub(super) fn note_links_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
+    pub(in crate::app) fn note_links_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
         let Some(root) = self.note_links.root.as_deref() else {
             return;
         };
-        if self.library_root() != Some(root) {
+        if self.editor.root() != Some(root) {
             return;
         }
         if rescan {
@@ -405,13 +405,13 @@ impl App {
     }
 
     fn note_links_target_path(&self) -> Option<(PathBuf, PathBuf)> {
-        let root = self.library_root()?;
+        let root = self.editor.root()?;
         if self.note_links.root.as_deref() != Some(root) {
             return None;
         }
-        let path = (!self.library_shown())
-            .then(|| self.editor.active())
-            .flatten()
+        let path = self
+            .editor
+            .active()
             .filter(|d| !d.is_pending())
             .and_then(|d| d.path.as_deref())?;
         if !plinth_preview::markdown::is_markdown(path) {

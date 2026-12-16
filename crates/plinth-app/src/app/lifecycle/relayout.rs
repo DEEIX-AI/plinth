@@ -149,14 +149,24 @@ impl App {
         self.place_places();
         self.place_property_picker();
         if self.product_search_dialog() {
-            let width = (w - 48.0).clamp(280.0, 640.0).min(w);
-            let height = (h - 96.0).clamp(220.0, 468.0).min(h);
-            self.layout.picker = Rect::new(
-                ((w - width) * 0.5).round(),
-                ((h - height) * 0.36).max(36.0).round(),
-                width,
-                height,
-            );
+            let recent = self.quick_open_recents();
+            let width = (w - 48.0)
+                .clamp(280.0, if recent { 560.0 } else { 640.0 })
+                .min(w);
+            let available = (h - 96.0).clamp(220.0, 468.0).min(h);
+            let top = ((h - available) * 0.36)
+                .max(36.0)
+                .min((h - available).max(0.0))
+                .round();
+            let height = if recent {
+                crate::layout::PickerParts::recent_height(
+                    available,
+                    self.overlays.picker.hits.len(),
+                )
+            } else {
+                available
+            };
+            self.layout.picker = Rect::new(((w - width) * 0.5).round(), top, width, height);
         }
         self.animate_picker((w, h));
         if let Some(bottom) = self.overlays.picker.places_bottom {
@@ -191,7 +201,6 @@ impl App {
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.clamp_flat_scroll();
-        self.sync_library();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
         if self.panels.sidebar.view == SidebarView::Search {
             let tree = self.layout.tree;
@@ -342,7 +351,6 @@ impl App {
         use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W, VIEW_HEADER_H};
 
         let has_doc = !self.settings.standalone
-            && !self.library_shown()
             && self
                 .editor
                 .active()

@@ -63,15 +63,6 @@ impl App {
         self.pointer.drag_scrolled_at = None;
         if button == MouseButton::Left {
             self.diagram_view_mouse_up();
-            if !self.release_library_card()
-                && let Some(pressed) = self.take_pressed_folder()
-                && let Target::Library(crate::app::workspace::library::LibraryTarget::Card(index)) =
-                    self.target_at(self.pointer.mouse.0, self.pointer.mouse.1)
-            {
-                self.release_library_folder(index, &pressed);
-            }
-        }
-        if button == MouseButton::Left {
             self.release_tree_item();
             self.release_tab();
         }

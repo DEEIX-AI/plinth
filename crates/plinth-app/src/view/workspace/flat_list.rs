@@ -29,11 +29,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
 
     let view = app.flat_viewport();
     let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 3.0);
-    let active_path = app
-        .editor
-        .active()
-        .filter(|_| !app.library_shown())
-        .and_then(|d| d.path.as_deref());
+    let active_path = app.editor.active().and_then(|d| d.path.as_deref());
     let hovered_index = match app.pointer.hover {
         Hover::NotebookNav(SidebarTarget::FlatRow(i)) => Some(i),
         _ => None,

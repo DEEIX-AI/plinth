@@ -2,17 +2,17 @@
 
 use super::*;
 
-/// 开始页（没有打开目录时）上可以点击的项。
+/// 开始页上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
     /// 打开应用设置（`⌘,`）。
     Settings,
-    /// 新建未命名文件（`⌘N`）。
+    /// 新建文稿（`⌘N`）。
     NewFile,
-    /// macOS 上打开文件或目录（`⌘O`），选择器中都能选；其他平台上只打开文件（`Ctrl+O`）。
-    Open,
-    /// 打开目录（`Ctrl+K Ctrl+O`）；只在选择器不能同时选文件和目录的平台上显示。
+    QuickOpen,
     OpenFolder,
+    ToggleRecent,
+    RecentFile(usize),
     /// 打开最近列表中的目录，参数为列表下标（从 0 起）。
     Recent(usize),
     /// 从最近列表中移除一项（悬停时右端的 ✕），参数为列表下标（从 0 起）。
@@ -205,15 +205,15 @@ impl App {
             self.restore_group(session.as_ref());
         }
         self.watch_extra_folders();
-        let library_tabs: Vec<_> = self
+        let placeholder_tabs: Vec<_> = self
             .editor
             .documents
             .iter()
-            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::NewTab))
             .map(|doc| doc.id)
             .collect();
-        if !library_tabs.is_empty() {
-            self.close_documents(&library_tabs);
+        if !placeholder_tabs.is_empty() {
+            self.close_documents(&placeholder_tabs);
         }
         let restored = restore_tabs_with(
             &mut self.editor,
@@ -288,15 +288,15 @@ impl App {
     /// 同 [`Self::close_folder_now`]，但不清除 `state.last`：macOS 上关闭窗口（应用留在程序坞里）
     /// 时用，之后退出仍要在下次启动时回到该目录。
     pub(in crate::app) fn close_folder_keeping_last(&mut self) {
-        let library_tabs: Vec<_> = self
+        let placeholder_tabs: Vec<_> = self
             .editor
             .documents
             .iter()
-            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::NewTab))
             .map(|doc| doc.id)
             .collect();
-        if !library_tabs.is_empty() {
-            self.close_documents(&library_tabs);
+        if !placeholder_tabs.is_empty() {
+            self.close_documents(&placeholder_tabs);
         }
         self.editor.workspace = None;
         self.refresh_project_attribution();
@@ -317,7 +317,7 @@ impl App {
     /// 包括输入框和浮层、全局搜索结果、`⌘P` 面板的文件表、文件树的滚动位置和动画、
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
-        self.reset_library();
+        self.note_links = Default::default();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
         self.panels.name_input = None;
         self.bars.goto_input = None;
@@ -415,7 +415,7 @@ impl App {
     /// 目录的现场仍然记下，以后打开它时恢复标签和未保存的内容。
     pub(in crate::app) fn save_session(&mut self) {
         let reopen =
-            self.config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile;
+            self.config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage;
         let root = self.editor.root().map(Path::to_path_buf).or_else(|| {
             // macOS 上关掉的窗口记着关闭前开着的目录，退出时仍以它为下次启动打开的目录。
             self.window
@@ -656,22 +656,37 @@ impl App {
         }
     }
 
+    pub(super) fn open_recent_folder(&mut self, folder: &Path) {
+        if plinth_backend::fs::is_dir(folder) {
+            self.open_path(folder);
+        } else {
+            self.forget_missing_recent(folder);
+        }
+    }
+
     /// 执行开始页上被点击的项 `action`。
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
             StartAction::Settings => self.open_settings(),
             StartAction::NewFile => self.new_file(),
-            StartAction::Open => self.pick(Pick::Open),
+            StartAction::QuickOpen => {
+                self.run_action(crate::keymap::Action::QuickOpen);
+            }
+            StartAction::ToggleRecent => {
+                self.history.start_recent_expanded = !self.history.start_recent_expanded;
+            }
+            StartAction::RecentFile(index) => {
+                let path = self.recent_file_paths().nth(index).map(Path::to_owned);
+                if let Some(path) = path {
+                    self.open_recent_file(&path, false);
+                }
+            }
             StartAction::OpenFolder => self.pick(Pick::OpenFolder),
             StartAction::Recent(index) => {
                 let Some(folder) = self.state.recent.get(index).cloned() else {
                     return;
                 };
-                if plinth_backend::fs::is_dir(&folder) {
-                    self.open_path(&folder);
-                } else {
-                    self.forget_missing_recent(&folder);
-                }
+                self.open_recent_folder(&folder);
             }
             StartAction::Forget(index) => {
                 if let Some(folder) = self.state.recent.get(index).cloned() {

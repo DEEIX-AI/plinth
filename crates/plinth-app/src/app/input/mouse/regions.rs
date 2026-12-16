@@ -575,18 +575,16 @@ impl App {
         self.focus = Focus::Tree;
         let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
 
-        // 点在最后一行下面的空白处：不选中任何一项；笔记库侧栏下回到主页，
-        // 其余工作区双击在根目录新建文件。
+        // 点击侧栏空白回到开始页，保留已打开的文稿和未保存的改动。
         if self.tree_blank_at(y) {
             let count = self.click_count(x, y);
-            if let Some(ws) = &mut self.editor.workspace {
-                if command || shift {
-                    return;
-                }
+            if command || shift {
+                return;
+            }
+            if self.notebook_sidebar() {
+                self.return_to_new_tab();
+            } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
-                if self.notebook_sidebar() {
-                    return;
-                }
                 if count == 2 {
                     self.start_new_entry(false);
                 }

@@ -13,7 +13,6 @@ impl App {
             || self.panels.tree.drag.is_some()
             || self.tabs.drag.is_some()
             || self.terminal.strip.dragging()
-            || self.library.has_card_drag()
     }
 
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
@@ -205,9 +204,6 @@ impl App {
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
         }
-        if self.library.has_card_drag() {
-            self.drag_library_card(x, y);
-        }
         if self.tabs.drag.is_some() {
             self.drag_tab((x, y));
         }
@@ -364,20 +360,6 @@ impl App {
                 bar: Scrollbar::Terminal,
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),
-            Drag::Scrollbar {
-                bar: Scrollbar::CardGrid,
-                grab,
-            } => {
-                if let Some((target, track, _, content)) = self.card_grid_scrollbar()
-                    && let Some(thumb) = scrollbar_thumb(track, 0.0, content)
-                {
-                    self.settle_glide_of(target);
-                    let scroll =
-                        scroll_for_thumb(track.y, track.h, thumb.h, y, grab, content - track.h);
-                    self.set_pane_scroll(target, scroll);
-                    self.request_redraw();
-                }
-            }
             Drag::Scrollbar {
                 bar: Scrollbar::MarkdownTable,
                 grab,

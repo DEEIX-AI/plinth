@@ -296,7 +296,7 @@ impl App {
 
     /// 当前文档正在等待首次 JSON 结构图解析时，返回开始等待的时刻（供 [`App::holding_frame`] 使用）。
     pub(in crate::app) fn json_holding_first_parse(&self, id: DocumentId) -> Option<Instant> {
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
             return None;
         }
         self.json_area()?;

@@ -162,8 +162,6 @@ impl TableView {
 /// 阅读标签的内容：由界面在后台取回，取回之前和未能取回时编辑区显示相应的说明。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
-    /// 由界面绘制的笔记库主页，不对应磁盘上的文件。
-    Library,
     /// 用户主动打开的空标签页（尚未选择文档），由界面绘制快捷操作入口。
     NewTab,
     /// 正在取回。

@@ -114,7 +114,13 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     };
     // 卡片半透明时，透过卡片看到的下层也该压暗：遮罩铺满整个窗口。
     frame.with_opacity(curve.0, |frame| frame.restore_tinted(&cache.base, p.scrim));
-    super::blend_card(frame, p, (layout.card, &cache.card), RADIUS_CARD, curve);
+    super::blend_card(
+        frame,
+        p,
+        (layout.card, &cache.card),
+        super::Card::Dialog,
+        curve,
+    );
 }
 
 /// Draw the same settings controls directly into their native window.

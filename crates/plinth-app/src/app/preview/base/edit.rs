@@ -679,7 +679,7 @@ impl App {
             }
             self.preview.base.disk_cache.remove(note_path);
             let paths = [note_path.to_path_buf()];
-            self.library_paths_changed(false, &paths);
+            self.note_links_changed(false, &paths);
             self.invalidate_flat_notes();
             self.notebook_search_changed(false, &paths);
         }
@@ -768,7 +768,7 @@ impl App {
             ws.created(&path);
         }
         let paths = [path];
-        self.library_paths_changed(false, &paths);
+        self.note_links_changed(false, &paths);
         self.invalidate_flat_notes();
         self.notebook_search_changed(false, &paths);
         self.preview.base.records_dirty = true;

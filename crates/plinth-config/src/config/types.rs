@@ -189,8 +189,8 @@ impl DropFileAction {
 /// 启动时加载的工作区或文件行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartupBehavior {
-    /// 启动时直接打开新建空白草稿文档（若配置了默认文件位置，同时打开该文件夹）。
-    NewFile,
+    /// 启动时显示开始页，并在侧栏打开配置的默认文件夹。
+    StartPage,
     /// 只恢复上次打开的文件夹（及未保存草稿），不自动打开已保存文件标签。
     RestoreFolders,
     /// 恢复上次打开的文件夹和文件标签。
@@ -253,7 +253,7 @@ impl WordCountUnit {
 impl StartupBehavior {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [
-        Self::NewFile,
+        Self::StartPage,
         Self::RestoreFolders,
         Self::RestoreFilesAndFolders,
     ];
@@ -261,7 +261,8 @@ impl StartupBehavior {
     /// 返回该变体在配置文件里的写法。
     pub fn name(self) -> &'static str {
         match self {
-            Self::NewFile => "new-file",
+            // 继续读取和写入已有配置值。
+            Self::StartPage => "new-file",
             Self::RestoreFolders => "restore-folders",
             Self::RestoreFilesAndFolders => "restore-files-and-folders",
         }

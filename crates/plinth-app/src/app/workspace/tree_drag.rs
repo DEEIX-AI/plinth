@@ -578,7 +578,7 @@ impl App {
     }
 
     /// 处理对 `path` 的单击：文件在编辑区打开，焦点保留在文件树，便于用方向键继续浏览；
-    /// 目录展开或收起，并在主区浏览。
+    /// 目录展开或收起。
     ///
     /// 启用预览标签时文件在预览标签中打开（见 [`App::preview_path`]），`keep`（双击）时在普通
     /// 标签中打开。
@@ -595,7 +595,7 @@ impl App {
             if self.pointer.modifiers.alt_key() {
                 self.toggle_dir_recursively(index);
             } else {
-                self.activate_tree_folder(index);
+                self.set_dir_expanded(index, None);
             }
         } else {
             let already_active = self.notebook_sidebar()

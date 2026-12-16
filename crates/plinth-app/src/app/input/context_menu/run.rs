@@ -106,8 +106,8 @@ impl App {
                 }
                 MenuCommand::SwitchNotebookWorkspace(i) => {
                     if let Some(path) = roots.get(i) {
-                        if self.library_root() == Some(path.as_path()) {
-                            self.browse_library();
+                        if self.editor.root() == Some(path.as_path()) {
+                            self.return_to_new_tab();
                         } else if plinth_backend::fs::is_dir(path) {
                             self.switch_folder(path);
                         } else {
@@ -118,7 +118,7 @@ impl App {
                         }
                     }
                 }
-                MenuCommand::Reveal if self.library_root().is_some() => {
+                MenuCommand::Reveal if self.editor.root().is_some() => {
                     self.run_tree_command(command, None);
                 }
                 _ => {}
@@ -142,7 +142,7 @@ impl App {
                 MenuCommand::Reveal => self.reveal_in_file_manager(&path),
                 MenuCommand::CopyPath => self.copy_path(&path, false),
                 MenuCommand::WorkspaceHideFromList
-                    if self.library_root() != Some(path.as_path()) =>
+                    if self.editor.root() != Some(path.as_path()) =>
                 {
                     let name = self
                         .workspaces
@@ -1271,10 +1271,9 @@ impl App {
         }
 
         let reopen_home = self.writing_workspace()
-            && self.library_root().is_some()
+            && self.editor.root().is_some()
             && self.editor.documents.iter().any(|d| {
                 !d.is_dirty()
-                    && d.reading != Some(plinth_editor::Reading::Library)
                     && d.path.as_ref().is_some_and(|p| {
                         deleted
                             .iter()

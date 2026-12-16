@@ -3,8 +3,8 @@
 use plinth_i18n::t;
 
 use super::*;
-use crate::app::workspace::library::{PreviewLine, preview_lines};
 use crate::app::workspace::note_search::{Purpose, preview_rect, search_parts};
+use crate::app::workspace::notes::{PreviewLine, preview_lines};
 use crate::app::{Focus, PickerPart};
 
 /// Draw the scrim before the animation captures its backdrop, so restoring it cannot erase a band of dimming.

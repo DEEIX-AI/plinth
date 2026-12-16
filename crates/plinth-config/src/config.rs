@@ -144,7 +144,7 @@ pub struct Config {
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
     pub confirm_close: Option<bool>,
-    /// 兼容旧版配置：`startup_behavior` 未设置且本项为 `false` 时，等同于 [`StartupBehavior::NewFile`]。
+    /// 兼容旧版配置：`startup_behavior` 未设置且本项为 `false` 时，等同于 [`StartupBehavior::StartPage`]。
     ///
     /// 启动行为现在由 [`Config::startup_behavior`] 控制；命令行指定了目录或文件时仍然直接打开目标。
     pub restore_folder: Option<bool>,
@@ -154,7 +154,7 @@ pub struct Config {
     pub external_file_open: Option<ExternalFileOpen>,
     /// macOS 上关闭最后一个窗口时是否自动退出应用（默认为否）。
     pub quit_on_last_window_close: Option<bool>,
-    /// 默认文件位置：在「打开新文件」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
+    /// 默认文件位置：在「显示开始页」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
     pub default_file_location: Option<String>,
     /// 把目录拖进已打开目录的窗口时怎样处理，默认每次询问。
     pub drop_folder: Option<FolderDrop>,
@@ -522,14 +522,14 @@ impl Config {
     }
 
     /// 返回生效的启动行为：优先读取 [`Config::startup_behavior`]；若未设置且存在旧版
-    /// `restoreFolder: false`，映射为 [`StartupBehavior::NewFile`]；否则默认为
+    /// `restoreFolder: false`，映射为 [`StartupBehavior::StartPage`]；否则默认为
     /// [`StartupBehavior::RestoreFilesAndFolders`]。
     pub fn effective_startup_behavior(&self) -> StartupBehavior {
         if let Some(behavior) = self.startup_behavior {
             return behavior;
         }
         if self.restore_folder == Some(false) {
-            return StartupBehavior::NewFile;
+            return StartupBehavior::StartPage;
         }
         StartupBehavior::RestoreFilesAndFolders
     }

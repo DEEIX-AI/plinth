@@ -252,11 +252,12 @@ impl App {
         if self.touch.tapping { TAP_SLOP } else { 4.0 }
     }
 
-    /// macOS 上没有标签时，⌘W 关闭窗口；其余情况原样返回 `action`。
+    /// macOS 上没有标签或只剩空白的新标签页时，⌘W 关闭窗口。
     pub(super) fn keyboard_action(&self, action: Action) -> Action {
         if cfg!(target_os = "macos")
             && action == Action::CloseTab
-            && self.editor.documents.is_empty()
+            && (self.editor.documents.is_empty()
+                || (self.editor.documents.len() == 1 && self.new_tab_shown()))
         {
             Action::CloseWindow
         } else {
@@ -1033,7 +1034,7 @@ impl App {
         }
     }
 
-    /// 打开文件树中选中的条目：在笔记库里浏览目录、在编辑区打开文件，选中了多项时打开其中的
+    /// 打开文件树中选中的条目：展开或收起目录、在编辑区打开文件，选中了多项时打开其中的
     /// 各个文件。
     ///
     /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项。
@@ -1050,11 +1051,7 @@ impl App {
         };
         let entry = &ws.rows()[index];
         if entry.kind == EntryKind::Dir {
-            if self.notebook_sidebar() {
-                self.activate_tree_folder(index);
-            } else {
-                self.set_dir_expanded(index, None);
-            }
+            self.set_dir_expanded(index, None);
             return;
         }
         let path = entry.path.clone();

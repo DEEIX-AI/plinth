@@ -5,33 +5,6 @@ use std::time::Duration;
 use super::*;
 
 #[test]
-fn idle_redraw_stops_when_a_note_replaces_a_waiting_folder() {
-    use crate::app::workspace::library::{FolderTransition, NavDirection, OutgoingLayer};
-
-    let dir = sample_folder("idle-folder");
-    let mut app = app_with(&dir, false);
-    app.panels.sidebar.legacy_chrome = false;
-    app.browse_library();
-    // 没有原生窗口时不会自动创建过渡，模拟目录首批卡片还没到达。
-    app.library.transition = Some(FolderTransition::new_waiting(
-        NavDirection::Enter,
-        None,
-        None,
-        OutgoingLayer::None,
-    ));
-    assert!(app.library_shown() && app.animating());
-
-    let note = dir.join("note.md");
-    std::fs::write(&note, "# Note\n").unwrap();
-    app.open_path(&note);
-    app.wait_for_markdown();
-    app.redraw();
-    assert!(!app.library_shown());
-    assert!(app.library.transition.is_none());
-    assert!(app.frame.next_frame.is_none());
-}
-
-#[test]
 fn idle_redraw_stops_when_a_cloud_transfer_loses_focus() {
     use crate::app::lifecycle::FrameDamage;
     use crate::app::workspace::cloud::CloudStatus;

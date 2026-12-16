@@ -49,7 +49,7 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
         Some(canon_note.as_path())
     );
 
-    // 2. RestoreFilesAndFolders with empty saved tabs leaves documents empty so Library Home opens.
+    // 2. RestoreFilesAndFolders with empty saved tabs leaves documents empty so the new tab opens.
     let mut empty_tabs_state = state.clone();
     empty_tabs_state.set_session(Session {
         folder: canon_ws.clone(),
@@ -70,10 +70,10 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     home_app.ensure_default_home_tab();
     assert_eq!(
         home_app.editor.active().and_then(|d| d.reading.as_ref()),
-        Some(&plinth_editor::Reading::Library)
+        Some(&plinth_editor::Reading::NewTab)
     );
 
-    // 3. RestoreFolders: reopens folder without saved file tabs, leaving Home when no dirty backup exists.
+    // 3. RestoreFolders: reopens folder without saved file tabs, showing the new tab when no dirty backup exists.
     let restore_folders_cfg = Config {
         startup_behavior: Some(StartupBehavior::RestoreFolders),
         ..Config::default()
@@ -96,7 +96,7 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
             .editor
             .active()
             .and_then(|d| d.reading.as_ref()),
-        Some(&plinth_editor::Reading::Library)
+        Some(&plinth_editor::Reading::NewTab)
     );
 
     // RestoreFolders still restores hot-exit untitled backups when present.
@@ -134,20 +134,23 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
             .any(|doc| doc.path.as_deref() == Some(canon_note.as_path()))
     );
 
-    // 4. NewFile without default_file_location opens blank draft without workspace.
-    let new_file_cfg = Config {
-        startup_behavior: Some(StartupBehavior::NewFile),
-        ..Config::default()
-    };
-    let mut draft_editor = Editor::default();
-    crate::open_launch_targets(&mut draft_editor, &empty_args, &new_file_cfg, &state, None);
-    assert!(draft_editor.workspace.is_none());
-    assert_eq!(draft_editor.documents.len(), 1);
-    assert!(draft_editor.documents[0].path.is_none());
+    // 4. Show the start page without creating a draft or opening a workspace.
+    let config_path = base.join("config.json");
+    std::fs::write(&config_path, r#"{"editor":{"startupBehavior":"new-file"}}"#).unwrap();
+    let (start_cfg, warnings) = Config::load_from(&config_path);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        start_cfg.effective_startup_behavior(),
+        StartupBehavior::StartPage
+    );
+    let mut start_editor = Editor::default();
+    crate::open_launch_targets(&mut start_editor, &empty_args, &start_cfg, &state, None);
+    assert!(start_editor.workspace.is_none());
+    assert!(start_editor.documents.is_empty());
 
-    // 5. NewFile with default_file_location opens that folder + a blank draft.
-    let new_file_with_dir_cfg = Config {
-        startup_behavior: Some(StartupBehavior::NewFile),
+    // 5. The start page can open the default folder in the sidebar.
+    let start_with_dir_cfg = Config {
+        startup_behavior: Some(StartupBehavior::StartPage),
         default_file_location: Some(canon_default.to_string_lossy().into_owned()),
         ..Config::default()
     };
@@ -155,15 +158,14 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     crate::open_launch_targets(
         &mut default_loc_editor,
         &empty_args,
-        &new_file_with_dir_cfg,
+        &start_with_dir_cfg,
         &state,
         None,
     );
     assert_eq!(default_loc_editor.root(), Some(canon_default.as_path()));
-    assert_eq!(default_loc_editor.documents.len(), 1);
-    assert!(default_loc_editor.documents[0].path.is_none());
+    assert!(default_loc_editor.documents.is_empty());
 
-    // 6. Legacy restore_folder: false falls back to NewFile.
+    // 6. Legacy restore_folder: false falls back to the start page.
     let legacy_cfg = Config {
         restore_folder: Some(false),
         ..Config::default()
@@ -171,13 +173,12 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     let mut legacy_editor = Editor::default();
     crate::open_launch_targets(&mut legacy_editor, &empty_args, &legacy_cfg, &state, None);
     assert!(legacy_editor.workspace.is_none());
-    assert_eq!(legacy_editor.documents.len(), 1);
-    assert!(legacy_editor.documents[0].path.is_none());
+    assert!(legacy_editor.documents.is_empty());
 
-    // 7. Explicit CLI target overrides NewFile startup behavior.
+    // 7. Explicit CLI target overrides the start page.
     let cli_args = crate::cli::parse([canon_note.clone().into_os_string()]).unwrap();
     let mut cli_editor = Editor::default();
-    crate::open_launch_targets(&mut cli_editor, &cli_args, &new_file_cfg, &state, None);
+    crate::open_launch_targets(&mut cli_editor, &cli_args, &start_cfg, &state, None);
     assert_eq!(cli_editor.root(), Some(canon_ws.as_path()));
     assert!(
         cli_editor

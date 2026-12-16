@@ -573,7 +573,6 @@ impl App {
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
             done @ (UserEvent::Reread
             | UserEvent::TreeScanned
-            | UserEvent::LibraryScanned
             | UserEvent::NotebookSearchScanned
             | UserEvent::NoteLinksScanned
             | UserEvent::BaseScanned
@@ -854,8 +853,6 @@ impl App {
         }
 
         earliest(&mut wake, self.tree_drag_tick(now));
-
-        earliest(&mut wake, self.library_drag_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
 

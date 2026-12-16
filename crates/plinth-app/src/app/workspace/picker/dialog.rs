@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use super::UnifiedHit;
 use crate::app::*;
 
 impl App {
@@ -17,9 +16,18 @@ impl App {
             && p.is_search()
     }
 
+    /// 未打开目录时，只在最近工作区与文件中查找。
+    pub(crate) fn quick_open_recents(&self) -> bool {
+        self.editor.root().is_none()
+            && self.product_search_dialog()
+            && !self.picker_lists_commands()
+            && !self.picker_lists_symbols()
+    }
+
     /// 搜索框下方是否显示「仅搜索标题 / 范围目录」两枚筛选胶囊（在 `>` / `@` / `#` 模式下自动隐藏）。
     pub(crate) fn product_search_shows_filters(&self) -> bool {
         self.product_search_dialog()
+            && self.editor.root().is_some()
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.picker_lists_headings()
@@ -27,7 +35,7 @@ impl App {
 
     /// 返回当前打开工作区的可读名称，供搜索框占位符与范围按钮展示。
     pub(crate) fn workspace_display_name(&self) -> Option<String> {
-        let root = self.library_root()?;
+        let root = self.editor.root()?;
         Some(
             self.workspaces
                 .find_by_path(root)
@@ -160,31 +168,44 @@ impl App {
         out
     }
 
+    /// 仅解析普通文件检索的选中行，命令、符号和标题使用各自的索引。
+    pub(crate) fn quick_open_selection(&self) -> Option<usize> {
+        let picker = &self.overlays.picker;
+        if !self.quick_open_recents() && !self.product_search_shows_filters() {
+            return None;
+        }
+        if picker.folder_dropdown_open || picker.filter == PickerFilter::Folders {
+            return None;
+        }
+        picker.hits.get(picker.selected).copied()
+    }
+
     /// 复制当前选中文档的相对路径（无相对路径时取绝对路径）到系统剪贴板并轻提示。
     pub(in crate::app) fn picker_copy_selected_path(&mut self) -> bool {
         if !self.product_search_dialog() {
             return false;
         }
-        let selected = self.overlays.picker.selected;
-        let Some(hit) = self.overlays.picker.unified.get(selected).copied() else {
+        let Some(index) = self.quick_open_selection() else {
             return false;
         };
-        let (UnifiedHit::RecentFile(index) | UnifiedHit::File(index)) = hit else {
-            return false;
+        let picker = &self.overlays.picker;
+        let path_str = if self.editor.root().is_none() {
+            picker
+                .locations
+                .get(index)
+                .map(|entry| entry.path().display().to_string())
+        } else {
+            picker
+                .index
+                .file(index)
+                .map(|file| file.path.to_owned())
+                .or_else(|| {
+                    picker
+                        .index
+                        .absolute(index)
+                        .map(|p| p.display().to_string())
+                })
         };
-        let path_str = self
-            .overlays
-            .picker
-            .index
-            .file(index)
-            .map(|f| f.path.to_owned())
-            .or_else(|| {
-                self.overlays
-                    .picker
-                    .index
-                    .absolute(index)
-                    .map(|p| p.display().to_string())
-            });
         let Some(path_str) = path_str else {
             return false;
         };
@@ -202,11 +223,17 @@ impl App {
             self.picker_accept();
             return;
         }
-        let selected = self.overlays.picker.selected;
-        if let Some(UnifiedHit::RecentFile(index) | UnifiedHit::File(index)) =
-            self.overlays.picker.unified.get(selected).copied()
-            && let Some(path) = self.overlays.picker.index.absolute(index)
-        {
+        let picker = &self.overlays.picker;
+        let path = self.quick_open_selection().and_then(|index| {
+            if self.editor.root().is_some() {
+                return picker.index.absolute(index);
+            }
+            match picker.locations.get(index)? {
+                Recent::File(path) if self.may_exist(path) => Some(path.clone()),
+                _ => None,
+            }
+        });
+        if let Some(path) = path {
             let goto = self.overlays.picker.goto.take();
             self.close_picker();
             let already_open = self
@@ -217,11 +244,7 @@ impl App {
             if !already_open && !self.editor.documents.is_empty() {
                 self.new_tab();
             }
-            self.open_path_then(&path, move |app| {
-                if let Some(goto) = goto {
-                    app.goto_line(&goto);
-                }
-            });
+            self.open_file_at(&path, goto);
             return;
         }
         self.picker_accept();
@@ -296,106 +319,78 @@ impl App {
         self.request_redraw();
     }
 
-    /// 组装统一单栏 `⌘P` 面板的结果列表（文档 + 命令 + 设置，兼容空工作区与拼音/首字母检索）。
-    pub(super) fn refresh_unified_picker(&mut self, query: &str) {
-        let trimmed = query.trim();
-        let mut unified = Vec::new();
-        let mut hits = Vec::new();
-
-        if trimmed.is_empty() {
-            if self.editor.root().is_some() {
-                let mut file_hits: Vec<usize> = self
-                    .overlays
-                    .picker
-                    .index
-                    .search("")
-                    .into_iter()
-                    .filter(|&i| {
-                        self.overlays
-                            .picker
-                            .index
-                            .file(i)
-                            .is_some_and(|f| self.file_in_picker_scope(f.path))
-                    })
-                    .collect();
-                let active = self.editor.active().and_then(|d| d.path.as_deref());
-                let recent: Vec<usize> = self
-                    .history
-                    .files
-                    .iter()
-                    .filter(|p| Some(p.as_path()) != active)
-                    .filter_map(|p| self.overlays.picker.index.position_of(p))
-                    .filter(|&i| {
-                        self.overlays
-                            .picker
-                            .index
-                            .file(i)
-                            .is_some_and(|f| self.file_in_picker_scope(f.path))
-                    })
-                    .collect();
-                file_hits.retain(|i| !recent.contains(i));
-                self.overlays.picker.recent = recent.len();
-                for &idx in &recent {
-                    if unified.len() >= plinth_editor::PICKER_MAX_RESULTS {
-                        break;
-                    }
-                    unified.push(UnifiedHit::RecentFile(idx));
-                    hits.push(idx);
-                }
-                for &idx in &file_hits {
-                    if unified.len() >= plinth_editor::PICKER_MAX_RESULTS {
-                        break;
-                    }
-                    unified.push(UnifiedHit::File(idx));
-                    hits.push(idx);
-                }
-            } else {
-                // 无工作区时依然可直接从 ⌘P 启动常用命令与设置。
-                let mut seen = Vec::new();
-                for &action in &self.history.commands {
-                    if self.action_available(action) && !seen.contains(&action) {
-                        seen.push(action);
-                    }
-                }
-                for &action in crate::app::palette() {
-                    if seen.len() >= 10 {
-                        break;
-                    }
-                    if self.action_available(action) && !seen.contains(&action) {
-                        seen.push(action);
-                    }
-                }
-                for action in seen {
-                    hits.push(unified.len());
-                    unified.push(UnifiedHit::Command(action));
-                }
-                for (page, setting) in [
-                    (
-                        crate::layout::SettingsPage::Appearance,
-                        crate::layout::Setting::Theme,
-                    ),
-                    (
-                        crate::layout::SettingsPage::Editor,
-                        crate::layout::Setting::WordWrap,
-                    ),
-                    (
-                        crate::layout::SettingsPage::Keys,
-                        crate::layout::Setting::KeySearch,
-                    ),
-                ] {
-                    hits.push(unified.len());
-                    unified.push(UnifiedHit::Setting { page, setting });
-                }
+    /// 复用最近项目的名称和路径匹配规则，同分时维持原有顺序。
+    fn quick_open_locations(&self, query: &str) -> Vec<usize> {
+        let needle = crate::app::input::palette::needle(query);
+        let mut matches = Vec::new();
+        for (hit, entry) in self.overlays.picker.locations.iter().enumerate() {
+            let path = entry.path();
+            if needle.is_empty() {
+                matches.push((0, hit));
+                continue;
             }
-            self.overlays.picker.hits = hits;
-            self.overlays.picker.unified = unified;
+            let name = self.workspace_name(path);
+            if let Some(score) =
+                super::super::recent::folder_rank(&needle, &name, &path.to_string_lossy())
+            {
+                matches.push((score, hit));
+            }
+        }
+        matches.sort_by_key(|(score, _)| *score);
+        matches
+            .into_iter()
+            .take(plinth_editor::PICKER_MAX_RESULTS)
+            .map(|(_, hit)| hit)
+            .collect()
+    }
+
+    /// 快速打开只列出工作区与文件。命令面板由独立的 `palette_refresh` 处理。
+    pub(super) fn refresh_quick_open(&mut self, query: &str) {
+        let trimmed = query.trim();
+        if self.editor.root().is_none() {
+            self.overlays.picker.hits = self.quick_open_locations(trimmed);
             return;
         }
 
-        // 1. 匹配的文档（含英文路径与中文拼音/首字母兜底；启用「仅搜索标题」或子文件夹范围时按需过滤）。
-        let title_only = self.overlays.picker.title_only;
-        let scoped = self.overlays.picker.scope_folder.is_some();
-        if self.editor.root().is_some() {
+        self.overlays.picker.hits = if trimmed.is_empty() {
+            let mut file_hits: Vec<usize> = self
+                .overlays
+                .picker
+                .index
+                .search("")
+                .into_iter()
+                .filter(|&i| {
+                    self.overlays
+                        .picker
+                        .index
+                        .file(i)
+                        .is_some_and(|f| self.file_in_picker_scope(f.path))
+                })
+                .collect();
+            let active = self.editor.active().and_then(|d| d.path.as_deref());
+            let recent: Vec<usize> = self
+                .history
+                .files
+                .iter()
+                .filter(|p| Some(p.as_path()) != active)
+                .filter_map(|p| self.overlays.picker.index.position_of(p))
+                .filter(|&i| {
+                    self.overlays
+                        .picker
+                        .index
+                        .file(i)
+                        .is_some_and(|f| self.file_in_picker_scope(f.path))
+                })
+                .collect();
+            file_hits.retain(|i| !recent.contains(i));
+            self.overlays.picker.recent = recent.len();
+            recent
+                .into_iter()
+                .chain(file_hits)
+                .take(plinth_editor::PICKER_MAX_RESULTS)
+                .collect()
+        } else {
+            let title_only = self.overlays.picker.title_only;
             let mut file_hits: Vec<usize> = self
                 .overlays
                 .picker
@@ -449,65 +444,8 @@ impl App {
                 }
             }
             file_hits.truncate(24);
-            for idx in file_hits {
-                unified.push(UnifiedHit::File(idx));
-                hits.push(idx);
-            }
-        }
-
-        // 无 `:line` 跳转后缀、且未限定子目录/仅标题时追加匹配的命令与设置项。
-        if self.overlays.picker.goto.is_none() && !title_only && !scoped {
-            let palette_list = crate::app::palette();
-            let mut cmd_count = 0usize;
-            for ci in crate::app::input::palette::search_palette(trimmed) {
-                let Some(&action) = palette_list.get(ci) else {
-                    continue;
-                };
-                if !self.action_available(action) {
-                    continue;
-                }
-                hits.push(unified.len());
-                unified.push(UnifiedHit::Command(action));
-                cmd_count += 1;
-                if cmd_count >= 8 {
-                    break;
-                }
-            }
-
-            if self.extensions_enabled() && !self.extensions.templates.is_empty() {
-                let q = crate::app::input::palette::needle(trimmed);
-                if !q.is_empty() {
-                    let mut tpl_hits: Vec<(u32, usize)> = self
-                        .extensions
-                        .templates
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, tpl)| {
-                            let score = [tpl.title.as_str(), tpl.extension_id.as_str()]
-                                .into_iter()
-                                .filter_map(|s| {
-                                    crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, s)
-                                })
-                                .min()?;
-                            Some((score, i))
-                        })
-                        .collect();
-                    tpl_hits.sort_unstable();
-                    for (_, ti) in tpl_hits.into_iter().take(4) {
-                        hits.push(unified.len());
-                        unified.push(UnifiedHit::Template(ti));
-                    }
-                }
-            }
-
-            for (page, setting) in self.search_unified_settings(trimmed, 8) {
-                hits.push(unified.len());
-                unified.push(UnifiedHit::Setting { page, setting });
-            }
-        }
-
-        self.overlays.picker.hits = hits;
-        self.overlays.picker.unified = unified;
+            file_hits
+        };
     }
 }
 

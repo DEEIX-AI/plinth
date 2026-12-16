@@ -143,7 +143,7 @@ impl App {
     pub(in crate::app) fn prepare_previews_after_switch(&mut self, hold_since: Option<Instant>) {
         #[cfg(not(target_arch = "wasm32"))]
         self.check_plugin_document();
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
             return;
         }
         if self.editor.active().is_none_or(|d| d.is_pending()) {
@@ -231,7 +231,7 @@ impl App {
 
     /// 当前文档正在等待首次图片/SVG 解码完成时，返回开始等待的时刻（供 [`App::holding_frame`] 使用）。
     pub(in crate::app) fn picture_holding_first_load(&self, id: DocumentId) -> Option<Instant> {
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
             return None;
         }
         let doc = self.editor.active().filter(|d| d.id == id)?;

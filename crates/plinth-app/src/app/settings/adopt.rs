@@ -132,7 +132,6 @@ impl App {
         }
         if hidden_changed {
             self.panels.tree.motion = None;
-            self.refresh_library();
         }
         if sort_order_changed {
             self.apply_file_tree_sort_order();

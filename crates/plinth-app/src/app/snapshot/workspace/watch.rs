@@ -498,7 +498,7 @@ fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
 
 #[cfg(unix)]
 #[test]
-fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
+fn tree_delete_symlink_closes_canonical_tab_and_restores_new_tab() {
     let dir = sample_folder("watch-symlink-delete");
     let external = sample_folder("watch-symlink-external");
     let ext_note = external.join("linked.md");
@@ -510,7 +510,7 @@ fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
     let symlink_path = dir.join("linked.md");
     std::os::unix::fs::symlink(&ext_note, &symlink_path).unwrap();
 
-    // 通过符号链接打开文件，再在写作工作区从文件树删除该符号链接：应关闭干净标签并回到主页。
+    // 通过符号链接打开文件，再在写作工作区从文件树删除该符号链接：应关闭干净标签并回到新标签页。
     app.open_path(&symlink_path);
     assert_eq!(app.editor.documents.len(), 1);
     app.delete_entries(std::slice::from_ref(&symlink_path), true);
@@ -518,7 +518,7 @@ fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(
         app.editor.documents[0].reading.as_ref(),
-        Some(&plinth_editor::Reading::Library)
+        Some(&plinth_editor::Reading::NewTab)
     );
 
     let _ = std::fs::remove_dir_all(&dir);

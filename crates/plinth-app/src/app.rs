@@ -84,7 +84,6 @@ pub(crate) use workspace::global::{
 pub use workspace::global::{GlobalSearch, ResultRow};
 pub(crate) use workspace::outline::OUTLINE_ROW_H;
 pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
-pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -311,8 +310,6 @@ pub enum UserEvent {
     CopiedFolderPrompt(plinth_editor::FolderPrompt),
     /// 后台已重读文件树中被其他程序修改的目录。
     TreeScanned,
-    /// 本地笔记库的卡片读取完成。
-    LibraryScanned,
     /// 后台工作区同步完成。
     #[cfg(not(target_arch = "wasm32"))]
     SyncDone(Box<crate::app::sync::SyncOutcome>),
@@ -478,7 +475,6 @@ pub enum Hover {
     PickerRow(usize),
     ProjectName,
     SidebarButton,
-    Library(workspace::library::LibraryTarget),
     /// JSON 结构图的画布或按钮。
     Json(preview::json::Target),
     /// Obsidian Bases 数据库预览中的交互部件。
@@ -618,6 +614,7 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::CollapseAll
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
+                        | workspace::notebook::SidebarTarget::MoreFolders
                         | workspace::notebook::SidebarTarget::Settings
                 )
                 | Hover::Outline(OutlineTarget::Pin)
@@ -927,8 +924,6 @@ pub struct App {
     pub key_path: status::breadcrumb::KeyPath,
     /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
     pub(crate) panels: workspace::Panels,
-    /// 本地笔记库主页及卡片的状态。
-    pub(crate) library: workspace::library::Library,
     /// 已保存笔记的链接索引和反链页尾状态。
     pub(crate) note_links: workspace::note_links::State,
     /// 滚动的状态：滚轮与触控板的输入、平滑滚动的过渡、惯性滚动和滚动条的显示。
@@ -1072,7 +1067,6 @@ impl App {
         match done {
             UserEvent::Reread => self.poll_rereads(),
             UserEvent::TreeScanned => self.poll_tree_scans(),
-            UserEvent::LibraryScanned => self.poll_library(),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.poll_cloud_rows(),
             UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
@@ -1197,12 +1191,10 @@ impl App {
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
         self.cancel_tree_drag();
-        self.cancel_library_card_drag();
         self.cancel_tab_drag();
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
-        self.take_pressed_folder();
     }
 
     fn reset_blink(&mut self) {

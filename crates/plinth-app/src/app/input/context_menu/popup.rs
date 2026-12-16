@@ -794,7 +794,7 @@ impl App {
                 return None;
             };
             let removed = roots.get(root_idx)?.clone();
-            if self.library_root() == Some(removed.as_path()) {
+            if self.editor.root() == Some(removed.as_path()) {
                 return None;
             }
             let mut next_roots = roots.clone();
@@ -825,7 +825,7 @@ impl App {
             return;
         };
         let entries =
-            super::present::notebook_workspace_entries(roots, self.library_root().is_some());
+            super::present::notebook_workspace_entries(roots, self.editor.root().is_some());
         let mode = if super::anchors::target_uses_anchor_icons(&new_target) {
             PopupAnchorMode::TopLevelOnly
         } else {
@@ -1029,7 +1029,7 @@ impl App {
                 Some(ContextMenu {
                     target: MenuTarget::NotebookWorkspaces { roots },
                     ..
-                }) if roots.get(i).is_some_and(|p| self.library_root() == Some(p.as_path()))
+                }) if roots.get(i).is_some_and(|p| self.editor.root() == Some(p.as_path()))
             );
         }
         if command == MenuCommand::TerminalMaximize {

@@ -21,7 +21,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
 
 /// 工作区切换、统一搜索和新建菜单位于侧栏首行。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
-    let Some(root) = app.library_root() else {
+    let Some(root) = app.editor.root() else {
         return;
     };
     let p = &app.palette;
@@ -194,7 +194,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
     let active_path = app
         .editor
         .active()
-        .filter(|_| !app.library_shown() && !app.tree_open_pending())
+        .filter(|_| !app.tree_open_pending())
         .and_then(|d| d.path.as_deref());
     let selected_tree_dir = (app.focus == crate::app::Focus::Tree)
         .then(|| {
@@ -425,7 +425,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
 
 pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let opacity = app.sidebar_footer_opacity();
-    if opacity <= 0.0 || app.library_root().is_none() {
+    if opacity <= 0.0 || app.editor.root().is_none() {
         return;
     }
     let p = &app.palette;
@@ -490,80 +490,70 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     if open.h <= 0.0 {
         return;
     }
-    let (cx, _) = center(open);
-    let tile = Rect::new(cx - 18.0, open.y - 46.0, 36.0, 36.0);
-    frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
-    let tile_outline = icons::rounded_outline(tile.x, tile.y, tile.w, tile.h, 8.0);
-    frame.stroke(&tile_outline, 1.0, p.chrome_border(), clip);
-    icons::with_emphasized(true, || {
-        icons::folder_small(frame, center(tile), p.accent, clip);
-    });
-
-    let text = t!("workspace-notebook-open-folder");
-    let button = open;
-    let open_hovered = app.shell_hovered(button, clip);
-    frame.rect_clipped(
-        button,
-        if open_hovered {
-            p.hover_fill()
-        } else {
-            p.editor_bg
-        },
-        RADIUS_ROW,
-        clip,
+    let hover = app.shell_hovered(open, clip);
+    let fill = if hover {
+        p.hover_fill()
+    } else {
+        p.text.alpha(0.045)
+    };
+    frame.rect_clipped(open, fill, 8.0, clip);
+    icons::ui(
+        frame,
+        icons::UiIcon::FolderOpen,
+        (open.x + 17.0, center(open).1),
+        16.0,
+        p.accent,
+        open,
     );
-    let btn_outline = icons::rounded_outline(button.x, button.y, button.w, button.h, RADIUS_ROW);
-    frame.stroke(
-        &btn_outline,
-        1.0,
-        if open_hovered {
-            p.accent.alpha(0.55)
-        } else {
-            p.chrome_border()
-        },
-        clip,
+    let label = ellipsize(
+        frame,
+        t!("workspace-notebook-open-folder"),
+        app.fonts.ui,
+        (open.w - 40.0).max(0.0),
     );
-    let label = ellipsize(frame, text, app.fonts.ui, (button.w - 12.0).max(0.0));
-    let left = cx - frame.measure(FontKind::Ui, app.fonts.ui, &label) / 2.0;
-    ui_text(frame, app, left, button, &label, p.text, button);
+    ui_text(frame, app, open.x + 32.0, open, &label, p.text, open);
+    let more = nav.more;
+    let hover = app.shell_hovered(more, clip);
+    draw_button(frame, p, more, clip, hover, false);
+    icons::more(
+        frame,
+        center(more),
+        if hover { p.text } else { p.text_muted },
+        more,
+    );
 
-    if !nav.recent.is_empty() {
-        let sep_y = open.bottom() + 7.0;
-        frame.rect_clipped(
-            Rect::new(clip.x + 18.0, sep_y, (clip.w - 36.0).max(0.0), 1.0),
-            p.separator,
-            0.0,
-            clip,
-        );
+    for (rows, title) in [
+        (&nav.open_tabs, t!("workspace-notebook-open-tabs")),
+        (&nav.recent, t!("workspace-notebook-recent-folders")),
+    ] {
+        if let Some((first, _)) = rows.first() {
+            let h = crate::app::workspace::notebook::SECTION_H;
+            let heading = Rect::new(first.x, first.y - h, first.w, h);
+            ui_text_small(frame, app, first.x + 8.0, heading, title, p.text_dim, clip);
+        }
     }
-
+    for &(row, index) in &nav.open_tabs {
+        let Some(doc) = app.editor.tabs().get(index) else {
+            continue;
+        };
+        let selected = app.editor.active == Some(index);
+        draw_button(frame, p, row, clip, app.shell_hovered(row, clip), selected);
+        let name = doc.name();
+        draw_file_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
+        let x = row.x + 32.0;
+        let room = (row.right() - x - 9.0).max(0.0);
+        let label = Rect::new(x, row.y, room, row.h);
+        let parent = doc.path.as_deref().and_then(std::path::Path::parent);
+        draw_location_label(app, frame, label, &name, parent, row);
+    }
     for &(row, i) in &nav.recent {
         let Some(path) = app.state.recent.get(i) else {
             continue;
         };
-        let hovered = app.shell_hovered(row, clip);
-        draw_button(frame, p, row, clip, hovered, false);
-        let name = app.recent_title(path);
-        let dot_color = p
-            .project_badge(&name, app.state.badge_color(path))
-            .background;
-        let dot = Rect::new(row.x + 10.0, (center(row).1 - 3.5).round(), 7.0, 7.0);
-        frame.rect_clipped(dot, dot_color, 3.5, row);
-        let name = ellipsize(frame, &name, app.fonts.ui, (row.w - 30.0).max(0.0));
-        let color = if hovered { p.text } else { p.text_muted };
-        ui_text(frame, app, row.x + 25.0, row, &name, color, row);
+        draw_button(frame, p, row, clip, app.shell_hovered(row, clip), false);
+        let name = app.workspace_name(path);
+        draw_folder_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
+        let name = ellipsize(frame, &name, app.fonts.ui, (row.w - 40.0).max(0.0));
+        ui_text(frame, app, row.x + 32.0, row, &name, p.text, row);
     }
-    let more = nav.more;
-    let more_hovered = app.shell_hovered(more, clip);
-    draw_button(frame, p, more, clip, more_hovered, false);
-    icons::more(frame, (more.x + 13.0, center(more).1), p.text_muted, more);
-    ui_text(
-        frame,
-        app,
-        more.x + 25.0,
-        more,
-        t!("workspace-notebook-more-folders"),
-        if more_hovered { p.text } else { p.text_muted },
-        more,
-    );
 }

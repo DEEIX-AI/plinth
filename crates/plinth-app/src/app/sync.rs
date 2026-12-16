@@ -265,9 +265,6 @@ impl App {
         if let Some(ws) = self.editor.workspace.as_mut() {
             ws.refresh();
         }
-        if self.library_shown() {
-            self.refresh_library();
-        }
         self.request_redraw();
     }
 

@@ -1,4 +1,4 @@
-//! 开始页的操作和最近目录。
+//! 开始页的操作和最近项目。
 
 use plinth_i18n::t;
 use plinth_render::{Faux, FontKind, Frame, Rect};
@@ -6,20 +6,10 @@ use plinth_render::{Faux, FontKind, Frame, Rect};
 use super::*;
 use crate::app::StartAction;
 
-/// 内容列的宽度（逻辑像素）。
-const WIDTH: f32 = 520.0;
-/// 品牌头部的高度与间距（逻辑像素）。
+const WIDTH: f32 = 404.0;
 const HEADER_H: f32 = 44.0;
-const HEADER_GAP: f32 = 26.0;
-/// 快捷操作每行的高度（逻辑像素）。
-const ACTION_ROW: f32 = 36.0;
-/// 「开始」与「最近」两段之间的留白（逻辑像素）。
-const SECTION_GAP: f32 = 24.0;
-/// 最近目录列表每行的高度（逻辑像素）。
-const RECENT_ROW: f32 = 38.0;
-/// 小标题的高度（逻辑像素）。
-const SECTION_TITLE: f32 = 24.0;
-/// 最近列表最多显示的目录数（个）。
+const SECTION_TITLE: f32 = 26.0;
+const RECENT_ROW: f32 = 46.0;
 const MAX_SHOWN: usize = 8;
 
 /// 应用主图标 SVG，启动页仅在首次绘制时按 128×128 栅格化并复用。
@@ -31,83 +21,79 @@ fn app_icon() -> Option<&'static plinth_preview::image::Pixels> {
     ICON.as_ref()
 }
 
-/// 「开始」一段的操作：操作、用于显示快捷键的键位表动作；行上的文字见 [`action_label`]。
-///
-/// 只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项。
-const ACTIONS: &[(StartAction, Action)] = if cfg!(target_os = "macos") {
-    &[
-        (StartAction::Settings, Action::Settings),
-        (StartAction::NewFile, Action::NewFile),
-        (StartAction::Open, Action::OpenFile),
+fn actions() -> [(StartAction, Action, &'static str); 4] {
+    [
+        (
+            StartAction::QuickOpen,
+            Action::QuickOpen,
+            t!("workspace-start-quick-open"),
+        ),
+        (
+            StartAction::NewFile,
+            Action::NewFile,
+            t!("workspace-start-new-file"),
+        ),
+        (
+            StartAction::OpenFolder,
+            Action::OpenFolder,
+            t!("workspace-start-open-folder"),
+        ),
+        (
+            StartAction::Settings,
+            Action::Settings,
+            t!("workspace-start-settings"),
+        ),
     ]
-} else {
-    &[
-        (StartAction::Settings, Action::Settings),
-        (StartAction::NewFile, Action::NewFile),
-        (StartAction::Open, Action::OpenFile),
-        (StartAction::OpenFolder, Action::OpenFolder),
-    ]
-};
-
-/// 返回「开始」一段要显示的操作。
-fn actions() -> &'static [(StartAction, Action)] {
-    ACTIONS
 }
 
-/// 返回「开始」一段中操作 `action` 所在按钮上的文字。
-fn action_label(action: StartAction) -> &'static str {
-    match action {
-        StartAction::Settings => t!("workspace-start-settings"),
-        StartAction::NewFile => t!("workspace-start-new-file"),
-        StartAction::OpenFolder => t!("workspace-start-open-folder"),
-        _ if cfg!(target_os = "macos") => t!("workspace-start-open"),
-        _ => t!("workspace-start-open-file"),
-    }
-}
-
-/// 绘制开始页，并登记各操作行和最近目录行的点击区域。
+/// 只预留一行最近项目的高度，展开和折叠时上方按钮不移动。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let editor = app.layout.editor;
-    let recent = app.state.recent.len().min(MAX_SHOWN);
-
-    let actions_h = SECTION_TITLE + actions().len() as f32 * ACTION_ROW;
-    let recent_h = if recent > 0 {
-        SECTION_GAP + SECTION_TITLE + recent as f32 * RECENT_ROW
+    let width = (editor.w - 40.0).clamp(0.0, WIDTH);
+    if width == 0.0 {
+        return;
+    }
+    let compact = editor.h < 350.0;
+    let row_h = if compact { 28.0 } else { 34.0 };
+    let quick_h = row_h + 6.0;
+    let gap = if compact { 8.0 } else { 18.0 };
+    let actions = actions();
+    let actions_h = quick_h + gap + (actions.len() - 1) as f32 * row_h;
+    let show_recent = app.config.remember_recent_files != Some(false);
+    let recent_h = if show_recent {
+        gap + SECTION_TITLE + RECENT_ROW
     } else {
         0.0
     };
-    let total = HEADER_H + HEADER_GAP + actions_h + recent_h;
-    let w = WIDTH.min(editor.w - 64.0).max(0.0);
-    let x = (editor.x + (editor.w - w) / 2.0).round();
-    let mut y = (editor.y + ((editor.h - total) / 2.0 - 16.0).max(20.0)).round();
-
-    draw_brand_header(app, frame, x, y, w, editor);
-    y += HEADER_H + HEADER_GAP;
-
-    y = draw_actions(app, frame, x, y, w, editor);
-
-    if recent > 0 {
-        draw_recent(app, frame, x, y, w, recent, editor);
+    let header_h = HEADER_H + if compact { 10.0 } else { 26.0 };
+    let show_brand = editor.h >= actions_h + recent_h + header_h + 8.0;
+    let height = actions_h + recent_h + if show_brand { header_h } else { 0.0 };
+    let x = (editor.x + (editor.w - width) * 0.5).round();
+    let mut y = (editor.y + ((editor.h - height) * 0.40).max(4.0)).round();
+    if show_brand {
+        draw_brand_header(app, frame, x + 6.0, y, width - 6.0, editor);
+        y += header_h;
     }
-}
 
-fn draw_actions(app: &mut App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, clip: Rect) -> f32 {
     let p = &app.palette;
-    let mut y = section_title(app, frame, t!("workspace-start-section-start"), x, y, w);
-    let actions = actions();
-    if actions.is_empty() || w <= 0.0 {
-        return y;
-    }
-
-    let bleed = 10.0_f32.min((x - clip.x - 4.0).max(0.0));
-    for &(action, key) in actions {
-        let row = Rect::new(x - bleed, y, w + bleed * 2.0, ACTION_ROW);
-        let hovered = app.shell_hovered(row, clip);
-        if hovered {
-            frame.rect_clipped(row, p.hover_fill(), 8.0, clip);
+    for (action, key, label) in actions {
+        let quick = action == StartAction::QuickOpen;
+        let row = Rect::new(x, y, width, if quick { quick_h } else { row_h });
+        let hovered = app.shell_hovered(row, editor);
+        if quick {
+            let tint = if hovered { 0.09 } else { 0.045 };
+            frame.rect_clipped(row, p.text.alpha(tint), 11.0, editor);
+            let outline = icons::rounded_outline(row.x, row.y, row.w, row.h, 11.0);
+            frame.stroke(
+                &outline,
+                1.0,
+                p.text.alpha(if hovered { 0.12 } else { 0.06 }),
+                editor,
+            );
+        } else if hovered {
+            frame.rect_clipped(row, p.hover_fill(), 8.0, editor);
         }
-
-        let icon_box = Rect::new(x, y, 16.0, ACTION_ROW);
+        let icon_box = Rect::new(x + 12.0, y, 16.0, row.h);
         action_icon(
             app,
             frame,
@@ -115,105 +101,143 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, cl
             icon_box,
             if hovered { p.text } else { p.text_muted },
         );
-
-        let text_x = x + 24.0;
-        let label_room = if let Some(shortcut) = keymap::shortcut(key) {
-            let sw = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut);
-            let sx = x + w - sw;
-            if sx >= text_x + 48.0 {
-                ui_text_small(frame, app, sx, row, &shortcut, p.text_dim, clip);
-                (sx - 12.0 - text_x).max(0.0)
-            } else {
-                (w - 24.0).max(0.0)
+        let text_x = x + 38.0;
+        let mut right = row.right() - 12.0;
+        if let Some(shortcut) = keymap::shortcut(key) {
+            let key_width = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut) + 14.0;
+            if right - text_x >= key_width + 68.0 {
+                crate::view::editor::draw_keycap(
+                    app,
+                    frame,
+                    row.inset(12.0, 0.0),
+                    &shortcut,
+                    editor,
+                );
+                right -= key_width + 12.0;
             }
-        } else {
-            (w - 24.0).max(0.0)
-        };
-
-        let shown_label = ellipsize(frame, action_label(action), app.fonts.ui, label_room);
-        ui_text(frame, app, text_x, row, &shown_label, p.text, clip);
-
-        app.hits.start.push((row, action));
-        y += ACTION_ROW;
+        }
+        let title = ellipsize(frame, label, app.fonts.ui, (right - text_x).max(0.0));
+        ui_text(frame, app, text_x, row, &title, p.text, editor);
+        app.hits.start.push((row.intersect(editor), action));
+        y = row.bottom() + if quick { gap } else { 0.0 };
     }
-
-    y
+    if show_recent {
+        draw_recent(app, frame, x, y + gap, width, editor);
+    }
 }
 
-fn draw_recent(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    x: f32,
-    mut y: f32,
-    w: f32,
-    recent: usize,
-    editor: Rect,
-) {
+fn draw_recent(app: &mut App, frame: &mut Frame<'_>, x: f32, mut y: f32, w: f32, editor: Rect) {
     let p = &app.palette;
-    y += SECTION_GAP;
-    y = section_title(app, frame, t!("workspace-start-section-recent"), x, y, w);
-
-    let parents = crate::app::parents(&app.state.recent);
-    let bleed = 10.0_f32.min((x - editor.x - 4.0).max(0.0));
-    for index in 0..recent {
-        let row = Rect::new(x - bleed, y, w + bleed * 2.0, RECENT_ROW);
-        let open = StartAction::Recent(index);
-        let forget = StartAction::Forget(index);
+    let expanded = app.history.start_recent_expanded;
+    let heading = Rect::new(x, y, w, SECTION_TITLE);
+    let ink = if app.shell_hovered(heading, editor) {
+        p.text_muted
+    } else {
+        p.text_dim
+    };
+    let direction = if expanded {
+        icons::Direction::Down
+    } else {
+        icons::Direction::Right
+    };
+    icons::chevron(
+        frame,
+        (x + 13.0, y + SECTION_TITLE * 0.5),
+        5.0,
+        direction,
+        ink,
+        editor,
+    );
+    ui_text_small(
+        frame,
+        app,
+        x + 25.0,
+        heading,
+        t!("workspace-start-section-recent"),
+        ink,
+        editor,
+    );
+    app.hits
+        .start
+        .push((heading.intersect(editor), StartAction::ToggleRecent));
+    if !expanded {
+        return;
+    }
+    y += SECTION_TITLE;
+    let limit = ((editor.bottom() - y) / RECENT_ROW).floor().max(0.0) as usize;
+    let limit = limit.min(MAX_SHOWN);
+    // 同时有文件和文件夹时给两者留位置，跳过当前打开的工作区。
+    let folders = app
+        .state
+        .recent
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| Some(path.as_path()) != app.editor.root())
+        .take(limit)
+        .map(|(i, path)| (StartAction::Recent(i), path.as_path()));
+    let reserved = folders.clone().take(limit / 2).count();
+    let files = app
+        .recent_file_paths()
+        .take(limit - reserved)
+        .enumerate()
+        .map(|(i, path)| (StartAction::RecentFile(i), path));
+    let mut entries = files.chain(folders).take(limit).peekable();
+    if entries.peek().is_none() {
+        ui_text_small(
+            frame,
+            app,
+            x + 25.0,
+            Rect::new(x, y, w, RECENT_ROW),
+            t!("workspace-start-empty"),
+            p.text_dim,
+            editor,
+        );
+        return;
+    }
+    let mut hits = Vec::with_capacity(limit + reserved);
+    for (open, path) in entries {
+        let row = Rect::new(x, y, w, RECENT_ROW);
         let hovered = app.shell_hovered(row, editor);
         if hovered {
             frame.rect_clipped(row, p.hover_fill(), 8.0, editor);
         }
-
-        let folder = app.state.recent[index].clone();
-        let name = app.recent_title(&folder);
-
-        let icon_color = if hovered { p.text } else { p.text_muted };
-        let icon_at = (x, (y + (RECENT_ROW - 12.0) / 2.0).round());
-        if app.recent_group(&folder).is_some() {
-            icons::folders(frame, icon_at, icon_color, editor);
-        } else {
-            icons::folder(frame, icon_at, true, icon_color, editor);
-        }
-
-        // ✕ 只在悬停时显示，但其位置始终预留，名称和路径不会因 ✕ 出现而移动。
+        let name = app.workspace_name(path);
+        let at = (x + 12.0, center(row).1);
+        let mut right = row.right() - 12.0;
         let close = Rect::new(
-            x + w - BUTTON_SMALL,
-            y + (RECENT_ROW - BUTTON_SMALL) / 2.0,
+            right - BUTTON_SMALL,
+            center(row).1 - BUTTON_SMALL * 0.5,
             BUTTON_SMALL,
             BUTTON_SMALL,
         );
-        let text_x = x + 24.0;
-        let room = (close.x - 10.0 - text_x).max(0.0);
-        let name = ellipsize(frame, &name, app.fonts.ui, room);
-        let end = ui_text(frame, app, text_x, row, &name, p.text, editor);
-
-        // 上级目录右对齐贴在移除按钮左侧（用户主目录缩写为 `~`），放不下时截短，同名目录保留区分彼此的部分。
-        let room = close.x - 10.0 - (end + 14.0);
-        if let Some(parent) = parents.get(index).filter(|p| !p.text.is_empty())
-            && room > 40.0
-        {
-            let parent = fit_parent(frame, parent, app.fonts.ui_small, room);
-            let pw = frame.measure(FontKind::Ui, app.fonts.ui_small, &parent);
-            let px = (close.x - 10.0 - pw).max(end + 14.0);
-            ui_text_small(frame, app, px, row, &parent, p.text_dim, editor);
+        if matches!(open, StartAction::RecentFile(_)) {
+            draw_file_icon(frame, app, at, &name, editor);
+        } else {
+            draw_folder_icon(frame, app, at, &name, editor);
+            right = close.x - 8.0;
         }
-
-        if hovered {
-            draw_cpui_close_button(
-                app,
-                frame,
-                close,
-                6.5,
-                editor,
-                app.shell_ui_input_in(editor),
-            );
+        let text_x = x + 38.0;
+        let room = (right - text_x).max(0.0);
+        let label = Rect::new(text_x, y, room, row.h);
+        draw_location_label(app, frame, label, &name, path.parent(), editor);
+        if let StartAction::Recent(index) = open {
+            if hovered {
+                draw_cpui_close_button(
+                    app,
+                    frame,
+                    close,
+                    6.5,
+                    editor,
+                    app.shell_ui_input_in(editor),
+                );
+            }
+            // ✕ 的命中区域排在整行之前。
+            hits.push((close, StartAction::Forget(index)));
         }
-
-        // ✕ 的命中区域排在整行之前：二者都包含鼠标时，先匹配到的是 ✕。
-        app.hits.start.push((close, forget));
-        app.hits.start.push((row, open));
+        hits.push((row, open));
         y += RECENT_ROW;
     }
+    app.hits.start.extend(hits);
 }
 
 pub(in crate::view) fn draw_app_icon(frame: &mut Frame<'_>, tile: Rect, clip: Rect) {
@@ -261,21 +285,6 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
     ui_text_small(frame, app, text_x, sub_row, &version, p.text_dim, clip);
 }
 
-fn section_title(app: &App, frame: &mut Frame<'_>, text: &str, x: f32, y: f32, w: f32) -> f32 {
-    let rect = Rect::new(x, y, w, SECTION_TITLE);
-    let p = &app.palette;
-    ui_text_small(
-        frame,
-        app,
-        rect.x,
-        rect,
-        text,
-        p.text_dim,
-        app.layout.editor,
-    );
-    y + SECTION_TITLE
-}
-
 /// 绘制快捷操作按钮左侧的图标。
 fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect, color: Color) {
     let (cx, cy) = (row.x + row.w / 2.0, row.y + row.h / 2.0);
@@ -284,12 +293,11 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect,
     match action {
         StartAction::Settings => icons::gear(frame, (cx, cy), color, clip),
         StartAction::NewFile => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, clip),
-        StartAction::Open if !cfg!(target_os = "macos") => {
-            icons::files(frame, (cx, cy), 1.0, color, clip);
-        }
-        StartAction::Open | StartAction::OpenFolder => {
-            icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, clip);
-        }
-        StartAction::Recent(_) | StartAction::Forget(_) => {}
+        StartAction::QuickOpen => icons::search(frame, (cx, cy), 1.0, color, clip),
+        StartAction::OpenFolder => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, clip),
+        StartAction::Recent(_)
+        | StartAction::Forget(_)
+        | StartAction::RecentFile(_)
+        | StartAction::ToggleRecent => {}
     }
 }

@@ -89,9 +89,9 @@ fn collect_writing_groups(
     frame: &mut Frame<'_>,
     size: f32,
 ) -> (Vec<WritingItem>, Vec<WritingItem>) {
-    let active_path = (!app.library_shown())
-        .then(|| app.editor.active())
-        .flatten()
+    let active_path = app
+        .editor
+        .active()
         .filter(|d| !d.is_pending())
         .and_then(|d| d.path.as_deref())
         .map(std::path::Path::to_path_buf);
@@ -99,7 +99,7 @@ fn collect_writing_groups(
     if active_path
         .as_deref()
         .is_some_and(plinth_preview::markdown::is_markdown)
-        && app.library_root().is_some()
+        && app.editor.root().is_some()
     {
         app.ensure_note_links();
     }
@@ -109,9 +109,7 @@ fn collect_writing_groups(
         .then(|| app.active_heading_summary())
         .flatten();
     let spell_issues = app.active_spell_issue_count();
-    let active_doc = (!app.library_shown())
-        .then(|| app.editor.active())
-        .flatten();
+    let active_doc = app.editor.active();
     let picture_entries = picture_status_entries(active_doc);
     let pdf_entries = pdf_status_entries(app);
 
@@ -518,40 +516,6 @@ fn collect_writing_groups(
                 &mut right, frame, key, None, text, item, 12, 0, false, false,
             );
         }
-    } else if app.library_shown() {
-        let cards = &app.library.cards;
-        let folders = cards
-            .iter()
-            .filter(|card| {
-                matches!(
-                    card.content,
-                    crate::app::workspace::library::CardContent::Folder(_)
-                )
-            })
-            .count();
-        let notes = cards.len() - folders;
-        let label = match (folders, notes) {
-            (f, n) if f > 0 && n > 0 => format!(
-                "{} · {}",
-                t!("workspace-status-library-folders", count = f),
-                t!("workspace-status-library-notes", count = n),
-            ),
-            (_, n) if n > 0 => t!("workspace-status-library-notes", count = n),
-            (f, _) if f > 0 => t!("workspace-status-library-folders", count = f),
-            _ => t!("workspace-breadcrumb-empty").to_owned(),
-        };
-        push_item(
-            &mut right,
-            frame,
-            StatusKey::WorkspaceInfo,
-            None,
-            label,
-            None,
-            99,
-            0,
-            false,
-            false,
-        );
     } else if active_doc.is_none() {
         push_item(
             &mut right,

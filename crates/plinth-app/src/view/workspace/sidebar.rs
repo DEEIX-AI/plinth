@@ -46,7 +46,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     if app.writing_workspace() {
-        if app.library_root().is_none() {
+        if app.editor.root().is_none() {
             super::notebook::draw_top_tools(app, frame);
             super::notebook::draw_empty_sidebar(app, frame);
             return;
@@ -66,7 +66,6 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     draw_project_header(app, frame);
-    super::library::draw_home_button(app, frame);
     if app.layout.tree.h > 0.0 {
         draw_tree(app, frame);
     }

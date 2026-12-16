@@ -109,14 +109,8 @@ impl App {
                 if dirty {
                     self.request_close(crate::app::CloseRequest::Tabs(vec![id]));
                 } else {
-                    let reopen_home = self.writing_workspace()
-                        && self.library_root().is_some()
-                        && self
-                            .editor
-                            .document(id)
-                            .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library));
                     self.close_documents(&[id]);
-                    if reopen_home && self.editor.documents.is_empty() {
+                    if self.editor.documents.is_empty() {
                         self.ensure_default_home_tab();
                         self.relayout();
                     }
@@ -214,9 +208,6 @@ impl App {
         }
         let copy_name = plinth_editor::display_name(&copy_path).into_owned();
         self.files_created(vec![copy_path]);
-        if self.library_shown() {
-            self.refresh_library();
-        }
         self.take_disk_version_with(id, Some(copy_name));
     }
 

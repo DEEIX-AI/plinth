@@ -136,7 +136,6 @@ impl App {
     pub(crate) fn markdown_outline_eligible(&self) -> bool {
         self.config.outline != Some(false)
             && !self.settings.standalone
-            && !self.library_shown()
             && self.active_is_markdown()
             && self.editor.active().is_some_and(|d| {
                 d.reading.is_none() && d.diff.is_none() && !d.is_large() && d.edits_text()
