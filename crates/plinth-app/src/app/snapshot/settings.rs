@@ -189,6 +189,8 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
 
 #[test]
 fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
+    use crate::app::lifecycle::placement::{MIN_HEIGHT, MIN_WIDTH};
+
     let dir = search_folder("narrow-window-sidebar-sheet");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.md"), "# Note\n").unwrap();
@@ -204,12 +206,13 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     assert!(!app.panels.sidebar.visible);
     assert!(!app.panels.sidebar.peek);
 
-    // Resize below SIDEBAR_AUTO_HIDE_WIDTH (720 px): sidebar stays collapsed; hover still does not open it.
+    // At the minimum window size, the sidebar stays collapsed until opened explicitly.
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.frame.renderer = Some(
-        plinth_render::Renderer::offscreen(560.0, 720.0, SCALE, app.palette.frame_bg, None, None)
-            .unwrap(),
+    app.frame.renderer.as_mut().unwrap().resize_offscreen(
+        MIN_WIDTH as f32,
+        MIN_HEIGHT as f32,
+        SCALE,
     );
     app.relayout();
     app.panels.sidebar.motion = None;
@@ -231,9 +234,13 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     paint(&mut app);
     assert!(app.panels.sidebar.peek);
     assert!(!app.panels.sidebar.visible);
+    let sheet = app.layout.sidebar;
+    assert_eq!(sheet.w, app.panels.sidebar.width.round());
+    assert_eq!(sheet, sheet.intersect(app.layout.window));
 
     // Clicking outside the sheet dismisses it cleanly.
-    click(&mut app, (440.0, 220.0));
+    let outside_x = (sheet.right() + app.layout.window.right()) * 0.5;
+    click(&mut app, (outside_x, sheet.y + sheet.h * 0.5));
     assert!(!app.panels.sidebar.peek);
 
     // Re-opening sheet and pressing Escape dismisses it cleanly too.

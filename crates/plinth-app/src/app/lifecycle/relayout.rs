@@ -182,7 +182,8 @@ impl App {
                 let sheet_x = CARD_MARGIN;
                 let sheet_top = self.layout.top_bar.bottom().max(TOP_BAR_END) + 4.0;
                 let sheet_bottom = (h - 12.0).max(sheet_top + 120.0).min(h - 4.0);
-                let sheet_w = self.layout.sidebar.w.min((w - sheet_x * 2.0).max(160.0));
+                // 浮动侧栏不占正文宽度，可以沿用用户设置的侧栏宽度。
+                let sheet_w = panel.round().min((w - sheet_x * 2.0).max(0.0));
                 let sheet_h = (sheet_bottom - sheet_top).max(0.0);
                 self.layout.sidebar = Rect::new(sheet_x, sheet_top, sheet_w, sheet_h);
                 self.layout.sidebar_header = Rect::new(sheet_x, sheet_top, sheet_w, SIDEBAR_HEADER);
