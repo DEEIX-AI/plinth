@@ -544,6 +544,7 @@ impl Setting {
             | Setting::TabStyle
             | Setting::IconStyle
             | Setting::FileIcons
+            | Setting::FilesVisibility
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -672,7 +673,6 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
-            | Setting::FilesVisibility
             | Setting::FileIconThemes
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
@@ -820,16 +820,6 @@ pub fn default_eol_label(choice: plinth_config::DefaultEol) -> &'static str {
     match choice {
         Lf => t!("settings-default-eol-lf"),
         CrLf => t!("settings-default-eol-crlf"),
-    }
-}
-
-/// 返回「文件树可见性」选项 `choice` 的显示文字。
-pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'static str {
-    use plinth_config::FileTreeVisibility::{All, Custom, SupportedOnly};
-    match choice {
-        All => t!("settings-files-visibility-all"),
-        SupportedOnly => t!("settings-files-visibility-supported"),
-        Custom => t!("settings-files-visibility-custom"),
     }
 }
 

@@ -354,11 +354,7 @@ impl WritingPreview {
                 let (i, age, next, _) = steps(sample.stages());
                 let motion = match sample {
                     _ if i == 0 => 0,
-                    WorkspaceSample::Filter { typing: true, .. }
-                        if i <= WorkspaceSample::RULE.len() =>
-                    {
-                        0
-                    }
+                    WorkspaceSample::Filter { .. } if i <= WorkspaceSample::RULE.len() => 0,
                     WorkspaceSample::Menu if i == 2 => 0,
                     WorkspaceSample::Menu => GLIDE_MS,
                     WorkspaceSample::Outline if i < 4 => GLIDE_MS,
@@ -917,7 +913,10 @@ mod tests {
             }
             let parsed = parse(page.source);
             if setting == MarkdownMathEnabled {
-                assert!(matches!(parsed.blocks.as_slice(), [Block::Math(..)]));
+                assert!(matches!(
+                    parsed.blocks.as_slice(),
+                    [Block::Paragraph(_), Block::Math(..)]
+                ));
                 continue;
             }
             if setting == MarkdownExtCallouts {

@@ -809,6 +809,11 @@ const TAB_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tab-style-pill"),
 ];
 
+const FILE_VISIBILITY_LABELS: [Label; 3] = [
+    || t!("settings-files-visibility-all"),
+    || t!("settings-files-visibility-supported"),
+    || t!("settings-files-visibility-custom"),
+];
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tree-menu-style-note-first"),
     || t!("settings-tree-menu-style-file-explorer"),
@@ -992,6 +997,7 @@ impl Setting {
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
             Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),

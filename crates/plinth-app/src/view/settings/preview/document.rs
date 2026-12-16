@@ -55,7 +55,7 @@ pub(super) fn prepare(
         return None;
     }
     let options = BlockLayoutOptions {
-        math_left_align: page.setting == Setting::MarkdownMathAlign
+        math_left_align: page.setting == Setting::MarkdownMathEnabled
             && app.markdown_math_align() == plinth_config::MathAlign::Left,
         ..Default::default()
     };
@@ -70,7 +70,7 @@ pub(super) fn prepare(
             cx.first_line_indent = indent;
             env.allow_first_line_indent = true;
         }
-        cx.line_numbers = page.code;
+        cx.line_numbers = page.code && app.markdown_code_line_numbers_on();
         cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
         // 开合两种状态各排版一次，展开时只移动视口。
         let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {

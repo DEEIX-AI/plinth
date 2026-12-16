@@ -3,7 +3,7 @@ use super::*;
 use crate::app::settings::preview::WorkspaceSample;
 use crate::icons::UiIcon;
 use crate::view::popup_menu;
-use plinth_config::{FileTreeSortOrder, FileTreeVisibility, TreeMenuStyle, UiDensity};
+use plinth_config::TreeMenuStyle;
 
 /// 正文列固定，只有跳转时才垂直滚动。停靠不推移正文。
 fn outline(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
@@ -116,12 +116,9 @@ pub(super) fn draw(
         WorkspaceSample::Outline => outline(app, frame, area, m),
         WorkspaceSample::Menu => menu(app, frame, area, m),
         WorkspaceSample::Filter {
-            mode,
-            typing,
             visible,
-        } => filter(app, frame, area, m, (*mode, *typing, visible)),
-        WorkspaceSample::Sort { order, positions } => sort(app, frame, area, m, *order, positions),
-        WorkspaceSample::Density => density(app, frame, area, m),
+            supported_only,
+        } => filter(app, frame, area, m, visible, *supported_only),
         WorkspaceSample::Tabs => window::tabs(app, frame, area, m),
         WorkspaceSample::Layout => window::layout(app, frame, area, m),
     });
@@ -129,146 +126,9 @@ pub(super) fn draw(
 
 fn file_row(app: &App, frame: &mut Frame<'_>, row: Rect, name: &str, icon: UiIcon) {
     let p = &app.palette;
-    let ink = if icon == UiIcon::FolderOpen {
-        p.accent
-    } else {
-        p.text_muted
-    };
+    let ink = p.text_muted;
     icons::ui(frame, icon, (row.x + 12.0, center(row).1), 15.0, ink, row);
     ui_text(frame, app, row.x + 27.0, row, name, p.text, row);
-}
-
-fn density(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
-    let compact = app.config.ui_sidebar_density == Some(UiDensity::Compact);
-    let t = m.slide(1);
-    let other = app.tree_row_height_for_density(!compact);
-    let h = other + (app.tree_row_height() - other) * t;
-    let p = &app.palette;
-    for (i, text) in [
-        t!("settings-demo-tree-root"),
-        t!("settings-demo-tree-note"),
-        t!("settings-demo-shore"),
-        t!("settings-demo-tree-map"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let row = Rect::new(area.x, area.y + 2.0 + i as f32 * h, area.w, h);
-        if i == 0 {
-            icons::chevron(
-                frame,
-                (row.x + 6.0, center(row).1),
-                7.0,
-                Direction::Down,
-                p.text_muted,
-                row,
-            );
-        }
-        if i == 2 {
-            frame.rect_clipped(row.inset(0.0, 1.0), p.accent.alpha(0.11), 5.0, area);
-        }
-        let indent = if i == 0 { 14.0 } else { 32.0 };
-        let icon = if i == 0 {
-            UiIcon::FolderOpen
-        } else {
-            UiIcon::FileText
-        };
-        file_row(
-            app,
-            frame,
-            Rect::new(row.x + indent, row.y, row.w - indent, row.h),
-            text,
-            icon,
-        );
-    }
-}
-
-fn caption(app: &App, frame: &mut Frame<'_>, area: Rect, text: &str, icon: UiIcon) {
-    let p = &app.palette;
-    let row = Rect::new(area.x, area.y, area.w, 25.0);
-    icons::ui(
-        frame,
-        icon,
-        (row.x + 11.0, center(row).1),
-        14.0,
-        p.text_muted,
-        row,
-    );
-    label(
-        frame,
-        app,
-        app.fonts.ui_small,
-        (row.x + 26.0, row),
-        text,
-        p.text_muted,
-        row,
-    );
-    frame.rect_clipped(
-        Rect::new(row.x + 3.0, row.bottom() + 1.0, row.w - 6.0, 1.0),
-        p.separator,
-        0.0,
-        area,
-    );
-}
-
-/// 只抬起走得最远的那一行，其他行从它下方补位。交叉时文字始终有独立底色。
-fn sort(
-    app: &App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    m: &Moment,
-    order: FileTreeSortOrder,
-    positions: &[usize; 3],
-) {
-    use FileTreeSortOrder::*;
-    let p = &app.palette;
-    let icon = if order == NameAsc {
-        UiIcon::ArrowUp
-    } else {
-        UiIcon::ArrowDown
-    };
-    caption(
-        app,
-        frame,
-        area,
-        crate::layout::file_tree_sort_order_label(order),
-        icon,
-    );
-    let t = m.slide(1);
-    let raised = (0..3usize)
-        .max_by_key(|&i| positions[i].abs_diff(i))
-        .unwrap_or_default();
-    let lift = 4.0 * t * (1.0 - t);
-    for i in (0..3).filter(|&i| i != raised).chain([raised]) {
-        let (name, created, modified) = WorkspaceSample::NOTES[i];
-        let dy = i as f32 * (1.0 - t) + positions[i] as f32 * t;
-        let shift = if i == raised { 7.0 * lift } else { 0.0 };
-        let row = Rect::new(
-            area.x + shift,
-            area.y + 32.0 + dy * 29.0,
-            area.w - 8.0,
-            28.0,
-        );
-        if shift > 0.0 {
-            frame.rounded(row, p.popup_bg, 5.0);
-            frame.rounded(row, p.accent.alpha(0.12 * lift), 5.0);
-        }
-        file_row(app, frame, row, name, UiIcon::FileText);
-        let time = match order {
-            ModifiedDesc => modified,
-            CreatedDesc => created,
-            _ => continue,
-        };
-        label(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (row.right() - 45.0, row),
-            time,
-            p.text_muted,
-            row,
-        );
-    }
 }
 
 fn filter(
@@ -276,59 +136,56 @@ fn filter(
     frame: &mut Frame<'_>,
     area: Rect,
     m: &Moment,
-    (mode, typing, visible): (FileTreeVisibility, bool, &[bool; 4]),
+    visible: &[bool; 4],
+    supported_only: bool,
 ) {
     let p = &app.palette;
     let rule = WorkspaceSample::RULE;
-    let custom = mode == FileTreeVisibility::Custom;
-    if typing {
-        let field = Rect::new(area.x + 1.0, area.y + 2.0, area.w - 2.0, 29.0);
-        frame.rounded(field, p.editor_bg, 6.0);
-        frame.stroke_rounded(field, 6.0, StrokeStyle::new(1.0), p.accent.alpha(0.6), area);
-        let n = m.index.min(rule.len());
-        let x = frame.text(
-            FontKind::Mono,
-            app.fonts.ui,
-            field.x + 10.0,
-            ui_baseline(app, field, app.fonts.ui),
-            &rule[..n],
-            p.text,
-            field,
-        );
-        if n == m.index {
-            caret(app, frame, x, center(field).1, 16.0, field);
-        }
+    let mode = if supported_only {
+        t!("settings-files-visibility-supported")
     } else {
-        caption(
-            app,
-            frame,
-            area,
-            crate::layout::files_visibility_label(mode),
-            UiIcon::List,
-        );
-        if custom {
-            let row = Rect::new(area.right() - 55.0, area.y, 55.0, 25.0);
-            frame.text(
-                FontKind::Mono,
-                app.fonts.ui_small,
-                row.x,
-                ui_baseline(app, row, app.fonts.ui_small),
-                rule,
-                p.accent,
-                row,
-            );
-        }
+        t!("settings-files-visibility-custom")
+    };
+    let size = app.fonts.ui_small;
+    let w = frame.measure(FontKind::Ui, size, mode) + 12.0;
+    let y_offset = if supported_only { 12.0 } else { 0.0 };
+    let field = Rect::new(area.x + 1.0, area.y + 2.0 + y_offset, area.w - 2.0, 29.0);
+    frame.rounded(field, p.editor_bg, 6.0);
+    frame.stroke_rounded(field, 6.0, StrokeStyle::new(1.0), p.accent.alpha(0.6), area);
+    let tag = Rect::new(field.right() - w - 5.0, field.y + 4.0, w, 21.0);
+    frame.rounded(tag, p.text.alpha(0.055), 4.0);
+    label(
+        frame,
+        app,
+        size,
+        (tag.x + 6.0, tag),
+        mode,
+        p.text_muted,
+        tag,
+    );
+    let n = m.index.min(rule.len());
+    let x = frame.text(
+        FontKind::Mono,
+        app.fonts.ui,
+        field.x + 10.0,
+        ui_baseline(app, field, app.fonts.ui),
+        &rule[..n],
+        p.text,
+        field,
+    );
+    if n == m.index {
+        caret(app, frame, x, center(field).1, 16.0, field);
     }
-    let all = mode == FileTreeVisibility::All;
-    let t = m.slide(if typing { rule.len() + 1 } else { 1 });
-    let mut y = area.y + 37.0;
+    let t = m.slide(rule.len() + 1);
+    let mut y = field.bottom() + 6.0;
     for (i, name) in WorkspaceSample::FILES.into_iter().enumerate() {
-        let reveal = if all && i == 2 {
-            t
-        } else if visible[i] {
-            1.0
-        } else {
+        if !visible[i] {
+            continue;
+        }
+        let reveal = if name.ends_with(&rule[1..]) {
             1.0 - t
+        } else {
+            1.0
         };
         let opacity = (reveal * 2.0 - 1.0).max(0.0);
         if opacity > 0.0 {

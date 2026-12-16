@@ -688,6 +688,12 @@ fn draw_row(
                         Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
                             t!("settings-workspace-image-folder-no-workspace")
                         }
+                        Setting::FilesExclude
+                            if app.config.files_visibility
+                                == Some(plinth_config::FileTreeVisibility::All) =>
+                        {
+                            t!("settings-files-exclude-paused")
+                        }
                         Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
                             t!("settings-workspace-config-no-folder")
                         }

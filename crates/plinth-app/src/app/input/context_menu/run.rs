@@ -350,13 +350,6 @@ impl App {
                     self.request_redraw();
                 }
             }
-            MenuTarget::FilesVisibility => {
-                if let MenuCommand::FilesVisibility(i) = command
-                    && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
-                {
-                    self.set_files_visibility(choice);
-                }
-            }
             MenuTarget::FileIconThemes => {
                 if let MenuCommand::FileIconTheme(i) = command {
                     self.choose_file_icons(i);

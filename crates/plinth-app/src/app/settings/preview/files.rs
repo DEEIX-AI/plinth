@@ -7,8 +7,7 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(crate) enum FileSample {
-    Compact,
-    Extensions([String; 3]),
+    Compact(String),
     Rename {
         before: String,
         after: String,
@@ -24,11 +23,14 @@ pub(crate) enum FileSample {
         context: &'static str,
         input: &'static str,
         output: String,
+        folder: Option<String>,
         setting: Setting,
     },
 }
 
 impl FileSample {
+    pub const FOLDER: &'static str = "assets/${filename}";
+
     pub fn asks(&self) -> bool {
         matches!(
             self,
@@ -47,19 +49,19 @@ impl FileSample {
             // 询问模式会自动按下主按钮，再展示确认后的结果。
             _ if self.asks() => &[0, 580, 1200, 1800, 2450, 2640],
             Self::Rename { .. } => &[0, 580, 1200, 1800],
-            Self::Compact | Self::Drop { .. } => &[0, 580, 1200],
+            Self::Compact(_) | Self::Drop { .. } => &[0, 580, 1200],
+            Self::Attachment {
+                folder: Some(_), ..
+            } => &[0, 900, 1690],
             _ => &[0, 1200],
         }
     }
 
     pub fn new(setting: Setting, config: &Config) -> Self {
         match setting {
-            Setting::CompactFolders => Self::Compact,
-            Setting::HideMarkdownExt => Self::Extensions([
-                format!("{}.md", t!("settings-demo-tree-note")),
-                format!("{}.md", t!("settings-demo-tree-child")),
-                format!("{}.pdf", t!("settings-demo-tree-map")),
-            ]),
+            Setting::CompactFolders => {
+                Self::Compact(format!("{}.md", t!("settings-demo-tree-note")))
+            }
             Setting::AutoUpdateLinksOnRename => {
                 let root = Path::new("notes");
                 let before = format!("{}.md", t!("settings-demo-rename"));
@@ -90,11 +92,6 @@ impl FileSample {
             _ => {
                 let doc = Path::new("Trip.md");
                 let (context, input, output) = match setting {
-                    Setting::ImageFolder => {
-                        let template = "assets/${filename}";
-                        let folder = paste::image_folder(doc, Some(template));
-                        ("Trip.md", template, folder.to_string_lossy().into_owned())
-                    }
                     Setting::ImageName => {
                         let template = "${filename}-${date}";
                         let name =
@@ -138,6 +135,11 @@ impl FileSample {
                     context,
                     input,
                     output,
+                    folder: (setting == Setting::ImageName).then(|| {
+                        paste::image_folder(doc, Some(Self::FOLDER))
+                            .to_string_lossy()
+                            .into_owned()
+                    }),
                     setting,
                 }
             }

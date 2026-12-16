@@ -16,7 +16,7 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     assert_eq!(app.config.markdown_tab_escape, Some(false));
     assert!(!app.switch_on(Setting::MarkdownTabEscape));
 
-    // Workspace toggles, segmented DefaultLineEnding, choice & exclude text field
+    // Workspace toggles, segmented controls and exclude text field
     app.settings_show_page(SettingsPage::Workspace);
     app.settings_scroll_setting_into_view(Setting::DefaultLineEnding);
     paint(&mut app);
@@ -52,16 +52,18 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
         vec!["*.rs".to_string(), "*.txt".to_string()]
     );
 
-    app.settings_open_menu(Setting::FilesVisibility);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().unwrap().target,
-        MenuTarget::FilesVisibility
-    );
-    app.run_menu_command(MenuCommand::FilesVisibility(1));
-    assert_eq!(
-        app.config.files_visibility,
-        Some(FileTreeVisibility::SupportedOnly)
-    );
+    let setting = Setting::FilesVisibility;
+    app.settings_scroll_setting_into_view(setting);
+    for (i, mode) in FileTreeVisibility::ALL.into_iter().enumerate() {
+        click_part(&mut app, SettingsPart::Segment(setting, i));
+        assert_eq!(app.config.files_visibility, Some(mode));
+        assert_eq!(app.segmented_index(setting), i);
+        let (supported, excludes) = app.effective_file_filters();
+        assert_eq!(supported, mode == FileTreeVisibility::SupportedOnly);
+        assert_eq!(excludes.is_empty(), mode == FileTreeVisibility::All);
+        assert_eq!(app.config.files_exclude, ["*.rs", "*.txt"]);
+        assert!(app.overlays.context_menu.is_none());
+    }
     assert!(!app.editor.workspace.as_ref().unwrap().rows().is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);

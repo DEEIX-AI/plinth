@@ -449,9 +449,6 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
-                .collect(),
             MenuTarget::FileIconThemes => (0..plinth_config::FileIcons::ALL.len()
                 + self.icon_pack_count())
                 .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
@@ -950,7 +947,6 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
-                | MenuTarget::FilesVisibility
                 | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
@@ -982,7 +978,6 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),

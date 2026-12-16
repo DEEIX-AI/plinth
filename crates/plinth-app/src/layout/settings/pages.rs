@@ -358,12 +358,17 @@ impl SettingsPage {
                     ],
                 ),
                 group(
-                    t!("settings-section-markdown-math-diagrams"),
+                    t!("settings-section-markdown-math"),
                     vec![
                         Setting::MarkdownMathEnabled,
                         Setting::MarkdownMathSingleDollar,
                         Setting::MarkdownMathLatexDelimiters,
                         Setting::MarkdownMathAlign,
+                    ],
+                ),
+                group(
+                    t!("settings-section-markdown-diagrams"),
+                    vec![
                         Setting::MarkdownMermaidEnabled,
                         Setting::MarkdownDiagramCollapseTall,
                         Setting::CollapseTallBlocks,
@@ -408,15 +413,20 @@ impl SettingsPage {
                     ],
                 ),
                 group(
-                    t!("settings-section-tree-outline"),
+                    t!("settings-section-tree-filters"),
                     vec![
                         Setting::FileTreeSortOrder,
                         Setting::FilesVisibility,
                         Setting::FilesExclude,
-                        Setting::HideMarkdownExt,
-                        Setting::TreeMenuStyle,
+                    ],
+                ),
+                group(
+                    t!("settings-section-tree-outline"),
+                    vec![
                         Setting::CompactFolders,
+                        Setting::HideMarkdownExt,
                         Setting::SidebarDensity,
+                        Setting::TreeMenuStyle,
                         Setting::Outline,
                     ],
                 ),

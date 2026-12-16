@@ -9,8 +9,7 @@ use plinth_cpui::{ButtonVariants, FrameInput, Widget, render_with_input};
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, card: Rect, sample: &FileSample, m: &Moment) {
     let clip = card.inset(20.0, 12.0);
     frame.with_opacity(m.opacity, |frame| match sample {
-        FileSample::Compact => compact(app, frame, clip, m),
-        FileSample::Extensions(names) => extensions(app, frame, clip, names, m),
+        FileSample::Compact(name) => compact(app, frame, clip, name, m),
         FileSample::Rename { .. } => rename(app, frame, clip, sample, m),
         FileSample::Drop { action, link } => dropped(app, frame, clip, *action, link, m),
         FileSample::Attachment { .. } => attachment(app, frame, clip, sample, m),
@@ -35,12 +34,13 @@ fn icon_text(app: &App, frame: &mut Frame<'_>, r: Rect, icon: UiIcon, text: &str
 }
 
 /// 两级子目录依次并入父目录，叶子向左上方移动，始终保留在同一棵树中。
-fn compact(app: &App, frame: &mut Frame<'_>, clip: Rect, m: &Moment) {
+fn compact(app: &App, frame: &mut Frame<'_>, clip: Rect, name: &str, m: &Moment) {
     let p = &app.palette;
     let first = m.stage(1);
     let second = m.stage(2);
     let shift = first + second;
-    let top = -42.0 + shift * 14.0;
+    let step = app.tree_row_height().min(clip.h / 4.0);
+    let top = (shift - 3.0) * step / 2.0;
     let mut end = clip.x;
     for (i, (name, joined)) in [
         (t!("settings-demo-tree-root"), 0.0),
@@ -51,7 +51,7 @@ fn compact(app: &App, frame: &mut Frame<'_>, clip: Rect, m: &Moment) {
     .enumerate()
     {
         let level = (i as f32 - shift).max(0.0);
-        let mut r = row(clip, top + 28.0 * level);
+        let mut r = row(clip, top + step * level);
         r.x += 18.0 * level;
         r.w = clip.right() - r.x;
         if joined < 1.0 {
@@ -91,7 +91,7 @@ fn compact(app: &App, frame: &mut Frame<'_>, clip: Rect, m: &Moment) {
         let left = x + (end + 16.0 - x) * joined;
         end = ui_text(frame, app, left, r, name, p.text, clip);
     }
-    let mut file = row(clip, top + 28.0 * (3.0 - shift));
+    let mut file = row(clip, top + step * (3.0 - shift));
     file.x += 14.0 + 18.0 * (3.0 - shift);
     file.w = clip.right() - file.x;
     icon_text(
@@ -99,42 +99,8 @@ fn compact(app: &App, frame: &mut Frame<'_>, clip: Rect, m: &Moment) {
         frame,
         file,
         UiIcon::FileText,
-        t!("settings-demo-tree-note"),
+        app.note_display_name(name),
     );
-}
-
-fn extensions(app: &App, frame: &mut Frame<'_>, clip: Rect, names: &[String; 3], m: &Moment) {
-    let p = &app.palette;
-    for (i, name) in names.iter().enumerate() {
-        let r = row(clip, (i as f32 - 1.0) * 30.0);
-        if let Some(stem) = name.strip_suffix(".pdf") {
-            icon_text(app, frame, r, UiIcon::FileText, stem);
-            let tag = Rect::new(r.right() - 36.0, center(r).1 - 7.5, 30.0, 15.0);
-            frame.rounded(tag, p.text.alpha(0.055), 3.0);
-            label(
-                frame,
-                app,
-                9.0,
-                (tag.x + 5.0, tag),
-                "PDF",
-                p.text_muted,
-                tag,
-            );
-        } else {
-            let stem = strip_markdown_ext(name);
-            let x = icon_text(app, frame, r, UiIcon::FileText, stem);
-            let opacity = 1.0 - m.stage(1);
-            ui_text(
-                frame,
-                app,
-                x,
-                r,
-                &name[stem.len()..],
-                p.text_muted.alpha(opacity),
-                clip,
-            );
-        }
-    }
 }
 
 /// 按钮只接受时间轴模拟的指针，鼠标移入浮层也不会产生可点击的反馈。
@@ -339,27 +305,67 @@ fn attachment(app: &App, frame: &mut Frame<'_>, clip: Rect, sample: &FileSample,
         context,
         input,
         output,
+        folder,
         setting,
     } = sample
     else {
         return;
     };
     let p = &app.palette;
+    if let Some(path) = folder {
+        icon_text(app, frame, row(clip, -42.0), UiIcon::FileText, context);
+        for (i, (icon, template, result)) in [
+            (UiIcon::FolderOpen, FileSample::FOLDER, path.as_str()),
+            (UiIcon::Image, *input, output.as_str()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = row(clip, -3.0 + 36.0 * i as f32);
+            let inset = 12.0 + 15.0 * i as f32;
+            icons::ui(
+                frame,
+                icon,
+                (line.x + inset, center(line).1),
+                15.0,
+                p.text_muted,
+                line,
+            );
+            let code = Rect::new(line.x + inset + 15.0, line.y, line.w - inset - 15.0, line.h);
+            transform(app, frame, code, template, result, m.stage(i + 1), false);
+        }
+        return;
+    }
     icon_text(app, frame, row(clip, -19.0), UiIcon::FileText, context);
     let code = Rect::new(clip.x, center(clip).1 + 1.0, clip.w, 34.0);
+    transform(
+        app,
+        frame,
+        code,
+        input,
+        output,
+        m.stage(1),
+        *setting == Setting::ImageRelativePath,
+    );
+}
+
+fn transform(
+    app: &App,
+    frame: &mut Frame<'_>,
+    code: Rect,
+    input: &str,
+    output: &str,
+    t: f32,
+    emphasize: bool,
+) {
+    let p = &app.palette;
     frame.rounded(code, p.text.alpha(0.045), 6.0);
-    let t = m.stage(1);
     let size = app.fonts.ui + 0.5;
     let metrics = frame.metrics(FontKind::Mono, size);
     let baseline = baseline_in(code, metrics.ascent, metrics.descent);
     for (value, alpha, dy, highlight) in [
-        (*input, 1.0 - t, -4.0 * t, false),
-        (
-            output.as_str(),
-            t,
-            4.0 * (1.0 - t),
-            *setting == Setting::ImageRelativePath,
-        ),
+        (input, 1.0 - t, -4.0 * t, false),
+        (output, t, 4.0 * (1.0 - t), emphasize),
     ] {
         if alpha <= 0.0 {
             continue;

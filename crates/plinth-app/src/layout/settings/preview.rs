@@ -50,17 +50,14 @@ impl Setting {
             Self::CornerQuotes => keys("她说：", "“明天见”", 490),
             Self::SpellCheck | Self::SpellAutoCorrect => keys("Hello ", "wrold!", 430),
             Self::MarkdownFocus => Focus,
-            Self::MarkdownTypewriter | Self::MarkdownTypewriterSyncFocus => Typewriter,
+            Self::MarkdownTypewriter => Typewriter,
             Self::MarkdownCopyAsMarkdown | Self::MarkdownPasteHtmlAsMarkdown => {
                 Clipboard(t!("settings-demo-clipboard"))
             }
             Self::MarkdownLinkClick => Link,
             Self::Outline
-            | Self::FileTreeSortOrder
-            | Self::FilesVisibility
             | Self::FilesExclude
             | Self::TreeMenuStyle
-            | Self::SidebarDensity
             | Self::LayoutPreset
             | Self::TabBarMode => Workspace,
             Self::FirstLineIndent | Self::ParagraphSpacing | Self::ContentWidth => {
@@ -68,9 +65,7 @@ impl Setting {
             }
             Self::MarkdownDropFileAction
             | Self::CompactFolders
-            | Self::HideMarkdownExt
             | Self::AutoUpdateLinksOnRename
-            | Self::ImageFolder
             | Self::ImageName
             | Self::ImageRelativePath
             | Self::ImageEscapeUrl => Files,
@@ -88,17 +83,17 @@ impl Setting {
             Self::MarkdownExtWikiLinks => Markdown(t!("settings-demo-wiki")),
             Self::MarkdownExtFootnotes => Markdown(t!("settings-demo-footnote")),
             Self::MarkdownExtToc => Markdown(t!("settings-demo-toc")),
-            Self::MarkdownCodeLineNumbers => Code("const x = 3;\nconst y = 4;\nx + y;"),
-            Self::MarkdownCodeWordWrap => Code("const path = \"notes/travel/kyoto.md\";"),
+            Self::MarkdownCodeWordWrap => {
+                Code("const path = \"notes/travel/kyoto.md\";\nopen(path);")
+            }
             Self::MarkdownTableHorizontalScroll => Markdown(t!("settings-demo-train")),
             Self::MarkdownMermaidEnabled => Markdown(t!("settings-demo-flow")),
             Self::MarkdownDiagramCollapseTall => Markdown(t!("settings-demo-long-flow")),
-            Self::MarkdownMathAlign => Markdown(t!("settings-demo-equation")),
             Self::MarkdownExtComments => Markdown(t!("settings-demo-comment")),
             Self::MarkdownExtEmoji => Markdown(t!("settings-demo-emoji")),
             Self::MarkdownExtAutolink => Markdown("https://example.com"),
             Self::MarkdownExtCallouts => Markdown(t!("settings-demo-callout")),
-            Self::MarkdownMathEnabled => Markdown("$$\nA = \\frac{b \\cdot h}{2}\n$$"),
+            Self::MarkdownMathEnabled => Markdown(t!("settings-demo-equation")),
             Self::MarkdownMathSingleDollar => Markdown("$E = mc^2$"),
             Self::MarkdownMathLatexDelimiters => Markdown(r"\(a^2 + b^2 = c^2\)"),
             _ => return None,
@@ -169,28 +164,26 @@ impl SettingsLayout {
         let height = match setting {
             Setting::SelectionToolbar => 116.0,
             Setting::MarkdownExtCallouts => 144.0,
-            Setting::MarkdownExtFootnotes | Setting::MarkdownCodeWordWrap => 124.0,
-            Setting::MarkdownExtToc | Setting::MarkdownCodeLineNumbers => 148.0,
+            Setting::MarkdownExtFootnotes => 124.0,
+            Setting::MarkdownExtToc | Setting::MarkdownCodeWordWrap => 148.0,
             Setting::MarkdownTaskStrikethrough | Setting::MarkdownPreserveLineBreaks => 104.0,
             Setting::MarkdownMathEnabled | Setting::MarkdownLinkClick => 120.0,
             Setting::MarkdownFocus => 146.0,
-            Setting::MarkdownTypewriter | Setting::MarkdownTypewriterSyncFocus => 154.0,
+            Setting::MarkdownTypewriter => 154.0,
             Setting::MarkdownTableHorizontalScroll | Setting::MarkdownDiagramCollapseTall => 166.0,
             Setting::MarkdownFrontMatterView => 196.0,
             Setting::MarkdownMermaidEnabled => 138.0,
-            Setting::MarkdownHideEmptyFrontMatter | Setting::MarkdownMathAlign => 120.0,
+            Setting::MarkdownHideEmptyFrontMatter => 120.0,
             Setting::MarkdownBulletMarker => 104.0,
             Setting::CompactFolders | Setting::MarkdownDropFileAction => 138.0,
-            Setting::HideMarkdownExt | Setting::AutoUpdateLinksOnRename => 124.0,
+            Setting::AutoUpdateLinksOnRename => 124.0,
             Setting::Outline | Setting::LayoutPreset => 168.0,
-            Setting::FileTreeSortOrder | Setting::SidebarDensity | Setting::TabBarMode => 144.0,
-            Setting::FilesVisibility | Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
+            Setting::TabBarMode => 144.0,
+            Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
             Setting::FirstLineIndent | Setting::ParagraphSpacing => 154.0,
             Setting::ContentWidth => 176.0,
-            Setting::ImageFolder
-            | Setting::ImageName
-            | Setting::ImageRelativePath
-            | Setting::ImageEscapeUrl => 106.0,
+            Setting::ImageName => 144.0,
+            Setting::ImageRelativePath | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,
         };
         // 顶部固定标题不算可用空间。两边都够时尽量向组外展开，

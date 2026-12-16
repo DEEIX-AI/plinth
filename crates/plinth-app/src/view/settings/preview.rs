@@ -153,7 +153,8 @@ fn draw_panel(
             draw_prose(app, frame, card, &moment, false, Some(*paragraph))
         }
         Scene::Typewriter => {
-            let focus = (d.setting == Setting::MarkdownTypewriterSyncFocus)
+            let focus = app
+                .switch_on(Setting::MarkdownTypewriterSyncFocus)
                 .then(|| app.config.markdown_focus_mode() != plinth_config::FocusMode::Sentence);
             draw_prose(app, frame, card, &moment, true, focus);
         }
