@@ -42,6 +42,45 @@ fn active_file_highlight_stays_on_its_row_while_a_folder_toggles() {
 }
 
 #[test]
+fn pressing_a_file_keeps_the_active_background_until_open() {
+    let dir = sample_folder("tree-stable-click");
+    for name in ["current.md", "next.md"] {
+        std::fs::write(dir.join(name), "# Note").unwrap();
+    }
+    let mut app = app_with(&dir.join("current.md"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(true);
+    paint(&mut app);
+
+    let pixels = |app: &App| {
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let scale = renderer.scale_factor();
+        let image = renderer.image().unwrap();
+        ["current.md", "next.md"].map(|file| {
+            let (_, y) = tree_row_center(app, row_of(app, file));
+            let x = app.layout.tree.right() - 28.0;
+            image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize]
+        })
+    };
+    let active = pixels(&app)[0];
+    for file in ["current.md", "next.md"] {
+        let (x, y) = tree_row_center(&app, row_of(&app, file));
+        app.on_mouse_move(x, y);
+        paint(&mut app);
+        let before = pixels(&app);
+        assert_ne!(before[0], before[1]);
+        app.on_mouse_down(MouseButton::Left);
+        paint(&mut app);
+        assert_eq!(pixels(&app), before);
+        app.on_mouse_up(MouseButton::Left);
+        paint(&mut app);
+        assert_eq!(app.editor.active().unwrap().name(), file);
+        assert_eq!(pixels(&app)[usize::from(file == "next.md")], active);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn tree_tools_create_a_file_and_collapse_folders() {
     let dir = sample_folder("tools");
     let mut app = app_with(&dir.join("a.txt"), false);

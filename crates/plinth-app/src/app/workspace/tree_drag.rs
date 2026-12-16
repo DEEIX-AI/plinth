@@ -613,6 +613,10 @@ impl App {
             } else {
                 self.preview_path(path);
             }
+            // 鼠标直接点选文件时让高亮落在目标行，避免扫过中间的文件。
+            if self.notebook_sidebar() && !already_active {
+                self.motion.sidebar_pill.get_mut().reset();
+            }
             self.focus = if self.notebook_sidebar() && (!already_active || keep) {
                 Focus::Editor
             } else {

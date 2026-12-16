@@ -147,14 +147,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             frame.rect_clipped(slot, crate::view::drag_slot_fill(p), radius, tree);
         }
     }
-    let active_file_path = notebook
-        .then(|| {
-            app.editor
-                .active()
-                .filter(|_| !app.tree_open_pending())
-                .and_then(|d| d.path.as_deref())
-        })
-        .flatten();
+    // 按下只准备拖动。文稿实际切换前，原行继续使用同一套选中样式。
+    let active_file_path = app.editor.active().and_then(|d| d.path.as_deref());
     if notebook {
         let mut active_slot = None;
         for v in layout.visible() {
@@ -295,15 +289,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 .push((badge.intersect(row_clip), status));
         }
     }
-
-    let active_file_path = notebook
-        .then(|| {
-            app.editor
-                .active()
-                .filter(|_| !app.tree_open_pending())
-                .and_then(|d| d.path.as_deref())
-        })
-        .flatten();
 
     if app.panels.tree.drag_fx.slot_rect().is_none()
         && let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref())
@@ -513,15 +498,13 @@ fn draw_tree_entry(
     };
 
     let focused = app.focus == Focus::Tree;
-    let focused_selected = focused && selected;
-    let pending_new_file = notebook
-        && app.tree_open_pending()
-        && app.editor.active().and_then(|d| d.path.as_deref()) != Some(entry.path.as_path());
-    let focused_ring = notebook && focused && primary_selected && !pending_new_file;
-    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let active_file = notebook
-        && !app.tree_open_pending()
         && app.editor.active().and_then(|d| d.path.as_deref()) == Some(entry.path.as_path());
+    let focused_selected = focused
+        && selected
+        && !(notebook && app.tree_open_pending() && !ws.is_some_and(|w| w.multi_selected()));
+    let focused_ring = notebook && focused_selected && primary_selected && !active_file;
+    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else if notebook {
@@ -984,14 +967,14 @@ pub(super) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
 /// 返回文件树中 `entry` 名称的颜色：编辑区中当前打开的文件用强调色标出（已选中时除外）；
 /// 其余有 Git 状态的用状态色，被 Git 忽略的用淡色，都没有的用正文色。
 ///
-/// 按住另一个文件、尚未松开时，当前打开的文件不用强调色：选中在按下时移走，文件在松开时才
+/// 旧版文件树按住另一个文件时，当前打开的文件不用强调色：选中在按下时移走，文件在松开时才
 /// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
 pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> Color {
     let p = &app.palette;
     let active = app.editor.active().and_then(|d| d.path.as_deref());
-    let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
+    let is_active = active == Some(entry.path.as_path());
     let color = if app.notebook_sidebar() {
         if is_active {
             p.sidebar.row.selected.foreground
@@ -1006,7 +989,7 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
         }
     } else if hovered && !selected {
         p.controls().ghost.hover.foreground
-    } else if is_active && !selected {
+    } else if is_active && !selected && !app.tree_open_pending() {
         p.accent
     } else {
         p.text
