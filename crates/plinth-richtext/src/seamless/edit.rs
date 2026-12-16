@@ -401,7 +401,7 @@ pub fn plan_link_unlink(rope: &Rope, span_bytes: Range<usize>, label: &str) -> E
     }
 }
 
-/// 生成修改行内 `$…$` 或块级 `$$…$$` 数学公式源码的编辑方案；为空时删除该公式。
+/// 编辑时沿用原文的 LaTeX 或美元定界符，清空时删除整个公式。
 pub fn plan_math_edit(
     rope: &Rope,
     span_bytes: Range<usize>,
@@ -413,8 +413,16 @@ pub fn plan_math_edit(
     let char_start = rope.byte_to_char(start);
     let char_end = rope.byte_to_char(end);
     let tex = new_tex.trim();
+    let formula = rope.slice(char_start..char_end);
+    let latex = formula.len_chars() >= 4
+        && formula.slice(..2) == if display { r"\[" } else { r"\(" }
+        && formula.slice(formula.len_chars() - 2..) == if display { r"\]" } else { r"\)" };
     let insert = if tex.is_empty() {
         String::new()
+    } else if latex && display {
+        format!("\\[\n{tex}\n\\]")
+    } else if latex {
+        format!("\\({tex}\\)")
     } else if display {
         format!("$$\n{tex}\n$$")
     } else {

@@ -846,12 +846,16 @@ fn escape_markdown_line(line: &str) -> String {
     }
     let mut out = String::with_capacity(line.len() + 8);
     for (i, &c) in chars.iter().enumerate() {
+        // Backslash-escaped brackets form a display-math delimiter on reopen.
+        if matches!(c, '[' | ']') {
+            out.push_str(if c == '[' { "&#91;" } else { "&#93;" });
+            continue;
+        }
         let inside_word = |k: Option<&char>| k.is_some_and(|ch| ch.is_alphanumeric());
         let underscore = c == '_'
             && !(inside_word(i.checked_sub(1).and_then(|k| chars.get(k)))
                 && inside_word(chars.get(i + 1)));
-        let inline_escape =
-            matches!(c, '\\' | '*' | '`' | '[' | ']' | '<' | '~' | '$') || underscore;
+        let inline_escape = matches!(c, '\\' | '*' | '`' | '<' | '~' | '$') || underscore;
         let start_escape = block_marker_at == Some(i) || ordered_sep == Some(i);
         if inline_escape || start_escape {
             out.push('\\');

@@ -204,3 +204,17 @@ fn link_and_math_popover_plans_update_cleanly() {
     apply_plan(&mut rope, math_edit);
     assert_eq!(rope.to_string(), "see new and $y^2$");
 }
+
+#[test]
+fn editing_latex_keeps_delimiters_even_before_a_digit() {
+    for (source, display, expected) in [
+        (r"\(x^2\)", false, r"\(y^3\)"),
+        ("\\[\nx^2\n\\]", true, "\\[\ny^3\n\\]"),
+    ] {
+        let mut rope = Rope::from_str(&format!("前{source}2"));
+        let start = "前".len();
+        let plan = plan_math_edit(&rope, start..start + source.len(), "y^3", display);
+        apply_plan(&mut rope, plan);
+        assert_eq!(rope.to_string(), format!("前{expected}2"));
+    }
+}

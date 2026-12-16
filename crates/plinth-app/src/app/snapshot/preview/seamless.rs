@@ -310,3 +310,30 @@ fn link_and_math_popovers_edit_and_unlink_cleanly() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn math_popover_keeps_latex_when_single_dollars_are_disabled() {
+    let source = r"前 \(x^2\)2 后";
+    let (mut app, dir) = live_doc("math-parens-no-dollars", source);
+    app.config.markdown_math_single_dollar = Some(false);
+    app.set_preview_mode(PreviewMode::Source);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app.run_action(Action::ToggleHideMarkdownSyntax);
+    settle(&mut app);
+    click_raw(&mut app, source.find("x^2").unwrap() + 1);
+    settle(&mut app);
+    app.preview
+        .markdown
+        .math_popover
+        .as_mut()
+        .unwrap()
+        .tex
+        .set_text("y^3");
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), r"前 \(y^3\)2 后");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}

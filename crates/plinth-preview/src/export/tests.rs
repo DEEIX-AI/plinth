@@ -331,3 +331,33 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
     assert!(!rich.contains("url("), "{rich}");
     assert!(rich.contains("color:#111111;"), "{rich}");
 }
+
+#[test]
+fn html_tables_keep_the_cell_after_absolute_value_formulas() {
+    for formula in [r"$|A| + |B| = |C|$", r"\(|x|\)"] {
+        let source =
+            format!("| 量 | 判定 | 结果 |\n| --- | --- | --- |\n| 位移 | {formula} | 通过 |");
+        let rendered = render_html(
+            &source,
+            "out",
+            &HtmlExportOptions {
+                title: "",
+                source_dir: None,
+                inline_assets: false,
+                preserve_line_breaks: false,
+                parse_options: Default::default(),
+                theme: sample_theme(),
+            },
+        );
+        let body = rendered.html.split_once("<main").unwrap().1;
+        assert!(body.contains("<td>通过</td>"), "{body}");
+        assert!(
+            body.contains(if formula.starts_with('$') {
+                "|A| + |B| = |C|"
+            } else {
+                "|x|"
+            }),
+            "{body}"
+        );
+    }
+}
