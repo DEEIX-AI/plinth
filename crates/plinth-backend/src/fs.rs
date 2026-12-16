@@ -1,57 +1,46 @@
-//! 本机文件操作：函数名和语义与 `std::fs` 中的同名函数相同。
+//! 文件操作：函数名和语义与 `std::fs` 中的同名函数相同，路径可以是本机路径或虚拟路径。
+//!
+//! 虚拟路径经到该主机的连接访问（见 `crate::remote`），此时还可能返回连接的错误：
+//! 没有连接时为 [`io::ErrorKind::NotConnected`]，当前线程不允许等待时为
+//! [`io::ErrorKind::WouldBlock`]，连接中断时为 [`io::ErrorKind::BrokenPipe`]。文件信息用本 crate
+//! 的 [`Metadata`] 表示：
+//! `std::fs::Metadata` 无法由远端的数据构造。
 
-mod change;
 mod dir;
-mod open;
 mod save;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod change;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod open;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use change::{
     copy, copy_symlink, copy_watched, create_dir, create_dir_all, create_new, remove_all,
     remove_file, rename, set_mode, write,
 };
-pub use dir::{Entry, ReadDir, read_dir};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use open::{Handle, Opened, open};
-pub use save::{BeforePublish, BeforeReplace, SaveError, SaveOptions, save};
-
-use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(target_arch = "wasm32")]
+pub use wasm::*;
 
 pub use crate::meta::{Kind, Metadata, Stamp, Unix};
-
-/// 返回 `path` 的文件信息，跟随符号链接。
-///
-/// # Errors
-///
-/// 与 `std::fs::metadata` 相同。
-pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
-    #[cfg(target_arch = "wasm32")]
-    return crate::vfs::metadata(path.as_ref());
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::metadata(path.as_ref()).map(|m| Metadata::from(&m));
-}
-
-/// 返回 `path` 的文件信息，不跟随符号链接。
-///
-/// # Errors
-///
-/// 与 `std::fs::symlink_metadata` 相同。
-pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
-    #[cfg(target_arch = "wasm32")]
-    return crate::vfs::metadata(path.as_ref());
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::symlink_metadata(path.as_ref()).map(|m| Metadata::from(&m));
-}
-
-/// 对若干路径逐个取文件信息（跟随符号链接），结果与 `paths` 的顺序一一对应。
-pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
-    paths.iter().map(metadata).collect()
-}
+pub use dir::{Entry, ReadDir, read_dir};
+pub use save::{BeforePublish, BeforeReplace, SaveError, SaveOptions, save};
+use std::io;
+use std::path::Path;
 
 /// 是否表示文件不存在：路径上没有该项，或路径中间的一段不是目录。
 ///
-/// 其他错误（权限不足等）不说明文件是否存在，不能据此认为文件已被删除。
+/// 其他错误（权限不足、连接中断等）不说明文件是否存在，不能据此认为文件已被删除。
 pub fn is_absent(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -77,43 +66,4 @@ pub fn is_symlink(path: impl AsRef<Path>) -> bool {
 /// 是否存在（跟随符号链接，指向不存在目标的符号链接不算存在）；无法确定时为否。
 pub fn exists(path: impl AsRef<Path>) -> bool {
     metadata(path).is_ok()
-}
-
-/// 读取 `path` 的全部内容。
-///
-/// # Errors
-///
-/// 与 `std::fs::read` 相同。
-pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-    #[cfg(target_arch = "wasm32")]
-    return crate::vfs::read(path.as_ref());
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read(path);
-}
-
-/// 读取 `path` 的全部内容并按 UTF-8 解码。
-///
-/// # Errors
-///
-/// 与 `std::fs::read_to_string` 相同。
-pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
-    #[cfg(target_arch = "wasm32")]
-    return crate::vfs::read_to_string(path.as_ref());
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read_to_string(path);
-}
-
-/// 返回符号链接 `path` 指向的目标。
-///
-/// # Errors
-///
-/// 与 `std::fs::read_link` 相同。
-pub fn read_link(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        return Err(io::Error::from(io::ErrorKind::Unsupported));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    return std::fs::read_link(path);
 }

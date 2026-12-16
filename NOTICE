@@ -11,7 +11,7 @@ Derivative Work Notice
 Plinth is an independent derivative work originally based on Winc, substantially
 modified and refocused as a local-first Markdown writing application.
 
-Original Upstream Attribution
+Original Upstream Attribution (Winc before 0.2.0)
 
 winc
 Copyright 2026 Chenyme and DEEIX AI
@@ -21,6 +21,16 @@ See the LICENSE file for the full license text.
 
 Website: https://winc.si
 Source: https://github.com/DEEIX-AI/Winc
+
+Additional Winc components
+
+The SSH backend, remote server (including search and file watching), Git
+operations and supporting code and tests are adapted from Winc, revision
+d39271e3341c4b79a7cb2645ad6fc85c3ada9bcb.
+Copyright 2026 Chenyme and DEEIX AI
+
+The upstream repository lists GPL-3.0-or-later at this revision. Plinth
+uses these components under separate organizational authorization.
 
 Third-party components
 

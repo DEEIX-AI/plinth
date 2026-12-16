@@ -89,7 +89,117 @@ pub struct Watcher {
     #[cfg(not(target_arch = "wasm32"))]
     pending: Arc<Mutex<Pending>>,
     #[cfg(not(target_arch = "wasm32"))]
-    _inner: RecommendedWatcher,
+    inner: Inner,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum Inner {
+    Local { _watcher: RecommendedWatcher },
+    Remote(remote::Monitor),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod remote {
+    use super::*;
+    use plinth_backend::remote::{Exec, Stopper};
+    use std::io::{BufRead, BufReader, Read};
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    const STARTING: u8 = 0;
+    const LIVE: u8 = 1;
+    const STOPPED: u8 = 2;
+
+    pub(super) struct Monitor {
+        state: Arc<AtomicU8>,
+        stop: Stopper,
+    }
+
+    impl Monitor {
+        pub(super) fn start(
+            root: &Path,
+            at: plinth_backend::Location,
+            shared: Arc<Mutex<Pending>>,
+            wake: impl Fn() + Send + 'static,
+        ) -> std::io::Result<Self> {
+            let cmd = Exec::this_server().arg("watch").arg(&at.path);
+            let running = plinth_backend::remote::spawn(root, &cmd)?;
+            let stop = running.stopper();
+            let state = Arc::new(AtomicU8::new(STARTING));
+            let current = state.clone();
+            let base = root.to_path_buf();
+            std::thread::Builder::new()
+                .name("plinth-watch".into())
+                .spawn(move || {
+                    let mut input = BufReader::new(running);
+                    let mut message = Vec::new();
+                    loop {
+                        message.clear();
+                        // 限制截断或缺失 NUL 的报告，断流后要求重扫。
+                        let read = input.by_ref().take(1 << 20).read_until(0, &mut message);
+                        if !matches!(read, Ok(n) if n>0) || message.pop() != Some(0) {
+                            break;
+                        }
+                        if current.load(Ordering::Acquire) == STOPPED {
+                            return;
+                        }
+                        let mut pending = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        match message.split_first() {
+                            Some((b'S', _)) => {
+                                if current
+                                    .compare_exchange(
+                                        STARTING,
+                                        LIVE,
+                                        Ordering::AcqRel,
+                                        Ordering::Acquire,
+                                    )
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                                pending.rescan = true;
+                            }
+                            Some((b'P', raw)) => {
+                                if let Some(path) =
+                                    crate::workspace::listing::checked_path(&base, &at.target, raw)
+                                {
+                                    pending.add_paths(&base, [path]);
+                                }
+                            }
+                            Some((b'E', _)) => {
+                                pending.limit = true;
+                                pending.rescan = true;
+                            }
+                            Some((b'R', _)) => pending.rescan = true,
+                            _ => continue,
+                        }
+                        if pending.wake_due() {
+                            drop(pending);
+                            wake();
+                        }
+                    }
+                    if current.swap(STOPPED, Ordering::AcqRel) != STOPPED {
+                        let mut pending = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        pending.rescan = true;
+                        if pending.wake_due() {
+                            drop(pending);
+                            wake();
+                        }
+                    }
+                })?;
+            Ok(Self { state, stop })
+        }
+
+        pub(super) fn live(&self) -> bool {
+            self.state.load(Ordering::Acquire) == LIVE
+        }
+    }
+
+    impl Drop for Monitor {
+        fn drop(&mut self) {
+            self.state.store(STOPPED, Ordering::Release);
+            self.stop.stop();
+        }
+    }
 }
 
 impl Watcher {
@@ -112,6 +222,15 @@ impl Watcher {
         {
             let pending = Arc::new(Mutex::new(Pending::default()));
             let shared = Arc::clone(&pending);
+            if let Some(at) = plinth_backend::locate(root) {
+                let watcher =
+                    remote::Monitor::start(root, at, shared, wake).map_err(|e| e.to_string())?;
+                return Ok(Watcher {
+                    root: root.to_path_buf(),
+                    pending,
+                    inner: Inner::Remote(watcher),
+                });
+            }
             let base = root.to_path_buf();
 
             let mut inner =
@@ -140,13 +259,17 @@ impl Watcher {
             Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
-                _inner: inner,
+                inner: Inner::Local { _watcher: inner },
             })
         }
     }
 
-    /// 变化通知是否可靠：本机目录使用系统监视器为真，`wasm32` 上无外部监视器为假。
+    /// 本机监视器创建后可靠，远端监视器从收到启动确认到断流期间可靠。
     pub fn reliable(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Inner::Remote(watcher) = &self.inner {
+            return watcher.live();
+        }
         !cfg!(target_arch = "wasm32")
     }
 

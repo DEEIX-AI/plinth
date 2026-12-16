@@ -538,6 +538,14 @@ impl Workspace {
         };
         let path = entry.path.clone();
         #[cfg(not(target_arch = "wasm32"))]
+        if plinth_backend::is_remote(&path) {
+            let (found, limited) = super::listing::descend(&path, dirs, entries);
+            self.expanded.insert(path);
+            self.expanded.extend(found);
+            self.rebuild();
+            return limited;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         {
             let listed = path.parent().is_some_and(|parent| {
                 walker(parent)
@@ -568,6 +576,13 @@ impl Workspace {
     ) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if plinth_backend::is_remote(dir) {
+                let (found, limited) = super::listing::descend(dir, *dirs_left, *entries_left);
+                *dirs_left = dirs_left.saturating_sub(found.len());
+                *entries_left = entries_left.saturating_sub(found.len());
+                self.expanded.extend(found);
+                return limited;
+            }
             let mut walk = walker(dir);
             if self.hide_dot_entries {
                 walk.hidden(true);

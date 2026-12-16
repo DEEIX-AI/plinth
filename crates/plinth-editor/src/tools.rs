@@ -3,4 +3,10 @@
 //! [`shell`] 提供环境与进程运行。
 
 pub(crate) mod copying;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod host;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod remote_env;
 pub mod shell;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod wsl;

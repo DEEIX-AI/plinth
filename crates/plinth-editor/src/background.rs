@@ -15,6 +15,30 @@ use std::thread;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
+/// 执行互不依赖的 `first` 和 `second`，返回两者的结果。
+///
+/// `together` 为真时两者同时进行（`first` 在另一个线程上），用于各自要等远端应答的操作：
+/// 依次执行时总耗时是两次往返之和。为假时在当前线程上依次执行，不启动线程；当前线程不允许
+/// 等待远端的应答（界面线程）时也是如此，各操作仍然立即返回，不借别的线程去等。
+pub(crate) fn both<A: Send, B>(
+    together: bool,
+    first: impl FnOnce() -> A + Send,
+    second: impl FnOnce() -> B,
+) -> (A, B) {
+    if !together || !plinth_backend::remote::may_block() {
+        return (first(), second());
+    }
+    std::thread::scope(|scope| {
+        let first = scope.spawn(first);
+        let second = second();
+        let first = first
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
+        (first, second)
+    })
+}
+
 /// 线程池同时存在的最大线程数（个）。
 ///
 /// 不随 CPU 核心数调整，取自调参：线程池的任务以读取若干个小文件为主，单个任务并不占满一个核心，

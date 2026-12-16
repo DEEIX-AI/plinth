@@ -20,7 +20,21 @@ pub enum StageLine {
 /// [`Pick::Apply`] 表示整段已暂存，[`Pick::Skip`] 表示整段未暂存，[`Pick::Lines`] 列出其中
 /// 未暂存的行。
 pub fn staged_picks(head: &str, index: &str, work: &str, hunks: &[LineHunk]) -> Vec<Pick> {
-    let (staged, unstaged) = (line_hunks(head, index), line_hunks(index, work));
+    staged_picks_with(head, index, work, false, hunks)
+}
+
+/// 与 [`staged_picks`] 相同，按 [`line_hunks_with`] 的缩进启发式选项切分改动。
+pub fn staged_picks_with(
+    head: &str,
+    index: &str,
+    work: &str,
+    indent_heuristic: bool,
+    hunks: &[LineHunk],
+) -> Vec<Pick> {
+    let (staged, unstaged) = (
+        line_hunks_with(head, index, indent_heuristic),
+        line_hunks_with(index, work, indent_heuristic),
+    );
     hunks
         .iter()
         .map(|hunk| {
@@ -52,7 +66,19 @@ pub fn stage(
     hunk: &LineHunk,
     line: Option<StageLine>,
 ) -> String {
-    let unstaged = line_hunks(index, work);
+    stage_with(head, index, work, false, hunk, line)
+}
+
+/// 与 [`stage`] 相同，按 [`line_hunks_with`] 的缩进启发式选项切分改动。
+pub fn stage_with(
+    head: &str,
+    index: &str,
+    work: &str,
+    indent_heuristic: bool,
+    hunk: &LineHunk,
+    line: Option<StageLine>,
+) -> String {
+    let unstaged = line_hunks_with(index, work, indent_heuristic);
     let all = |len: usize| (0..len).collect::<BTreeSet<usize>>();
     let pick = |h: &LineHunk| match line {
         None if touches(&h.new, &hunk.new) => Pick::Apply,
@@ -66,7 +92,7 @@ pub fn stage(
         }
         Some(StageLine::Old(at)) => {
             // 该行在暂存区中的位置；已不在暂存区中时无需处理。
-            match carried(&line_hunks(head, index), at, true) {
+            match carried(&line_hunks_with(head, index, indent_heuristic), at, true) {
                 Some(at) if h.old.contains(&at) => {
                     let mut old = all(h.old.len());
                     old.remove(&(at - h.old.start));
@@ -80,7 +106,7 @@ pub fn stage(
         }
         _ => Pick::Skip,
     };
-    pick_changes(index, work, |_, old| {
+    pick_changes_with(index, work, indent_heuristic, |_, old| {
         (unstaged.iter().find(|h| h.old == old)).map_or(Pick::Skip, pick)
     })
 }
@@ -95,7 +121,19 @@ pub fn unstage(
     hunk: &LineHunk,
     line: Option<StageLine>,
 ) -> String {
-    let staged = line_hunks(head, index);
+    unstage_with(head, index, work, false, hunk, line)
+}
+
+/// 与 [`unstage`] 相同，按 [`line_hunks_with`] 的缩进启发式选项切分改动。
+pub fn unstage_with(
+    head: &str,
+    index: &str,
+    work: &str,
+    indent_heuristic: bool,
+    hunk: &LineHunk,
+    line: Option<StageLine>,
+) -> String {
+    let staged = line_hunks_with(head, index, indent_heuristic);
     let one = |at: usize| BTreeSet::from([at]);
     let pick = |h: &LineHunk| match line {
         None if touches(&h.old, &hunk.old) => Pick::Skip,
@@ -105,7 +143,7 @@ pub fn unstage(
         }),
         Some(StageLine::New(at)) => {
             // 该行在暂存区中的位置；尚未进入暂存区时无需处理。
-            match carried(&line_hunks(index, work), at, false) {
+            match carried(&line_hunks_with(index, work, indent_heuristic), at, false) {
                 Some(at) if h.new.contains(&at) => Pick::Lines(LineSet {
                     old: BTreeSet::new(),
                     new: one(at - h.new.start),
@@ -115,8 +153,76 @@ pub fn unstage(
         }
         _ => Pick::Apply,
     };
-    pick_changes(head, index, |_, old| {
+    pick_changes_with(head, index, indent_heuristic, |_, old| {
         (staged.iter().find(|h| h.old == old)).map_or(Pick::Apply, pick)
+    })
+}
+
+/// 返回在 `old` 上采纳 `old` 到 `new` 的一段改动 `hunk` 之后的文本，其余改动都不采纳；`line`
+/// 不为 `None` 时只采纳其中这一行。
+///
+/// 分开显示「暂存区 ↔ 工作区」时，在其中暂存一段，结果是新的暂存区。
+pub fn take_hunk(
+    old: &str,
+    new: &str,
+    indent_heuristic: bool,
+    hunk: &LineHunk,
+    line: Option<StageLine>,
+) -> String {
+    let all = |len: usize| (0..len).collect::<BTreeSet<usize>>();
+    pick_changes_with(old, new, indent_heuristic, |_, range| {
+        if range != hunk.old {
+            return Pick::Skip;
+        }
+        // 采纳一行：其余旧行都保留、其余新行都不加入。
+        let except = |len: usize, at: usize, start: usize| {
+            let mut set = all(len);
+            set.remove(&(at - start));
+            set
+        };
+        match line {
+            None => Pick::Apply,
+            Some(StageLine::Old(at)) if hunk.old.contains(&at) => Pick::Lines(LineSet {
+                old: except(hunk.old.len(), at, hunk.old.start),
+                new: all(hunk.new.len()),
+            }),
+            Some(StageLine::New(at)) if hunk.new.contains(&at) => Pick::Lines(LineSet {
+                old: all(hunk.old.len()),
+                new: except(hunk.new.len(), at, hunk.new.start),
+            }),
+            Some(_) => Pick::Skip,
+        }
+    })
+}
+
+/// 返回在 `new` 上退回 `old` 到 `new` 的一段改动 `hunk` 之后的文本，其余改动都保留；`line`
+/// 不为 `None` 时只退回其中这一行。
+///
+/// 分开显示「上次提交 ↔ 暂存区」时，在其中取消暂存一段，结果是新的暂存区。
+pub fn drop_hunk(
+    old: &str,
+    new: &str,
+    indent_heuristic: bool,
+    hunk: &LineHunk,
+    line: Option<StageLine>,
+) -> String {
+    let one = |at: usize| BTreeSet::from([at]);
+    pick_changes_with(old, new, indent_heuristic, |_, range| {
+        if range != hunk.old {
+            return Pick::Apply;
+        }
+        match line {
+            None => Pick::Skip,
+            Some(StageLine::Old(at)) if hunk.old.contains(&at) => Pick::Lines(LineSet {
+                old: one(at - hunk.old.start),
+                new: BTreeSet::new(),
+            }),
+            Some(StageLine::New(at)) if hunk.new.contains(&at) => Pick::Lines(LineSet {
+                old: BTreeSet::new(),
+                new: one(at - hunk.new.start),
+            }),
+            Some(_) => Pick::Apply,
+        }
     })
 }
 
@@ -170,6 +276,48 @@ mod tests {
         line_hunks(HEAD, WORK)
     }
 
+    /// 在两份文本之间采纳、退回一段或一行：整段采纳与 [`stage`] 的结果相同，退回后只差这一段。
+    #[test]
+    fn taking_and_dropping_a_hunk_between_two_texts() {
+        let hunks = hunks();
+        assert_eq!(
+            take_hunk(HEAD, WORK, true, &hunks[1], None),
+            stage_with(HEAD, HEAD, WORK, true, &hunks[1], None)
+        );
+        assert_eq!(
+            drop_hunk(HEAD, WORK, true, &hunks[1], None),
+            "a\nB\nc\nd\ne\n"
+        );
+        // 第二段把 `e` 换成 `E`、`f`：只采纳加入的 `f`，或只退回它。
+        let f = Some(StageLine::New(5));
+        assert_eq!(
+            take_hunk(HEAD, WORK, true, &hunks[1], f),
+            "a\nb\nc\nd\ne\nf\n"
+        );
+        assert_eq!(drop_hunk(HEAD, WORK, true, &hunks[1], f), "a\nB\nc\nd\nE\n");
+        // 只采纳删除 `e`，或只退回它。
+        let e = Some(StageLine::Old(4));
+        assert_eq!(take_hunk(HEAD, WORK, true, &hunks[1], e), "a\nb\nc\nd\n");
+        assert_eq!(
+            drop_hunk(HEAD, WORK, true, &hunks[1], e),
+            "a\nB\nc\nd\ne\nE\nf\n"
+        );
+    }
+
+    #[test]
+    fn nothing_staged_and_everything_staged() {
+        let hunks = hunks();
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(
+            staged_picks_with(HEAD, HEAD, WORK, true, &hunks),
+            [Pick::Skip, Pick::Skip]
+        );
+        assert_eq!(
+            staged_picks_with(HEAD, WORK, WORK, true, &hunks),
+            [Pick::Apply, Pick::Apply]
+        );
+    }
+
     #[test]
     fn staging_one_hunk_leaves_the_other_alone() {
         let hunks = hunks();
@@ -209,5 +357,53 @@ mod tests {
         assert_eq!(index, "a\nb\nc\nd\n");
         let index = unstage(HEAD, &index, WORK, &hunks[1], Some(StageLine::Old(4)));
         assert_eq!(index, HEAD);
+    }
+
+    #[test]
+    fn a_change_edited_after_staging_is_partly_staged() {
+        // 暂存「B」之后工作区又改成「BB」：暂存区中是第三个版本。
+        let work = "a\nBB\nc\nd\ne\n";
+        let index = "a\nB\nc\nd\ne\n";
+        let hunks = line_hunks(HEAD, work);
+        let lines = LineSet {
+            old: BTreeSet::new(),
+            new: BTreeSet::from([0]),
+        };
+        assert_eq!(
+            staged_picks_with(HEAD, index, work, true, &hunks),
+            [Pick::Lines(lines)]
+        );
+        assert_eq!(stage_with(HEAD, index, work, true, &hunks[0], None), work);
+        assert_eq!(unstage_with(HEAD, index, work, true, &hunks[0], None), HEAD);
+    }
+
+    #[test]
+    fn staged_content_elsewhere_survives_a_toggle() {
+        // 暂存区中第一段是第三个版本；暂存第二段不改变第一段在暂存区中的内容。
+        let index = "a\nX\nc\nd\ne\n";
+        let hunks = hunks();
+        assert_eq!(
+            stage_with(HEAD, index, WORK, true, &hunks[1], None),
+            "a\nX\nc\nd\nE\nf\n"
+        );
+    }
+
+    #[test]
+    fn pure_additions_and_deletions() {
+        let work = "a\nc\nd\ne\nz\n";
+        let hunks = line_hunks(HEAD, work);
+        assert_eq!(hunks.len(), 2);
+        let index = stage_with(HEAD, HEAD, work, true, &hunks[0], None);
+        assert_eq!(index, "a\nc\nd\ne\n");
+        assert_eq!(
+            staged_picks_with(HEAD, &index, work, true, &hunks),
+            [Pick::Apply, Pick::Skip]
+        );
+        let index = stage_with(HEAD, &index, work, true, &hunks[1], None);
+        assert_eq!(index, work);
+        assert_eq!(
+            unstage_with(HEAD, &index, work, true, &hunks[0], None),
+            "a\nb\nc\nd\ne\nz\n"
+        );
     }
 }

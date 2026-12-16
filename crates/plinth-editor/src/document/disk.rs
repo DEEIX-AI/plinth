@@ -238,6 +238,8 @@ impl Document {
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let guarded = same_file && !self.is_large();
+        #[cfg(not(target_arch = "wasm32"))]
+        let guarded = guarded || (same_file && plinth_backend::is_remote(&target));
         let result = self.write_content(&target, guarded);
         if guarded && result.is_err() {
             self.check_overwrite();
@@ -302,7 +304,15 @@ impl Document {
                 }
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
-                write_large(target, large, self.encoding, SaveDestination::read(target)?)?
+                let destination = SaveDestination::read(target)?;
+                // 远端大文件的片段来源是本机快照。校验远端原件并将同一份元数据传给发布步骤。
+                if guarded
+                    && let Some(found) = destination.0
+                    && (self.conflict || self.disk_differs(&found))
+                {
+                    return Err(version::changed());
+                }
+                write_large(target, large, self.encoding, destination)?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
                 // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
@@ -1005,7 +1015,7 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
     if opened.metadata.len > LARGE_FILE {
         if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
             let size = opened.metadata.len;
-            let large = LargeText::open(opened.into_handle())?;
+            let large = open_large(path, opened, None)?;
             let encoding = if large.is_utf8() {
                 encoding
             } else {
@@ -1098,7 +1108,7 @@ fn load_with(
     }
 
     if size > LARGE_FILE {
-        let large = LargeText::open_counting(opened.into_handle(), progress)?;
+        let large = open_large(path, opened, progress)?;
         let encoding = match (large.is_utf8(), large.has_bom()) {
             _ if binary => Encoding::Binary,
             (false, _) => Encoding::Lossy,
@@ -1233,6 +1243,33 @@ fn save_with_options(
         ))),
         Err(SaveError::Io(error)) => Err(error),
     }
+}
+
+/// 远端按路径分段读取，原子替换后旧句柄也会指向新内容。建立行索引之前把原件
+/// 固定到关闭即删除的本机临时文件，后续编辑和分段写回只读这一份快照。
+fn open_large(
+    _path: &Path,
+    opened: plinth_backend::fs::Opened,
+    progress: Option<&ReadProgress>,
+) -> io::Result<LargeText> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if plinth_backend::is_remote(_path) {
+        let mut opened = opened;
+        let metadata = opened.metadata;
+        let mut file = plinth_backend::local::scratch_file()?;
+        let read = io::copy(
+            &mut Counted {
+                inner: opened.reader()?.take(metadata.len + 1),
+                progress,
+            },
+            &mut file,
+        )?;
+        if read != metadata.len || plinth_backend::fs::metadata(_path)? != metadata {
+            return Err(version::changed());
+        }
+        return LargeText::open(file);
+    }
+    LargeText::open_counting(opened.into_handle(), progress)
 }
 
 fn large_encoding(encoding: Encoding) -> bool {

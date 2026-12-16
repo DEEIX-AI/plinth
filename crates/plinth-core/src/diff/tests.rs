@@ -113,6 +113,53 @@ fn positions_follow_the_text_they_were_on() {
     assert_eq!(map(at(old, "}\nfn b")), at(new, "}\nfn b"));
 }
 
+/// 返回只跳过 `old`、`new` 所列行的 [`Pick`]。
+fn skipping(old: &[usize], new: &[usize]) -> Pick {
+    Pick::Lines(LineSet {
+        old: old.iter().copied().collect(),
+        new: new.iter().copied().collect(),
+    })
+}
+
+/// 撤去选中的改动后，结果是旧文本加上没有选中的部分：整段与按行都与 [`pick_changes`] 互补；
+/// 没有改动的行保持新文本中的换行符写法。
+#[test]
+fn drop_changes_keeps_only_the_unchosen_changes() {
+    let old = "a\nb\nc\nz\ny\n";
+    let new = "a\r\nB\r\nC\r\nD\r\nz\r\nY\r\n";
+    let last = |o: &Range<usize>| o.start == 4;
+    let drop = |pick: Pick| {
+        drop_changes(old, new, true, |_, o| {
+            if last(&o) { Pick::Skip } else { pick.clone() }
+        })
+    };
+    assert_eq!(drop(Pick::Apply), "a\r\nb\nc\nz\r\nY\r\n");
+    assert_eq!(drop(Pick::Skip), new);
+    // 只提交了 c 的删除和 B 的加入：撤去它们，c 回来，B 去掉。
+    assert_eq!(
+        drop(skipping(&[0], &[1, 2])),
+        "a\r\nc\nC\r\nD\r\nz\r\nY\r\n"
+    );
+}
+
+#[test]
+fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
+    // 旧文本末尾没有换行符，保留它之后再接新行时需要补上。
+    assert_eq!(
+        pick_changes_with("a\nb", "a\nc\n", true, |_, _| skipping(&[0], &[])),
+        "a\nb\nc\n"
+    );
+    assert_eq!(
+        pick_changes_with("a\r\nb", "a\r\nc\r\n", true, |_, _| skipping(&[0], &[])),
+        "a\r\nb\r\nc\r\n"
+    );
+    // 新文本末尾没有换行符，未加入最后一行时前面的行保持原样。
+    assert_eq!(
+        pick_changes_with("a\n", "a\nb\nc", true, |_, _| skipping(&[], &[1])),
+        "a\nb\n"
+    );
+}
+
 /// 提交版本为 `\r\n`（`core.autocrlf` 下按检出方向转换的结果）、工作区文件为 `\n` 时按块提交：
 /// 只差换行符的行不成为改动，新增的一行可以单独选择，未选择的改动保留提交版本的内容。
 #[test]
@@ -195,5 +242,51 @@ fn merge3_handles_disjoint_identical_and_conflicting_edits() {
     assert_eq!(
         merge3("mid\n", "top\nmid\n", "mid\nbottom\n"),
         Merge3Result::Clean("top\nmid\nbottom\n".to_owned())
+    );
+}
+
+#[test]
+fn indent_heuristic_splits_inserted_and_deleted_blocks_at_block_boundaries() {
+    // 顶部有一处无关改动，避免公共前缀直接吃掉重复的 `}`，让 Myers 真正面临两个等价切分点：
+    // 切在 `if a` 的 `}` 之前（4..7），还是切在完整块 `if b { ... }`（5..8）。
+    let old =
+        "head\nfn main() {\n    if a {\n        x();\n    }\n    if c {\n        z();\n    }\n}\n";
+    let new = "HEAD\nfn main() {\n    if a {\n        x();\n    }\n    if b {\n        y();\n    }\n    if c {\n        z();\n    }\n}\n";
+
+    let ins_on = line_hunks_with(old, new, true);
+    let ins_off = line_hunks_with(old, new, false);
+    assert_ne!(ins_on, ins_off);
+    assert_eq!(
+        ins_on[1],
+        LineHunk {
+            old: 5..5,
+            new: 5..8,
+        }
+    );
+
+    let del_on = line_hunks_with(new, old, true);
+    let del_off = line_hunks_with(new, old, false);
+    assert_ne!(del_on, del_off);
+    assert_eq!(
+        del_on[1],
+        LineHunk {
+            old: 5..8,
+            new: 5..5,
+        }
+    );
+}
+
+#[test]
+fn compact_aligns_with_single_line_opposite_hunk() {
+    // 对侧存在单行改动时，滑动遇到它应与之对齐合并为单段，不能把单行对侧组错判为空。
+    let old = "a\nX\n}\nb\n";
+    let new = "a\n}\nY\n}\nb\n";
+    let hunks = line_hunks_with(old, new, true);
+    assert_eq!(
+        hunks,
+        vec![LineHunk {
+            old: 1..2,
+            new: 1..3,
+        }]
     );
 }

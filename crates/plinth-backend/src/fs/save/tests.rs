@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::{Target, virtual_path};
 
 fn scratch(name: &str) -> PathBuf {
     crate::test_scratch("plinth-backend-save", name)
@@ -196,4 +197,14 @@ fn a_rejected_in_place_save_never_truncates_the_file() {
     assert!(save(&path, &options, |out| out.write_all(b"ours")).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn virtual_paths_need_a_connection() {
+    let file = virtual_path(&Target::new("unconnected-save").unwrap(), b"/tmp/note.txt");
+    let error = save(&file, &in_memory(), |out| out.write_all(b"x")).unwrap_err();
+    let SaveError::Io(error) = error else {
+        panic!("{error}");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
 }

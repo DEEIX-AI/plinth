@@ -20,6 +20,7 @@ catalog![
     "common",
     "commands",
     "editor",
+    "git",
     "workspace",
     "terminal",
     "preview",

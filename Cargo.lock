@@ -2122,6 +2122,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "web-time",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2184,6 +2185,7 @@ dependencies = [
  "plinth-core",
  "plinth-i18n",
  "plinth-preview",
+ "plinth-search",
  "plinth-syntax",
  "png",
  "regex",
@@ -2311,6 +2313,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "plinth-search"
+version = "0.0.0"
+dependencies = [
+ "chardetng",
+ "encoding_rs",
+ "fancy-regex",
+ "ignore",
+ "memchr",
+ "plinth-backend",
+ "plinth-core",
+ "regex",
+]
+
+[[package]]
+name = "plinth-server"
+version = "0.0.0"
+dependencies = [
+ "plinth-backend",
+ "plinth-search",
+ "plinth-watch",
+]
+
+[[package]]
 name = "plinth-syntax"
 version = "0.0.0"
 dependencies = [
@@ -2345,6 +2370,15 @@ dependencies = [
 [[package]]
 name = "plinth-version"
 version = "0.0.0"
+
+[[package]]
+name = "plinth-watch"
+version = "0.0.0"
+dependencies = [
+ "notify",
+ "plinth-backend",
+ "plinth-config",
+]
 
 [[package]]
 name = "plinth-web"

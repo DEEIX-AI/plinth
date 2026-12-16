@@ -1,6 +1,7 @@
 //! 开发自动化：生成测试样本、测量启动与内存、打包 macOS 应用。
 //!
 //! ```text
+//! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
 //! cargo xtask samples          生成测试样本到 target/samples/
 //! cargo xtask bench [次数] [--record 路径] [--compare 路径]
 //!                              构建 release，测启动、内存、滚动，对照预算并落盘趋势（默认启动测 20 次）
@@ -28,6 +29,7 @@ mod dmg;
 mod file_types;
 mod icons;
 mod samples;
+mod server;
 mod sparkle;
 mod theme_preview;
 mod verify_updates;
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
 
     let result = match args.first().map(String::as_str) {
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
+        Some("server") => server::build(&args[1..]).map(|_| true),
         Some("app") => app_options(&args[1..])
             .and_then(|(target, prebuilt)| dmg::app(target, prebuilt))
             .map(|(app, version)| {
@@ -71,7 +74,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }

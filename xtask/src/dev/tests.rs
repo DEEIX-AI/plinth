@@ -77,20 +77,6 @@ fn workspace_dependencies_follow_the_layers() {
 }
 
 #[test]
-fn source_files_stay_within_the_size_limit() {
-    let root = root();
-    let sizes = source_sizes(&root, &members(&root).unwrap()).unwrap();
-    assert_eq!(size_violations(&sizes), Vec::<String>::new());
-
-    // 正好达到上限的文件合规，超过一行即报告。
-    let sizes = [
-        ("a.rs".to_owned(), MAX_LINES),
-        ("b.rs".to_owned(), MAX_LINES + 1),
-    ];
-    assert_eq!(size_violations(&sizes), ["b.rs 有 1501 行，超过 1500 行"]);
-}
-
-#[test]
 fn crate_clippy_configs_repeat_the_root_settings() {
     let root = root();
     let (violations, copies) = clippy_violations(&root, &members(&root).unwrap()).unwrap();

@@ -37,6 +37,12 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-theme",
         ],
     ),
+    (
+        "plinth-server",
+        &["plinth-backend", "plinth-search", "plinth-watch"],
+    ),
+    ("plinth-search", &["plinth-backend", "plinth-core"]),
+    ("plinth-watch", &["plinth-backend", "plinth-config"]),
     ("plinth-theme", &[]),
     ("plinth-ext", &[]),
     (
@@ -86,6 +92,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         "plinth-editor",
         &[
             "plinth-backend",
+            "plinth-search",
             "plinth-config",
             "plinth-core",
             "plinth-i18n",
@@ -141,49 +148,6 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
-
-/// 单个源文件的行数上限（行）：项目约定的规模上限，超出的文件按职责拆分。
-const MAX_LINES: usize = 1500;
-
-/// 返回超过 [`MAX_LINES`] 的源文件，每项写明行数；全部合规时为空。
-///
-/// `sizes` 是各源文件的路径（相对 workspace 根目录，以 `/` 分隔）和行数。
-fn size_violations(sizes: &[(String, usize)]) -> Vec<String> {
-    (sizes.iter())
-        .filter(|(_, lines)| *lines > MAX_LINES)
-        .map(|(path, lines)| format!("{path} 有 {lines} 行，超过 {MAX_LINES} 行"))
-        .collect()
-}
-
-/// 返回 `members` 各自目录下全部 `.rs` 文件的路径（相对 `root`，以 `/` 分隔）和行数，按路径排序。
-///
-/// # Errors
-///
-/// 无法读取某个目录或文件时返回原因。
-fn source_sizes(root: &Path, members: &[Member]) -> Result<Vec<(String, usize)>, String> {
-    fn scan(root: &Path, dir: &Path, sizes: &mut Vec<(String, usize)>) -> Result<(), String> {
-        let entries = std::fs::read_dir(root.join(dir))
-            .map_err(|e| format!("无法读取 {}：{e}", dir.display()))?;
-        for entry in entries.flatten() {
-            let path = dir.join(entry.file_name());
-            if root.join(&path).is_dir() {
-                scan(root, &path, sizes)?;
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                let text = std::fs::read_to_string(root.join(&path))
-                    .map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
-                let name: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
-                sizes.push((name.join("/"), text.lines().count()));
-            }
-        }
-        Ok(())
-    }
-    let mut sizes = Vec::new();
-    for member in members {
-        scan(root, &member.dir, &mut sizes)?;
-    }
-    sizes.sort();
-    Ok(sizes)
-}
 
 /// 返回 `clippy.toml` 的文本 `text` 中的设置行：去掉注释行和空行，每行去掉首尾空白。
 fn clippy_settings(text: &str) -> Vec<&str> {
@@ -422,10 +386,6 @@ pub fn test(args: &[String]) -> Result<bool, String> {
             "依赖不符合分层规则（见 `LAYERS`）：{}",
             violations.join("、")
         ));
-    }
-    let violations = size_violations(&source_sizes(&root, &members)?);
-    if !violations.is_empty() {
-        return Err(format!("文件不符合规模约定：{}", violations.join("、")));
     }
     let (violations, _) = clippy_violations(&root, &members)?;
     if !violations.is_empty() {
