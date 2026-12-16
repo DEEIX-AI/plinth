@@ -161,6 +161,56 @@ fn pending_bold_typing_boundary_exit_and_backspace_cleanup() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn hover_first_link(app: &mut App) -> Rect {
+    let anchor = app.hits.markdown_links[0].0;
+    app.on_mouse_move(anchor.x + anchor.w / 2.0, anchor.y + anchor.h / 2.0);
+    paint(app);
+    assert_eq!(
+        app.preview.markdown.link_hover.as_ref().unwrap().anchor,
+        anchor
+    );
+    anchor
+}
+
+#[test]
+fn scrolling_dismisses_link_hover_until_the_pointer_moves_again() {
+    let source = format!("开头\n\n[文档](./guide.md)\n\n{}", "正文\n\n".repeat(50));
+    let (mut app, _dir) = live_doc("seamless-link-scroll", &source);
+    app.run_action(Action::ToggleHideMarkdownSyntax);
+    settle(&mut app);
+    let anchor = hover_first_link(&mut app);
+
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0, -80.0,
+    )));
+    assert!(app.preview.markdown.scroll() > 0.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.link_hover.is_none());
+
+    let moved = hover_first_link(&mut app);
+    assert!(moved.y < anchor.y);
+}
+
+#[test]
+fn horizontal_table_scroll_dismisses_link_hover() {
+    let source = format!(
+        "| [文档](./guide.md) |{}\n| - |{}\n",
+        " column |".repeat(24),
+        " - |".repeat(24)
+    );
+    let (mut app, _dir) = live_doc("seamless-table-link-scroll", &source);
+    app.run_action(Action::ToggleHideMarkdownSyntax);
+    settle(&mut app);
+    hover_first_link(&mut app);
+    let bar = app.hits.markdown_table_bar.unwrap();
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -80.0, 0.0,
+    )));
+    assert!(app.markdown_table_scroll(bar.key) > 0.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.link_hover.is_none());
+}
+
 #[test]
 fn link_and_math_popovers_edit_and_unlink_cleanly() {
     use crate::app::preview::markdown::seamless::LinkHoverAction;

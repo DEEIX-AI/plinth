@@ -3,6 +3,41 @@
 use super::*;
 
 #[test]
+fn live_selection_only_highlights_overlapping_code_and_table_spans() {
+    let source =
+        "正文\n\n```rust\nfn main() {}\n```\n\n| A | B |\n| - | - |\n| 左 | 右 |\n\n结尾\n";
+    let (mut app, _dir) = live_doc("md-selection-spans", source);
+    app.window.focused = true;
+    app.focus = Focus::Editor;
+    let mut base = app.palette.base;
+    base.selection = plinth_render::Color::hex(0xff00ff);
+    app.palette =
+        crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+
+    for selected in ["正文", "main", "右", "结尾"] {
+        let start = source[..source.find(selected).unwrap()].chars().count();
+        app.select(start, start + selected.chars().count());
+        paint(&mut app);
+
+        let md = &app.preview.markdown;
+        let laid = md.session.layout.as_ref().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        // 在每个片段开头取样，覆盖同一行内未选中的语法标记和相邻单元格。
+        let mut highlighted = Vec::new();
+        for word in ["正文", "fn", "main", "左", "右", "结尾"] {
+            let (x, y, h) = laid.caret_point(source.find(word).unwrap()).unwrap();
+            let x = ((laid.column_bounds().0 + x + 1.0) * SCALE) as usize;
+            let y = md.area.y - md.scroll() + y;
+            let mut rows = (y * SCALE) as usize..((y + h) * SCALE) as usize;
+            if rows.any(|row| image.pixels[row * image.width as usize + x] == 0xffff00ff) {
+                highlighted.push(word);
+            }
+        }
+        assert_eq!(highlighted, [selected]);
+    }
+}
+
+#[test]
 fn replacing_a_rendered_link_with_ime_removes_the_whole_link() {
     let source = "前文 [名字](https://a.example) 后文\r\n";
     let (mut app, dir) = live_doc("md-replace-covered-link", source);

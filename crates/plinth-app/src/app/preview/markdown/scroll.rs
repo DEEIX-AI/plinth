@@ -94,6 +94,7 @@ impl MarkdownPreview {
         else {
             return false;
         };
+        self.link_hover = None;
         self.last_table = Some(key);
         true
     }
@@ -286,6 +287,7 @@ impl App {
         let to = crate::layout::scroll_for_thumb(bar.track.x, bar.track.w, thumb.w, x, grab, max);
         if let Some(laid) = self.preview.markdown.session.layout.as_mut() {
             laid.set_hscroll(bar.key, to.clamp(0.0, max));
+            self.preview.markdown.link_hover = None;
         }
         self.preview.markdown.last_table = Some(bar.key);
         self.request_redraw();
@@ -348,6 +350,7 @@ impl App {
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
             self.preview.markdown.code_hover = None;
             self.preview.markdown.image_hover = None;
+            self.preview.markdown.link_hover = None;
             self.preview.markdown.table_hover = None;
             self.preview.markdown.blocks.hover_unit = None;
             self.preview.markdown.blocks.hover_on_handle = false;

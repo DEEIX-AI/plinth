@@ -718,7 +718,11 @@ fn draw_text_item(
             && !has_row_selection
             && span.source.is_some()
         {
-            mark(from + local(a), from + local(b), ctx.selection_color);
+            // 选区与片段无交集时两端会重合，不能当作零宽搜索匹配绘制。
+            let (a, b) = (local(a), local(b));
+            if a < b {
+                mark(from + a, from + b, ctx.selection_color);
+            }
         }
     }
 
