@@ -275,3 +275,5 @@ plugin-installed = Installed { $id }
 plugin-removed-note = Removed · Available to reinstall from a local backup
 plugin-off-title = Local Extensions Are Off
 plugin-off-detail = Turn on local extensions to install plugins and manage existing ones.
+plugin-install-language = Add { $name } (Preview)
+plugin-preview-language = { $name } (Preview)

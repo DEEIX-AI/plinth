@@ -600,3 +600,74 @@ fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
     );
     assert!(plugin::backups(&root).is_empty());
 }
+
+#[test]
+fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
+    let dir = scratch("languages");
+    let root = dir.join("extensions");
+    let mut total = None;
+    for tag in ["ja-JP", "ko-KR", "de-DE", "fr-FR"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plinth-app/language-packs")
+            .join(tag);
+        let path = dir.join(format!("{tag}.zip"));
+        fs::write(&path, plugin::pack(&source).unwrap()).unwrap();
+        let pkg = plugin::install(&path, &root).unwrap();
+        assert_eq!(pkg.tier(), Tier::L0);
+        assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
+        let (lang, coverage) = &pkg.localizations[0];
+        assert_eq!(lang.locale, tag);
+        assert!(coverage.translated >= 100 && coverage.translated < coverage.total);
+        assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
+        assert!(coverage.unknown.is_empty());
+    }
+}
+
+#[test]
+fn invalid_language_updates_keep_original_and_cannot_run_code() {
+    let dir = scratch("invalid-languages");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    fs::create_dir_all(source.join("ui")).unwrap();
+    let manifest = r#"{"id":"example.french","name":"Français","version":"1.0.0","winc":">=0.3.0","contributes":{"localizations":[{"locale":"fr-fr","name":"Français","dir":"ui"}]}}"#;
+    let save = |m: &str| fs::write(source.join("plugin.json"), m).unwrap();
+    save(manifest);
+    let set = |content: &str| fs::write(source.join("ui/file.ftl"), content).unwrap();
+    set("common-save = Enregistrer");
+    let pkg = plugin::install(&source, &root).unwrap();
+    assert_eq!(pkg.localizations[0].0.locale, "fr-FR");
+    for bad in [
+        "broken = {",
+        "common-save = A\ncommon-save = B",
+        "settings-theme-removed = Pas de paramètre",
+        "common-save = { $secret }",
+        "unknown-key = no",
+    ] {
+        set(bad);
+        assert!(
+            plugin::update("example.french", &source, &root).is_err(),
+            "{bad}"
+        );
+    }
+    set("common-save = A");
+    for bad in [
+        manifest.replace("fr-fr", "!!!"),
+        manifest.replace(r#""ui""#, r#""../ui""#),
+        manifest.replace(
+            r#""contributes""#,
+            r#""permissions":[{"kind":"process","command":"git"}],"contributes""#,
+        ),
+        manifest.replace(
+            r#""dir":"ui"}"#,
+            r#""dir":"ui"},{"locale":"fr-FR","name":"Test","dir":"ui"}"#,
+        ),
+    ] {
+        save(&bad);
+        assert!(plugin::inspect(&source).is_err(), "{bad}");
+    }
+    assert!(plugin::backups(&root).is_empty());
+    assert_eq!(
+        fs::read_to_string(root.join("example.french/ui/file.ftl")).unwrap(),
+        "common-save = Enregistrer"
+    );
+}

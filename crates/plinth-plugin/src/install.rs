@@ -216,6 +216,10 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
     } else {
         unpack(source)?
     };
+    prepare_entries(root, entries)
+}
+
+fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
     let staging = Staging::new(root)?;
     for item in entries {
         let path = staging.path.join(safe(&item.name)?);
@@ -235,6 +239,37 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
         return Err(format!("incompatible plugin {}", package.manifest.id));
     }
     Ok((staging, package))
+}
+
+/// 安装随应用提供的单语言资源包，使用普通包的校验、写锁和防覆盖规则。
+///
+/// # Errors
+/// 资源损坏、声明与所选语言不一致、含运行权限或已存在同名包时失败。
+pub fn install_language(
+    root: &Path,
+    id: &str,
+    tag: &str,
+    manifest: &str,
+    messages: &str,
+) -> Result<(), String> {
+    let entries = [("plugin.json", manifest), ("ui/main.ftl", messages)]
+        .into_iter()
+        .map(|(name, source)| Entry {
+            name: name.to_owned(),
+            bytes: source.as_bytes().to_owned(),
+            executable: false,
+        })
+        .collect();
+    let (staging, pkg) = prepare_entries(root, entries)?;
+    if pkg.manifest.id != id
+        || pkg.localizations.len() != 1
+        || pkg.localizations[0].0.locale != tag
+        || !pkg.manifest.permissions.is_empty()
+    {
+        return Err(format!("unexpected language package: {id}"));
+    }
+    let _lock = lock_packages(root)?;
+    commit_install(staging, root, id)
 }
 
 /// 将目录或 ZIP 安装为独立副本。目标已存在时拒绝覆盖。

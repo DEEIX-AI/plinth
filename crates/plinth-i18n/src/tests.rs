@@ -13,46 +13,7 @@ use super::*;
 /// 一个语言包中每条消息的 id 和它引用的参数名。
 type Messages = BTreeMap<String, BTreeSet<String>>;
 
-/// 收集 `pattern` 中引用的参数名。
-fn pattern_vars(pattern: &ast::Pattern<&str>, vars: &mut BTreeSet<String>) {
-    for element in &pattern.elements {
-        if let ast::PatternElement::Placeable { expression } = element {
-            expression_vars(expression, vars);
-        }
-    }
-}
-
-/// 收集 `expression` 中引用的参数名，包括选择表达式各分支中的引用。
-fn expression_vars(expression: &ast::Expression<&str>, vars: &mut BTreeSet<String>) {
-    match expression {
-        ast::Expression::Select { selector, variants } => {
-            inline_vars(selector, vars);
-            for variant in variants {
-                pattern_vars(&variant.value, vars);
-            }
-        }
-        ast::Expression::Inline(inline) => inline_vars(inline, vars),
-    }
-}
-
-/// 收集行内表达式 `inline` 中引用的参数名。
-fn inline_vars(inline: &ast::InlineExpression<&str>, vars: &mut BTreeSet<String>) {
-    match inline {
-        ast::InlineExpression::VariableReference { id } => {
-            vars.insert(id.name.to_owned());
-        }
-        ast::InlineExpression::FunctionReference { arguments, .. } => {
-            for argument in &arguments.positional {
-                inline_vars(argument, vars);
-            }
-            for argument in &arguments.named {
-                inline_vars(&argument.value, vars);
-            }
-        }
-        ast::InlineExpression::Placeable { expression } => expression_vars(expression, vars),
-        _ => {}
-    }
-}
+use super::language_pack::pattern_vars;
 
 /// 收集 `pattern` 中引用的其他消息（`{ common-trash }` 这样的消息引用）的 id。
 fn pattern_references(pattern: &ast::Pattern<&str>, ids: &mut BTreeSet<String>) {
@@ -360,8 +321,8 @@ fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
         "Thème plinth.ash supprimé"
     );
 
-    // 缺失的键自动回退至源语言 Locale::SOURCE（简体中文）。
-    assert_eq!(slot.get("common-save"), "保存");
+    // 外部语言包缺少的键优先使用英语。
+    assert_eq!(slot.get("common-save"), "Save");
 
     // 非法 FTL 不得覆盖当前正在使用的语言包。
     assert!(set_external_locale("fr", &[("bad.ftl", "broken = {")]).is_err());

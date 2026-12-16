@@ -145,6 +145,7 @@ fn summary(p: &Package) -> Value {
     json!({"id":m.id,"name":m.name,"version":m.version,"tier":format!("{:?}",p.tier()),
         "compatible":p.supported(),"canActivate":p.can_activate(),
         "themes":p.themes.iter().map(|t|json!({"id":t.meta.id,"name":t.meta.name})).collect::<Vec<_>>(),
+        "localizations":p.localizations.iter().map(|(l,c)|json!({"locale":l.locale,"name":l.name,"translated":c.translated,"total":c.total,"unknown":c.unknown})).collect::<Vec<_>>(),
         "iconThemes":p.icons.iter().map(|t|&t.key).collect::<Vec<_>>(),"snippets":p.snippets.len(),"markdownSnippets":markdown_snippets,
         "localCommands":actions.iter().map(|(op,c)|json!({"operation":format!("{op:?}"),"id":c.id,"title":c.run.name,
             "program":c.run.command,"args":c.run.args,"cwd":c.run.cwd,"terminal":c.terminal,

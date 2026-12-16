@@ -91,6 +91,17 @@ pub struct IconTheme {
     pub path: PathBuf,
 }
 
+/// 用于翻译 Plinth 界面的 Fluent 语言包。独立于插件自身的 JSON 译文。
+#[derive(Debug, Clone)]
+pub struct Localization {
+    /// 规范化的语言标签。
+    pub locale: String,
+    /// 语言菜单中的自称。
+    pub name: String,
+    /// 存放 Fluent 资源的包内相对目录。
+    pub dir: String,
+}
+
 /// 插件清单及其中可以使用的贡献。
 #[derive(Debug, Clone)]
 pub struct Plugin {
@@ -116,6 +127,8 @@ pub struct Plugin {
     pub themes: Vec<PathBuf>,
     /// Plinth 文件图标主题。
     pub icon_themes: Vec<IconTheme>,
+    /// Plinth 界面语言包。
+    pub localizations: Vec<Localization>,
     /// 语言新增的文件类型。
     pub languages: Vec<FileTypes>,
     /// 新增语言的声明。
@@ -290,6 +303,7 @@ impl Plugin {
             requires: Vec::new(),
             themes: Vec::new(),
             icon_themes: Vec::new(),
+            localizations: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
             grammar_fragments: Vec::new(),
@@ -362,6 +376,25 @@ impl Plugin {
                 return Err(Issue::from(Reason::KeyTaken(id)).at("id"));
             }
             Ok(IconTheme { id, label, path })
+        });
+        let mut locales_seen = std::collections::BTreeSet::new();
+        self.localizations = items(contributes, "localizations", report, |item, notes| {
+            notes.extend(unknown_keys(item, &["locale", "name", "dir"]));
+            let tag = text_field(item, "locale")?;
+            let locale = parse_locale_tag(&tag)
+                .ok_or_else(|| Issue::from(Reason::BadLanguage(tag)).at("locale"))?;
+            let name = text_field(item, "name")?;
+            if name.chars().any(char::is_control) || name.chars().count() > 64 {
+                return Err(Issue::from(Reason::BadKey(name)).at("name"));
+            }
+            let dir = text_field(item, "dir")?;
+            if relative_path(&dir).is_none() {
+                return Err(Issue::from(Reason::BadPath(dir)).at("dir"));
+            }
+            if !locales_seen.insert(locale.clone()) {
+                return Err(Issue::from(Reason::Duplicate(locale)).at("locale"));
+            }
+            Ok(Localization { locale, name, dir })
         });
         self.grammar_fragments = items(contributes, "grammarFragments", report, path);
         for entry in items(contributes, "languages", report, languages::parse) {
@@ -550,7 +583,12 @@ impl Plugin {
     ///
     /// 找不到的引用键保留原文字，并按每个缺失键向问题列表报告一次。
     pub fn apply_locales(&mut self, locales: &LocaleTables, locale: plinth_i18n::Locale) {
-        locales::apply(self, locales, locale);
+        self.apply_locale_tag(locales, locale.tag());
+    }
+
+    /// 按外部界面语言选择插件自身的 JSON 译文。
+    pub fn apply_locale_tag(&mut self, locales: &LocaleTables, tag: &str) {
+        locales::apply(self, locales, tag);
     }
 }
 

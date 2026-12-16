@@ -1,0 +1,15 @@
+{
+  "id": "plinth.locale-fr-fr",
+  "name": "Français",
+  "version": "0.1.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "localizations": [
+      {
+        "locale": "fr-FR",
+        "name": "Français",
+        "dir": "ui"
+      }
+    ]
+  }
+}

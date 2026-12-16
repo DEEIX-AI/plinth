@@ -159,6 +159,13 @@ impl App {
                 }
             }
             MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::InstallLanguage(index) => {
+                let name = crate::app::plugins::languages::AVAILABLE
+                    .get(index)
+                    .map_or("", |lang| lang.name);
+                MenuLabel::plain(&t!("plugin-install-language", name = name))
+            }
             MenuCommand::SettingsExternalLocale(index) => {
                 let title = self
                     .extensions
@@ -166,7 +173,16 @@ impl App {
                     .get(index)
                     .map(|l| l.name.as_str())
                     .unwrap_or_default();
-                MenuLabel::plain(title)
+                if self
+                    .extensions
+                    .localizations
+                    .get(index)
+                    .is_some_and(|loc| loc.partial)
+                {
+                    MenuLabel::plain(&t!("plugin-preview-language", name = title))
+                } else {
+                    MenuLabel::plain(title)
+                }
             }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::OpenFiles

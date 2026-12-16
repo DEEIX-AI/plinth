@@ -8,6 +8,7 @@ use plinth_i18n::t;
 use plinth_plugin::commands::{self, Context, Invocation};
 use plinth_plugin::fields::{Field, Values};
 mod language;
+pub(super) mod languages;
 mod manager;
 mod snippets;
 use plinth_plugin::tools::Operation;

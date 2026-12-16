@@ -4,6 +4,8 @@
 //! `t!("id")` 返回 `&'static str`，`t!("id", name = value)` 代入参数后返回 `String`。
 
 mod catalog;
+mod language_pack;
+pub use language_pack::{LanguageCoverage, check_language_pack};
 mod locale;
 #[cfg(test)]
 mod tests;
@@ -68,13 +70,28 @@ pub fn set_locale(locale: Locale) {
     LOCALE_REV.fetch_add(1, Ordering::AcqRel);
 }
 
-/// 启用外部 Fluent 语言包覆盖；缺失的键仍自动回退至源语言 [`Locale::SOURCE`]。
+/// 启用外部 Fluent 语言包覆盖；缺失或无法格式化的消息优先回退至英文 [`Locale::FALLBACK`]。
 ///
 /// # Errors
 ///
 /// 当 `tag` 不是合法的 BCP 47 语言标签，或任意 `.ftl` 文件存在语法错误/重复键时返回错误，
 /// 并且不会破坏当前正在使用的语言状态。
 pub fn set_external_locale(tag: &str, sources: &[(&str, &str)]) -> Result<(), String> {
+    let bundle = external_bundle(tag, sources)?;
+    let overlay = Arc::new(ExternalOverlay {
+        tag: tag.to_owned(),
+        bundle,
+        cache: RwLock::new(HashMap::new()),
+    });
+    *OVERLAY
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(overlay);
+    let rev = LOCALE_REV.fetch_add(1, Ordering::AcqRel) + 1;
+    OVERLAY_REV.store(rev.max(1), Ordering::Release);
+    Ok(())
+}
+
+fn external_bundle(tag: &str, sources: &[(&str, &str)]) -> Result<Bundle, String> {
     let langid: LanguageIdentifier = tag
         .parse()
         .map_err(|err| format!("invalid locale tag `{tag}`: {err}"))?;
@@ -87,17 +104,7 @@ pub fn set_external_locale(tag: &str, sources: &[(&str, &str)]) -> Result<(), St
             .add_resource(resource)
             .map_err(|errors| format!("{tag}/{file}: {errors:?}"))?;
     }
-    let overlay = Arc::new(ExternalOverlay {
-        tag: tag.to_owned(),
-        bundle,
-        cache: RwLock::new(HashMap::new()),
-    });
-    *OVERLAY
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(overlay);
-    let rev = LOCALE_REV.fetch_add(1, Ordering::AcqRel) + 1;
-    OVERLAY_REV.store(rev.max(1), Ordering::Release);
-    Ok(())
+    Ok(bundle)
 }
 
 /// 清除外部语言包覆盖，恢复为内置无锁语言包路径。
@@ -212,9 +219,11 @@ fn format_with_overlay(overlay: &ExternalOverlay, id: &str, args: Option<&Fluent
         let text = overlay
             .bundle
             .format_pattern(pattern, Some(&all), &mut errors);
-        return text.into_owned();
+        if errors.is_empty() {
+            return text.into_owned();
+        }
     }
-    lookup(Locale::SOURCE, id, args)
+    lookup(Locale::FALLBACK, id, args)
 }
 
 fn lookup_overlay_static(id: &'static str) -> &'static str {

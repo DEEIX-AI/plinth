@@ -1,0 +1,15 @@
+{
+  "id": "plinth.locale-ko-kr",
+  "name": "한국어",
+  "version": "0.1.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "localizations": [
+      {
+        "locale": "ko-KR",
+        "name": "한국어",
+        "dir": "ui"
+      }
+    ]
+  }
+}

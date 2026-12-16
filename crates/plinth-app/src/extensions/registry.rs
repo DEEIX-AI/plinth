@@ -47,6 +47,7 @@ pub(crate) struct LoadedLocalizationEntry {
     pub(crate) locale: String,
     pub(crate) name: String,
     pub(crate) sources: Vec<(String, String)>,
+    pub(crate) partial: bool,
 }
 
 /// 来自已启用 L0 扩展的 Markdown 文档模板。
@@ -154,6 +155,7 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) test_root: Option<PathBuf>,
     pub(crate) themes: Vec<Arc<Theme>>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
+    automatic_locale: Option<usize>,
     pub(crate) templates: Vec<LoadedTemplateEntry>,
     pub(crate) snippets: Vec<LoadedSnippetEntry>,
     pub(crate) keymaps: Vec<LoadedKeymapEntry>,
@@ -195,6 +197,7 @@ impl ExtensionRegistry {
         #[cfg(not(target_arch = "wasm32"))]
         self.icon_packs.clear();
         self.localizations.clear();
+        self.automatic_locale = None;
         self.templates.clear();
         self.snippets.clear();
         self.keymaps.clear();
@@ -433,13 +436,7 @@ impl ExtensionRegistry {
         self.themes.extend(staged_themes);
 
         for loc in loaded.localizations {
-            let key = format!("{ext_id}:{}", loc.locale);
-            self.localizations.push(LoadedLocalizationEntry {
-                key,
-                locale: loc.locale,
-                name: loc.name,
-                sources: loc.sources,
-            });
+            self.collect_language(&ext_id, loc, false);
         }
 
         for tpl in loaded.templates {
@@ -477,7 +474,37 @@ impl ExtensionRegistry {
         errors
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn collect_language(&mut self, id: &str, loc: plinth_ext::LoadedLocalization, partial: bool) {
+        self.localizations.push(LoadedLocalizationEntry {
+            partial,
+            key: format!("{id}:{}", loc.locale),
+            locale: loc.locale,
+            name: loc.name,
+            sources: loc.sources,
+        });
+    }
+
+    pub(crate) fn match_system_language(&mut self, choice: plinth_i18n::LocaleChoice) {
+        self.automatic_locale = if choice == plinth_i18n::LocaleChoice::Auto
+            && self.state.active_locale.is_none()
+            && !self.localizations.is_empty()
+        {
+            let tags = self
+                .localizations
+                .iter()
+                .map(|l| l.locale.as_str())
+                .collect::<Vec<_>>();
+            plinth_i18n::Locale::system_pack(&tags)
+        } else {
+            None
+        };
+    }
+
     pub(crate) fn active_localization(&self) -> Option<(usize, &LoadedLocalizationEntry)> {
+        if let Some(i) = self.automatic_locale {
+            return self.localizations.get(i).map(|l| (i, l));
+        }
         let key = self.state.active_locale.as_deref()?;
         self.localizations
             .iter()
@@ -494,6 +521,7 @@ impl ExtensionRegistry {
     }
 
     pub(crate) fn active_localization_index(&self) -> Option<usize> {
+        self.state.active_locale.as_ref()?;
         self.active_localization().map(|(i, _)| i)
     }
 }
@@ -653,6 +681,15 @@ impl ExtensionRegistry {
                     }
                     entry.description = resources.join(" · ");
                 }
+                for (loc, coverage) in &package.localizations {
+                    if !entry.description.is_empty() {
+                        entry.description.push_str(" · ");
+                    }
+                    entry.description.push_str(&format!(
+                        "{} ({}/{})",
+                        loc.name, coverage.translated, coverage.total
+                    ));
+                }
                 entry.version = manifest.version.clone();
                 if manifest.id != entry.id {
                     entry.errors.push(plinth_i18n::t!(
@@ -673,6 +710,9 @@ impl ExtensionRegistry {
                         .extend(package.snippet_items(self.snippets.len()));
                     self.themes.extend(package.themes.into_iter().map(Arc::new));
                     self.icon_packs.extend(package.icons);
+                    for (loc, coverage) in package.localizations {
+                        self.collect_language(&entry.id, loc, coverage.translated < coverage.total);
+                    }
                     self.snippets
                         .extend(package.snippets.into_iter().map(|spec| LoadedSnippetEntry {
                             extension_id: entry.id.clone(),

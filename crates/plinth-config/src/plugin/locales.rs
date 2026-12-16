@@ -44,15 +44,15 @@ impl LocaleTables {
 
     /// 按界面语言 `locale` 的回退顺序查找 `key` 对应的翻译文字。
     pub fn lookup(&self, locale: Locale, key: &str) -> Option<&str> {
-        self.chain(locale)
+        self.chain(locale.tag())
             .into_iter()
             .find_map(|table| table.get(key))
             .map(String::as_str)
     }
 
-    fn chain(&self, locale: Locale) -> Vec<&LocaleTable> {
+    fn chain(&self, locale: &str) -> Vec<&LocaleTable> {
         let tags = self.tables.keys().map(String::as_str);
-        fallback_tags(tags, locale)
+        fallback_for_tag(tags, locale)
             .into_iter()
             .filter_map(|tag| self.tables.get(tag))
             .collect()
@@ -65,8 +65,11 @@ impl LocaleTables {
 /// 再取地区相同的，其余按标签顺序），最后是 `en-US` 与 `en`。其他语言的标签不在结果中，
 /// 重复的标签只保留一次。
 pub fn fallback_tags<'a>(tags: impl IntoIterator<Item = &'a str>, locale: Locale) -> Vec<&'a str> {
+    fallback_for_tag(tags, locale.tag())
+}
+
+fn fallback_for_tag<'a>(tags: impl IntoIterator<Item = &'a str>, exact: &str) -> Vec<&'a str> {
     let tags: BTreeSet<&str> = tags.into_iter().collect();
-    let exact = locale.tag();
     let language = exact.split('-').next().unwrap_or(exact);
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
@@ -224,7 +227,7 @@ pub fn locale_reference(text: &str) -> Option<&str> {
 /// 必需文字的译文要求：不能是空白，没有字符数上限。
 const REQUIRED: Option<usize> = Some(usize::MAX);
 
-pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale) {
+pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     let chain = locales.chain(locale);
     let mut reported = BTreeSet::new();
     // `required` 不为空时译文不能是空白，字符数也不能超过其中的上限，否则保留引用。

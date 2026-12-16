@@ -373,6 +373,8 @@ impl App {
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::InstallLanguage(i) => self.install_language(i),
                 _ => {}
             },
             MenuTarget::OpenFolderMode => {

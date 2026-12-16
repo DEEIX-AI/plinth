@@ -74,6 +74,11 @@ impl Locale {
         Some(format!("{}_{}", langid.language, langid.region?))
     }
 
+    /// 自动语言模式下，按系统偏好匹配已安装的外部语言，内置中英同样参与排序。
+    pub fn system_pack(available: &[&str]) -> Option<usize> {
+        preferred_pack(sys_locale::get_locales(), available)
+    }
+
     /// 按系统的首选语言顺序，返回第一种受支持的语言；都不受支持时返回 [`Locale::FALLBACK`]。
     pub fn system() -> Locale {
         sys_locale::get_locales()
@@ -126,4 +131,44 @@ impl LocaleChoice {
             .find(|locale| locale.tag() == key)
             .map(LocaleChoice::Fixed)
     }
+}
+
+fn preferred_pack(tags: impl IntoIterator<Item = String>, available: &[&str]) -> Option<usize> {
+    for tag in tags {
+        let raw = tag.split('@').next().unwrap_or(&tag).replace('_', "-");
+        let Ok(tag) = raw.parse::<LanguageIdentifier>() else {
+            continue;
+        };
+        let exact = tag.to_string();
+        let lang = tag.language.as_str();
+        if Locale::matching(&exact).is_some() {
+            return None;
+        }
+        if let Some(index) = available
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(&exact))
+            .or_else(|| available.iter().position(|s| s.eq_ignore_ascii_case(lang)))
+            .or_else(|| {
+                available.iter().position(|s| {
+                    s.split('-')
+                        .next()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(lang))
+                })
+            })
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+#[test]
+fn installed_locales_share_system_priority_with_builtins() {
+    let choices = &["fr-FR", "ja", "de-DE", "fr-CA"];
+    let pick = |tags: &[&str]| preferred_pack(tags.iter().map(|s| s.to_string()), choices);
+    assert_eq!(pick(&["fr_CA", "en"]), Some(3));
+    assert_eq!(pick(&["es", "ja-JP", "en"]), Some(1));
+    assert_eq!(pick(&["de-AT", "fr"]), Some(2));
+    assert_eq!(pick(&["zh-Hans", "fr"]), None);
+    assert_eq!(pick(&["en-US", "ja"]), None);
 }

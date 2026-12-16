@@ -43,6 +43,7 @@ cargo run -p plinth --features plinth-app/experimental-modules
 | `themes` | 将 Winc JSONC 或 Plinth TOML 主题加入外观选项 |
 | `formatters`、`fixers` | 从命令面板手动格式化或修复当前文档 |
 | `languageServers` | 手动查看光标处的说明、补全候选、文档诊断或执行格式化 |
+| `localizations` | 把 Fluent 界面语言包加入「设置 → 通用 → 显示语言」，仅限 L0 资源包 |
 | `locales/*.json` | 按当前语言查找 `%key%` 格式的插件名称、说明和图标标签 |
 | `commands` | 在命令面板提供支持的本机命令。可在后台处理文本，也可以启动一次性终端 |
 | `menus`、`buttons`、`keybindings` | 将菜单、文档操作按钮、编辑区快捷键绑定到同包的命令或对话框 |
@@ -51,6 +52,47 @@ cargo run -p plinth --features plinth-app/experimental-modules
 | 含进程权限的包 | 归入 L1，默认停用。仅允许经用户启用和逐次确认的手动调用。安装、扫描和检查均不会运行包内程序 |
 
 `check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示当前桌面宿主有可以加载的资源或命令，`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
+
+## 界面语言包
+
+在桌面实验构建中开启「设置 → 扩展 → 启用本地扩展」。到「设置 → 通用 → 显示语言」选择「添加 日本語（预览）」等选项，可以离线安装并直接切换。日语、韩语、德语和法语预览包只翻译了部分常用界面。内置简体中文和英文无需安装。macOS 菜单栏的语言切换可能需要重启应用。
+
+也可以从「扩展」安装 ZIP、目录或 HTTPS Git 仓库，再在语言菜单中选择已安装的语言。更新和移除沿用普通插件管理。仅安装来源可信的译文，语言包能改变界面中包括确认提示在内的文字。语言包不执行代码，不能声明进程权限。
+
+### 编写自己的翻译
+
+每种语言用一个目录保存 UTF-8 的 `.ftl` 文件，目录相对于包根目录。一个插件可提供多种语言。用 BCP 47 标签标识语言，用该语言的自称作为 `name`。例如下面的 `plugin.json` 和 `ui/main.ftl` 就能提供一个法语包。
+
+```json
+{
+  "id": "example.fr",
+  "name": "Français",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "localizations": [
+      { "locale": "fr-FR", "name": "Français", "dir": "ui" }
+    ]
+  }
+}
+```
+
+```ftl
+common-save = Enregistrer
+settings-title = Réglages
+settings-theme-removed = Thème { $id } supprimé
+```
+
+对照[内置英文消息](../../crates/plinth-i18n/locales/en-US/)保留原键名和参数。语言包只需要提供已经翻译的条目。缺失或格式化失败的消息会回退到英文。插件自身的名称、命令和说明继续通过 `locales/<语言标签>.json` 翻译，这些 JSON 文件无法覆盖应用界面。原有 TOML 语言包仍能使用。
+
+```bash
+plinth-cli plugin check crates/plinth-app/language-packs/fr-FR
+plinth-cli plugin pack crates/plinth-app/language-packs/fr-FR french.zip
+```
+
+检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。
+
+「跟随系统」会按系统语言偏好匹配已安装且启用的语言。手动选择的语言按插件 ID 和语言标签保存。关闭或移除该包时恢复内置语言，重新启用同一包后可恢复选择。切换至内置语言会清除外部语言偏好。语言包覆盖使用 Fluent 的界面文案，未接入 Fluent 的内容、系统对话框和发行说明由各自来源决定。
 
 ## Markdown 片段与配色
 

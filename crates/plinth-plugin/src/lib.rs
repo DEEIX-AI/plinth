@@ -21,7 +21,9 @@ pub mod snippet;
 mod themes;
 pub mod tools;
 pub use icons::{IconPack, read_icon};
-pub use install::{Backup, Change, Preview, backups, from_git, install, pack, remove, update};
+pub use install::{
+    Backup, Change, Preview, backups, from_git, install, install_language, pack, remove, update,
+};
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
 
@@ -40,6 +42,11 @@ pub struct Package {
     pub snippets: Vec<SnippetSpec>,
     /// 经过路径和解码检查的图标资源。
     pub icons: Vec<IconPack>,
+    /// 宿主界面语言和相对内置英文目录的覆盖情况。
+    pub localizations: Vec<(
+        plinth_ext::LoadedLocalization,
+        plinth_i18n::LanguageCoverage,
+    )>,
     /// 不影响资源加载的提示。
     pub warnings: Vec<String>,
     /// 本机命令授权的指纹。绑定安装位置、包内容和执行环境。
@@ -72,7 +79,10 @@ impl Package {
 
     /// 本版本可激活的声明式贡献。
     pub fn has_assets(&self) -> bool {
-        !self.icons.is_empty() || !self.snippets.is_empty() || !self.themes.is_empty()
+        !self.localizations.is_empty()
+            || !self.icons.is_empty()
+            || !self.snippets.is_empty()
+            || !self.themes.is_empty()
     }
 }
 
@@ -158,7 +168,38 @@ pub fn inspect(root: &Path) -> Result<Package, String> {
         return Err(format!("invalid package id {}", manifest.id));
     }
     let initial = manifest.problems.len();
-    manifest.apply_locales(&locales(root)?, plinth_i18n::locale());
+    let language = plinth_i18n::external_locale();
+    manifest.apply_locale_tag(
+        &locales(root)?,
+        language
+            .as_deref()
+            .unwrap_or_else(|| plinth_i18n::locale().tag()),
+    );
+    let mut localizations = Vec::new();
+    if !manifest.localizations.is_empty() && !manifest.permissions.is_empty() {
+        return Err("UI language packs cannot request process permissions".into());
+    }
+    let mut dirs = std::collections::BTreeSet::new();
+    for loc in &manifest.localizations {
+        if !dirs.insert(&loc.dir) {
+            return Err(format!("duplicate language directory {}", loc.dir));
+        }
+        let lang = plinth_ext::load_localization(root, &loc.locale, &loc.name, &loc.dir)?;
+        let sources = lang
+            .sources
+            .iter()
+            .map(|(file, text)| (file.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let coverage = plinth_i18n::check_language_pack(&lang.locale, &sources)?;
+        if !coverage.unknown.is_empty() {
+            warnings.push(format!(
+                "{}: {} unknown messages",
+                lang.locale,
+                coverage.unknown.len()
+            ));
+        }
+        localizations.push((lang, coverage));
+    }
     warnings.extend(manifest.problems.iter().skip(initial).cloned());
     let icons = icons::load(root, &manifest)?;
     let themes = themes::load(root, &manifest, &mut warnings)?;
@@ -204,6 +245,7 @@ pub fn inspect(root: &Path) -> Result<Package, String> {
             .then(|| install::fingerprint(root, &source, &manifest.id))
             .transpose()?,
         manifest,
+        localizations,
         themes,
         snippets,
         icons,

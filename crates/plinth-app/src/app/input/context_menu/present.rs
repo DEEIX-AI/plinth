@@ -504,6 +504,20 @@ impl App {
                             MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)
                         }));
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let mut available = (0..crate::app::plugins::languages::AVAILABLE.len())
+                        .filter(|&i| self.language_available(i))
+                        .peekable();
+                    if available.peek().is_some() {
+                        entries.push(MenuEntry::Separator);
+                        let ready = !self.plugin_transfer_active();
+                        entries.extend(
+                            available
+                                .map(|i| MenuEntry::Item(MenuCommand::InstallLanguage(i), ready)),
+                        );
+                    }
+                }
                 entries
             }
             MenuTarget::OpenFolderMode => crate::layout::OPEN_FOLDER_OPTIONS

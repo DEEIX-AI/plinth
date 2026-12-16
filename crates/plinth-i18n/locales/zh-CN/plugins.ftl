@@ -275,3 +275,5 @@ plugin-installed = 已安装 { $id }
 plugin-removed-note = 已移除 · 可从本机备份重新安装
 plugin-off-title = 本地扩展已关闭
 plugin-off-detail = 启用后可以安装插件，管理本机已有的扩展。
+plugin-install-language = 添加 { $name }（预览）
+plugin-preview-language = { $name }（预览）

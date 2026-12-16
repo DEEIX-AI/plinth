@@ -164,7 +164,7 @@ impl App {
         self.plugin_worker(move || UserEvent::PluginPrepared(work()));
     }
 
-    fn plugin_worker(&mut self, job: impl FnOnce() -> UserEvent + Send + 'static) {
+    pub(super) fn plugin_worker(&mut self, job: impl FnOnce() -> UserEvent + Send + 'static) {
         if !self.extensions_enabled() || self.plugin_runs.transferring {
             return;
         }
@@ -191,7 +191,7 @@ impl App {
         self.plugin_runs.transferring
     }
 
-    fn package_error(&mut self, reason: &str) {
+    pub(super) fn package_error(&mut self, reason: &str) {
         let detail = reason.chars().take(1024).collect::<String>();
         self.show_alert(
             t!("plugin-change-error"),

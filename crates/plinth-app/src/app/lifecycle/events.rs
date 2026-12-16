@@ -570,6 +570,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginFinished(result) => self.finish_plugin_change(result),
             #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::LanguageInstalled(result) => self.finish_language_install(result),
+            #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PluginDecision(n, yes) => self.plugin_decision(n, yes),

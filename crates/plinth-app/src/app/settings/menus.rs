@@ -123,6 +123,7 @@ impl App {
             }
             Setting::Language => {
                 if self.extensions_enabled()
+                    && self.extensions.state.active_locale.is_some()
                     && let Some((_, loc)) = self.extensions.active_localization()
                 {
                     return Cow::Borrowed(&loc.name);

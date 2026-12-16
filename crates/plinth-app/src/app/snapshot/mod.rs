@@ -561,7 +561,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
-fn click_part(app: &mut App, part: SettingsPart) {
+pub(super) fn click_part(app: &mut App, part: SettingsPart) {
     let point = settings_point(app, part);
     click(app, point);
 }

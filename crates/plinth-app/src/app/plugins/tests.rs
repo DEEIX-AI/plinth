@@ -934,3 +934,105 @@ fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
     assert!(app.overlays.alert.is_none());
     assert!(app.extensions.entries.is_empty());
 }
+
+#[test]
+fn install_and_switch_language_packs_from_general_settings() {
+    use crate::app::{MenuCommand, MenuTarget, snapshot::click_part};
+    use crate::layout::{Setting, SettingsPage, SettingsPart};
+    use plinth_i18n::{Locale, LocaleChoice};
+    // Locale is process-wide. Keep other snapshot tests on their own language.
+    if std::env::var_os("PLINTH_ISOLATED_LANGUAGE_TEST").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::plugins::tests::install_and_switch_language_packs_from_general_settings",
+                "--nocapture",
+            ])
+            .env("PLINTH_ISOLATED_LANGUAGE_TEST", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (mut app, root) = manager("language-packs");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900., 710., 2.);
+    app.relayout();
+    app.settings_show_page(SettingsPage::General);
+    let menu = |app: &mut App| {
+        paint(app);
+        click_part(app, SettingsPart::Action(Setting::Language));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(&MenuTarget::SettingsLanguage)
+        );
+    };
+    for (i, (tag, title, save)) in [
+        ("ja-JP", "設定", "保存"),
+        ("ko-KR", "설정", "저장"),
+        ("de-DE", "Einstellungen", "Sichern"),
+        ("fr-FR", "Réglages", "Enregistrer"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(app.language_available(i));
+        menu(&mut app);
+        if i == 0 {
+            shoot(&mut app, "language-choices");
+        }
+        app.run_menu_command(MenuCommand::InstallLanguage(i));
+        assert_eq!(
+            plinth_i18n::external_locale().as_deref(),
+            Some(tag),
+            "{:?}",
+            app.extensions.entries
+        );
+        assert_eq!(t!("settings-title"), title);
+        assert_eq!(t!("common-save"), save);
+        assert_eq!(t!("common-save-as-label"), "Save As:");
+        assert!(!app.language_available(i));
+        app.clear_flash();
+        shoot(&mut app, &format!("language-{tag}"));
+    }
+    assert_eq!(app.extensions.entries.len(), 4);
+    let mut reopened = blank_app(false);
+    reopened.config.experimental_extensions = Some(true);
+    reopened.extensions.test_root = Some(root.clone());
+    plinth_i18n::clear_external_locale();
+    reopened.sync_extensions();
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("fr-FR"));
+    let index = app
+        .extensions
+        .localizations
+        .iter()
+        .position(|l| l.locale == "ko-KR")
+        .unwrap();
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsExternalLocale(index));
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    let installed = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "plinth.locale-ko-kr")
+        .unwrap();
+    app.toggle_extension(installed);
+    assert!(plinth_i18n::external_locale().is_none());
+    app.toggle_extension(installed);
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    plinth_plugin::remove("plinth.locale-ko-kr", &root).unwrap();
+    app.sync_extensions();
+    assert!(plinth_i18n::external_locale().is_none());
+    assert!(app.language_available(1));
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsLanguage(LocaleChoice::Fixed(
+        Locale::EnUs,
+    )));
+    assert!(app.extensions.state.active_locale.is_none());
+    assert_eq!(t!("settings-title"), "Settings");
+}

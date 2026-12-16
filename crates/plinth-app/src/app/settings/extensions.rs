@@ -32,6 +32,7 @@ impl App {
             self.themes.set_extension_themes(Vec::new());
             self.apply_theme(self.theme_choice);
             plinth_i18n::clear_external_locale();
+            crate::refresh_cjk_language();
             self.reinstall_keymap();
             plinth_preview::markdown::math::set_macros(BTreeMap::new());
             self.preview.markdown.invalidate_math_caches();
@@ -42,27 +43,38 @@ impl App {
 
         #[cfg(not(target_arch = "wasm32"))]
         self.extensions.ensure_watcher(self.link.proxy.as_ref());
+        let previous = plinth_i18n::external_locale();
         self.extensions.reload();
+        self.extensions
+            .match_system_language(self.config.language.unwrap_or_default());
+        let mut applied = false;
+        if let Some((_, loc)) = self.extensions.active_localization() {
+            let refs = loc
+                .sources
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str()))
+                .collect::<Vec<_>>();
+            match plinth_i18n::set_external_locale(&loc.locale, &refs) {
+                Ok(()) => applied = true,
+                Err(error) => self.notify(NoticeKind::Error, error),
+            }
+        }
+        if !applied {
+            plinth_i18n::clear_external_locale();
+        }
+        crate::refresh_cjk_language();
+        // JSON 插件自己的标题和命令名也要按新语言重新解析。
+        if plinth_i18n::external_locale() != previous {
+            self.extensions.reload();
+            self.extensions
+                .match_system_language(self.config.language.unwrap_or_default());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.close_revoked_plugin_tabs();
 
         self.themes
             .set_extension_themes(self.extensions.themes.clone());
         self.apply_theme(self.theme_choice);
-
-        let locale_applied = if let Some((_, loc)) = self.extensions.active_localization() {
-            let refs: Vec<(&str, &str)> = loc
-                .sources
-                .iter()
-                .map(|(name, text)| (name.as_str(), text.as_str()))
-                .collect();
-            plinth_i18n::set_external_locale(&loc.locale, &refs).is_ok()
-        } else {
-            false
-        };
-        if !locale_applied {
-            plinth_i18n::clear_external_locale();
-        }
 
         self.reinstall_keymap();
         plinth_preview::markdown::math::set_macros(self.extensions.tex_macros.clone());
@@ -79,7 +91,7 @@ impl App {
         }
     }
 
-    pub(super) fn edit_extension_state(
+    pub(in crate::app) fn edit_extension_state(
         &mut self,
         edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
     ) -> bool {
@@ -140,23 +152,20 @@ impl App {
         let Some(loc) = self.extensions.localizations.get(index).cloned() else {
             return;
         };
-        let refs: Vec<(&str, &str)> = loc
+        if !self.extensions_enabled() {
+            return;
+        }
+        let refs = loc
             .sources
             .iter()
             .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect();
-        match plinth_i18n::set_external_locale(&loc.locale, &refs) {
-            Ok(()) => {
-                if !self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
-                    return;
-                }
-                let _ = self.apply_fonts();
-                self.settings_search_changed();
-                self.request_redraw();
-            }
-            Err(error) => {
-                self.notify(NoticeKind::Error, error);
-            }
+            .collect::<Vec<_>>();
+        if let Err(error) = plinth_i18n::check_language_pack(&loc.locale, &refs) {
+            self.notify(NoticeKind::Error, error);
+            return;
+        }
+        if self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
+            self.sync_extensions();
         }
     }
 
