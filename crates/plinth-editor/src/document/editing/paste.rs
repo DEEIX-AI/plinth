@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 mod rewrite;
 pub use rewrite::rewrite_cross_doc_markdown;
 
+pub use plinth_core::percent::encode_link_path as percent_encode_link_path;
 use plinth_i18n::t;
 
 use crate::tools::copying::{Copying, copy_item, copy_symlink};
@@ -540,50 +541,6 @@ pub fn format_link_target_escaped(
     } else {
         escape_link_path(&raw)
     }
-}
-
-/// 对相对或绝对文件路径中的空格、控制字符及 URL 敏感分隔符做 `%XX` 百分号编码。
-///
-/// 保留 `/`、Windows 盘符中的 `:`、常规 ASCII 路径字符以及非 ASCII 的 UTF-8 字符（如中文文件名），
-/// 避免生成难以阅读的十六进制长串同时确保跨平台 Markdown 解析兼容。
-pub fn percent_encode_link_path(path: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let bytes = path.as_bytes();
-    let has_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    let mut out = String::with_capacity(path.len());
-    for (byte_idx, ch) in path.char_indices() {
-        if !ch.is_ascii() {
-            out.push(ch);
-            continue;
-        }
-        let b = ch as u8;
-        let keep_drive_colon = has_windows_drive && byte_idx == 1 && b == b':';
-        let encode = b.is_ascii_whitespace()
-            || b.is_ascii_control()
-            || (matches!(
-                b,
-                b'%' | b'#'
-                    | b'?'
-                    | b'('
-                    | b')'
-                    | b'<'
-                    | b'>'
-                    | b'['
-                    | b']'
-                    | b'"'
-                    | b'`'
-                    | b'\\'
-                    | b':'
-            ) && !keep_drive_colon);
-        if encode {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0F) as usize] as char);
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 /// 按路径风格 `style` 返回原始路径字符串（不含尖括号转义）。

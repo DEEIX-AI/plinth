@@ -1,9 +1,10 @@
 //! 重命名或移动工作区笔记后的 `[[WikiLink]]` 与相对 Markdown 链接改写逻辑。
 
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use plinth_core::percent::decode;
-use plinth_markdown::note_links::{LinkSyntax, ReferenceKind, extract_references, is_web};
+use plinth_core::percent::{decode, encode_link_path};
+use plinth_markdown::note_links::{LinkSyntax, NoteReference, rewrite_targets};
 
 /// 根据 `from_canon -> to_canon` 的移动改写单篇笔记中的双链与相对链接，无变化时返回 `None`。
 pub fn rewrite_relocated_note_text(
@@ -17,10 +18,10 @@ pub fn rewrite_relocated_note_text(
 ) -> Option<(String, usize)> {
     let old_note_path =
         rebase(note_path, to_canon, from_canon).unwrap_or_else(|| note_path.to_path_buf());
-    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut edits = Vec::new();
 
-    for r in extract_references(text) {
-        if let Some(replacement) = match r.syntax {
+    for r in rewrite_targets(text) {
+        let edit = match r.syntax {
             LinkSyntax::Wiki => rewrite_wiki_reference(
                 &text[r.source.clone()],
                 root_canon,
@@ -29,18 +30,21 @@ pub fn rewrite_relocated_note_text(
                 to_canon,
                 moving_markdown,
                 dir_move,
-            ),
+            )
+            .map(|value| (r.source, value)),
             LinkSyntax::Markdown => rewrite_markdown_reference(
-                &text[r.source.clone()],
-                r.kind,
+                text,
+                &r,
                 &old_note_path,
                 note_path,
                 from_canon,
                 to_canon,
             ),
-        } && replacement != text[r.source.clone()]
+        };
+        if let Some((range, replacement)) = edit
+            && replacement != text[range.clone()]
         {
-            edits.push((r.source, replacement));
+            edits.push((range, replacement));
         }
     }
 
@@ -170,24 +174,17 @@ fn rewrite_wiki_reference(
 }
 
 fn rewrite_markdown_reference(
-    raw_span: &str,
-    _kind: ReferenceKind,
+    text: &str,
+    reference: &NoteReference,
     old_note_path: &Path,
     new_note_path: &Path,
     from: &Path,
     to: &Path,
-) -> Option<String> {
-    let dest_span = inline_destination_span(raw_span)?;
-    let dest_raw = &raw_span[dest_span.clone()];
-    let (wrapped, inner) = match dest_raw.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
-        Some(inside) => (true, inside),
-        None => (false, dest_raw),
-    };
-    let (raw_path, suffix) = match inner.find(['?', '#']) {
-        Some(pos) => (&inner[..pos], &inner[pos..]),
-        None => (inner, ""),
-    };
-    if raw_path.is_empty() || is_web(raw_path) || raw_path.contains(':') {
+) -> Option<(Range<usize>, String)> {
+    // 解析器已处理 Markdown 反斜杠和实体转义，再做 URI 解码才能定位到磁盘文件。
+    let target = reference.target.as_str();
+    let raw_path = target.split(['?', '#']).next()?;
+    if raw_path.is_empty() || raw_path.contains(':') {
         return None;
     }
 
@@ -216,51 +213,61 @@ fn rewrite_markdown_reference(
     if raw_path.starts_with("./") && !posix.starts_with("./") && !posix.starts_with("../") {
         posix = format!("./{posix}");
     }
-    let formatted_path = if wrapped {
-        format!("<{posix}{suffix}>")
-    } else if raw_path.contains("%20") || posix.contains(' ') {
-        format!("{}{suffix}", posix.replace(' ', "%20"))
-    } else {
-        format!("{posix}{suffix}")
-    };
-
-    if formatted_path == dest_raw {
+    if posix == decoded {
         return None;
     }
-    let mut out = String::with_capacity(raw_span.len());
-    out.push_str(&raw_span[..dest_span.start]);
-    out.push_str(&formatted_path);
-    out.push_str(&raw_span[dest_span.end..]);
-    Some(out)
+
+    // 只替换路径。标题、查询串、锚点和链接文字中的嵌套图片分别保留自己的源码。
+    let raw_span = &text[reference.source.clone()];
+    let dest = markdown_destination_span(raw_span)?;
+    let raw = raw_span.get(dest.clone())?;
+    let wrapped = raw.starts_with('<');
+    let inner = if wrapped {
+        raw.strip_prefix('<')?.strip_suffix('>')?
+    } else {
+        raw
+    };
+    let suffix = &target[raw_path.len()..];
+    let path = inner.strip_suffix(suffix).or_else(|| {
+        // 查询串中可能有尚未反转义的 `&amp;` 等实体。
+        inner.split_once(['?', '#']).map(|(path, _)| path)
+    })?;
+    let start = reference.source.start + dest.start + usize::from(wrapped);
+    let mut encoded = encode_link_path(&posix);
+    if wrapped && !path.contains("%20") {
+        encoded = encoded.replace("%20", " ");
+    }
+    Some((start..start + path.len(), encoded))
 }
 
-fn inline_destination_span(raw_span: &str) -> Option<std::ops::Range<usize>> {
+fn markdown_destination_span(raw_span: &str) -> Option<Range<usize>> {
     let bytes = raw_span.as_bytes();
-    let mut i = usize::from(bytes.first() == Some(&b'!'));
-    if bytes.get(i) != Some(&b'[') {
-        return None;
-    }
-    i += 1;
-    let mut depth = 1usize;
-    while i < bytes.len() && depth > 0 {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'[' => {
-                depth += 1;
-                i += 1;
+    let definition = raw_span.starts_with('[');
+    let mut i = if definition {
+        // 定义标签可以含有反斜杠转义的右方括号。
+        let mut end = 1;
+        while let Some(&b) = bytes.get(end) {
+            match b {
+                b'\\' => end += 2,
+                b']' => break,
+                _ => end += 1,
             }
-            b']' => {
-                depth -= 1;
-                i += 1;
-            }
-            _ => i += 1,
         }
-    }
-    if depth != 0 || bytes.get(i) != Some(&b'(') {
-        return None;
-    }
-    i += 1;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        raw_span.get(end..)?.strip_prefix("]:")?;
+        end + 2
+    } else {
+        raw_span.strip_prefix("](")?;
+        2
+    };
+    // 引用定义允许目标另起一行。块引用的续行还会带有一个或多个 `>`。
+    let mut continuation = false;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'\r' | b'\n' => continuation = true,
+            b' ' | b'\t' => {}
+            b'>' if definition && continuation => {}
+            _ => break,
+        }
         i += 1;
     }
     let start = i;
@@ -358,4 +365,85 @@ fn is_markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_rewrites_only_active_definitions_once_and_preserves_markup() {
+        let root = Path::new("vault");
+        let source = concat!(
+            "[甲][A]、[乙][a]、[a][]、[a] 和 [`](旧%20名.md)` 和 `]:`](旧%20名.md)\r\n\r\n",
+            "[a]: <旧 名.md?view=1#早班> \"旧 名.md\"\r\n",
+            "[a]: 旧%20名.md\r\n",
+            "[unused]: 旧%20名.md\r\n\r\n",
+            "`[代码][unused]`\r\n\r\n",
+            "```md\r\n[示例][a]\r\n[a]: 旧%20名.md\r\n```\r\n",
+        );
+        let (actual, count) = rewrite_relocated_note_text(
+            source,
+            root,
+            &root.join("导航.md"),
+            &root.join("旧 名.md"),
+            &root.join("归档/新 名.md"),
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(
+            actual,
+            source
+                .replace("](旧%20名.md)\r\n", "](归档/新%20名.md)\r\n")
+                .replace("<旧 名.md?", "<归档/新 名.md?")
+        );
+    }
+
+    #[test]
+    fn renamed_paths_round_trip_reserved_characters_in_definitions_and_nested_links() {
+        let root = Path::new("vault");
+        let note = root.join("目录.md");
+        let old = root.join("旧(1).md");
+        let new = root.join("新 #1(%20.md");
+        let source = "[![图](旧\\(1\\).md)](旧%281%29.md) 和 [详情][id]\n\n[id]: 旧\\(1\\).md?x=1&amp;y=2#段落\n";
+        let (actual, count) =
+            rewrite_relocated_note_text(source, root, &note, &old, &new, true, false).unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(actual.matches("新%20%231%28%2520.md").count(), 3);
+        let (restored, count) =
+            rewrite_relocated_note_text(&actual, root, &note, &new, &old, true, false).unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(restored, source.replace("旧\\(1\\)", "旧%281%29"));
+    }
+
+    #[test]
+    fn moving_note_rebases_reference_images_and_shortcuts_but_leaves_urls_alone() {
+        let root = Path::new("vault");
+        let source = concat!(
+            "![图][] 和 [笔记]、[网页]\n\n",
+            "> [图]:\n>   assets/屏幕%20截图.png '示例'\n\n",
+            "[笔记]: ./笔记.md#内容\n",
+            "[网页]: https://example.org/笔记.md\n",
+        );
+        let moved = root.join("草稿/导航.md");
+        let (actual, count) = rewrite_relocated_note_text(
+            source,
+            root,
+            &moved,
+            &root.join("导航.md"),
+            &moved,
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(
+            actual,
+            source
+                .replace("assets/", "../assets/")
+                .replace("./笔记", "../笔记")
+        );
+    }
 }
