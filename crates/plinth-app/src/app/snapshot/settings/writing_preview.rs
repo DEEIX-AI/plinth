@@ -219,7 +219,13 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         app.open_settings_page(Some(SettingsPage::Editor));
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
-        for (page, count) in [(SettingsPage::Editor, 19), (SettingsPage::Markdown, 18)] {
+        for (page, count) in [
+            (SettingsPage::Editor, 20),
+            (SettingsPage::Markdown, 23),
+            (SettingsPage::Workspace, 5),
+            (SettingsPage::Appearance, 5),
+            (SettingsPage::Images, 5),
+        ] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
             let examples: Vec<_> = layout
@@ -229,7 +235,10 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .map(|r| r.setting)
                 .collect();
             assert_eq!(examples.len(), count);
-            assert!(layout.status_preview.is_none());
+            assert_eq!(
+                layout.status_preview.is_some(),
+                page == SettingsPage::Appearance
+            );
             for setting in examples {
                 show(&mut app, setting);
                 let at = match setting {
@@ -243,9 +252,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                         1640
                     }
                     Setting::MarkdownSmartDashes | Setting::MarkdownTextReplacements => 1900,
-                    Setting::MarkdownFocus
-                    | Setting::MarkdownTypewriter
-                    | Setting::MarkdownTypewriterSyncFocus => 3160,
+                    Setting::MarkdownFocus | Setting::MarkdownTypewriter => 3160,
                     _ => 2470,
                 };
                 let preview = app.settings.preview.as_mut().unwrap();
@@ -279,6 +286,316 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         assert!(app.editor.active().is_none());
         app.settings_show_page(SettingsPage::Appearance);
         assert!(app.settings_layout().status_preview.is_some());
+    }
+}
+
+#[test]
+fn writing_preview_workspace_and_page_samples_are_isolated() {
+    use crate::app::settings::preview::{Scene, WorkspaceSample};
+    use Setting::*;
+    use plinth_config::{FileTreeVisibility, LayoutPreset};
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.config.files_visibility = Some(FileTreeVisibility::SupportedOnly);
+    app.config.ui_layout_preset = Some(LayoutPreset::Workbench);
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
+    app.config.markdown_first_line_indent = Some(2);
+    let before = app.config.clone();
+    app.open_settings_page(Some(SettingsPage::Workspace));
+    for (setting, times) in [
+        (Outline, &[370, 1360, 2850, 4120][..]),
+        (FilesExclude, &[840, 2200]),
+        (TreeMenuStyle, &[2670]),
+        (CompactFolders, &[360, 2080]),
+        (LayoutPreset, &[2100]),
+        (TabBarMode, &[500, 2020]),
+        (FirstLineIndent, &[500, 2020]),
+        (ParagraphSpacing, &[500, 2020]),
+        (ContentWidth, &[500, 2020]),
+    ] {
+        if setting == LayoutPreset {
+            app.settings_show_page(SettingsPage::Appearance);
+        }
+        show(&mut app, setting);
+        for &ms in times {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("workspace-{setting:?}-{ms}"));
+        }
+        match &app.settings.preview.as_ref().unwrap().scene {
+            Scene::Workspace(WorkspaceSample::Filter { visible, .. }) => {
+                assert_eq!(*visible, [true, true, false, true]);
+            }
+            Scene::Markdown(page) => {
+                let layout = page.layout.as_ref().unwrap();
+                assert_eq!(layout.blocks.len(), 2);
+                assert_eq!(
+                    layout.indent,
+                    if setting == FirstLineIndent { 2.0 } else { 0.0 }
+                );
+            }
+            _ => {}
+        }
+        assert!(app.hits.outline.is_empty() && app.overlays.context_menu.is_none());
+        app.cursor_left();
+    }
+    assert_eq!(app.config, before);
+    assert!(app.editor.active().is_none() && app.editor.workspace.is_none());
+
+    app.config.files_visibility = Some(FileTreeVisibility::All);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(625.0, 618.0, SCALE);
+    app.relayout();
+    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_scroll_setting_into_view(FilesExclude);
+    shoot(&mut app, "files-mode-all");
+    assert!(
+        app.settings_layout()
+            .row(FilesVisibility)
+            .unwrap()
+            .preview
+            .is_none()
+    );
+}
+
+#[test]
+fn writing_preview_tables_diagrams_and_properties_use_real_blocks() {
+    use crate::app::settings::preview::Scene;
+    use Setting::*;
+    use plinth_typeset::Item;
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Markdown));
+    for setting in [
+        MarkdownTableHorizontalScroll,
+        MarkdownDiagramCollapseTall,
+        MarkdownMermaidEnabled,
+        MarkdownMathEnabled,
+        MarkdownFrontMatterView,
+        MarkdownHideEmptyFrontMatter,
+        MarkdownBulletMarker,
+    ] {
+        show(&mut app, setting);
+        for ms in [500, 2550] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("detail-{setting:?}-{ms}"));
+        }
+        let preview = app.settings.preview.as_ref().unwrap();
+        if let Scene::Markdown(sample) = &preview.scene {
+            let layout = sample.layout.as_ref().unwrap();
+            let first = &layout.blocks[0];
+            match setting {
+                MarkdownTableHorizontalScroll => assert!(first.scroller(0).unwrap().max() > 0.0),
+                MarkdownDiagramCollapseTall => {
+                    assert!(layout.expanded.as_ref().unwrap().height > first.height)
+                }
+                MarkdownMermaidEnabled => assert!(
+                    first
+                        .items()
+                        .iter()
+                        .any(|i| matches!(i, Item::Code { diagram: true, .. }))
+                ),
+                MarkdownMathEnabled | MarkdownFrontMatterView => {
+                    assert_eq!(layout.blocks.len(), 2, "{setting:?}")
+                }
+                MarkdownHideEmptyFrontMatter => assert_eq!(layout.blocks.len(), 1),
+                _ => unreachable!(),
+            }
+        }
+        app.cursor_left();
+    }
+}
+
+#[test]
+fn writing_preview_image_sources_and_unified_diff_stay_in_the_sample() {
+    use crate::app::settings::preview::{FileSample, ImageSource, Scene};
+    use plinth_config::{ImageInsertAction, ImagePathStyle};
+
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut app = blank_app(dark);
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(800.0, 618.0, SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Editor));
+        show(&mut app, Setting::DiffInline);
+        let preview = app.settings.preview.as_ref().unwrap();
+        let Scene::Diff(sample) = &preview.scene else {
+            unreachable!()
+        };
+        assert_eq!(sample.marks[0].len(), 1);
+        assert_eq!(sample.marks[0][0], 0..2);
+        assert_eq!(sample.marks[1], sample.marks[0]);
+        assert_eq!(preview.moment(false).index, 3);
+        for ms in [280, 850, 2020] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("diff-{theme}-{ms}"));
+        }
+        app.cursor_left();
+        app.settings_show_page(SettingsPage::Images);
+        for (setting, action, style, name) in [
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::CopyExternal,
+                ImagePathStyle::Relative,
+                "external",
+            ),
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::CopyAlways,
+                ImagePathStyle::DotSlash,
+                "inside",
+            ),
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::KeepPath,
+                ImagePathStyle::DotSlash,
+                "keep",
+            ),
+            (
+                Setting::ImageLocalizeRemote,
+                ImageInsertAction::KeepPath,
+                ImagePathStyle::Absolute,
+                "remote",
+            ),
+        ] {
+            app.config.markdown_image_insert_action = Some(action);
+            app.config.markdown_image_path_style = Some(style);
+            let before = app.config.clone();
+            show(&mut app, setting);
+            let preview = app.settings.preview.as_ref().unwrap();
+            let Scene::Files(FileSample::Image { source, target }) = &preview.scene else {
+                unreachable!()
+            };
+            assert_eq!(
+                preview.moment(false).index,
+                if setting == Setting::ImageLocalizeRemote {
+                    2
+                } else {
+                    3
+                }
+            );
+            if setting == Setting::ImageLocalizeRemote {
+                assert_eq!(*source, ImageSource::Remote);
+                assert_eq!(target, ImageSource::SAVED);
+            } else {
+                assert_eq!(*source, ImageSource::Local(action));
+                assert_eq!(
+                    target,
+                    match action {
+                        ImageInsertAction::CopyExternal => "img/bay.png",
+                        ImageInsertAction::CopyAlways => "./img/bay.png",
+                        ImageInsertAction::KeepPath => source.path(),
+                    }
+                );
+            }
+            for ms in [280, 1120, 1830, 2370] {
+                app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+                shoot(&mut app, &format!("image-{name}-{theme}-{ms}"));
+            }
+            assert_eq!(app.config, before);
+            app.cursor_left();
+        }
+        assert!(app.editor.active().is_none() && app.editor.workspace.is_none());
+    }
+}
+
+#[test]
+fn writing_preview_respects_file_actions_and_property_display() {
+    use crate::app::settings::preview::{FileSample, Scene};
+    use plinth_config::{DropFileAction, FrontMatterView, LinkUpdatePolicy};
+
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Editor));
+    let capture = |app: &mut App, setting, ms, name: &str| {
+        app.cursor_left();
+        show(app, setting);
+        app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+        shoot(app, name);
+        if matches!(&app.settings.preview.as_ref().unwrap().scene, Scene::Files(file) if file.asks())
+        {
+            for ms in [2500, 3120] {
+                app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+                shoot(app, &format!("{name}-{ms}"));
+            }
+        }
+        assert!(app.editor.active().is_none());
+    };
+    for choice in [DropFileAction::InsertLink, DropFileAction::Ask] {
+        app.config.markdown_drop_file_action = Some(choice);
+        capture(
+            &mut app,
+            Setting::MarkdownDropFileAction,
+            2100,
+            &format!("drop-{choice:?}"),
+        );
+        assert!(matches!(app.settings.preview.as_ref().unwrap().scene,
+            Scene::Files(FileSample::Drop { action, .. }) if action == choice));
+    }
+    app.settings_show_page(SettingsPage::Workspace);
+    for choice in [LinkUpdatePolicy::Never, LinkUpdatePolicy::Ask] {
+        app.config.auto_update_links_on_rename = Some(choice);
+        capture(
+            &mut app,
+            Setting::AutoUpdateLinksOnRename,
+            2100,
+            &format!("rename-{choice:?}"),
+        );
+        assert!(matches!(app.settings.preview.as_ref().unwrap().scene,
+            Scene::Files(FileSample::Rename { policy, .. }) if policy == choice));
+    }
+    app.settings_show_page(SettingsPage::Images);
+    capture(&mut app, Setting::ImageName, 500, "image-template");
+    capture(&mut app, Setting::ImageName, 2350, "image-filename");
+    assert!(matches!(&app.settings.preview.as_ref().unwrap().scene,
+        Scene::Files(FileSample::Attachment { folder: Some(folder), output, .. })
+        if std::path::Path::new(folder) == std::path::Path::new("assets/Trip")
+            && output == "Trip-20260501-080000.png"));
+    capture(&mut app, Setting::ImageEscapeUrl, 2300, "image-escape");
+    app.settings_show_page(SettingsPage::Markdown);
+    for view in [FrontMatterView::Source, FrontMatterView::Hidden] {
+        app.config.markdown_front_matter_view = Some(view);
+        let setting = Setting::MarkdownFrontMatterView;
+        capture(&mut app, setting, 2300, &format!("properties-{view:?}"));
+        let Scene::Markdown(page) = &app.settings.preview.as_ref().unwrap().scene else {
+            panic!("missing property preview");
+        };
+        let sheet = page.layout.as_ref().unwrap();
+        assert_eq!(
+            sheet.blocks.len(),
+            if view == FrontMatterView::Hidden {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(sheet.height() <= app.settings_layout().preview(setting).unwrap().h - 20.0);
     }
 }
 
@@ -331,19 +648,20 @@ fn writing_preview_footnotes_contents_and_code_use_document_layout() {
         .resize_offscreen(800.0, 618.0, SCALE);
     app.relayout();
     app.open_settings_page(Some(SettingsPage::Markdown));
-    for setting in [
-        MarkdownExtFootnotes,
-        MarkdownExtToc,
-        MarkdownCodeLineNumbers,
-        MarkdownCodeWordWrap,
+    for (setting, numbered) in [
+        (MarkdownExtFootnotes, false),
+        (MarkdownExtToc, false),
+        (MarkdownCodeWordWrap, false),
+        (MarkdownCodeWordWrap, true),
     ] {
+        app.config.markdown_code_line_numbers = Some(numbered);
         let layout = app.settings_layout();
         app.settings.scroll += layout.row(setting).unwrap().row.y - layout.body.y - 90.0;
         let (x, y) = settings_point(&app, SettingsPart::Preview(setting));
         app.on_mouse_move(x, y);
         for ms in [945, 2340] {
             app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
-            shoot(&mut app, &format!("writing-{setting:?}-{ms}"));
+            shoot(&mut app, &format!("writing-{setting:?}-{ms}-{numbered}"));
         }
         let preview = app.settings.preview.as_ref().unwrap();
         let crate::app::settings::preview::Scene::Markdown(sample) = &preview.scene else {
@@ -379,8 +697,9 @@ fn writing_preview_footnotes_contents_and_code_use_document_layout() {
                         }
                     }
                 }
-                assert_eq!(numbers, sample.source.lines().count());
-                assert_eq!(baselines.len() > numbers, setting == MarkdownCodeWordWrap);
+                let lines = sample.source.lines().count();
+                assert_eq!(numbers, if numbered { lines } else { 0 });
+                assert!(baselines.len() > lines);
             }
         }
         app.cursor_left();

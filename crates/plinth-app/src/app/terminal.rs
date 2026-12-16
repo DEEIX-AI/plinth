@@ -46,9 +46,6 @@ pub(crate) use link::TermLink;
 pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use shells::shell_quote;
-#[cfg(all(test, unix))]
-#[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
-pub(crate) use tab::{Point, Selection, Unit};
 pub(crate) use tab::{SETTLE, TabEnd, TermSplit, TermTab, ViewRow};
 
 /// 面板在下面时的默认高度（逻辑像素，含标签栏）。
@@ -160,7 +157,7 @@ pub(crate) struct TerminalPanel {
     pub frozen: Option<Duration>,
     client: Option<Client>,
     /// 辅助进程握过手了，可以新建终端。
-    ready: bool,
+    pub(super) ready: bool,
     /// 各终端标签。
     pub tabs: Vec<TermTab>,
     /// 正在看的标签。

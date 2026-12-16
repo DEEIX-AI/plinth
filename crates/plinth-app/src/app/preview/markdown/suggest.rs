@@ -44,6 +44,7 @@ pub(crate) enum Hit {
         title: String,
         body: String,
         inline: bool,
+        dynamic: bool,
         extension: String,
     },
     /// 代码块语言：信息字符串中写入的标识、显示名称、用于图标的示例文件名。
@@ -288,6 +289,9 @@ impl App {
                 if self.extensions_enabled() && !self.extensions.snippets.is_empty() {
                     let q = basis.0.to_lowercase();
                     for snip in &self.extensions.snippets {
+                        if !snip.applies_to("markdown") {
+                            continue;
+                        }
                         let matched = q.is_empty()
                             || snip.title.to_lowercase().contains(&q)
                             || snip.id.to_lowercase().contains(&q)
@@ -300,6 +304,7 @@ impl App {
                                 title: snip.title.clone(),
                                 body: snip.body.clone(),
                                 inline: snip.inline,
+                                dynamic: snip.scope.is_some(),
                                 extension: snip.extension_id.clone(),
                             });
                         }
@@ -871,8 +876,34 @@ impl App {
             self.request_redraw();
             return;
         }
-        if let Hit::Snippet { body, inline, .. } = hit {
-            self.apply_snippet(&body, inline, start.saturating_sub(1));
+        if let Hit::Snippet {
+            body,
+            inline,
+            dynamic,
+            extension: _extension,
+            ..
+        } = hit
+        {
+            if dynamic {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.extensions_enabled()
+                    && self.extensions.snippets.iter().any(|s| {
+                        s.scope.is_some()
+                            && s.applies_to("markdown")
+                            && s.extension_id == _extension
+                            && s.body == body
+                    })
+                    && let Some(d) = self.editor.active()
+                {
+                    self.insert_code_snippet(
+                        &body,
+                        Some(start.saturating_sub(1)..d.selection.head),
+                        Vec::new(),
+                    );
+                }
+            } else {
+                self.apply_snippet(&body, inline, start.saturating_sub(1));
+            }
             if self.markdown_live() {
                 self.finish_live_edit();
             }

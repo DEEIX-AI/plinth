@@ -12,6 +12,15 @@ impl App {
             Some(MenuTarget::NotebookWorkspaces { .. } | MenuTarget::NotebookWorkspaceItem(_))
         );
         match command {
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::Plugin(i) => MenuLabel::plain(
+                &self
+                    .extensions
+                    .items
+                    .get(i)
+                    .map(|item| format!("{} · {}", item.title, item.id))
+                    .unwrap_or_default(),
+            ),
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }
@@ -149,6 +158,7 @@ impl App {
                     MenuLabel::plain("")
                 }
             }
+            MenuCommand::FileIconTheme(index) => MenuLabel::plain(self.file_icon_label(index)),
             MenuCommand::SettingsExternalLocale(index) => {
                 let title = self
                     .extensions

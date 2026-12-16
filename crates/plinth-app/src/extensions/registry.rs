@@ -55,7 +55,7 @@ pub(crate) struct LoadedTemplateEntry {
     pub(crate) content: String,
 }
 
-/// 来自已启用 L0 扩展的 `/` 斜杠片段。
+/// 来自已启用扩展的片段。
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedSnippetEntry {
     pub(crate) extension_id: String,
@@ -64,6 +64,17 @@ pub(crate) struct LoadedSnippetEntry {
     pub(crate) keywords: Vec<String>,
     pub(crate) body: String,
     pub(crate) inline: bool,
+    /// TOML 片段沿用 Markdown 语法。Winc 片段用空列表表示任意语言。
+    pub(crate) scope: Option<Vec<String>>,
+}
+
+impl LoadedSnippetEntry {
+    pub(crate) fn applies_to(&self, language: &str) -> bool {
+        match &self.scope {
+            None => language == "markdown",
+            Some(scope) => scope.is_empty() || scope.iter().any(|id| id == language),
+        }
+    }
 }
 
 /// 来自已启用 L0 扩展的自定义键位方案。
@@ -73,11 +84,68 @@ pub(crate) struct LoadedKeymapEntry {
     pub(crate) shortcuts: BTreeMap<String, Vec<String>>,
 }
 
+/// 已校验且当前宿主支持的手动命令。未启用的条目只供授权页查看。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LocalCommand {
+    pub operation: plinth_plugin::tools::Operation,
+    pub id: String,
+    pub dir: PathBuf,
+    pub hash: String,
+    pub command: plinth_config::plugin::Command,
+    pub schema: std::rc::Rc<plinth_plugin::fields::Schema>,
+    pub target_file: Option<PathBuf>,
+}
+
+/// Winc 的单色工具栏 SVG 常以全黑描边。扫描时生成明暗两份图标，保留彩色图像的原色。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ToolbarIcon {
+    light: plinth_preview::image::Pixels,
+    dark: Option<plinth_preview::image::Pixels>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl ToolbarIcon {
+    fn new(mut light: plinth_preview::image::Pixels) -> Self {
+        let mut visible = light.rgba.as_chunks::<4>().0.iter().filter(|px| px[3] != 0);
+        let monochrome = visible.next().is_some_and(|first| {
+            (first[..3] == [0, 0, 0] || first[..3] == [255, 255, 255])
+                && visible.all(|px| px[..3] == first[..3])
+        });
+        let dark = monochrome.then(|| {
+            let mut dark = light.clone();
+            for px in light.rgba.as_chunks_mut::<4>().0 {
+                px[..3].fill(80)
+            }
+            for px in dark.rgba.as_chunks_mut::<4>().0 {
+                px[..3].fill(208)
+            }
+            dark
+        });
+        Self { light, dark }
+    }
+    pub(crate) fn pixels(&self, dark: bool) -> &plinth_preview::image::Pixels {
+        if dark {
+            self.dark.as_ref().unwrap_or(&self.light)
+        } else {
+            &self.light
+        }
+    }
+}
+
 /// 应用级扩展注册表与状态管理器。
 #[derive(Default)]
 pub(crate) struct ExtensionRegistry {
     pub(crate) entries: Vec<ExtensionEntry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) commands: Vec<LocalCommand>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) items: Vec<plinth_plugin::interface::Item>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) button_icons: BTreeMap<usize, ToolbarIcon>,
+    pub(crate) toolbar: Vec<usize>,
     pub(crate) state: ExtensionsState,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
     pub(crate) themes: Vec<Arc<Theme>>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     pub(crate) templates: Vec<LoadedTemplateEntry>,
@@ -89,20 +157,42 @@ pub(crate) struct ExtensionRegistry {
 }
 
 impl ExtensionRegistry {
+    pub(crate) fn supports_process(&self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.commands.iter().any(|x| x.id == id);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = id;
+            false
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
         plinth_config::files::extensions_dir()
     }
 
-    /// 停用并清空已汇入的所有活跃扩展资源（当 Beta 开关关闭或禁用时调用）。
-    pub(crate) fn deactivate(&mut self) {
+    fn clear_assets(&mut self) {
         self.entries.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.commands.clear();
+            self.items.clear();
+            self.button_icons.clear();
+        }
+        self.toolbar.clear();
         self.themes.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.icon_packs.clear();
         self.localizations.clear();
         self.templates.clear();
         self.snippets.clear();
         self.keymaps.clear();
         self.tex_macros.clear();
+    }
+
+    /// 停用并清空已汇入的所有活跃扩展资源（当 Beta 开关关闭或禁用时调用）。
+    pub(crate) fn deactivate(&mut self) {
+        self.clear_assets();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self._watcher = None;
@@ -133,38 +223,37 @@ impl ExtensionRegistry {
             self.state = ExtensionsState::default();
             return;
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => self.state = ExtensionsState::parse(&text),
-            Err(_) => self.state = ExtensionsState::default(),
-        }
+        self.state = plinth_plugin::commands::read_state(&path).unwrap_or_default();
     }
 
-    /// 原子保存 `extensions-state.json`。
-    pub(crate) fn save_state(&self) {
-        let Some(path) = plinth_config::files::extensions_state_path() else {
-            return;
-        };
-        if let Ok(json) = self.state.to_json_pretty() {
-            let _ = plinth_config::files::write_atomic_bytes(&path, json.as_bytes());
+    /// 仅用当前窗口实际读过的快照提交更改，不能用旧窗口覆盖新配置。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn update_state(
+        &mut self,
+        path: &Path,
+        edit: impl FnOnce(&mut ExtensionsState),
+    ) -> bool {
+        let mut next = self.state.clone();
+        edit(&mut next);
+        if !matches!(
+            plinth_plugin::commands::save_state(path, &self.state, &next),
+            Ok(true)
+        ) {
+            return false;
         }
+        self.state = next;
+        true
     }
 
     /// 扫描扩展目录并加载所有已启用 L0 扩展的能力。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reload(&mut self) {
         self.load_state();
-        self.entries.clear();
-        self.themes.clear();
-        self.localizations.clear();
-        self.templates.clear();
-        self.snippets.clear();
-        self.keymaps.clear();
-        self.tex_macros.clear();
-
-        let Some(root) = self.effective_dir() else {
-            return;
-        };
-        self.scan_dir(&root);
+        if let Some(root) = self.effective_dir() {
+            self.scan_dir(&root);
+        } else {
+            self.clear_assets();
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -173,7 +262,8 @@ impl ExtensionRegistry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn scan_dir(&mut self, root: &Path) {
+    pub(crate) fn scan_dir(&mut self, root: &Path) {
+        self.clear_assets();
         use std::fs;
 
         let Ok(read_dir) = fs::read_dir(root) else {
@@ -198,6 +288,10 @@ impl ExtensionRegistry {
                 .unwrap_or_default()
                 .to_owned();
             if folder_id.starts_with('.') {
+                continue;
+            }
+            if fs::symlink_metadata(dir.join("plugin.json")).is_ok() {
+                self.collect_plugin(dir, folder_id);
                 continue;
             }
             let (summary, diag) = plinth_ext::scan_manifest_only(&dir);
@@ -335,6 +429,7 @@ impl ExtensionRegistry {
                 keywords: snip.keywords,
                 body: snip.body,
                 inline: snip.inline,
+                scope: None,
             });
         }
 
@@ -386,13 +481,29 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
     use std::{sync::mpsc, time::Duration};
 
     let (send, receive) = mpsc::sync_channel(1);
+    // 启停状态在 extensions/ 外原子替换。其它窗口也必须重新加载，父目录
+    // 的其余事件（例如保存 config.json）则不应触发扩展扫描。
+    let watched = root.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-        if event.is_err() || event.is_ok_and(|event| !event.kind.is_access()) {
+        if event.is_err()
+            || event.is_ok_and(|event| {
+                !event.kind.is_access()
+                    && event.paths.iter().any(|path| {
+                        path.starts_with(&watched)
+                            || path
+                                .file_name()
+                                .is_some_and(|n| n == "extensions-state.json")
+                    })
+            })
+        {
             let _ = send.try_send(());
         }
     })
     .ok()?;
     watcher.watch(&root, RecursiveMode::Recursive).ok()?;
+    if let Some(parent) = root.parent() {
+        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+    }
     std::thread::Builder::new()
         .name("plinth-extensions".to_owned())
         .spawn(move || {
@@ -408,4 +519,98 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
         })
         .ok()?;
     Some(watcher)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ExtensionRegistry {
+    fn collect_plugin(&mut self, dir: PathBuf, folder: String) {
+        let mut entry = ExtensionEntry {
+            name: folder.clone(),
+            id: folder,
+            version: String::new(),
+            author: String::new(),
+            description: String::new(),
+            tier: Tier::L0,
+            enabled: false,
+            platform_supported: true,
+            errors: Vec::new(),
+            dir,
+        };
+        match plinth_plugin::inspect(&entry.dir) {
+            Err(reason) => entry.errors.push(reason),
+            Ok(package) => {
+                entry.tier = package.tier();
+                entry.platform_supported = package.supported();
+                let has_assets = package.has_assets();
+                if package.manifest.id == entry.id
+                    && let Some(hash) = &package.grant
+                {
+                    use plinth_config::plugin::ButtonIcon;
+                    use plinth_plugin::interface::Place;
+                    let schema =
+                        std::rc::Rc::new(plinth_plugin::fields::Schema::new(&package.manifest));
+                    if package.enabled(&self.state) {
+                        for item in package.interface(self.commands.len(), &schema) {
+                            if let Place::Button(_, Some(ButtonIcon::File(path))) = &item.place
+                                && self.button_icons.len() < 128
+                                && let Some(path) = path.to_str()
+                                && let Ok(icon) = plinth_plugin::read_icon(&entry.dir, path)
+                            {
+                                self.button_icons
+                                    .insert(self.items.len(), ToolbarIcon::new(icon));
+                            }
+                            self.items.push(item);
+                        }
+                    }
+                    self.commands
+                        .extend(package.actions().map(|(operation, c)| LocalCommand {
+                            operation,
+                            id: entry.id.clone(),
+                            dir: entry.dir.clone(),
+                            hash: hash.clone(),
+                            command: c.clone(),
+                            schema: schema.clone(),
+                            target_file: None,
+                        }));
+                }
+                let enabled = package.enabled(&self.state);
+                let manifest = &package.manifest;
+                entry.name = manifest.name.clone();
+                entry.description = manifest.description.clone();
+                entry.version = manifest.version.clone();
+                if manifest.id != entry.id {
+                    entry.errors.push(plinth_i18n::t!(
+                        "plugin-directory-mismatch",
+                        id = manifest.id.as_str()
+                    ));
+                } else if !manifest.compatible {
+                    entry.errors.push(plinth_i18n::t!(
+                        "plugin-incompatible",
+                        range = manifest.winc.as_str()
+                    ));
+                } else if entry.tier == Tier::L0 && !has_assets {
+                    entry
+                        .errors
+                        .push(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
+                } else if enabled {
+                    self.items
+                        .extend(package.snippet_items(self.snippets.len()));
+                    self.themes.extend(package.themes.into_iter().map(Arc::new));
+                    self.icon_packs.extend(package.icons);
+                    self.snippets
+                        .extend(package.snippets.into_iter().map(|spec| LoadedSnippetEntry {
+                            extension_id: entry.id.clone(),
+                            id: spec.name.clone(),
+                            title: spec.name,
+                            keywords: spec.prefixes,
+                            body: spec.body,
+                            inline: false,
+                            scope: Some(spec.scope),
+                        }));
+                    entry.enabled = true;
+                }
+            }
+        }
+        self.entries.push(entry);
+    }
 }

@@ -449,8 +449,9 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
+            MenuTarget::FileIconThemes => (0..plinth_config::FileIcons::ALL.len()
+                + self.icon_pack_count())
+                .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
                 .collect(),
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
@@ -911,6 +912,8 @@ impl App {
             }
         };
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let entries = self.with_plugin_menu(&target, entries);
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
         let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = match &target {
@@ -944,7 +947,7 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
-                | MenuTarget::FilesVisibility
+                | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
@@ -975,7 +978,7 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
+            MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),

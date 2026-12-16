@@ -1,0 +1,10 @@
+{
+  "id": "example.c-language",
+  "name": "C · clangd",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "permissions": [{ "kind": "process", "command": "clangd" }],
+  "contributes": {
+    "languageServers": [{ "language": "c", "command": "clangd --background-index=0" }]
+  }
+}

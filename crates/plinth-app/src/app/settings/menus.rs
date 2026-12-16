@@ -33,7 +33,7 @@ impl App {
             Setting::ContentWidth => *target == MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
             Setting::FirstLineIndent => *target == MenuTarget::FirstLineIndent,
-            Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
+            Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
@@ -51,8 +51,9 @@ impl App {
         let had_external = self.extensions.state.active_locale.is_some()
             || plinth_i18n::external_locale().is_some();
         if had_external {
-            self.extensions.state.active_locale = None;
-            self.extensions.save_state();
+            if !self.edit_extension_state(|state| state.active_locale = None) {
+                return;
+            }
             plinth_i18n::clear_external_locale();
         }
         if !had_external && self.config.language.unwrap_or_default() == choice {
@@ -60,6 +61,7 @@ impl App {
         }
         self.config.language = Some(choice);
         crate::set_locale(choice.resolve());
+        self.reload_extensions();
         let _ = self.apply_fonts();
         self.settings_search_changed();
         self.save_config();
@@ -107,10 +109,10 @@ impl App {
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
             content_width_label, default_eol_label, external_file_open_label,
-            files_visibility_label, first_line_indent_label, font_size_label,
-            front_matter_export_label, language_label, letter_spacing_label, line_height_label,
-            open_folder_label, option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
-            startup_behavior_label, sync_conflict_policy_label, word_count_unit_label,
+            first_line_indent_label, font_size_label, front_matter_export_label, language_label,
+            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
+            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
+            sync_conflict_policy_label, word_count_unit_label,
         };
 
         let label = match setting {
@@ -172,9 +174,6 @@ impl App {
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())
             }
-            Setting::FilesVisibility => {
-                files_visibility_label(self.config.files_visibility.unwrap_or_default())
-            }
             Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
@@ -184,6 +183,9 @@ impl App {
                 .map_or("", |label| label()),
             Setting::TabStyle => tab_style_label(self.effective_tab_style()),
             Setting::IconStyle => icon_style_label(self.effective_icon_style()),
+            Setting::FileIconThemes => {
+                return Cow::Borrowed(self.file_icon_label(self.file_icon_choice()));
+            }
             Setting::FileIcons => match self.effective_file_icons() {
                 plinth_config::FileIcons::Plinth => t!("settings-file-icons-plinth"),
                 plinth_config::FileIcons::System => t!("settings-file-icons-system"),

@@ -699,6 +699,7 @@ impl Folds {
 
 /// 修改文本时一并移动折叠块、书签和显示整行的行的位置。
 pub(crate) struct Tracked<'a> {
+    pub snippet: &'a mut Option<Vec<crate::snippet::Edit>>,
     /// 被修改的文本。
     pub text: &'a mut Content,
     /// 需要随修改移动的折叠状态。
@@ -740,6 +741,17 @@ impl EditBuffer for Tracked<'_> {
             (self.text.line_of(start), self.text.line_of(end))
         });
         let inserted_chars = inserted.chars().count();
+        if let Some(edits) = self.snippet {
+            if edits.len() < 8192 {
+                edits.push(crate::snippet::Edit {
+                    start,
+                    removed,
+                    inserted: inserted_chars,
+                });
+            } else {
+                *self.snippet = None;
+            }
+        }
         if !self.marks.is_empty() {
             self.marks.edit(&*self.text, start, removed, inserted_chars);
         }

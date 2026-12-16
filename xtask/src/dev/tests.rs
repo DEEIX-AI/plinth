@@ -47,6 +47,12 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
         ("examples/themes/plinth.ash/theme.toml", "plinth-app"),
         ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
         ("docs/schemas/config-v1.schema.json", "plinth-config"),
+        ("docs/schemas/plugin.schema.json", "plinth-config"),
+        (
+            "docs/examples/plugins/transform/plugin.json",
+            "plinth-plugin",
+        ),
+        ("docs/examples/plugins/transform/plugin.json", "plinth-app"),
     ] {
         assert!(
             super::affected(&real, &[PathBuf::from(file)])

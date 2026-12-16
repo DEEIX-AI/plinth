@@ -78,6 +78,8 @@ pub struct Config {
     pub ui_icon_style: Option<IconStyle>,
     /// 文件与文件夹图标来源，桌面端默认跟随系统，无法获取时使用内置图标。
     pub ui_file_icons: Option<FileIcons>,
+    /// 用户选择的文件图标包，格式为“插件 ID:主题 ID”。
+    pub ui_file_icon_theme: Option<String>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。

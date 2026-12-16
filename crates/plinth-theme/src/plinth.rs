@@ -15,7 +15,9 @@ const fn hex(rgb: u32) -> Rgba {
 ///
 /// 橙色关键字、浅蓝函数、青色类型、海绿字符串、兰紫数字、浅金装饰器、粉色属性名；底色不用纯黑，
 /// 避免长时间阅读时纯黑底与亮字之间的强对比。
-pub static PLINTH_NIGHT: Palette = Palette::build(Tokens {
+pub static PLINTH_NIGHT: Palette = Palette::build(NIGHT);
+
+const NIGHT: Tokens = Tokens {
     dark: true,
     frame: hex(0x16181D),
     card: hex(0x1B1E24),
@@ -60,13 +62,15 @@ pub static PLINTH_NIGHT: Palette = Palette::build(Tokens {
         hex(0x80DAD6),
         hex(0xEEF0F4),
     ],
-});
+};
 
 /// 「Plinth 晴昼」：默认的浅色主题，略带灰的白底。
 ///
 /// 柔和炭灰正文（`#333333`）与低饱和钢蓝链接（`#3975B1`），搭配砖红关键字、蓝色函数、钢青类型、
 /// 深绿字符串、靛紫数字、橄榄装饰器、梅红属性名；底色不用纯白，以降低屏幕亮度高时的眩光。
-pub static PLINTH_DAY: Palette = Palette::build(Tokens {
+pub static PLINTH_DAY: Palette = Palette::build(DAY);
+
+const DAY: Tokens = Tokens {
     dark: false,
     frame: hex(0xFAFAFA),
     card: hex(0xFFFFFF),
@@ -111,4 +115,87 @@ pub static PLINTH_DAY: Palette = Palette::build(Tokens {
         hex(0x1A8794),
         hex(0xB4B9C2),
     ],
-});
+};
+
+impl Palette {
+    /// 从基础配色覆盖生成窗口、代码、终端与交互颜色。返回无法识别的名称。
+    pub fn from_token_colors<'a>(
+        dark: bool,
+        tinted_tab: Option<bool>,
+        colors: impl IntoIterator<Item = (&'a str, Rgba)>,
+    ) -> (Self, Vec<&'a str>) {
+        let mut t = if dark { NIGHT } else { DAY };
+        if let Some(tinted) = tinted_tab {
+            t.tinted_tab = tinted
+        }
+        let mut unknown = Vec::new();
+        for (name, color) in colors {
+            let target = match name {
+                "frame" => &mut t.frame,
+                "card" => &mut t.card,
+                "popup" => &mut t.popup,
+                "text" => &mut t.text,
+                "textMuted" => &mut t.text_muted,
+                "textDim" => &mut t.text_dim,
+                "accent" => &mut t.accent,
+                "accentFill" => &mut t.accent_fill,
+                "selection" => &mut t.selection,
+                "error" => &mut t.error,
+                "warning" => &mut t.warning,
+                _ => {
+                    let pair = name.split_once('.').and_then(|(group, key)| {
+                        let (labels, items): (&[&str], &mut [Rgba]) = match group {
+                            "gutter" => (&["normal", "current"], &mut t.gutter),
+                            "git" => (&["modified", "added", "deleted", "conflict"], &mut t.git),
+                            "syntax" => (
+                                &[
+                                    "text",
+                                    "keyword",
+                                    "type",
+                                    "string",
+                                    "number",
+                                    "comment",
+                                    "function",
+                                    "decorator",
+                                    "property",
+                                ],
+                                &mut t.syntax,
+                            ),
+                            "ansi" => (
+                                &[
+                                    "black",
+                                    "red",
+                                    "green",
+                                    "yellow",
+                                    "blue",
+                                    "magenta",
+                                    "cyan",
+                                    "white",
+                                    "brightBlack",
+                                    "brightRed",
+                                    "brightGreen",
+                                    "brightYellow",
+                                    "brightBlue",
+                                    "brightMagenta",
+                                    "brightCyan",
+                                    "brightWhite",
+                                ],
+                                &mut t.ansi,
+                            ),
+                            _ => return None,
+                        };
+                        let i = labels.iter().position(|s| *s == key)?;
+                        items.get_mut(i)
+                    });
+                    let Some(item) = pair else {
+                        unknown.push(name);
+                        continue;
+                    };
+                    item
+                }
+            };
+            *target = color;
+        }
+        (Self::build(t), unknown)
+    }
+}

@@ -1136,6 +1136,10 @@
           ],
           "type": "string"
         },
+        "fileIconTheme": {
+          "description": "Installed file icon theme (plugin:theme). 已安装的文件图标主题。",
+          "type": "string"
+        },
         "fileIcons": {
           "default": "system",
           "description": "Use Plinth or system icons for files and folders. 文件和文件夹使用 Plinth 图标或系统图标。",

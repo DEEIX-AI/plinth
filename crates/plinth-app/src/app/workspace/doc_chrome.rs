@@ -5,7 +5,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::keymap::Action;
 
-/// 右上角浮动操作按钮的总宽度（逻辑像素）。
+/// 右上角单个操作按钮的宽度（逻辑像素）。
 pub(crate) const DOC_ACTIONS_W: f32 = 28.0;
 /// 右上角浮动操作按钮的高度（逻辑像素）。
 pub(crate) const DOC_ACTIONS_H: f32 = 28.0;
@@ -17,6 +17,9 @@ pub(crate) const VIEW_HEADER_H: f32 = 36.0;
 pub enum DocActionButton {
     /// 打开更多操作菜单（`⋮`）。
     More,
+    /// 已授权的插件操作。
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin(usize),
 }
 
 impl App {
@@ -36,18 +39,33 @@ impl App {
     }
 
     /// 右上角操作按钮（`⋮`）的命中矩形。
-    pub(crate) fn doc_action_rects(&self) -> [(Rect, DocActionButton); 1] {
-        let capsule = self.layout.doc_actions;
-        if capsule.w <= 0.0 || capsule.h <= 0.0 {
-            return [(Rect::default(), DocActionButton::More)];
+    pub(crate) fn doc_action_rects(&self) -> Vec<(Rect, DocActionButton)> {
+        let area = self.layout.doc_actions;
+        if area.w < DOC_ACTIONS_W || area.h <= 0.0 {
+            return vec![(Rect::default(), DocActionButton::More)];
         }
-        [(capsule, DocActionButton::More)]
+        let more = Rect::new(area.right() - DOC_ACTIONS_W, area.y, DOC_ACTIONS_W, area.h);
+        let mut rects = Vec::with_capacity(1 + self.extensions.toolbar.len());
+        rects.push((more, DocActionButton::More));
+        #[cfg(not(target_arch = "wasm32"))]
+        for (pos, &i) in self.extensions.toolbar.iter().enumerate() {
+            let x = area.x + pos as f32 * DOC_ACTIONS_W;
+            if x + DOC_ACTIONS_W <= more.x + 0.01 {
+                rects.push((
+                    Rect::new(x, area.y, DOC_ACTIONS_W, area.h),
+                    DocActionButton::Plugin(i),
+                ));
+            }
+        }
+        rects
     }
 
     /// 处理点击右上角操作按钮。
     pub(in crate::app) fn click_doc_action(&mut self, button: DocActionButton) {
         match button {
             DocActionButton::More => self.open_doc_more_menu(),
+            #[cfg(not(target_arch = "wasm32"))]
+            DocActionButton::Plugin(i) => self.invoke_plugin_item(i, None),
         }
     }
 

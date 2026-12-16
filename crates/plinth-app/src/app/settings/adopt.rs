@@ -178,7 +178,7 @@ impl App {
         if !self.agent_enabled() {
             self.attribution.last_paste = None;
         }
-        if experimental_extensions_changed {
+        if experimental_extensions_changed || (language && self.extensions_enabled()) {
             self.sync_extensions();
         }
         if (attribution_enabled_changed || experimental_agent_changed) && self.attribution_enabled()

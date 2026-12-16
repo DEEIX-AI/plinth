@@ -13,7 +13,7 @@ use crate::app::{MenuTarget, TableMenuKind};
 
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
-pub(super) fn draw_table_fades(
+pub(in crate::view) fn draw_table_fades(
     frame: &mut Frame<'_>,
     p: &Palette,
     scroller: &plinth_typeset::Scroller,

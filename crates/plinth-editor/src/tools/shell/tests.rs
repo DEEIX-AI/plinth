@@ -30,3 +30,30 @@ fn programs_are_found_in_absolute_path_directories() {
     assert_eq!(shell.find("jq"), None);
     assert_eq!(Shell::with_vars(Vec::new()).find("prettier"), None);
 }
+
+#[test]
+fn plugin_capture_accepts_only_complete_successful_text() {
+    let root = scratch("plugin-output");
+    let invoke = |name, script| {
+        capture_background(
+            &mut Command::new(fake_tool(&root, name, script)),
+            b"raw\n".to_vec(),
+            &Cancel::default(),
+        )
+    };
+    assert_eq!(invoke("copy", "cat").unwrap(), "raw\n");
+    assert!(
+        invoke("fail", "cat; echo failed >&2; exit 1")
+            .unwrap_err()
+            .contains("failed")
+    );
+    assert!(invoke("invalid", r"printf '\377'").is_err());
+    assert!(invoke("binary", r"printf 'a\000b'").is_err());
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let marker = root.join("ran");
+    let mut cmd = Command::new(fake_tool(&root, "cancelled", r#"touch "$1""#));
+    cmd.arg(&marker);
+    assert!(capture_background(&mut cmd, Vec::new(), &cancel).is_err());
+    assert!(!marker.exists());
+}

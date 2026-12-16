@@ -5,6 +5,9 @@
 
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
+mod write;
+pub use write::write;
+
 /// 中央目录结束记录的签名（`0x06054b50`）。
 const END_SIGNATURE: u32 = 0x0605_4b50;
 /// 中央目录中每个文件记录的签名（`0x02014b50`）。
@@ -26,6 +29,8 @@ const MAX_ENTRY: usize = 128 * 1024 * 1024;
 struct Entry {
     /// 包中的路径，用 `/` 分隔。
     name: String,
+    crc: u32,
+    attributes: u32,
     /// 压缩方法：0 不压缩，8 deflate。
     method: u16,
     /// 压缩后的大小（字节，即包中的存储长度）。
@@ -95,6 +100,12 @@ impl<'a> Archive<'a> {
             entries.push(Entry {
                 name: String::from_utf8_lossy(name).into_owned(),
                 method,
+                crc: field(16)?,
+                attributes: if short(4)? >> 8 == 3 {
+                    field(38)? >> 16
+                } else {
+                    0
+                },
                 compressed: compressed as usize,
                 size: size as usize,
                 offset: offset as usize,
@@ -126,6 +137,31 @@ impl<'a> Archive<'a> {
     /// 返回第 `index` 个条目的路径。
     pub fn entry_name(&self, index: usize) -> Option<&str> {
         self.entries.get(index).map(|e| e.name.as_str())
+    }
+
+    /// 条目是否标记为 Unix 可执行文件。
+    pub fn is_executable(&self, index: usize) -> bool {
+        self.entries
+            .get(index)
+            .is_some_and(|e| e.attributes & 0o111 != 0)
+    }
+
+    /// 读安装包中的普通文件，同时核对类型、长度和 CRC。不存在时返回 None。
+    ///
+    /// # Errors
+    ///
+    /// 非普通文件、超限、压缩格式不支持或校验失败时返回错误。
+    pub fn read_checked(&self, index: usize, limit: usize) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.entries.get(index)?;
+        if !matches!(entry.attributes & 0o170000, 0 | 0o100000) || entry.size > limit {
+            return Some(Err(Error::Invalid));
+        }
+        Some(self.extract(entry, limit.min(MAX_ENTRY)).and_then(|data| {
+            if data.len() != entry.size || write::crc32(&data) != entry.crc {
+                return Err(Error::Invalid);
+            }
+            Ok(data)
+        }))
     }
 
     /// 按中央目录序号 `index` 解压条目，并限制解压上限不超过 `max_bytes`。

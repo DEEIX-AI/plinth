@@ -561,6 +561,14 @@ impl App {
             UserEvent::ConfigFileChanged => self.reload_external_config(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginGrant(id, hash) => self.set_plugin_grant(&id, Some(&hash)),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginDecision(n, yes) => self.plugin_decision(n, yes),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginChoice(n, i) => self.plugin_choice(n, i),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PluginOutput(n) => self.plugin_output(n),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
             done @ (UserEvent::Reread
@@ -770,6 +778,7 @@ impl App {
         }
         earliest(&mut wake, self.reading_tick(now));
         earliest(&mut wake, self.cloud_rows_tick(now));
+        earliest(&mut wake, self.cloud_badge_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));

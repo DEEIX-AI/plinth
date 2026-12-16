@@ -230,12 +230,13 @@ pub enum MenuCommand {
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     MarkdownDropFileAction(usize),
-    /// 设置中「文件树可见性」菜单的一项，参数为
-    /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
-    FilesVisibility(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
     FileTreeSortOrder(usize),
+    /// 文件图标菜单中的序号。
+    FileIconTheme(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
@@ -653,16 +654,15 @@ impl MenuCommand {
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
-            MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
             MenuCommand::FileTreeSortOrder(i) => plinth_config::FileTreeSortOrder::ALL
                 .get(i)
                 .map_or("", |&choice| {
                     crate::layout::file_tree_sort_order_label(choice)
                 }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
-            MenuCommand::SettingsExternalLocale(_) => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::Plugin(_) => "",
+            MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::FontFacet(_, Some(filter)) => filter.label(),
             MenuCommand::FontFacet(_, None) => t!("settings-font-filter-any"),
@@ -974,10 +974,10 @@ pub enum MenuTarget {
     DefaultFileLocation,
     /// 设置的工作区页中的「向正文拖入文件」。
     MarkdownDropFileAction,
-    /// 设置的工作区页中的「文件树可见性」。
-    FilesVisibility,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,
+    /// 文件图标来源。
+    FileIconThemes,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
     /// Preset selector dropdown inside the Export Presets Manager subpage.

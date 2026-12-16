@@ -1,0 +1,491 @@
+use crate as plugin;
+use plinth_ext::Tier;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("plinth-plugin-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn example(root: &Path) {
+    fs::create_dir_all(root.join("icons")).unwrap();
+    fs::create_dir_all(root.join("locales")).unwrap();
+    fs::write(
+        root.join("plugin.json"),
+        r#"{
+        // A Winc-compatible JSONC manifest, plus Plinth icon themes.
+        "id":"paper.icons","name":"%title%","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{
+            "iconThemes":[{"id":"ink","label":"%title%","path":"./icons/theme.json"}],
+            "snippets":[{"language":"markdown","path":"snippets.json"}],
+        }
+    }"#,
+    )
+    .unwrap();
+    fs::write(root.join("locales/en-US.json"), r#"{"title":"Ink"}"#).unwrap();
+    fs::write(
+        root.join("snippets.json"),
+        r#"{
+            "Callout":{"prefix":"tip","body":"> Tip"},
+            "Rust":{"scope":"rust","prefix":"fn","body":"fn"},
+            "Cursor":{"prefix":"stop","body":"$1"},
+            "Variable":{"prefix":"select","body":"$TM_SELECTED_TEXT"},
+            "Placeholder":{"prefix":"name","body":"${1:name}"}
+        }"#,
+    )
+    .unwrap();
+    fs::write(root.join("icons/theme.json"),r#"{
+      "defaults":{"fileNames":{"README.md":"a.svg"},"fileExtensions":{"md":"b.svg"},"folder":"a.svg","folderNamesExpanded":{"src":"b.svg"}},
+      "dark":{"fileExtensions":{"md":"a.svg"}}
+    }"#).unwrap();
+    for (name, color) in [("a", "red"), ("b", "blue")] {
+        fs::write(root.join(format!("icons/{name}.svg")),format!(r#"<svg width="16" height="16" xmlns="http://www.w3.org/2000/svg"><rect width="16" height="16" fill="{color}"/></svg>"#)).unwrap();
+    }
+}
+
+#[test]
+fn icon_priority_locales_and_dynamic_markdown_snippets() {
+    let dir = scratch("icon-priority");
+    example(&dir);
+    let pkg = plugin::inspect(&dir).unwrap();
+    assert!(pkg.supported() && pkg.has_assets());
+    assert_eq!(pkg.tier(), Tier::L0);
+    assert_eq!(pkg.snippets.len(), 4);
+    assert_eq!(pkg.snippets[0].body, "> Tip");
+    let icons = &pkg.icons[0];
+    assert_eq!(icons.label, "Ink");
+    assert_eq!(icons.key, "paper.icons:ink");
+    let a = icons.file("README.md", false).unwrap();
+    let b = icons.file("other.MD", false).unwrap();
+    assert_ne!(a.rgba, b.rgba);
+    assert!(Rc::ptr_eq(&a, &icons.file("other.md", true).unwrap()));
+    assert!(Rc::ptr_eq(&b, &icons.folder("src", true, false).unwrap()));
+    assert!(Rc::ptr_eq(&a, &icons.folder("src", false, false).unwrap()));
+    assert!(icons.file("a.rs", true).is_none());
+}
+
+#[test]
+fn packages_install_once_and_failed_installs_leave_no_visible_entries() {
+    let root = scratch("package-install");
+    let source = root.join("source");
+    let dest = root.join("extensions");
+    example(&source);
+    let zip = root.join("icons.zip");
+    let bytes = plugin::pack(&source).unwrap();
+    assert_eq!(bytes, plugin::pack(&source).unwrap());
+    fs::write(&zip, bytes).unwrap();
+    plugin::install(&zip, &dest).unwrap();
+    assert!(plugin::install(&source, &dest).is_err());
+    let backup = plugin::remove("paper.icons", &dest).unwrap();
+    assert!(backup.join("plugin.json").is_file());
+    assert!(!dest.join("paper.icons").exists());
+    assert!(plugin::remove("../source", &dest).is_err());
+    plugin::install(&source, &dest).unwrap();
+    assert!(
+        plugin::inspect(&dest.join("paper.icons"))
+            .unwrap()
+            .has_assets()
+    );
+    for name in [
+        "../escaped",
+        "/absolute",
+        "..\\outside",
+        "x/../../bad",
+        "a:file",
+        ".git/config",
+    ] {
+        let data = plinth_preview::zip::write(&[(name, b"x", false)]).unwrap();
+        fs::write(&zip, data).unwrap();
+        assert!(plugin::install(&zip, &dest).is_err(), "{name}");
+    }
+    assert!(!root.join("escaped").exists());
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
+}
+
+#[test]
+fn structurally_valid_executable_pack_does_not_become_a_static_extension() {
+    let dir = scratch("executable-plugin");
+    fs::write(dir.join("plugin.json"),r#"{"id":"git.example","name":"Git","version":"1.0.0","winc":">=0.3.0","permissions":[{"kind":"process","command":"git","args":["status"]}],"contributes":{"commands":[{"id":"status","title":"Status","command":"git","args":["status"],"in":"background","shell":false}]}}"#).unwrap();
+    let pkg = plugin::inspect(&dir).unwrap();
+    assert_eq!(pkg.manifest.commands.len(), 1);
+    assert_eq!(pkg.tier(), Tier::L1);
+    assert!(!pkg.has_assets());
+}
+
+#[test]
+fn invalid_assets_and_ambiguous_packages_are_rejected() {
+    let dir = scratch("unsafe-pack");
+    example(&dir);
+    fs::write(dir.join("plinth-extension.toml"), "").unwrap();
+    assert!(plugin::inspect(&dir).is_err());
+    fs::remove_file(dir.join("plinth-extension.toml")).unwrap();
+    for path in ["../secret.svg", "not-found.svg", "/tmp/a.svg"] {
+        fs::write(
+            dir.join("icons/theme.json"),
+            format!(r#"{{"defaults":{{"folder":"{path}"}}}}"#),
+        )
+        .unwrap();
+        assert!(plugin::inspect(&dir).is_err(), "{path}");
+    }
+    #[cfg(unix)]
+    {
+        example(&dir);
+        std::os::unix::fs::symlink(dir.join("icons/a.svg"), dir.join("link")).unwrap();
+        assert!(plugin::inspect(&dir).is_err());
+    }
+}
+
+#[test]
+fn update_preserves_old_version_on_errors_and_supports_restore() {
+    let root = scratch("update-plugin");
+    let src = root.join("src");
+    let dest = root.join("installed");
+    example(&src);
+    plugin::install(&src, &dest).unwrap();
+    let manifest = src.join("plugin.json");
+    let old = fs::read_to_string(&manifest).unwrap();
+    let installed = dest.join("paper.icons/plugin.json");
+    for invalid in [
+        "{".to_owned(),
+        old.replace("paper.icons", "wrong.id"),
+        old.replace(">=0.3.0", ">=9.0.0"),
+    ] {
+        fs::write(&manifest, invalid).unwrap();
+        assert!(plugin::update("paper.icons", &src, &dest).is_err());
+        assert_eq!(fs::read_to_string(&installed).unwrap(), old);
+    }
+    fs::write(&manifest, old.replace("1.0.0", "1.1.0")).unwrap();
+    let (new, backup) = plugin::update("paper.icons", &src, &dest).unwrap();
+    assert_eq!(new.manifest.version, "1.1.0");
+    let (restored, _) = plugin::update("paper.icons", &backup, &dest).unwrap();
+    assert_eq!(restored.manifest.version, "1.0.0");
+}
+
+#[test]
+fn git_source_validates_urls_before_clone_and_discards_checkout() {
+    let root = scratch("git-plugins");
+    for url in [
+        "file:///no",
+        "https://user@example.org/repo",
+        "http://example.org/repo",
+    ] {
+        let result = plugin::from_git(
+            &root,
+            url,
+            |_, _, _| panic!("unexpected clone"),
+            plugin::inspect,
+        );
+        assert!(result.is_err());
+    }
+    let (p, head) = plugin::from_git(
+        &root,
+        "https://example.org/repo",
+        |dir, _, folder| {
+            let repo = dir.join(folder);
+            example(&repo);
+            fs::create_dir(repo.join(".git")).unwrap();
+            Ok("fake-head".into())
+        },
+        |path| plugin::install(path, &root),
+    )
+    .unwrap();
+    assert_eq!(head, "fake-head");
+    assert_eq!(p.manifest.id, "paper.icons");
+    assert!(!root.join("paper.icons/.git").exists());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+const CMD: &str = r#"{
+"id":"paper.example","name":"Paper","version":"1.0.0","winc":">=0.3.0",
+"permissions":[{"kind":"process","command":"git","args":["status"]}],
+"contributes":{"commands":[{"id":"show","title":"Show","command":"git","args":["status","--","${file:name}"],"in":"background","shell":false,
+"when":{"projectFiles":[".git"],"extensions":["md"]}}]}}"#;
+
+#[test]
+fn manual_commands_need_a_reviewed_installation_and_die_on_replacement() {
+    let root = scratch("process-grant");
+    let source = root.join("source");
+    let dest = root.join("installed");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("plugin.json"), CMD).unwrap();
+    let pkg = plugin::install(&source, &dest).unwrap();
+    let path = dest.join("paper.example");
+    let mut state = plinth_ext::ExtensionsState::default();
+    assert!(pkg.can_activate());
+    assert_eq!(pkg.grant, plugin::inspect(&path).unwrap().grant);
+    assert!(!pkg.enabled(&state));
+    assert!(pkg.set_enabled(&mut state, true, None).is_err());
+    assert!(pkg.set_enabled(&mut state, true, Some("wrong")).is_err());
+    assert!(state.grants.is_empty());
+    pkg.set_enabled(&mut state, true, pkg.grant.as_deref())
+        .unwrap();
+    assert!(pkg.enabled(&state));
+    fs::write(path.join("plugin.json"), CMD.replace("1.0.0", "1.1.0")).unwrap();
+    assert!(!plugin::inspect(&path).unwrap().enabled(&state));
+    let (new, _) = plugin::update("paper.example", &source, &dest).unwrap();
+    assert!(!new.enabled(&state));
+    assert_ne!(new.grant, pkg.grant);
+    new.set_enabled(&mut state, true, new.grant.as_deref())
+        .unwrap();
+    new.set_enabled(&mut state, false, None).unwrap();
+    assert!(state.grants.is_empty());
+    assert!(!new.enabled(&state));
+}
+
+#[test]
+fn invocation_keeps_arguments_literal_and_requires_all_conditions() {
+    use plugin::commands::{Context, resolve};
+    let root = scratch("process-args");
+    let path = root.join("plugin.json");
+    fs::write(&path, CMD).unwrap();
+    let pkg = plugin::inspect(&root).unwrap();
+    let cmd = pkg.local_commands().next().unwrap();
+    let file = root.join("a & b.MD");
+    let ctx = Context {
+        file: Some(&file),
+        project: Some(&root),
+        ..Context::default()
+    };
+    assert!(resolve(cmd, ctx).is_none());
+    fs::create_dir(root.join(".git")).unwrap();
+    let call = resolve(cmd, ctx).unwrap();
+    assert_eq!(call.args, ["status", "--", "a & b.MD"]);
+    assert_eq!(call.cwd, root);
+    assert!(resolve(cmd, Context { file: None, ..ctx }).is_none());
+    for unsupported in [
+        CMD.replace(
+            "\"in\":\"background\"",
+            "\"in\":\"background\",\"save\":\"all\"",
+        ),
+        CMD.replace("\"when\":{", "\"when\":{\"remote\":true,"),
+        CMD.replace("\"args\":[\"status\",\"--\"", "\"args\":[\"diff\",\"--\""),
+    ] {
+        fs::write(&path, unsupported).unwrap();
+        if let Ok(pkg) = plugin::inspect(&root) {
+            assert_eq!(pkg.local_commands().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn concurrent_state_writer_leaves_the_snapshot_untouched() {
+    use plugin::commands::{read_state, save_state};
+    let dir = scratch("state-lock");
+    let path = dir.join("extensions-state.json");
+    let initial = read_state(&path).unwrap();
+    let mut next = initial.clone();
+    next.set_enabled("example.icons", false);
+    let lock =
+        plinth_config::WorkspaceLayout::acquire_lock_at(&dir.join("extensions-state.json.lock"))
+            .unwrap();
+    assert!(!save_state(&path, &initial, &next).unwrap());
+    assert_eq!(read_state(&path).unwrap(), initial);
+    drop(lock);
+    assert!(save_state(&path, &initial, &next).unwrap());
+    assert_eq!(read_state(&path).unwrap(), next);
+}
+
+#[test]
+fn stale_writers_cannot_restore_a_revoked_grant() {
+    use plugin::commands::{read_state, save_state};
+    let root = scratch("process-state");
+    let path = root.join("extensions-state.json");
+    let initial = read_state(&path).unwrap();
+    let mut granted = initial.clone();
+    granted.grants.insert(
+        "example".into(),
+        plinth_ext::PermissionGrant {
+            permissions_hash: "hash".into(),
+        },
+    );
+    assert!(save_state(&path, &initial, &granted).unwrap());
+    assert!(save_state(&path, &granted, &initial).unwrap());
+    assert!(!save_state(&path, &granted, &granted).unwrap());
+    assert_eq!(read_state(&path).unwrap(), initial);
+    fs::write(&path, "broken").unwrap();
+    assert!(!save_state(&path, &initial, &granted).unwrap());
+}
+
+#[test]
+fn settings_inputs_and_flags_are_typed_and_persist_selectively() {
+    use plugin::commands::{Context, resolve_with};
+    use plugin::fields::{Field, Schema};
+    let root = scratch("parameters");
+    fs::write(root.join("plugin.json"),r#"{
+      "id":"ex.settings","version":"1.0.0","name":"Example","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"tool"}],
+      "contributes":{
+        "settings":[
+          {"key":"token","title":"Token","type":"secret"},
+          {"key":"level","title":"Level","type":"number","default":2,"integer":true,"min":1,"max":5},
+          {"key":"verbose","title":"Verbose","type":"boolean","default":true,"flag":"--verbose"},
+          {"key":"mode","title":"Mode","type":"choice","default":"fast","options":["fast","slow"]}
+        ],
+        "inputs":[
+          {"key":"otp","title":"Secret","type":"secret"},
+          {"key":"more","title":"Options","type":"flags","options":["--a","--b"],"remember":true,"required":true},
+          {"key":"value","title":"Value","type":"text","remember":false,"required":true}
+        ],
+        "commands":[{"id":"go","title":"Go","command":"tool","in":"background","shell":false,
+          "args":["${setting:verbose}","${setting:level}","${input:more}","${input:value}"],
+          "when":{"settings":{"mode":"fast"}}}]
+      }}"#).unwrap();
+    let pkg = plugin::inspect(&root).unwrap();
+    let schema = Schema::new(&pkg.manifest);
+    let cmd = pkg.local_commands().next().unwrap();
+    let mut state = plinth_ext::ExtensionsState::default();
+    let mut v = schema.values(&state, "ex.settings", Some(&root));
+    assert!(schema.setting("token").is_none() && schema.input("otp").is_none());
+    let level = Field::Setting("level".into());
+    let mode = Field::Setting("mode".into());
+    let more = Field::Input("more".into());
+    let text = Field::Input("value".into());
+    assert_eq!(schema.required_fields(cmd), [more.clone(), text.clone()]);
+    for bad in ["6", "1.5", "NaN", ""] {
+        assert!(schema.parse(&level, bad).is_none())
+    }
+    assert!(schema.parse(&more, "[]").is_some());
+    for bad in [r#"["--c"]"#, r#"["--a","--a"]"#] {
+        assert!(schema.parse(&more, bad).is_none())
+    }
+    assert!(schema.parse(&mode, "other").is_none());
+    assert!(schema.parse(&text, " ").is_none());
+    for (f, raw) in [(&level, "4"), (&more, r#"["--b","--a"]"#), (&text, "x y")] {
+        f.put(&mut v, schema.parse(f, raw).unwrap());
+    }
+    let ctx = Context {
+        project: Some(&root),
+        ..Default::default()
+    };
+    let call = resolve_with(cmd, ctx, &schema, &v).unwrap();
+    assert_eq!(call.args, ["--verbose", "4", "--a", "--b", "x y"]);
+    mode.put(&mut v, schema.parse(&mode, "slow").unwrap());
+    assert!(resolve_with(cmd, ctx, &schema, &v).is_none());
+    schema.store(
+        &mut state,
+        "ex.settings",
+        Some(&root),
+        &v,
+        &[level.clone(), more.clone(), text.clone()],
+    );
+    let restored = schema.values(&state, "ex.settings", Some(&root));
+    for project in [None, Some(root.join("other"))] {
+        let other = schema.values(&state, "ex.settings", project.as_deref());
+        assert_eq!(level.get(&other), level.get(&v));
+        assert!(more.get(&other).is_none());
+    }
+    assert_eq!(level.get(&restored), level.get(&v));
+    assert_eq!(more.get(&restored), more.get(&v));
+    assert!(text.get(&restored).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn interface_resolves_only_own_commands_and_dialogs() {
+    use plugin::{
+        fields::Schema,
+        interface::{Place, Target},
+    };
+    let root = scratch("interface");
+    let src=include_str!("../../../docs/examples/plugins/transform/plugin.json")
+        .replace(r#""platforms": ["macos", "linux"],"#,"")
+        .replace(r#""menus": ["#,r#""menus": [{"where":["editor"],"command":"other.plugin.translate"},{"where":["editor"],"command":"copy"},"#);
+    fs::write(root.join("plugin.json"), src).unwrap();
+    let pkg = plugin::inspect(&root).unwrap();
+    let items = pkg.interface(7, &Schema::new(&pkg.manifest));
+    assert_eq!(items.len(), 6);
+    assert!(items.iter().all(|i| i.index == 7));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| matches!(i.place, Place::Menu(..)))
+            .count(),
+        1
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i.place, Place::Button(..)) && i.target == Target::Dialog(0))
+    );
+    assert!(items.iter().any(|i| i.target == Target::Settings));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn theme_identity_survives_updates_and_assets_are_confined() {
+    let dir = scratch("theme");
+    let path = dir.join("plugin.json");
+    let manifest = r#"{"id":"test.theme","name":"Themes","version":"1.0.0","winc":">=0.3.0",
+      "contributes":{"themes":["lake.json"]}}"#;
+    fs::write(&path, manifest).unwrap();
+    fs::write(
+        dir.join("lake.json"),
+        r##"{
+      // Winc theme
+      "name":"Lake","base":"winc-night","colors":{"text":"#abc","accent":"#1234",},
+    }"##,
+    )
+    .unwrap();
+    let p = plugin::inspect(&dir).unwrap();
+    assert!(
+        p.can_activate() && p.warnings.is_empty(),
+        "{:?}",
+        p.warnings
+    );
+    let theme = &p.themes[0];
+    assert!(theme.light.is_none());
+    assert_eq!(
+        theme.dark.as_ref().unwrap().palette.text,
+        plinth_theme::Rgba::hex(0xaabbcc)
+    );
+    fs::write(
+        dir.join("lake.json"),
+        r##"{"name":"Sun","colors":{"text":"bad","other":"#abc"}}"##,
+    )
+    .unwrap();
+    fs::write(&path, manifest.replace("1.0.0", "1.1.0")).unwrap();
+    let updated = plugin::inspect(&dir).unwrap();
+    assert_eq!(theme.meta.id, updated.themes[0].meta.id);
+    assert_eq!(updated.warnings.len(), 2);
+    for name in ["../lake.json", "missing.json", "/tmp/lake.json"] {
+        fs::write(&path, manifest.replace("lake.json", name)).unwrap();
+        assert!(plugin::inspect(&dir).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn only_supported_manual_tools_are_exposed_after_review() {
+    use plugin::tools::Operation;
+    let dir = scratch("plugin-tools");
+    let path = dir.join("plugin.json");
+    let manifest = r#"{
+      "id":"test.tools","name":"Tools","version":"1.0.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"prettier"}],
+      "contributes":{"formatters":[{"language":"markdown","command":"prettier --stdin-filepath {file}","formatOnSave":true}]}
+    }"#;
+    fs::write(&path, manifest).unwrap();
+    let p = plugin::inspect(&dir).unwrap();
+    assert_eq!(p.tier(), Tier::L1);
+    assert!(!p.enabled(&Default::default()));
+    let (op, cmd) = p.actions().next().unwrap();
+    assert_eq!(op, Operation::Formatter);
+    assert_eq!(cmd.run.args, ["--stdin-filepath", "${file:path}"]);
+    assert!(cmd.run_on_save.is_none());
+    assert_eq!(cmd.when.languages.as_deref().unwrap(), ["markdown"]);
+    for variant in [
+        manifest.replace("{file}", "{temp-file}"),
+        manifest.replace("prettier --", "other --"),
+        manifest.replace("\"formatOnSave\":true", "\"localBin\":[\"bin\"]"),
+    ] {
+        fs::write(&path, variant).unwrap();
+        if let Ok(p) = plugin::inspect(&dir) {
+            assert!(!p.can_activate() && p.actions().next().is_none());
+        }
+    }
+}

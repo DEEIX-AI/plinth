@@ -1,0 +1,16 @@
+{
+  "Meeting notes": {
+    "prefix": ["meeting", "会议"],
+    "body": [
+      "## ${1:${TM_FILENAME_BASE}} · $CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE",
+      "",
+      "- ${2|TODO,DONE|} ${3:Next step}",
+      "",
+      "$0"
+    ]
+  },
+  "Quote selection": {
+    "prefix": ["cite", "引用"],
+    "body": "> ${TM_SELECTED_TEXT:${1:Quote}}\n> — ${2:Source}$0"
+  }
+}

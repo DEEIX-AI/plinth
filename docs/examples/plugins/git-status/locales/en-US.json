@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Git Status",
+  "plugin.description": "Show the current Git branch and changes in the terminal.",
+  "command.git-status": "Show Git status"
+}

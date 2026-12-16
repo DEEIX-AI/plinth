@@ -18,6 +18,8 @@ use crate::permissions::{permissions_hash, risk_level};
 
 /// 单个扩展包的体积上限（20 MiB）。
 pub const PACKAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// 单个扩展包中的文件和目录数量上限。
+pub const PACKAGE_MAX_ENTRIES: usize = 4096;
 /// 清单文件最大字节数（1 MiB）。
 pub const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
 
@@ -579,9 +581,11 @@ fn read_and_validate_manifest_header(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn check_package_tree(root: &Path, diag: &mut Diagnostics) -> bool {
+/// 检查包内资源、文件数量和总大小，错误追加到诊断中。
+pub fn check_package_tree(root: &Path, diag: &mut Diagnostics) -> bool {
     let mut pending = vec![root.to_path_buf()];
     let mut total = 0u64;
+    let mut count = 0;
     while let Some(dir) = pending.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             diag.errors
@@ -594,6 +598,11 @@ fn check_package_tree(root: &Path, diag: &mut Diagnostics) -> bool {
                     .push(format!("{}: failed to read directory entry", dir.display()));
                 return false;
             };
+            count += 1;
+            if count > PACKAGE_MAX_ENTRIES {
+                diag.errors.push("too many package entries".into());
+                return false;
+            }
             let target = entry.path();
             let Ok(info) = fs::symlink_metadata(&target) else {
                 diag.errors.push(format!(
@@ -658,7 +667,12 @@ fn resolve_safe_dir(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_safe_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
+/// 解析包根目录下的普通文件，拒绝途中任一符号链接。
+///
+/// # Errors
+///
+/// 非法相对路径、文件不可读或类型不符时返回诊断。
+pub fn resolve_safe_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel_path = relative_path(rel)?;
     let full = ensure_no_symlink_components(root, &rel_path)?;
     let meta = fs::symlink_metadata(&full).map_err(|e| format!("{rel}: {e}"))?;
@@ -669,12 +683,22 @@ fn resolve_safe_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// 读取包内受大小限制的 UTF-8 文本。
+///
+/// # Errors
+///
+/// 文件越界、超过字节上限或编码错误时返回诊断。
+pub fn read_package_text(root: &Path, name: &str, limit: u64) -> Result<String, String> {
+    read_limited_string(&resolve_safe_file(root, name)?, limit)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_limited_string(path: &Path, limit: u64) -> Result<String, String> {
     use std::io::Read;
 
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
-    file.take(limit + 1)
+    file.take(limit.saturating_add(1))
         .read_to_string(&mut text)
         .map_err(|e| e.to_string())?;
     if text.len() as u64 > limit {

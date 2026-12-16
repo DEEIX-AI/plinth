@@ -448,7 +448,7 @@ impl App {
             Setting::ContentWidth => MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::FirstLineIndent => MenuTarget::FirstLineIndent,
-            Setting::FilesVisibility => MenuTarget::FilesVisibility,
+            Setting::FileIconThemes => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,

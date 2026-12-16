@@ -1159,10 +1159,7 @@ impl App {
                 plinth_config::DropFileAction::ALL.get(i)
                     == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
             }
-            MenuCommand::FilesVisibility(i) => {
-                plinth_config::FileTreeVisibility::ALL.get(i)
-                    == Some(&self.config.files_visibility.unwrap_or_default())
-            }
+            MenuCommand::FileIconTheme(i) => self.file_icon_choice() == i,
             MenuCommand::FileTreeSortOrder(i) => {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
             }

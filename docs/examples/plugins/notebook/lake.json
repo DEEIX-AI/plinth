@@ -1,0 +1,18 @@
+{
+  "name": "Lake",
+  "base": "winc-day",
+  "dark": false,
+  "tintedTab": false,
+  "colors": {
+    "frame": "#DBEAE7",
+    "card": "#F7FBF9",
+    "popup": "#FFFFFF",
+    "text": "#203936",
+    "textMuted": "#4B6864",
+    "textDim": "#657F7A",
+    "accent": "#126D67",
+    "accentFill": "#126D67",
+    "selection": "#A7D8CF",
+    "syntax": { "keyword": "#855419", "string": "#24766A" }
+  }
+}

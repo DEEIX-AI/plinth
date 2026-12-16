@@ -92,6 +92,8 @@ impl App {
             theme_rev: 0,
             themes: crate::theme::registry::ThemeRegistry::new(proxy.as_ref()),
             extensions: crate::extensions::ExtensionRegistry::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_runs: Default::default(),
             fonts,
             font_rev: 0,
             metrics: crate::app::lifecycle::TextMetrics {

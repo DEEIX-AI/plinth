@@ -37,12 +37,14 @@ settings-section-markdown-syntax = 语法与格式
 settings-section-markdown-front-matter = YAML 属性头
 settings-section-markdown-extensions = 扩展语法
 settings-section-markdown-code-table = 代码块与表格
-settings-section-markdown-math-diagrams = 公式与图表
+settings-section-markdown-math = 数学公式
+settings-section-markdown-diagrams = 图表与多媒体
 settings-section-source-diff = 源码与差异对比
 settings-section-workspace-startup = 启动
 settings-section-save-restore = 保存与新建
 settings-section-workspace-safety = 文件安全与链接
-settings-section-tree-outline = 文件树与大纲
+settings-section-tree-filters = 文件排序与筛选
+settings-section-tree-outline = 侧栏与大纲
 settings-section-workspace-config = 工作区配置
 settings-section-attachments = 目录与命名
 settings-section-image-insert = 插入与路径
@@ -512,10 +514,10 @@ settings-extensions-directory-desc = 在文件管理器中打开本地扩展目�
 settings-extensions-open-dir = 打开目录
 settings-extensions-reload = 重新加载
 settings-extensions-reload-desc = 重新扫描本地扩展目录并刷新能力
-settings-extensions-beta-notice = Beta 功能：当前支持 L0 纯声明式扩展；L1 外部命令插件与商店将在后续阶段上线。
+settings-extensions-beta-notice = 扩展可提供模板、片段和文件图标。本机命令每次运行前都需要确认。
 settings-extensions-empty-title = 尚未安装扩展
-settings-extensions-empty-desc = 将包含 plinth-extension.toml 的扩展文件夹放入本地扩展目录后点击「重新加载」即可生效。
-settings-extensions-l1-pending = L1 外部命令运行时将在 E2 阶段启用
+settings-extensions-empty-desc = 把含有 plugin.json 或 plinth-extension.toml 的扩展文件夹放入本地扩展目录，再点「重新加载」。
+settings-extensions-l1-pending = 此插件没有当前版本支持的本机命令。
 settings-extensions-unsupported-os = 不适用于当前操作系统
 palette-template-label = 模板 · { $id }
 
@@ -806,6 +808,50 @@ settings-markdown-tab-escape = Tab 跳出行内格式
 settings-markdown-tab-escape-desc = 按 Tab / Shift+Tab 跳出加粗、代码、公式或配对符号
 settings-demo-key-space = 空格
 settings-demo-heading-word = 旅行手记
+settings-demo-properties = ---
+    城市: 京都
+    ---
+    旅行手记
+settings-demo-empty-properties = ---
+    { "{}" }
+    ---
+    旅行手记
+settings-demo-train = | 车次 | 出发站 | 到达站 | 发车 | 到达 | 座位 |
+    | --- | --- | --- | --- | --- | --- |
+    | G12 | 上海虹桥 | 北京南 | 08:00 | 12:36 | 06A |
+    | G24 | 杭州东 | 南京南 | 09:15 | 10:28 | 12F |
+settings-demo-flow = ```mermaid
+    flowchart LR
+    A[草稿] --> B[发布]
+    ```
+settings-demo-long-flow = ```mermaid
+    flowchart TD
+    A[草稿] --> B[校对]
+    B --> C[排版]
+    C --> D[发布]
+    ```
+settings-demo-equation = 勾股定理
+    $$a^2 + b^2 = c^2$$
+settings-demo-tree-root = 旅行
+settings-demo-tree-child = 京都
+settings-demo-tree-note = 行程
+settings-demo-tree-map = 地图
+settings-demo-page = 雨停了，屋檐的水落在石阶上。远处传来车铃声，有人骑车穿过小巷。
+
+    推开窗，栀子花开了。
+settings-demo-shore = 海边手记
+settings-demo-tides = 潮汐
+settings-demo-tower = 灯塔
+settings-demo-shore-line = 清晨，沿海岸出发。
+settings-demo-tides-line = 退潮，礁石露出水面。
+settings-demo-tower-line = 天黑前，灯亮了。
+settings-demo-rename = 春游
+settings-demo-rename-to = 春游计划
+settings-demo-update-links = 更新引用链接？
+settings-demo-update = 更新
+settings-demo-image-copied = 已复制
+settings-demo-image-linked = 原路径
+settings-demo-image-downloaded = 已下载
 settings-demo-clipboard = 带上**相机**
 settings-demo-link = 旅行待办
 settings-demo-line-break = 海风吹过，
@@ -842,12 +888,13 @@ settings-default-eol-crlf = CRLF (\r\n)
 settings-insert-final-newline = 末尾自动补换行
 settings-insert-final-newline-desc = 保存文档时在文件末尾自动保留一个空行
 settings-files-visibility = 显示的文件
-settings-files-visibility-desc = 选择在文件树中显示全部文件、支持的格式或自定义排除规则
-settings-files-visibility-all = 全部文件
-settings-files-visibility-supported = 仅支持的格式
-settings-files-visibility-custom = 自定义规则
+settings-files-visibility-desc = “支持的格式”和“自定义”都会应用排除规则
+settings-files-visibility-all = 全部
+settings-files-visibility-supported = 支持的格式
+settings-files-visibility-custom = 自定义
 settings-files-exclude = 排除规则
-settings-files-exclude-desc = 用逗号分隔要隐藏的文件或目录通配符（如 target, *.log）
+settings-files-exclude-desc = 用逗号分隔文件或目录规则，例如 target, *.log
+settings-files-exclude-paused = 选择“全部”时，规则会保留但不生效
 settings-files-exclude-placeholder = 例如 node_modules, *.tmp
 
 settings-layout-preset = 布局预设
@@ -873,7 +920,7 @@ settings-tab-style-desc = 多个文档打开时标签的外观：与编辑卡片
 settings-tab-style-joined = 连体
 settings-tab-style-pill = 胶囊
 settings-file-icons = 文件图标
-settings-file-icons-desc = 按文件类型显示系统图标，无法获取时使用 Plinth 图标
+settings-file-icons-desc = 选择文件图标来源。缺少图标时使用 Plinth 内置图标。
 settings-file-icons-plinth = Plinth
 settings-file-icons-system = 跟随系统
 settings-icon-style = 图标风格

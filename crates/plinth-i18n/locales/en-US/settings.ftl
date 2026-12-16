@@ -37,12 +37,14 @@ settings-section-markdown-syntax = Syntax & Formatting
 settings-section-markdown-front-matter = YAML Front Matter
 settings-section-markdown-extensions = Extensions
 settings-section-markdown-code-table = Code & Tables
-settings-section-markdown-math-diagrams = Math & Diagrams
+settings-section-markdown-math = Math
+settings-section-markdown-diagrams = Diagrams & Media
 settings-section-source-diff = Source & Diff
 settings-section-workspace-startup = Startup
 settings-section-save-restore = Save & New Files
 settings-section-workspace-safety = File Safety & Links
-settings-section-tree-outline = File Tree & Outline
+settings-section-tree-filters = File Sorting & Filters
+settings-section-tree-outline = Sidebar & Outline
 settings-section-workspace-config = Workspace Config
 settings-section-attachments = Folders & Naming
 settings-section-image-insert = Insert & Paths
@@ -516,10 +518,10 @@ settings-extensions-directory-desc = Open the local extensions folder
 settings-extensions-open-dir = Open Folder
 settings-extensions-reload = Reload
 settings-extensions-reload-desc = Rescan the extensions folder and refresh loaded packs
-settings-extensions-beta-notice = Beta: L0 declarative extensions are active; L1 command plugins and the store arrive in upcoming phases.
+settings-extensions-beta-notice = Extensions can add templates, snippets and file icons. Local commands require approval each time.
 settings-extensions-empty-title = No Extensions Installed
-settings-extensions-empty-desc = Place extension folders containing plinth-extension.toml into the local extensions folder, then click Reload.
-settings-extensions-l1-pending = L1 command runtime coming in E2
+settings-extensions-empty-desc = Place a plugin.json or plinth-extension.toml package in the extensions folder, then click Reload.
+settings-extensions-l1-pending = This plugin has no supported local commands.
 settings-extensions-unsupported-os = Not supported on this OS
 palette-template-label = Template · { $id }
 
@@ -810,6 +812,50 @@ settings-markdown-tab-escape = Tab Escapes Formatting
 settings-markdown-tab-escape-desc = Press Tab to jump past closing formatting marks or pairs
 settings-demo-key-space = Space
 settings-demo-heading-word = Field notes
+settings-demo-properties = ---
+    City: Kyoto
+    ---
+    Field notes
+settings-demo-empty-properties = ---
+    { "{}" }
+    ---
+    Field notes
+settings-demo-train = | Train | From | To | Departs | Arrives | Seat |
+    | --- | --- | --- | --- | --- | --- |
+    | IC 23 | Berlin | Hamburg | 08:00 | 09:48 | 06A |
+    | IC 42 | Leipzig | Dresden | 09:15 | 10:28 | 12F |
+settings-demo-flow = ```mermaid
+    flowchart LR
+    A[Draft] --> B[Publish]
+    ```
+settings-demo-long-flow = ```mermaid
+    flowchart TD
+    A[Draft] --> B[Review]
+    B --> C[Format]
+    C --> D[Publish]
+    ```
+settings-demo-equation = Pythagorean theorem
+    $$a^2 + b^2 = c^2$$
+settings-demo-tree-root = Travel
+settings-demo-tree-child = Kyoto
+settings-demo-tree-note = Itinerary
+settings-demo-tree-map = Map
+settings-demo-page = The rain stopped. A bicycle bell rang down the lane.
+
+    I opened the window.
+settings-demo-shore = Coastal notes
+settings-demo-tides = Tides
+settings-demo-tower = Lighthouse
+settings-demo-shore-line = We set off at dawn.
+settings-demo-tides-line = The rocks emerged.
+settings-demo-tower-line = A light at dusk.
+settings-demo-rename = Spring
+settings-demo-rename-to = Spring trip
+settings-demo-update-links = Update links?
+settings-demo-update = Update
+settings-demo-image-copied = Copied
+settings-demo-image-linked = Original path
+settings-demo-image-downloaded = Downloaded
 settings-demo-clipboard = Pack **film**
 settings-demo-link = Trip list
 settings-demo-line-break = A sea breeze.
@@ -846,12 +892,13 @@ settings-default-eol-crlf = CRLF (\r\n)
 settings-insert-final-newline = Insert Final Newline
 settings-insert-final-newline-desc = Append a trailing blank line when saving files
 settings-files-visibility = Visible Files
-settings-files-visibility-desc = Show all files, only supported formats, or apply exclude patterns
-settings-files-visibility-all = All Files
-settings-files-visibility-supported = Supported Formats
-settings-files-visibility-custom = Custom Excludes
+settings-files-visibility-desc = Supported and Custom both apply exclude patterns
+settings-files-visibility-all = All
+settings-files-visibility-supported = Supported
+settings-files-visibility-custom = Custom
 settings-files-exclude = Exclude Patterns
 settings-files-exclude-desc = Comma-separated glob patterns hidden from the tree and search
+settings-files-exclude-paused = Patterns are saved but inactive when “All” is selected
 settings-files-exclude-placeholder = e.g. node_modules, *.tmp
 
 settings-layout-preset = Layout Preset
@@ -877,7 +924,7 @@ settings-tab-style-desc = How tabs look when several documents are open: joined 
 settings-tab-style-joined = Joined
 settings-tab-style-pill = Pills
 settings-file-icons = File Icons
-settings-file-icons-desc = Use system icons by file type, with Plinth icons as a fallback
+settings-file-icons-desc = Choose a file icon source. Missing icons fall back to Plinth.
 settings-file-icons-plinth = Plinth
 settings-file-icons-system = System
 settings-icon-style = Icon Style

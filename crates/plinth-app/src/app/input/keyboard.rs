@@ -155,6 +155,10 @@ impl App {
         if self.suggest_key(&event.logical_key) {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plugin_snippet_key(&event.logical_key) {
+            return;
+        }
 
         // 启用 Typora 风格标题快捷键时，源码/实时 Markdown 下均支持 ⌘1–⌘6 快速套用对应级标题。
         if self.config.markdown_heading_shortcuts_typora == Some(true)
@@ -342,6 +346,9 @@ impl App {
                 self.request_redraw();
                 true
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Lookup::None => self.try_plugin_shortcut(stroke),
+            #[cfg(target_arch = "wasm32")]
             Lookup::None => false,
         }
     }

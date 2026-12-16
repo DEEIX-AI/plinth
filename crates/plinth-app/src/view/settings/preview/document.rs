@@ -3,51 +3,122 @@ use super::*;
 use crate::app::preview::markdown::toolbar::Tool;
 use crate::app::settings::preview::{MarkdownSample, SampleLayout};
 use crate::view::preview::markdown as editor;
-use plinth_preview::markdown::parse;
-use plinth_typeset::Item;
+use plinth_preview::markdown::{parse, properties};
+use plinth_typeset::{BlockLayoutOptions, Item};
 
 pub(super) fn prepare(
     app: &App,
     frame: &mut Frame<'_>,
     page: &MarkdownSample,
     card: Rect,
+    moment: &Moment,
 ) -> Option<SampleLayout> {
-    let width = card.w - 40.0;
+    let available = card.w - 40.0;
+    let t = moment.slide(1);
+    let width = if page.setting == Setting::ContentWidth {
+        // 在同一窗口内缩放正文列。窄栏仍保留足够的可读宽度。
+        let window = Rect::new(0.0, 0.0, 1680.0, 1000.0);
+        let column = app.markdown_column(window);
+        let ratio = column.width / (window.w - 2.0 * column.padding_x);
+        let target = (0.35 + 0.65 * ratio) * available;
+        let from = if target < available * 0.82 {
+            available
+        } else {
+            available * 0.62
+        };
+        (from + (target - from) * t).round()
+    } else {
+        available
+    };
+    let indent = if page.setting == Setting::FirstLineIndent {
+        let chars = app.markdown_first_line_indent();
+        t * f32::from(if chars == 0 { 2 } else { chars })
+    } else {
+        0.0
+    };
     if page
         .layout
         .as_ref()
-        .is_some_and(|l| l.width == width && l.theme_rev == app.theme_rev)
+        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme_rev)
     {
         return None;
     }
-    let parsed = if page.code {
-        parse(&format!("```js\n{}\n```", page.source))
-    } else if page.preserve_breaks {
-        plinth_preview::markdown::parse_with_line_breaks(page.source, true)
-    } else {
-        parse(page.source)
-    };
-    // 目录由后面的标题生成，只展示展开的目录。脚注则连同正文和分隔线一起排版。
-    let sample = if parsed.has_toc {
-        parsed.blocks.get(..1)?
-    } else {
-        &parsed.blocks
+    let blocks;
+    let sample = match page.paragraphs.as_deref() {
+        Some(paragraphs) => paragraphs,
+        None => {
+            blocks = sample_blocks(app, page);
+            &blocks
+        }
     };
     if sample.is_empty() {
         return None;
     }
-    let blocks = editor::with_isolated_typesetter(app, frame, app.fonts.ui + 2.0, |cx, env| {
-        cx.line_numbers = page.code;
-        sample
+    let options = BlockLayoutOptions {
+        math_left_align: page.setting == Setting::MarkdownMathEnabled
+            && app.markdown_math_align() == plinth_config::MathAlign::Left,
+        ..Default::default()
+    };
+    let size = if page.typography() {
+        app.fonts.ui + 0.5
+    } else {
+        app.fonts.ui + 2.0
+    };
+    let (blocks, expanded) = editor::with_isolated_typesetter(app, frame, size, |cx, mut env| {
+        if page.typography() {
+            cx.line_height = 1.45;
+            cx.first_line_indent = indent;
+            env.allow_first_line_indent = true;
+        }
+        cx.line_numbers = page.code && app.markdown_code_line_numbers_on();
+        cx.horizontal_scroll = page.setting == Setting::MarkdownTableHorizontalScroll;
+        // 开合两种状态各排版一次，展开时只移动视口。
+        let expanded = (page.setting == Setting::MarkdownDiagramCollapseTall).then(|| {
+            let full = cx.layout_block(&sample[0], width, env, None);
+            cx.tall = 96.0;
+            Box::new(full)
+        });
+        let blocks = sample
             .iter()
-            .map(|block| cx.layout_block(block, width, env, None))
-            .collect()
+            .map(|block| cx.layout_block_with_options(block, width, env, None, options))
+            .collect();
+        (blocks, expanded)
     });
     Some(SampleLayout {
+        indent,
         width,
         theme_rev: app.theme_rev,
         blocks,
+        expanded,
     })
+}
+
+fn sample_blocks(app: &App, page: &MarkdownSample) -> Vec<plinth_preview::markdown::Block> {
+    let mut parsed = if page.code {
+        parse(&format!("```js\n{}\n```", page.source))
+    } else if page.setting == Setting::MarkdownPreserveLineBreaks {
+        plinth_preview::markdown::parse_with_line_breaks(page.source, true)
+    } else {
+        parse(page.source)
+    };
+    if let Some((_, fields)) = &parsed.properties {
+        use plinth_config::FrontMatterView;
+        let view = app.markdown_front_matter_view();
+        if view == FrontMatterView::Hidden || fields.is_empty() {
+            parsed.blocks.remove(0);
+        } else {
+            let source = (view == FrontMatterView::Source)
+                .then(|| properties::source_range(page.source))
+                .flatten()
+                .map(|range| page.source[range].trim_end().to_owned());
+            parsed.blocks[0] = App::localized_property_panel(fields, source, true);
+        }
+    }
+    // 目录由后面的标题生成，只展示展开的目录。脚注则连同正文和分隔线一起排版。
+    if parsed.has_toc {
+        parsed.blocks.truncate(1);
+    }
+    parsed.blocks
 }
 
 /// 先输入语法，再在原处显示排版结果。
@@ -59,11 +130,19 @@ pub(super) fn markdown(
     m: &Moment,
 ) {
     let clip = card.inset(20.0, 10.0);
-    if page.code
-        && let Some(sheet) = &page.layout
-    {
-        code(app, frame, clip, page, sheet, m);
-        return;
+    if let Some(sheet) = &page.layout {
+        if page.typography() {
+            return typography(app, frame, clip, page.setting, sheet, m);
+        }
+        if let Some(full) = &sheet.expanded {
+            return diagram(app, frame, clip, &sheet.blocks[0], full, m);
+        }
+        if page.setting == Setting::MarkdownTableHorizontalScroll {
+            return table(app, frame, clip, &sheet.blocks[0], m);
+        }
+        if page.code {
+            return code(app, frame, clip, page, sheet, m);
+        }
     }
     let reveal = if m.index == 0 || page.layout.is_none() {
         0.0
@@ -100,7 +179,7 @@ pub(super) fn markdown(
                 );
                 if lines.peek().is_none() {
                     caret(app, frame, x, center(row).1, size + 4.0, clip);
-                } else if page.preserve_breaks {
+                } else if page.setting == Setting::MarkdownPreserveLineBreaks {
                     label(
                         frame,
                         app,
@@ -123,6 +202,145 @@ pub(super) fn markdown(
             for block in &sheet.blocks {
                 editor::draw_sample_items(frame, block.items(), (clip.x, y), clip, false);
                 y += block.height + SampleLayout::GAP;
+            }
+        });
+    }
+}
+
+fn typography(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    setting: Setting,
+    sheet: &SampleLayout,
+    m: &Moment,
+) {
+    let size = app.fonts.ui + 0.5;
+    let t = m.slide(1);
+    let gap = if setting == Setting::ParagraphSpacing {
+        let target = app.markdown_paragraph_gap();
+        let from = if target < 0.6 { 1.5 } else { 0.0 };
+        size * (from + (target - from) * t)
+    } else {
+        SampleLayout::GAP
+    };
+    let x = center(clip).0 - sheet.width / 2.0;
+    let title = Rect::new(x, clip.y + 4.0, sheet.width, 26.0);
+    let p = &app.palette;
+    frame.with_opacity(m.opacity, |frame| {
+        widgets::label_bold(
+            frame,
+            app,
+            app.fonts.ui + 2.0,
+            (x, title),
+            t!("settings-demo-heading-word"),
+            p.text,
+            title,
+        );
+        let mut y = title.bottom() + 6.0;
+        for block in &sheet.blocks {
+            editor::draw_sample_items(frame, block.items(), (x, y), clip, false);
+            y += block.height + gap;
+        }
+        if setting == Setting::ContentWidth {
+            for edge in [x - 7.0, x + sheet.width + 6.0] {
+                frame.rect_clipped(
+                    Rect::new(edge, title.y, 1.0, clip.h - 8.0),
+                    p.accent.alpha(0.24),
+                    0.5,
+                    clip.inset(-9.0, 0.0),
+                );
+            }
+        }
+    });
+}
+
+fn table(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    block: &plinth_typeset::LaidBlock,
+    m: &Moment,
+) {
+    let y = center(clip).1 - block.height / 2.0;
+    frame.with_opacity(m.opacity, |frame| {
+        let scroll = block.scroller(0);
+        let off = scroll
+            .filter(|_| m.index > 0)
+            .map_or(0.0, |s| s.max() * m.travel());
+        editor::draw_sample_items(frame, block.items(), (clip.x - off, y), clip, false);
+        if let Some(s) = scroll {
+            let strip = Rect::new(clip.x + s.rect.x, y + s.rect.y, s.rect.w, s.rect.h);
+            editor::table::draw_table_fades(frame, &app.palette, s, strip, off, strip.x, clip);
+            if let Some(thumb) = crate::layout::hscrollbar_thumb(strip, off, s.content) {
+                frame.rect_clipped(
+                    thumb,
+                    app.palette.text_muted.alpha(0.65),
+                    thumb.h / 2.0,
+                    clip,
+                );
+            }
+        }
+    });
+}
+
+fn diagram(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    folded: &plinth_typeset::LaidBlock,
+    full: &plinth_typeset::LaidBlock,
+    m: &Moment,
+) {
+    let y = center(clip).1 - folded.height / 2.0;
+    let open = m.stage(2);
+    if open < 1.0 {
+        frame.with_opacity(m.opacity * (1.0 - open), |frame| {
+            editor::draw_sample_items(frame, folded.items(), (clip.x, y), clip, false);
+            if m.index == 1
+                && let Some(button) = folded.items().iter().find_map(|item| {
+                    if let Item::Link { rect, .. } = item {
+                        Some(*rect)
+                    } else {
+                        None
+                    }
+                })
+            {
+                let pressed = Rect::new(clip.x + button.x, y + button.y, button.w, button.h);
+                frame.rect_clipped(
+                    pressed,
+                    app.palette.accent.alpha(0.2 * m.glide()),
+                    button.h / 2.0,
+                    clip,
+                );
+            }
+        });
+    }
+    if open > 0.0 {
+        use plinth_render::{ColorStop, GradientShape};
+        let max = (full.height + y - clip.bottom()).max(0.0);
+        let offset = max * m.travel();
+        frame.with_opacity(m.opacity * open, |frame| {
+            editor::draw_sample_items(frame, full.items(), (clip.x, y - offset), clip, false);
+            // 只淡化视口之外仍有内容的一端，首尾节点在停顿时保持完整。
+            let bg = app.palette.popup_bg;
+            for (top, angle, room) in [
+                (clip.y, 180.0, offset),
+                (clip.bottom() - 18.0, 0.0, max - offset),
+            ] {
+                if room <= 0.0 {
+                    continue;
+                }
+                frame.fill_gradient(
+                    Rect::new(clip.x, top, clip.w, 18.0),
+                    0.0,
+                    GradientShape::Linear(angle),
+                    &[
+                        ColorStop::new(bg.alpha((room / 18.0).min(1.0)), 0.0),
+                        ColorStop::new(bg.alpha(0.0), 1.0),
+                    ],
+                    clip,
+                );
             }
         });
     }
@@ -182,6 +400,43 @@ fn code(
         if let Some((x, y, size)) = cursor {
             caret(app, frame, x, y, size + 3.0, clip);
         }
+    });
+}
+
+pub(super) fn bullets(app: &App, frame: &mut Frame<'_>, card: Rect, second: &str, m: &Moment) {
+    let marker = app.markdown_bullet_marker().name();
+    let p = &app.palette;
+    let size = app.fonts.ui + 1.5;
+    let metrics = frame.metrics(FontKind::Body, size);
+    let clip = card.inset(21.0, 12.0);
+    frame.with_opacity(m.opacity, |frame| {
+        let mut row = Rect::new(clip.x, clip.y + 10.0, clip.w - 49.0, 30.0);
+        let written = second
+            .char_indices()
+            .nth(m.index.saturating_sub(1))
+            .map_or(second.len(), |(i, _)| i);
+        for (i, text) in [t!("settings-demo-task-first"), &second[..written]]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 && m.index == 0 {
+                break;
+            }
+            let baseline = baseline_in(row, metrics.ascent, metrics.descent);
+            frame.text(FontKind::Mono, size, row.x, baseline, marker, p.accent, row);
+            let start = row.x + 18.0;
+            let end = frame.text(FontKind::Body, size, start, baseline, text, p.text, row);
+            if i == usize::from(m.index > 0) {
+                caret(app, frame, end, center(row).1, size + 4.0, row);
+            }
+            row.y += row.h;
+        }
+        let press = if m.index == 1 {
+            press_depth(m.age)
+        } else {
+            0.0
+        };
+        draw_keycap(app, frame, "↵", press, card);
     });
 }
 

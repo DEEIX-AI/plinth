@@ -6,4 +6,12 @@ plinth-web docs/public/example-zh
 plinth-theme docs/schemas/theme-v1.schema.json
 plinth-theme examples/themes
 plinth-config docs/schemas/config-v1.schema.json
+plinth-config docs/schemas/plugin.schema.json
+plinth-plugin docs/examples/plugins/transform/plugin.json
+plinth-app docs/examples/plugins/transform/plugin.json
+plinth-app docs/examples/plugins/notebook/plugin.json
+plinth-app docs/examples/plugins/notebook/lake.json
+plinth-app docs/examples/plugins/notebook/markdown.json
+plinth-app docs/examples/plugins/format-markdown/plugin.json
+plinth-app docs/examples/plugins/c-language/plugin.json
 plinth-app testdata/theme-reading.md

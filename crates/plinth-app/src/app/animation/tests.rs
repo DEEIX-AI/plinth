@@ -18,14 +18,11 @@ fn menu_pill_glide_applies_lead_in_and_snaps_on_context_change() {
     assert_eq!(pill.step(1, 20.0, 24.0, true), (20.0, 24.0));
     assert!(!pill.animating());
 
-    // Stepping to row 3 starts 100ms glide with 25% first-frame lead-in.
-    let (y, h) = pill.step(1, 68.0, 24.0, true);
+    // Sample the start of the glide independently of the test thread's scheduling.
+    pill.step(1, 68.0, 24.0, true);
+    pill.clock.as_mut().expect("glide started").frozen = Some(Duration::ZERO);
     assert!(pill.animating());
-    assert!(
-        (y - 32.0).abs() < 2.0,
-        "expected ~25% lead-in near 32, got {y}"
-    );
-    assert_eq!(h, 24.0);
+    assert_eq!(pill.step(1, 68.0, 24.0, true), (32.0, 24.0));
 
     // Changing menu key snaps directly to the new target.
     assert_eq!(pill.step(2, 120.0, 28.0, true), (120.0, 28.0));

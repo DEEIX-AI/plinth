@@ -341,8 +341,7 @@ impl App {
     fn place_view_header(&mut self) {
         use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W, VIEW_HEADER_H};
 
-        let show_doc = self.writing_workspace()
-            && !self.settings.standalone
+        let has_doc = !self.settings.standalone
             && !self.library_shown()
             && self
                 .editor
@@ -350,13 +349,28 @@ impl App {
                 .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
         let standalone = self.window.standalone_doc;
         let tabbed = self.tab_strip_shown();
+        let show_doc = has_doc && self.writing_workspace();
+        self.extensions.toolbar.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        if has_doc && !self.extensions.items.is_empty() {
+            let available = if show_doc && !standalone && tabbed && self.layout.editor.h > 120.0 {
+                self.layout.editor.w - 96.0
+            } else {
+                self.layout.tabs.w - BUTTON
+            };
+            let limit = ((available / DOC_ACTIONS_W) as usize)
+                .saturating_sub(1)
+                .min(6);
+            self.extensions.toolbar = self.plugin_toolbar(limit);
+        }
+        let actions_w = DOC_ACTIONS_W * (self.extensions.toolbar.len() + 1) as f32;
         let l = &mut self.layout;
         l.view_header = Rect::default();
         l.doc_actions = Rect::default();
-        if !show_doc {
+        if !show_doc && self.extensions.toolbar.is_empty() {
             return;
         }
-        if !standalone && tabbed && l.editor.h > 120.0 {
+        if show_doc && !standalone && tabbed && l.editor.h > 120.0 {
             let vh = Rect::new(l.editor.x, l.editor.y, l.editor.w, VIEW_HEADER_H);
             l.view_header = vh;
             l.editor.y += VIEW_HEADER_H;
@@ -368,10 +382,10 @@ impl App {
             if l.search.h > 0.0 {
                 l.search.y = l.editor.y + 8.0;
             }
-            if vh.w >= DOC_ACTIONS_W + 96.0 {
-                let x = vh.right() - 12.0 - DOC_ACTIONS_W;
+            if vh.w >= actions_w + 96.0 {
+                let x = vh.right() - 12.0 - actions_w;
                 let y = vh.y + (vh.h - DOC_ACTIONS_H) * 0.5;
-                l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+                l.doc_actions = Rect::new(x, y, actions_w, DOC_ACTIONS_H);
             }
             return;
         }
@@ -382,10 +396,10 @@ impl App {
         } else {
             l.top_bar.right() - 8.0
         };
-        if right - l.tabs.x >= DOC_ACTIONS_W + BUTTON {
-            let x = right - DOC_ACTIONS_W;
+        if right - l.tabs.x >= actions_w + BUTTON {
+            let x = right - actions_w;
             let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
-            l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+            l.doc_actions = Rect::new(x, y, actions_w, DOC_ACTIONS_H);
             if l.tabs.right() > x - BUTTON_GAP {
                 l.tabs.w = (x - BUTTON_GAP - l.tabs.x).max(0.0);
             }

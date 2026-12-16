@@ -14,6 +14,50 @@ pub(crate) mod process;
 
 pub use process::Cancel;
 
+/// 后台插件命令允许传入或写回的文本大小上限。
+#[cfg(not(target_arch = "wasm32"))]
+pub const PLUGIN_TEXT_LIMIT: usize = 16 << 20;
+
+/// 运行经授权的本机插件命令，最多等待 60 秒。只接受完整的 UTF-8 文本结果。
+///
+/// # Errors
+/// 启动失败、取消、超时、超出大小限制、非零退出或输出不是 UTF-8 文本时拒绝写回。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn capture_background(
+    command: &mut Command,
+    input: Vec<u8>,
+    cancel: &Cancel,
+) -> Result<String, String> {
+    if cancel.is_cancelled() {
+        return Err(process::RunError::Cancelled.to_string());
+    }
+    if input.len() > PLUGIN_TEXT_LIMIT {
+        return Err(process::RunError::TooLarge.to_string());
+    }
+    command.stderr(std::process::Stdio::piped());
+    let output = process::run_limited(
+        command,
+        input,
+        web_time::Duration::from_secs(60),
+        cancel,
+        PLUGIN_TEXT_LIMIT,
+    )
+    .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        let last = &output.stderr[output.stderr.len().saturating_sub(4096)..];
+        return Err(format!(
+            "{} {}",
+            output.status,
+            String::from_utf8_lossy(last).trim()
+        ));
+    }
+    let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+    if text.contains('\0') {
+        return Err(std::io::ErrorKind::InvalidData.to_string());
+    }
+    Ok(text)
+}
+
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;

@@ -60,6 +60,10 @@ impl App {
                 .iter()
                 .position(|&s| s == self.effective_icon_style())
                 .unwrap_or(0),
+            Setting::FilesVisibility => plinth_config::FileTreeVisibility::ALL
+                .iter()
+                .position(|&mode| mode == self.config.files_visibility.unwrap_or_default())
+                .unwrap_or_default(),
             Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
@@ -259,17 +263,15 @@ impl App {
                     self.set_tab_style(choice);
                 }
             }
-            Setting::FileIcons => {
-                if let Some(&choice) = plinth_config::FileIcons::ALL.get(index) {
-                    self.config.ui_file_icons = Some(choice);
-                    self.settings.cache = None;
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
+            Setting::FileIcons => self.choose_file_icons(index),
             Setting::IconStyle => {
                 if let Some(&choice) = plinth_config::IconStyle::ALL.get(index) {
                     self.set_icon_style(choice);
+                }
+            }
+            Setting::FilesVisibility => {
+                if let Some(&mode) = plinth_config::FileTreeVisibility::ALL.get(index) {
+                    self.set_files_visibility(mode);
                 }
             }
             Setting::TreeMenuStyle => {

@@ -91,6 +91,13 @@ impl QuestionView {
 /// 表单对话框是哪一种。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
+    /// 本机插件的单步输入，编号用于拒绝上一轮的迟到提交。
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin {
+        number: u64,
+        title: String,
+        detail: String,
+    },
     /// 给窗口中的这组目录起名。
     RenameGroup,
     /// 给工作区中的文件或文件夹改名。
@@ -115,6 +122,22 @@ impl FormKind {
     /// 返回对话框的标题、只读项与输入框描述。
     pub(crate) fn view(&self) -> QuestionView {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Plugin { title, detail, .. } => QuestionView {
+                title: title.clone(),
+                values: if detail.is_empty() {
+                    vec![]
+                } else {
+                    vec![QuestionValue {
+                        label: t!("plugin-field-hint"),
+                        text: detail.clone(),
+                    }]
+                },
+                inputs: vec![QuestionInput {
+                    label: t!("plugin-field-value"),
+                    placeholder: "",
+                }],
+            },
             FormKind::RenameGroup => QuestionView::rename_group(),
             FormKind::RenameEntry { kind, .. } => QuestionView::rename_entry(*kind),
             FormKind::NewWorkspace => QuestionView::new_workspace(),
@@ -192,6 +215,10 @@ impl App {
             return;
         };
         self.ime.field_preedit.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let FormKind::Plugin { number, .. } = dialog.kind {
+            self.plugin_form_closed(number);
+        }
         if self.focus == Focus::Dialog {
             self.focus = dialog.back;
         }
@@ -214,6 +241,11 @@ impl App {
     /// 按对话框当前填写的内容，计算主按钮的文字与可用状态。
     pub(crate) fn form_plan(&self, dialog: &FormDialog) -> FormPlan {
         match &dialog.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Plugin { .. } => FormPlan {
+                confirm: t!("plugin-field-next"),
+                enabled: true,
+            },
             FormKind::Property(edit) => self.property_plan(edit, dialog),
             FormKind::RenameGroup => FormPlan {
                 confirm: t!("workspace-group-rename-button"),
@@ -243,6 +275,10 @@ impl App {
             return;
         }
         match dialog.kind.clone() {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Plugin { number, .. } => {
+                self.plugin_submit(number, dialog.name.text().to_owned())
+            }
             FormKind::RenameGroup => {
                 let name = dialog.name.text().to_owned();
                 self.close_form_dialog();

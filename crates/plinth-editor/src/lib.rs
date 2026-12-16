@@ -18,6 +18,8 @@ mod navigation;
 pub mod panes;
 pub mod proxy;
 pub mod scopes;
+/// 片段编辑的变更记录。
+pub mod snippet;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ssh;
 mod tools;
@@ -90,6 +92,7 @@ pub use workspace::tree::{
     DirEntry, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Workspace, copy_entry, create_at,
     list_dir, move_at, natural_cmp, rename_at, segment_name,
 };
+pub use workspace::visibility::is_supported_file;
 pub use workspace::watch::{Changes, Watcher};
 
 use std::borrow::Cow;

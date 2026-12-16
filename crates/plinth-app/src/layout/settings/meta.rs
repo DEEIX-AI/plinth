@@ -31,7 +31,7 @@ impl Setting {
             Setting::SidebarSurface => t!("settings-sidebar-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
-            Setting::FileIcons => t!("settings-file-icons"),
+            Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -315,7 +315,7 @@ impl Setting {
             Setting::SidebarSurface => Some(t!("settings-sidebar-surface-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
-            Setting::FileIcons => Some(t!("settings-file-icons-desc")),
+            Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -550,6 +550,7 @@ impl Setting {
             | Setting::TabStyle
             | Setting::IconStyle
             | Setting::FileIcons
+            | Setting::FilesVisibility
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -678,7 +679,7 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
-            | Setting::FilesVisibility
+            | Setting::FileIconThemes
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
             | Setting::Language
@@ -825,16 +826,6 @@ pub fn default_eol_label(choice: plinth_config::DefaultEol) -> &'static str {
     match choice {
         Lf => t!("settings-default-eol-lf"),
         CrLf => t!("settings-default-eol-crlf"),
-    }
-}
-
-/// 返回「文件树可见性」选项 `choice` 的显示文字。
-pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'static str {
-    use plinth_config::FileTreeVisibility::{All, Custom, SupportedOnly};
-    match choice {
-        All => t!("settings-files-visibility-all"),
-        SupportedOnly => t!("settings-files-visibility-supported"),
-        Custom => t!("settings-files-visibility-custom"),
     }
 }
 

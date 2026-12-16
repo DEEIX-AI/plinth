@@ -22,8 +22,13 @@ impl App {
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
     pub(crate) fn sync_extensions(&mut self) {
+        self.settings.cache = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.reset_plugin_runs();
         if !self.extensions_enabled() {
             self.extensions.deactivate();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.close_revoked_plugin_tabs();
             self.themes.set_extension_themes(Vec::new());
             self.apply_theme(self.theme_choice);
             plinth_i18n::clear_external_locale();
@@ -38,6 +43,8 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         self.extensions.ensure_watcher(self.link.proxy.as_ref());
         self.extensions.reload();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.close_revoked_plugin_tabs();
 
         self.themes
             .set_extension_themes(self.extensions.themes.clone());
@@ -72,19 +79,41 @@ impl App {
         }
     }
 
-    /// 切换第 `index` 个扩展的启用状态（E1 仅支持启停无错误的 L0 扩展）。
+    pub(super) fn edit_extension_state(
+        &mut self,
+        edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        edit(&mut self.extensions.state);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !plinth_config::files::extensions_state_path()
+            .is_some_and(|path| self.extensions.update_state(&path, edit))
+        {
+            self.sync_extensions();
+            self.flash(t!("plugin-state-save-failed"));
+            return false;
+        }
+        true
+    }
+
+    /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
     pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
         let Some(entry) = self.extensions.entries.get(index) else {
             return;
         };
-        if entry.tier != Tier::L0 || !entry.is_valid() || !entry.platform_supported {
+        if !self.extensions_enabled() || !entry.is_valid() || !entry.platform_supported {
+            return;
+        }
+        if entry.tier == Tier::L1 {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.review_plugin(&entry.id.clone(), !entry.enabled);
             return;
         }
         let id = entry.id.clone();
         let next = !entry.enabled;
-        self.extensions.state.set_enabled(&id, next);
-        self.extensions.save_state();
-        self.sync_extensions();
+        if self.edit_extension_state(|state| state.set_enabled(&id, next)) {
+            self.sync_extensions();
+        }
     }
 
     /// 在系统文件管理器中打开本地扩展目录（不存在时先创建）。
@@ -116,8 +145,9 @@ impl App {
             .collect();
         match plinth_i18n::set_external_locale(&loc.locale, &refs) {
             Ok(()) => {
-                self.extensions.state.active_locale = Some(loc.key);
-                self.extensions.save_state();
+                if !self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
+                    return;
+                }
                 let _ = self.apply_fonts();
                 self.settings_search_changed();
                 self.request_redraw();
