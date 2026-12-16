@@ -76,7 +76,7 @@ pub(in crate::app) fn index_notes(root: &Path, excludes: &[String]) -> NoteIndex
             out.limited = true;
             break;
         }
-        for entry in super::library::entries(&dir).unwrap_or_default() {
+        for entry in super::notes::entries(&dir).unwrap_or_default() {
             let directory = entry.kind == plinth_editor::EntryKind::Dir;
             let Ok(relative) = entry.path.strip_prefix(root) else {
                 continue;
@@ -174,7 +174,7 @@ pub(crate) fn preview_rect(card: Rect, parts: PickerParts) -> Rect {
 
 impl App {
     pub(in crate::app) fn notebook_search_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
-        let Some(root) = self.library_root().map(Path::to_path_buf) else {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
         let cache = &mut self.overlays.picker.notebook_cache;
@@ -201,7 +201,7 @@ impl App {
     }
 
     pub(in crate::app) fn ensure_notebook_search_cache(&mut self) {
-        let Some(root) = self.library_root().map(Path::to_path_buf) else {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
         let cache = &mut self.overlays.picker.notebook_cache;
@@ -271,7 +271,7 @@ impl App {
     }
 
     fn open_title_picker(&mut self, paths: &[PathBuf], purpose: Purpose) {
-        let Some(root) = self.library_root() else {
+        let Some(root) = self.editor.root() else {
             return;
         };
         let notes = paths
@@ -313,7 +313,7 @@ impl App {
 
     pub(in crate::app) fn poll_notebook_search(&mut self) {
         let open = self.notebook_search_open() || self.product_search_dialog();
-        let root = self.library_root().map(Path::to_path_buf);
+        let root = self.editor.root().map(Path::to_path_buf);
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.root != root {
             return;
@@ -465,7 +465,7 @@ mod tests {
             Config::default(),
         );
         app.open_path(&dir);
-        let root = app.library_root().unwrap().to_path_buf();
+        let root = app.editor.root().unwrap().to_path_buf();
         let note = root.join("original.md");
         std::fs::write(&note, "original").unwrap();
 

@@ -192,7 +192,7 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     }
 }
 
-fn draw_slider_knob(
+pub(in crate::view::settings) fn draw_slider_knob(
     frame: &mut Frame<'_>,
     center: (f32, f32),
     radius: f32,

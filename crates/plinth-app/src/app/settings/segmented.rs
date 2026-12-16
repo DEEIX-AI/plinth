@@ -72,10 +72,6 @@ impl App {
                 .iter()
                 .position(|&m| m == self.status_bar_mode())
                 .unwrap_or(2),
-            Setting::StatusBarDateFormat => plinth_config::StatusBarDateFormat::ALL
-                .iter()
-                .position(|&fmt| fmt == self.status_bar_date_format())
-                .unwrap_or(1),
             Setting::TextDirection => plinth_config::TextDirection::ALL
                 .iter()
                 .position(|&d| d == self.markdown_text_direction())
@@ -282,13 +278,6 @@ impl App {
             Setting::StatusBarMode => {
                 if let Some(&mode) = plinth_config::StatusBarMode::ALL.get(index) {
                     self.set_status_bar_mode(mode);
-                }
-            }
-            Setting::StatusBarDateFormat => {
-                if let Some(&fmt) = plinth_config::StatusBarDateFormat::ALL.get(index) {
-                    self.config.status_bar_date_format = Some(fmt);
-                    self.save_config();
-                    self.request_redraw();
                 }
             }
             Setting::TextDirection => {

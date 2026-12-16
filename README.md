@@ -1,4 +1,4 @@
-# Plinth (Private Development Repository)
+# <img src="./docs/brand/mark.svg" width="38" align="center" alt=""> Plinth (Private Development Repository)
 
 [简体中文](./README.zh-CN.md)
 

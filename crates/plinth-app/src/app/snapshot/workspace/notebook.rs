@@ -167,8 +167,7 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
         "An external process replaced this note.\n"
     );
 
-    // 进入库浏览页后再从文件树切换到目录：不丢失冲突中的标签。
-    app.browse_library();
+    // 切换目录展开状态时保留冲突中的标签。
     paint(&mut app);
     let recipes = root.join("Recipes");
     let row = app
@@ -178,10 +177,14 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
         .unwrap()
         .row_of(&recipes)
         .unwrap();
+    let expanded = app.editor.workspace.as_ref().unwrap().rows()[row].expanded;
     let at = tree_row_center(&app, row);
-    paint(&mut app);
     click(&mut app, at);
-    assert!(app.library_shown());
+    assert_ne!(
+        app.editor.workspace.as_ref().unwrap().rows()[row].expanded,
+        expanded
+    );
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
     let tea_doc = app.editor.document(tea_id).unwrap();
     assert!(tea_doc.is_dirty());
     assert_eq!(

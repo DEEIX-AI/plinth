@@ -98,7 +98,7 @@ impl App {
     }
 
     pub(in crate::app) fn poll_cloud_rows(&mut self) {
-        let root = self.library_root().map(Path::to_path_buf);
+        let root = self.editor.root().map(Path::to_path_buf);
         let rows = &mut self.panels.tree.cloud;
         let Ok(sample) = rows.probe.results.1.try_recv() else {
             return;

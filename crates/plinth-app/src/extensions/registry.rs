@@ -58,14 +58,6 @@ pub(crate) struct LoadedLocalizationEntry {
     pub(crate) partial: bool,
 }
 
-/// 来自已启用 L0 扩展的 Markdown 文档模板。
-#[derive(Debug, Clone)]
-pub(crate) struct LoadedTemplateEntry {
-    pub(crate) extension_id: String,
-    pub(crate) title: String,
-    pub(crate) content: String,
-}
-
 /// 来自已启用扩展的片段。
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedSnippetEntry {
@@ -164,7 +156,6 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) themes: Vec<Arc<Theme>>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     automatic_locale: Option<usize>,
-    pub(crate) templates: Vec<LoadedTemplateEntry>,
     pub(crate) snippets: Vec<LoadedSnippetEntry>,
     pub(crate) keymaps: Vec<LoadedKeymapEntry>,
     pub(crate) tex_macros: BTreeMap<String, String>,
@@ -201,7 +192,6 @@ impl ExtensionRegistry {
         self.icon_packs.clear();
         self.localizations.clear();
         self.automatic_locale = None;
-        self.templates.clear();
         self.snippets.clear();
         self.keymaps.clear();
         self.tex_macros.clear();
@@ -440,14 +430,6 @@ impl ExtensionRegistry {
 
         for loc in loaded.localizations {
             self.collect_language(&ext_id, loc, false);
-        }
-
-        for tpl in loaded.templates {
-            self.templates.push(LoadedTemplateEntry {
-                extension_id: ext_id.clone(),
-                title: tpl.title,
-                content: tpl.content,
-            });
         }
 
         for snip in loaded.snippets {

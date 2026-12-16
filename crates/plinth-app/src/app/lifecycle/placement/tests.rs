@@ -40,3 +40,10 @@ fn clamps_small_saved_frame_to_minimum_window_size() {
     assert_eq!(placed.width, MIN_WIDTH);
     assert_eq!(placed.height, MIN_HEIGHT);
 }
+
+#[test]
+fn restores_a_narrow_workspace_window_at_its_saved_width() {
+    let placed = place(&frame(Some((-600.0, 80.0)), 380.0, 640.0, 1.0), &[LEFT]);
+    assert_eq!(placed.width, 380.0);
+    assert_eq!(placed.position, Some((-600.0, 80.0)));
+}

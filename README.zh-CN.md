@@ -1,4 +1,4 @@
-# Plinth（私有开发仓库）
+# <img src="./docs/brand/mark.svg" width="38" align="center" alt=""> Plinth（私有开发仓库）
 
 [English](./README.md)
 

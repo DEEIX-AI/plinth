@@ -468,12 +468,13 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                     };
                     Some((nav.view_mode, label.to_owned()))
                 }
-                FolderMenu => app.library_root().map(|root| {
+                FolderMenu => app.editor.root().map(|root| {
                     (
                         nav.folder_menu,
                         plinth_editor::display_name(root).into_owned(),
                     )
                 }),
+                MoreFolders => Some((nav.more, t!("workspace-notebook-more-folders").to_owned())),
                 Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
                 _ => None,
             }

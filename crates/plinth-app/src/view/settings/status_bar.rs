@@ -1,117 +1,111 @@
-//! 设置 › 外观 › 状态栏 分组开关芯片与标题栏「恢复默认」动作绘制。
-
-use plinth_i18n::t;
-use plinth_render::{Frame, Rect};
-
+//! 状态栏样式选择。整张缩略图（包括标题）是一个分段按钮。
 use super::*;
-use crate::layout::{SettingsLayout, SettingsPage};
+use plinth_config::StatusBarMode;
 
-/// 绘制「状态栏」分组标题右侧的「恢复默认」链接与 4 组 13 个圆角开关芯片。
-pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    if layout.page != SettingsPage::Appearance || layout.searching {
+pub(super) fn draw_styles(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout, clip: Rect) {
+    let setting = Setting::StatusBarMode;
+    let Some(rects) = layout.segment_rects(setting) else {
         return;
-    }
+    };
+    let labels = setting.segmented_labels().unwrap();
     let p = &app.palette;
-    let clip = layout.body;
-
-    if let Some(reset) = layout.status_bar_reset
-        && reset.bottom() >= clip.y
-        && reset.y <= clip.bottom()
-    {
-        let is_default = app.status_bar_is_default();
-        super::widgets::reset_link(
-            app,
-            frame,
-            reset,
-            t!("settings-status-bar-reset"),
-            !is_default,
-            clip,
-        );
-    }
-
-    let panel = &layout.status_bar_panel;
-    if panel.groups.is_empty() {
-        return;
-    }
-
-    for group in &panel.groups {
-        if group.label.bottom() >= clip.y && group.label.y <= clip.bottom() {
-            ui_text_small(
-                frame,
-                app,
-                group.label.x,
-                group.label,
-                group.group.label(),
-                super::widgets::section_heading_color(p),
+    for ((mode, &rect), label) in StatusBarMode::ALL.into_iter().zip(rects).zip(labels) {
+        let clip = clip.intersect(rect);
+        if clip.h <= 0.0 || clip.w <= 0.0 {
+            continue;
+        }
+        let active = app.status_bar_mode() == mode;
+        let hovered = widgets::hovered_rect(app, rect, clip, None);
+        let window = Rect::new(rect.x, rect.y, rect.w, rect.h - 25.0).inset(1.0, 1.0);
+        let border = if active {
+            p.accent
+        } else if hovered {
+            p.text_muted
+        } else {
+            p.text.alpha(0.16)
+        };
+        frame.rect_clipped(window, p.editor_bg, 7.0, clip);
+        if hovered || active {
+            frame.rect_clipped(
+                window,
+                p.accent.alpha(if hovered { 0.085 } else { 0.04 }),
+                7.0,
                 clip,
             );
         }
-        for &(chip, rect) in &group.chips {
-            if rect.bottom() < clip.y || rect.y > clip.bottom() {
-                continue;
-            }
-            let active = app.status_bar_chip_on(chip);
-            let hovered = super::widgets::hovered_rect(app, rect, clip, None);
-            let dimmed = app.status_bar_mode() == plinth_config::StatusBarMode::Hidden;
-            let radius = (rect.h / 2.0).min(12.0);
-            let bg = if active {
-                p.accent.alpha(if dimmed {
-                    0.08
-                } else if hovered {
-                    0.22
-                } else {
-                    0.14
-                })
-            } else {
-                super::widgets::pill_bg(p, hovered && !dimmed)
-            };
-            let border = if active {
-                p.accent.alpha(if dimmed { 0.25 } else { 0.55 })
-            } else {
-                super::widgets::card_border(p)
-            };
-            frame.rect_clipped(rect, bg, radius, clip);
-            let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-            frame.stroke(&outline, 1.0, border, clip);
+        draw_window(frame, app, window, mode, clip.intersect(window));
+        let edge = icons::rounded_outline(window.x, window.y, window.w, window.h, 7.0);
+        frame.stroke(&edge, if active { 1.7 } else { 1.0 }, border, clip);
 
-            let cy = rect.y + rect.h / 2.0;
-            let fg = if dimmed {
-                p.text_dim
-            } else if active {
-                p.accent
-            } else if hovered {
-                p.text
-            } else {
-                p.text_muted
-            };
-            if active {
-                icons::check(frame, (rect.x + 11.5, cy), 3.8, fg, clip);
-            } else {
-                frame.rect_clipped(
-                    Rect::new(rect.x + 10.0, cy - 1.5, 3.0, 3.0),
-                    p.text_dim.alpha(if dimmed { 0.30 } else { 0.48 }),
-                    1.5,
-                    clip,
-                );
-            }
-            let text_x = rect.x + 21.0;
-            let avail_w = (rect.right() - text_x - 10.0).max(0.0);
-            let label = truncate_end(frame, chip.label(), app.fonts.ui_small, avail_w);
-            ui_text_small(frame, app, text_x, rect, &label, fg, clip);
+        let row = Rect::new(rect.x, window.bottom() + 4.0, rect.w, 22.0);
+        let mark = if active { 15.0 } else { 0.0 };
+        let title = truncate_end(frame, label(), app.fonts.ui_small, (rect.w - mark).max(0.0));
+        let width = frame.measure(FontKind::Ui, app.fonts.ui_small, &title);
+        let x = (rect.x + (rect.w - width) / 2.0).round();
+        let color = if active {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        if active {
+            icons::check(frame, (x - 9.0, row.y + row.h / 2.0), 4.0, color, clip);
         }
+        ui_text_small(frame, app, x, row, &title, color, clip);
     }
+}
 
-    for (i, line) in panel.note_lines.iter().enumerate() {
-        let row = Rect::new(
-            panel.note_origin.0,
-            panel.note_origin.1 + i as f32 * SETTINGS_DESC_LINE,
-            panel.note_width,
-            SETTINGS_DESC_LINE,
+/// 窗口内容留空，只展示底栏的位置。
+fn draw_window(frame: &mut Frame<'_>, app: &App, window: Rect, mode: StatusBarMode, clip: Rect) {
+    let p = &app.palette;
+    let ink = p.text;
+    let line = |frame: &mut Frame<'_>, x, y, w, h, color| {
+        frame.rect_clipped(Rect::new(x, y, w, h), color, h / 2.0, clip);
+    };
+    for offset in [10.0, 16.0, 22.0] {
+        line(
+            frame,
+            window.x + offset - 2.0,
+            window.y + 8.0,
+            4.0,
+            4.0,
+            ink.alpha(0.22),
         );
-        if row.bottom() < clip.y || row.y > clip.bottom() {
-            continue;
+    }
+    // 位置、保存标记与字数以和编辑器相同的左右关系排列。
+    match mode {
+        StatusBarMode::Hidden => {}
+        StatusBarMode::Bar => {
+            let y = window.bottom() - 15.0;
+            frame.rect_clipped(
+                Rect::new(window.x, y, window.w, 15.0),
+                p.accent.alpha(0.09),
+                0.0,
+                clip,
+            );
+            icons::check(frame, (window.x + 10.0, y + 7.5), 2.8, p.accent, clip);
+            line(
+                frame,
+                window.right() - 30.0,
+                y + 6.0,
+                22.0,
+                3.0,
+                p.accent.alpha(0.8),
+            );
         }
-        let text = truncate_end(frame, line, app.fonts.ui_small, panel.note_width);
-        ui_text_small(frame, app, row.x, row, &text, p.text_dim, clip);
+        StatusBarMode::Floating => {
+            let pill = Rect::new(window.right() - 51.0, window.bottom() - 21.0, 44.0, 14.0);
+            frame.rect_clipped(pill, p.accent.alpha(0.15), 7.0, clip);
+            icons::check(frame, (pill.x + 8.0, pill.y + 7.0), 2.8, p.accent, clip);
+            line(
+                frame,
+                pill.x + 16.0,
+                pill.y + 5.5,
+                21.0,
+                3.0,
+                p.accent.alpha(0.85),
+            );
+        }
     }
 }

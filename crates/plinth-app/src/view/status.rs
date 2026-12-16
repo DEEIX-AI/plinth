@@ -666,9 +666,7 @@ fn picture_status_entries(
 /// 收集 PDF 预览状态项。
 fn pdf_status_entries(app: &App) -> Vec<(StatusKey, String, Option<StatusItem>)> {
     let mut items = Vec::new();
-    if !app.library_shown()
-        && let Some((page, total)) = app.preview.pdf.page
-    {
+    if let Some((page, total)) = app.preview.pdf.page {
         let text = t!("preview-pdf-page", page = page + 1, total = total);
         items.push((StatusKey::PdfPage, text, None));
     }
@@ -698,7 +696,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut motion = std::mem::take(&mut app.status.motion);
 
     let doc = app.editor.active();
-    let active_doc = (!app.library_shown()).then_some(doc).flatten();
+    let active_doc = doc;
     let shown = active_doc.filter(|d| !d.is_pending() && d.shows_text());
 
     let mut right = bar.right() - 14.0;

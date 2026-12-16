@@ -71,8 +71,6 @@ pub enum SettingsPart {
     Switch(Setting),
     /// 状态栏标题栏右侧的「恢复默认」按钮。
     StatusBarReset,
-    /// 状态栏设置卡片中的 13 个开关芯片之一。
-    StatusBarChip(crate::layout::StatusBarChip),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
@@ -115,6 +113,7 @@ pub enum SettingsPart {
     ThemeMixReset,
     /// 点击主题色样或自定义色盘。
     Colorway(themes::ColorwayAction),
+    ThemePicker(themes::PickerPart),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
     /// 「工作区」列表：重命名内置工作区。
@@ -133,7 +132,7 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
-    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
     /// 恢复动效总开关的系统偏好和各项默认值。
     MotionReset,
@@ -231,7 +230,7 @@ pub struct SettingsLayout {
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
     /// 不标出当前页。
     pub searching: bool,
-    /// 右侧顶部：「设置 › 外观」和关闭按钮。
+    /// 右侧顶部：「设置 › 主题与排版」和关闭按钮。
     pub header: Rect,
     /// 关闭按钮。
     pub close: Rect,
@@ -245,23 +244,20 @@ pub struct SettingsLayout {
     pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
-    /// 状态栏配置的实时缩略图。
-    pub status_preview: Option<Rect>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
     /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
     pub segments: Vec<(Setting, Vec<Rect>)>,
-    /// 外观页「主题」顶栏操作按钮的布局。
+    /// 主题与排版页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
     pub(crate) colorways: Option<themes::ColorwayParts>,
-    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    pub(crate) color_panel: Option<themes::ColorPanel>,
+    /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
     /// 动效分组的恢复默认按钮。
     pub motion_reset: Option<Rect>,
-    /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
+    /// 界面与动效页「状态栏」标题右侧的「恢复默认」按钮。
     pub status_bar_reset: Option<Rect>,
-    /// 外观页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
-    pub status_bar_panel: super::status_bar::StatusBarPanelLayout,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
@@ -270,7 +266,7 @@ pub struct SettingsLayout {
     pub theme_studio: bool,
     /// 若处于通用表单或预设管理类二级详情页面，则为对应的入口设置项。
     pub detail_subpage: Option<Setting>,
-    /// 标题栏中可点击的「← 外观」返回按钮区域。
+    /// 标题栏中可点击的「← 主题与排版」返回按钮区域。
     pub subpage_back: Option<Rect>,
     /// 二级详情页顶部标题覆盖文字。
     pub subpage_title: Option<String>,
@@ -433,15 +429,14 @@ impl SettingsLayout {
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
-        let mut status_preview = None;
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut color_panel = None;
         let mut colorways = None;
         let mut typography_reset = None;
         let mut motion_reset = None;
         let mut status_bar_reset = None;
-        let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
@@ -530,7 +525,7 @@ impl SettingsLayout {
                 (false, title) => title.map(str::to_owned),
             };
             if let Some(title) = heading {
-                let reset = if searching || source != SettingsPage::Appearance {
+                let reset = if searching {
                     None
                 } else if section.items.contains(&Setting::StatusBarMode) {
                     Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
@@ -558,11 +553,8 @@ impl SettingsLayout {
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
-            let (theme_actions, items): (Vec<_>, Vec<_>) = section
-                .items
-                .into_iter()
-                .partition(|setting| !searching && setting.is_theme_action());
-            let has_theme_bar = !searching && items.contains(&Setting::Theme);
+            let items = section.items;
+            let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
             let in_group = items;
@@ -580,20 +572,16 @@ impl SettingsLayout {
             #[cfg(not(target_arch = "wasm32"))]
             if has_sync_folders {
                 sync_folders = sync::compute(x, &mut y, group_w, sync_items, &mut |text| {
-                    measure(SettingsMeasure::SmallText(text))
+                    measure(SettingsMeasure::UiText(text))
                 });
             }
             #[cfg(target_arch = "wasm32")]
             let _ = sync_items;
 
             let top = y;
-            let status_bar_section = !searching && in_group.contains(&Setting::StatusBarMode);
             let group_start = rows.len();
             for setting in in_group {
-                if status_bar_section
-                    && setting == Setting::StatusBarAutoFade
-                    && status_bar_mode != plinth_config::StatusBarMode::Floating
-                {
+                if !searching && !setting.visible_in_status_mode(status_bar_mode) {
                     continue;
                 }
                 if rows.len() > group_start {
@@ -602,6 +590,51 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                if matches!(setting, Setting::ThemeColor { .. }) {
+                    let control = control_rect(setting, row, editing, measure);
+                    if editing {
+                        color_panel = themes::ColorPanel::attached(body, control);
+                    }
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
+                if setting == Setting::StatusBarMode && !searching {
+                    // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
+                    row.h = 122.0;
+                    let control = row.inset(SETTINGS_INSET, 12.0);
+                    let gap = 12.0_f32.min(control.w * 0.05);
+                    let count = plinth_config::StatusBarMode::ALL.len();
+                    let stride = (control.w + gap) / count as f32;
+                    let choices = (0..count)
+                        .map(|i| {
+                            let left = (stride * i as f32).round();
+                            let right = (stride * (i + 1) as f32).round() - gap;
+                            Rect::new(
+                                control.x + left,
+                                control.y,
+                                (right - left).max(0.0),
+                                control.h,
+                            )
+                        })
+                        .collect();
+                    segments.push((setting, choices));
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
                 if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
                     let parts =
                         strip.layout(row, measure(SettingsMeasure::UiText(setting.label())));
@@ -620,16 +653,31 @@ impl SettingsLayout {
                 let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
                     && let Some(labels) = setting.segmented_labels()
                 {
-                    let (track, segs) = compute_segments(row, labels, &mut |text| {
-                        measure(SettingsMeasure::SmallText(text))
-                    });
+                    let (track, segs) = if setting == Setting::Theme {
+                        let width = (row.w - SETTINGS_INSET * 2.0).clamp(0.0, 98.0);
+                        let track = Rect::new(
+                            row.right() - SETTINGS_INSET - width,
+                            row.y + (row.h - 32.0) / 2.0,
+                            width,
+                            32.0,
+                        );
+                        (track, equal_segments(track, labels.len()).collect())
+                    } else {
+                        compute_segments(row, labels, &mut |text| {
+                            measure(SettingsMeasure::SmallText(text))
+                        })
+                    };
                     (track, Some(segs))
                 } else {
                     (control_rect(setting, row, editing, measure), None)
                 };
-                row.h = row_height(setting, row, control, &mut |text| {
-                    measure(SettingsMeasure::SmallText(text))
-                });
+                row.h = if setting == Setting::Version && !searching {
+                    88.0
+                } else {
+                    row_height(setting, row, control, &mut |text| {
+                        measure(SettingsMeasure::SmallText(text))
+                    })
+                };
                 let dy = (row.h - SETTINGS_ROW) / 2.0;
                 control.y += dy;
                 if let Some(mut segs) = seg_rects.take() {
@@ -646,15 +694,6 @@ impl SettingsLayout {
                     prefer_preview_below: false,
                 });
                 y += row.h;
-                if status_bar_section && setting == Setting::StatusBarMode {
-                    let inner = group_w - SETTINGS_INSET * 2.0;
-                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                    let rect = Rect::new(x, y, group_w, 118.0);
-                    status_preview = Some(rect);
-                    y = rect.bottom();
-                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                    status_bar_panel = super::status_bar::compute(x, &mut y, group_w, measure);
-                }
             }
             // 以实际排出的行判断组尾，搜索过滤和条件隐藏都会改变分组。
             if let [_, .., last] = &mut rows[group_start..] {
@@ -662,24 +701,6 @@ impl SettingsLayout {
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
-            }
-            for setting in theme_actions {
-                let button = match setting {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Setting::InstallTheme => theme_bar.install,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Setting::ThemesDirectory => theme_bar.open_dir,
-                    _ => None,
-                };
-                if let Some(button) = button {
-                    rows.push(SettingRow {
-                        setting,
-                        preview: None,
-                        prefer_preview_below: false,
-                        row: button,
-                        control: button,
-                    });
-                }
             }
         }
 
@@ -699,15 +720,14 @@ impl SettingsLayout {
             groups,
             headings,
             separators,
-            status_preview,
             rows,
             segments,
             theme_bar,
+            color_panel,
             colorways,
             typography_reset,
             motion_reset,
             status_bar_reset,
-            status_bar_panel,
             sync_folders,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
@@ -778,6 +798,9 @@ impl SettingsLayout {
             return sub.part_at(x, y);
         }
 
+        if let Some(part) = self.color_panel.and_then(|panel| panel.hit(x, y)) {
+            return Some(SettingsPart::ThemePicker(part));
+        }
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::MotionReset);
         }
@@ -814,9 +837,6 @@ impl SettingsLayout {
             && reset.contains(x, y)
         {
             return Some(SettingsPart::StatusBarReset);
-        }
-        if let Some(chip) = self.status_bar_panel.chip_at(x, y) {
-            return Some(SettingsPart::StatusBarChip(chip));
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;

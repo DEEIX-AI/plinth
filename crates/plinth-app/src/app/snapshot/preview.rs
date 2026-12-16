@@ -273,17 +273,17 @@ fn a_new_note_can_be_written_saved_and_reopened_in_the_single_view() {
     );
     assert!(!app.editor.root().unwrap().join("untitled.md").exists());
 
-    let new_note_pill = app
+    let new_document_row = app
         .hits
-        .placeholder
+        .start
         .iter()
-        .find_map(|&(r, a)| (a == crate::app::PlaceholderAction::NewNote).then_some(r))
-        .expect("NewNote pill rendered on empty NewTab");
+        .find_map(|&(r, a)| (a == crate::app::StartAction::NewFile).then_some(r))
+        .expect("New Document row on the start page");
     super::click(
         &mut app,
         (
-            new_note_pill.x + new_note_pill.w / 2.0,
-            new_note_pill.y + new_note_pill.h / 2.0,
+            new_document_row.x + new_document_row.w / 2.0,
+            new_document_row.y + new_document_row.h / 2.0,
         ),
     );
     settle(&mut app);

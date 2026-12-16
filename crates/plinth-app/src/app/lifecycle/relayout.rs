@@ -83,13 +83,14 @@ impl App {
         };
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
-        let picker_rows = if self.overlays.picker.open {
+        let picker_list_height = if self.overlays.picker.open {
+            let row_height = self.compact_picker_row_height();
             let room =
                 (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
-            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.overlays.picker.hits.len().clamp(1, most)
+            let most = ((room / row_height).floor() as usize).clamp(1, PICKER_MAX_ROWS);
+            self.overlays.picker.hits.len().clamp(1, most) as f32 * row_height
         } else {
-            0
+            0.0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         self.layout = Layout::compute(
@@ -98,7 +99,7 @@ impl App {
             panel,
             shown,
             rows,
-            picker_rows,
+            picker_list_height,
             self.gutter_width(),
             status_height,
         );
@@ -149,14 +150,24 @@ impl App {
         self.place_places();
         self.place_property_picker();
         if self.product_search_dialog() {
-            let width = (w - 48.0).clamp(280.0, 640.0).min(w);
-            let height = (h - 96.0).clamp(220.0, 468.0).min(h);
-            self.layout.picker = Rect::new(
-                ((w - width) * 0.5).round(),
-                ((h - height) * 0.36).max(36.0).round(),
-                width,
-                height,
-            );
+            let recent = self.quick_open_recents();
+            let width = (w - 48.0)
+                .clamp(280.0, if recent { 560.0 } else { 640.0 })
+                .min(w);
+            let available = (h - 96.0).clamp(220.0, 468.0).min(h);
+            let top = ((h - available) * 0.36)
+                .max(36.0)
+                .min((h - available).max(0.0))
+                .round();
+            let height = if recent {
+                crate::layout::PickerParts::recent_height(
+                    available,
+                    self.overlays.picker.hits.len(),
+                )
+            } else {
+                available
+            };
+            self.layout.picker = Rect::new(((w - width) * 0.5).round(), top, width, height);
         }
         self.animate_picker((w, h));
         if let Some(bottom) = self.overlays.picker.places_bottom {
@@ -171,7 +182,8 @@ impl App {
                 let sheet_x = CARD_MARGIN;
                 let sheet_top = self.layout.top_bar.bottom().max(TOP_BAR_END) + 4.0;
                 let sheet_bottom = (h - 12.0).max(sheet_top + 120.0).min(h - 4.0);
-                let sheet_w = self.layout.sidebar.w.min((w - sheet_x * 2.0).max(160.0));
+                // 浮动侧栏不占正文宽度，可以沿用用户设置的侧栏宽度。
+                let sheet_w = panel.round().min((w - sheet_x * 2.0).max(0.0));
                 let sheet_h = (sheet_bottom - sheet_top).max(0.0);
                 self.layout.sidebar = Rect::new(sheet_x, sheet_top, sheet_w, sheet_h);
                 self.layout.sidebar_header = Rect::new(sheet_x, sheet_top, sheet_w, SIDEBAR_HEADER);
@@ -191,7 +203,6 @@ impl App {
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.clamp_flat_scroll();
-        self.sync_library();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
         if self.panels.sidebar.view == SidebarView::Search {
             let tree = self.layout.tree;
@@ -342,7 +353,6 @@ impl App {
         use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W, VIEW_HEADER_H};
 
         let has_doc = !self.settings.standalone
-            && !self.library_shown()
             && self
                 .editor
                 .active()

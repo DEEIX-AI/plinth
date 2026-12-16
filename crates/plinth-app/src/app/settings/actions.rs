@@ -100,11 +100,6 @@ impl App {
                 normal(t!("settings-discarded-drafts-folder-btn"), true)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => normal(
-                t!("settings-templates-folder-btn"),
-                self.editor.root().is_some(),
-            ),
-            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
             Setting::CleanUnusedImages => {
                 let has_scope = self.editor.root().is_some()
@@ -325,12 +320,6 @@ impl App {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => {
-                self.settings.selected = setting;
-                self.open_templates_dir();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => {
                 self.settings.selected = setting;
                 self.open_export_presets_file();
@@ -436,18 +425,8 @@ impl App {
             return;
         }
         let target = match setting {
-            Setting::LightTheme => {
-                if self.theme_choice == ThemeChoice::Dark {
-                    return;
-                }
-                MenuTarget::LightTheme
-            }
-            Setting::DarkTheme => {
-                if self.theme_choice == ThemeChoice::Light {
-                    return;
-                }
-                MenuTarget::DarkTheme
-            }
+            Setting::LightTheme => MenuTarget::LightTheme,
+            Setting::DarkTheme => MenuTarget::DarkTheme,
             Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 self.open_theme_palette();
                 return;

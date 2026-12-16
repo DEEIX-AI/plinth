@@ -185,11 +185,17 @@ impl App {
             return;
         }
         if url == crate::app::preview::markdown::laid::COPY {
-            let Some(code) = self.hits.markdown_copy.clone() else {
+            let Some(&(source, ref code)) = self.hits.markdown_copy.get(&index) else {
                 return;
             };
-            self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
+            self.preview.markdown.copied_code = None;
+            if self.set_clipboard(code.to_string(), false) {
+                let until = web_time::Instant::now() + std::time::Duration::from_millis(1600);
+                self.preview.markdown.copied_code = Some((source, until));
+            } else {
+                self.flash(t!("editor-paste-clipboard-unavailable"));
+            }
+            self.request_redraw();
             return;
         }
         if let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) {
@@ -317,7 +323,7 @@ impl App {
 
     fn wiki_note(&self, name: &str) -> Option<WikiResult<'_>> {
         let path = self.editor.active()?.path.as_deref()?;
-        let root = self.library_root()?;
+        let root = self.editor.root()?;
         let index = self.note_links.index.as_ref()?;
         Some(index.resolve_wiki(root, path, name))
     }
@@ -337,7 +343,7 @@ impl App {
                         let paths = paths.to_vec();
                         self.choose_wiki_note(&paths, anchor);
                     }
-                    None if self.library_root().is_some() && self.note_links.index.is_none() => {
+                    None if self.editor.root().is_some() && self.note_links.index.is_none() => {
                         let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                         if let Some(root) = self.base_query_root(active_path) {
                             let direct = root.join(name);

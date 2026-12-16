@@ -93,11 +93,6 @@ impl App {
             self.cancel_tree_drag();
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.library.has_card_drag()
-        {
-            self.cancel_library_card_drag();
-            return;
-        }
         if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_block_drag() {
             return;
         }
@@ -218,6 +213,17 @@ impl App {
         }
 
         match self.focus {
+            Focus::Editor
+                if self.start_page_shown()
+                    && !cmd
+                    && !self.pointer.modifiers.control_key()
+                    && event.text.as_deref().is_some_and(|text| {
+                        !text.is_empty() && !text.chars().any(char::is_control)
+                    }) =>
+            {
+                self.open_picker();
+                self.on_key_picker(event, base, cmd);
+            }
             Focus::Editor => self.on_key_editor(event, cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, base, cmd),
             Focus::Prompt => self.on_key_prompt(event, base, cmd),
@@ -364,9 +370,6 @@ impl App {
     /// Markdown 先经 `markdown_key` 处理结构键和屏幕行移动；没被接管的按键才走通用
     /// `Command`。排查同一个键在正文、列表和表格中的差异，从这个分流点往下看。
     pub(in crate::app) fn on_key_editor(&mut self, event: &KeyPress, cmd: bool) {
-        if self.card_grid_key(&event.logical_key, cmd) {
-            return;
-        }
         if self.editor.active.is_none() {
             return;
         }
@@ -1387,6 +1390,12 @@ impl App {
         if self.popup_ime(&ime) {
             return;
         }
+        if self.focus == Focus::Editor
+            && self.start_page_shown()
+            && matches!(&ime, Ime::Preedit(s, _) | Ime::Commit(s) if !s.is_empty())
+        {
+            self.open_picker();
+        }
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, range) => {
@@ -1454,6 +1463,7 @@ impl App {
         }
         match self.focus {
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
+            Focus::Editor if self.start_page_shown() => true,
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
                 doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())

@@ -57,7 +57,7 @@ impl App {
         if self.settings.standalone || self.settings.open {
             return;
         }
-        if self.library_shown() {
+        if self.new_tab_shown() {
             self.preview.markdown.auto_focus_seen = None;
             return;
         }
@@ -86,7 +86,7 @@ impl App {
         &self,
         id: DocumentId,
     ) -> Option<web_time::Instant> {
-        if self.settings.standalone || self.settings.open || self.library_shown() {
+        if self.settings.standalone || self.settings.open {
             return None;
         }
         self.markdown_shown_area()?;

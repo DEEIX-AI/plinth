@@ -229,6 +229,14 @@ impl TreeMotion {
     pub fn hidden(&self, row_height: f32) -> f32 {
         (1.0 - self.reveal()) * self.count as f32 * row_height
     }
+
+    fn reversing_clock(&self, parent: usize, count: usize, expanding: bool) -> Option<Clock> {
+        (self.parent == parent
+            && self.count == count
+            && self.expanding != expanding
+            && !self.clock.done())
+        .then(|| self.clock.reversed())
+    }
 }
 
 impl App {
@@ -265,11 +273,6 @@ impl App {
     pub(in crate::app) fn remember_panel_width(&mut self) {
         let width = self.panels.sidebar.width.round();
         self.update_state(|state| state.panel_width = Some(width));
-    }
-
-    /// 当前场景是否允许在文档内显示 Markdown 大纲。
-    pub(in crate::app) fn outline_view_available(&self) -> bool {
-        self.markdown_outline_eligible()
     }
 
     /// 记录侧栏的默认视图偏好（大纲或目录），供后续新窗口与再次打开文件时沿用。
@@ -454,7 +457,7 @@ impl App {
         {
             self.panels.sidebar.visible = open;
             self.panels.sidebar.motion = None;
-            if open && self.state.sidebar_outline && self.outline_view_available() {
+            if open && self.state.sidebar_outline && self.markdown_outline_eligible() {
                 self.restore_sidebar_view();
             }
             return;
@@ -575,15 +578,24 @@ impl App {
         change(ws);
         let count = ws.rows().len().abs_diff(before);
 
-        self.panels.tree.motion = self
+        let clock = self
             .motion_clock(plinth_config::Motion::Fold, TREE_ANIMATION)
-            .map(|clock| TreeMotion {
-                parent: index,
-                count,
-                expanding,
-                removed,
-                clock,
+            .map(|clock| {
+                // 连续点击同一个目录时，从已经露出的高度反向播放。
+                self.panels
+                    .tree
+                    .motion
+                    .as_ref()
+                    .and_then(|motion| motion.reversing_clock(index, count, expanding))
+                    .unwrap_or(clock)
             });
+        self.panels.tree.motion = clock.map(|clock| TreeMotion {
+            parent: index,
+            count,
+            expanding,
+            removed,
+            clock,
+        });
         self.request_redraw();
     }
 
@@ -1332,6 +1344,8 @@ pub struct TreeState {
     pub(crate) hover_segment: Option<PathBuf>,
     /// 文件树各行名字的过渡状态。
     pub(crate) labels: crate::app::workspace::tree_label::TreeLabels,
+    /// 上一次绘制高亮的文件，用于区分切换文件和同一个文件换了位置。
+    pub(crate) highlighted_path: Option<PathBuf>,
     /// 文件树中连续键入的字符与最后一次键入的时刻，用于跳到名称以这些字符开头的行
     /// （`App::on_key_tree`）。
     pub(crate) typed: Option<(String, web_time::Instant)>,
@@ -1360,6 +1374,7 @@ impl Default for TreeState {
             content_w: 0.0,
             hover_segment: None,
             labels: Default::default(),
+            highlighted_path: None,
             typed: None,
             motion: None,
             drag: None,
@@ -1368,6 +1383,32 @@ impl Default for TreeState {
             copies: Default::default(),
             #[cfg(test)]
             dragged_out: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn reversing_a_folder_animation_preserves_its_reveal() {
+        for expanding in [true, false] {
+            let motion = TreeMotion {
+                parent: 2,
+                count: 3,
+                expanding,
+                removed: Vec::new(),
+                clock: Clock::stopped(TREE_ANIMATION, Duration::from_millis(42)),
+            };
+            let reveal = motion.reveal();
+            let reversed = TreeMotion {
+                expanding: !expanding,
+                clock: motion.reversing_clock(2, 3, !expanding).unwrap(),
+                ..motion
+            };
+            assert!((reveal - reversed.reveal()).abs() < 0.001);
         }
     }
 }

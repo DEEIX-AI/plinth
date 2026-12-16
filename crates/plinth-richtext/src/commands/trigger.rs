@@ -124,6 +124,14 @@ pub fn locate_callout_badge(rope: &Rope, hint_byte: usize) -> Option<CalloutBadg
     })
 }
 
+/// 浮条只会出现在已解析的围栏上。列表和引用容器可能占据四列以上，
+/// 从围栏标记开始解析，保留整行的字节坐标。
+fn badge_language_span(line: &str) -> Option<std::ops::Range<usize>> {
+    let offset = line.find(['`', '~'])?;
+    let span = paragraph::fence_language_span(&line[offset..])?;
+    Some(offset + span.start..offset + span.end)
+}
+
 /// 从代码块围栏字节偏移定位第一行上的语言标识及字符范围。
 pub fn locate_code_language_badge(
     rope: &Rope,
@@ -131,7 +139,7 @@ pub fn locate_code_language_badge(
 ) -> Option<CodeLanguageBadgeTarget> {
     let line = rope.byte_to_line(fence_byte.min(rope.len_bytes()));
     let line_str = line_text(rope, line);
-    let span = paragraph::fence_language_span(&line_str)?;
+    let span = badge_language_span(&line_str)?;
     let line_start = rope.line_to_char(line);
     let start_char = line_start + line_str[..span.start].chars().count();
     let end_char = line_start + line_str[..span.end].chars().count();
@@ -163,7 +171,11 @@ pub fn plan_accept_code_language(
 ) -> Option<EditPlan> {
     let line = rope.char_to_line(start_char.min(rope.len_chars()));
     let line_str = line_text(rope, line);
-    let span = paragraph::fence_language_span(&line_str)?;
+    let span = if from_badge {
+        badge_language_span(&line_str)?
+    } else {
+        paragraph::fence_language_span(&line_str)?
+    };
     let line_start = rope.line_to_char(line);
     if start_char != line_start + line_str[..span.start].chars().count() {
         return None;

@@ -7,6 +7,7 @@ mod actions;
 mod adopt;
 pub(crate) mod agent_probe;
 mod card;
+mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
@@ -112,6 +113,7 @@ pub struct SettingsState {
     pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
+    pub(crate) color_picker: Option<colors::Picker>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -355,6 +357,12 @@ impl App {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
         match layout.part_at(x, y)? {
+            // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
+            SettingsPart::Switch(s) | SettingsPart::Action(s)
+                if layout.searching && !s.visible_in_status_mode(self.status_bar_mode()) =>
+            {
+                Some(SettingsPart::Result(s))
+            }
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
                 let area = self.settings_value_area(layout, setting)?;
@@ -398,12 +406,6 @@ impl App {
                 .settings_button_spec(setting)
                 .filter(|spec| spec.enabled)
                 .map(|_| SettingsPart::Action(setting)),
-            SettingsPart::Action(Setting::LightTheme) if self.theme_choice == ThemeChoice::Dark => {
-                None
-            }
-            SettingsPart::Action(Setting::DarkTheme) if self.theme_choice == ThemeChoice::Light => {
-                None
-            }
             SettingsPart::SidebarTransparency | SettingsPart::SidebarTransparencyReset
                 if !self.sidebar_vibrancy_on() =>
             {
@@ -416,11 +418,6 @@ impl App {
             }
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
             SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
-            SettingsPart::StatusBarChip(_)
-                if self.status_bar_mode() == plinth_config::StatusBarMode::Hidden =>
-            {
-                None
-            }
             SettingsPart::MotionReset if self.motion_is_default() => None,
             SettingsPart::Switch(Setting::Motion(_)) if !self.animations_on() => None,
             SettingsPart::StatusBarReset if self.status_bar_is_default() => None,
@@ -622,7 +619,10 @@ impl App {
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
-            theme_colorways: self.theme_preview.is_none(),
+            theme_tools: self.config.ui_developer_mode == Some(true)
+                || self.theme_preview.is_some(),
+            theme_colorways: self.config.ui_developer_mode == Some(true)
+                && self.theme_preview.is_none(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }
@@ -818,11 +818,6 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
-        if setting == Setting::Tribute {
-            self.set_clipboard(t!("settings-tribute-value").to_owned(), false);
-            self.flash_done(t!("settings-copied"));
-            return;
-        }
         if setting == Setting::SyncFormWorkspace {
             let text = self.sync_form_workspace_label();
             self.set_clipboard(text, false);

@@ -1,4 +1,4 @@
-//! 智能标点、新建模板、页面设置与打印、源码拼写检查与自动更正集成测试。
+//! 智能标点、页面设置与打印、源码拼写检查与自动更正集成测试。
 
 use plinth_config::PdfPageSize;
 use plinth_core::Selection;
@@ -122,59 +122,6 @@ fn smart_punctuation_toggles_convert_undo_and_guard_protected_contexts() {
     app.focus = Focus::Editor;
     press_text(&mut app, "\"a--b\" -> ");
     assert_eq!(doc_text(&app), "\"a--b\" -> ");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn new_from_template_picker_lists_filters_excludes_themes_and_creates_note() {
-    let dir = sample_folder("menu-features-templates");
-    std::fs::create_dir_all(dir.join("templates")).unwrap();
-    std::fs::write(
-        dir.join("templates/sprint-retro.md"),
-        "# {{title}} · {{date}}\n\n- Keep\n- Fix\n",
-    )
-    .unwrap();
-    let seed = dir.join("seed.md");
-    std::fs::write(&seed, "seed\n").unwrap();
-
-    let mut app = app_with(&seed, false);
-    assert!(app.run_action(Action::SwitchInstalledTheme));
-    assert!(app.overlays.picker.is_themes());
-
-    assert!(app.desktop_menu_state(Action::NewFromTemplate).enabled);
-    assert!(app.run_action(Action::NewFromTemplate));
-    assert!(app.overlays.picker.open);
-    assert!(app.overlays.picker.is_templates());
-    assert!(!app.overlays.picker.is_themes());
-    assert!(app.overlays.picker.theme_rows().is_empty());
-    assert_eq!(app.focus, Focus::Picker);
-    assert!(app.overlays.picker.template_entries().len() >= 6);
-    app.open_local_history();
-    app.overlays.picker.input.set_text(">draft");
-    assert!(!app.picker_lists_commands());
-    app.open_palette();
-    assert!(app.picker_lists_commands());
-    app.open_picker();
-    assert!(app.overlays.picker.is_search());
-    assert!(!app.picker_lists_commands());
-    app.open_template_picker();
-    paint_once(&mut app);
-
-    app.edit_field(|f| {
-        f.set_text("sprint-retro");
-        true
-    });
-    app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits.len(), 1);
-    app.picker_accept();
-
-    assert!(!app.overlays.picker.open);
-    assert!(!app.overlays.picker.is_templates());
-    let created = doc_text(&app);
-    assert!(created.starts_with("# sprint-retro · "));
-    assert!(!created.contains("{{date}}"));
-    assert!(!created.contains("{{title}}"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

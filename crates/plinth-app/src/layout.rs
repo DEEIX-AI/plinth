@@ -113,7 +113,7 @@ impl Layout {
     /// - `panel_width`：侧栏完全展开时的宽度。
     /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
     /// - `search_rows`：查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
-    /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
+    /// - `picker_list_height`：快速打开面板的结果列表高度，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     #[allow(clippy::too_many_arguments)]
@@ -123,7 +123,7 @@ impl Layout {
         panel_width: f32,
         shown: f32,
         search_rows: usize,
-        picker_rows: usize,
+        picker_list_height: f32,
         gutter_width: f32,
         status_height: f32,
     ) -> Layout {
@@ -196,10 +196,10 @@ impl Layout {
             Rect::default()
         };
 
-        let picker = if picker_rows > 0 {
+        let picker = if picker_list_height > 0.0 {
             // 单栏居中面板：以窗口为基准居中显示，窄窗口下左右留出 48 像素边距。
             let w = PICKER_WIDTH.min(width - 48.0).max(0.0);
-            let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
+            let h = BAR_HEIGHT + picker_list_height + 2.0 * PICKER_PAD;
             let x = ((width - w) / 2.0).round();
             Rect::new(x, editor.y + 8.0, w, h)
         } else {
@@ -501,8 +501,6 @@ pub enum Scrollbar {
     Outline,
     /// 终端面板的竖直滚动条（回滚缓冲）。
     Terminal,
-    /// Vertical scrollbar shared by the notebook and Reading card grids.
-    CardGrid,
     /// Markdown 预览的竖直滚动条。
     Markdown,
     /// Markdown 预览中比正文宽的表格的水平滚动条。

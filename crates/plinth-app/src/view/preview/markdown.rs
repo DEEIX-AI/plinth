@@ -19,6 +19,18 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::Palette;
 
+/// 绘制带阴影、1px 边框与半透实底的圆角胶囊或按钮基底。
+fn draw_capsule(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
+    frame.within(clip, |frame| {
+        let covered = frame.covered(rect, radius);
+        frame.shadow(rect, radius, 10.0, 3.0, p.shadow, Some(covered));
+        frame.rect_clipped(rect, p.popup_bg, radius, clip);
+        frame.rect_clipped(rect, p.popup_border, radius, clip);
+        let inner = rect.inset(1.0, 1.0);
+        frame.rect_clipped(inner, p.popup_bg, (radius - 1.0).max(0.0), clip);
+    });
+}
+
 mod block_handles;
 mod caret;
 mod decorations;
@@ -260,7 +272,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             selection,
             live_selection,
             selection_color,
-            live_caret,
             focused,
             focus_sentence,
             focus_active,

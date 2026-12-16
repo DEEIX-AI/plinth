@@ -182,7 +182,7 @@ impl Cx<'_, '_> {
         }
 
         // 重排第 `k` 行；若行末词法状态变化，继续重排紧随其后的行直至状态收敛（最多 32 行）。
-        let language = plinth_syntax::find(&p.lang);
+        let language = plinth_syntax::resolve_fence(&p.lang);
         let mut state = p.lines[k - 1].end_state;
         let mut new_items: Vec<Item> = Vec::new();
         let mut new_spans: Vec<CodeLineSpan> = Vec::new();

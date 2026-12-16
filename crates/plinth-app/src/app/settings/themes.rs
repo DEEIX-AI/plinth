@@ -477,6 +477,7 @@ impl App {
                 if self.config.dark_theme.as_deref() == Some(id.as_str()) {
                     self.config.dark_theme = None;
                 }
+                self.forget_theme_colors(id);
                 self.config.theme_colorways.remove(id);
                 self.config.theme_rhythms.remove(id);
                 self.apply_theme(self.theme_choice);

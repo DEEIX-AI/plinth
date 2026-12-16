@@ -49,6 +49,10 @@ impl App {
         }
         self.settings.preview_focus = false;
         if !layout.card.contains(x, y) {
+            if self.settings.color_picker.is_some() {
+                self.settings_leave_field();
+                return;
+            }
             self.close_settings();
             return;
         }
@@ -68,7 +72,10 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
+        if editing.is_some()
+            && part != editing.map(SettingsPart::Field)
+            && !matches!(part, Some(SettingsPart::ThemePicker(_)))
+        {
             self.settings_leave_field();
         }
         let studio_editing = self
@@ -337,8 +344,21 @@ impl App {
             Some(SettingsPart::StatusBarReset) => {
                 self.reset_status_bar_defaults();
             }
-            Some(SettingsPart::StatusBarChip(chip)) => {
-                self.toggle_status_bar_chip(chip);
+            Some(SettingsPart::ThemePicker(part)) => {
+                use crate::layout::settings::themes::PickerPart;
+                let Some(panel) = layout.color_panel else {
+                    return;
+                };
+                let rect = match part {
+                    PickerPart::Plane => panel.plane,
+                    PickerPart::Hue => panel.hue,
+                    PickerPart::Preset(index) => return self.pick_theme_sample(index),
+                    PickerPart::Reset => return self.reset_theme_ink(),
+                    PickerPart::Body => return,
+                };
+                self.focus = Focus::Setting;
+                self.pointer.drag = Drag::ThemeColor { part, rect };
+                self.drag_theme_ink(part, rect, x, y);
             }
             Some(SettingsPart::Colorway(action)) => {
                 use crate::layout::settings::themes::ColorwayAction;
@@ -595,18 +615,16 @@ impl App {
         self.focus = Focus::Tree;
         let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
 
-        // 点在最后一行下面的空白处：不选中任何一项；笔记库侧栏下回到主页，
-        // 其余工作区双击在根目录新建文件。
+        // 点击侧栏空白回到开始页，保留已打开的文稿和未保存的改动。
         if self.tree_blank_at(y) {
             let count = self.click_count(x, y);
-            if let Some(ws) = &mut self.editor.workspace {
-                if command || shift {
-                    return;
-                }
+            if command || shift {
+                return;
+            }
+            if self.notebook_sidebar() {
+                self.return_to_new_tab();
+            } else if let Some(ws) = &mut self.editor.workspace {
                 ws.select(None);
-                if self.notebook_sidebar() {
-                    return;
-                }
                 if count == 2 {
                     self.start_new_entry(false);
                 }

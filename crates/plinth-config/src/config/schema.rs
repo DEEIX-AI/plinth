@@ -243,6 +243,7 @@ impl Config {
         }),
         string_field!("lightTheme", light_theme),
         string_field!("darkTheme", dark_theme),
+        theme_options_field!("themeColors", theme_colors),
         theme_options_field!("themeColorways", theme_colorways),
         theme_options_field!("themeRhythms", theme_rhythms),
         Field {

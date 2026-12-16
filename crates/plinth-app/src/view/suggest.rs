@@ -7,9 +7,9 @@
 use super::popup_menu::{MARGIN, ROW_INSET, band_ink};
 use super::*;
 use crate::app::preview::markdown::suggest::Hit;
-use crate::app::preview::markdown::suggest::SUGGEST_VISIBLE;
+use crate::app::preview::markdown::suggest::{LIST_ROW, SUGGEST_VISIBLE};
 use crate::app::{MenuIcon, POPUP_PAD, ScrollArea};
-use crate::ui::{self, Node, PopoverOptions, ScrollMetrics, TextBasis};
+use crate::ui::{self, Node, PopoverOptions, TextBasis};
 
 /// 构造补全卡片所需的不可变视图参数。
 struct SuggestCardArgs {
@@ -24,8 +24,6 @@ struct SuggestCardArgs {
 
 /// 列表的最小、最大宽度（逻辑像素）。
 const WIDTH: (f32, f32) = (240.0, 420.0);
-/// 每行的高度（逻辑像素）：比菜单的行高一些，带图标的各行之间留出间隙。
-const LIST_ROW: f32 = 28.0;
 /// 每行底色上下各缩进的距离（逻辑像素）：相邻两行的底色之间相隔两倍于此。
 const BAND_INSET: f32 = 2.0;
 /// 行内左右两侧的留白（逻辑像素）：图标离底色左边、快捷键离底色右边的距离相同。
@@ -39,7 +37,6 @@ const DIR_GAP: f32 = 8.0;
 
 /// 单行补全条目预处理后的展示数据（用于构造声明式行节点）。
 struct SuggestRow {
-    index: usize,
     name: String,
     icon_file: String,
     secondary: Option<String>,
@@ -57,27 +54,25 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     // 文件显示文件名和所在目录，标题显示文字和级别（`H2`），语言显示名称与标识。
-    let rows: Vec<(String, String)> = (suggest.hits.iter())
-        .map(|hit| match hit {
-            Hit::File(path, _) => match path.rsplit_once('/') {
-                Some((dir, name)) => (name.to_owned(), dir.to_owned()),
-                None => (path.clone(), String::new()),
-            },
-            Hit::Directory { name, .. } => (format!("{name}/"), String::new()),
-            Hit::Heading(level, text, _) => (text.clone(), format!("H{level}")),
-            Hit::Command(command) => {
-                let key = command.action().and_then(crate::keymap::shortcut);
-                (command.label().to_owned(), key.unwrap_or_default())
-            }
-            Hit::Snippet {
-                title, extension, ..
-            } => (title.clone(), extension.clone()),
-            Hit::Language { id, name, .. } => (name.clone(), id.clone()),
-            Hit::WikiNote { title, dir, .. } => (title.clone(), dir.clone()),
-            Hit::Callout(Some(alert)) => (alert.title().to_owned(), format!("[!{}]", alert.tag())),
-            Hit::Callout(None) => (t!("preview-callout-plain").to_owned(), ">".to_owned()),
-        })
-        .collect();
+    let row_text = |hit: &Hit| match hit {
+        Hit::File(path, _) => match path.rsplit_once('/') {
+            Some((dir, name)) => (name.to_owned(), dir.to_owned()),
+            None => (path.clone(), String::new()),
+        },
+        Hit::Directory { name, .. } => (format!("{name}/"), String::new()),
+        Hit::Heading(level, text, _) => (text.clone(), format!("H{level}")),
+        Hit::Command(command) => {
+            let key = command.action().and_then(crate::keymap::shortcut);
+            (command.label().to_owned(), key.unwrap_or_default())
+        }
+        Hit::Snippet {
+            title, extension, ..
+        } => (title.clone(), extension.clone()),
+        Hit::Language { id, name, .. } => (name.clone(), id.clone()),
+        Hit::WikiNote { title, dir, .. } => (title.clone(), dir.clone()),
+        Hit::Callout(Some(alert)) => (alert.title().to_owned(), format!("[!{}]", alert.tag())),
+        Hit::Callout(None) => (t!("preview-callout-plain").to_owned(), ">".to_owned()),
+    };
     let commands = matches!(
         suggest.hits.first(),
         Some(Hit::Command(_) | Hit::Snippet { .. } | Hit::Language { .. } | Hit::Callout(_))
@@ -88,20 +83,28 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     );
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
-    let widest = (rows.iter())
-        .map(|(name, dir)| {
-            let dir = if dir.is_empty() {
-                0.0
-            } else {
-                DIR_GAP + frame.measure(FontKind::Ui, small, dir)
-            };
-            frame.measure(FontKind::Ui, size, name) + dir
-        })
-        .fold(0.0, f32::max);
+    // 语言菜单固定宽度，滚动时仅格式化、测量可见行。
+    let language = matches!(suggest.hits.first(), Some(Hit::Language { .. }));
+    let widest = if language {
+        (size * 15.0).round()
+    } else {
+        suggest
+            .hits
+            .iter()
+            .map(row_text)
+            .map(|(name, dir)| {
+                let dir = if dir.is_empty() {
+                    0.0
+                } else {
+                    DIR_GAP + frame.measure(FontKind::Ui, small, &dir)
+                };
+                frame.measure(FontKind::Ui, size, &name) + dir
+            })
+            .fold(0.0, f32::max)
+    };
     let area = app.layout.editor;
     let w = (text_x + widest + PAD + ROW_INSET).clamp(WIDTH.0, WIDTH.1);
-    let shown = rows.len().min(SUGGEST_VISIBLE);
-    let scrolls = rows.len() > shown;
+    let shown = suggest.hits.len().min(SUGGEST_VISIBLE);
     let h = 2.0 * POPUP_PAD + shown as f32 * LIST_ROW;
     let placed = ui::place_below_or_above(
         caret,
@@ -110,13 +113,15 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         PopoverOptions {
             margin: MARGIN,
             gap: 4.0,
-            offset_x: if suggest.anchor.is_some() {
+            offset_x: if suggest.code_badge.is_some() {
+                caret.w - w
+            } else if suggest.anchor.is_some() {
                 0.0
             } else {
                 -text_x
             },
-            prefer_larger_side: false,
-            min_height: None,
+            prefer_larger_side: true,
+            min_height: Some(LIST_ROW + 2.0 * POPUP_PAD),
         },
     );
     let card = Rect::new(
@@ -125,48 +130,43 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         placed.w.round(),
         placed.h,
     );
-    let first = ScrollMetrics::new(
-        shown as f32,
-        rows.len() as f32,
-        app.preview.markdown.suggest.first as f32,
-    )
-    .clamp(app.preview.markdown.suggest.first as f32) as usize;
-    app.preview.markdown.suggest.first = first;
-
+    let metrics = suggest.metrics(Some(card));
+    let scroll = metrics.clamp(suggest.scroll);
+    let window = ui::VisibleWindow::fixed(suggest.hits.len(), LIST_ROW, metrics.viewport, scroll);
     let room = (card.w - text_x - ROW_INSET - PAD).max(0.0);
-    let visible_rows: Vec<SuggestRow> = rows
-        .iter()
-        .enumerate()
-        .skip(first)
-        .take(shown)
-        .map(|(i, (name, dir))| {
-            let shown_name = ellipsize(frame, name, size, room).into_owned();
-            let rest = room - frame.measure(FontKind::Ui, size, &shown_name) - DIR_GAP;
-            let secondary = if !dir.is_empty() && rest > 24.0 {
-                Some(ellipsize(frame, dir, small, rest).into_owned())
-            } else {
-                None
-            };
-            SuggestRow {
-                index: i,
-                name: shown_name,
-                icon_file: match suggest_hit(app, i) {
-                    Some(Hit::Language { icon_ext, .. }) => icon_ext,
-                    _ if headings => String::from("a.md"),
-                    _ => name.clone(),
-                },
-                secondary,
-                hit: suggest_hit(app, i),
-                has_separator: i > first && group_of(app, i) != group_of(app, i - 1),
-            }
-        })
-        .collect();
+    let build_row = |i: usize| {
+        let (name, dir) = row_text(&suggest.hits[i]);
+        let shown_name = ellipsize(frame, &name, size, room).into_owned();
+        let rest = room - frame.measure(FontKind::Ui, size, &shown_name) - DIR_GAP;
+        let secondary = if !dir.is_empty() && rest > 24.0 {
+            Some(ellipsize(frame, &dir, small, rest).into_owned())
+        } else {
+            None
+        };
+        SuggestRow {
+            name: shown_name,
+            icon_file: match &suggest.hits[i] {
+                Hit::Language { icon_ext, .. } => icon_ext.clone(),
+                _ if headings => String::from("a.md"),
+                _ => name,
+            },
+            secondary,
+            hit: match &suggest.hits[i] {
+                hit @ (Hit::Command(_) | Hit::Snippet { .. } | Hit::Callout(_)) => {
+                    Some(hit.clone())
+                }
+                _ => None,
+            },
+            has_separator: i > 0 && group_of(app, i) != group_of(app, i - 1),
+        }
+    };
 
     let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
-    let hovered = match app.pointer.hover {
-        Hover::Suggest(i) => Some(i),
-        _ => None,
-    };
+    let (mx, my) = app.mouse();
+    let track = Rect::new(card.x, card.y + POPUP_PAD, card.w, metrics.viewport);
+    let hovered = track
+        .contains(mx, my)
+        .then(|| ((my - track.y + scroll) / LIST_ROW) as usize);
     let tree = build_card(
         SuggestCardArgs {
             palette: app.palette.clone(),
@@ -177,14 +177,14 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             card,
             commands,
         },
-        visible_rows,
+        window,
+        build_row,
     );
+    app.preview.markdown.suggest.scroll = scroll;
     let hits = ui::render(frame, basis, card, tree);
 
     // 项数多于可见行数时画滚动条，样式与其他列表相同。
-    if scrolls {
-        let track = Rect::new(card.x, card.y + POPUP_PAD, card.w, shown as f32 * LIST_ROW);
-        let (scroll, content) = (first as f32 * LIST_ROW, rows.len() as f32 * LIST_ROW);
+    if metrics.can_scroll() {
         let owner = app.editor.active().map_or(0, |doc| doc.id.0);
         draw_scrollbar(
             app,
@@ -193,7 +193,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             owner,
             track,
             scroll,
-            content,
+            metrics.content,
         );
     }
     app.hits.suggest = hits.into_entries();
@@ -202,7 +202,11 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 用 [`crate::ui`] 声明式节点构建补全列表卡片及其可见行。
-fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usize> {
+fn build_card(
+    args: SuggestCardArgs,
+    window: ui::VisibleWindow,
+    mut build_row: impl FnMut(usize) -> SuggestRow,
+) -> Node<'static, usize> {
     let SuggestCardArgs {
         palette: p,
         fonts: (size, small),
@@ -216,8 +220,8 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
     let optical = (basis.x_height + basis.cap_height) / 4.0;
 
     let night = p.dark;
-    let row_nodes = rows.into_iter().map(|entry| {
-        let i = entry.index;
+    let list = ui::virtual_list(window, |i| {
+        let entry = build_row(i);
         let is_selected = i == selected;
         let is_hovered = !is_selected && hovered == Some(i);
         let (ink, dim) = if is_selected {
@@ -278,7 +282,11 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
                     let (glyph, [dark, light]) = crate::theme::file_kind(&file_key);
                     let icon = MenuIcon::File(glyph, [dark, light]);
                     let (iw, ih) = icon.size();
-                    let color = Color::hex(if night { dark } else { light });
+                    let color = if is_selected {
+                        ink
+                    } else {
+                        Color::hex(if night { dark } else { light })
+                    };
                     let at = (rect.x + (ICON - iw) / 2.0, cy - ih / 2.0);
                     crate::icons::file(frame, (at.0 + 2.0, at.1 + 0.5), glyph, color, clip);
                 }
@@ -367,13 +375,7 @@ fn build_card(args: SuggestCardArgs, rows: Vec<SuggestRow>) -> Node<'static, usi
         .bg(p.popup_bg)
         .rounded(RADIUS_POPUP)
         .card_frame(p.card_frame())
-        .child(
-            ui::vstack()
-                .w_full()
-                .flex_1()
-                .overflow_hidden()
-                .children(row_nodes),
-        )
+        .child(list.flex_1())
 }
 
 /// 返回补全列表第 `i` 项所属的类；不是命令时为 `None`。
@@ -383,9 +385,4 @@ fn group_of(app: &App, i: usize) -> Option<u8> {
         Some(Hit::Snippet { .. }) => Some(4),
         _ => None,
     }
-}
-
-/// 返回补全列表的第 `i` 项。
-fn suggest_hit(app: &App, i: usize) -> Option<Hit> {
-    app.preview.markdown.suggest.hits.get(i).cloned()
 }

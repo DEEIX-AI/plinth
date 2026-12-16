@@ -94,21 +94,60 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
 }
 
 #[test]
-fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
+fn status_style_picker_uses_the_whole_thumbnail_and_caption() {
+    use plinth_config::StatusBarMode;
+    for (theme, width, dark) in [("light", 720.0, false), ("dark", 620.0, true)] {
+        let mut app = blank_app(dark);
+        app.panels.sidebar.legacy_chrome = false;
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(width, 550.0, SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Interface));
+        let setting = Setting::StatusBarMode;
+        let layout = app.settings_layout();
+        app.settings.scroll = layout.row(setting).unwrap().row.y - layout.body.y - 42.0;
+        for (index, mode) in StatusBarMode::ALL.into_iter().enumerate() {
+            paint(&mut app);
+            let layout = app.settings_layout();
+            let choices = layout.segment_rects(setting).unwrap();
+            assert_eq!(choices.len(), 3);
+            let choice = choices[index];
+            for y in [choice.y + 8.0, choice.bottom() - 8.0] {
+                assert_eq!(
+                    app.settings_part_at(choice.x + choice.w / 2.0, y),
+                    Some(SettingsPart::Segment(setting, index))
+                );
+            }
+            click_part(&mut app, SettingsPart::Segment(setting, index));
+            assert_eq!(app.status_bar_mode(), mode);
+            shoot(&mut app, &format!("styles-{theme}-{}", mode.name()));
+        }
+    }
+}
+
+#[test]
+fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     use plinth_config::{StatusBarMode, WordCountUnit};
 
-    let dir = sample_folder("status-modes-chips-reset");
-    std::fs::write(dir.join("note.md"), "# Heading One\n\nAlpha beta gamma.\n").unwrap();
+    let dir = sample_folder("status-styles-reset");
+    let text = "雨停以后，山路上只剩下松针的气味。溪水绕过石头，流到桥的另一边。\n\n".repeat(14);
+    std::fs::write(dir.join("note.md"), format!("# 雨后\n\n{text}")).unwrap();
 
     let mut app = app_with(&dir, false);
     app.panels.sidebar.legacy_chrome = false;
     app.config.ui_layout_preset = Some(plinth_config::LayoutPreset::Workbench);
     app.relayout();
     app.open_path(&dir.join("note.md"));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
     app.track_words();
     paint(&mut app);
 
-    // 默认 Floating 模式：不占底部固定通栏高度，渲染左右悬浮胶囊。
+    // 默认 Floating 模式：不占底部固定通栏高度，只在右下显示一个悬浮栏。
     assert!(app.status_bar_is_default());
     assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
     assert_eq!(
@@ -116,7 +155,38 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
         plinth_config::StatusBarDateFormat::Relative
     );
     assert_eq!(app.layout.status.h, 0.0);
-    assert_eq!(app.hits.status_capsules.len(), 2);
+    assert_eq!(app.hits.status_capsules.len(), 1);
+    assert!(!app.status_bar_show_modified());
+    let floating = app.hits.status_capsules[0];
+    assert!(floating.x > app.layout.editor.x + app.layout.editor.w / 2.0);
+    assert_eq!(
+        app.hits
+            .status
+            .iter()
+            .filter(|(_, i)| *i == StatusItem::Words)
+            .count(),
+        1
+    );
+    assert!(app.read_word_count().is_some_and(|words| words > 300));
+    shoot(&mut app, "status-floating");
+    assert!(
+        !app.hits
+            .status
+            .iter()
+            .any(|(_, item)| matches!(item, StatusItem::EncodingEol | StatusItem::Position))
+    );
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(6, 25);
+    app.track_words();
+    for _ in 0..100 {
+        app.poll_words();
+        if app.word_count().is_some_and(|(_, selected)| selected > 0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.word_count().is_some_and(|(_, selected)| selected > 0));
+    shoot(&mut app, "status-selection");
+    assert!(app.hits.status_capsules[0].w < floating.w);
     assert!(
         !app.hits
             .status
@@ -131,6 +201,10 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     );
     assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
 
+    app.open_status_menu(StatusItem::SaveState);
+    shoot(&mut app, "status-file-details");
+    app.dismiss_popup();
+
     // 启用 AutoFade 后：闲置透明度淡出，悬停胶囊后立即清晰。
     app.config.status_bar_auto_fade = Some(true);
     app.config.ui_animations = Some(false);
@@ -140,9 +214,9 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     app.on_mouse_move(capsule.x + capsule.w / 2.0, capsule.y + capsule.h / 2.0);
     assert!((app.status_floating_alpha() - 1.0).abs() < 0.01);
 
-    // 通过设置面板切换为 Bar（底部通栏）、开关芯片并点击「恢复默认」。
+    // 通过设置面板切换为 Bar（底部通栏）、切换阅读时间并点击「恢复默认」。
     app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
+    app.settings_show_page(SettingsPage::Interface);
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     // 此前开启了 AutoFade，故「恢复默认」此时可点击。
@@ -171,25 +245,13 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
             .is_none()
     );
 
-    app.toggle_status_bar_chip(crate::layout::StatusBarChip::Encoding);
-    app.toggle_status_bar_chip(crate::layout::StatusBarChip::TextDirection);
+    assert!(app.switch_on(Setting::StatusBarReadTime));
+    app.settings_scroll_setting_into_view(Setting::StatusBarReadTime);
+    click_part(&mut app, SettingsPart::Switch(Setting::StatusBarReadTime));
+    assert_eq!(app.config.status_bar_show_read_time, Some(false));
     app.set_word_count_unit(WordCountUnit::Characters);
-    assert!(app.status_bar_show_encoding());
-    assert!(app.status_bar_show_text_direction());
-
+    app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
-    assert!(
-        app.hits
-            .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::EncodingEol)
-    );
-    assert!(
-        app.hits
-            .status
-            .iter()
-            .any(|(_, i)| *i == StatusItem::TextDirection)
-    );
 
     // 切换到 Hidden。
     click_part(&mut app, SettingsPart::Segment(Setting::StatusBarMode, 0));
@@ -198,25 +260,16 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     assert!(app.hits.status.is_empty());
     assert!(app.hits.status_capsules.is_empty());
     assert!(app.setting_dimmed(Setting::WordCountUnit));
-    assert!(app.setting_dimmed(Setting::StatusBarShowSelection));
-    if let Some((_, chip_rect)) = app
-        .settings_layout()
-        .status_bar_panel
-        .groups
-        .first()
-        .and_then(|g| g.chips.first())
-        .copied()
-    {
-        assert_eq!(
-            app.settings_part_at(
-                chip_rect.x + chip_rect.w / 2.0,
-                chip_rect.y + chip_rect.h / 2.0,
-            ),
-            None
-        );
+    let layout = app.settings_layout();
+    for setting in [
+        Setting::StatusBarReadTime,
+        Setting::WordCountUnit,
+        Setting::StatusBarAutoFade,
+    ] {
+        assert!(layout.row(setting).is_none());
     }
 
-    // 点击「恢复默认」恢复所有默认芯片与 Floating 模式；已为默认时不可重复点击。
+    // 恢复默认时记得恢复阅读时间和单位。
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     click_part(&mut app, SettingsPart::StatusBarReset);
@@ -232,6 +285,7 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
         );
     }
     assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
+    assert!(app.status_bar_show_read_time());
     assert!(!app.status_bar_show_encoding());
     assert!(!app.status_bar_show_text_direction());
     assert_eq!(app.word_count_unit(), WordCountUnit::Words);
@@ -282,6 +336,10 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         app.overlays.context_menu.as_ref().map(|m| &m.target),
         Some(MenuTarget::StatusSaveState(_))
     ));
+    assert!(
+        app.status_menu_label(MenuCommand::StatusInfo(9))
+            .is_some_and(|label| label.detail.is_some())
+    );
     app.run_menu_command(MenuCommand::StatusToggleReadOnly);
     assert!(app.editor.active().unwrap().is_locked());
     assert!(app.editor.active().unwrap().readonly_reason().is_some());
@@ -326,7 +384,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.run_menu_command(MenuCommand::StatusTextDirection(2));
     assert_eq!(app.markdown_text_direction(), TextDirection::Rtl);
 
-    // 5. Settings Appearance > Typography > TextDirection segmented control updates config.
+    // 5. Settings Themes & Type > Typography > TextDirection segmented control updates config.
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     app.settings_scroll_setting_into_view(Setting::TextDirection);

@@ -273,14 +273,6 @@ impl App {
             .map(|d| d.id)
             .collect();
 
-        let reopen_home_if_empty = self.writing_workspace()
-            && self.library_root().is_some()
-            && matches!(&request, CloseRequest::Tabs(ids) if ids.iter().any(|id| {
-                self.editor
-                    .document(*id)
-                    .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library))
-            }));
-
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
             CloseRequest::Tabs(ids) => {
@@ -297,11 +289,6 @@ impl App {
 
         if dirty.is_empty() {
             self.finish_close(request);
-            if reopen_home_if_empty && self.editor.documents.is_empty() {
-                self.ensure_default_home_tab();
-                self.relayout();
-                self.request_redraw();
-            }
             return;
         }
 
@@ -419,17 +406,8 @@ impl App {
     fn finish_close(&mut self, request: CloseRequest) {
         match request {
             CloseRequest::Tabs(ids) => {
-                let reopen_home = self.writing_workspace()
-                    && self.library_root().is_some()
-                    && ids.iter().any(|id| {
-                        self.editor
-                            .document(*id)
-                            .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library))
-                    });
                 self.remove_tabs(&ids);
-                if reopen_home && self.editor.documents.is_empty() {
-                    self.ensure_default_home_tab();
-                }
+                self.ensure_default_home_tab();
             }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
             CloseRequest::Quit => {

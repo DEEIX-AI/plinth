@@ -30,7 +30,7 @@ fn search_finds_settings_on_every_page() {
     app.config.terminal_enabled = Some(true);
     app.open_settings();
 
-    // 名称含「字号」的设置项分布在外观、编辑与写作、终端三页：按页分组，以页名为标题，选中第一条。
+    // 名称含「字号」的设置项分布在主题与排版、编辑与写作、终端三页：按页分组，以页名为标题，选中第一条。
     search(&mut app, "字号");
     assert!(app.settings_layout().searching);
     let (rows, titles) = listed(&app);
@@ -45,14 +45,14 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(
         titles,
         [
-            "外观 › 排版",
+            "主题与排版 › 排版",
             "编辑与写作 › 源码与差异对比",
             "终端 › 布局与字体"
         ]
     );
     assert_eq!(app.settings.selected, Setting::MarkdownFontSize);
 
-    // 说明也参与匹配，不区分大小写：「导出」出现在外观页「内容宽度」的说明中。
+    // 说明也参与匹配，不区分大小写：「导出」出现在主题与排版页「内容宽度」的说明中。
     search(&mut app, "导出");
     assert!(listed(&app).0.contains(&Setting::ContentWidth));
 
@@ -64,7 +64,7 @@ fn search_finds_settings_on_every_page() {
             && rows.contains(&Setting::InstallTheme)
             && rows.contains(&Setting::ThemesDirectory)
     );
-    assert!(titles.iter().any(|title| title == "外观 › 主题"));
+    assert!(titles.iter().any(|title| title == "主题与排版 › 主题"));
 
     // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
     search(&mut app, "严格模式");

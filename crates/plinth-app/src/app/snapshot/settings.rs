@@ -10,6 +10,50 @@ mod writing_preview;
 use super::*;
 
 #[test]
+fn workspace_cards_keep_long_paths_clear_of_actions_when_resized() {
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.settings.standalone = true;
+    let cloud =
+        Path::new("/Users/demo/Library/Mobile Documents/iCloud~md~obsidian/Documents/数字花园");
+    app.workspaces.ensure_mounted(cloud);
+    app.workspaces.mark_active(cloud);
+    app.open_settings_page(Some(SettingsPage::Workspaces));
+    for (width, count, name) in [
+        (705.0, 1, "workspace-card"),
+        (705.0, 3, "workspace-list"),
+        (520.0, 3, "workspace-narrow"),
+    ] {
+        if count > app.workspaces.workspaces.len() {
+            app.workspaces
+                .ensure_mounted(Path::new("/Users/demo/Documents/设计手记"));
+            app.workspaces
+                .ensure_mounted(Path::new("/Users/demo/OneDrive/产品设计与用户研究长期归档"));
+        }
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(width, 825.0, SCALE);
+        shoot(&mut app, name);
+        let layout = app.settings_layout();
+        assert_eq!(layout.sync_folders.rows.len(), count);
+        for (i, row) in layout.sync_folders.rows.iter().enumerate() {
+            assert_eq!(row.pin.x, layout.sync_folders.rows[0].pin.x);
+            assert!(row.info.right() <= row.pin.x || row.info.bottom() <= row.pin.y);
+            assert_eq!(
+                row.info.y - row.row.y,
+                row.row.bottom() - row.info.bottom().max(row.pin.bottom())
+            );
+            assert_eq!(
+                layout.part_at(row.pin.x + 1.0, row.pin.y + 1.0),
+                Some(SettingsPart::SyncFolderPin(i))
+            );
+        }
+    }
+}
+
+#[test]
 fn files_and_sync_folder_list_supports_pin_open_and_remove() {
     let root = search_folder("settings-sync-folders");
     let first = root.join("VaultOne");
@@ -145,6 +189,8 @@ fn workspaces_settings_register_mount_friendly_names_and_rename() {
 
 #[test]
 fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
+    use crate::app::lifecycle::placement::{MIN_HEIGHT, MIN_WIDTH};
+
     let dir = search_folder("narrow-window-sidebar-sheet");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.md"), "# Note\n").unwrap();
@@ -160,12 +206,13 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     assert!(!app.panels.sidebar.visible);
     assert!(!app.panels.sidebar.peek);
 
-    // Resize below SIDEBAR_AUTO_HIDE_WIDTH (720 px): sidebar stays collapsed; hover still does not open it.
+    // At the minimum window size, the sidebar stays collapsed until opened explicitly.
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.frame.renderer = Some(
-        plinth_render::Renderer::offscreen(560.0, 720.0, SCALE, app.palette.frame_bg, None, None)
-            .unwrap(),
+    app.frame.renderer.as_mut().unwrap().resize_offscreen(
+        MIN_WIDTH as f32,
+        MIN_HEIGHT as f32,
+        SCALE,
     );
     app.relayout();
     app.panels.sidebar.motion = None;
@@ -187,9 +234,13 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     paint(&mut app);
     assert!(app.panels.sidebar.peek);
     assert!(!app.panels.sidebar.visible);
+    let sheet = app.layout.sidebar;
+    assert_eq!(sheet.w, app.panels.sidebar.width.round());
+    assert_eq!(sheet, sheet.intersect(app.layout.window));
 
     // Clicking outside the sheet dismisses it cleanly.
-    click(&mut app, (440.0, 220.0));
+    let outside_x = (sheet.right() + app.layout.window.right()) * 0.5;
+    click(&mut app, (outside_x, sheet.y + sheet.h * 0.5));
     assert!(!app.panels.sidebar.peek);
 
     // Re-opening sheet and pressing Escape dismisses it cleanly too.

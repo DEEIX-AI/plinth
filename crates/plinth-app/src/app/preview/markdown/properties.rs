@@ -190,7 +190,8 @@ impl App {
     }
 
     pub(in crate::app) fn property_scope(&self) -> String {
-        self.library_root()
+        self.editor
+            .root()
             .or_else(|| {
                 self.editor
                     .active()
@@ -209,7 +210,7 @@ impl App {
     }
 
     pub(in crate::app) fn imported_property_types(&self) -> Option<Arc<Json>> {
-        let root = self.library_root()?;
+        let root = self.editor.root()?;
         let mut cache = self.preview.markdown.imported_property_types.0.borrow_mut();
         let entry = cache.get_or_insert_with(|| CachedTypes {
             root: PathBuf::new(),
@@ -239,7 +240,7 @@ impl App {
     }
 
     pub(in crate::app) fn property_types_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
-        let dirty = self.library_root().is_some_and(|root| {
+        let dirty = self.editor.root().is_some_and(|root| {
             rescan || {
                 let file = root.join(OBSIDIAN_TYPES);
                 paths.iter().any(|path| file.starts_with(path))

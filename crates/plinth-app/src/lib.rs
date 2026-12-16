@@ -169,7 +169,7 @@ pub fn run() {
     // 上次退出时其他窗口开着的目录：仅在启动行为为恢复文件夹（或文件和文件夹）且无命令行目标时恢复，各占一个窗口。
     let others = if args.targets.is_empty()
         && !args.one_off()
-        && config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile
+        && config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage
     {
         state.others.clone()
     } else {
@@ -248,7 +248,9 @@ pub fn run() {
             app.note_version();
         }
         // 若用户首次启动且尚未打开或登记过任何工作区，则自动初始化默认托管「个人工作区」并打开示例 Welcome.md。
-        if args.targets.is_empty() {
+        if args.targets.is_empty()
+            && app.config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage
+        {
             app.maybe_bootstrap_personal_workspace();
         }
         // 从命令行打开的目录同样记入「最近打开」。
@@ -339,17 +341,13 @@ pub(crate) fn open_launch_targets(
                     .or(state.folderless_session.as_ref());
                 app::restore_at_launch_with(editor, session, backup_root, false)
             }
-            plinth_config::StartupBehavior::NewFile => {
+            plinth_config::StartupBehavior::StartPage => {
                 if let Some(dir) = config.default_file_location.as_deref()
                     && plinth_backend::fs::is_dir(Path::new(dir))
                 {
                     let _ = editor.open_folder(Path::new(dir));
                 }
-                let restored = app::restore_at_launch_with(editor, None, backup_root, false);
-                if editor.documents.is_empty() {
-                    editor.new_untitled_note();
-                }
-                restored
+                app::restore_at_launch_with(editor, None, backup_root, false)
             }
         };
         return (problems, restored);

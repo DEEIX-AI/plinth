@@ -51,7 +51,6 @@ impl App {
             };
             return self.extensions_enabled()
                 && !self.diff_active()
-                && !self.library_shown()
                 && !self.settings.open
                 && super::snippets::editable(doc)
                 && self.extensions.snippets.get(item.index).is_some_and(|s| {

@@ -76,6 +76,39 @@ fn outline_only_renders_for_markdown_files_with_headings() {
 }
 
 #[test]
+fn outline_closes_at_one_heading_and_returns_on_undo() {
+    let path = sample_folder("outline-threshold").join("note.md");
+    std::fs::write(&path, "# Title\n\n## Section\n").unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    app.panels.outline.pinned = true;
+    app.show_outline();
+    assert!(app.panels.outline.popover_forced);
+
+    let refresh = |app: &mut App| {
+        if let Some(due) = app.sync_outline(Instant::now()) {
+            app.sync_outline(due);
+        }
+    };
+    app.select(0, 2);
+    app.run(Command::Insert(" ".into()));
+    refresh(&mut app);
+    assert_eq!(app.panels.outline.items.len(), 1);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+    assert!(!app.panels.outline.popover_open);
+    assert!(!app.desktop_menu_state(Action::ShowOutline).enabled);
+    app.show_outline();
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.panels.outline.pinned);
+
+    app.run(Command::Undo);
+    refresh(&mut app);
+    assert!(app.outline_view_available());
+    app.show_outline();
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+}
+
+#[test]
 fn markdown_outline_hover_popover_pin_dock_jump_and_responsive_fallback() {
     let dir = sample_folder("outline-linear-flow");
     let md = dir.join("guide.md");

@@ -43,7 +43,7 @@ pub enum OutlineTarget {
 /// 当前窗口宽度与模式决定的大纲显示形态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutlineDisplay {
-    /// 不适用（非 Markdown、无标题或设置中已关闭）。
+    /// 不适用（非 Markdown、标题不足两个或设置中已关闭）。
     #[default]
     Hidden,
     /// 超窄窗口：不画刻度线，仅在左边缘保留细触发区。
@@ -98,6 +98,13 @@ pub struct OutlineState {
     pub min_heading: u8,
 }
 
+impl OutlineState {
+    /// 单个标题仍保留在提取结果中，但没有其他章节可跳转。
+    fn has_sections(&self) -> bool {
+        self.items.len() >= 2
+    }
+}
+
 impl Default for OutlineState {
     fn default() -> Self {
         Self {
@@ -125,15 +132,18 @@ impl Default for OutlineState {
 }
 
 impl App {
-    /// 当前是否满足显示 Markdown 大纲的条件（仅针对非超大、非特殊页面的 Markdown 文档）。
+    /// 当前文档是否需要提取标题，与上一次提取到的标题数量无关。
     pub(crate) fn markdown_outline_eligible(&self) -> bool {
         self.config.outline != Some(false)
             && !self.settings.standalone
-            && !self.library_shown()
             && self.active_is_markdown()
             && self.editor.active().is_some_and(|d| {
                 d.reading.is_none() && d.diff.is_none() && !d.is_large() && d.edits_text()
             })
+    }
+
+    pub(in crate::app) fn outline_view_available(&self) -> bool {
+        self.markdown_outline_eligible() && self.panels.outline.has_sections()
     }
 
     /// 当前大纲内容所在的画布区域，以及是否为分栏/源码模式。
@@ -207,7 +217,7 @@ impl App {
             }
             return;
         }
-        if self.panels.outline.items.is_empty() {
+        if !self.panels.outline.has_sections() {
             return;
         }
         let Some((area, is_source_mode)) = self.outline_host_area() else {
@@ -365,7 +375,7 @@ impl App {
                 && !self.sidebar_open()
                 && self.layout.sidebar.contains(x, y));
 
-        if blocked || !self.markdown_outline_eligible() || self.panels.outline.items.is_empty() {
+        if blocked || !self.outline_view_available() {
             if self.panels.outline.dock_hovered {
                 self.panels.outline.dock_hovered = false;
                 self.request_redraw();
@@ -461,9 +471,6 @@ impl App {
     /// 设置中关闭大纲开关时清理大纲状态。
     pub(in crate::app) fn outline_disabled(&mut self) {
         self.clear_outline_state();
-        if self.focus == Focus::Outline {
-            self.focus = Focus::Editor;
-        }
         self.place_outline();
     }
 
@@ -478,7 +485,7 @@ impl App {
         }
         self.sync_outline(Instant::now());
         self.place_outline();
-        if self.panels.outline.items.is_empty() {
+        if !self.panels.outline.has_sections() {
             return;
         }
 
@@ -565,6 +572,12 @@ impl App {
         o.pending = None;
         o.seen = None;
         o.due = None;
+        o.min_heading = 1;
+        self.reset_outline_interaction();
+    }
+
+    fn reset_outline_interaction(&mut self) {
+        let o = &mut self.panels.outline;
         o.popover_open = false;
         o.popover_forced = false;
         o.popover_motion = None;
@@ -573,10 +586,12 @@ impl App {
         o.scroll = 0.0;
         o.selected = None;
         o.revealed = None;
-        o.min_heading = 1;
         o.display = OutlineDisplay::Hidden;
         o.visual_rect = Rect::default();
         self.hits.outline.clear();
+        if self.focus == Focus::Outline {
+            self.focus = Focus::Editor;
+        }
     }
 
     fn refresh_outline(&mut self) {
@@ -641,7 +656,9 @@ impl App {
         o.items = items;
         o.min_heading = min_heading;
         o.shown = id;
-        if switched {
+        if !o.has_sections() {
+            self.reset_outline_interaction();
+        } else if switched {
             o.scroll = 0.0;
             o.selected = None;
             o.revealed = None;

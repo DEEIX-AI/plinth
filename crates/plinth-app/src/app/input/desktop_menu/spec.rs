@@ -31,7 +31,6 @@ pub(crate) enum DesktopEntry {
 pub(crate) enum MenuAnchorIcon {
     Settings,
     NewFile,
-    NewFromTemplate,
     NewWorkspace,
     OpenFolder,
     Save,
@@ -82,7 +81,6 @@ impl MenuAnchorIcon {
         match self {
             Self::Settings => "gearshape",
             Self::NewFile => "doc.badge.plus",
-            Self::NewFromTemplate => "doc.text",
             Self::NewWorkspace => "square.grid.2x2",
             Self::OpenFolder => "folder",
             Self::Save => "square.and.arrow.down",
@@ -133,7 +131,6 @@ impl MenuAnchorIcon {
         match self {
             Self::Settings => UiIcon::Settings,
             Self::NewFile => UiIcon::FilePlus,
-            Self::NewFromTemplate => UiIcon::FileText,
             Self::NewWorkspace => UiIcon::WorkspacePlus,
             Self::OpenFolder => UiIcon::Folder,
             Self::Save => UiIcon::Download,
@@ -185,7 +182,6 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
     match action {
         Settings => Some(MenuAnchorIcon::Settings),
         NewFile => Some(MenuAnchorIcon::NewFile),
-        NewFromTemplate => Some(MenuAnchorIcon::NewFromTemplate),
         OpenFolder => Some(MenuAnchorIcon::OpenFolder),
         Save => Some(MenuAnchorIcon::Save),
         DeleteFile => Some(MenuAnchorIcon::Trash),
@@ -282,7 +278,6 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     let mut items = vec![
         NewFile.into(),
         NewWindow.into(),
-        NewFromTemplate.into(),
         Divider,
         OpenFile.into(),
         OpenFolder.into(),
@@ -715,22 +710,15 @@ pub(crate) fn help_entries() -> Vec<DesktopEntry> {
     use DesktopEntry::{Divider, Link};
 
     vec![
-        Link(
-            t!("menu-quick-start"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "#get-started"),
-        ),
+        Link(t!("menu-quick-start"), crate::layout::documentation_url()),
         MarkdownReference.into(),
         ReleaseNotes.into(),
-        Link(t!("settings-website"), env!("CARGO_PKG_HOMEPAGE")),
+        Link(t!("settings-website"), crate::layout::website_url()),
         Link(
             t!("menu-report-issue"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose"),
         ),
         Divider,
-        Link(
-            t!("settings-license"),
-            concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/LICENSE"),
-        ),
         Link(
             t!("menu-privacy"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),

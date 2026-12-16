@@ -444,12 +444,8 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
-            Setting::WordCountUnit | Setting::StatusBarShowSelection => {
-                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
-            }
-            Setting::StatusBarDateFormat => {
-                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
-                    || (!self.status_bar_show_modified() && !self.status_bar_show_created())
+            Setting::WordCountUnit | Setting::StatusBarReadTime | Setting::StatusBarAutoFade => {
+                !setting.visible_in_status_mode(self.status_bar_mode())
             }
             setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,
@@ -462,7 +458,7 @@ impl App {
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
-            Setting::StatusBarShowSelection => self.status_bar_show_selection(),
+            Setting::StatusBarReadTime => self.status_bar_show_read_time(),
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::ShowHiddenFiles => self.config.files_show_hidden == Some(true),
@@ -613,7 +609,7 @@ impl App {
             Setting::ImageLocalizeRemote => {
                 self.config.markdown_image_localize_remote = Some(on);
             }
-            Setting::StatusBarShowSelection => self.config.status_bar_show_selection = Some(on),
+            Setting::StatusBarReadTime => self.config.status_bar_show_read_time = Some(on),
             Setting::StatusBarAutoFade => self.config.status_bar_auto_fade = Some(on),
             Setting::HideMarkdownExt => {
                 self.config.ui_hide_markdown_extension = Some(on);

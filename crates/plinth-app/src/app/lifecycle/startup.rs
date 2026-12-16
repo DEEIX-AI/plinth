@@ -126,7 +126,6 @@ impl App {
             layout: Layout::default(),
             tabs: TabBar::default(),
             panes: Default::default(),
-            library: Default::default(),
             note_links: Default::default(),
             diff: Default::default(),
             status: Default::default(),
@@ -237,6 +236,7 @@ impl App {
                 save_all_drafts: Default::default(),
             },
             history: crate::app::workspace::History {
+                start_recent_expanded: false,
                 files: recent_files,
                 commands: Vec::new(),
                 closed: Vec::new(),

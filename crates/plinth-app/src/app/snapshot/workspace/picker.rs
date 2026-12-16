@@ -4,6 +4,30 @@
 use super::*;
 
 #[test]
+fn quick_open_without_a_workspace_respects_line_numbers_and_cleared_history() {
+    let mut app = blank_app(false);
+    let dir = plinth_config::files::canonicalize(sample_folder("quick-open-line")).unwrap();
+    let path = dir.join("target.txt");
+    std::fs::write(&path, "first\nsecond\n").unwrap();
+    app.state.recent_files = vec![path.clone()];
+    app.open_picker();
+    app.overlays.picker.input.set_text("target.txt:2:3");
+    app.picker_refresh();
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 2));
+    app.open_picker();
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.clear_recent();
+    assert!(!app.overlays.picker.open);
+    assert!(app.overlays.picker.locations.is_empty());
+    app.open_picker();
+    assert!(app.overlays.picker.hits.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     let dir = search_folder("picker-recent");
     let mut app = app_with(&dir, false);
@@ -134,48 +158,21 @@ fn workspace_excludes_update_the_tree_picker_and_search() {
 }
 
 #[test]
-fn unified_picker_searches_files_commands_settings_and_confirms_dangerous_actions() {
+fn quick_open_only_searches_files_and_explicit_commands_still_require_confirmation() {
     let dir = search_folder("picker-unified");
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     app.open_path(&root.join("src/main.rs"));
 
-    // 1. Unified search without `>` finds commands and settings alongside files.
     app.open_picker();
-    app.overlays.picker.input.set_text("word wrap");
-    app.picker_refresh();
-    assert!(app.overlays.picker.unified.iter().any(|h| matches!(
-        h,
-        UnifiedHit::Setting {
-            setting: crate::layout::Setting::WordWrap,
-            ..
-        }
-    )));
+    for query in ["word wrap", "Close All"] {
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        assert!(app.overlays.picker.hits.is_empty());
+    }
 
-    // 2. Boolean settings toggle inline when accepted from `⌘P`.
-    let before = app.switch_on(crate::layout::Setting::WordWrap);
-    let wrap_idx = app
-        .overlays
-        .picker
-        .unified
-        .iter()
-        .position(|h| {
-            matches!(
-                h,
-                UnifiedHit::Setting {
-                    setting: crate::layout::Setting::WordWrap,
-                    ..
-                }
-            )
-        })
-        .unwrap();
-    app.overlays.picker.selected = wrap_idx;
-    app.picker_accept();
-    assert!(!app.overlays.picker.open);
-    assert_eq!(app.switch_on(crate::layout::Setting::WordWrap), !before);
-
-    // 3. `>` prefix preserves command-only mode and double-Enter confirmation for destructive actions.
-    app.open_picker();
+    // The dedicated command palette still requires confirmation for destructive actions.
+    app.open_palette();
     app.overlays.picker.input.set_text(">Close All");
     app.picker_refresh();
     assert!(app.picker_lists_commands());
@@ -196,7 +193,7 @@ fn unified_picker_searches_files_commands_settings_and_confirms_dangerous_action
 
 #[test]
 fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
-    use crate::app::{PickerPart, UnifiedHit};
+    use crate::app::PickerPart;
 
     let dir = search_folder("product-search-dialog");
     let root = dir.join("Garden");
@@ -237,12 +234,12 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     app.overlays.picker.input.set_text("nebula_magic");
     app.picker_refresh();
     paint(&mut app);
-    let setup_hit = app.overlays.picker.unified.iter().position(|h| {
-        matches!(
-            h,
-            UnifiedHit::RecentFile(idx) | UnifiedHit::File(idx)
-                if app.overlays.picker.index.file(*idx).is_some_and(|f| f.path == "guides/setup.md")
-        )
+    let setup_hit = app.overlays.picker.hits.iter().position(|idx| {
+        app.overlays
+            .picker
+            .index
+            .file(*idx)
+            .is_some_and(|f| f.path == "guides/setup.md")
     });
     assert!(
         setup_hit.is_some(),
@@ -253,15 +250,15 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
     app.press_picker_part(PickerPart::ToggleTitleOnly);
     assert!(app.overlays.picker.title_only);
-    assert!(app.overlays.picker.unified.is_empty());
+    assert!(app.overlays.picker.hits.is_empty());
 
     app.overlays.picker.input.set_text("guides");
     app.picker_refresh();
-    assert!(app.overlays.picker.unified.is_empty());
+    assert!(app.overlays.picker.hits.is_empty());
 
     app.press_picker_part(PickerPart::ToggleTitleOnly);
     app.picker_refresh();
-    assert!(!app.overlays.picker.unified.is_empty());
+    assert!(!app.overlays.picker.hits.is_empty());
 
     // 3. Opening searchable folder popover, filtering/selecting `guides`, scopes results to guides/.
     app.overlays.picker.input.set_text("");
@@ -287,13 +284,13 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
         + 1;
     app.press_picker_part(PickerPart::SelectFolderOption(guides_opt));
     assert_eq!(app.overlays.picker.scope_folder.as_deref(), Some("guides"));
-    assert!(!app.overlays.picker.unified.is_empty());
-    assert!(app.overlays.picker.unified.iter().all(|h| {
-        matches!(
-            h,
-            UnifiedHit::RecentFile(idx) | UnifiedHit::File(idx)
-                if app.overlays.picker.index.file(*idx).is_some_and(|f| f.path.starts_with("guides/"))
-        )
+    assert!(!app.overlays.picker.hits.is_empty());
+    assert!(app.overlays.picker.hits.iter().all(|idx| {
+        app.overlays
+            .picker
+            .index
+            .file(*idx)
+            .is_some_and(|f| f.path.starts_with("guides/"))
     }));
 
     // 4. `picker_copy_selected_path` flashes and copies relative path, `picker_accept_in_new_tab` promotes to multi-tab.

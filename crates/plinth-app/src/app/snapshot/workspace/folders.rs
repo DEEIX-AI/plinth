@@ -53,7 +53,7 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
     assert!(app.extra_folders().is_empty());
 
     // 写作窗口不再在设置页列出拖入目录和预览标签页，保留 OpenFolder 页归属与配置行为。
-    assert_eq!(Setting::OpenFolder.page(), Some(SettingsPage::Workspace));
+    assert_eq!(Setting::OpenFolder.page(), Some(SettingsPage::Files));
     for dir in [&main, &other, &third] {
         let _ = std::fs::remove_dir_all(dir);
     }

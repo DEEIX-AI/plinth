@@ -225,7 +225,3 @@ editor-attribution-marked-human = Marked selection as human-authored
 editor-attribution-needs-selection = Select text or paste first to mark attribution
 editor-attribution-paste-hint = Paste looks like it came from { $origin }; mark it via AI Attribution if desired
 editor-attribution-detected-hint = { $author } edits detected · Right-click to dim AI
-editor-new-tab-new-note = New note
-editor-new-tab-open-file = Open file
-editor-new-tab-quick-open = Quick open
-editor-new-tab-library = Browse library

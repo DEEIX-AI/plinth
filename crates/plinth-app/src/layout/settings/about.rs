@@ -13,33 +13,42 @@ pub const LINK_ICON_W: f32 = 6.0 + 9.0;
 /// 以及没有打开目录时的窗口标题中。命令行命令仍是小写的 `plinth`。
 pub const PRODUCT_NAME: &str = "Plinth";
 
-/// 返回「关于」页中链接的显示名（如「github.com/DEEIX-AI/plinth」）；不是链接时返回 `None`。
-///
-/// 官网、仓库和许可证取自 `Cargo.toml` 的 `homepage`、`repository` 和 `license`；更新日志在
-/// 应用内打开，显示「查看」。
-pub fn about_value(setting: Setting) -> Option<String> {
-    let text = match setting {
-        Setting::Version => return Some(version_label()),
-        Setting::ReleaseNotes => return Some(t!("settings-release-notes-view").to_owned()),
-        Setting::Tribute => return Some(t!("settings-tribute-value").to_owned()),
-        Setting::AgentInstallGuide => return Some("docs/AGENT_INSTALL.md".to_owned()),
-        Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
-        Setting::Repository => env!("CARGO_PKG_REPOSITORY"),
-        Setting::License => env!("CARGO_PKG_LICENSE"),
-        _ => return None,
-    };
-    let text = text.trim_start_matches("https://");
-    Some(text.strip_prefix("github.com/").unwrap_or(text).to_owned())
+/// 让桌面菜单与设置页使用同一语言的官网入口。
+pub fn website_url() -> &'static str {
+    match plinth_i18n::locale() {
+        plinth_i18n::Locale::ZhCn => concat!(env!("CARGO_PKG_HOMEPAGE"), "/zh"),
+        plinth_i18n::Locale::EnUs => env!("CARGO_PKG_HOMEPAGE"),
+    }
 }
 
-/// 返回「关于」页中链接的地址；不是链接时返回 `None`。许可证链接到仓库中的许可证全文。
+pub fn documentation_url() -> &'static str {
+    match plinth_i18n::locale() {
+        plinth_i18n::Locale::ZhCn => concat!(env!("CARGO_PKG_HOMEPAGE"), "/zh/docs"),
+        plinth_i18n::Locale::EnUs => concat!(env!("CARGO_PKG_HOMEPAGE"), "/docs"),
+    }
+}
+
+pub fn about_value(setting: Setting) -> Option<String> {
+    let text = match setting {
+        Setting::Version => return Some(display_version(plinth_version::VERSION)),
+        Setting::ReleaseNotes => t!("settings-release-notes-view"),
+        Setting::Website => env!("CARGO_PKG_HOMEPAGE").trim_start_matches("https://"),
+        Setting::Documentation => t!("settings-documentation-open"),
+        Setting::AgentInstallGuide => "docs/AGENT_INSTALL.md",
+        _ => return None,
+    };
+    Some(text.to_owned())
+}
+
 pub fn about_link(setting: Setting) -> Option<String> {
-    let repository = env!("CARGO_PKG_REPOSITORY");
     Some(match setting {
-        Setting::Website => env!("CARGO_PKG_HOMEPAGE").to_owned(),
-        Setting::Repository => repository.to_owned(),
-        Setting::License => format!("{repository}/blob/HEAD/LICENSE"),
-        Setting::AgentInstallGuide => format!("{repository}/blob/HEAD/docs/AGENT_INSTALL.md"),
+        Setting::Website => website_url().to_owned(),
+        Setting::Documentation => documentation_url().to_owned(),
+        Setting::AgentInstallGuide => concat!(
+            env!("CARGO_PKG_REPOSITORY"),
+            "/blob/HEAD/docs/AGENT_INSTALL.md"
+        )
+        .to_owned(),
         _ => return None,
     })
 }
@@ -51,11 +60,53 @@ pub fn value_area(control: Rect, content: f32) -> Rect {
     Rect::new(control.right() - w, control.y, w, control.h)
 }
 
-/// 「关于」页的版本号：版本和处理器架构，例如「0.1.368 (arm64)」。
-pub fn version_label() -> String {
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
+fn display_version(version: &str) -> String {
+    match version.split_once("-beta.") {
+        Some((base, number)) => format!("v{base} Beta {number}"),
+        None => format!("v{version}"),
+    }
+}
+
+/// 描述当前运行的构建，避免将 Intel 兼容版本误标成 Apple Silicon 版本。
+pub fn platform_label() -> String {
+    platform(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn platform(os: &str, arch: &str) -> String {
+    let system = match os {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        _ if arch == "wasm32" => return "Web".to_owned(),
         other => other,
     };
-    format!("{} ({arch})", plinth_version::VERSION)
+    let cpu = match (os, arch) {
+        ("macos", "aarch64") => "Apple Silicon",
+        ("macos", "x86_64") => "Intel",
+        (_, "aarch64") => "ARM64",
+        (_, "x86_64") => "x64",
+        (_, other) => other,
+    };
+    format!("{system} · {cpu}")
+}
+
+/// 复制和诊断信息保留可直接查找发布记录的原始版本号。
+pub fn version_label() -> String {
+    format!("v{} · {}", plinth_version::VERSION, platform_label())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_labels_distinguish_builds_without_changing_release_ids() {
+        assert_eq!(display_version("0.1.0-beta.5"), "v0.1.0 Beta 5");
+        assert_eq!(display_version("1.2.0"), "v1.2.0");
+        assert_eq!(platform("macos", "aarch64"), "macOS · Apple Silicon");
+        assert_eq!(platform("macos", "x86_64"), "macOS · Intel");
+        assert_eq!(platform("windows", "x86_64"), "Windows · x64");
+        assert_eq!(platform("linux", "aarch64"), "Linux · ARM64");
+        assert!(version_label().contains(plinth_version::VERSION));
+    }
 }

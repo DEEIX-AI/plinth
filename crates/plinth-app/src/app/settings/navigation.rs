@@ -9,10 +9,10 @@ impl App {
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
         } else {
-            let floating = self.status_bar_mode() == plinth_config::StatusBarMode::Floating;
+            let mode = self.status_bar_mode();
             Setting::all(modules)
                 .into_iter()
-                .filter(|&s| s != Setting::StatusBarAutoFade || floating)
+                .filter(|s| s.visible_in_status_mode(mode))
                 .collect()
         }
     }
@@ -58,7 +58,11 @@ impl App {
         let Some(page) = setting.page() else { return };
         self.clear_settings_subpages();
         self.settings_show_page(page);
-        self.settings.selected = setting;
+        self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
+            setting
+        } else {
+            Setting::StatusBarMode
+        };
         self.settings.keyboard = true;
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -178,6 +182,12 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        if self.settings.color_picker.is_some() {
+            if matches!(self.pointer.drag, Drag::ThemeColor { .. }) {
+                return;
+            }
+            self.settings_leave_field();
+        }
         self.clear_writing_preview();
         if self.settings.font_subpage().is_some_and(|s| s.show_filters)
             && let Some(panel) = self
@@ -289,6 +299,10 @@ impl App {
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
+        if self.settings_searching() && !setting.visible_in_status_mode(self.status_bar_mode()) {
+            self.settings_open_result(setting);
+            return;
+        }
 
         match setting.control() {
             SettingControl::Font | SettingControl::Text => self.settings_start_editing(setting),

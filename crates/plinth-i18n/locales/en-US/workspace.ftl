@@ -67,7 +67,8 @@ workspace-open-folder-new-window = New Window
 ## Start page
 
 workspace-start-settings = Settings
-workspace-start-new-file = New Note
+workspace-start-quick-open = Quick Open
+workspace-start-new-file = New Document
 properties-title = Properties
 properties-date-display = { $year }-{ $month }-{ $day }
 properties-calendar-month = { $year }-{ $month }
@@ -127,7 +128,6 @@ properties-list-to-block = Switch to block list
 properties-list-to-inline = Switch to inline list
 properties-reset-warning = Current value cannot be converted losslessly and will be reset on apply.
 
-workspace-library-home = Home
 workspace-note-links-loading = Loading note links…
 workspace-note-link-choose = Choose a note for this link…
 workspace-notebook-search-placeholder = Search note titles or contents…
@@ -150,22 +150,10 @@ workspace-icloud-online-only = In iCloud only. Downloads when opened.
 workspace-icloud-downloading = Downloading from iCloud
 workspace-icloud-uploading = Uploading to iCloud
 workspace-icloud-error = iCloud sync needs attention
-workspace-library-folder = Folder
-workspace-library-count =
-    { $count ->
-        [1] 1 item
-       *[other] { $count } items
-    }
-workspace-library-blank = Blank note
 workspace-library-create-failed = Could not create the note: { $error }
-workspace-library-loading = Loading folder…
-workspace-library-empty = This folder is empty.
-workspace-library-failed = Could not read folder: { $error }
-workspace-start-open = Open File or Folder
-workspace-start-open-file = Open File
-workspace-start-open-folder = Open Folder
+workspace-start-open-folder = Open…
+workspace-start-empty = No recent items
 workspace-start-version = Version { $version }
-workspace-start-section-start = Start
 workspace-start-section-recent = Recent
 
 ## Global search
@@ -313,19 +301,16 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
-workspace-picker-placeholder = Search files, commands, or settings…
+workspace-picker-placeholder = Search files…
 workspace-picker-unified-results = { $count ->
         [one] { $count } result
        *[other] { $count } results
     }
+workspace-search-dialog-placeholder-home = Search recent workspaces and files…
+workspace-picker-no-results = No matching results
 workspace-picker-group-files = Document
-workspace-picker-group-commands = Command
-workspace-picker-group-settings = Setting
 workspace-picker-confirm-enter = Press ↩ again to confirm
-workspace-picker-setting-on = On
-workspace-picker-setting-off = Off
-workspace-picker-setting-toggled = { $label }: { $state }
-workspace-picker-no-folder = Open a folder first, or type > to search commands
+workspace-picker-no-folder = Open a folder first
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
 workspace-picker-goto-line = Go to line { $line }
@@ -411,16 +396,6 @@ workspace-status-date-just-now = Just now
 workspace-status-date-minutes-ago = { $minutes }m ago
 workspace-status-date-today = Today { $time }
 workspace-status-date-yesterday = Yesterday { $time }
-workspace-status-library-notes =
-    { $count ->
-        [one] { $count } note
-       *[other] { $count } notes
-    }
-workspace-status-library-folders =
-    { $count ->
-        [one] { $count } folder
-       *[other] { $count } folders
-    }
 workspace-status-no-document = No document open
 workspace-status-selections = { $count ->
         [one] { $count } selection
@@ -439,6 +414,8 @@ workspace-status-saved = Saved
 workspace-status-outline-tip = Jump to heading in current document
 workspace-status-outline-empty = No headings in document
 workspace-status-position-tip = Go to line
+workspace-status-modified = Last modified
+workspace-status-created = Created
 workspace-status-save-state-tip = File status, version history, and reveal location
 workspace-status-save-saved-title = Saved to disk
 workspace-status-save-unsaved-title = Unsaved changes
@@ -590,6 +567,8 @@ workspace-search-name-results =
         [one] { $files }{ $more } matching file
        *[other] { $files }{ $more } matching files
     }
+workspace-notebook-open-tabs = Open Documents
+workspace-notebook-recent-folders = Recent Folders
 workspace-notebook-open-folder = Open Folder…
 workspace-search-scope = Scope
 workspace-search-start-name = Search note file names
@@ -678,7 +657,7 @@ workspace-status-backlinks = { $count ->
         [one] 1 backlink
        *[other] { $count } backlinks
     }
-workspace-status-words-tip = Change word count unit
+workspace-status-words-tip = View document statistics and change count unit
 workspace-status-zoom-tip = Adjust zoom level
 workspace-status-backlinks-tip = Show backlinks in sidebar
 
@@ -690,7 +669,8 @@ workspace-doc-outline-pin = Pin Outline
 workspace-doc-outline-unpin = Unpin Outline
 workspace-sidebar-pinned = Pinned
 workspace-search-dialog-placeholder = Search { $workspace }…
-workspace-search-dialog-placeholder-empty = Search notes, commands, or settings…
+workspace-search-dialog-placeholder-empty = Search documents…
+workspace-search-dialog-placeholder-commands = Search commands…
 workspace-search-dialog-title-only = Title only
 workspace-search-dialog-scope-workspace = In { $workspace }
 workspace-search-dialog-scope-all = Entire workspace
@@ -701,4 +681,3 @@ workspace-search-dialog-copied-path = Copied path: { $path }
 workspace-search-dialog-footer-select = Select
 workspace-search-dialog-footer-open = Open
 workspace-search-dialog-footer-new-tab = New tab
-workspace-search-dialog-footer-commands = Commands

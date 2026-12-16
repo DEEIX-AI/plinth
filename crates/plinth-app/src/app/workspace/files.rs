@@ -110,14 +110,6 @@ pub enum PlaceholderAction {
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
-    /// 空标签页上新建笔记。
-    NewNote,
-    /// 空标签页上打开文件或目录。
-    OpenFile,
-    /// 空标签页上快速打开文件。
-    QuickOpen,
-    /// 空标签页上浏览笔记库主页。
-    BrowseLibrary,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -331,14 +323,8 @@ impl App {
                         .filter(|&i| i < self.editor.tab_count())
                         .and_then(|i| {
                             let doc = &self.editor.documents[i];
-                            matches!(
-                                doc.reading,
-                                Some(
-                                    plinth_editor::Reading::NewTab
-                                        | plinth_editor::Reading::Library
-                                )
-                            )
-                            .then_some(doc.id)
+                            matches!(doc.reading, Some(plinth_editor::Reading::NewTab))
+                                .then_some(doc.id)
                         })
                 })
                 .flatten();
@@ -447,7 +433,7 @@ impl App {
         true
     }
 
-    /// 返回当前窗格中可在原地导航替换的活动标签（下标、文档编号）：空标签页、笔记库主页
+    /// 返回当前窗格中可在原地导航替换的活动标签（下标、文档编号）：开始页
     /// 或无未保存修改的文档。
     pub(in crate::app) fn replaceable_active_tab(&self) -> Option<(usize, DocumentId)> {
         let index = self
@@ -456,10 +442,7 @@ impl App {
             .filter(|&i| i < self.editor.tab_count())?;
         let doc = &self.editor.documents[index];
         let replaceable = !doc.is_pinned()
-            && (matches!(
-                doc.reading,
-                Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
-            ) || !doc.is_dirty());
+            && (matches!(doc.reading, Some(plinth_editor::Reading::NewTab)) || !doc.is_dirty());
         replaceable.then_some((index, doc.id))
     }
 
@@ -649,27 +632,8 @@ impl App {
         self.editor.active().is_some_and(|d| d.shows_text())
     }
 
-    /// 执行无法打开的文件或空标签页在编辑区中的按钮操作 `action`。
+    /// 执行无法打开的文件在编辑区中的按钮操作 `action`。
     pub(in crate::app) fn run_placeholder_action(&mut self, action: PlaceholderAction) {
-        match action {
-            PlaceholderAction::NewNote => {
-                self.new_file();
-                return;
-            }
-            PlaceholderAction::OpenFile => {
-                self.pick(Pick::Open);
-                return;
-            }
-            PlaceholderAction::QuickOpen => {
-                self.run_action(crate::keymap::Action::QuickOpen);
-                return;
-            }
-            PlaceholderAction::BrowseLibrary => {
-                self.browse_library();
-                return;
-            }
-            _ => {}
-        }
         let Some(index) = self.editor.active else {
             return;
         };
@@ -704,11 +668,7 @@ impl App {
                 }
             }
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::OpenInBrowser
-            | PlaceholderAction::NewNote
-            | PlaceholderAction::OpenFile
-            | PlaceholderAction::QuickOpen
-            | PlaceholderAction::BrowseLibrary => {}
+            PlaceholderAction::OpenInBrowser => {}
         }
 
         self.relayout();
@@ -911,8 +871,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按纯 `.md` 模板内容新建未命名笔记。
-    pub(in crate::app) fn new_file_from_template(&mut self, content: &str) {
+    /// 用选区或拖入的文本新建未命名笔记。
+    pub(in crate::app) fn new_file_with_text(&mut self, content: &str) {
         self.auto_save_active();
         let replaceable = self
             .writing_workspace()
@@ -941,21 +901,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回新建笔记应落入的目录：正在浏览书库子目录时取该子目录，否则取当前文档所在的
+    /// 返回新建笔记应落入的目录：优先取当前文档所在的
     /// 工作区子目录，最后回退到工作区根目录；无工作区时返回 `None`。
     pub(in crate::app) fn current_note_dir(&self) -> Option<PathBuf> {
         let root = self.editor.root()?;
         let root_canon =
             plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        if self.library_shown()
-            && let Some(folder) = self.library.folder.as_deref()
-        {
-            let folder_canon =
-                plinth_config::files::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-            if folder_canon.starts_with(&root_canon) {
-                return Some(folder_canon);
-            }
-        }
         if let Some(dir) = self
             .editor
             .active()
@@ -1011,7 +962,7 @@ impl App {
                     ws.created(&path);
                 }
                 self.picker_touched(vec![path.clone()]);
-                self.library_paths_changed(false, std::slice::from_ref(&path));
+                self.note_links_changed(false, std::slice::from_ref(&path));
                 self.open_then_with(&path, false, new_tab, |app| {
                     if app.markdown_live() {
                         app.start_live_editing();
@@ -1028,6 +979,51 @@ impl App {
                 false
             }
         }
+    }
+
+    /// 仅在没有可恢复的文稿时显示新标签页。
+    pub(crate) fn ensure_default_home_tab(&mut self) {
+        if !self.writing_workspace()
+            || self.editor.root().is_none()
+            || !self.editor.documents.is_empty()
+        {
+            return;
+        }
+        self.editor.new_empty_tab(t!("workspace-new-tab"));
+        if self.focus == Focus::Tree {
+            self.focus = Focus::Editor;
+        }
+    }
+
+    /// 回到已有的新标签页，保留正在编辑的文稿。重复点击空白不会堆叠标签。
+    pub(in crate::app) fn return_to_new_tab(&mut self) {
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.select(None);
+        }
+        if !self.start_page_shown() {
+            let tab = self
+                .editor
+                .tabs()
+                .iter()
+                .position(|doc| doc.reading == Some(plinth_editor::Reading::NewTab));
+            if let Some(index) = tab {
+                self.activate_tab(index);
+            } else {
+                self.new_tab();
+            }
+        }
+        self.focus = Focus::Editor;
+        self.request_redraw();
+    }
+
+    pub(crate) fn new_tab_shown(&self) -> bool {
+        self.editor
+            .active()
+            .is_some_and(|doc| doc.reading == Some(plinth_editor::Reading::NewTab))
+    }
+
+    pub(crate) fn start_page_shown(&self) -> bool {
+        self.new_tab_shown() || self.is_start_home()
     }
 
     /// 打开一个新的空标签页（不新建磁盘文件，由编辑区显示快捷入口）。
@@ -1484,9 +1480,6 @@ impl App {
             .is_some_and(plinth_editor::Watcher::reliable);
 
         if !live {
-            if self.library_shown() {
-                self.refresh_library();
-            }
             self.invalidate_flat_notes();
             if let Some(ws) = self.editor.workspace.as_mut() {
                 ws.refresh();

@@ -324,14 +324,15 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
     }
 
     let compact = app.writing_workspace();
-    docs.iter()
+    names
+        .iter()
         .enumerate()
-        .map(|(index, doc)| {
-            let name: &str = app.note_display_name(&names[index]);
+        .map(|(index, title)| {
+            let name: &str = app.note_display_name(title);
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
-            let has_icon = !compact && doc.reading != Some(plinth_editor::Reading::Library);
+            let has_icon = !compact;
             let chrome = if has_icon {
                 TAB_CHROME
             } else {
@@ -998,7 +999,7 @@ fn draw_tab(
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
     let icon_name = tab_icon_name(doc);
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-    let cx = if doc.reading == Some(plinth_editor::Reading::Library) || app.writing_workspace() {
+    let cx = if app.writing_workspace() {
         tab.x + 12.0
     } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
         icons::with_emphasized(active, || {
@@ -1398,7 +1399,6 @@ pub(in crate::view) fn writing_breadcrumb_items(app: &App) -> Vec<NavCrumb> {
         return Vec::new();
     };
     let label = match doc.reading {
-        Some(plinth_editor::Reading::Library) => t!("workspace-library-home").to_owned(),
         Some(plinth_editor::Reading::NewTab) => doc.name().into_owned(),
         _ => app.note_display_name(&doc.name()).to_owned(),
     };

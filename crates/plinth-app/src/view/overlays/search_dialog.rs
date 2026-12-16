@@ -3,12 +3,11 @@
 
 use plinth_i18n::t;
 
-use super::picker_rows::{UnifiedGroup, draw_picker_badge, draw_unified_nonfile_row};
+use super::picker_rows::{draw_indexed_file_label, draw_location_row, draw_picker_badge};
 use super::*;
-use crate::app::{Focus, PickerPart, UnifiedHit};
+use crate::app::{Focus, PickerPart, Recent};
 use crate::layout::{FOLDER_POPOVER_HEADER_H, FOLDER_POPOVER_ROW_H, PickerParts};
 
-const CARD_RADIUS: f32 = 12.0;
 const ROW_RADIUS: f32 = 8.0;
 const POPOVER_RADIUS: f32 = 8.0;
 const PAD_X: f32 = 14.0;
@@ -16,11 +15,12 @@ const ICON_CENTER_OFFSET: f32 = 22.0;
 const TEXT_OFFSET: f32 = 42.0;
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
-    let show_filters = app.product_search_shows_filters();
-    let parts = PickerParts::search_dialog(rect, show_filters);
+    let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let p = &app.palette;
 
-    draw_card(frame, p, rect, CARD_RADIUS, p.popup_bg);
+    let radius = Card::QuickOpen.radius();
+    draw_quick_open_frame(frame, p, rect, radius);
+    frame.rounded(rect, p.popup_bg, radius);
 
     let mut next_hits: Vec<(Rect, PickerPart)> = Vec::new();
     let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits);
@@ -105,7 +105,9 @@ fn draw_search_bar(
     let text_area = Rect::new(text_x, bar.y, (right_limit - text_x).max(0.0), bar.h);
 
     let placeholder = if app.picker_lists_commands() {
-        t!("workspace-search-dialog-placeholder-empty").to_owned()
+        t!("workspace-search-dialog-placeholder-commands").to_owned()
+    } else if app.editor.root().is_none() {
+        t!("workspace-search-dialog-placeholder-home").to_owned()
     } else if let Some(ws) = app.workspace_display_name() {
         t!("workspace-search-dialog-placeholder", workspace = ws)
     } else {
@@ -302,20 +304,24 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         return;
     }
 
-    if app.editor.root().is_none() && app.overlays.picker.unified.is_empty() {
+    if app.editor.root().is_none() && app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
         ui_text(
             frame,
             app,
-            list.x + PAD_X + 6.0,
+            list.x + TEXT_OFFSET,
             row,
-            t!("workspace-picker-no-folder"),
+            if app.overlays.picker.input.text().trim().is_empty() {
+                t!("workspace-start-empty")
+            } else {
+                t!("workspace-picker-no-results")
+            },
             p.text_dim,
             list,
         );
         return;
     }
-    if app.picker_indexing() && app.overlays.picker.unified.is_empty() {
+    if app.picker_indexing() && app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
         ui_text(
             frame,
@@ -335,7 +341,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let items = &app.overlays.picker.unified;
+    let items = &app.overlays.picker.hits;
     if items.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
         let goto = app
@@ -379,16 +385,10 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         let clip = row.intersect(list);
         draw_dialog_row_hover(app, frame, row, i, clip);
 
-        let group = UnifiedGroup::of(hit);
-        let is_group_head = i == 0 || UnifiedGroup::of(items[i - 1]) != group;
-
-        match hit {
-            UnifiedHit::RecentFile(index) | UnifiedHit::File(index) => {
-                draw_file_hit_row(app, frame, row, i, index, &pinned_paths, active_path, clip);
-            }
-            UnifiedHit::Command(_) | UnifiedHit::Template(_) | UnifiedHit::Setting { .. } => {
-                draw_unified_nonfile_row(app, frame, row, i, hit, is_group_head, clip);
-            }
+        if app.editor.root().is_none() {
+            draw_location_row(app, frame, row, hit, clip);
+        } else {
+            draw_file_hit_row(app, frame, row, i, hit, &pinned_paths, active_path, clip);
         }
     }
 
@@ -422,10 +422,7 @@ fn draw_file_hit_row(
     let Some(file) = app.overlays.picker.index.file(file_index) else {
         return;
     };
-    let (dir, raw_name) = match file.path.rsplit_once('/') {
-        Some((dir, name)) => (dir, name),
-        None => ("", file.path),
-    };
+    let raw_name = file.path.rsplit('/').next().unwrap_or(file.path);
     let title = display_note_title(raw_name);
     let abs = app.overlays.picker.index.absolute(file_index);
     let is_current = active_path.is_some() && abs.as_deref() == active_path;
@@ -470,52 +467,9 @@ fn draw_file_hit_row(
         right -= 10.0;
     }
 
-    let matched = app.picker_matched(row_index);
-    let dir_len = file
-        .path
-        .chars()
-        .count()
-        .saturating_sub(raw_name.chars().count());
-    let title_chars = title.chars().count();
-    let in_title: Vec<usize> = matched
-        .iter()
-        .filter_map(|&c| c.checked_sub(dir_len))
-        .filter(|&c| c < title_chars)
-        .collect();
-
-    let title_x = row.x + TEXT_OFFSET;
-    let title_max = (right - title_x).max(0.0);
-    let shown_title = ellipsize(frame, title, app.fonts.ui, title_max);
-    let title_end = if shown_title == title {
-        marked_label(
-            frame,
-            app,
-            app.fonts.ui,
-            (title_x, row),
-            &shown_title,
-            &in_title,
-            p.text,
-            clip,
-        )
-    } else {
-        ui_text(frame, app, title_x, row, &shown_title, p.text, clip)
-    };
-
-    let snippet = app.overlays.picker.body_snippets.get(&file_index);
-    let meta = match (dir.is_empty(), snippet) {
-        (true, None) => None,
-        (false, None) => Some(format!("— {}", dir.replace('/', " / "))),
-        (true, Some(snip)) => Some(format!("· {snip}")),
-        (false, Some(snip)) => Some(format!("— {} · {snip}", dir.replace('/', " / "))),
-    };
-    if let Some(meta) = meta {
-        let meta_x = title_end + 8.0;
-        let room = (right - meta_x).max(0.0);
-        if room > 28.0 {
-            let shown = ellipsize(frame, &meta, app.fonts.ui_small, room);
-            ui_text_small(frame, app, meta_x, row, &shown, p.text_dim, clip);
-        }
-    }
+    let x = row.x + TEXT_OFFSET;
+    let label = Rect::new(x, row.y, (right - x).max(0.0), row.h);
+    draw_indexed_file_label(app, frame, label, row_index, file.path, title, clip);
 }
 
 fn display_note_title(filename: &str) -> &str {
@@ -545,12 +499,7 @@ fn draw_dialog_row_hover(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, 
 
 fn draw_selection_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let picker = &app.overlays.picker;
-    let empty_unified = !picker.folder_dropdown_open
-        && picker.unified.is_empty()
-        && !app.picker_lists_commands()
-        && !app.picker_lists_symbols()
-        && !app.picker_lists_headings();
-    if empty_unified || picker.hits.is_empty() || picker.selected >= picker.hits.len() {
+    if picker.selected >= picker.hits.len() {
         return;
     }
     let scroll = drawn_scroll(picker.scroll);
@@ -573,11 +522,14 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         0.0,
         footer,
     );
+    let picker = &app.overlays.picker;
+    let can_open_tab = app.quick_open_selection().is_some_and(|index| {
+        app.editor.root().is_some() || matches!(picker.locations.get(index), Some(Recent::File(_)))
+    });
     let hints = [
         ("↑↓", t!("workspace-search-dialog-footer-select")),
         ("↵", t!("workspace-search-dialog-footer-open")),
         ("⌘↵", t!("workspace-search-dialog-footer-new-tab")),
-        (">", t!("workspace-search-dialog-footer-commands")),
     ];
     let mut row = crate::ui::hstack::<()>()
         .w(footer.w)
@@ -586,7 +538,7 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         .gap(14.0)
         .items_center();
     let mut x = footer.x + PAD_X;
-    for (key, desc) in hints {
+    for &(key, desc) in &hints[..if can_open_tab { 3 } else { 2 }] {
         let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, key) + 8.0;
         let desc_w = frame.measure(FontKind::Ui, app.fonts.ui_small, desc);
         if x + key_w + 5.0 + desc_w > footer.right() - PAD_X {

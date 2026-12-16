@@ -1,54 +1,339 @@
 use super::*;
 
 #[test]
-fn notebook_defaults_to_home_tab_and_returns_to_home_tab_on_last_doc_close() {
+fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
+    use crate::app::StartAction as Entry;
     let (mut app, root) = note_app("minc-default-home-tab");
     let mint = root.join("薄荷.md");
-    paint(&mut app);
-
-    // 1. Opening a workspace opens Home with adaptive single-doc header & `+` new-tab button.
-    assert!(app.library_shown());
+    shoot(&mut app, "start-workspace");
+    let hit = |app: &App, entry: Entry| {
+        app.hits
+            .start
+            .iter()
+            .find(|(_, target)| *target == entry)
+            .unwrap()
+            .0
+    };
+    assert!(app.new_tab_shown());
     assert_eq!(app.editor.documents.len(), 1);
+    assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
-        app.editor.active().and_then(|d| d.reading.as_ref()),
-        Some(&plinth_editor::Reading::Library)
+        app.hits
+            .start
+            .iter()
+            .map(|(_, entry)| *entry)
+            .collect::<Vec<_>>(),
+        [
+            Entry::QuickOpen,
+            Entry::NewFile,
+            Entry::OpenFolder,
+            Entry::Settings,
+            Entry::ToggleRecent
+        ]
     );
-    assert_eq!(app.hits.tabs.len(), 0);
-    assert!(app.tabs.new_tab.w > 0.0);
-
-    // 2. Opening a document replaces the Home tab in place.
+    let field = hit(&app, Entry::QuickOpen);
+    press(&mut app, field);
+    assert!(app.product_search_dialog());
+    let dialog = app.layout.picker;
+    app.close_picker();
+    assert!(app.run_action(crate::keymap::Action::QuickOpen));
+    assert_eq!(app.layout.picker, dialog);
+    app.close_picker();
     app.open_path(&mint);
     paint(&mut app);
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
-    assert!(!app.library_shown());
-
-    // 3. Closing that last document tab returns to the Home tab (`Reading::Library`).
     app.close_tab(0);
     paint(&mut app);
-    assert_eq!(app.editor.documents.len(), 1);
-    assert_eq!(
-        app.editor.active().and_then(|d| d.reading.as_ref()),
-        Some(&plinth_editor::Reading::Library)
-    );
-    assert!(app.library_shown());
-    assert_eq!(app.hits.tabs.len(), 0);
-    assert!(app.tabs.new_tab.w > 0.0);
-
-    // 4. Closing the sole Home tab leaves an empty workspace cleanly, and reopening Home restores it.
-    app.close_tab(0);
+    assert!(app.new_tab_shown());
+    let recent = hit(&app, Entry::ToggleRecent);
+    press(&mut app, recent);
+    assert!(app.history.start_recent_expanded);
+    assert_eq!(field, hit(&app, Entry::QuickOpen));
+    shoot(&mut app, "start-recent");
+    let file = hit(&app, Entry::RecentFile(0));
+    press(&mut app, file);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
+    let doc = app.editor.active().unwrap().id;
+    let blank = (app.layout.tree.x + 24.0, app.layout.tree.bottom() - 10.0);
+    click(&mut app, blank);
     paint(&mut app);
-    assert!(app.editor.documents.is_empty());
-    assert_eq!(app.panels.sidebar.navigation.files_tab, Rect::default());
+    assert!(app.new_tab_shown());
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.editor.document(doc).is_some());
+    click(&mut app, blank);
+    assert_eq!(app.editor.documents.len(), 2);
+    app.activate_tab(0);
+    paint(&mut app);
+    click(&mut app, blank);
+    assert!(app.new_tab_shown());
+    assert_eq!(app.editor.documents.len(), 2);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
 
-    app.browse_library();
-    assert_eq!(app.editor.documents.len(), 1);
+#[test]
+fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
+    use crate::app::StartAction as Entry;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    let dir = sample_folder("start-recent-folder");
+    app.state.recent.push(dir.clone());
+    app.relayout();
+    shoot(&mut app, "start-empty");
+    let behind = app.hits.start.clone();
+    let new_file = behind
+        .iter()
+        .find(|(_, action)| *action == Entry::NewFile)
+        .unwrap()
+        .0;
+    assert!(app.is_start_home());
+    assert!(!app.history.start_recent_expanded);
+    app.run_start_action(Entry::QuickOpen);
+    assert!(app.product_search_dialog());
+    assert!(!app.product_search_shows_filters());
+    assert_eq!(app.overlays.picker.hits, [0]);
     assert_eq!(
-        app.editor.active().and_then(|d| d.reading.as_ref()),
-        Some(&plinth_editor::Reading::Library)
+        app.overlays.picker.locations,
+        [crate::app::Recent::Folder(dir.clone())]
     );
-    assert!(app.library_shown());
+    let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
+    assert_eq!(parts.list.h, parts.row_height);
+    shoot(&mut app, "start-folderless-search");
+    app.overlays.picker.input.set_text("word wrap");
+    app.picker_refresh();
+    app.relayout();
+    assert!(app.overlays.picker.hits.is_empty());
+    shoot(&mut app, "start-no-match");
+    assert_eq!(app.hits.start, behind);
+    let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
+    assert_eq!(parts.footer.h, 0.0);
+    // 背后的新建按钮仍在原位，点一次只收起浮层。
+    assert!(new_file.y > app.picker_rect().bottom());
+    press(&mut app, new_file);
+    assert!(!app.overlays.picker.open);
+    assert!(app.is_start_home());
+    assert_eq!(app.hits.start, behind);
+    app.run_start_action(Entry::ToggleRecent);
+    shoot(&mut app, "start-folders");
+    assert!(
+        app.hits
+            .start
+            .iter()
+            .any(|(_, entry)| *entry == Entry::Recent(0))
+    );
+    app.run_start_action(Entry::ToggleRecent);
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .start
+            .iter()
+            .any(|(_, entry)| *entry == Entry::Recent(0))
+    );
+    app.run_start_action(Entry::NewFile);
+    assert!(
+        app.editor
+            .active()
+            .is_some_and(|doc| doc.reading.is_none() && doc.path.is_none())
+    );
+    app.run(Command::Insert("unsaved".into()));
+    let draft = app.editor.active().unwrap().id;
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+    shoot(&mut app, "start-draft-sidebar");
+    let blank = (
+        app.layout.sidebar.x + 20.0,
+        app.layout.sidebar.bottom() - 12.0,
+    );
+    click(&mut app, blank);
+    assert!(app.start_page_shown());
+    assert!(app.editor.document(draft).unwrap().is_dirty());
+    let _ = std::fs::remove_dir_all(dir);
+}
 
+#[test]
+fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
+    use crate::app::{Recent, StartAction};
+    use crate::keymap::Action;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    let dir = plinth_config::files::canonicalize(sample_folder("start-locations")).unwrap();
+    let root = dir.join("Notebook");
+    let notes = root.join("研究");
+    std::fs::create_dir_all(&notes).unwrap();
+    let file = notes.join("薄荷.md");
+    let external = dir.join("memo.md");
+    std::fs::write(&file, "# 薄荷").unwrap();
+    std::fs::write(&external, "# Memo").unwrap();
+
+    app.workspaces.workspaces.clear();
+    app.workspaces.ensure_mounted(&root);
+    assert!(app.workspaces.rename_by_path(&root, "数字花园"));
+    app.state.recent = vec![root.clone()];
+    app.state.recent_files = vec![file.clone(), external.clone()];
+    assert_eq!(app.workspace_path_label(&root), "数字花园");
+    assert_eq!(app.workspace_path_label(&notes), "数字花园 › 研究");
+    assert_eq!(app.workspace_path_label(&dir), dir.display().to_string());
+    app.relayout();
+    app.config.remember_recent_files = Some(false);
+    app.run_start_action(StartAction::QuickOpen);
+    assert!(app.overlays.picker.locations.is_empty());
+    assert!(app.overlays.picker.hits.is_empty());
+    app.close_picker();
+    app.config.remember_recent_files = Some(true);
+    app.run_start_action(StartAction::ToggleRecent);
+    shoot(&mut app, "start-paths");
+    app.run_start_action(StartAction::ToggleRecent);
+    assert!(app.run_action(Action::QuickOpen));
+    assert!(app.product_search_dialog());
+    assert_eq!(
+        app.overlays.picker.locations,
+        [
+            Recent::Folder(root.clone()),
+            Recent::File(file),
+            Recent::File(external.clone())
+        ]
+    );
+    assert_eq!(app.overlays.picker.hits, [0, 1, 2]);
+    shoot(&mut app, "start-locations");
+    app.overlays.picker.input.set_text("memo");
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.hits, [2]);
+    assert_eq!(app.quick_open_selection(), Some(2));
+    paint(&mut app);
+    let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
+    press(&mut app, parts.row(0, 0.0));
+    assert!(app.editor.root().is_none());
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&external));
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    shoot(&mut app, "start-file-sidebar");
+    let blank = (
+        app.layout.sidebar.x + 20.0,
+        app.layout.sidebar.bottom() - 12.0,
+    );
+    click(&mut app, blank);
+    paint(&mut app);
+    assert!(app.start_page_shown());
+    // 仅够显示一行时，空标签也不能挤走之前打开的文稿。
+    let full_height = app.layout.sidebar.h;
+    let row = app.panels.sidebar.navigation.open_tabs[0].0;
+    app.layout.sidebar.h = row.bottom() - app.layout.sidebar.y + 1.0;
+    app.place_notebook_sidebar();
+    assert_eq!(app.panels.sidebar.navigation.open_tabs, [(row, 0)]);
+    app.layout.sidebar.h = full_height;
+    app.place_notebook_sidebar();
+    press(&mut app, row);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&external));
+
+    app.open_picker();
+    app.overlays.picker.input.set_text("数字花园");
+    app.picker_refresh();
+    assert_eq!(app.quick_open_selection(), Some(0));
+    app.overlays.picker.input.set_text(&root.to_string_lossy());
+    app.picker_refresh();
+    app.picker_accept();
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn new_tab_accepts_typing_and_ime_without_opening_a_draft() {
+    use winit::event::{ElementState, Ime};
+    use winit::keyboard::{Key, KeyLocation, NativeKeyCode, PhysicalKey};
+    let (mut app, root) = note_app("new-tab-typing");
+    paint(&mut app);
+    assert!(app.takes_text());
+    let key = crate::app::input::keyboard::KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Character("c".into()),
+        physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+        location: KeyLocation::Standard,
+        text: Some("c".into()),
+        repeat: false,
+    };
+    app.on_key_press(&key, "c", None);
+    assert!(app.product_search_dialog());
+    assert_eq!(app.overlays.picker.input.text(), "c");
+    app.close_picker();
+    app.on_ime(Ime::Preedit("bo".into(), Some((2, 2))));
+    assert_eq!(app.ime.field_preedit, "bo");
+    app.on_ime(Ime::Commit("薄荷".into()));
+    assert_eq!(app.overlays.picker.input.text(), "薄荷");
+    shoot(&mut app, "start-search");
+    assert!(app.new_tab_shown());
+    app.picker_accept();
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(root.join("薄荷.md").as_path())
+    );
+    assert_eq!(app.editor.documents.len(), 1);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn new_tab_in_compact_windows_respects_history_and_keeps_folder_navigation() {
+    use crate::app::StartAction as Entry;
+    use crate::keymap::Action;
+
+    let (mut app, root) = note_app("new-tab-compact");
+    app.select_theme(true);
+    app.config.remember_recent_files = Some(false);
+    app.history.start_recent_expanded = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(540.0, 410.0, SCALE);
+    app.measure_fonts();
+    app.relayout();
+    shoot(&mut app, "start-compact");
+    assert!(app.new_tab_shown());
+    assert!(app.hits.start.iter().all(|(rect, action)| {
+        rect.w > 0.0
+            && rect.h > 0.0
+            && *rect == rect.intersect(app.layout.editor)
+            && !matches!(
+                action,
+                Entry::ToggleRecent | Entry::Recent(_) | Entry::RecentFile(_)
+            )
+    }));
+    if cfg!(target_os = "macos") {
+        assert_eq!(app.keyboard_action(Action::CloseTab), Action::CloseWindow);
+    }
+    // 紧凑窗口和普通窗口用同一个快速打开面板。
+    app.open_picker();
+    assert!(app.product_search_dialog());
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(320.0, 304.0, SCALE);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.product_search_dialog());
+    app.close_picker();
+    app.config.remember_recent_files = Some(true);
+    app.history.files.push(root.join("薄荷.md"));
+    shoot(&mut app, "start-compact-recent");
+    assert!(app.hits.start.iter().any(|(rect, action)| {
+        *action == Entry::RecentFile(0) && *rect == rect.intersect(app.layout.editor)
+    }));
+    let folder = root.join("Recipes");
+    let index = app
+        .editor
+        .workspace
+        .as_ref()
+        .unwrap()
+        .row_of(&folder)
+        .unwrap();
+    app.set_dir_expanded(index, None);
+    assert!(app.new_tab_shown());
+    app.close_tab(0);
+    assert!(app.new_tab_shown());
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -216,6 +501,49 @@ fn sidebar_click_uses_event_position_even_when_cursor_has_left() {
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     assert!(app.overlays.picker.open);
+}
+
+#[test]
+fn floating_editor_has_a_continuous_border_on_all_four_sides() {
+    let (mut app, root) = note_app("writing-card-outline");
+    app.config.ui_animations = Some(false);
+    app.open_path(&root.join("薄荷.md"));
+    app.set_sidebar(true);
+    for joined in [false, true] {
+        if joined {
+            app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+            app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+            app.relayout();
+        }
+        shoot(&mut app, if joined { "card-joined" } else { "card-solo" });
+        let card = app.layout.card;
+        assert!(app.layout.card_radius > 0.0);
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.image().unwrap();
+        let scale = renderer.scale_factor();
+        let pixel = |x: f32, y: f32| {
+            image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize]
+        };
+        let x = card.x + card.w * 0.75;
+        let y = card.y + card.h * 0.5;
+        // 阴影会令各边的亮度略有差异。逐边比较描线和外侧背景，防止漏画或重复描边。
+        let edges = [
+            (card.x - 0.5, y, -2.0, 0.0),
+            (card.right() + 0.5, y, 2.0, 0.0),
+            (x, card.y - 0.5, 0.0, -2.0),
+            (x, card.bottom() + 0.5, 0.0, 2.0),
+        ];
+        let reference = pixel(x, card.bottom() + 0.5) & 0xff;
+        for (x, y, dx, dy) in edges {
+            let edge = pixel(x, y) & 0xff;
+            let outside = pixel(x + dx, y + dy) & 0xff;
+            assert!(
+                edge + 6 < outside && edge.abs_diff(reference) <= 4,
+                "joined={joined} ({x}, {y}): edge={edge}, outside={outside}, bottom={reference}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 #[test]
@@ -528,12 +856,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
         .collect();
     assert_eq!(
         icons,
-        [
-            UiIcon::FilePlus,
-            UiIcon::FolderPlus,
-            UiIcon::FileText,
-            UiIcon::WorkspacePlus
-        ]
+        [UiIcon::FilePlus, UiIcon::FolderPlus, UiIcon::WorkspacePlus]
     );
     app.dismiss_popup();
 

@@ -155,7 +155,6 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     workspace::doc_chrome::draw_view_header(app, frame, front);
     match draw_editor(app, frame) {
         editor::PaneView::Drawn => {}
-        editor::PaneView::Library => workspace::library::draw(app, frame),
         editor::PaneView::Start => workspace::start::draw(app, frame),
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
@@ -241,6 +240,14 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 不同浮层截取底图的时机不同，不能复用彼此的快照。
+#[derive(PartialEq)]
+pub(crate) enum BackdropLayer {
+    Modal,
+    Picker,
+    CodeLanguages(usize),
+}
+
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
 ///
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
@@ -276,10 +283,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         && !app.animating();
     let picker_static = app.picker_backdrop_eligible() && !app.animating();
     if modal_static
-        && app
-            .frame
-            .backdrop
-            .restore(frame, frame.bounds(), &(), Color::hex(0).alpha(0.0))
+        && app.frame.backdrop.restore(
+            frame,
+            frame.bounds(),
+            &BackdropLayer::Modal,
+            Color::hex(0).alpha(0.0),
+        )
     {
         if dialog_open {
             app.overlays.tooltip.link.take();
@@ -292,10 +301,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if picker_static
-        && app
-            .frame
-            .backdrop
-            .restore(frame, frame.bounds(), &(), Color::hex(0).alpha(0.0))
+        && app.frame.backdrop.restore(
+            frame,
+            frame.bounds(),
+            &BackdropLayer::Picker,
+            Color::hex(0).alpha(0.0),
+        )
     {
         app.hits.picker_parts.clear();
         if app.overlays.picker.property.is_some() {
@@ -311,7 +322,33 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.overlays.tooltip.link.take();
         return;
     }
-    if !dialog_open && !alert_open && !popup_open && !picker_static {
+    // 菜单只改变可见候选项。与快速打开共用一份底图缓冲，滚动时跳过文档重排和绘制。
+    let languages = app
+        .preview
+        .markdown
+        .suggest
+        .code_badge
+        .filter(|_| {
+            !dialog_open
+                && !alert_open
+                && !popup_open
+                && !app.overlays.picker.open
+                && !app.settings.open
+                && app.settings.motion.is_none()
+                && !app.dragging()
+                && !app.animating()
+        })
+        .map(BackdropLayer::CodeLanguages);
+    if let Some(layer) = &languages
+        && app
+            .frame
+            .backdrop
+            .restore(frame, frame.bounds(), layer, Color::hex(0).alpha(0.0))
+    {
+        suggest::draw_suggest(app, frame);
+        return;
+    }
+    if !dialog_open && !alert_open && !popup_open && !picker_static && languages.is_none() {
         app.frame.backdrop.clear();
     }
     app.hits.clear();
@@ -398,7 +435,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
-    app.track_library_motion();
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
@@ -504,7 +540,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_moving_card(app, frame, Card::Bar, rect, draw_goto);
     }
     if picker_static {
-        app.frame.backdrop.capture(frame, frame.bounds(), ());
+        app.frame
+            .backdrop
+            .capture(frame, frame.bounds(), BackdropLayer::Picker);
     }
     if picker_open {
         if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
@@ -527,10 +565,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_notices(app, frame);
     }
 
+    if let Some(layer) = languages {
+        app.frame.backdrop.capture(frame, frame.bounds(), layer);
+    }
     suggest::draw_suggest(app, frame);
     draw_tree_drag(app, frame);
     draw_tab_drag(app, frame);
-    workspace::library::draw_card_drag(app, frame);
 
     // 设置浮层盖住整个窗口（侧栏、编辑区、状态栏）；绘制后直接返回，不再绘制主界面的悬停提示。
     // 若同时在设置页之上弹出表单对话框（如重命名工作区），先画设置页再将对话框叠画在最上层。
@@ -548,7 +588,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         && app.motion.dialog_card.motion.is_none()
         && app.motion.alert_card.motion.is_none()
     {
-        app.frame.backdrop.capture(frame, frame.bounds(), ());
+        app.frame
+            .backdrop
+            .capture(frame, frame.bounds(), BackdropLayer::Modal);
     }
     dialog::draw_ghost(app, frame);
     if dialog_open {
@@ -750,6 +792,7 @@ fn draw_card_outline(
         return;
     }
     let r = radius.min(card.w * 0.5).min(card.h * 0.5);
+    let left_edge = |top| Stroke::Line(card.x - 0.5, top, card.x - 0.5, card.bottom() - r);
     let bottom_shapes = [
         Stroke::Arc(card.x + r, card.bottom() - r, r + 0.5, FRAC_PI_2, PI),
         Stroke::Line(
@@ -764,6 +807,7 @@ fn draw_card_outline(
 
     let Some(jt) = joined else {
         let rest = [
+            left_edge(card.y + r),
             Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
             Stroke::Line(card.x + r, card.y - 0.5, card.right() - r, card.y - 0.5),
             Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
@@ -785,14 +829,13 @@ fn draw_card_outline(
     let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
     let side_bottom = (card.y - fr).max(tab.y + tr);
 
-    if !flush_left {
-        let mut left_shapes = vec![Stroke::Arc(
-            card.x + r,
-            card.y + r,
-            r + 0.5,
-            -PI,
-            -FRAC_PI_2,
-        )];
+    if flush_left {
+        frame.stroke(&[left_edge(tab.y + tr)], 1.0, border, clip);
+    } else {
+        let mut left_shapes = vec![
+            left_edge(card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+        ];
         let x0 = card.x + r;
         let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
         if x1 > x0 {

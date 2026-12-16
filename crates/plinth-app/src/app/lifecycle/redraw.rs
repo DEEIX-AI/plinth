@@ -121,7 +121,6 @@ impl App {
             || self.settings.standalone
             || self.settings.open
             || self.settings.motion.is_some()
-            || self.library_shown()
             || self.editor.active().is_none()
         {
             return None;
@@ -650,7 +649,6 @@ impl App {
         !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
-            && !self.library_shown()
             && self.overlays.form_dialog.is_none()
             && self.overlays.alert.is_none()
             && self.popup().is_none()

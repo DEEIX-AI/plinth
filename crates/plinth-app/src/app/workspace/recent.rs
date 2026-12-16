@@ -2,59 +2,19 @@
 //! 文件，按名字或上级目录筛选。
 //!
 //! 目录回车在此窗口打开（窗口里开着别的目录时按 `editor.openFolderInNewWindow` 决定），文件在
-//! 此窗口的标签中打开；按住 `⌥` 在新窗口打开，与开始页、项目名菜单中 `⌥` 的含义相同。开始页和
-//! 此面板中的同名目录按 [`parents`] 区分。
+//! 此窗口的标签中打开；按住 `⌥` 在新窗口打开，与开始页、项目名菜单中 `⌥` 的含义相同。此面板中的同名目录按上级路径区分。
 
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
 
-/// 返回最近目录 `folder` 在列表中显示的两部分：目录名，以及淡色显示的上级目录（用户主目录
-/// 缩写为 `~`）。
-pub(crate) fn folder_label(folder: &Path) -> (String, String) {
-    let name = plinth_editor::display_name(folder).into_owned();
-    let parent = folder
-        .parent()
-        .map(|p| plinth_editor::display_path(p, None))
-        .unwrap_or_default();
-    (name, parent)
-}
-
 /// 最近目录在列表中淡色显示的上级目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Parent {
-    /// 上级目录的显示写法（用户主目录缩写为 `~`，远端目录写成 `目标:/路径`）。
+    /// 工作区内显示相对路径，其他位置显示绝对路径。
     pub(crate) text: String,
     /// 最近列表中另有同名目录时，[`Self::text`] 中区分各同名目录所需的末尾一段的起点（字节
     /// 下标，见 [`distinct_start`]）；没有同名目录时为 `None`。
     pub(crate) keep: Option<usize>,
-}
-
-/// 返回 `folders` 各目录在列表中显示的上级目录，顺序与 `folders` 相同。
-pub(crate) fn parents(folders: &[PathBuf]) -> Vec<Parent> {
-    let names: Vec<_> = folders
-        .iter()
-        .map(|f| plinth_editor::display_name(f))
-        .collect();
-    let texts: Vec<String> = (folders.iter())
-        .map(|f| {
-            f.parent()
-                .map(|p| plinth_editor::display_path(p, None))
-                .unwrap_or_default()
-        })
-        .collect();
-    (0..folders.len())
-        .map(|i| {
-            let others: Vec<&str> = (0..folders.len())
-                .filter(|&j| j != i && names[j] == names[i])
-                .map(|j| texts[j].as_str())
-                .collect();
-            let keep = (!others.is_empty()).then(|| distinct_start(&texts[i], &others));
-            Parent {
-                text: texts[i].clone(),
-                keep,
-            }
-        })
-        .collect()
 }
 
 /// 返回上级目录 `parent` 末尾能与 `others`（其他同名目录的上级目录）区分开的一段的起点（字节
@@ -85,7 +45,7 @@ pub(crate) fn distinct_start(parent: &str, others: &[&str]) -> usize {
 ///
 /// 目录名命中的排在上级目录命中的前面；命中位置相同时，连续出现的排在分散出现的前面（见
 /// [`rate`]）。
-fn folder_rank(needle: &[char], name: &str, parent: &str) -> Option<u8> {
+pub(super) fn folder_rank(needle: &[char], name: &str, parent: &str) -> Option<u8> {
     let tier = |score: u32| u8::from(score >= 1000);
     rate(needle, name)
         .map(tier)
@@ -94,30 +54,124 @@ fn folder_rank(needle: &[char], name: &str, parent: &str) -> Option<u8> {
 
 /// 「打开最近的项目」面板里的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Recent<'a> {
+pub(crate) enum Recent<P> {
     /// 最近的目录。
-    Folder(&'a Path),
+    Folder(P),
     /// 最近打开的文件。
-    File(&'a Path),
+    File(P),
+}
+
+impl<P: AsRef<Path>> Recent<P> {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::Folder(path) | Self::File(path) => path.as_ref(),
+        }
+    }
 }
 
 impl App {
+    /// 开始页和快速打开共用会话内的访问顺序，补上历史中尚未出现的持久化记录。
+    pub(crate) fn recent_file_paths(&self) -> impl Iterator<Item = &Path> {
+        self.history
+            .files
+            .iter()
+            .chain(
+                self.state
+                    .recent_files
+                    .iter()
+                    .filter(|file| !self.history.files.contains(file)),
+            )
+            .map(PathBuf::as_path)
+    }
+
+    /// 只查内存中的工作区和历史记录，避免绘制最近项目时逐行访问磁盘。
+    pub(crate) fn workspace_path_label(&self, parent: &Path) -> String {
+        let registered = self.workspaces.workspaces.iter().map(|w| w.path.as_path());
+        let root = self
+            .editor
+            .root()
+            .into_iter()
+            .chain(registered)
+            .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
+            .filter(|root| parent.starts_with(root))
+            .max_by_key(|root| root.components().count());
+        let Some(root) = root else {
+            return parent.display().to_string();
+        };
+        let mut text = self.workspace_name(root);
+        if let Ok(relative) = parent.strip_prefix(root) {
+            for component in relative.components() {
+                text.push_str(" › ");
+                text.push_str(&component.as_os_str().to_string_lossy());
+            }
+        }
+        text
+    }
+
+    pub(crate) fn workspace_name(&self, path: &Path) -> String {
+        self.workspaces
+            .workspaces
+            .iter()
+            .find(|w| w.path == path)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| self.recent_title(path))
+    }
+
     /// 面板中第 `index` 项（`Picker::hits` 的元素）：最近目录之后接着是最近文件。
-    pub(crate) fn recent_entry(&self, index: usize) -> Option<Recent<'_>> {
+    pub(crate) fn recent_entry(&self, index: usize) -> Option<Recent<&Path>> {
         let folders = &self.state.recent;
         match index.checked_sub(folders.len()) {
-            None => folders.get(index).map(|f| Recent::Folder(f)),
-            Some(i) => self.state.recent_files.get(i).map(|f| Recent::File(f)),
+            None => folders.get(index).map(|f| Recent::Folder(f.as_path())),
+            Some(i) => self
+                .state
+                .recent_files
+                .get(i)
+                .map(|f| Recent::File(f.as_path())),
         }
+    }
+
+    /// 返回 `folders` 各目录在列表中显示的上级目录，顺序与 `folders` 相同。
+    pub(crate) fn recent_parents(&self, folders: &[PathBuf]) -> Vec<Parent> {
+        let names: Vec<_> = folders
+            .iter()
+            .map(|f| plinth_editor::display_name(f))
+            .collect();
+        let texts: Vec<String> = (folders.iter())
+            .map(|f| {
+                f.parent()
+                    .map(|p| self.workspace_path_label(p))
+                    .unwrap_or_default()
+            })
+            .collect();
+        (0..folders.len())
+            .map(|i| {
+                let others: Vec<&str> = (0..folders.len())
+                    .filter(|&j| j != i && names[j] == names[i])
+                    .map(|j| texts[j].as_str())
+                    .collect();
+                let keep = (!others.is_empty()).then(|| distinct_start(&texts[i], &others));
+                Parent {
+                    text: texts[i].clone(),
+                    keep,
+                }
+            })
+            .collect()
     }
 
     /// 面板中第 `index` 项显示的名字和上级目录：目录的名字是它的组名（见
     /// [`App::recent_title`]），文件是文件名。
     fn recent_entry_label(&self, index: usize) -> Option<(String, String)> {
-        match self.recent_entry(index)? {
-            Recent::Folder(folder) => Some((self.recent_title(folder), folder_label(folder).1)),
-            Recent::File(file) => Some(folder_label(file)),
-        }
+        let entry = self.recent_entry(index)?;
+        let name = match entry {
+            Recent::Folder(folder) => self.recent_title(folder),
+            Recent::File(file) => plinth_editor::display_name(file).into_owned(),
+        };
+        let parent = entry
+            .path()
+            .parent()
+            .map(|p| self.workspace_path_label(p))
+            .unwrap_or_default();
+        Some((name, parent))
     }
 
     /// 命令「打开最近的项目」（`⌃R`）：在面板中列出最近列表中的目录（当前目录除外）和文件。
@@ -153,7 +207,7 @@ impl App {
                 // 按显示的名字（目录的组名）查找，目录也可以按它本身的名字查找。
                 let (title, parent) = self.recent_entry_label(i)?;
                 let own = match self.recent_entry(i)? {
-                    Recent::Folder(folder) => folder_label(folder).0,
+                    Recent::Folder(folder) => plinth_editor::display_name(folder).into_owned(),
                     Recent::File(_) => title.clone(),
                 };
                 folder_rank(&needle, &title, &parent)
@@ -201,22 +255,34 @@ impl App {
     }
 
     /// 打开最近的文件 `file`：`new_window` 时在新窗口打开；已不存在时从最近列表中移除并提示。
-    fn open_recent_file(&mut self, file: &Path, new_window: bool) {
+    pub(super) fn open_recent_file(&mut self, file: &Path, new_window: bool) {
+        if !new_window {
+            return self.open_recent_file_at(file, None);
+        }
+        if self.check_recent_file(file) {
+            self.open_in_new_window(file);
+        }
+    }
+
+    pub(super) fn open_recent_file_at(&mut self, file: &Path, goto: Option<String>) {
+        if self.check_recent_file(file) {
+            self.open_file_at(file, goto);
+            self.note_opened_file(file);
+        }
+    }
+
+    fn check_recent_file(&mut self, file: &Path) -> bool {
         if !self.may_exist(file) {
+            self.history.files.retain(|path| path != file);
             self.update_state(|state| state.forget_file(file));
             let path = plinth_editor::display_path(file, None);
             self.notify(
                 NoticeKind::Warning,
                 plinth_i18n::t!("workspace-recent-missing", path = path),
             );
-            return;
+            return false;
         }
-        if new_window {
-            self.open_in_new_window(file);
-        } else {
-            self.open_path(file);
-            self.note_opened_file(file);
-        }
+        true
     }
 
     /// 点击第 `row` 行行尾的「✕」：把该目录或文件从最近列表中移除。面板保持打开，选中项留在原来
@@ -256,7 +322,9 @@ impl App {
             state.recent.clear();
             state.recent_files.clear();
         });
-        if self.overlays.picker.open && self.overlays.picker.is_folders() {
+        if self.overlays.picker.open
+            && (self.overlays.picker.is_folders() || !self.overlays.picker.locations.is_empty())
+        {
             self.close_picker();
         }
         self.flash(plinth_i18n::t!("workspace-recent-cleared"));

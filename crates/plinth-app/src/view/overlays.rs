@@ -9,7 +9,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent, UnifiedHit,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -312,21 +312,10 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
     if picker.hits.is_empty() || picker.selected >= picker.hits.len() {
         return;
     }
-    let special_mode =
-        !picker.is_search() || app.picker_lists_commands() || app.picker_lists_symbols();
-    if !special_mode
-        && picker.unified.is_empty()
-        && (app.editor.root().is_none() || app.picker_indexing())
-    {
-        return;
-    }
-
     let mode_key: u64 = if picker.is_folders() {
         1
     } else if picker.is_local_history() {
         2
-    } else if picker.is_templates() {
-        3
     } else if picker.is_languages() {
         4
     } else if picker.is_themes() {
@@ -392,7 +381,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let parts = PickerParts::new(rect);
+    let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let (bar, list) = (parts.bar, parts.list);
 
     let (hint_x, filter_hits) = {
@@ -412,11 +401,6 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.is_local_history() {
             t!(
                 "workspace-local-history-count",
-                count = app_mut.overlays.picker.hits.len()
-            )
-        } else if app_mut.overlays.picker.is_templates() {
-            t!(
-                "workspace-template-picker-count",
                 count = app_mut.overlays.picker.hits.len()
             )
         } else if app_mut.overlays.picker.is_languages() {
@@ -447,13 +431,13 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-folder-count",
                 count = app_mut.overlays.picker.folder_hits.len()
             )
-        } else if !app_mut.overlays.picker.unified.is_empty()
+        } else if !app_mut.overlays.picker.hits.is_empty()
             && (!app_mut.overlays.picker.input.text().trim().is_empty()
                 || app_mut.editor.root().is_none())
         {
             t!(
                 "workspace-picker-unified-results",
-                count = app_mut.overlays.picker.unified.len()
+                count = app_mut.overlays.picker.hits.len()
             )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
@@ -480,8 +464,6 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.is_local_history() {
         t!("workspace-local-history-placeholder")
-    } else if app.overlays.picker.is_templates() {
-        t!("workspace-template-picker-placeholder")
     } else if app.overlays.picker.is_languages() {
         t!("workspace-picker-languages-placeholder")
     } else if app.overlays.picker.is_themes() {
@@ -523,10 +505,6 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_local_history_rows(app, frame, &parts);
         return;
     }
-    if app.overlays.picker.is_templates() {
-        draw_template_rows(app, frame, &parts);
-        return;
-    }
     if app.overlays.picker.is_languages() {
         draw_language_rows(app, frame, &parts);
         return;
@@ -543,8 +521,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
-    if !app.overlays.picker.unified.is_empty() {
-        draw_unified_rows(app, frame, &parts);
+    if !app.overlays.picker.hits.is_empty()
+        && !app.picker_lists_headings()
+        && app.overlays.picker.filter != PickerFilter::Folders
+    {
+        draw_quick_open_rows(app, frame, &parts);
         return;
     }
     if app.editor.root().is_none() {
@@ -643,77 +624,6 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 content,
             );
         }
-        return;
-    }
-
-    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let index = app.overlays.picker.hits[i];
-        let row = parts.row(i, scroll);
-        // 滚动时列表上下两端的行只露出一部分，绘制时裁剪到列表区域内。
-        let clip = row.intersect(list);
-
-        let Some(file) = app.overlays.picker.index.file(index) else {
-            continue;
-        };
-
-        draw_pick_row(app, frame, row, i, clip);
-
-        let (dir, name) = match file.path.rsplit_once('/') {
-            Some((dir, name)) => (dir, name),
-            None => ("", file.path),
-        };
-
-        let cy = icon_center_y(app, row, app.fonts.ui);
-        icons::with_emphasized(app.overlays.picker.selected == i, || {
-            draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
-        });
-
-        // 查询命中的字用强调色标出，文件名和目录名分别标注。
-        let matched = app.picker_matched(i);
-        let dir_len = file.path.chars().count() - name.chars().count();
-        let in_name: Vec<usize> = matched
-            .iter()
-            .filter_map(|&c| c.checked_sub(dir_len))
-            .collect();
-        let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, name, &in_name, p.text, clip);
-
-        // 在「最近打开」分组的第一行右侧显示「最近打开」标注。
-        let mut right = row.right() - 12.0;
-        if i == 0 && app.overlays.picker.recent > 0 {
-            let label = t!("workspace-picker-recently-opened");
-            right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-            ui_text_small(frame, app, right, row, label, p.text_dim, clip);
-            right -= 12.0;
-        }
-
-        if !dir.is_empty() {
-            let room = (right - x - 8.0).max(0.0);
-            if room > 20.0 {
-                let shown = ellipsize(frame, dir, app.fonts.ui_small, room);
-                // 从中间截短了的目录下标对不上，不标。
-                let in_dir: Vec<usize> = if shown.len() == dir.len() {
-                    matched.iter().copied().filter(|&c| c < dir_len).collect()
-                } else {
-                    Vec::new()
-                };
-                let at = (x + 8.0, row);
-                let size = app.fonts.ui_small;
-                marked_label(frame, app, size, at, &shown, &in_dir, p.text_muted, clip);
-            }
-        }
-    }
-    if let Some((track, content)) = app.picker_scrollbar() {
-        let scroll = app.overlays.picker.scroll;
-        super::draw_scrollbar(
-            app,
-            frame,
-            crate::app::ScrollArea::Picker,
-            0,
-            track,
-            scroll,
-            content,
-        );
     }
 }
 
@@ -784,44 +694,24 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let builtin_len = crate::app::palette().len();
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let hit = app.overlays.picker.hits[i];
         let Some(&action) = crate::app::palette().get(hit) else {
-            let index = hit.saturating_sub(builtin_len);
-            let (title, sub) = if let Some(tpl) = app.extensions.templates.get(index) {
-                (
-                    &tpl.title,
-                    t!("palette-template-label", id = tpl.extension_id.as_str()),
-                )
-            } else {
-                #[cfg(target_arch = "wasm32")]
-                continue;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let Some(entry) = app
-                        .extensions
-                        .items
-                        .get(index - app.extensions.templates.len())
-                    else {
-                        continue;
-                    };
-                    (
-                        &entry.title,
-                        t!("plugin-palette-label", id = entry.id.as_str()),
-                    )
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(entry) = app.extensions.items.get(hit - crate::app::palette().len()) {
+                let title = &entry.title;
+                let sub = t!("plugin-palette-label", id = entry.id.as_str());
+                let row = parts.row(i, scroll);
+                let clip = row.intersect(list);
+                draw_pick_row(app, frame, row, i, clip);
+                let marked = app.palette_matched(title);
+                let at = (row.x + PICKER_TEXT_X, row);
+                let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+                let room = (row.right() - 14.0 - x - 8.0).max(0.0);
+                if room > 20.0 {
+                    let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
                 }
-            };
-            let row = parts.row(i, scroll);
-            let clip = row.intersect(list);
-            draw_pick_row(app, frame, row, i, clip);
-            let marked = app.palette_matched(title);
-            let at = (row.x + PICKER_TEXT_X, row);
-            let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
-            let room = (row.right() - 14.0 - x - 8.0).max(0.0);
-            if room > 20.0 {
-                let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
-                ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
             }
             continue;
         };
@@ -952,8 +842,8 @@ fn draw_folder_rows(
 
     let mut hits = Vec::new();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let parents = crate::app::parents(&app.state.recent);
-    let file_parents = crate::app::parents(&app.state.recent_files);
+    let parents = app.recent_parents(&app.state.recent);
+    let file_parents = app.recent_parents(&app.state.recent_files);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
         let entry = app.recent_entry(index);
@@ -997,9 +887,9 @@ fn draw_folder_rows(
         // 「✕」只在选中或悬停时显示，但位置始终预留，名称和上级目录不会因它出现而移动。
         let close = Rect::new(
             row.right() - 8.0 - BUTTON_SMALL,
-            row.y + 2.0,
+            center(row).1 - BUTTON_SMALL * 0.5,
             BUTTON_SMALL,
-            row.h - 4.0,
+            BUTTON_SMALL,
         );
         if selected || hovered {
             draw_cpui_close_button(app, frame, close, 6.5, clip, app.picker_ui_input_in(clip));
@@ -1016,9 +906,18 @@ fn draw_folder_rows(
         } else {
             Vec::new()
         };
-        let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, &shown, &marks, p.text, clip);
-        let room = close.x - 8.0 - (x + 8.0);
+        let x = row.x + PICKER_TEXT_X;
+        let (title, location) = crate::view::workspace::location_lines(row);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            (x, title),
+            &shown,
+            &marks,
+            p.text,
+            clip,
+        );
         if !parent.text.is_empty() && room > 20.0 {
             let shown = fit_parent(frame, parent, app.fonts.ui_small, room);
             let marks = if shown == parent.text {
@@ -1026,7 +925,7 @@ fn draw_folder_rows(
             } else {
                 Vec::new()
             };
-            let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
+            let (at, size) = ((x, location), app.fonts.ui_small);
             marked_label(frame, app, size, at, &shown, &marks, p.text_muted, clip);
         }
     }

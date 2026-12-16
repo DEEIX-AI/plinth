@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use plinth_config::{StatusBarDateFormat, StatusBarMode};
 use plinth_i18n::t;
 
-use crate::layout::StatusBarChip;
-
 use super::*;
 
 pub(super) mod breadcrumb;
@@ -179,7 +177,7 @@ impl App {
     }
 
     pub(crate) fn status_bar_show_modified(&self) -> bool {
-        self.config.status_bar_show_modified.unwrap_or(true)
+        self.config.status_bar_show_modified.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_created(&self) -> bool {
@@ -208,45 +206,6 @@ impl App {
 
     pub(crate) fn status_bar_date_format(&self) -> StatusBarDateFormat {
         self.config.status_bar_date_format.unwrap_or_default()
-    }
-
-    pub(crate) fn status_bar_chip_on(&self, chip: StatusBarChip) -> bool {
-        match chip {
-            StatusBarChip::Position => self.status_bar_show_position(),
-            StatusBarChip::SaveState => self.status_bar_show_save_state(),
-            StatusBarChip::SpellCheck => self.status_bar_show_spell_check(),
-            StatusBarChip::Encoding => self.status_bar_show_encoding(),
-            StatusBarChip::Words => self.status_bar_show_words(),
-            StatusBarChip::ReadTime => self.status_bar_show_read_time(),
-            StatusBarChip::Lines => self.status_bar_show_lines(),
-            StatusBarChip::Backlinks => self.status_bar_show_backlinks(),
-            StatusBarChip::ModifiedDate => self.status_bar_show_modified(),
-            StatusBarChip::CreatedDate => self.status_bar_show_created(),
-            StatusBarChip::Focus => self.status_bar_show_focus(),
-            StatusBarChip::Typewriter => self.status_bar_show_typewriter(),
-            StatusBarChip::TextDirection => self.status_bar_show_text_direction(),
-        }
-    }
-
-    pub(in crate::app) fn toggle_status_bar_chip(&mut self, chip: StatusBarChip) {
-        let next = !self.status_bar_chip_on(chip);
-        match chip {
-            StatusBarChip::Position => self.config.status_bar_show_position = Some(next),
-            StatusBarChip::SaveState => self.config.status_bar_show_save_state = Some(next),
-            StatusBarChip::SpellCheck => self.config.status_bar_show_spell_check = Some(next),
-            StatusBarChip::Encoding => self.config.status_bar_show_encoding = Some(next),
-            StatusBarChip::Words => self.config.status_bar_show_words = Some(next),
-            StatusBarChip::ReadTime => self.config.status_bar_show_read_time = Some(next),
-            StatusBarChip::Lines => self.config.status_bar_show_lines = Some(next),
-            StatusBarChip::Backlinks => self.config.status_bar_show_backlinks = Some(next),
-            StatusBarChip::ModifiedDate => self.config.status_bar_show_modified = Some(next),
-            StatusBarChip::CreatedDate => self.config.status_bar_show_created = Some(next),
-            StatusBarChip::Focus => self.config.status_bar_show_focus = Some(next),
-            StatusBarChip::Typewriter => self.config.status_bar_show_typewriter = Some(next),
-            StatusBarChip::TextDirection => self.config.status_bar_show_text_direction = Some(next),
-        }
-        self.save_config();
-        self.request_redraw();
     }
 
     pub(in crate::app) fn mark_document_saved(&mut self, id: DocumentId) {

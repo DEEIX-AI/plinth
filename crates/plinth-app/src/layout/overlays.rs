@@ -52,6 +52,7 @@ pub const SEARCH_DIALOG_BAR_H: f32 = 50.0;
 pub const SEARCH_DIALOG_FILTERS_H: f32 = 38.0;
 pub const SEARCH_DIALOG_FOOTER_H: f32 = 32.0;
 pub const SEARCH_DIALOG_ROW_H: f32 = 36.0;
+pub(crate) const SEARCH_LOCATION_ROW_H: f32 = 44.0;
 pub const SEARCH_DIALOG_PAD: f32 = 6.0;
 pub const FOLDER_POPOVER_HEADER_H: f32 = 34.0;
 pub const FOLDER_POPOVER_ROW_H: f32 = 28.0;
@@ -108,9 +109,22 @@ impl PickerParts {
         }
     }
 
-    /// 写作工作区居中搜索对话框（`⌘P`）的几何：`50 px` 搜索行、`38 px` 筛选胶囊行（命令/符号模式为 0）、
-    /// `36 px` 列表行和 `32 px` 快捷键说明底栏。
-    pub fn search_dialog(card: Rect, show_filters: bool) -> PickerParts {
+    /// 最近项目使用双行排版，按完整行数收短面板。没有项目时保留一行空状态。
+    pub fn recent_height(available: f32, count: usize) -> f32 {
+        let footer = if count == 0 {
+            0.0
+        } else {
+            SEARCH_DIALOG_FOOTER_H
+        };
+        let chrome = SEARCH_DIALOG_BAR_H + footer + 2.0 * SEARCH_DIALOG_PAD;
+        let capacity = ((available - chrome) / SEARCH_LOCATION_ROW_H)
+            .floor()
+            .max(1.0) as usize;
+        (chrome + count.clamp(1, capacity) as f32 * SEARCH_LOCATION_ROW_H).min(available)
+    }
+
+    /// 搜索框、可选筛选栏、列表和底栏共用同一份布局。
+    pub fn search_dialog(card: Rect, show_filters: bool, recent: Option<usize>) -> PickerParts {
         let bar_h = SEARCH_DIALOG_BAR_H.min(card.h);
         let filters_h = if show_filters {
             SEARCH_DIALOG_FILTERS_H.min((card.h - bar_h).max(0.0))
@@ -118,7 +132,11 @@ impl PickerParts {
             0.0
         };
         let top = bar_h + filters_h;
-        let footer_h = SEARCH_DIALOG_FOOTER_H.min((card.h - top).max(0.0));
+        let footer_h = if recent == Some(0) {
+            0.0
+        } else {
+            SEARCH_DIALOG_FOOTER_H.min((card.h - top).max(0.0))
+        };
         let list_y = card.y + top + SEARCH_DIALOG_PAD;
         let footer_y = card.bottom() - footer_h;
         let list_h = (footer_y - SEARCH_DIALOG_PAD - list_y).max(0.0);
@@ -126,7 +144,11 @@ impl PickerParts {
             bar: Rect::new(card.x, card.y, card.w, bar_h),
             actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
             list: Rect::new(card.x, list_y, card.w, list_h),
-            row_height: SEARCH_DIALOG_ROW_H,
+            row_height: if show_filters || recent.is_some() {
+                SEARCH_LOCATION_ROW_H
+            } else {
+                SEARCH_DIALOG_ROW_H
+            },
             footer: Rect::new(card.x, footer_y, card.w, footer_h),
         }
     }

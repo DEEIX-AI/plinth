@@ -13,7 +13,6 @@ impl App {
             || self.panels.tree.drag.is_some()
             || self.tabs.drag.is_some()
             || self.terminal.strip.dragging()
-            || self.library.has_card_drag()
     }
 
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
@@ -146,6 +145,10 @@ impl App {
                     self.drag_sidebar_transparency(track, x);
                     true
                 }
+                Drag::ThemeColor { part, rect } => {
+                    self.drag_theme_ink(part, rect, x, y);
+                    true
+                }
                 Drag::StudioColorPicker { channel, rect } => {
                     self.theme_studio_picker_drag(channel, rect, x, y);
                     true
@@ -196,6 +199,16 @@ impl App {
             return;
         }
 
+        if self.pointer.drag == Drag::None
+            && self.preview.markdown.suggest.code_badge.is_some()
+            && self.hits.suggest_card.is_some_and(|r| r.contains(x, y))
+        {
+            let hover = self.hover_here(x, y);
+            self.set_hover(hover);
+            self.update_cursor_icon();
+            return;
+        }
+
         // 鼠标位于全屏查看的图上或正在拖动图时，被遮住的部件不响应悬停；
         // 正在拖动侧栏分隔条、滚动条、标签等外部部件时不截断拖动。
         if !self.has_active_drag() && self.diagram_view_mouse_move(x, y) {
@@ -204,9 +217,6 @@ impl App {
 
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
-        }
-        if self.library.has_card_drag() {
-            self.drag_library_card(x, y);
         }
         if self.tabs.drag.is_some() {
             self.drag_tab((x, y));
@@ -365,20 +375,6 @@ impl App {
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),
             Drag::Scrollbar {
-                bar: Scrollbar::CardGrid,
-                grab,
-            } => {
-                if let Some((target, track, _, content)) = self.card_grid_scrollbar()
-                    && let Some(thumb) = scrollbar_thumb(track, 0.0, content)
-                {
-                    self.settle_glide_of(target);
-                    let scroll =
-                        scroll_for_thumb(track.y, track.h, thumb.h, y, grab, content - track.h);
-                    self.set_pane_scroll(target, scroll);
-                    self.request_redraw();
-                }
-            }
-            Drag::Scrollbar {
                 bar: Scrollbar::MarkdownTable,
                 grab,
             } => self.drag_markdown_table_scrollbar(x, grab),
@@ -499,6 +495,7 @@ impl App {
             | Drag::FontChain { .. }
             | Drag::SettingsCard { .. }
             | Drag::SidebarTransparency { .. }
+            | Drag::ThemeColor { .. }
             | Drag::StudioColorPicker { .. } => {}
         }
     }

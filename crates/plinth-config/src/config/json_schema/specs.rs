@@ -166,7 +166,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "startupBehavior",
                     Some(StartupBehavior::RestoreFilesAndFolders.name()),
                     enum_names(&StartupBehavior::ALL, StartupBehavior::name),
-                    "Default action on startup: new-file, restore-folders, or restore-files-and-folders. 启动行为：新建草稿、恢复文件夹、恢复文件夹和标签。",
+                    "Choose the start page (new-file), restore folders or restore folders and files. 可显示开始页、恢复文件夹或恢复文件夹和文件。",
                 ),
                 e(
                     "externalFileOpen",
@@ -182,7 +182,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 s(
                     "defaultFileLocation",
                     None,
-                    "Default folder used when starting with new-file or opening file dialogs. 默认新建与文件对话框目录。",
+                    "Default folder for the start page and file dialogs. 开始页和文件对话框使用的默认文件夹。",
                 ),
                 b(
                     "openFolderInNewWindow",
@@ -390,7 +390,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "statusBarShowLines",
-                    true,
+                    false,
                     "Show line count in the status bar. 状态栏显示行数。",
                 ),
                 b(
@@ -400,7 +400,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "statusBarShowModified",
-                    true,
+                    false,
                     "Show last modified date in the status bar. 状态栏显示修改日期。",
                 ),
                 b(
@@ -463,7 +463,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showPosition",
-                    true,
+                    false,
                     "Show cursor heading/line/column position in the status bar. 状态栏显示光标位置（标题/行列）。",
                 ),
                 b(
@@ -473,7 +473,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showSpellCheck",
-                    true,
+                    false,
                     "Show spell check toggle/status in the status bar. 状态栏显示拼写检查状态。",
                 ),
                 b(
@@ -488,12 +488,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showFocus",
-                    true,
+                    false,
                     "Show Focus Mode quick toggle in the status bar. 状态栏显示专注模式快捷开关。",
                 ),
                 b(
                     "showTypewriter",
-                    true,
+                    false,
                     "Show Typewriter Mode quick toggle in the status bar. 状态栏显示打字机模式快捷开关。",
                 ),
                 b(
@@ -1282,6 +1282,10 @@ pub(super) fn top_level_specs() -> Vec<Spec> {
             "darkTheme",
             Some("ember"),
             "Theme ID/name used in dark appearance. 深色外观使用的主题名称。",
+        ),
+        map(
+            "themeColors",
+            "Hex RGB by theme ID, mode and role, e.g. plinth.pastel.light.background. 按预设和明暗模式记忆背景、文字和强调色。",
         ),
         map(
             "themeColorways",

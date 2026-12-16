@@ -459,7 +459,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
         }
         SettingsPart::StatusBarReset => layout.status_bar_reset.unwrap(),
-        SettingsPart::StatusBarChip(chip) => layout.status_bar_panel.chip_rect(chip).unwrap(),
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Agent && !layout.searching {
                 app.agent_layout(layout.body)
@@ -515,6 +514,17 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
         SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],
+        SettingsPart::ThemePicker(part) => {
+            use crate::layout::settings::themes::PickerPart;
+            let picker = layout.color_panel.unwrap();
+            match part {
+                PickerPart::Plane => picker.plane,
+                PickerPart::Hue => picker.hue,
+                PickerPart::Preset(index) => picker.swatches().nth(index).unwrap(),
+                PickerPart::Reset => picker.reset,
+                PickerPart::Body => picker.card,
+            }
+        }
         SettingsPart::Colorway(action) => layout.colorways.unwrap().button(action).unwrap(),
         SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
         SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),

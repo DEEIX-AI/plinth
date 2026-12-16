@@ -100,31 +100,31 @@ pub struct Config {
     pub ui_developer_mode: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
-    /// 状态栏是否显示行数，默认为是。
+    /// 状态栏是否显示行数，默认为否。
     pub status_bar_show_lines: Option<bool>,
     /// 状态栏是否显示预计阅读时间，默认为是。
     pub status_bar_show_read_time: Option<bool>,
-    /// 状态栏是否显示编辑日期，默认为是。
+    /// 状态栏是否显示编辑日期，默认为否。
     pub status_bar_show_modified: Option<bool>,
     /// 状态栏是否显示创建日期，默认为否。
     pub status_bar_show_created: Option<bool>,
-    /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
+    /// 状态栏创建和编辑日期的显示格式，默认为相对时间。
     pub status_bar_date_format: Option<StatusBarDateFormat>,
     /// 状态栏显示方式：隐藏 / 通栏 / 悬浮胶囊。
     pub status_bar_mode: Option<StatusBarMode>,
-    /// 状态栏是否显示位置信息（当前标题大纲 / 行列），默认为是。
+    /// 写作时是否常驻当前标题或行列信息，默认为否。
     pub status_bar_show_position: Option<bool>,
     /// 状态栏是否显示保存状态，默认为是。
     pub status_bar_show_save_state: Option<bool>,
-    /// 状态栏是否显示拼写检查状态，默认为是。
+    /// 状态栏是否显示拼写检查状态，默认为否。
     pub status_bar_show_spell_check: Option<bool>,
     /// 状态栏是否显示字符编码与换行符，默认为否（源码与纯文本始终按需显示）。
     pub status_bar_show_encoding: Option<bool>,
     /// 状态栏是否显示反向链接计数，默认为否。
     pub status_bar_show_backlinks: Option<bool>,
-    /// 状态栏是否显示专注模式快捷开关，默认为是。
+    /// 状态栏是否显示专注模式快捷开关，默认为否。
     pub status_bar_show_focus: Option<bool>,
-    /// 状态栏是否显示打字机模式快捷开关，默认为是。
+    /// 状态栏是否显示打字机模式快捷开关，默认为否。
     pub status_bar_show_typewriter: Option<bool>,
     /// 状态栏是否显示文字方向切换入口，默认为否。
     pub status_bar_show_text_direction: Option<bool>,
@@ -144,7 +144,7 @@ pub struct Config {
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
     pub confirm_close: Option<bool>,
-    /// 兼容旧版配置：`startup_behavior` 未设置且本项为 `false` 时，等同于 [`StartupBehavior::NewFile`]。
+    /// 兼容旧版配置：`startup_behavior` 未设置且本项为 `false` 时，等同于 [`StartupBehavior::StartPage`]。
     ///
     /// 启动行为现在由 [`Config::startup_behavior`] 控制；命令行指定了目录或文件时仍然直接打开目标。
     pub restore_folder: Option<bool>,
@@ -154,7 +154,7 @@ pub struct Config {
     pub external_file_open: Option<ExternalFileOpen>,
     /// macOS 上关闭最后一个窗口时是否自动退出应用（默认为否）。
     pub quit_on_last_window_close: Option<bool>,
-    /// 默认文件位置：在「打开新文件」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
+    /// 默认文件位置：在「显示开始页」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
     pub default_file_location: Option<String>,
     /// 把目录拖进已打开目录的窗口时怎样处理，默认每次询问。
     pub drop_folder: Option<FolderDrop>,
@@ -191,6 +191,8 @@ pub struct Config {
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。
     pub dark_theme: Option<String>,
+    /// 每套预设分别记忆浅色、深色下的背景、文字和强调色。
+    pub theme_colors: BTreeMap<String, String>,
     /// 按主题 ID 记忆配色选项，浅深色共用。
     pub theme_colorways: BTreeMap<String, String>,
     /// 按主题 ID 记忆阅读节奏。
@@ -522,14 +524,14 @@ impl Config {
     }
 
     /// 返回生效的启动行为：优先读取 [`Config::startup_behavior`]；若未设置且存在旧版
-    /// `restoreFolder: false`，映射为 [`StartupBehavior::NewFile`]；否则默认为
+    /// `restoreFolder: false`，映射为 [`StartupBehavior::StartPage`]；否则默认为
     /// [`StartupBehavior::RestoreFilesAndFolders`]。
     pub fn effective_startup_behavior(&self) -> StartupBehavior {
         if let Some(behavior) = self.startup_behavior {
             return behavior;
         }
         if self.restore_folder == Some(false) {
-            return StartupBehavior::NewFile;
+            return StartupBehavior::StartPage;
         }
         StartupBehavior::RestoreFilesAndFolders
     }

@@ -565,7 +565,8 @@ fn notebook_workspace_popup_shows_hover_close_and_removes_unused_folder() {
     paint(&mut app);
 
     let current_root = app
-        .library_root()
+        .editor
+        .root()
         .expect("active library root")
         .to_path_buf();
     let (idx_current, idx_a) = {

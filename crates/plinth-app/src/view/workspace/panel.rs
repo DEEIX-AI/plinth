@@ -632,11 +632,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
                 .map(ResultRow::file),
             _ => None,
         };
-        let active_path = shared
-            .editor
-            .active()
-            .filter(|_| !shared.library_shown())
-            .and_then(|d| d.path.as_deref());
+        let active_path = shared.editor.active().and_then(|d| d.path.as_deref());
 
         // Pass 1：按文件分组绘制编辑风卡片底色与细边（选中/当前文档高亮与左侧强调条）。
         let ink = if p.dark {
@@ -722,6 +718,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
     app.panels.global.names.end_frame();
 
+    draw_sidebar_scroll_edges(app, frame, view);
     draw_viewport_scrollbar(app, frame, ScrollArea::Panel, 0, view);
 }
 

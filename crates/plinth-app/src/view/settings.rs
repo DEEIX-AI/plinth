@@ -4,7 +4,6 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
-mod demo;
 mod extensions;
 mod fonts;
 mod keys;
@@ -26,7 +25,6 @@ use crate::icons::Direction;
 use crate::layout::{
     Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, settings_thumb,
 };
-use plinth_config::ThemeChoice;
 use plinth_i18n::t;
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -114,7 +112,13 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     };
     // 卡片半透明时，透过卡片看到的下层也该压暗：遮罩铺满整个窗口。
     frame.with_opacity(curve.0, |frame| frame.restore_tinted(&cache.base, p.scrim));
-    super::blend_card(frame, p, (layout.card, &cache.card), RADIUS_CARD, curve);
+    super::blend_card(
+        frame,
+        p,
+        (layout.card, &cache.card),
+        super::Card::Dialog,
+        curve,
+    );
 }
 
 /// Draw the same settings controls directly into their native window.
@@ -199,6 +203,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
     preview::draw(app, frame, layout);
+    if let Some(panel) = layout.color_panel {
+        themes::draw_picker(app, frame, panel, layout.body);
+    }
     let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -308,9 +315,17 @@ fn draw_nav_row(
     icons::with_emphasized(current, || match page {
         SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
         SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
+        SettingsPage::Interface => icons::ui(
+            frame,
+            icons::UiIcon::PanelLeft,
+            icon,
+            15.0,
+            icon_color,
+            layout.nav,
+        ),
         SettingsPage::Editor => icons::compose_new(frame, icon, icon_color, layout.nav),
         SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
-        SettingsPage::Workspace => icons::folder_small(frame, icon, icon_color, layout.nav),
+        SettingsPage::Files => icons::folder_small(frame, icon, icon_color, layout.nav),
         SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
         SettingsPage::Workspaces => icons::ui(
             frame,
@@ -532,13 +547,17 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         themes::draw_colorways(app, frame, parts, body);
     }
     themes::draw(app, frame, layout);
-    status_bar::draw(app, frame, layout);
-    sync::draw(app, frame, layout);
-    if let Some(rect) = layout.status_preview
-        && rect.intersect(body).h > 0.0
-    {
-        demo::draw_status_bar_slot(app, frame, rect, body);
+    if let Some(reset) = layout.status_bar_reset {
+        widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-status-bar-reset"),
+            !app.status_bar_is_default(),
+            body,
+        );
     }
+    sync::draw(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -561,16 +580,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 ///
 /// 用键盘移动时，选中的行铺一层圆角底色。分组下方的文字按钮（「添加语言…」）前有一个加号，
 /// 使用强调色，悬停时铺淡底色。返回正在编辑的输入框的光标矩形。
-#[cfg(not(target_arch = "wasm32"))]
-fn matches_theme_directory(setting: Setting) -> bool {
-    setting == Setting::ThemesDirectory
-}
-
-#[cfg(target_arch = "wasm32")]
-fn matches_theme_directory(_: Setting) -> bool {
-    false
-}
-
 fn draw_row(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -584,24 +593,6 @@ fn draw_row(
         && app.settings.preview.is_none()
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    if row.setting.is_theme_action() && !app.settings_searching() {
-        let label = if matches_theme_directory(row.setting) {
-            t!("settings-themes-open")
-        } else {
-            row.setting.label()
-        };
-        widgets::button_focused(
-            app,
-            frame,
-            row.control,
-            label,
-            ButtonRole::Normal,
-            true,
-            selected,
-            clip,
-        );
-        return None;
-    }
     if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
@@ -613,6 +604,41 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    if let Setting::ThemeColor { dark, role } = row.setting {
+        return themes::draw_color(app, frame, row, dark, role, layout.color_panel, clip);
+    }
+    if row.setting == Setting::StatusBarMode && !layout.searching {
+        status_bar::draw_styles(app, frame, layout, clip);
+        return None;
+    }
+    if row.setting == Setting::Version && !layout.searching {
+        let center = row.row.y + row.row.h / 2.0;
+        let tile = Rect::new(x, center - 22.0, 44.0, 44.0);
+        super::workspace::start::draw_app_icon(frame, tile, clip);
+        let left = tile.right() + 14.0;
+        let title = Rect::new(left, center - 24.0, row.row.w, 26.0);
+        let subtitle = Rect::new(left, center + 3.0, row.row.w, 20.0);
+        widgets::label_bold(
+            frame,
+            app,
+            app.fonts.ui + 7.0,
+            (left, title),
+            crate::layout::PRODUCT_NAME,
+            p.text,
+            clip,
+        );
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (left, subtitle),
+            &crate::layout::platform_label(),
+            p.text_muted,
+            clip,
+        );
+        draw_link(app, frame, row, clip);
+        return None;
+    }
     let dimmed = app.setting_dimmed(row.setting);
     let result_hovered = layout.searching
         && app.settings.preview.is_none()
@@ -644,8 +670,13 @@ fn draw_row(
             .map_or(room - badge_reserve, |r| r.x - x - 4.0)
             .max(0.0)
     };
-    let label =
-        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+    let title = match row.setting {
+        Setting::LightTheme | Setting::DarkTheme if !layout.searching => {
+            t!("settings-color-preset")
+        }
+        _ => row.setting.label(),
+    };
+    let label = widgets::truncate_medium_end(frame, title, app.fonts.ui, max_label_width);
     if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
         && layout.colorways.is_some()
     {
@@ -770,10 +801,7 @@ fn draw_row(
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
-            let enabled = !matches!(
-                (row.setting, app.theme_choice),
-                (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
-            );
+            let enabled = true;
             if row.setting.opens_font_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {

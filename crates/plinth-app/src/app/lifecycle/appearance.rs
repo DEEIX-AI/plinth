@@ -327,7 +327,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 恢复状态栏的全部外观、展示芯片、字数统计与日期格式为默认值。
+    /// 恢复状态栏的全部外观、显示内容、字数统计与日期格式为默认值。
     pub(in crate::app) fn reset_status_bar_defaults(&mut self) {
         self.config.status_bar_mode = None;
         self.config.status_bar = None;
@@ -354,7 +354,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回状态栏设置（模式、展示芯片、字数单位、日期格式、自动淡出）是否全部处于默认状态。
+    /// 返回状态栏设置（模式、显示内容、字数单位、日期格式、自动淡出）是否全部处于默认状态。
     pub(crate) fn status_bar_is_default(&self) -> bool {
         let default_mode = if matches!(
             self.effective_layout_preset(),
@@ -373,7 +373,7 @@ impl App {
             && !self.status_bar_show_lines()
             && self.status_bar_show_read_time()
             && !self.status_bar_show_backlinks()
-            && self.status_bar_show_modified()
+            && !self.status_bar_show_modified()
             && !self.status_bar_show_created()
             && !self.status_bar_show_focus()
             && !self.status_bar_show_typewriter()
@@ -425,25 +425,11 @@ impl App {
             .as_ref()
             .filter(|preview| preview.variant(dark).is_some())
             .cloned()
-            .unwrap_or_else(|| {
-                let base = self.themes.select(self.configured_theme(dark), dark);
-                let colorway = self.config.theme_colorways.get(&base.meta.id);
-                let rhythm = self.config.theme_rhythms.get(&base.meta.id);
-                if colorway.is_none() && rhythm.is_none() {
-                    base
-                } else {
-                    std::sync::Arc::new(
-                        base.customized(colorway.map(String::as_str), rhythm.map(String::as_str)),
-                    )
-                }
-            });
+            .unwrap_or_else(|| self.preset_theme(dark));
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
-        let effective = match self.configured_accent_color() {
-            Some(accent) => variant.palette.with_accent(accent),
-            None => variant.palette,
-        };
+        let effective = self.palette_for_preset(&chosen.meta.id, variant.palette);
         if self.palette.dark != dark
             || self.palette.base != effective
             || self.active_theme.as_ref() != chosen.as_ref()

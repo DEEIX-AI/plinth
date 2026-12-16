@@ -32,8 +32,6 @@ pub(crate) enum ScrollTarget {
     TerminalStrip,
     /// 终端的回滚缓冲，或终端中接收滚轮的程序。
     Terminal,
-    /// 笔记库主页的卡片网格。
-    Library,
     /// Markdown 预览。
     Markdown,
     /// PDF 预览的缩略图栏。
@@ -115,8 +113,6 @@ impl App {
             ScrollTarget::TerminalStrip
         } else if l.terminal.contains(x, y) {
             ScrollTarget::Terminal
-        } else if self.library_shown() && l.editor.contains(x, y) {
-            ScrollTarget::Library
         } else if self.preview.markdown.area.contains(x, y) {
             ScrollTarget::Markdown
         } else if self.preview.pdf.strip.contains(x, y) {
@@ -241,77 +237,12 @@ impl App {
                 }
             }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
-            ScrollTarget::Library
-            | ScrollTarget::Picker
-            | ScrollTarget::Outline
-            | ScrollTarget::Results => self.scroll_pane_by(target, dy),
+            ScrollTarget::Picker | ScrollTarget::Outline | ScrollTarget::Results => {
+                self.scroll_pane_by(target, dy)
+            }
         }
         self.sync_scrolled_row(target);
         self.request_redraw();
-    }
-
-    pub(crate) fn card_grid_scrollbar(&self) -> Option<(ScrollTarget, Rect, f32, f32)> {
-        use crate::app::workspace::library::Grid;
-        let editor = self.layout.editor;
-        if !self.library_shown() {
-            return None;
-        }
-        let grid = Grid::new(editor, &self.library.cards);
-        let track = grid.scroll_track(editor);
-        let content = grid.content_height(self.library.cards.len());
-        let max = content - track.h;
-        (max > 0.0 && track.w > 0.0 && track.h > 0.0).then(|| {
-            (
-                ScrollTarget::Library,
-                track,
-                self.library.scroll.min(max),
-                content,
-            )
-        })
-    }
-
-    pub(in crate::app) fn card_grid_key(&mut self, key: &winit::keyboard::Key, cmd: bool) -> bool {
-        use winit::keyboard::{Key, NamedKey};
-        if !self.library_shown() {
-            return false;
-        }
-        let grid =
-            crate::app::workspace::library::Grid::new(self.layout.editor, &self.library.cards);
-        let from = self.library.scroll;
-        let end = grid.content_height(self.library.cards.len());
-        let line = self.fonts.line_height * 2.0;
-        let page = grid.body.h * 0.9;
-        let to = match key {
-            Key::Named(NamedKey::Home) => 0.0,
-            Key::Named(NamedKey::End) => end,
-            Key::Named(NamedKey::ArrowUp) => {
-                if cmd {
-                    0.0
-                } else {
-                    from - line
-                }
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                if cmd {
-                    end
-                } else {
-                    from + line
-                }
-            }
-            Key::Named(NamedKey::PageUp) => from - page,
-            Key::Named(NamedKey::PageDown) => from + page,
-            key if *key == Key::Named(NamedKey::Space) || key == &Key::Character(" ".into()) => {
-                if self.pointer.modifiers.shift_key() {
-                    from - page
-                } else {
-                    from + page
-                }
-            }
-            _ => return false,
-        };
-        self.set_pane_scroll(ScrollTarget::Library, to);
-        self.request_redraw();
-        true
     }
 
     /// 位置浮窗按整行滚动 `dy`（逻辑像素），始终只显示完整的行。
@@ -346,7 +277,6 @@ impl App {
             } else {
                 self.panels.tree.scroll
             }),
-            ScrollTarget::Library if self.library_shown() => Some(self.library.scroll),
             ScrollTarget::Markdown => self
                 .preview
                 .markdown
@@ -370,13 +300,6 @@ impl App {
             ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => self.sidebar_viewport().metrics().max_offset(),
-            ScrollTarget::Library if self.library_shown() => {
-                let grid = crate::app::workspace::library::Grid::new(
-                    self.layout.editor,
-                    &self.library.cards,
-                );
-                grid.max_scroll(self.library.cards.len())
-            }
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),
             ScrollTarget::Pdf => self.preview.pdf.max_scroll(),
             ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => self.base_pane_max(),
@@ -413,7 +336,6 @@ impl App {
                     self.panels.tree.scroll = scroll;
                 }
             }
-            ScrollTarget::Library => self.library.scroll = scroll,
             ScrollTarget::Markdown => self.preview.markdown.set_scroll(scroll),
             ScrollTarget::Pdf => self.preview.pdf.scroll = scroll,
             ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => {

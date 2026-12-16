@@ -14,7 +14,6 @@ mod meta;
 mod pages;
 mod preview;
 pub(crate) use preview::PreviewExample;
-pub(crate) mod status_bar;
 pub(crate) mod sync;
 pub(crate) mod theme_studio;
 pub(crate) mod themes;
@@ -44,5 +43,4 @@ pub use keys::*;
 pub use meta::*;
 #[allow(unused_imports)]
 pub use pages::{Modules, Section, SettingsPage, search_sections};
-pub use status_bar::StatusBarChip;
 pub use sync::{SyncFolderItem, SyncFoldersLayout};

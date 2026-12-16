@@ -25,7 +25,6 @@ pub enum Action {
     RecordKeys,
 
     NewFile,
-    NewFromTemplate,
     NewWindow,
     OpenFile,
     OpenFolder,
@@ -451,7 +450,6 @@ impl Action {
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
-            NewFromTemplate => t!("menu-new-from-template"),
             NewWindow => t!("cmd-new-window"),
             OpenFile => t!("cmd-open-file"),
             OpenFolder => t!("cmd-open-folder"),
@@ -1234,7 +1232,6 @@ pub const ACTIONS: &[Action] = {
         FilterLines,
         // 文件与工作区
         NewFile,
-        NewFromTemplate,
         NewWindow,
         OpenFile,
         OpenFolder,

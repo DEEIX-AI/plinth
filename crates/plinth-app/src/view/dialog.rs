@@ -35,7 +35,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
 pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
     let p = &app.palette;
-    if let Some((clock, _, _)) = app.motion.dialog_card.closing() {
+    if let Some((clock, ..)) = app.motion.dialog_card.closing() {
         let fade = dialog_curve(false, clock).0;
         frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
     }

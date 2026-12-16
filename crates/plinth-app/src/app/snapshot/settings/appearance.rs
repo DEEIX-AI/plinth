@@ -7,12 +7,12 @@ use plinth_theme::font_catalog::FontTag;
 use crate::plinth::{Plinth, WindowKey};
 
 #[cfg(target_os = "macos")]
-fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
+fn interface_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     let path = sample_folder(name).join("config.json");
     let mut plinth = Plinth::new(None, None);
     let main = plinth.add_detached(blank_app(false));
     plinth.app(main).store.config_path = Some(path.clone());
-    let settings = plinth.settings_for_test(main, SettingsPage::Appearance);
+    let settings = plinth.settings_for_test(main, SettingsPage::Interface);
     let key = settings.link.key.unwrap();
     let side = crate::theme::SETTINGS_W;
     settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
@@ -31,7 +31,7 @@ fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
 #[test]
 fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
     use plinth_config::Motion;
-    let (mut plinth, main, key, path) = appearance_windows("motion-settings");
+    let (mut plinth, main, key, path) = interface_windows("motion-settings");
     let settings = plinth.app(key);
     let layout = settings.settings_layout();
     let top = layout.row(Setting::UiAnimations).unwrap().row.y;
@@ -80,7 +80,7 @@ fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
 #[test]
 fn settings_file_icons_are_searchable_persistent_and_synced() {
     use plinth_config::FileIcons;
-    let (mut plinth, main, key, path) = appearance_windows("settings-file-icons");
+    let (mut plinth, main, key, path) = interface_windows("settings-file-icons");
     let settings = plinth.app(key);
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
@@ -109,7 +109,7 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
-    let (mut plinth, main, key, path) = appearance_windows("settings-vibrancy");
+    let (mut plinth, main, key, path) = interface_windows("settings-vibrancy");
     let settings = plinth.app(key);
     let item = Setting::SidebarVibrancy;
     let layout = settings.settings_layout();
@@ -130,7 +130,7 @@ fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
-    let (mut plinth, main, key, path) = appearance_windows("glass-slider");
+    let (mut plinth, main, key, path) = interface_windows("glass-slider");
     let settings = plinth.app(key);
     let item = Setting::SidebarTransparency;
     assert!(Setting::found("透明度", settings.settings_modules()).contains(&item));
@@ -194,7 +194,7 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
-    let (mut plinth, _, key, _) = appearance_windows("glass-pointer");
+    let (mut plinth, _, key, _) = interface_windows("glass-pointer");
     let settings = plinth.app(key);
     let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     settings.window_cursor_moved(sx, sy, true);
@@ -212,7 +212,7 @@ fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_cancelled_drag_discards_preview() {
-    let (mut plinth, main, key, path) = appearance_windows("glass-cancel");
+    let (mut plinth, main, key, path) = interface_windows("glass-cancel");
     let settings = plinth.app(key);
     let (x, y) = settings_point(settings, SettingsPart::SidebarTransparency);
     settings.on_mouse_move(x, y);
@@ -233,7 +233,7 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
     for dark in [false, true] {
         let mut app = blank_app(dark);
         app.settings.standalone = true;
-        app.open_settings_page(Some(SettingsPage::Appearance));
+        app.open_settings_page(Some(SettingsPage::Interface));
         let side = crate::theme::SETTINGS_W;
         app.frame
             .renderer
@@ -1115,6 +1115,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let path = sample_folder("theme-options").join("config.json");
     let mut app = blank_app(false);
     app.store.config_path = Some(path.clone());
+    app.config.ui_developer_mode = Some(true);
     app.config.ui_animations = Some(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
     let colors = Setting::ThemeOption(Colorway);
@@ -1215,6 +1216,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     app.select_theme_option(Colorway, 2, rev);
     assert_eq!(app.theme_option_index(Colorway), 0, "stale menu");
     app.select_theme_option(Colorway, 2, app.theme_rev);
+    app.settings_scroll_setting_into_view(rhythm);
     click_part(&mut app, SettingsPart::Action(rhythm));
     app.run_menu_command(MenuCommand::ThemeOption(Rhythm, 1));
     assert_eq!(app.markdown_line_height(), 1.95);
@@ -1257,6 +1259,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     let root = dir.join("themes");
     let mut app = blank_app(false);
     app.store.config_path = Some(dir.join("config.json"));
+    app.config.ui_developer_mode = Some(true);
     app.config.ui_animations = Some(false);
     assert!(app.themes.scan(&root).is_empty());
     assert_eq!(app.themes.ensure_directory().unwrap(), root);
@@ -1279,6 +1282,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     assert!(root.join(&copy).is_dir());
     let mid = |r: Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
     let delete = |app: &mut App, idx, setting| {
+        app.settings_scroll_setting_into_view(setting);
         click_part(app, SettingsPart::Action(setting));
         app.dismiss_notice();
         shoot(
@@ -1826,7 +1830,7 @@ fn font_library_online_is_browsable_offline() {
 #[test]
 fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
     use plinth_config::SurfaceStyle::{Card, Flat};
-    let (mut plinth, main, key, path) = appearance_windows("settings-surfaces");
+    let (mut plinth, main, key, path) = interface_windows("settings-surfaces");
     let settings = plinth.app(key);
     let layout = settings.settings_layout();
     settings.settings.scroll =
@@ -1847,7 +1851,7 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
 #[test]
 fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
     use crate::app::file_icons::{FileIcon, IconTarget};
-    let (mut plinth, _, key, path) = appearance_windows("plugin-file-icons");
+    let (mut plinth, _, key, path) = interface_windows("plugin-file-icons");
     let settings = plinth.app(key);
     let root = path.parent().unwrap().join("test-packages");
     let pack = root.join("acme.example");
@@ -1892,11 +1896,12 @@ templates = "templates"
             .iter()
             .any(|e| e.id == "bad" && !e.is_valid())
     );
-    assert_eq!(
-        settings.extensions.templates.len(),
-        1,
-        "{:?}",
-        settings.extensions.entries
+    assert!(
+        settings
+            .extensions
+            .entries
+            .iter()
+            .any(|e| e.id == "acme.legacy" && e.is_valid())
     );
     let item = Setting::FileIconThemes;
     settings.settings.cache = None;
@@ -1930,4 +1935,140 @@ templates = "templates"
     ));
     settings.choose_file_icons(1);
     assert_eq!(Config::load_from(&path).0.ui_file_icon_theme, None);
+}
+
+#[test]
+fn appearance_pick_colors_independently_and_restore_the_preset() {
+    use crate::layout::settings::themes::ColorRole::{Accent, Background, Foreground};
+    use crate::layout::settings::themes::PickerPart;
+    let dir = sample_folder("appearance-palette");
+    let path = dir.join("config.json");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 748.0, SCALE);
+    app.config.ui_animations = Some(false);
+    app.store.config_path = Some(path.clone());
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "appearance-light");
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::ThemeStudio).is_none());
+    assert!(layout.colorways.is_none());
+    assert_eq!(layout.theme_bar.shuffle.w, 0.0);
+    let segments = layout.segment_rects(Setting::Theme).unwrap();
+    assert_eq!(segments.len(), 3);
+    assert!(segments[1].x - segments[0].x <= 32.0);
+    let bg = Setting::ThemeColor {
+        dark: false,
+        role: Background,
+    };
+    let fg = Setting::ThemeColor {
+        dark: false,
+        role: Foreground,
+    };
+    let accent = Setting::ThemeColor {
+        dark: true,
+        role: Accent,
+    };
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
+    assert_eq!(app.theme_choice, ThemeChoice::Light);
+    let original = app.palette.editor_bg;
+    click_part(&mut app, SettingsPart::Field(bg));
+    let opened = app.settings_layout();
+    assert_eq!(opened.content_h, layout.content_h);
+    assert_eq!(
+        opened.row(fg).unwrap().control,
+        layout.row(fg).unwrap().control
+    );
+    let panel = opened.color_panel.unwrap();
+    assert!(panel.card.y > opened.row(bg).unwrap().control.bottom());
+    shoot(&mut app, "appearance-picker");
+    // White has no hue. Moving only the hue must still affect the next plane drag.
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
+    let plane = panel.plane;
+    app.on_mouse_move(plane.x + 4.0, plane.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(plane.x + plane.w * 0.05, plane.y + plane.h * 0.03);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xebf7f7));
+    assert!(app.config.theme_colors.is_empty());
+    app.settings_cancel_field();
+    assert_eq!(app.palette.editor_bg, original);
+    assert!(app.settings_layout().color_panel.is_none());
+    click_part(&mut app, SettingsPart::Field(bg));
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(3)));
+    assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "#FAF7F0");
+    assert!(app.settings_layout().color_panel.is_some());
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
+    assert!(app.config.theme_colors.is_empty());
+    click(&mut app, (plane.x - 28.0, plane.y));
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
+    click_part(&mut app, SettingsPart::Field(fg));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#442C1C")
+    });
+    app.settings_commit_field();
+    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
+    click_part(&mut app, SettingsPart::Field(fg));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("ffffff")
+    });
+    app.settings_commit_field();
+    assert!(app.settings.error.is_some());
+    app.settings_cancel_field();
+    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
+    click_part(&mut app, SettingsPart::Action(Setting::DarkTheme));
+    assert!(app.overlays.context_menu.is_some());
+    app.dismiss_popup();
+    let light = app.palette.base;
+    click_part(&mut app, SettingsPart::Field(accent));
+    let panel = app.settings_layout().color_panel.unwrap();
+    assert!(panel.card.bottom() < app.settings_layout().row(accent).unwrap().control.y);
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
+    let plane = panel.plane;
+    click(&mut app, (plane.x + plane.w * 0.5, plane.y + plane.h * 0.2));
+    app.settings_commit_field();
+    assert_eq!(app.palette.base, light);
+    assert_eq!(
+        Config::load_from(&path).0.theme_colors,
+        app.config.theme_colors
+    );
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(620.0, 748.0, SCALE);
+    app.relayout();
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "appearance-dark");
+    click_part(&mut app, SettingsPart::Field(accent));
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(7)));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "appearance-dark-picker");
+    let panel = app.settings_layout().color_panel.unwrap();
+    click(
+        &mut app,
+        (panel.plane.x + panel.plane.w * 0.4, panel.plane.y + 8.0),
+    );
+    assert_ne!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
+    app.settings_cancel_field();
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
+    assert_eq!(app.palette.base, light);
+    click_part(&mut app, SettingsPart::Field(bg));
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Reset));
+    assert_eq!(app.palette.editor_bg, original);
+    assert_eq!(app.config.theme_colors.len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
 }

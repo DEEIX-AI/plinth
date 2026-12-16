@@ -3,6 +3,38 @@
 use super::*;
 
 impl Lexer<'_> {
+    /// 识别独立的命令、路径及选项。保留关键字与内建命令的分类，
+    /// 在引号、转义、变量及等号前停下，交回通用词法器处理。
+    pub(super) fn shell_word(&self, i: usize) -> Option<(usize, TokenKind)> {
+        let chars = self.chars;
+        let separator = |c| matches!(c, '|' | '&' | ';' | '(');
+        if i > 0 && !chars[i - 1].is_whitespace() && !separator(chars[i - 1]) {
+            return None;
+        }
+        let part = |c| is_name(c) || matches!(c, '-' | '.' | '/' | '~' | '+');
+        if !part(chars[i]) {
+            return None;
+        }
+        let end = scan(chars, i + 1, part);
+        let word = &chars[i..end];
+        if word[0] == '-' {
+            let first = if word.get(1) == Some(&'-') { 2 } else { 1 };
+            return word
+                .get(first)
+                .is_some_and(char::is_ascii_alphabetic)
+                .then_some((end, TokenKind::Keyword));
+        }
+        let command = chars[..i]
+            .iter()
+            .rev()
+            .find(|c| !c.is_whitespace())
+            .is_none_or(|&c| separator(c));
+        if command && chars.get(end) != Some(&'=') && !word[0].is_ascii_digit() {
+            return Some((end, self.classify(i, end).unwrap_or(TokenKind::Function)));
+        }
+        word.contains(&'/').then_some((end, TokenKind::String))
+    }
+
     /// 返回 `i` 处变量引用的末尾之后的位置和着色类别；`i` 处不是变量引用时返回 `None`。
     ///
     /// `in_string` 表示在字符串中：[`Variables::InStrings`] 只在字符串中识别。变量的

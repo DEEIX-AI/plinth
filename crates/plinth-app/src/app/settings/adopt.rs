@@ -27,6 +27,7 @@ impl App {
             || old.terminal_size != new.terminal_size;
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme
+            || old.theme_colors != new.theme_colors
             || old.theme_colorways != new.theme_colorways
             || old.theme_rhythms != new.theme_rhythms
             || old.ui_accent_color != new.ui_accent_color;
@@ -132,7 +133,6 @@ impl App {
         }
         if hidden_changed {
             self.panels.tree.motion = None;
-            self.refresh_library();
         }
         if sort_order_changed {
             self.apply_file_tree_sort_order();

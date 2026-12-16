@@ -23,7 +23,7 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
-            Setting::StatusBarShowSelection => t!("settings-status-bar-show-selection"),
+            Setting::StatusBarReadTime => t!("settings-status-bar-read-time"),
             Setting::StatusBarAutoFade => t!("settings-status-bar-auto-fade"),
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
@@ -58,8 +58,6 @@ impl Setting {
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => t!("settings-templates-folder"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -75,6 +73,7 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
+            Setting::ThemeColor { role, .. } => role.label(),
             Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 t!("settings-theme-colorway")
             }
@@ -83,7 +82,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => t!("settings-install-theme"),
+            Setting::InstallTheme => t!("settings-theme-package"),
             Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::HeadingFont => t!("settings-heading-font"),
@@ -133,8 +132,7 @@ impl Setting {
             Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
-            Setting::Repository => "GitHub",
-            Setting::License => t!("settings-license"),
+            Setting::Documentation => t!("settings-documentation"),
             Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
             Setting::TerminalShell => t!("settings-terminal-shell"),
@@ -253,7 +251,6 @@ impl Setting {
                 t!("settings-export-markdown-front-matter")
             }
             Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
-            Setting::StatusBarDateFormat => t!("settings-status-bar-date-format"),
             Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
             Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
             Setting::SyncFormChannel => t!("settings-sync-form-channel"),
@@ -266,7 +263,6 @@ impl Setting {
             Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
-            Setting::Tribute => t!("settings-tribute"),
         }
     }
 
@@ -346,8 +342,6 @@ impl Setting {
             Setting::FileSwitch(item) => Some(item.description()),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => Some(t!("settings-templates-folder-desc")),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
@@ -472,8 +466,7 @@ impl Setting {
             Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
             Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
-            Setting::StatusBarShowSelection => Some(t!("settings-status-bar-show-selection-desc")),
-            Setting::StatusBarDateFormat => Some(t!("settings-status-bar-date-format-desc")),
+            Setting::StatusBarReadTime => Some(t!("settings-status-bar-read-time-desc")),
             Setting::StatusBarAutoFade => Some(t!("settings-status-bar-auto-fade-desc")),
             Setting::TextDirection => Some(t!("settings-text-direction-desc")),
             Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
@@ -482,7 +475,6 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
-            Setting::Tribute => Some(t!("settings-tribute-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
@@ -494,14 +486,6 @@ impl Setting {
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
-    }
-
-    /// 是否属于主题管理操作条。
-    pub(crate) fn is_theme_action(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return matches!(self, Setting::InstallTheme | Setting::ThemesDirectory);
-        #[cfg(target_arch = "wasm32")]
-        false
     }
 
     /// 是否进入字体与降级链二级页面。
@@ -599,19 +583,19 @@ impl Setting {
             | Setting::ExportSubpageImageScale
             | Setting::ExportSubpageMarkdownFrontMatter
             | Setting::StatusBarMode
-            | Setting::StatusBarDateFormat
             | Setting::TextDirection
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
+            Setting::ThemeColor { .. } => SettingControl::Text,
             Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
                 SettingControl::Choice
             }
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode
-            | Setting::StatusBarShowSelection
+            | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
@@ -713,14 +697,12 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version
-            | Setting::SyncStatusOverview
-            | Setting::SyncFormWorkspace
-            | Setting::Tribute => SettingControl::CopyValue,
+            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
+                SettingControl::CopyValue
+            }
             Setting::ReleaseNotes
             | Setting::Website
-            | Setting::Repository
-            | Setting::License
+            | Setting::Documentation
             | Setting::AgentInstallGuide => SettingControl::Link,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
@@ -731,7 +713,6 @@ impl Setting {
             | Setting::SyncNow
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
-            | Setting::TemplatesFolder
             | Setting::ExportPresetsFile => SettingControl::Button,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ShellCommand => SettingControl::Button,
@@ -778,9 +759,9 @@ pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
 
 /// 返回「启动选项」设置中选项 `choice` 的名字。
 pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'static str {
-    use plinth_config::StartupBehavior::{NewFile, RestoreFilesAndFolders, RestoreFolders};
+    use plinth_config::StartupBehavior::{RestoreFilesAndFolders, RestoreFolders, StartPage};
     match choice {
-        NewFile => t!("settings-startup-behavior-new-file"),
+        StartPage => t!("settings-startup-behavior-start-page"),
         RestoreFolders => t!("settings-startup-behavior-restore-folders"),
         RestoreFilesAndFolders => t!("settings-startup-behavior-restore-files-and-folders"),
     }

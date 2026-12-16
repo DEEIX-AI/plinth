@@ -2,14 +2,16 @@
 
 use super::*;
 
-const TOOL_SIZE: f32 = 28.0;
-const TOOL_INSET: f32 = 6.0;
+const TOOL_SIZE: f32 = 24.0;
+const TOOL_INSET: f32 = 8.0;
+/// 浮条跨在代码框的上边缘，正文只需避开框内的部分。
+const TOOL_OVERHANG: f32 = 8.0;
 
 /// 代码块右上角复制按钮的绘制和命中区域。语言标签与它等高。
 pub fn code_copy_button(code: Rect) -> Rect {
     Rect::new(
         code.right() - TOOL_SIZE - TOOL_INSET,
-        code.y + TOOL_INSET,
+        code.y - TOOL_OVERHANG,
         TOOL_SIZE,
         TOOL_SIZE,
     )
@@ -18,7 +20,7 @@ pub fn code_copy_button(code: Rect) -> Rect {
 /// 悬停前后使用同一顶部间距，避免鼠标经过时引起代码、行号和光标跳动。
 pub(super) fn top_padding(pad: f32, toolbar: bool) -> f32 {
     if toolbar {
-        pad.max(TOOL_SIZE + TOOL_INSET * 2.0)
+        pad.max(TOOL_SIZE - TOOL_OVERHANG + 2.0)
     } else {
         pad
     }

@@ -62,14 +62,6 @@ impl App {
             return Some((Scrollbar::Terminal, thumb_grab(y, thumb.y, thumb.h)));
         }
 
-        if let Some((_, track, scroll, content)) = self.card_grid_scrollbar()
-            && track.contains(x, y)
-            && x >= track.right() - SCROLLBAR_HIT
-            && let Some(thumb) = scrollbar_thumb(track, scroll, content)
-        {
-            return Some((Scrollbar::CardGrid, thumb_grab(y, thumb.y, thumb.h)));
-        }
-
         // 预览（分栏时位于右侧，仅预览时占满编辑区）先于编辑区判断，仅预览时两者重叠。
         let preview = self.preview.markdown.area;
         if preview.contains(x, y) {
