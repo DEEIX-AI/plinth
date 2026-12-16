@@ -327,7 +327,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 恢复状态栏的全部外观、展示芯片、字数统计与日期格式为默认值。
+    /// 恢复状态栏的全部外观、显示内容、字数统计与日期格式为默认值。
     pub(in crate::app) fn reset_status_bar_defaults(&mut self) {
         self.config.status_bar_mode = None;
         self.config.status_bar = None;
@@ -354,7 +354,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回状态栏设置（模式、展示芯片、字数单位、日期格式、自动淡出）是否全部处于默认状态。
+    /// 返回状态栏设置（模式、显示内容、字数单位、日期格式、自动淡出）是否全部处于默认状态。
     pub(crate) fn status_bar_is_default(&self) -> bool {
         let default_mode = if matches!(
             self.effective_layout_preset(),
@@ -373,7 +373,7 @@ impl App {
             && !self.status_bar_show_lines()
             && self.status_bar_show_read_time()
             && !self.status_bar_show_backlinks()
-            && self.status_bar_show_modified()
+            && !self.status_bar_show_modified()
             && !self.status_bar_show_created()
             && !self.status_bar_show_focus()
             && !self.status_bar_show_typewriter()

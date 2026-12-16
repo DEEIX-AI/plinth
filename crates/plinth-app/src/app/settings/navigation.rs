@@ -9,10 +9,10 @@ impl App {
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
         } else {
-            let floating = self.status_bar_mode() == plinth_config::StatusBarMode::Floating;
+            let mode = self.status_bar_mode();
             Setting::all(modules)
                 .into_iter()
-                .filter(|&s| s != Setting::StatusBarAutoFade || floating)
+                .filter(|s| s.visible_in_status_mode(mode))
                 .collect()
         }
     }
@@ -58,7 +58,11 @@ impl App {
         let Some(page) = setting.page() else { return };
         self.clear_settings_subpages();
         self.settings_show_page(page);
-        self.settings.selected = setting;
+        self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
+            setting
+        } else {
+            Setting::StatusBarMode
+        };
         self.settings.keyboard = true;
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -289,6 +293,10 @@ impl App {
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
+        if self.settings_searching() && !setting.visible_in_status_mode(self.status_bar_mode()) {
+            self.settings_open_result(setting);
+            return;
+        }
 
         match setting.control() {
             SettingControl::Font | SettingControl::Text => self.settings_start_editing(setting),

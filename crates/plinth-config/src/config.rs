@@ -100,31 +100,31 @@ pub struct Config {
     pub ui_developer_mode: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
-    /// 状态栏是否显示行数，默认为是。
+    /// 状态栏是否显示行数，默认为否。
     pub status_bar_show_lines: Option<bool>,
     /// 状态栏是否显示预计阅读时间，默认为是。
     pub status_bar_show_read_time: Option<bool>,
-    /// 状态栏是否显示编辑日期，默认为是。
+    /// 状态栏是否显示编辑日期，默认为否。
     pub status_bar_show_modified: Option<bool>,
     /// 状态栏是否显示创建日期，默认为否。
     pub status_bar_show_created: Option<bool>,
-    /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
+    /// 状态栏创建和编辑日期的显示格式，默认为相对时间。
     pub status_bar_date_format: Option<StatusBarDateFormat>,
     /// 状态栏显示方式：隐藏 / 通栏 / 悬浮胶囊。
     pub status_bar_mode: Option<StatusBarMode>,
-    /// 状态栏是否显示位置信息（当前标题大纲 / 行列），默认为是。
+    /// 写作时是否常驻当前标题或行列信息，默认为否。
     pub status_bar_show_position: Option<bool>,
     /// 状态栏是否显示保存状态，默认为是。
     pub status_bar_show_save_state: Option<bool>,
-    /// 状态栏是否显示拼写检查状态，默认为是。
+    /// 状态栏是否显示拼写检查状态，默认为否。
     pub status_bar_show_spell_check: Option<bool>,
     /// 状态栏是否显示字符编码与换行符，默认为否（源码与纯文本始终按需显示）。
     pub status_bar_show_encoding: Option<bool>,
     /// 状态栏是否显示反向链接计数，默认为否。
     pub status_bar_show_backlinks: Option<bool>,
-    /// 状态栏是否显示专注模式快捷开关，默认为是。
+    /// 状态栏是否显示专注模式快捷开关，默认为否。
     pub status_bar_show_focus: Option<bool>,
-    /// 状态栏是否显示打字机模式快捷开关，默认为是。
+    /// 状态栏是否显示打字机模式快捷开关，默认为否。
     pub status_bar_show_typewriter: Option<bool>,
     /// 状态栏是否显示文字方向切换入口，默认为否。
     pub status_bar_show_text_direction: Option<bool>,

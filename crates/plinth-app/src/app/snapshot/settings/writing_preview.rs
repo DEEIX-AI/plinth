@@ -241,7 +241,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .collect();
             assert_eq!(examples.len(), count);
             assert_eq!(
-                layout.status_preview.is_some(),
+                layout.segment_rects(Setting::StatusBarMode).is_some(),
                 page == SettingsPage::Interface
             );
             for setting in examples {
@@ -289,8 +289,6 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         }
         assert_eq!(app.config, before);
         assert!(app.editor.active().is_none());
-        app.settings_show_page(SettingsPage::Interface);
-        assert!(app.settings_layout().status_preview.is_some());
     }
 }
 

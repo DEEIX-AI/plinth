@@ -390,7 +390,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "statusBarShowLines",
-                    true,
+                    false,
                     "Show line count in the status bar. 状态栏显示行数。",
                 ),
                 b(
@@ -400,7 +400,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "statusBarShowModified",
-                    true,
+                    false,
                     "Show last modified date in the status bar. 状态栏显示修改日期。",
                 ),
                 b(
@@ -463,7 +463,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showPosition",
-                    true,
+                    false,
                     "Show cursor heading/line/column position in the status bar. 状态栏显示光标位置（标题/行列）。",
                 ),
                 b(
@@ -473,7 +473,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showSpellCheck",
-                    true,
+                    false,
                     "Show spell check toggle/status in the status bar. 状态栏显示拼写检查状态。",
                 ),
                 b(
@@ -488,12 +488,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "showFocus",
-                    true,
+                    false,
                     "Show Focus Mode quick toggle in the status bar. 状态栏显示专注模式快捷开关。",
                 ),
                 b(
                     "showTypewriter",
-                    true,
+                    false,
                     "Show Typewriter Mode quick toggle in the status bar. 状态栏显示打字机模式快捷开关。",
                 ),
                 b(

@@ -4,7 +4,6 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
-mod demo;
 mod extensions;
 mod fonts;
 mod keys;
@@ -546,13 +545,17 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         themes::draw_colorways(app, frame, parts, body);
     }
     themes::draw(app, frame, layout);
-    status_bar::draw(app, frame, layout);
-    sync::draw(app, frame, layout);
-    if let Some(rect) = layout.status_preview
-        && rect.intersect(body).h > 0.0
-    {
-        demo::draw_status_bar_slot(app, frame, rect, body);
+    if let Some(reset) = layout.status_bar_reset {
+        widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-status-bar-reset"),
+            !app.status_bar_is_default(),
+            body,
+        );
     }
+    sync::draw(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -627,6 +630,10 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    if row.setting == Setting::StatusBarMode && !layout.searching {
+        status_bar::draw_styles(app, frame, layout, clip);
+        return None;
+    }
     if row.setting == Setting::Version && !layout.searching {
         let center = row.row.y + row.row.h / 2.0;
         let tile = Rect::new(x, center - 22.0, 44.0, 44.0);

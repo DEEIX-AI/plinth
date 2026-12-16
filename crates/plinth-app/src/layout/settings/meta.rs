@@ -23,7 +23,7 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
-            Setting::StatusBarShowSelection => t!("settings-status-bar-show-selection"),
+            Setting::StatusBarReadTime => t!("settings-status-bar-read-time"),
             Setting::StatusBarAutoFade => t!("settings-status-bar-auto-fade"),
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
@@ -252,7 +252,6 @@ impl Setting {
                 t!("settings-export-markdown-front-matter")
             }
             Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
-            Setting::StatusBarDateFormat => t!("settings-status-bar-date-format"),
             Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
             Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
             Setting::SyncFormChannel => t!("settings-sync-form-channel"),
@@ -470,8 +469,7 @@ impl Setting {
             Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
             Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
-            Setting::StatusBarShowSelection => Some(t!("settings-status-bar-show-selection-desc")),
-            Setting::StatusBarDateFormat => Some(t!("settings-status-bar-date-format-desc")),
+            Setting::StatusBarReadTime => Some(t!("settings-status-bar-read-time-desc")),
             Setting::StatusBarAutoFade => Some(t!("settings-status-bar-auto-fade-desc")),
             Setting::TextDirection => Some(t!("settings-text-direction-desc")),
             Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
@@ -596,7 +594,6 @@ impl Setting {
             | Setting::ExportSubpageImageScale
             | Setting::ExportSubpageMarkdownFrontMatter
             | Setting::StatusBarMode
-            | Setting::StatusBarDateFormat
             | Setting::TextDirection
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
@@ -608,7 +605,7 @@ impl Setting {
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::DeveloperMode
-            | Setting::StatusBarShowSelection
+            | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt

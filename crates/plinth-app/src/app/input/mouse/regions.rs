@@ -317,9 +317,6 @@ impl App {
             Some(SettingsPart::StatusBarReset) => {
                 self.reset_status_bar_defaults();
             }
-            Some(SettingsPart::StatusBarChip(chip)) => {
-                self.toggle_status_bar_chip(chip);
-            }
             Some(SettingsPart::Colorway(action)) => {
                 use crate::layout::settings::themes::ColorwayAction;
                 let kind = plinth_theme::ThemeOption::Colorway;

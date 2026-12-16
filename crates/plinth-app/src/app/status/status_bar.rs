@@ -170,6 +170,11 @@ impl App {
                 _,
             ) => return,
         };
+        // 在打开文件详情时读取日期，避免为了状态栏文字在每帧访问磁盘。
+        if item == StatusItem::SaveState {
+            let path = self.editor.active().and_then(|doc| doc.path.clone());
+            self.active_file_date_secs(path.as_deref());
+        }
         self.open_button_menu(MenuButton::Status(item), target, anchor);
     }
 

@@ -123,6 +123,15 @@ impl App {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::StatusInfo(5), false)];
                 if doc.path.is_some() {
                     entries.push(MenuEntry::Item(MenuCommand::StatusInfo(6), false));
+                    let dates = &self.status.file_dates;
+                    if dates.path == doc.path && dates.generation == self.status.file_date_gen {
+                        if dates.modified_secs.is_some() {
+                            entries.push(MenuEntry::Item(MenuCommand::StatusInfo(9), false));
+                        }
+                        if dates.created_secs.is_some() {
+                            entries.push(MenuEntry::Item(MenuCommand::StatusInfo(10), false));
+                        }
+                    }
                 }
                 entries.push(MenuEntry::Separator);
                 entries.push(MenuEntry::Item(
@@ -187,6 +196,20 @@ impl App {
     /// 返回状态栏菜单项的动态显示文案。
     pub(in crate::app) fn status_menu_label(&self, command: MenuCommand) -> Option<MenuLabel> {
         match command {
+            MenuCommand::StatusInfo(kind @ (9 | 10)) => {
+                let dates = &self.status.file_dates;
+                let (title, secs) = if kind == 9 {
+                    (t!("workspace-status-modified"), dates.modified_secs)
+                } else {
+                    (t!("workspace-status-created"), dates.created_secs)
+                };
+                let time = format_status_timestamp(
+                    secs?,
+                    now_unix_secs(),
+                    StatusBarDateFormat::FullDateTime,
+                );
+                Some(MenuLabel::with_detail(title, time))
+            }
             MenuCommand::StatusInfo(kind) => {
                 let text = self.status_info_text(kind);
                 if (0..=4).contains(&kind)

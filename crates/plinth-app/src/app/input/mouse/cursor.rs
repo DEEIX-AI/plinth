@@ -303,7 +303,6 @@ impl App {
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset
                     | SettingsPart::MotionReset
-                    | SettingsPart::StatusBarChip(_)
                     | SettingsPart::Action(_)
                     | SettingsPart::FontMenu(_)
                     | SettingsPart::Field(_)

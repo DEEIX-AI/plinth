@@ -414,6 +414,8 @@ workspace-status-saved = Saved
 workspace-status-outline-tip = Jump to heading in current document
 workspace-status-outline-empty = No headings in document
 workspace-status-position-tip = Go to line
+workspace-status-modified = Last modified
+workspace-status-created = Created
 workspace-status-save-state-tip = File status, version history, and reveal location
 workspace-status-save-saved-title = Saved to disk
 workspace-status-save-unsaved-title = Unsaved changes
@@ -655,7 +657,7 @@ workspace-status-backlinks = { $count ->
         [one] 1 backlink
        *[other] { $count } backlinks
     }
-workspace-status-words-tip = Change word count unit
+workspace-status-words-tip = View document statistics and change count unit
 workspace-status-zoom-tip = Adjust zoom level
 workspace-status-backlinks-tip = Show backlinks in sidebar
 

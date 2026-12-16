@@ -46,8 +46,6 @@ pub enum SettingsPart {
     Switch(Setting),
     /// 状态栏标题栏右侧的「恢复默认」按钮。
     StatusBarReset,
-    /// 状态栏设置卡片中的 13 个开关芯片之一。
-    StatusBarChip(crate::layout::StatusBarChip),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
@@ -216,8 +214,6 @@ pub struct SettingsLayout {
     pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
-    /// 状态栏配置的实时缩略图。
-    pub status_preview: Option<Rect>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
     /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
@@ -231,8 +227,6 @@ pub struct SettingsLayout {
     pub motion_reset: Option<Rect>,
     /// 界面与动效页「状态栏」标题右侧的「恢复默认」按钮。
     pub status_bar_reset: Option<Rect>,
-    /// 界面与动效页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
-    pub status_bar_panel: super::status_bar::StatusBarPanelLayout,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
@@ -404,7 +398,6 @@ impl SettingsLayout {
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
-        let mut status_preview = None;
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
@@ -412,7 +405,6 @@ impl SettingsLayout {
         let mut typography_reset = None;
         let mut motion_reset = None;
         let mut status_bar_reset = None;
-        let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
@@ -558,13 +550,9 @@ impl SettingsLayout {
             let _ = sync_items;
 
             let top = y;
-            let status_bar_section = !searching && in_group.contains(&Setting::StatusBarMode);
             let group_start = rows.len();
             for setting in in_group {
-                if status_bar_section
-                    && setting == Setting::StatusBarAutoFade
-                    && status_bar_mode != plinth_config::StatusBarMode::Floating
-                {
+                if !searching && !setting.visible_in_status_mode(status_bar_mode) {
                     continue;
                 }
                 if rows.len() > group_start {
@@ -573,6 +561,36 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                if setting == Setting::StatusBarMode && !searching {
+                    // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
+                    row.h = 122.0;
+                    let control = row.inset(SETTINGS_INSET, 12.0);
+                    let gap = 12.0_f32.min(control.w * 0.05);
+                    let count = plinth_config::StatusBarMode::ALL.len();
+                    let stride = (control.w + gap) / count as f32;
+                    let choices = (0..count)
+                        .map(|i| {
+                            let left = (stride * i as f32).round();
+                            let right = (stride * (i + 1) as f32).round() - gap;
+                            Rect::new(
+                                control.x + left,
+                                control.y,
+                                (right - left).max(0.0),
+                                control.h,
+                            )
+                        })
+                        .collect();
+                    segments.push((setting, choices));
+                    rows.push(SettingRow {
+                        setting,
+                        row,
+                        control,
+                        preview: None,
+                        prefer_preview_below: false,
+                    });
+                    y += row.h;
+                    continue;
+                }
                 if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
                     let parts =
                         strip.layout(row, measure(SettingsMeasure::UiText(setting.label())));
@@ -621,15 +639,6 @@ impl SettingsLayout {
                     prefer_preview_below: false,
                 });
                 y += row.h;
-                if status_bar_section && setting == Setting::StatusBarMode {
-                    let inner = group_w - SETTINGS_INSET * 2.0;
-                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                    let rect = Rect::new(x, y, group_w, 118.0);
-                    status_preview = Some(rect);
-                    y = rect.bottom();
-                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
-                    status_bar_panel = super::status_bar::compute(x, &mut y, group_w, measure);
-                }
             }
             // 以实际排出的行判断组尾，搜索过滤和条件隐藏都会改变分组。
             if let [_, .., last] = &mut rows[group_start..] {
@@ -674,7 +683,6 @@ impl SettingsLayout {
             groups,
             headings,
             separators,
-            status_preview,
             rows,
             segments,
             theme_bar,
@@ -682,7 +690,6 @@ impl SettingsLayout {
             typography_reset,
             motion_reset,
             status_bar_reset,
-            status_bar_panel,
             sync_folders,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
@@ -789,9 +796,6 @@ impl SettingsLayout {
             && reset.contains(x, y)
         {
             return Some(SettingsPart::StatusBarReset);
-        }
-        if let Some(chip) = self.status_bar_panel.chip_at(x, y) {
-            return Some(SettingsPart::StatusBarChip(chip));
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;

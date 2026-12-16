@@ -270,8 +270,7 @@ impl SettingsPage {
                         vec![
                             Setting::StatusBarMode,
                             Setting::WordCountUnit,
-                            Setting::StatusBarShowSelection,
-                            Setting::StatusBarDateFormat,
+                            Setting::StatusBarReadTime,
                             Setting::StatusBarAutoFade,
                         ],
                     ),

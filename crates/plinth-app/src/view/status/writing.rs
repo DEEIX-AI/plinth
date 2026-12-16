@@ -1,4 +1,4 @@
-//! 写作工作区双模状态栏绘制（底部通栏 `Bar` / 左右悬浮胶囊 `Floating`）与窄窗优先级降级。
+//! 写作工作区双模状态栏绘制（底部通栏 `Bar` / 右下角悬浮栏 `Floating`）与窄窗优先级降级。
 
 use std::borrow::Cow;
 
@@ -89,16 +89,23 @@ fn collect_writing_groups(
     frame: &mut Frame<'_>,
     size: f32,
 ) -> (Vec<WritingItem>, Vec<WritingItem>) {
+    let show_dates = app.status_bar_show_created() || app.status_bar_show_modified();
     let active_path = app
         .editor
         .active()
-        .filter(|d| !d.is_pending())
+        .filter(|d| !d.is_pending() && (show_dates || app.status_bar_show_backlinks()))
         .and_then(|d| d.path.as_deref())
         .map(std::path::Path::to_path_buf);
-    let (created_date, modified_date) = app.active_file_dates(active_path.as_deref());
-    if active_path
-        .as_deref()
-        .is_some_and(plinth_preview::markdown::is_markdown)
+    // 旧版明确选过的常驻信息仍然生效。默认路径不查询日期或建立反向链接索引。
+    let (created_date, modified_date) = if show_dates {
+        app.active_file_dates(active_path.as_deref())
+    } else {
+        (None, None)
+    };
+    if app.status_bar_show_backlinks()
+        && active_path
+            .as_deref()
+            .is_some_and(plinth_preview::markdown::is_markdown)
         && app.editor.root().is_some()
     {
         app.ensure_note_links();
@@ -108,7 +115,11 @@ fn collect_writing_groups(
         .status_bar_show_position()
         .then(|| app.active_heading_summary())
         .flatten();
-    let spell_issues = app.active_spell_issue_count();
+    let spell_issues = if app.status_bar_show_spell_check() {
+        app.active_spell_issue_count()
+    } else {
+        0
+    };
     let active_doc = app.editor.active();
     let picture_entries = picture_status_entries(active_doc);
     let pdf_entries = pdf_status_entries(app);
@@ -144,7 +155,9 @@ fn collect_writing_groups(
         let clickable = doc.title.is_none();
 
         if is_md {
-            if app.status_bar_show_position() {
+            let source = doc.preview_mode() == plinth_editor::PreviewMode::Source;
+            if source || app.status_bar_show_position() {
+                // 保留用户明确选择的标题跳转。源码模式默认只显示行列。
                 if let Some((_, heading)) = heading_summary {
                     let selected = if app.status_bar_show_selection() {
                         doc.selection.to() - doc.selection.from()
@@ -214,7 +227,11 @@ fn collect_writing_groups(
                 } else {
                     (
                         Some(StatusIcon::Check),
-                        t!("workspace-status-saved").to_owned(),
+                        if app.status_bar_mode() == StatusBarMode::Floating {
+                            String::new()
+                        } else {
+                            t!("workspace-status-saved").to_owned()
+                        },
                         false,
                     )
                 };
@@ -280,7 +297,7 @@ fn collect_writing_groups(
                 );
             }
 
-            if app.status_bar_show_encoding() {
+            if source || app.status_bar_show_encoding() {
                 let text = format!("{} · {}", doc.encoding.label(), doc.line_ending.label());
                 push_item(
                     &mut left,
@@ -367,14 +384,14 @@ fn collect_writing_groups(
                         false,
                     );
                 }
-                if app.status_bar_show_read_time() {
+                if app.status_bar_show_read_time() && doc.selection.is_empty() {
                     push_item(
                         &mut right,
                         frame,
                         StatusKey::ReadTime,
                         None,
                         t!("workspace-status-read-time", minutes = minutes),
-                        None,
+                        Some(StatusItem::Words),
                         5,
                         0,
                         false,
@@ -631,21 +648,31 @@ fn draw_writing_group(
         } else {
             (4.0, RADIUS_ROW)
         };
-        let slot = Rect::new(
-            x - CHIP_PAD_X,
-            container.y + pad_y,
-            entry.width + CHIP_PAD_X * 2.0,
-            (container.h - pad_y * 2.0).max(12.0),
-        );
-        if let Some(item) = entry.item {
-            let hovered = app.shell_hovered(slot, container);
-            let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-            if pressed {
-                frame.rect_clipped(slot, fade(p.selected), slot_r, container);
-            } else if hovered {
-                frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
+        // 时长和字数共用一次命中与悬停反馈，窄窗仍可单独让出时长的位置。
+        if let Some(item) = entry.item
+            && (idx == 0 || items[idx - 1].item != Some(item))
+        {
+            let mut width = entry.width;
+            if let Some(next) = items.get(idx + 1).filter(|next| next.item == Some(item)) {
+                width += gap + next.width;
             }
-            hits.push((slot, item));
+            let slot = Rect::new(
+                x - CHIP_PAD_X,
+                container.y + pad_y,
+                width + CHIP_PAD_X * 2.0,
+                (container.h - pad_y * 2.0).max(12.0),
+            )
+            .intersect(container);
+            if slot.w > 0.0 {
+                let hovered = app.shell_hovered(slot, container);
+                let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
+                if pressed {
+                    frame.rect_clipped(slot, fade(p.selected), slot_r, container);
+                } else if hovered {
+                    frame.rect_clipped(slot, fade(p.hover_fill()), slot_r, container);
+                }
+                hits.push((slot, item));
+            }
         }
 
         let ink = if entry.error {
@@ -717,7 +744,7 @@ fn draw_writing_group(
     x
 }
 
-/// 绘制写作工作区的双模状态栏：`Bar`（底部通栏）或 `Floating`（左右悬浮胶囊）。
+/// 绘制写作工作区的双模状态栏：`Bar`（底部通栏）或 `Floating`（右下角悬浮栏）。
 pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette) {
     let mode = app.status_bar_mode();
     let size = writing_status_font_size(app);
@@ -805,16 +832,38 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
         let pill_h = PILL_H.min(editor.h);
         let pill_y =
             editor.bottom() - FLOAT_MARGIN_B.min((editor.h - pill_h) / 2.0).max(0.0) - pill_h;
-        let max_combined = (editor.w - FLOAT_MARGIN_X * 2.0 - PILL_PAD_X * 4.0 - 16.0).max(40.0);
-        degrade_for_width(&mut left, &mut right, max_combined, WRITING_STATUS_GAP);
-
-        if let Some(message) = app.status.message.as_deref() {
-            let max_msg_w = ((editor.w - FLOAT_MARGIN_X * 2.0) * 0.45).max(80.0);
+        // 悬浮模式只保留一个靠右的工具区，临时提示单独靠左，不能挤掉保存状态或字数。
+        let available = (editor.w - FLOAT_MARGIN_X * 2.0).max(0.0);
+        let max_content = (available - PILL_PAD_X * 2.0).max(0.0);
+        // 先合并再计算宽度，包含保存状态和统计之间的分隔线。
+        left.append(&mut right);
+        degrade_for_width(&mut left, &mut right, max_content, WRITING_STATUS_GAP);
+        let items = left;
+        let width = if items.is_empty() {
+            0.0
+        } else {
+            (group_width(&items, WRITING_STATUS_GAP) + PILL_PAD_X * 2.0).min(available)
+        };
+        let remaining = available - width - 8.0 - PILL_PAD_X * 2.0;
+        let stack_message = remaining < 60.0;
+        if let Some(message) = app.status.message.as_deref()
+            && max_content > 0.0
+        {
+            let max_msg_w = if stack_message {
+                max_content
+            } else {
+                remaining.min(available * 0.55)
+            };
+            let message_y = if stack_message {
+                (pill_y - pill_h - 6.0).max(editor.y)
+            } else {
+                pill_y
+            };
             let msg = ellipsize(frame, message, size, max_msg_w);
             let mw = frame.measure(FontKind::Ui, size, &msg);
             let pill = Rect::new(
                 editor.x + FLOAT_MARGIN_X,
-                pill_y,
+                message_y,
                 (mw + PILL_PAD_X * 2.0).min((editor.w - FLOAT_MARGIN_X * 2.0).max(0.0)),
                 pill_h,
             );
@@ -829,16 +878,20 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 p.status_message.alpha(p.status_message.a * alpha),
                 pill.intersect(editor),
             );
-        } else if !left.is_empty() {
-            let lw = group_width(&left, WRITING_STATUS_GAP);
-            let pill_w = (lw + PILL_PAD_X * 2.0).min((editor.w - FLOAT_MARGIN_X * 2.0).max(0.0));
-            let pill = Rect::new(editor.x + FLOAT_MARGIN_X, pill_y, pill_w, pill_h);
+        }
+        if width > PILL_PAD_X * 2.0 {
+            let pill = Rect::new(
+                editor.right() - FLOAT_MARGIN_X - width,
+                pill_y,
+                width,
+                pill_h,
+            );
             draw_status_pill_alpha(frame, p, pill, alpha, editor);
             capsules.push(pill);
             draw_writing_group(
                 frame,
                 app,
-                &left,
+                &items,
                 size,
                 WRITING_STATUS_GAP,
                 alpha,
@@ -847,35 +900,6 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 pill.x + PILL_PAD_X,
                 &mut hits,
             );
-        }
-
-        if !right.is_empty() {
-            let rw = group_width(&right, WRITING_STATUS_GAP);
-            let left_block = capsules.first().map_or(editor.x, |r| r.right() + 8.0);
-            let max_right_w = (editor.right() - FLOAT_MARGIN_X - left_block).max(0.0);
-            let pill_w = (rw + PILL_PAD_X * 2.0).min(max_right_w);
-            if pill_w > 24.0 {
-                let pill = Rect::new(
-                    editor.right() - FLOAT_MARGIN_X - pill_w,
-                    pill_y,
-                    pill_w,
-                    pill_h,
-                );
-                draw_status_pill_alpha(frame, p, pill, alpha, editor);
-                capsules.push(pill);
-                draw_writing_group(
-                    frame,
-                    app,
-                    &right,
-                    size,
-                    WRITING_STATUS_GAP,
-                    alpha,
-                    true,
-                    pill,
-                    pill.x + PILL_PAD_X,
-                    &mut hits,
-                );
-            }
         }
     }
 

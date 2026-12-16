@@ -261,8 +261,8 @@ pub enum Setting {
     UiZoom,
     /// 界面与动效 → 状态栏：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
     StatusBarMode,
-    /// 界面与动效 → 状态栏：有选中文字时显示“已选 / 总数”。
-    StatusBarShowSelection,
+    /// 在字数旁显示预计阅读时间。
+    StatusBarReadTime,
     /// 界面与动效 → 状态栏：悬浮胶囊闲置时自动淡出。
     StatusBarAutoFade,
     /// 主题与排版 → 排版：正文段落方向与块级 RTL 镜像。
@@ -656,8 +656,6 @@ pub enum Setting {
     ExportSubpageMarkdownFrontMatter,
     /// 导入与导出二级页：预设 Markdown 双链转相对链接。
     ExportSubpageMarkdownWikilinks,
-    /// 状态栏：创建/编辑日期格式。
-    StatusBarDateFormat,
     /// 同步二级页：当前工作区与托管状态摘要。
     SyncFormWorkspace,
     /// 同步二级页：启用该工作区远端同步绑定。
@@ -685,6 +683,16 @@ pub enum Setting {
 }
 
 impl Setting {
+    /// 各模式只列出可用的附属设置。搜索仍能找到收起的选项。
+    pub(crate) fn visible_in_status_mode(self, mode: plinth_config::StatusBarMode) -> bool {
+        use plinth_config::StatusBarMode;
+        match self {
+            Self::StatusBarAutoFade => mode == StatusBarMode::Floating,
+            Self::StatusBarReadTime | Self::WordCountUnit => mode != StatusBarMode::Hidden,
+            _ => true,
+        }
+    }
+
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
@@ -964,13 +972,6 @@ const TEXT_DIRECTION_LABELS: [Label; 3] = [
     || t!("settings-text-direction-rtl"),
 ];
 
-const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
-    || t!("settings-status-bar-date-format-relative"),
-    || t!("settings-status-bar-date-format-short"),
-    || t!("settings-status-bar-date-format-full"),
-    || t!("settings-status-bar-date-format-date"),
-];
-
 const UPDATE_CHANNEL_LABELS: [Label; 2] = [
     || t!("settings-update-channel-stable"),
     || t!("settings-update-channel-beta"),
@@ -1014,7 +1015,6 @@ impl Setting {
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
-            Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
             Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
             Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),

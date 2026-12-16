@@ -324,6 +324,8 @@ workspace-status-saved = 已保存
 workspace-status-outline-tip = 展开本文档大纲并快速跳转
 workspace-status-outline-empty = 本文档暂无标题
 workspace-status-position-tip = 跳转到指定行
+workspace-status-modified = 上次修改
+workspace-status-created = 创建时间
 workspace-status-save-state-tip = 保存状态、版本历史与文件位置
 workspace-status-save-saved-title = 已保存至磁盘
 workspace-status-save-unsaved-title = 有未保存修改
@@ -535,7 +537,7 @@ workspace-picker-theme-builtin = 内置
 workspace-picker-theme-custom = 自定义
 
 workspace-status-backlinks = { $count } 条反向链接
-workspace-status-words-tip = 切换字数统计单位
+workspace-status-words-tip = 查看全文统计与切换计数单位
 workspace-status-zoom-tip = 调整界面缩放比例
 workspace-status-backlinks-tip = 在侧栏中查看反向链接
 

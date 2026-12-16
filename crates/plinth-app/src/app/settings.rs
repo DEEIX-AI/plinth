@@ -353,6 +353,12 @@ impl App {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
         match layout.part_at(x, y)? {
+            // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
+            SettingsPart::Switch(s) | SettingsPart::Action(s)
+                if layout.searching && !s.visible_in_status_mode(self.status_bar_mode()) =>
+            {
+                Some(SettingsPart::Result(s))
+            }
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
                 let area = self.settings_value_area(layout, setting)?;
@@ -414,11 +420,6 @@ impl App {
             }
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
             SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
-            SettingsPart::StatusBarChip(_)
-                if self.status_bar_mode() == plinth_config::StatusBarMode::Hidden =>
-            {
-                None
-            }
             SettingsPart::MotionReset if self.motion_is_default() => None,
             SettingsPart::Switch(Setting::Motion(_)) if !self.animations_on() => None,
             SettingsPart::StatusBarReset if self.status_bar_is_default() => None,

@@ -916,12 +916,12 @@
           "type": "boolean"
         },
         "showFocus": {
-          "default": true,
+          "default": false,
           "description": "Show Focus Mode quick toggle in the status bar. 状态栏显示专注模式快捷开关。",
           "type": "boolean"
         },
         "showPosition": {
-          "default": true,
+          "default": false,
           "description": "Show cursor heading/line/column position in the status bar. 状态栏显示光标位置（标题/行列）。",
           "type": "boolean"
         },
@@ -936,7 +936,7 @@
           "type": "boolean"
         },
         "showSpellCheck": {
-          "default": true,
+          "default": false,
           "description": "Show spell check toggle/status in the status bar. 状态栏显示拼写检查状态。",
           "type": "boolean"
         },
@@ -946,7 +946,7 @@
           "type": "boolean"
         },
         "showTypewriter": {
-          "default": true,
+          "default": false,
           "description": "Show Typewriter Mode quick toggle in the status bar. 状态栏显示打字机模式快捷开关。",
           "type": "boolean"
         }
@@ -1305,12 +1305,12 @@
           "type": "boolean"
         },
         "statusBarShowLines": {
-          "default": true,
+          "default": false,
           "description": "Show line count in the status bar. 状态栏显示行数。",
           "type": "boolean"
         },
         "statusBarShowModified": {
-          "default": true,
+          "default": false,
           "description": "Show last modified date in the status bar. 状态栏显示修改日期。",
           "type": "boolean"
         },
