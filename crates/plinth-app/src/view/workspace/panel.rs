@@ -574,7 +574,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     }
     let animate = app.animate_tree_labels();
     app.panels.global.names.begin_frame(animate);
-    let scroll = drawn_scroll(app.panels.global.scroll);
+    let view = app.results_viewport();
     let rows = app.panels.global.rows().len();
     let replace_open = app.panels.global.replace_open;
     // 行号一栏按结果里最大的行号定宽（各文件的匹配按行号排序，最后一处就是最大的），滚动、
@@ -610,7 +610,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     if let Some(motion) = &shared.panels.global.motion {
         let (block, hidden) = (motion.block(), motion.hidden());
         for (v, &kind) in motion.rows.iter().enumerate() {
-            let (row, clip) = crate::layout::tree_row_slot(area, scroll, v, Some(block), hidden);
+            let (row, clip) = crate::layout::folding_row(view, v, TREE_ROW, Some(block), hidden);
             let clip = clip.intersect(area);
             if clip.h <= 0.0 || row.bottom() < area.y || row.y > area.bottom() {
                 continue;
@@ -713,10 +713,8 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             draw_result_row(shared, frame, &cx, Some(index), kind, row);
         }
     } else {
-        let first = (scroll / TREE_ROW).floor().max(0.0) as usize;
-        let visible = (area.h / TREE_ROW).ceil() as usize + 1;
-        for index in first..(first + visible).min(rows) {
-            let row = shared.result_row_rect(index);
+        for index in view.visible_rows(TREE_ROW, rows) {
+            let row = view.row(index, TREE_ROW);
             let kind = shared.panels.global.rows()[index];
             draw_result_row(shared, frame, &cx, Some(index), kind, row);
         }
@@ -724,8 +722,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
     app.panels.global.names.end_frame();
 
-    let content = app.panels.global.content_height;
-    draw_scrollbar(app, frame, ScrollArea::Panel, 0, area, scroll, content);
+    draw_viewport_scrollbar(app, frame, ScrollArea::Panel, 0, view);
 }
 
 /// 结果列表中各行共用的绘制参数。

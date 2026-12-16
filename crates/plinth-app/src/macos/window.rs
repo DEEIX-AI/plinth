@@ -187,7 +187,11 @@ pub(crate) struct WindowObserver {
 }
 
 impl WindowObserver {
-    fn new(name: &str, object: &AnyObject, on_change: impl Fn() + 'static) -> Option<Self> {
+    pub(super) fn new(
+        name: &str,
+        object: &AnyObject,
+        on_change: impl Fn() + 'static,
+    ) -> Option<Self> {
         let name = ns_string(name)?;
         // SAFETY: 主线程获取默认通知中心，窗口和视图的通知在主线程同步发出。
         let center = unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };

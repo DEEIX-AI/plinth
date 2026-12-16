@@ -205,13 +205,14 @@ impl SettingsPage {
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
+                    Setting::EditorSurface,
+                    Setting::SidebarSurface,
                     Setting::TabBarMode,
                     Setting::TabStyle,
                     Setting::IconStyle,
                     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
                     Setting::FileIcons,
                     Setting::UiZoom,
-                    Setting::UiAnimations,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 if !macos {
@@ -242,6 +243,12 @@ impl SettingsPage {
                         ],
                     ),
                     group(t!("settings-section-interface"), interface_items),
+                    group(
+                        t!("settings-section-motion"),
+                        std::iter::once(Setting::UiAnimations)
+                            .chain(plinth_config::Motion::ALL.map(Setting::Motion))
+                            .collect(),
+                    ),
                     group(
                         t!("settings-section-status-bar"),
                         vec![

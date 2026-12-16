@@ -478,6 +478,9 @@ pub const RADIUS_SELECTION: f32 = 4.0;
 pub const GUTTER_PADDING: f32 = 18.0;
 /// 文本区左侧的留白（逻辑像素）。
 pub const TEXT_PAD: f32 = 8.0;
+/// 仅在有内容经过固定边缘时绘制。滚动复用的安全区域必须避开这段渐变。
+pub(crate) const SCROLL_VEIL: f32 = 14.0;
+
 /// 滚动条可点击、可拖动区域的宽度（逻辑像素），从区域的右边缘（水平滚动条为下边缘）向内计算。
 pub const SCROLLBAR_HIT: f32 = 12.0;
 /// 缩略图中一行的高度（逻辑像素）。

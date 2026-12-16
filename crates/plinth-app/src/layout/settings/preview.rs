@@ -19,6 +19,7 @@ pub(crate) enum PreviewExample {
     Files,
     Diff,
     Workspace,
+    Motion(Option<plinth_config::Motion>),
     Bullets(&'static str),
     Link,
     Toolbar,
@@ -40,6 +41,8 @@ impl Setting {
             start_ms,
         };
         Some(match self {
+            Self::UiAnimations => Motion(None),
+            Self::Motion(effect) => Motion(Some(effect)),
             Self::MarkdownAutoPair => keys("A ", "*quiet* day", 390),
             Self::MarkdownTabEscape => keys("**Hello**", "\t world", 760),
             Self::AutoSpaceCjk => keys("我用", "Plinth写作", 450),
@@ -166,6 +169,7 @@ impl SettingsLayout {
         let row = self.row(setting)?;
         let trigger = row.preview?;
         let height = match setting {
+            Setting::UiAnimations | Setting::Motion(_) => 144.0,
             Setting::SelectionToolbar => 116.0,
             Setting::MarkdownExtCallouts => 144.0,
             Setting::MarkdownExtFootnotes => 124.0,

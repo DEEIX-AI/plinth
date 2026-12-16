@@ -3,7 +3,7 @@
 use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::*;
-use crate::app::{OUTLINE_PAD_Y, OUTLINE_ROW_H, OutlineDisplay, OutlineTarget};
+use crate::app::{OUTLINE_ROW_H, OutlineDisplay, OutlineTarget};
 
 const CARD_RADIUS: f32 = 10.0;
 const TICK_X_INSET: f32 = 16.0;
@@ -178,12 +178,8 @@ fn draw_heading_list(
     hits: &mut Vec<(Rect, OutlineTarget)>,
 ) {
     let p = &app.palette;
-    let list = Rect::new(
-        rect.x,
-        rect.y + OUTLINE_PAD_Y,
-        rect.w,
-        (rect.h - OUTLINE_PAD_Y * 2.0).max(0.0),
-    );
+    let view = app.outline_viewport(rect);
+    let list = view.clip();
     if list.h <= 0.0 {
         return;
     }
@@ -204,10 +200,7 @@ fn draw_heading_list(
     }
 
     let items = &app.panels.outline.items;
-    let content_h = items.len() as f32 * OUTLINE_ROW_H;
-    let max_scroll = (content_h - list.h).max(0.0);
-    let scroll = drawn_scroll(app.panels.outline.scroll.clamp(0.0, max_scroll));
-    app.panels.outline.scroll = app.panels.outline.scroll.clamp(0.0, max_scroll);
+    app.panels.outline.scroll = view.metrics().offset;
 
     let min_heading = app.panels.outline.min_heading.max(1);
     let size = app.fonts.ui_small;
@@ -221,14 +214,10 @@ fn draw_heading_list(
     } else {
         p.popup_ui.controls.ghost.hover
     };
-    let first = (scroll / OUTLINE_ROW_H).floor().max(0.0) as usize;
-
-    for (i, item) in items.iter().enumerate().skip(first) {
-        let y = list.y + i as f32 * OUTLINE_ROW_H - scroll;
-        if y >= list.bottom() {
-            break;
-        }
-        let row_rect = Rect::new(rect.x + 4.0, y, (rect.w - 8.0).max(0.0), OUTLINE_ROW_H);
+    for i in view.visible_rows(OUTLINE_ROW_H, items.len()) {
+        let item = &items[i];
+        let row_rect = view.row(i, OUTLINE_ROW_H).inset(4.0, 0.0);
+        let y = row_rect.y;
         let pill = row_rect.inset(0.0, 1.0);
         let selected = active == Some(i);
         let hovered = app.shell_hovered(pill, list)
@@ -239,7 +228,7 @@ fn draw_heading_list(
 
         let rel = item.heading.max(1).saturating_sub(min_heading).min(4);
         let text_x = rect.x + 12.0 + rel as f32 * 10.0;
-        let right_limit = if i == 0 && show_pin && scroll < OUTLINE_ROW_H {
+        let right_limit = if i == 0 && show_pin && view.visual_offset() < OUTLINE_ROW_H {
             pin_rect.x - 6.0
         } else {
             rect.right() - 12.0
@@ -275,16 +264,8 @@ fn draw_heading_list(
         hits.push((pill.intersect(list), OutlineTarget::Row(i)));
     }
 
-    if content_h > list.h {
-        draw_scrollbar(
-            app,
-            frame,
-            ScrollArea::Outline,
-            0,
-            list,
-            app.panels.outline.scroll,
-            content_h,
-        );
+    if view.metrics().can_scroll() {
+        draw_viewport_scrollbar(app, frame, ScrollArea::Outline, 0, view);
     }
 }
 

@@ -223,7 +223,10 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Editor, 20),
             (SettingsPage::Markdown, 23),
             (SettingsPage::Workspace, 5),
-            (SettingsPage::Appearance, 5),
+            (
+                SettingsPage::Appearance,
+                6 + plinth_config::Motion::ALL.len(),
+            ),
             (SettingsPage::Images, 5),
         ] {
             app.settings_show_page(page);

@@ -83,6 +83,105 @@ impl ScrollMetrics {
     }
 }
 
+/// 竖直滚动区域在一帧中的几何快照。裁剪框和滑块跟随布局，内容坐标包含临时回弹。
+///
+/// 仅保存数值。输入和绘制使用同一快照，调用方只持久化 [`Self::metrics`] 中的逻辑位置。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScrollViewport {
+    clip: Rect,
+    metrics: ScrollMetrics,
+    translation: f32,
+}
+
+impl ScrollViewport {
+    /// 按可见高度和内容高度限制逻辑位置，保留亚像素精度。
+    pub fn new(clip: Rect, content: f32, offset: f32) -> Self {
+        let mut metrics = ScrollMetrics::new(clip.h, content, offset);
+        metrics.offset = metrics.clamp(offset);
+        Self {
+            clip,
+            metrics,
+            translation: 0.0,
+        }
+    }
+
+    /// 临时平移内容，正值向下。边界和滑块位置不变。
+    #[must_use]
+    pub fn with_overscroll(mut self, translation: f32) -> Self {
+        self.translation = translation;
+        self
+    }
+
+    /// 固定的窗口裁剪区域。
+    pub fn clip(self) -> Rect {
+        self.clip
+    }
+
+    /// 未计入回弹的滚动范围与位置。
+    pub fn metrics(self) -> ScrollMetrics {
+        self.metrics
+    }
+
+    /// 当前帧对齐到逻辑像素的偏移，顶部下拉时为负数。
+    pub fn visual_offset(self) -> f32 {
+        self.metrics.offset.round() - self.translation
+    }
+
+    /// 内容纵坐标转窗口纵坐标。
+    pub fn screen_y(self, y: f32) -> f32 {
+        self.clip.y + y - self.visual_offset()
+    }
+
+    /// 窗口纵坐标转内容纵坐标，保留超出正文的距离，供拖选使用。
+    pub fn content_y(self, y: f32) -> f32 {
+        y - self.clip.y + self.visual_offset()
+    }
+
+    /// 等高列表第 `index` 行的窗口矩形，绘制时用 [`Self::clip`] 裁剪。
+    pub fn row(self, index: usize, height: f32) -> Rect {
+        Rect::new(
+            self.clip.x,
+            self.screen_y(index as f32 * height),
+            self.clip.w,
+            height,
+        )
+    }
+
+    /// 窗口坐标处的行号。裁剪框外、回弹空白和最后一行之后不命中。
+    pub fn row_at(self, y: f32, height: f32, count: usize) -> Option<usize> {
+        let local = self.content_y(y);
+        if height <= 0.0 || !(self.clip.y..self.clip.bottom()).contains(&y) || local < 0.0 {
+            return None;
+        }
+        let index = (local / height).floor() as usize;
+        (index < count).then_some(index)
+    }
+
+    /// 可见的等高行范围，包括只露出一部分的行。
+    pub fn visible_rows(self, height: f32, count: usize) -> Range<usize> {
+        let offset = self.visual_offset();
+        VisibleWindow::fixed(count, height, self.clip.h + offset.min(0.0), offset).range
+    }
+
+    /// 滑块只反映逻辑位置。
+    pub fn thumb(self, spec: ScrollbarSpec) -> Option<Rect> {
+        spec.vertical_thumb(self.clip, self.metrics.offset, self.metrics.content)
+    }
+
+    /// 将滑块拖到 `y` 后的逻辑位置，`grab` 是抓取点距滑块顶部的距离。
+    pub fn drag_to(self, spec: ScrollbarSpec, y: f32, grab: f32) -> Option<f32> {
+        let thumb = self.thumb(spec)?;
+        Some(spec.offset_for_thumb(
+            self.clip.y,
+            self.clip.h,
+            thumb.h,
+            y,
+            grab,
+            self.metrics.max_offset(),
+        ))
+    }
+}
+
 /// 滚动条滑块的几何规格（逻辑像素）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollbarSpec {

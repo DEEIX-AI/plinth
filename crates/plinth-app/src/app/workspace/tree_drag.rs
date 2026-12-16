@@ -133,7 +133,7 @@ impl App {
     pub(crate) fn track_tree_motion(&mut self) {
         let now = Instant::now();
         let mouse = [self.pointer.mouse.0, self.pointer.mouse.1];
-        let animate = self.animations_on();
+        let animate = self.motion_on(plinth_config::Motion::Reorder);
         if let Some(drag) = self.panels.tree.drag.as_mut().filter(|d| d.active) {
             let dt = drag
                 .last
@@ -385,7 +385,7 @@ impl App {
         }
 
         let from_card = self.panels.tree.drag_fx.last_card_rect;
-        let animate = self.animations_on();
+        let animate = self.motion_on(plinth_config::Motion::Reorder);
         let in_sidebar = self
             .layout
             .sidebar
@@ -562,7 +562,7 @@ impl App {
     /// 取消拖动（按下 Esc 或窗口失去焦点），不移动任何文件。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
         let from_card = self.panels.tree.drag_fx.last_card_rect;
-        let animate = self.animations_on();
+        let animate = self.motion_on(plinth_config::Motion::Reorder);
         if let Some(drag) = self.panels.tree.drag.take() {
             if drag.active {
                 self.panels
@@ -662,9 +662,11 @@ impl App {
         } else {
             0.0
         };
-        let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-        let scroll = (self.panels.tree.scroll + push / row_height * EDGE_SPEED)
-            .clamp(0.0, self.tree_max_scroll(rows));
+        let scroll = self
+            .tree_rows()
+            .view
+            .metrics()
+            .scroll_by(push / row_height * EDGE_SPEED);
         if scroll != self.panels.tree.scroll {
             self.panels.tree.scroll = scroll;
             // 文件树滚动后，鼠标下方的行改变，需要重新计算放置目标。

@@ -109,6 +109,7 @@ impl WheelGlide {
 /// 滚轮与触控板滚动的状态。
 #[derive(Default)]
 pub struct Wheel {
+    pub(super) driver: super::elastic::ScrollDriver,
     /// 鼠标滚轮滚动的过渡状态；没有进行中的过渡时为 `None`。
     pub(crate) glide: Option<WheelGlide>,
     /// 上一次鼠标滚轮整格滚动的时刻，用于按两格的间隔确定过渡时长。
@@ -200,16 +201,18 @@ impl App {
         }
         let (dx, dy) = axis.keep(dx, dy);
 
+        self.motion.caret_glide = None;
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
-        // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
-        self.settle_glide_of(target);
-        self.scroll.fling = None;
+        let vertical = gesture && !line && axis == Axis::Vertical;
+        let Some(dy) = self.wheel_delta(target, dy, vertical) else {
+            return;
+        };
         let glide = self
             .wheel_glides(delta)
             .then(|| self.next_wheel_glide())
             .flatten()
-            .and_then(|length| self.clock(length));
+            .and_then(|length| self.motion_clock(plinth_config::Motion::SmoothScroll, length));
         match glide {
             Some(clock) => self.start_wheel_glide((dx, dy), clock),
             None => {

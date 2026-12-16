@@ -70,7 +70,7 @@ pub use popover::{
     PointPlacement, PopoverOptions, SubmenuPlacement, clamp_rect, place_at_point,
     place_below_or_above, place_submenu,
 };
-pub use scroll::{ScrollMetrics, ScrollbarSpec, VisibleWindow, virtual_list};
+pub use scroll::{ScrollMetrics, ScrollViewport, ScrollbarSpec, VisibleWindow, virtual_list};
 pub use widgets::{
     ButtonVariant, ButtonVariants, Disableable, Elevation, FluentBuilder, Selectable, Sizable,
     Size, Theme, UiCtx, Widget,

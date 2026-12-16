@@ -481,6 +481,19 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     for (rect, title) in &layout.headings {
         widgets::section_heading(app, frame, *rect, title, body);
     }
+    if let Some(reset) = layout.motion_reset
+        && reset.bottom() >= body.y
+        && reset.y <= body.bottom()
+    {
+        widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-motion-reset"),
+            !app.motion_is_default(),
+            body,
+        );
+    }
     if let Some(reset) = layout.typography_reset
         && reset.bottom() >= body.y
         && reset.y <= body.bottom()

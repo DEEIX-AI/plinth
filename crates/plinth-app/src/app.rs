@@ -82,7 +82,7 @@ pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::{OUTLINE_PAD_Y, OUTLINE_ROW_H};
+pub(crate) use workspace::outline::OUTLINE_ROW_H;
 pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
 pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
@@ -94,6 +94,7 @@ pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;
 use workspace::tree::SidebarMotion;
+pub(crate) use workspace::tree::TreeSlot;
 pub use workspace::tree::{NameInput, TreeMotion};
 pub use workspace::tree_drag::TreeDrag;
 pub use workspace::tree_label::{LabelCause, LabelView, TreeLabels};
@@ -1237,7 +1238,7 @@ impl App {
             && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
-            && !self.animating()
+            && !self.non_caret_animating()
     }
 
     /// 专注写作模式下鼠标不在顶部栏附近时，自动淡化顶部 chrome 以减少视觉干扰。

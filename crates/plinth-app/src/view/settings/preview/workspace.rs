@@ -124,7 +124,7 @@ pub(super) fn draw(
     });
 }
 
-fn file_row(app: &App, frame: &mut Frame<'_>, row: Rect, name: &str, icon: UiIcon) {
+pub(super) fn file_row(app: &App, frame: &mut Frame<'_>, row: Rect, name: &str, icon: UiIcon) {
     let p = &app.palette;
     let ink = p.text_muted;
     icons::ui(frame, icon, (row.x + 12.0, center(row).1), 15.0, ink, row);

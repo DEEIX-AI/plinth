@@ -180,7 +180,7 @@ pub(super) fn prepare(
         return None;
     };
     let (doc_id, revision) = (doc.id, doc.revision);
-    let animate = app.animations_on();
+    let animate = app.motion_on(plinth_config::Motion::TableDrag);
     if !app.preview.markdown.is_checked(revision) {
         return None;
     }

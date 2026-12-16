@@ -419,6 +419,8 @@ impl App {
             {
                 None
             }
+            SettingsPart::MotionReset if self.motion_is_default() => None,
+            SettingsPart::Switch(Setting::Motion(_)) if !self.animations_on() => None,
             SettingsPart::StatusBarReset if self.status_bar_is_default() => None,
             part => Some(part),
         }

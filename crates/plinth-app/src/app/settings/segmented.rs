@@ -37,6 +37,17 @@ impl App {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
+            Setting::EditorSurface | Setting::SidebarSurface => {
+                let value = if setting == Setting::EditorSurface {
+                    self.config.ui_editor_surface
+                } else {
+                    self.config.ui_sidebar_surface
+                };
+                plinth_config::SurfaceStyle::ALL
+                    .iter()
+                    .position(|&s| s == value.unwrap_or_default())
+                    .unwrap_or(0)
+            }
             Setting::TabStyle => plinth_config::TabStyle::ALL
                 .iter()
                 .position(|&s| s == self.effective_tab_style())
@@ -232,6 +243,19 @@ impl App {
             Setting::TabBarMode => {
                 if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
                     self.set_tab_bar_mode(choice);
+                }
+            }
+            Setting::EditorSurface | Setting::SidebarSurface => {
+                if let Some(&style) = plinth_config::SurfaceStyle::ALL.get(index) {
+                    let value = (style != plinth_config::SurfaceStyle::Theme).then_some(style);
+                    if setting == Setting::EditorSurface {
+                        self.config.ui_editor_surface = value;
+                    } else {
+                        self.config.ui_sidebar_surface = value;
+                    }
+                    self.save_config();
+                    self.relayout();
+                    self.request_redraw();
                 }
             }
             Setting::TabStyle => {

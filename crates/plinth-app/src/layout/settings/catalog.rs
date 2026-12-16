@@ -267,7 +267,11 @@ pub enum Setting {
     StatusBarAutoFade,
     /// 外观 → 排版：正文段落方向与块级 RTL 镜像。
     TextDirection,
-    /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
+    /// 主区域的表面样式。
+    EditorSurface,
+    /// 固定侧栏的表面样式。
+    SidebarSurface,
+    /// 工作区布局预设。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
@@ -502,6 +506,8 @@ pub enum Setting {
     WordCountUnit,
     /// 外观页：界面过渡与微交互动效开关。
     UiAnimations,
+    /// 外观页：独立动效偏好。
+    Motion(plinth_config::Motion),
     /// 外观页（macOS）：工作区侧栏、窗口外缘与设置分类栏的原生毛玻璃开关。
     SidebarVibrancy,
     /// 外观页（macOS）：透过主题底色显示的原生毛玻璃比例。
@@ -804,6 +810,12 @@ const TAB_BAR_MODE_LABELS: [Label; 2] = [
     || t!("settings-tab-bar-mode-always-short"),
 ];
 
+const SURFACE_LABELS: [Label; 3] = [
+    || t!("settings-surface-theme"),
+    || t!("settings-surface-flat"),
+    || t!("settings-surface-card"),
+];
+
 const TAB_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tab-style-joined"),
     || t!("settings-tab-style-pill"),
@@ -993,6 +1005,7 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::EditorSurface | Setting::SidebarSurface => Some(&SURFACE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),

@@ -507,9 +507,10 @@ impl App {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let animated = self.window.handle.is_some() && self.animations_on();
+        let animated =
+            self.window.handle.is_some() && self.motion_on(plinth_config::Motion::Reorder);
         #[cfg(target_arch = "wasm32")]
-        let animated = self.animations_on();
+        let animated = self.motion_on(plinth_config::Motion::Reorder);
         if !animated {
             self.terminal.strip.slides.retain(|s| s.id != id);
             return;

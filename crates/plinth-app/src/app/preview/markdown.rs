@@ -83,6 +83,8 @@ pub(crate) use images::ImageSlot;
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
     pub area: plinth_render::Rect,
+    /// 上次绘制正文时的视口。命中测试跟随已显示的内容，不能混入下一帧的位置。
+    pub(crate) drawn: crate::ui::ScrollViewport,
     /// 预览的文档；当前标签改变时重新开始。
     pub doc: Option<DocumentId>,
     /// 当前预览文档对应的路径（用于写作模式切回同一笔记时恢复滚动、属性折叠与排版缓存）。
@@ -352,6 +354,7 @@ impl Default for MarkdownPreview {
             table_selection: None,
             blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
+            drawn: Default::default(),
             height: 0.0,
             selection: None,
             focused: false,
@@ -634,6 +637,7 @@ impl MarkdownPreview {
         } else {
             self.memo = Default::default();
         }
+        self.drawn = Default::default();
         self.doc = doc;
         if self
             .pending_source_jump

@@ -26,7 +26,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     if area.w <= 0.0 || area.h <= 0.0 {
         return;
     }
-    let animate = app.animations_on();
+    let animate = app.motion_on(plinth_config::Motion::Reorder);
     let count = app.terminal.tabs.len();
     let step = TREE_ROW + LIST_GAP;
     let current = app.terminal.tab().map(|tab| (tab.id, count, area.h));

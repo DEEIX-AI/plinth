@@ -56,7 +56,7 @@ fn popover_card_rect(app: &App, area: Rect, span_start: usize, w: f32, h: f32) -
         .and_then(|laid| {
             let (cx, cy, ch) = laid.caret_point(span_start)?;
             let left = laid.column_bounds().0;
-            let origin_y = area.y - app.preview.markdown.scroll();
+            let origin_y = app.preview.markdown.drawn.screen_y(0.0);
             Some(Rect::new(left + cx, origin_y + cy, 1.0, ch))
         })
         .unwrap_or_else(|| Rect::new(area.x + area.w / 2.0, area.y + 24.0, 1.0, 20.0));

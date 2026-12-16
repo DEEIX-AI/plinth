@@ -54,23 +54,6 @@ pub(crate) enum ScrollTarget {
     Nothing,
 }
 
-impl ScrollTarget {
-    /// 是否为滚动后鼠标下方的行随之变化、需要重新判断悬停目标的列表。
-    fn moves_rows(self) -> bool {
-        matches!(
-            self,
-            Self::Picker
-                | Self::Tabs
-                | Self::Outline
-                | Self::Results
-                | Self::Tree
-                | Self::Library
-                | Self::Base(_)
-                | Self::TerminalStrip
-        )
-    }
-}
-
 impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的滚动目标。
     ///
@@ -253,9 +236,7 @@ impl App {
             | ScrollTarget::Outline
             | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
-        if target.moves_rows() {
-            self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
-        }
+        self.sync_scrolled_row(target);
         self.request_redraw();
     }
 
@@ -378,14 +359,7 @@ impl App {
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
-            ScrollTarget::Tree => {
-                if self.sidebar_flat_list() {
-                    self.flat_notes_max_scroll()
-                } else {
-                    let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-                    self.tree_max_scroll(rows)
-                }
-            }
+            ScrollTarget::Tree => self.sidebar_viewport().metrics().max_offset(),
             ScrollTarget::Library if self.library_shown() => {
                 let grid = crate::app::workspace::library::Grid::new(
                     self.layout.editor,

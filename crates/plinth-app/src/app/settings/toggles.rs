@@ -396,11 +396,24 @@ impl App {
         self.request_redraw();
     }
 
+    pub(crate) fn motion_is_default(&self) -> bool {
+        self.config.ui_animations.is_none() && self.config.ui_motion == Default::default()
+    }
+
+    pub(in crate::app) fn reset_motion_settings(&mut self) {
+        self.config.ui_animations = None;
+        self.config.ui_motion = Default::default();
+        self.settings.switch_slide = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 当主依赖开关处于冲突状态（如严格模式开启、数学公式或 Mermaid 总开关关闭）时弱化显示从属项。
     pub(crate) fn setting_dimmed(&self, setting: Setting) -> bool {
         match setting {
             #[cfg(target_os = "macos")]
             Setting::SidebarVibrancy => self.window.reduce_transparency,
+            Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
             | Setting::MarkdownExtSuperSub
@@ -435,6 +448,7 @@ impl App {
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::UiAnimations => self.animations_on(),
+            Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::MarkdownHideSyntax => self.markdown_hide_syntax(),
@@ -586,6 +600,12 @@ impl App {
                 self.config.ui_hide_markdown_extension = Some(on);
             }
             Setting::UiAnimations => self.config.ui_animations = Some(on),
+            Setting::Motion(effect) => {
+                if !self.animations_on() {
+                    return;
+                }
+                self.config.ui_motion.set(effect, Some(on));
+            }
             Setting::SidebarVibrancy => {
                 if self.setting_dimmed(setting) {
                     return;

@@ -492,3 +492,191 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     assert_eq!(app.editor.active().unwrap().selection, selection);
     assert_eq!(doc_text(&app), sample);
 }
+
+#[test]
+fn workspace_surfaces_switch_independently_and_restore_theme_geometry() {
+    use crate::layout::Setting;
+    let mut app = theme_reading_workspace("workspace-surfaces");
+    let original = (app.layout.card, app.layout.tree);
+    let selection = app.editor.active().unwrap().selection;
+    for (editor, sidebar, name) in [
+        (1, 1, "flat"),
+        (1, 2, "sidebar-card"),
+        (2, 2, "cards"),
+        (2, 1, "editor-card"),
+    ] {
+        app.set_segmented_choice(Setting::EditorSurface, editor);
+        app.set_segmented_choice(Setting::SidebarSurface, sidebar);
+        settle(&mut app);
+        shoot(&mut app, name);
+        assert_eq!(app.layout.card_radius > 0.0, editor == 2);
+        assert_eq!(app.sidebar_card().is_some(), sidebar == 2);
+        let side = app.sidebar_card().map_or(app.layout.sidebar, |(r, _)| r);
+        assert_eq!(app.layout.tree.x, side.x);
+        assert_eq!(app.layout.tree.right(), side.right());
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert_eq!(doc_text(&app), THEME_SAMPLE);
+    }
+    app.set_segmented_choice(Setting::SidebarSurface, 2);
+    let side = app.sidebar_card().unwrap().0;
+    app.set_sidebar_view(SidebarView::Search);
+    settle(&mut app);
+    assert_eq!(app.sidebar_card().unwrap().0, side);
+    assert_eq!(app.panel_rect().x, side.x);
+    assert_eq!(app.panel_rect().right(), side.right());
+    app.set_sidebar_view(SidebarView::Files);
+    app.set_segmented_choice(Setting::EditorSurface, 0);
+    app.set_segmented_choice(Setting::SidebarSurface, 0);
+    settle(&mut app);
+    assert_eq!((app.layout.card, app.layout.tree), original);
+}
+
+#[test]
+fn edge_pull_never_changes_the_saved_reading_position() {
+    use crate::app::ScrollTarget;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    let (mut app, dir) = live_doc("rubber-band", &"标题与正文\n\n".repeat(160));
+    let area = app.preview.markdown.area;
+    let (x, y) = super::point_of(&app, 1);
+    assert!(app.preview.markdown.max_scroll() > 0.0);
+    app.pointer.mouse = (area.x + area.w * 0.5, area.y + area.h * 0.5);
+    let pixel = |dy| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, dy));
+    app.config.ui_animations = Some(true);
+    app.on_wheel_event(pixel(160.0), TouchPhase::Started);
+    assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
+    app.config
+        .ui_motion
+        .set(plinth_config::Motion::ScrollBounce, Some(true));
+    app.on_wheel_event(pixel(160.0), TouchPhase::Started);
+    assert!(app.edge_offset(ScrollTarget::Markdown) > 0.0);
+    assert_eq!(app.edge_offset(ScrollTarget::Tree), 0.0);
+    paint(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    let moved = y + app.edge_offset(ScrollTarget::Markdown);
+    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    app.on_wheel_event(pixel(-280.0), TouchPhase::Moved);
+    assert!(app.preview.markdown.scroll() > 0.0);
+    // 新输入已经改变逻辑位置，下一帧提交前仍应命中屏幕上看到的字。
+    assert_eq!(app.preview.markdown.offset_at(x, moved), Some(1));
+    paint(&mut app);
+    assert_ne!(app.preview.markdown.offset_at(x, moved), Some(1));
+    assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
+    app.config.ui_animations = Some(false);
+    app.on_wheel_event(pixel(500.0), TouchPhase::Started);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert_eq!(app.edge_offset(ScrollTarget::Markdown), 0.0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn markdown_drag_released_before_paint_reaches_the_scrolled_edge() {
+    let (mut app, dir) = live_doc("drag-scroll-edge", &"abcdefghijk\n\n".repeat(100));
+    let (x, y) = super::point_of(&app, 1);
+    let bottom = app.preview.markdown.area.bottom();
+    let before = app.preview.markdown.source_at(x, bottom - 1.0).unwrap();
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.pointer.drag_scrolled_at = Some(Instant::now() - Duration::from_millis(100));
+    app.on_mouse_move(x, bottom + 500.0);
+    app.on_mouse_up(MouseButton::Left);
+    let selected = app.markdown_caret_source().unwrap();
+    paint_once(&mut app);
+    let after = app.preview.markdown.source_at(x, bottom - 1.0).unwrap();
+    assert!(after > before);
+    assert_eq!(selected, after);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sidebar_thumb_drag_and_elastic_rows_keep_distinct_hit_targets() {
+    use crate::layout::{Scrollbar, scrollbar_thumb};
+    use winit::event::TouchPhase;
+    let root = sample_folder("sidebar-scroll").join("沿岸观察");
+    std::fs::create_dir_all(&root).unwrap();
+    let names = [
+        "候鸟观察",
+        "冬季的海岛",
+        "沿岸航迹",
+        "旧港测绘",
+        "海风与潮汐",
+        "芦苇与水杉",
+        "灯塔修缮",
+        "观鸟路线",
+    ];
+    for i in 0..80 {
+        let name = names[i % names.len()];
+        std::fs::write(
+            root.join(format!("{i:02}  {name}.md")),
+            format!("# {name}\n"),
+        )
+        .unwrap();
+    }
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(false);
+    app.apply_theme(ThemeChoice::Light);
+    app.open_path(&root);
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.pointer.cursor_inside = true;
+    settle(&mut app);
+    let tree = app.layout.tree;
+    let x = tree.x + tree.w * 0.45;
+    let pixel = |dy| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy));
+    app.on_mouse_move(x, tree.y + 100.0);
+    app.on_wheel_event(pixel(-480.0), TouchPhase::Started);
+    let row = app.tree_row_at(tree.y + 100.0).unwrap();
+    assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+    app.cursor_left();
+    app.on_wheel_event(pixel(-20.0), TouchPhase::Moved);
+    assert_eq!(app.pointer.hover, Hover::None);
+    app.on_mouse_move(x, tree.y + 100.0);
+    shoot(&mut app, "tree-scroll");
+    let scroll = app.panels.tree.scroll;
+    assert!(scroll > 0.0);
+    let content = app.tree_content_height(app.editor.workspace.as_ref().unwrap().rows().len());
+    let thumb = scrollbar_thumb(tree, scroll, content).unwrap();
+    let mid = thumb.y + thumb.h / 2.0;
+    app.on_mouse_move(tree.right() - 5.0, mid);
+    shoot(&mut app, "tree-hover");
+    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Tree));
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, mid + 50.0);
+    assert!(app.panels.tree.scroll > scroll);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Tree,
+            ..
+        }
+    ));
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(
+        app.hover_at(app.layout.splitter.x + 1.0, mid),
+        Hover::Splitter
+    );
+    app.config.ui_animations = Some(true);
+    app.config
+        .ui_motion
+        .set(plinth_config::Motion::ScrollBounce, Some(true));
+    app.on_wheel_event(pixel(3000.0), TouchPhase::Started);
+    shoot(&mut app, "tree-pull");
+    let offset = app.edge_offset(ScrollTarget::Tree);
+    assert!(offset > app.tree_row_height());
+    assert_eq!(app.panels.tree.scroll, 0.0);
+    assert_eq!(app.tree_row_at(tree.y + offset * 0.5), None);
+    let y = tree.y + offset + app.tree_row_height() * 0.5;
+    assert_eq!(app.tree_row_at(y), Some(0));
+    // 两种视图共用侧栏，但不能继承对方的越界位置。
+    use crate::app::workspace::SidebarFileMode;
+    app.panels.sidebar.file_mode = SidebarFileMode::FlatList;
+    app.sync_flat_notes();
+    assert_eq!(app.flat_row_at(tree.y + 1.0), Some(0));
+    app.panels.sidebar.file_mode = SidebarFileMode::Tree;
+    let first = app.editor.workspace.as_ref().unwrap().rows()[0]
+        .path
+        .clone();
+    click(&mut app, (x, y));
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&first));
+    assert_eq!(app.edge_offset(ScrollTarget::Tree), 0.0);
+}

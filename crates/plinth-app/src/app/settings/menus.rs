@@ -177,6 +177,10 @@ impl App {
             Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
+            Setting::EditorSurface | Setting::SidebarSurface => setting
+                .segmented_labels()
+                .and_then(|labels| labels.get(self.segmented_index(setting)))
+                .map_or("", |label| label()),
             Setting::TabStyle => tab_style_label(self.effective_tab_style()),
             Setting::IconStyle => icon_style_label(self.effective_icon_style()),
             Setting::FileIconThemes => {

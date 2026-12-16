@@ -56,6 +56,8 @@ pub struct Config {
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
     pub ui_animations: Option<bool>,
+    /// 各类动效的独立偏好。关闭总开关时保留，重新开启后继续使用。
+    pub ui_motion: MotionPreferences,
     /// macOS 上是否为工作区侧栏、窗口外缘和设置侧栏启用原生毛玻璃效果。
     ///
     /// 默认开启。全屏或系统开启「降低透明度」时自动关闭，退出后恢复原有偏好。
@@ -66,6 +68,10 @@ pub struct Config {
     pub ui_persistent_tabs: Option<bool>,
     /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
     pub ui_layout_preset: Option<LayoutPreset>,
+    /// 主区域的表面样式。
+    pub ui_editor_surface: Option<SurfaceStyle>,
+    /// 固定侧栏的表面样式。
+    pub ui_sidebar_surface: Option<SurfaceStyle>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
     /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。

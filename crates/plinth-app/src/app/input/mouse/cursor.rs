@@ -1,6 +1,7 @@
 //! 悬停目标映射、每帧悬停刷新与系统鼠标指针样式更新。
 
 use super::*;
+use crate::app::ScrollTarget;
 
 impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
@@ -49,25 +50,7 @@ impl App {
             {
                 Hover::PickerPart(part)
             }
-            Target::Picker => {
-                if self.overlays.picker.folder_dropdown_open {
-                    return Hover::None;
-                }
-                let parts = crate::app::workspace::picker::picker_parts(self, l.picker);
-                if parts.list.contains(x, y) {
-                    let scroll = if self.overlays.picker.notebook.is_some() {
-                        crate::layout::drawn_scroll(self.overlays.picker.scroll)
-                    } else {
-                        self.overlays.picker.scroll
-                    };
-                    parts
-                        .row_at(y, scroll)
-                        .filter(|&i| i < self.overlays.picker.hits.len())
-                        .map_or(Hover::None, Hover::PickerRow)
-                } else {
-                    Hover::None
-                }
-            }
+            Target::Picker => self.picker_row_hover(x, y),
             Target::TreeMore => Hover::TreeMore,
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
@@ -140,16 +123,70 @@ impl App {
         }
     }
 
-    /// 窗口坐标 (`x`, `y`)（逻辑像素）是否位于文件树中显示不全的文件名
-    /// 向右展开、覆盖到编辑区上方的区域内。
+    fn picker_row_hover(&self, x: f32, y: f32) -> Hover {
+        let picker = &self.overlays.picker;
+        if picker.folder_dropdown_open {
+            return Hover::None;
+        }
+        let parts = crate::app::workspace::picker::picker_parts(self, self.layout.picker);
+        if !parts.list.contains(x, y) {
+            return Hover::None;
+        }
+        let scroll = if picker.notebook.is_some() {
+            crate::layout::drawn_scroll(picker.scroll)
+        } else {
+            picker.scroll
+        };
+        parts
+            .row_at(y, scroll)
+            .filter(|&i| i < picker.hits.len())
+            .map_or(Hover::None, Hover::PickerRow)
+    }
+
+    /// 滚动时先让已有的行高亮跟上内容。依赖绘制结果的按钮、徽标等交给帧末的
+    /// [`Self::refresh_hover`] 统一命中，避免在旧布局上再查一次整个窗口。
+    pub(in crate::app) fn sync_scrolled_row(&mut self, target: ScrollTarget) {
+        use crate::app::workspace::notebook::SidebarTarget;
+        if !self.can_refresh_hover() {
+            return;
+        }
+        let (x, y) = self.pointer.mouse;
+        let next = match (target, self.pointer.hover) {
+            (
+                ScrollTarget::Tree,
+                Hover::TreeRow(i) | Hover::CloudBadge(i) | Hover::TreeRowAction(i, _),
+            ) => {
+                let row = self.tree_row_at(y);
+                if row == Some(i) {
+                    return;
+                }
+                row.map_or(Hover::None, Hover::TreeRow)
+            }
+            (ScrollTarget::Tree, Hover::NotebookNav(SidebarTarget::FlatRow(_))) => {
+                self.flat_row_at(y).map_or(Hover::None, |i| {
+                    Hover::NotebookNav(SidebarTarget::FlatRow(i))
+                })
+            }
+            (ScrollTarget::Results, Hover::Result(_) | Hover::RowAction(..)) => {
+                self.panel_hover_at(x, y).unwrap_or(Hover::None)
+            }
+            (ScrollTarget::Picker, Hover::PickerRow(_)) => self.picker_row_hover(x, y),
+            _ => return,
+        };
+        self.set_hover(next);
+    }
+
+    fn can_refresh_hover(&self) -> bool {
+        self.pointer.cursor_inside && !self.settings.open && self.overlays.form_dialog.is_none()
+    }
+
     /// 按鼠标当前位置重新判断悬停目标和指针样式；每绘制完一帧调用一次。
     ///
     /// 悬停通常只在鼠标移动时判断。界面因按键而变化（`Esc` 关闭面板、提示条到时消失、输入使
     /// 文字滚动）而鼠标未动时，原悬停目标可能已不存在或已换成其他部件；不重新判断时，下次打开
     /// 面板会高亮上次的行。判断依据刚绘制完的一帧记录的各矩形；悬停变化时再绘制一帧后即稳定。
     pub(in crate::app) fn refresh_hover(&mut self) {
-        if !self.pointer.cursor_inside || self.settings.open || self.overlays.form_dialog.is_some()
-        {
+        if !self.can_refresh_hover() {
             return;
         }
         let (x, y) = self.pointer.mouse;
@@ -267,6 +304,7 @@ impl App {
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
                     | SettingsPart::StatusBarReset
+                    | SettingsPart::MotionReset
                     | SettingsPart::StatusBarChip(_)
                     | SettingsPart::Action(_)
                     | SettingsPart::FontMenu(_)
@@ -457,6 +495,7 @@ impl App {
                 | Hover::DocAction(_)
                 | Hover::Crumb(_)
                 | Hover::Status(_)
+                | Hover::Scrollbar(Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline)
                 | Hover::TreeRowAction(..)
                 | Hover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,

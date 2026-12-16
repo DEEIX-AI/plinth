@@ -524,8 +524,7 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
     let mut covered: Vec<Rect> = Vec::new();
     if let Some(laid) = app.preview.markdown.session.layout.as_ref() {
         let (left, _) = laid.column_bounds();
-        let max = (app.preview.markdown.height - area.h).max(0.0);
-        let scroll = app.preview.markdown.scroll().min(max);
+        let scroll = app.preview.markdown.drawn.visual_offset();
         let origin_y = laid.origin_y(area.y, scroll);
         // 每条诊断投影都要遍历排版块。只投影视口附近的标记，避免长文每帧做全篇交叉扫描。
         if let Some(range) = visible_mark_range(laid, origin_y, area) {

@@ -156,14 +156,11 @@ pub(super) fn draw_post_overlays(
 
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
-    let content = app.preview.markdown.height;
-    crate::view::draw_scrollbar(
+    crate::view::draw_viewport_scrollbar(
         app,
         frame,
         ScrollArea::Markdown,
         owner,
-        area,
-        scroll,
-        content,
+        app.preview.markdown.drawn,
     );
 }

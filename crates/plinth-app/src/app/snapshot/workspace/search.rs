@@ -5,6 +5,57 @@ use super::*;
 use crate::keymap::Action;
 
 #[test]
+fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
+    use crate::layout::{Scrollbar, scrollbar_thumb};
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.set_sidebar(true);
+    app.set_sidebar_view(SidebarView::Search);
+    app.relayout();
+    let panel = &mut app.panels.global;
+    panel.notebook_cards = true;
+    panel.engine.results = (0..60)
+        .map(|i| {
+            let relative = if i % 2 == 0 {
+                format!("notes/{i}.md")
+            } else {
+                format!("{i}.md")
+            };
+            plinth_editor::FileResult {
+                path: relative.clone().into(),
+                relative,
+                matches: vec![],
+                open_document: None,
+                lossy: false,
+            }
+        })
+        .collect();
+    panel.rebuild_rows();
+    let list = app.panel_parts().results;
+    let content = app.panels.global.content_height;
+    let max = content - list.h;
+    let before = max * 0.61;
+    app.panels.global.scroll = before;
+    let thumb = scrollbar_thumb(list, before, content).unwrap();
+    let x = thumb.x + thumb.w * 0.5;
+    let y = thumb.y + thumb.h * 0.3;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(
+        app.pointer.drag,
+        Drag::Scrollbar {
+            bar: Scrollbar::Panel,
+            ..
+        }
+    ));
+    assert!((app.panels.global.scroll - before).abs() < 0.01);
+    app.on_mouse_move(x, list.bottom());
+    assert!((app.panels.global.scroll - max).abs() < 0.01);
+    app.on_mouse_up(MouseButton::Left);
+}
+
+#[test]
 fn global_search_finds_opens_and_replaces() {
     let dir = search_folder("global");
     let mut app = app_with(&dir, false);

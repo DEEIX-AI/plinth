@@ -28,6 +28,55 @@ fn appearance_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
+    use plinth_config::Motion;
+    let (mut plinth, main, key, path) = appearance_windows("motion-settings");
+    let settings = plinth.app(key);
+    let layout = settings.settings_layout();
+    let top = layout.row(Setting::UiAnimations).unwrap().row.y;
+    settings.settings.scroll = (top - layout.body.y - 44.0).clamp(0.0, layout.max_scroll());
+    paint_once(settings);
+    let bounce = Setting::Motion(Motion::ScrollBounce);
+    assert!(Setting::found("回弹", settings.settings_modules()).contains(&bounce));
+    assert!(!settings.switch_on(bounce));
+    assert!(!settings.switch_on(Setting::Motion(Motion::CaretGlide)));
+    assert!(settings.switch_on(Setting::Motion(Motion::Reorder)));
+    assert!(settings.switch_on(Setting::Motion(Motion::TableDrag)));
+
+    let table = Setting::Motion(Motion::TableDrag);
+    let (x, y) = settings_point(settings, SettingsPart::Preview(table));
+    settings.on_mouse_move(x, y);
+    settings.dismiss_hover_preview();
+    shoot(settings, "motion-settings");
+    click_part(settings, SettingsPart::Preview(table));
+    settings.settings.preview.as_mut().unwrap().fixed_ms = Some(905);
+    shoot(settings, "motion-preview");
+    settings.close_writing_preview();
+    assert!(settings.switch_on(table));
+
+    click_part(settings, SettingsPart::Switch(bounce));
+    click_part(settings, SettingsPart::Switch(table));
+    for enabled in [true, false, true] {
+        if plinth.app(key).animations_on() != enabled {
+            click_part(plinth.app(key), SettingsPart::Switch(Setting::UiAnimations));
+        }
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(key).setting_dimmed(bounce), !enabled);
+        assert_eq!(plinth.app(main).motion_on(Motion::ScrollBounce), enabled);
+        assert_eq!(plinth.app(main).motion_on(Motion::Reorder), enabled);
+        assert!(!plinth.app(main).motion_on(Motion::TableDrag));
+        let saved = Config::load_from(&path).0.ui_motion;
+        assert!(saved.enabled(Motion::ScrollBounce));
+        assert!(!saved.enabled(Motion::TableDrag));
+    }
+    click_part(plinth.app(key), SettingsPart::MotionReset);
+    plinth.settle_for_test();
+    assert!(plinth.app(main).motion_is_default());
+    assert_eq!(Config::load_from(&path).0.ui_animations, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn settings_file_icons_are_searchable_persistent_and_synced() {
     use plinth_config::FileIcons;
     let (mut plinth, main, key, path) = appearance_windows("settings-file-icons");
@@ -1587,6 +1636,27 @@ fn font_library_online_is_browsable_offline() {
         app.filtered_catalog_indices().len(),
         plinth_render::installed_fonts().len()
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
+    use plinth_config::SurfaceStyle::{Card, Flat};
+    let (mut plinth, main, key, path) = appearance_windows("settings-surfaces");
+    let settings = plinth.app(key);
+    let layout = settings.settings_layout();
+    settings.settings.scroll =
+        (layout.row(Setting::EditorSurface).unwrap().row.y - layout.body.y - 72.0)
+            .clamp(0.0, layout.max_scroll());
+    paint_once(settings);
+    click_part(settings, SettingsPart::Segment(Setting::EditorSurface, 1));
+    click_part(settings, SettingsPart::Segment(Setting::SidebarSurface, 2));
+    shoot(settings, "settings-surfaces");
+    plinth.settle_for_test();
+    for config in [&plinth.app(main).config, &Config::load_from(&path).0] {
+        assert_eq!(config.ui_editor_surface, Some(Flat));
+        assert_eq!(config.ui_sidebar_surface, Some(Card));
+    }
 }
 
 #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
