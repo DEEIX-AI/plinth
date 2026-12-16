@@ -5,7 +5,10 @@ use crate::layout::PreviewExample;
 use std::ops::Range;
 
 use plinth_core::LineEnding;
-use plinth_richtext::{CjkInsertOptions, input_rules, plan_cjk_insert_rule};
+use plinth_richtext::{
+    CjkInsertOptions, CopyPayload, ParagraphKind, clipboard, commands, input_rules,
+    plan_cjk_insert_rule,
+};
 use ropey::Rope;
 
 const TITLE_DELAY: Duration = Duration::from_millis(350);
@@ -43,7 +46,54 @@ pub(crate) struct Stroke {
 pub(crate) struct MarkdownSample {
     pub source: &'static str,
     pub code: bool,
+    pub preserve_breaks: bool,
     pub layout: Option<SampleLayout>,
+}
+
+/// 只规划剪贴板数据。粘贴示例以富文本复制产生的 HTML 作为输入。
+#[derive(Debug)]
+pub(crate) struct ClipboardSample {
+    pub source: &'static str,
+    pub copy: bool,
+    pub key: String,
+    pub markdown: String,
+}
+
+impl ClipboardSample {
+    fn new(source: &'static str, copy: bool) -> Self {
+        let markdown = Self::convert(source, copy).unwrap_or_else(|| source.to_owned());
+        Self {
+            source,
+            copy,
+            key: shortcut(if copy { 'c' } else { 'v' }),
+            markdown,
+        }
+    }
+
+    fn convert(source: &str, copy: bool) -> Option<String> {
+        let rope = Rope::from_str(source);
+        let selection = Selection {
+            anchor: 0,
+            head: rope.len_chars(),
+        };
+        let payload = clipboard::plan_copy(
+            &rope,
+            selection,
+            None,
+            false,
+            None,
+            copy,
+            plinth_editor::COPY_LIMIT,
+        );
+        match payload {
+            Some(CopyPayload::Plain(text)) if copy => Some(text),
+            Some(CopyPayload::Formatted { html, .. }) if !copy => {
+                clipboard::prose_spot(&Rope::new(), Selection::point(0), None, false)
+                    .and_then(|spot| clipboard::plan_paste_html(&spot, &html, true, true))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl MarkdownSample {
@@ -52,6 +102,23 @@ impl MarkdownSample {
     /// 开头保留上下文，只逐字补完末尾。返回已输入的原文和下次变化的时刻。
     pub fn typing(&self, ms: u64) -> (&str, u64) {
         const START: u64 = 250;
+        // 先停在第一行末尾，单独显示一次回车，再输入第二行。中英文共用相同的节奏。
+        if self.preserve_breaks
+            && let Some((first, second)) = self.source.split_once('\n')
+        {
+            if ms < 500 {
+                return (first, 500);
+            }
+            let step = 800 / second.chars().count().clamp(1, 800) as u64;
+            let typed = ms.saturating_sub(680) / step;
+            if let Some((end, _)) = second.char_indices().nth(typed as usize) {
+                return (
+                    &self.source[..first.len() + 1 + end],
+                    680 + (typed + 1) * step,
+                );
+            }
+            return (self.source, Self::REVEAL_MS);
+        }
         let (tail, step) = if self.code { (19, 75) } else { (10, 95) };
         let total = self.source.chars().count();
         let remaining = total.saturating_sub(1).min(tail);
@@ -93,6 +160,8 @@ impl std::fmt::Debug for MarkdownSample {
 #[derive(Debug)]
 pub(crate) enum Scene {
     Markdown(MarkdownSample),
+    Clipboard(ClipboardSample),
+    Link,
     Toolbar,
     Task,
     Typing(Vec<Stroke>),
@@ -136,6 +205,11 @@ impl WritingPreview {
         {
             PreviewExample::Focus => Scene::Focus { paragraph },
             PreviewExample::Typewriter => Scene::Typewriter,
+            PreviewExample::Clipboard(source) => Scene::Clipboard(ClipboardSample::new(
+                source,
+                setting == Setting::MarkdownCopyAsMarkdown,
+            )),
+            PreviewExample::Link => Scene::Link,
             PreviewExample::Keys {
                 initial,
                 input,
@@ -145,6 +219,7 @@ impl WritingPreview {
                 Scene::Markdown(MarkdownSample {
                     source,
                     code: matches!(example, PreviewExample::Code(_)),
+                    preserve_breaks: setting == Setting::MarkdownPreserveLineBreaks,
                     layout: None,
                 })
             }
@@ -167,7 +242,7 @@ impl WritingPreview {
         match &self.scene {
             Scene::Typing(keys) => keys.last().unwrap().at + 1460,
             Scene::Markdown(_) => 3680,
-            Scene::Toolbar => 3720,
+            Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
             Scene::Task => 3080,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
         }
@@ -193,6 +268,15 @@ impl WritingPreview {
         let duration = self.duration();
         let t = elapsed % duration;
         let fade = duration - FADE_OUT;
+        let steps = |times: &[u64]| {
+            let i = times.partition_point(|&start| start <= t) - 1;
+            (
+                i,
+                t - times[i],
+                times.get(i + 1).copied().unwrap_or(fade),
+                if i == 0 { 0 } else { GLIDE_MS },
+            )
+        };
         let (index, age, next, motion_end) = match &self.scene {
             Scene::Typing(keys) => {
                 let i = keys.partition_point(|key| key.at <= t) - 1;
@@ -215,20 +299,10 @@ impl WritingPreview {
                     (1, t - MarkdownSample::REVEAL_MS, fade, motion)
                 }
             }
-            Scene::Toolbar | Scene::Task => {
-                let times: &[u64] = if matches!(&self.scene, Scene::Toolbar) {
-                    &[0, 450, 1000, 1930]
-                } else {
-                    &[0, 800]
-                };
-                let i = times.partition_point(|&start| start <= t) - 1;
-                (
-                    i,
-                    t - times[i],
-                    times.get(i + 1).copied().unwrap_or(fade),
-                    if i == 0 { 0 } else { GLIDE_MS },
-                )
-            }
+            Scene::Toolbar => steps(&[0, 450, 1000, 1930]),
+            Scene::Task => steps(&[0, 800]),
+            Scene::Clipboard(_) => steps(&[0, 450, 1140, 1410]),
+            Scene::Link => steps(&[0, 450, 1140, 1410, 2010, 2210]),
             Scene::Typewriter | Scene::Focus { .. } => {
                 let line = (t / LINE_MS).min(3);
                 let motion = if line == 0 { 0 } else { GLIDE_MS };
@@ -434,6 +508,19 @@ impl App {
     }
 }
 
+fn shortcut(c: char) -> String {
+    use crate::keymap::{KeyCode, Mods, Os, Stroke};
+    Stroke {
+        key: KeyCode::Char(c),
+        mods: if Os::CURRENT == Os::Mac {
+            Mods::META
+        } else {
+            Mods::CTRL
+        },
+    }
+    .label(Os::CURRENT)
+}
+
 /// 始终演示功能开启后的效果。逐键重放在临时 Rope 上，不需要打开文档或修改配置。
 fn script(setting: Setting, source: &str, sequence: &str, start: u64) -> Vec<Stroke> {
     let mut rope = Rope::from_str(source);
@@ -447,6 +534,36 @@ fn script(setting: Setting, source: &str, sequence: &str, start: u64) -> Vec<Str
         misspelling: None,
     }];
     let mut at = start;
+    if matches!(
+        setting,
+        Setting::NewDocDefaultH1 | Setting::HeadingShortcutsTypora
+    ) {
+        let key = if setting == Setting::NewDocDefaultH1 {
+            rope.insert(0, "# ");
+            caret = 2;
+            'n'
+        } else {
+            let plan = commands::plan_paragraph_kind(
+                &rope,
+                Selection::point(caret),
+                ParagraphKind::Heading(2),
+                false,
+            );
+            rope.remove(plan.replace.clone());
+            rope.insert(plan.replace.start, &plan.insert);
+            caret = plan.selection.head;
+            '2'
+        };
+        keys.push(Stroke {
+            at,
+            text: rope.to_string(),
+            caret,
+            key: shortcut(key),
+            changed: None,
+            misspelling: None,
+        });
+        at += 750;
+    }
     let prefix = (setting == Setting::CjkShortcuts).then_some(' ');
     for ch in prefix.into_iter().chain(sequence.chars()) {
         let sel = Selection::point(caret);
@@ -590,6 +707,33 @@ mod tests {
     }
 
     #[test]
+    fn writing_preview_converts_rich_text_and_places_the_heading_caret() {
+        for source in [
+            "带上**相机**",
+            "Pack **film**",
+            t!("settings-demo-clipboard"),
+        ] {
+            for copy in [true, false] {
+                assert_eq!(
+                    ClipboardSample::convert(source, copy).as_deref(),
+                    Some(source)
+                );
+            }
+        }
+        let new = script(Setting::NewDocDefaultH1);
+        assert_eq!((new[1].text.as_str(), new[1].caret), ("# ", 2));
+        let heading = script(Setting::HeadingShortcutsTypora);
+        for (keys, prefix) in [(new, "# "), (heading, "## ")] {
+            let last = keys.last().unwrap();
+            assert_eq!(
+                last.text,
+                format!("{prefix}{}", t!("settings-demo-heading-word"))
+            );
+            assert_eq!(last.caret, last.text.chars().count());
+        }
+    }
+
+    #[test]
     fn writing_preview_replays_punctuation_and_spelling() {
         let quotes = script(Setting::MarkdownSmartQuotes);
         assert_eq!(quotes[1].text, "Say “”");
@@ -635,6 +779,8 @@ mod tests {
             MarkdownExtEmoji,
             MarkdownExtAutolink,
             MarkdownExtCallouts,
+            MarkdownMathEnabled,
+            MarkdownPreserveLineBreaks,
             MarkdownMathSingleDollar,
             MarkdownMathLatexDelimiters,
         ] {
@@ -652,7 +798,18 @@ mod tests {
             }
             assert_eq!(page.typing(ms - 1).0, page.source);
             assert_eq!(p.moment(false).glide(), 1.0);
+            if setting == MarkdownPreserveLineBreaks {
+                assert!(page.preserve_breaks);
+                let first = page.source.split_once('\n').unwrap().0;
+                assert_eq!(page.typing(0).0, first);
+                assert_eq!(page.typing(500).0, format!("{first}\n"));
+                continue;
+            }
             let parsed = parse(page.source);
+            if setting == MarkdownMathEnabled {
+                assert!(matches!(parsed.blocks.as_slice(), [Block::Math(..)]));
+                continue;
+            }
             if setting == MarkdownExtCallouts {
                 assert!(matches!(
                     parsed.blocks.as_slice(),

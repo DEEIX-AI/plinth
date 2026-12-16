@@ -219,7 +219,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         app.open_settings_page(Some(SettingsPage::Editor));
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
-        for (page, count) in [(SettingsPage::Editor, 15), (SettingsPage::Markdown, 14)] {
+        for (page, count) in [(SettingsPage::Editor, 19), (SettingsPage::Markdown, 18)] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
             let examples: Vec<_> = layout
@@ -235,13 +235,17 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 let at = match setting {
                     Setting::MarkdownAutoPair => 1800,
                     Setting::MarkdownTabEscape => 1010,
+                    Setting::NewDocDefaultH1 => 940,
+                    Setting::HeadingShortcutsTypora => 1520,
                     Setting::AutoSpaceCjk => 2250,
                     Setting::CjkShortcuts => 2580,
                     Setting::MarkdownSmartQuotes | Setting::AutoPairCjk | Setting::CornerQuotes => {
                         1640
                     }
                     Setting::MarkdownSmartDashes | Setting::MarkdownTextReplacements => 1900,
-                    Setting::MarkdownFocus | Setting::MarkdownTypewriter => 3160,
+                    Setting::MarkdownFocus
+                    | Setting::MarkdownTypewriter
+                    | Setting::MarkdownTypewriterSyncFocus => 3160,
                     _ => 2470,
                 };
                 let preview = app.settings.preview.as_mut().unwrap();
@@ -275,6 +279,42 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         assert!(app.editor.active().is_none());
         app.settings_show_page(SettingsPage::Appearance);
         assert!(app.settings_layout().status_preview.is_some());
+    }
+}
+
+#[test]
+fn writing_preview_link_and_clipboard_gestures_stay_in_the_sample() {
+    use Setting::*;
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Editor));
+    for setting in [
+        MarkdownCopyAsMarkdown,
+        MarkdownPasteHtmlAsMarkdown,
+        MarkdownLinkClick,
+    ] {
+        let before = app.config.clone();
+        show(&mut app, setting);
+        for ms in [850, 1200, 2300] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("writing-{setting:?}-{ms}"));
+        }
+        assert_eq!(app.config, before);
+        if setting == MarkdownLinkClick {
+            app.config.markdown_hide_syntax = Some(true);
+            shoot(&mut app, "writing-link-hidden");
+            app.config.markdown_link_click = Some(plinth_config::LinkClickBehavior::Open);
+            shoot(&mut app, "writing-link-note");
+            assert!(app.preview.markdown.link_popover.is_none());
+        }
+        assert!(app.editor.active().is_none());
+        app.cursor_left();
     }
 }
 
@@ -435,7 +475,7 @@ fn writing_preview_uses_group_order_only_when_both_sides_fit() {
         (MarkdownAutoPair, space - 1.0, true),
         (MarkdownTabEscape, h - row_h - space, true),
         (MarkdownTabEscape, h - row_h - space + 1.0, false),
-        // 打字机模式后还有一个无预览的普通设置，且其浮层比输入演示高。
+        // 打字机模式不是组末项，且其浮层比输入演示高。
         (MarkdownTypewriter, 200.0, false),
         (MarkdownTypewriter, 150.0, true),
     ] {

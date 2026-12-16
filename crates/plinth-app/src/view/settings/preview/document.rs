@@ -22,6 +22,8 @@ pub(super) fn prepare(
     }
     let parsed = if page.code {
         parse(&format!("```js\n{}\n```", page.source))
+    } else if page.preserve_breaks {
+        plinth_preview::markdown::parse_with_line_breaks(page.source, true)
     } else {
         parse(page.source)
     };
@@ -98,6 +100,16 @@ pub(super) fn markdown(
                 );
                 if lines.peek().is_none() {
                     caret(app, frame, x, center(row).1, size + 4.0, clip);
+                } else if page.preserve_breaks {
+                    label(
+                        frame,
+                        app,
+                        size,
+                        (x + 6.0, row),
+                        "↵",
+                        app.palette.accent,
+                        clip,
+                    );
                 }
                 row.y += h;
             }
@@ -173,6 +185,15 @@ fn code(
     });
 }
 
+pub(super) fn emphasis(sample: &str) -> (&str, &str, &str) {
+    let mut pieces = sample.splitn(3, "**");
+    (
+        pieces.next().unwrap_or(""),
+        pieces.next().unwrap_or(""),
+        pieces.next().unwrap_or(""),
+    )
+}
+
 pub(super) fn selection(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
     let p = &app.palette;
     let size = app.fonts.ui + 2.0;
@@ -180,13 +201,7 @@ pub(super) fn selection(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment
     let metrics = frame.metrics(font, size);
     let row = Rect::new(card.x + 16.0, card.bottom() - 49.0, card.w - 32.0, 28.0);
     let baseline = baseline_in(row, metrics.ascent, metrics.descent);
-    let sample = t!("settings-demo-selection");
-    let mut pieces = sample.splitn(3, "**");
-    let (a, word, b) = (
-        pieces.next().unwrap_or(""),
-        pieces.next().unwrap_or(""),
-        pieces.next().unwrap_or(""),
-    );
+    let (a, word, b) = emphasis(t!("settings-demo-selection"));
     let selected = match m.index {
         0 => 0.0,
         1 => m.glide(),

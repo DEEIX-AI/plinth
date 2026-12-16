@@ -14,6 +14,8 @@ pub(crate) enum PreviewExample {
     },
     Markdown(&'static str),
     Code(&'static str),
+    Clipboard(&'static str),
+    Link,
     Toolbar,
     Task,
     Focus,
@@ -44,10 +46,17 @@ impl Setting {
             Self::CornerQuotes => keys("她说：", "“明天见”", 490),
             Self::SpellCheck | Self::SpellAutoCorrect => keys("Hello ", "wrold!", 430),
             Self::MarkdownFocus => Focus,
-            Self::MarkdownTypewriter => Typewriter,
+            Self::MarkdownTypewriter | Self::MarkdownTypewriterSyncFocus => Typewriter,
+            Self::MarkdownCopyAsMarkdown | Self::MarkdownPasteHtmlAsMarkdown => {
+                Clipboard(t!("settings-demo-clipboard"))
+            }
+            Self::MarkdownLinkClick => Link,
+            Self::NewDocDefaultH1 => keys("", t!("settings-demo-heading-word"), 480),
+            Self::HeadingShortcutsTypora => keys(t!("settings-demo-heading-word"), "", 800),
             Self::SelectionToolbar => Toolbar,
             Self::MarkdownTaskStrikethrough => Task,
             Self::MarkdownHideSyntax => Markdown(t!("settings-demo-hide-syntax")),
+            Self::MarkdownPreserveLineBreaks => Markdown(t!("settings-demo-line-break")),
             Self::MarkdownExtHighlight => Markdown(t!("settings-demo-highlight")),
             Self::MarkdownExtSuperSub => Markdown("H~2~O   ·   x^2^ + y^2^"),
             Self::MarkdownExtWikiLinks => Markdown(t!("settings-demo-wiki")),
@@ -59,6 +68,7 @@ impl Setting {
             Self::MarkdownExtEmoji => Markdown(t!("settings-demo-emoji")),
             Self::MarkdownExtAutolink => Markdown("https://example.com"),
             Self::MarkdownExtCallouts => Markdown(t!("settings-demo-callout")),
+            Self::MarkdownMathEnabled => Markdown("$$\nA = \\frac{b \\cdot h}{2}\n$$"),
             Self::MarkdownMathSingleDollar => Markdown("$E = mc^2$"),
             Self::MarkdownMathLatexDelimiters => Markdown(r"\(a^2 + b^2 = c^2\)"),
             _ => return None,
@@ -131,9 +141,10 @@ impl SettingsLayout {
             Setting::MarkdownExtCallouts => 144.0,
             Setting::MarkdownExtFootnotes | Setting::MarkdownCodeWordWrap => 124.0,
             Setting::MarkdownExtToc | Setting::MarkdownCodeLineNumbers => 148.0,
-            Setting::MarkdownTaskStrikethrough => 104.0,
+            Setting::MarkdownTaskStrikethrough | Setting::MarkdownPreserveLineBreaks => 104.0,
+            Setting::MarkdownMathEnabled | Setting::MarkdownLinkClick => 120.0,
             Setting::MarkdownFocus => 146.0,
-            Setting::MarkdownTypewriter => 154.0,
+            Setting::MarkdownTypewriter | Setting::MarkdownTypewriterSyncFocus => 154.0,
             _ => 82.0,
         };
         // 顶部固定标题不算可用空间。两边都够时尽量向组外展开，

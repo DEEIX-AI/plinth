@@ -1,5 +1,6 @@
 //! 写作设置的按需预览。只投影示例缓冲区，不读取或改动编辑器中的文档。
 
+mod actions;
 mod document;
 use super::*;
 use crate::app::settings::preview::{Moment, Scene, Stroke};
@@ -133,12 +134,20 @@ fn draw_panel(
     }
     let moment = d.moment(app.animations_on());
     match &d.scene {
+        Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
+        Scene::Link => actions::link(app, frame, card, &moment),
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
         Scene::Toolbar => document::selection(app, frame, card, &moment),
         Scene::Task => document::tasks(app, frame, card, &moment),
         Scene::Markdown(page) => document::markdown(app, frame, card, page, &moment),
-        Scene::Focus { paragraph } => draw_prose(app, frame, card, &moment, Some(*paragraph)),
-        Scene::Typewriter => draw_prose(app, frame, card, &moment, None),
+        Scene::Focus { paragraph } => {
+            draw_prose(app, frame, card, &moment, false, Some(*paragraph))
+        }
+        Scene::Typewriter => {
+            let focus = (d.setting == Setting::MarkdownTypewriterSyncFocus)
+                .then(|| app.config.markdown_focus_mode() != plinth_config::FocusMode::Sentence);
+            draw_prose(app, frame, card, &moment, true, focus);
+        }
     }
 }
 
@@ -151,6 +160,21 @@ fn caret(app: &App, frame: &mut Frame<'_>, x: f32, cy: f32, h: f32, clip: Rect) 
     );
 }
 
+fn input_well(app: &App, frame: &mut Frame<'_>, card: Rect) -> Rect {
+    let p = &app.palette;
+    let cy = center(card).1;
+    let well = Rect::new(card.x + 18.0, cy - 20.0, (card.w - 98.0).max(0.0), 40.0);
+    let border = widgets::card_border(p);
+    let bg = super::super::controls::over(p.editor_bg, p.text.alpha(0.025));
+    frame.rounded(well, bg, 8.0);
+    frame.stroke_rounded(well, 8.0, StrokeStyle::new(1.0), border, card);
+    well.inset(9.0, 1.0)
+}
+
+fn press_depth(age: u64) -> f32 {
+    (1.0 - age as f32 / 205.0).max(0.0).powi(2)
+}
+
 /// 输入区和按键槽位置固定，循环淡出时只淡出文字和按键，避免外框闪烁。
 fn draw_input(
     app: &App,
@@ -160,15 +184,9 @@ fn draw_input(
     keys: &[Stroke],
     m: &Moment,
 ) {
-    let p = &app.palette;
     let stroke = &keys[m.index];
     let cy = center(card).1;
-    let well = Rect::new(card.x + 18.0, cy - 20.0, (card.w - 98.0).max(0.0), 40.0);
-    let border = widgets::card_border(p);
-    let bg = super::super::controls::over(p.editor_bg, p.text.alpha(0.025));
-    frame.rounded(well, bg, 8.0);
-    frame.stroke_rounded(well, 8.0, StrokeStyle::new(1.0), border, card);
-    let clip = well.inset(9.0, 1.0);
+    let clip = input_well(app, frame, card);
     frame.with_opacity(m.opacity, |frame| {
         let size = app.fonts.ui + 2.0;
         let markup = matches!(
@@ -176,6 +194,8 @@ fn draw_input(
             Setting::MarkdownAutoPair
                 | Setting::MarkdownTabEscape
                 | Setting::CjkShortcuts
+                | Setting::NewDocDefaultH1
+                | Setting::HeadingShortcutsTypora
                 | Setting::AutoSpaceCjk
         );
         let end = if markup {
@@ -209,7 +229,7 @@ fn draw_input(
             frame,
             x,
             cy,
-            size + if stroke.text.starts_with("# ") {
+            size + if stroke.text.starts_with('#') {
                 8.0
             } else {
                 4.0
@@ -225,7 +245,7 @@ fn draw_input(
         let press = if m.index == 0 {
             0.0
         } else {
-            (1.0 - m.age as f32 / 205.0).max(0.0).powi(2)
+            press_depth(m.age)
         };
         draw_keycap(app, frame, key, press, card);
     });
@@ -297,8 +317,14 @@ fn text_line(
         .char_indices()
         .nth(key.caret)
         .map_or(text.len(), |(i, _)| i);
-    let heading = text.starts_with("# ");
-    let size = if heading { size + 3.0 } else { size };
+    let (prefix, size) = if text.starts_with("# ") {
+        ("# ", size + 3.0)
+    } else if text.starts_with("## ") {
+        ("## ", size + 2.0)
+    } else {
+        ("", size)
+    };
+    let heading = !prefix.is_empty();
     let body = if heading {
         FontKind::Heading
     } else if text.is_ascii() {
@@ -337,8 +363,8 @@ fn text_line(
             }
             offset += len;
         } else if heading && offset == 0 {
-            x = frame.text(FontKind::Mono, size, x, baseline, "# ", p.accent, clip);
-            offset += 2;
+            x = frame.text(FontKind::Mono, size, x, baseline, prefix, p.accent, clip);
+            offset += prefix.len();
         } else if !heading && !text.is_ascii() && rest.starts_with(' ') {
             // 自动添加的间距短暂亮起，不把空格画成正文字符。
             let w = frame.measure(body, size, " ").max(6.0);
@@ -405,7 +431,14 @@ fn draw_keycap(app: &App, frame: &mut Frame<'_>, key: &str, press: f32, card: Re
 }
 
 /// 聚焦时纸面静止，打字机模式则让文字经过视口中线。
-fn draw_prose(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment, focus: Option<bool>) {
+fn draw_prose(
+    app: &App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    m: &Moment,
+    scrolling: bool,
+    focus: Option<bool>,
+) {
     use plinth_richtext::session::{ScrollFollow, follow_caret_scroll};
     let lines = [
         t!("settings-demo-line-1"),
@@ -419,20 +452,16 @@ fn draw_prose(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment, focus: O
     ];
     let p = &app.palette;
     let clip = card.inset(20.0, 12.0);
-    let h = if focus.is_some() {
+    let h = if !scrolling {
         (clip.h - 10.0) / 4.0
     } else {
         clip.h / 5.0
     };
     let size = app.fonts.ui + 1.5;
     let metrics = frame.metrics(FontKind::Body, size);
-    let active = if focus.is_some() {
-        m.index
-    } else {
-        m.index + 2
-    };
+    let active = if !scrolling { m.index } else { m.index + 2 };
     let mut scroll = 0.0;
-    if focus.is_none() {
+    if scrolling {
         for line in 2..=active {
             match follow_caret_scroll(line as f32 * h, h, scroll, clip.h, true, true) {
                 Some(ScrollFollow::Glide(to)) if line == active => {
@@ -445,10 +474,10 @@ fn draw_prose(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment, focus: O
     }
     for (i, line) in lines
         .iter()
-        .take(if focus.is_some() { 4 } else { lines.len() })
+        .take(if scrolling { lines.len() } else { 4 })
         .enumerate()
     {
-        let gap = if focus.is_some() && i >= 2 { 10.0 } else { 0.0 };
+        let gap = if !scrolling && i >= 2 { 10.0 } else { 0.0 };
         let row = Rect::new(
             clip.x + 4.0,
             clip.y + i as f32 * h + gap - scroll,
@@ -466,11 +495,16 @@ fn draw_prose(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment, focus: O
                     0.32
                 }
             };
-            let prev = opacity(active.saturating_sub(1));
+            let prev = opacity(if m.index == 0 { active } else { active - 1 });
             prev + (opacity(active) - prev) * m.glide()
         } else {
+            1.0
+        };
+        let edge = if scrolling {
             let distance = (center(row).1 - center(clip).1).abs() / h;
             (1.0 - (distance - 1.0).max(0.0) * 0.64).max(0.0)
+        } else {
+            1.0
         };
         let end = frame.text(
             FontKind::Body,
@@ -478,7 +512,7 @@ fn draw_prose(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment, focus: O
             row.x,
             baseline_in(row, metrics.ascent, metrics.descent),
             line,
-            p.text.alpha(alpha * m.opacity),
+            p.text.alpha(alpha * edge * m.opacity),
             clip,
         );
         if i == active {

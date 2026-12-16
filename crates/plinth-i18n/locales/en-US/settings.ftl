@@ -810,6 +810,10 @@ settings-markdown-tab-escape = Tab Escapes Formatting
 settings-markdown-tab-escape-desc = Press Tab to jump past closing formatting marks or pairs
 settings-demo-key-space = Space
 settings-demo-heading-word = Field notes
+settings-demo-clipboard = Pack **film**
+settings-demo-link = Trip list
+settings-demo-line-break = A sea breeze.
+    The lighthouse glows.
 settings-demo-hide-syntax = A **quiet** evening
 settings-demo-highlight = Bring an ==umbrella==
 settings-demo-wiki = See [[Packing list]]

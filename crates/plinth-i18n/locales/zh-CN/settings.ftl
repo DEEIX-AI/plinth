@@ -806,6 +806,10 @@ settings-markdown-tab-escape = Tab 跳出行内格式
 settings-markdown-tab-escape-desc = 按 Tab / Shift+Tab 跳出加粗、代码、公式或配对符号
 settings-demo-key-space = 空格
 settings-demo-heading-word = 旅行手记
+settings-demo-clipboard = 带上**相机**
+settings-demo-link = 旅行待办
+settings-demo-line-break = 海风吹过，
+    灯塔亮了。
 settings-demo-hide-syntax = 窗外的**月光**
 settings-demo-highlight = 记得带上==雨伞==
 settings-demo-wiki = 参见 [[旅行清单]]
