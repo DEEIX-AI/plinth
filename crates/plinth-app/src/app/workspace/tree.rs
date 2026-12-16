@@ -267,11 +267,6 @@ impl App {
         self.update_state(|state| state.panel_width = Some(width));
     }
 
-    /// 当前场景是否允许在文档内显示 Markdown 大纲。
-    pub(in crate::app) fn outline_view_available(&self) -> bool {
-        self.markdown_outline_eligible()
-    }
-
     /// 记录侧栏的默认视图偏好（大纲或目录），供后续新窗口与再次打开文件时沿用。
     pub(in crate::app) fn remember_sidebar_outline(&mut self, outline: bool) {
         if self.state.sidebar_outline != outline {
@@ -454,7 +449,7 @@ impl App {
         {
             self.panels.sidebar.visible = open;
             self.panels.sidebar.motion = None;
-            if open && self.state.sidebar_outline && self.outline_view_available() {
+            if open && self.state.sidebar_outline && self.markdown_outline_eligible() {
                 self.restore_sidebar_view();
             }
             return;

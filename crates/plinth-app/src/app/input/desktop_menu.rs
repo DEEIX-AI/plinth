@@ -38,6 +38,7 @@ impl App {
             && match action {
                 Undo | Redo | Cut | Copy | Paste | SelectAll if modal => field,
                 _ if modal => false,
+                ShowOutline => self.outline_view_available(),
                 MarkdownTableInsertRowAbove
                 | MarkdownTableInsertRowBelow
                 | MarkdownTableInsertColLeft
@@ -155,7 +156,7 @@ impl App {
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
             ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
-            ShowOutline => self.panels.outline.pinned && self.markdown_outline_eligible(),
+            ShowOutline => self.panels.outline.pinned && self.outline_view_available(),
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.config.line_numbers.unwrap_or(true),
