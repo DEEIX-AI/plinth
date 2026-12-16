@@ -10,12 +10,14 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> · 简体中文 · <a href="https://plinthwrite.vercel.app/zh">官网</a>
+  <a href="./README.md">English</a> · 简体中文 · <a href="https://plinthwrite.com/zh">官网</a>
 </p>
 
 <p align="center">
-  <a href="https://plinthwrite.vercel.app/zh">产品官网</a> ·
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">全部版本下载</a>
+  <a href="https://plinthwrite.com/zh">产品官网</a> ·
+  <a href="https://docs.plinthwrite.com/zh/docs">使用文档</a> ·
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">全部版本下载</a> ·
+  <a href="mailto:contact@plinthwrite.com">联系我们</a>
 </p>
 
 <p align="center">
