@@ -895,7 +895,11 @@ settings-font-sample-ui = Workspace · Notes and files 0123
 settings-font-sample-code = let x = 0x1F; // Editor O0 l1I
 settings-font-sample-hint = Faded text uses fallback
 settings-font-reset = Reset
-settings-font-chain-empty = No custom font is set — following the active theme. Pick a font below to add.
+settings-font-filter-any = Any
+settings-font-chain-count = { $count } selected
+settings-font-chain-manage = Manage order
+settings-font-chain-collapse = Collapse
+settings-font-chain-empty = Using theme fonts. Click a family to add it in order, or click again to remove it.
 settings-font-chain-full = Fallback chain supports up to { $max } fonts
 settings-font-search-placeholder = Search font name or path (Return to add)
 settings-font-catalog-empty = No matching installed fonts

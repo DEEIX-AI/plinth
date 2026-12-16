@@ -8,7 +8,6 @@ use super::widgets;
 use crate::app::Focus;
 use crate::app::settings::{FontFilter, missing_count};
 use crate::icons::Direction;
-use crate::layout::fonts::FONT_CATALOG_ROW_H;
 use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
 
 pub(super) fn draw(
@@ -19,9 +18,18 @@ pub(super) fn draw(
 ) -> Option<Rect> {
     let chain = app.active_font_chain();
     let clip = sub.scroll_body;
-    let mut caret = frame.within(clip, |frame| {
-        draw_chain_section(app, frame, sub, &chain, clip);
-        draw_catalog_section(app, frame, sub, clip)
+    let caret = frame.within(sub.body, |frame| {
+        draw_chain_summary(app, frame, sub, &chain);
+        let caret = draw_catalog_section(app, frame, sub, sub.body);
+        frame.within(clip, |frame| {
+            if !sub.chain_rows.is_empty() {
+                draw_chain_section(app, frame, sub, &chain, clip);
+            }
+            if let Some(state) = app.settings.font_subpage() {
+                draw_catalog_rows(app, frame, sub, state, clip);
+            }
+        });
+        caret
     });
 
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
@@ -35,8 +43,57 @@ pub(super) fn draw(
         let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
         frame.rounded(thumb, color, 2.0);
     }
-    caret = caret.filter(|r| r.bottom() >= clip.y && r.y <= clip.bottom());
-    caret
+    caret.filter(|r| r.bottom() >= sub.body.y && r.y <= sub.body.bottom())
+}
+
+fn draw_chain_summary(app: &App, frame: &mut Frame<'_>, sub: &FontSubpageLayout, chain: &[String]) {
+    let p = &app.palette;
+    let rect = sub.chain_summary;
+    let clip = sub.body;
+    let left = rect.x + 6.0;
+    if chain.is_empty() {
+        let hint = truncate_end(
+            frame,
+            t!("settings-font-chain-empty"),
+            app.fonts.ui_small,
+            rect.w - 12.0,
+        );
+        ui_text_small(frame, app, left, rect, &hint, p.text_muted, clip);
+        return;
+    }
+    let expanded = !sub.chain_rows.is_empty();
+    let hovered = widgets::hovered_rect(app, rect, clip, None);
+    let colors = p.controls().ghost.resolve(true, hovered, false);
+    frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
+    let action = if expanded {
+        t!("settings-font-chain-collapse")
+    } else {
+        t!("settings-font-chain-manage")
+    };
+    let right = rect.right() - 22.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, action);
+    let caption = t!("settings-font-chain-count", count = chain.len().to_string());
+    let x = ui_text_small(frame, app, left, rect, &caption, p.text_muted, clip) + 10.0;
+    let joined = chain.join("  →  ");
+    let summary = truncate_end(
+        frame,
+        &joined,
+        app.fonts.ui_small,
+        (right - x - 12.0).max(0.0),
+    );
+    ui_text_small(frame, app, x, rect, &summary, colors.foreground, clip);
+    ui_text_small(frame, app, right, rect, action, colors.foreground, clip);
+    icons::chevron(
+        frame,
+        (rect.right() - 10.0, center(rect).1),
+        6.0,
+        if expanded {
+            Direction::Up
+        } else {
+            Direction::Down
+        },
+        colors.foreground,
+        clip,
+    );
 }
 
 fn draw_chain_section(
@@ -47,38 +104,7 @@ fn draw_chain_section(
     clip: Rect,
 ) {
     let p = &app.palette;
-    if chain.is_empty() {
-        if let Some(hint_rect) = sub.empty_hint
-            && hint_rect.bottom() >= clip.y
-            && hint_rect.y <= clip.bottom()
-        {
-            let msg = truncate_end(
-                frame,
-                t!("settings-font-chain-empty"),
-                app.fonts.ui,
-                hint_rect.w,
-            );
-            ui_text(
-                frame,
-                app,
-                hint_rect.x,
-                hint_rect,
-                &msg,
-                widgets::desc_color(p),
-                clip,
-            );
-        }
-        return;
-    }
-
-    widgets::card_surface(frame, p, sub.chain_card, clip);
-    let inner_r = (SETTINGS_CARD_RADIUS - 1.0).max(0.0);
-    frame.rect_corners(
-        sub.chain_preview.inset(1.0, 0.0),
-        widgets::canvas_bg(p),
-        [inner_r, inner_r, 0.0, 0.0],
-        clip,
-    );
+    frame.rect_clipped(sub.chain_card, widgets::canvas_bg(p), 0.0, clip);
     let divider = widgets::row_divider(p);
     for &sep in &sub.chain_separators {
         frame.rect_clipped(sep, divider, 0.0, clip);
@@ -279,7 +305,12 @@ fn draw_catalog_section(
     let caret = sample_caret.or(caret);
     let state = app.settings.font_subpage()?;
     draw_catalog_controls(app, frame, sub, state, clip);
-    draw_catalog_rows(app, frame, sub, state, clip);
+    frame.rect_clipped(
+        sub.catalog_toolbar_sep,
+        widgets::row_divider(&app.palette),
+        0.0,
+        clip,
+    );
     caret
 }
 
@@ -294,7 +325,7 @@ fn draw_catalog_controls(
     let filters = &state.filters;
     for &(facet, rect) in &sub.facet_rects {
         let selection = filters.selected(facet);
-        let expanded = filters.expanded == Some(facet);
+        let expanded = app.font_facet_open(facet);
         let label = selection.map_or_else(|| facet.label(), FontFilter::label);
         draw_filter(
             app,
@@ -360,18 +391,12 @@ fn draw_catalog_rows(
 ) {
     let p = &app.palette;
     let divider = widgets::row_divider(p);
-    frame.rect_clipped(sub.catalog_toolbar_sep, divider, 0.0, clip);
     for &sep in &sub.catalog_separators {
         frame.rect_clipped(sep, divider, 0.0, clip);
     }
 
     if sub.catalog_rows.is_empty() {
-        let empty = Rect::new(
-            sub.catalog_card.x + SETTINGS_INSET,
-            sub.catalog_toolbar_sep.bottom(),
-            (sub.catalog_card.w - SETTINGS_INSET * 2.0).max(0.0),
-            FONT_CATALOG_ROW_H,
-        );
+        let empty = sub.empty_row;
         let msg = truncate_end(
             frame,
             t!("settings-font-catalog-empty"),
@@ -482,15 +507,19 @@ fn draw_catalog_rows(
         let size = app.fonts.ui + 3.0;
         let metrics = frame.metrics(FontKind::Ui, size);
         let baseline = baseline_in(specimen, metrics.ascent, metrics.descent);
-        let mut area = specimen;
-        if hovered {
-            area.w -= 26.0;
-            let point = (specimen.right() - 8.0, center(specimen).1);
-            if rank.is_some() {
-                icons::close(frame, point, 8.0, p.text_muted, clip);
-            } else {
-                icons::plus(frame, point, 10.0, p.text_muted, clip);
-            }
+        // 始终为操作图标保留空间，悬停时样文字宽不变。
+        let area = Rect::new(
+            specimen.x,
+            specimen.y,
+            (specimen.w - 26.0).max(0.0),
+            specimen.h,
+        );
+        let point = (specimen.right() - 8.0, center(specimen).1);
+        let ink = if hovered { p.text } else { p.text_muted };
+        match (rank, hovered) {
+            (Some(_), true) => icons::close(frame, point, 8.0, ink, clip),
+            (Some(_), false) => icons::check(frame, point, 4.5, ink, clip),
+            (None, _) => icons::plus(frame, point, 9.0, ink, clip),
         }
         frame.text_family_with_fallback(
             &family.name,
@@ -567,12 +596,18 @@ fn draw_filter(
         .filter_button(active)
         .resolve(true, hovered, false);
     frame.rect_clipped(rect, colors.background, RADIUS_ROW, clip);
+    let trailing = if direction.is_some() { 18.0 } else { 8.0 };
+    let room = (rect.w - trailing - 6.0).max(0.0);
+    let shown = truncate_end(frame, label, app.fonts.ui_small, room);
+    let x = rect.x
+        + 6.0
+        + ((room - frame.measure(FontKind::Ui, app.fonts.ui_small, &shown)) / 2.0).max(0.0);
     ui_text_small(
         frame,
         app,
-        rect.x + 10.0,
+        x,
         rect,
-        label,
+        &shown,
         colors.foreground,
         rect.intersect(clip),
     );

@@ -130,7 +130,6 @@ impl FontFilter {
 #[derive(Debug, Default)]
 pub struct FontFilters {
     selected: Vec<FontFilter>,
-    pub expanded: Option<FontFacet>,
 }
 
 impl FontFilters {
@@ -150,7 +149,6 @@ impl FontFilters {
     }
 
     pub fn toggle(&mut self, filter: FontFilter) {
-        self.expanded = None;
         if filter == FontFilter::All {
             self.selected.clear();
         } else if self.active(filter) {

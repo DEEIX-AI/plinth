@@ -735,11 +735,8 @@ impl App {
 
         if let Some(sub) = self.settings.font_subpage() {
             match &event.logical_key {
-                Key::Named(NamedKey::Escape) if sub.filters.expanded.is_some() => {
-                    if let Some(sub) = self.settings.font_subpage_mut() {
-                        sub.filters.expanded = None;
-                    }
-                    self.request_redraw();
+                Key::Named(NamedKey::Escape) if sub.chain_return_scroll.is_some() => {
+                    self.font_subpage_toggle_chain()
                 }
                 Key::Named(NamedKey::Tab) => self.font_subpage_focus_search(),
                 Key::Named(NamedKey::Escape | NamedKey::Backspace) => {

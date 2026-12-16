@@ -359,6 +359,11 @@ impl App {
                     self.set_file_tree_sort_order(choice);
                 }
             }
+            MenuTarget::FontFacet(facet) => {
+                if let MenuCommand::FontFacet(_, value) = command {
+                    self.font_subpage_choose(facet, value);
+                }
+            }
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),

@@ -891,7 +891,11 @@ settings-font-sample-ui = 数字花园 · Workspace 0123
 settings-font-sample-code = let x = 0x1F; // 编辑器 O0 l1I
 settings-font-sample-hint = 灰色字由后备字体补齐
 settings-font-reset = 恢复默认
-settings-font-chain-empty = 当前未指定自定义字体，默认跟随当前主题。点选下方字库即可按序添加。
+settings-font-filter-any = 不限
+settings-font-chain-count = 已选 { $count } 款
+settings-font-chain-manage = 管理顺序
+settings-font-chain-collapse = 收起
+settings-font-chain-empty = 跟随主题 · 点选下方字体按顺序添加，再次点选可移除
 settings-font-chain-full = 降级链最多支持 { $max } 项
 settings-font-search-placeholder = 搜索字体名称或路径（回车添加）
 settings-font-catalog-empty = 没有找到匹配的已安装字体

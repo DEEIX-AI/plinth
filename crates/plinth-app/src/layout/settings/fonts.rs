@@ -10,7 +10,7 @@ pub const FONT_CHAIN_PREVIEW_H: f32 = 44.0;
 pub const FONT_CHAIN_ROW_H: f32 = 42.0;
 /// 已安装字库目录中每一行的高度（逻辑像素）。
 pub const FONT_CATALOG_ROW_H: f32 = 68.0;
-const EMPTY_HINT_H: f32 = 28.0;
+const SUMMARY_H: f32 = 28.0;
 const TOOLBAR_PAD: f32 = 12.0;
 const TOOLBAR_GAP: f32 = 10.0;
 const CUSTOM_ERR_H: f32 = 18.0;
@@ -30,10 +30,13 @@ pub struct FontChainRowLayout {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FontSubpageLayout {
     pub setting: Setting,
-    /// 可滚动正文区域。
+    /// 固定区和列表共同的裁切边界。
+    pub body: Rect,
+    /// 仅列表接受滚动位移和滚动条命中。
     pub scroll_body: Rect,
-    /// 未指定自定义字体时的极简提示行。
-    pub empty_hint: Option<Rect>,
+    pub chain_summary: Rect,
+    pub has_chain: bool,
+    pub empty_row: Rect,
     /// 已配置降级链时顶部卡片（含实时效果预览行与有序降级链）。
     pub chain_card: Rect,
     pub chain_preview: Rect,
@@ -72,29 +75,81 @@ impl FontSubpageLayout {
         let refresh_w = measure(t!("settings-font-refresh"));
         let x = body.x + SETTINGS_PAD;
         let group_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
-        let scroll_body = body;
-
-        let drawn = super::super::drawn_scroll(scroll);
-        let mut y = scroll_body.y + 4.0 - drawn;
         let sep_x = x + SETTINGS_INSET;
         let sep_w = (group_w - SETTINGS_INSET * 2.0).max(0.0);
+        let has_chain = chain_len > 0;
+        let chain_summary = Rect::new(x, body.y + 2.0, group_w, SUMMARY_H);
+        let mut y = chain_summary.bottom() + 6.0;
+        let catalog_top = y;
+        let toolbar_y = y + TOOLBAR_PAD;
+        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
+        let refresh = Rect::new(
+            x + group_w - TOOLBAR_PAD - refresh_box_w,
+            toolbar_y,
+            refresh_box_w,
+            SETTINGS_CONTROL_H,
+        );
+        let search_x = x + TOOLBAR_PAD;
+        let search_w = (refresh.x - TOOLBAR_GAP - search_x).max(80.0);
+        let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
+        let search_clear =
+            (!state.search.text().is_empty()).then(|| search_clear_button(search, search.right()));
+        let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
+        let sample = Rect::new(search_x, search.bottom() + 8.0, width, SETTINGS_CONTROL_H);
+        let sample_clear =
+            (!state.sample.text().is_empty()).then(|| search_clear_button(sample, sample.right()));
+        y = sample.bottom() + 10.0;
+        let filters = &state.filters;
+        // 下拉项始终由本机菜单或应用的浮层承载。六个触发按钮等分整行，
+        // 窗口过窄时稳定地分成两行，不随当前选中的文案来回换行。
+        let gap = FilterLine::GAP;
+        let columns = if width >= 438.0 { 6 } else { 3 };
+        let cell = ((width + gap) / columns as f32 - gap).max(0.0);
+        let mut facet_rects = Vec::new();
+        for (i, facet) in FontFacet::ALL.into_iter().enumerate() {
+            if i > 0 && i % columns == 0 {
+                y += FilterLine::HEIGHT + gap;
+            }
+            let left = search_x + (i % columns) as f32 * (cell + gap);
+            facet_rects.push((facet, Rect::new(left, y, cell, FilterLine::HEIGHT)));
+        }
+        let mut line = FilterLine::new(search_x, y + FilterLine::HEIGHT + gap, width);
+        let mut filter_rects = Vec::new();
+        for filter in [
+            FontFilter::Recommended,
+            FontFilter::Complete,
+            FontFilter::All,
+        ] {
+            if filter != FontFilter::All || !filters.is_empty() {
+                filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
+            }
+        }
+        let result = t!(
+            "settings-font-results",
+            count = catalog_indices.len().to_string()
+        );
+        let count = line.right_aligned(measure(&result) + 4.0);
+        y = count.bottom() + 10.0;
+        let custom_error_rect = if state.custom_error.is_some() {
+            let err = Rect::new(x + SETTINGS_INSET, y - 4.0, sep_w, CUSTOM_ERR_H);
+            y += CUSTOM_ERR_H;
+            Some(err)
+        } else {
+            None
+        };
 
-        let mut empty_hint = None;
+        let catalog_toolbar_sep = Rect::new(x + 1.0, y, (group_w - 2.0).max(0.0), 1.0);
+        let top = catalog_toolbar_sep.bottom();
+        let scroll_body = Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.0));
+        let drawn = super::super::drawn_scroll(scroll);
+        y = top - drawn;
         let mut chain_card = Rect::default();
         let mut chain_preview = Rect::default();
         let mut reset_button = Rect::default();
         let mut chain_rows = Vec::with_capacity(chain_len);
         let mut chain_separators = Vec::new();
 
-        if chain_len == 0 {
-            empty_hint = Some(Rect::new(
-                x + 4.0,
-                y,
-                (group_w - 8.0).max(0.0),
-                EMPTY_HINT_H,
-            ));
-            y += EMPTY_HINT_H + 8.0;
-        } else {
+        if has_chain && state.chain_return_scroll.is_some() {
             let chain_top = y;
             chain_preview = Rect::new(x, y, group_w, FONT_CHAIN_PREVIEW_H);
             let reset_w_box = (reset_w + 20.0).clamp(68.0, 132.0);
@@ -130,72 +185,10 @@ impl FontSubpageLayout {
                 y += FONT_CHAIN_ROW_H;
             }
             chain_card = Rect::new(x, chain_top, group_w, (y - chain_top).max(0.0));
-            y += 14.0;
+            y += 6.0;
         }
 
-        let catalog_top = y;
-        let toolbar_y = y + TOOLBAR_PAD;
-        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
-        let refresh = Rect::new(
-            x + group_w - TOOLBAR_PAD - refresh_box_w,
-            toolbar_y,
-            refresh_box_w,
-            SETTINGS_CONTROL_H,
-        );
-        let search_x = x + TOOLBAR_PAD;
-        let search_w = (refresh.x - TOOLBAR_GAP - search_x).max(80.0);
-        let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
-        let search_clear =
-            (!state.search.text().is_empty()).then(|| search_clear_button(search, search.right()));
-        let width = (group_w - TOOLBAR_PAD * 2.0).max(0.0);
-        let sample = Rect::new(search_x, search.bottom() + 8.0, width, SETTINGS_CONTROL_H);
-        let sample_clear =
-            (!state.sample.text().is_empty()).then(|| search_clear_button(sample, sample.right()));
-        y = sample.bottom() + 10.0;
-        let filters = &state.filters;
-        let mut facet_rects = Vec::new();
-        let mut filter_rects = Vec::new();
-        // 依据实际翻译和已选值换行，绘制与点击始终共享同一组坐标。
-        let mut line = FilterLine::new(search_x, y, width);
-        for facet in FontFacet::ALL {
-            let label = filters
-                .selected(facet)
-                .map_or_else(|| facet.label(), FontFilter::label);
-            facet_rects.push((facet, line.next(measure(label) + 32.0)));
-        }
-        if let Some(facet) = filters.expanded {
-            line.new_row();
-            for &choice in facet.options() {
-                filter_rects.push((choice, line.next(measure(choice.label()) + 20.0)));
-            }
-        }
-        line.new_row();
-        for filter in [
-            FontFilter::Recommended,
-            FontFilter::Complete,
-            FontFilter::All,
-        ] {
-            if filter != FontFilter::All || !filters.is_empty() {
-                filter_rects.push((filter, line.next(measure(filter.label()) + 20.0)));
-            }
-        }
-        let result = t!(
-            "settings-font-results",
-            count = catalog_indices.len().to_string()
-        );
-        let count = line.right_aligned(measure(&result) + 4.0);
-        y = count.bottom() + 10.0;
-        let custom_error_rect = if state.custom_error.is_some() {
-            let err = Rect::new(x + SETTINGS_INSET, y - 4.0, sep_w, CUSTOM_ERR_H);
-            y += CUSTOM_ERR_H;
-            Some(err)
-        } else {
-            None
-        };
-
-        let catalog_toolbar_sep = Rect::new(x + 1.0, y, (group_w - 2.0).max(0.0), 1.0);
-        y += 1.0;
-
+        let empty_row = Rect::new(sep_x, y, sep_w, FONT_CATALOG_ROW_H);
         let mut catalog_rows = Vec::with_capacity(catalog_indices.len());
         let mut catalog_separators = Vec::new();
         if catalog_indices.is_empty() {
@@ -209,13 +202,22 @@ impl FontSubpageLayout {
                 y += FONT_CATALOG_ROW_H;
             }
         }
-        let catalog_card = Rect::new(x, catalog_top, group_w, (y - catalog_top).max(0.0));
-        let content_h = (y + drawn - scroll_body.y + SETTINGS_BOTTOM).max(0.0);
+        let end = y + drawn;
+        let catalog_card = Rect::new(
+            x,
+            catalog_top,
+            group_w,
+            (end.min(body.bottom()) - catalog_top).max(0.0),
+        );
+        let content_h = (end - scroll_body.y + SETTINGS_BOTTOM).max(0.0);
 
         Self {
             setting,
+            body,
             scroll_body,
-            empty_hint,
+            chain_summary,
+            has_chain,
+            empty_row,
             chain_card,
             chain_preview,
             reset_button,
@@ -243,27 +245,11 @@ impl FontSubpageLayout {
     }
 
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        if !self.scroll_body.contains(x, y) {
+        if !self.body.contains(x, y) {
             return None;
         }
-        if !self.chain_rows.is_empty() && self.reset_button.contains(x, y) {
-            return Some(SettingsPart::FontChainReset);
-        }
-        let len = self.chain_rows.len();
-        for (i, row) in self.chain_rows.iter().enumerate() {
-            if !row.row.contains(x, y) {
-                continue;
-            }
-            if row.remove.contains(x, y) {
-                return Some(SettingsPart::FontChainRemove(i));
-            }
-            if i > 0 && row.up.contains(x, y) {
-                return Some(SettingsPart::FontChainUp(i));
-            }
-            if i + 1 < len && row.down.contains(x, y) {
-                return Some(SettingsPart::FontChainDown(i));
-            }
-            return None;
+        if self.has_chain && self.chain_summary.contains(x, y) {
+            return Some(SettingsPart::FontChainToggle);
         }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::FontCatalogSearchClear);
@@ -285,6 +271,28 @@ impl FontSubpageLayout {
         }
         if let Some(&(filter, _)) = self.filter_rects.iter().find(|(_, r)| r.contains(x, y)) {
             return Some(SettingsPart::FontCatalogFilter(filter));
+        }
+        if !self.scroll_body.contains(x, y) {
+            return None;
+        }
+        if !self.chain_rows.is_empty() && self.reset_button.contains(x, y) {
+            return Some(SettingsPart::FontChainReset);
+        }
+        let len = self.chain_rows.len();
+        for (i, row) in self.chain_rows.iter().enumerate() {
+            if !row.row.contains(x, y) {
+                continue;
+            }
+            if row.remove.contains(x, y) {
+                return Some(SettingsPart::FontChainRemove(i));
+            }
+            if i > 0 && row.up.contains(x, y) {
+                return Some(SettingsPart::FontChainUp(i));
+            }
+            if i + 1 < len && row.down.contains(x, y) {
+                return Some(SettingsPart::FontChainDown(i));
+            }
+            return None;
         }
         if let Some(&(installed_idx, _)) = self.catalog_rows.iter().find(|(_, r)| r.contains(x, y))
         {

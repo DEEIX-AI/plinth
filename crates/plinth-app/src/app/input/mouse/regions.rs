@@ -104,6 +104,7 @@ impl App {
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();
             }
+            Some(SettingsPart::FontChainToggle) => self.font_subpage_toggle_chain(),
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),

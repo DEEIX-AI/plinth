@@ -376,6 +376,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let rect = match part {
         SettingsPart::Close => layout.close,
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
+        SettingsPart::FontChainToggle => layout.font_subpage_layout.as_ref().unwrap().chain_summary,
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
         SettingsPart::FontChainUp(i) => {

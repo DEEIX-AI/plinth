@@ -1296,6 +1296,8 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     let fonts = plinth_render::installed_fonts();
     assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
     shoot(&mut app, "font-library");
+    let font_layout = |app: &App| app.settings_layout().font_subpage_layout.unwrap();
+    let initial = font_layout(&app);
     use winit::keyboard::{Key, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
     let press = |app: &mut App, key| {
         app.on_key_press(
@@ -1318,6 +1320,17 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
         assert_eq!(app.settings.scroll, 0.0);
         press(&mut app, NamedKey::PageDown);
         assert!(app.settings.scroll > 0.0);
+        let scrolled = font_layout(&app);
+        assert_eq!(initial.search, scrolled.search);
+        assert_eq!(initial.sample, scrolled.sample);
+        assert_eq!(initial.facet_rects, scrolled.facet_rects);
+        assert_eq!(initial.filter_rects, scrolled.filter_rects);
+        assert!(scrolled.catalog_rows[0].1.y < initial.catalog_rows[0].1.y);
+        assert_eq!(
+            scrolled.part_at(scrolled.search.x + 5.0, scrolled.search.y + 5.0),
+            Some(SettingsPart::FontCatalogSearch)
+        );
+        shoot(&mut app, "font-scrolled");
         press(&mut app, NamedKey::PageUp);
         assert_eq!(app.settings.scroll, 0.0);
     }
@@ -1328,8 +1341,14 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     press(&mut app, NamedKey::Enter);
     assert_eq!(app.focus, Focus::Settings);
     click_part(&mut app, Facet(FontFacet::Language));
+    assert!(app.font_facet_open(FontFacet::Language));
+    assert_eq!(initial.catalog_rows, font_layout(&app).catalog_rows);
+    assert!(app.menu_checked(MenuCommand::FontFacet(FontFacet::Language, None)));
     shoot(&mut app, "font-languages");
-    click_part(&mut app, Filter(FontFilter::Simplified));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Language,
+        Some(FontFilter::Simplified),
+    ));
     assert!(
         app.settings
             .font_subpage()
@@ -1338,7 +1357,10 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .contains("简")
     );
     click_part(&mut app, Facet(FontFacet::Shape));
-    click_part(&mut app, Filter(FontFilter::Serif));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Shape,
+        Some(FontFilter::Serif),
+    ));
     let subset = app.filtered_catalog_indices();
     assert!(
         subset
@@ -1361,12 +1383,28 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
             .collect::<Vec<_>>()
     );
     shoot(&mut app, "font-comparison");
+    click_part(&mut app, Facet(FontFacet::Shape));
+    assert!(app.menu_checked(MenuCommand::FontFacet(
+        FontFacet::Shape,
+        Some(FontFilter::Serif)
+    )));
+    app.run_menu_command(MenuCommand::FontFacet(FontFacet::Shape, None));
+    let filters = &app.settings.font_subpage().unwrap().filters;
+    assert!(!filters.active(FontFilter::Serif));
+    assert!(filters.active(FontFilter::Simplified) && filters.active(FontFilter::Complete));
+    click_part(&mut app, Facet(FontFacet::Style));
+    press(&mut app, NamedKey::Escape);
+    assert!(app.overlays.context_menu.is_none());
+    assert!(app.settings.font_subpage().is_some());
     click_part(&mut app, Filter(FontFilter::All));
     assert_eq!(app.settings.font_subpage().unwrap().specimen(), text);
     assert_eq!(app.filtered_catalog_indices().len(), fonts.len());
     click_part(&mut app, SettingsPart::FontSampleClear);
     click_part(&mut app, Facet(FontFacet::Style));
-    click_part(&mut app, Filter(FontFilter::Pixel));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Style,
+        Some(FontFilter::Pixel),
+    ));
     shoot(&mut app, "font-pixel");
     let pixel = app.filtered_catalog_indices();
     for name in ["Zpix", "Silver"] {
@@ -1398,10 +1436,17 @@ fn font_library_filters_and_sample_are_independent_of_the_fallback_chain() {
     click_part(&mut app, Filter(FontFilter::Recommended));
     click_part(&mut app, Facet(FontFacet::Usage));
     shoot(&mut app, "font-code");
-    click_part(&mut app, Filter(FontFilter::Code));
+    app.run_menu_command(MenuCommand::FontFacet(
+        FontFacet::Usage,
+        Some(FontFilter::Code),
+    ));
     let indices = app.filtered_catalog_indices();
     if let Some(&idx) = indices.first() {
+        let before = font_layout(&app).catalog_rows;
         click_part(&mut app, SettingsPart::FontCatalogRow(idx));
+        assert_eq!(before, font_layout(&app).catalog_rows);
+        shoot(&mut app, "font-selected");
+        click_part(&mut app, SettingsPart::FontChainToggle);
         assert_eq!(app.active_font_chain_position(&fonts[idx].name), Some(0));
         shoot(&mut app, "font-chain");
         click_part(&mut app, SettingsPart::FontChainRemove(0));

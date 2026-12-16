@@ -100,6 +100,7 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
+    FontChainToggle,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     TypographyReset,
     /// 字体二级页面：上移第 `usize` 项字体优先级。

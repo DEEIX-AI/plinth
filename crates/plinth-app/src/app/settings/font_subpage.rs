@@ -4,6 +4,7 @@ use plinth_i18n::t;
 use plinth_render::{find_installed_family, installed_fonts};
 
 use super::fields::font_error;
+use super::{MenuTarget, menu_below};
 use crate::app::{App, Focus};
 use crate::field::TextField;
 use crate::layout::Setting;
@@ -31,6 +32,8 @@ pub struct FontSubpageState {
     pub return_selected: Option<Setting>,
     pub search: TextField,
     pub sample: TextField,
+    /// 展开已选字体时记住列表位置，收起时回到刚才比较的位置。
+    pub chain_return_scroll: Option<f32>,
     pub filters: FontFilters,
     pub profiles: Vec<Profile>,
     pub custom_error: Option<String>,
@@ -51,6 +54,7 @@ impl FontSubpageState {
             search: TextField::with_text("", false),
             filters,
             sample: TextField::with_text("", false),
+            chain_return_scroll: None,
             profiles: Self::profiles(setting),
             custom_error: None,
         }
@@ -329,6 +333,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = None;
         }
+        self.clamp_chain_scroll();
     }
 
     /// 从已安装字库切换某个字族：已在链中则移出，未在链中则追加到末尾作为降级。
@@ -363,6 +368,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
+        self.clamp_chain_scroll();
     }
 
     /// 上移（`delta = -1`）或下移（`delta = 1`）当前链中下标 `index` 的字体优先级。
@@ -384,6 +390,21 @@ impl App {
         }
     }
 
+    /// 当移除最后一个字体或恢复默认时收起管理区；缩短长链后不保留越界滚动量。
+    fn clamp_chain_scroll(&mut self) {
+        if self
+            .settings
+            .font_subpage()
+            .is_some_and(|sub| sub.chain_return_scroll.is_some())
+        {
+            if self.active_font_chain().is_empty() {
+                self.font_subpage_toggle_chain();
+            } else {
+                self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
+            }
+        }
+    }
+
     /// 移除当前链中下标为 `index` 的字体。
     pub(crate) fn font_subpage_remove(&mut self, index: usize) {
         if self.settings.font_subpage().is_none() {
@@ -398,6 +419,7 @@ impl App {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
+        self.clamp_chain_scroll();
     }
 
     /// 提交搜索/自定义输入栏中的字体名、字体路径或唯一匹配字族并追加到当前降级链末尾。
@@ -464,8 +486,48 @@ impl App {
     }
 
     pub(crate) fn font_subpage_open_facet(&mut self, facet: FontFacet) {
+        let Some(layout) = self.settings_layout().font_subpage_layout else {
+            return;
+        };
+        let Some(&(_, button)) = layout.facet_rects.iter().find(|(f, _)| *f == facet) else {
+            return;
+        };
+        self.focus = Focus::Settings;
+        self.open_context_menu(MenuTarget::FontFacet(facet), menu_below(button));
+    }
+
+    pub(crate) fn font_facet_open(&self, facet: FontFacet) -> bool {
+        self.overlays
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| menu.target == MenuTarget::FontFacet(facet))
+    }
+
+    pub(in crate::app) fn font_subpage_choose(
+        &mut self,
+        facet: FontFacet,
+        value: Option<FontFilter>,
+    ) {
+        let Some(sub) = self.settings.font_subpage() else {
+            return;
+        };
+        let selected = sub.filters.selected(facet);
+        // 菜单是单选项。再次点击已勾选的值时保持选择和滚动位置。
+        if selected != value
+            && let Some(change) = value.or(selected)
+        {
+            self.font_subpage_set_filter(change);
+        }
+    }
+
+    pub(crate) fn font_subpage_toggle_chain(&mut self) {
+        let scroll = self.settings.scroll;
         if let Some(sub) = self.settings.font_subpage_mut() {
-            sub.filters.expanded = (sub.filters.expanded != Some(facet)).then_some(facet);
+            let previous = sub.chain_return_scroll.take();
+            if previous.is_none() {
+                sub.chain_return_scroll = Some(scroll);
+            }
+            self.settings.scroll = previous.unwrap_or(0.0).min(self.settings_scroll_area().1);
             self.focus = Focus::Settings;
             self.request_redraw();
         }
@@ -474,6 +536,7 @@ impl App {
     pub(crate) fn font_subpage_set_filter(&mut self, filter: FontFilter) {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.filters.toggle(filter);
+            sub.chain_return_scroll = None;
             sub.custom_error = None;
             self.focus = Focus::Settings;
             self.settings.scroll = 0.0;
@@ -484,7 +547,10 @@ impl App {
     pub(crate) fn font_subpage_clear_sample(&mut self) {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.sample.set_text("");
-            self.settings.scroll = 0.0;
+            if sub.filters.active(FontFilter::Complete) {
+                sub.chain_return_scroll = None;
+                self.settings.scroll = 0.0;
+            }
             self.focus = Focus::FontSample;
             self.reset_blink();
             self.request_redraw();
@@ -495,6 +561,7 @@ impl App {
     pub(crate) fn font_subpage_clear_search(&mut self) {
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.search.set_text("");
+            sub.chain_return_scroll = None;
             sub.custom_error = None;
             self.settings.scroll = 0.0;
             self.focus = Focus::FontSearch;
@@ -521,6 +588,7 @@ impl App {
         }
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.profiles = FontSubpageState::profiles(sub.setting);
+            sub.chain_return_scroll = None;
         }
         self.settings.scroll = 0.0;
         if let Some(sub) = self.settings.font_subpage_mut() {
