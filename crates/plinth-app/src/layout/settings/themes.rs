@@ -196,52 +196,72 @@ fn wrapped_palette_buttons_stay_in_the_row_and_keep_their_actions() {
     assert_eq!(parts.buttons().last().unwrap().0, ColorwayAction::Customize);
 }
 
-pub(crate) const SWATCH_HEIGHT: f32 = 38.0;
-const SWATCH_COUNT: usize = 10;
-
-/// Samples are suggestions. The same field accepts any six-digit RGB value.
-impl ColorRole {
-    pub fn samples(self, dark: bool) -> [u32; SWATCH_COUNT] {
-        match (self, dark) {
-            (Self::Background, false) => [
-                0xffffff, 0xf8f8f8, 0xf3f4f6, 0xfaf7f0, 0xf5efdf, 0xf9f1ed, 0xf7f0f5, 0xf3f1fc,
-                0xeff5fb, 0xeff6f0,
-            ],
-            (Self::Background, true) => [
-                0x09090b, 0x151515, 0x222326, 0x292621, 0x2d2622, 0x2c2226, 0x272132, 0x1c2030,
-                0x152432, 0x142824,
-            ],
-            (Self::Foreground, false) => [
-                0x0a0a0c, 0x222222, 0x353535, 0x484848, 0x463727, 0x512d38, 0x452f55, 0x30375a,
-                0x233c50, 0x244b40,
-            ],
-            (Self::Foreground, true) => [
-                0xffffff, 0xf0f0ef, 0xe1e1e3, 0xc2c4ca, 0xeee3c9, 0xf6dce2, 0xebdaf8, 0xdce1ff,
-                0xd3e6f7, 0xd2e9de,
-            ],
-            (Self::Accent, false) => [
-                0x48484c, 0xb04440, 0xb65a1b, 0x906812, 0x35764e, 0x137a79, 0x3673b2, 0x505aca,
-                0x8851ba, 0xb34177,
-            ],
-            (Self::Accent, true) => [
-                0xdddddf, 0xff8982, 0xf4a262, 0xe7c470, 0x79ca90, 0x65ccc5, 0x76b5fc, 0x9ca5ff,
-                0xc8a0fa, 0xf693bf,
-            ],
-        }
-    }
+/// The compact picker floats above the existing rows. It never changes scroll height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerPart {
+    Plane,
+    Hue,
+    Reset,
+    Body,
 }
 
-/// Drawing and hit testing use the same bounds, including the spacing between dots.
-pub(crate) fn swatches(row: Rect) -> impl Iterator<Item = (Option<usize>, Rect)> {
-    let area = row.inset(crate::theme::SETTINGS_INSET, 0.0);
-    let reset = 58.0_f32.min(area.w);
-    let slot = ((area.w - reset) / SWATCH_COUNT as f32).clamp(0.0, 33.0);
-    let y = row.bottom() - SWATCH_HEIGHT;
-    (0..=SWATCH_COUNT).map(move |i| {
-        if i == SWATCH_COUNT {
-            (None, Rect::new(area.right() - reset, y, reset, 30.0))
-        } else {
-            (Some(i), Rect::new(area.x + slot * i as f32, y, slot, 30.0))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ColorPanel {
+    pub card: Rect,
+    pub plane: Rect,
+    pub hue: Rect,
+    pub reset: Rect,
+}
+
+impl ColorPanel {
+    pub(crate) fn attached(body: Rect, anchor: Rect) -> Option<Self> {
+        const GAP: f32 = 5.0;
+        const PAD: f32 = 10.0;
+        const HEIGHT: f32 = 174.0;
+        let bounds = body.inset(5.0, 5.0);
+        if anchor.intersect(body).h < anchor.h * 0.5 || bounds.w < 80.0 {
+            return None;
         }
-    })
+        let above = anchor.y - bounds.y - GAP;
+        let below = bounds.bottom() - anchor.bottom() - GAP;
+        let upward = below < HEIGHT && above > below;
+        let h = HEIGHT.min(above.max(below));
+        if h < 68.0 {
+            return None;
+        }
+        let w = 222.0_f32.min(bounds.w);
+        let x = (anchor.right() - w).clamp(bounds.x, (bounds.right() - w).max(bounds.x));
+        let y = if upward {
+            anchor.y - GAP - h
+        } else {
+            anchor.bottom() + GAP
+        };
+        let card = Rect::new(x, y, w, h);
+        let inner = card.inset(PAD, PAD);
+        let plane = Rect::new(inner.x, inner.y, inner.w, inner.h - 22.0);
+        let hue = Rect::new(inner.x, inner.bottom() - 12.0, inner.w, 12.0);
+        let reset = Rect::new(anchor.x - 62.0, anchor.y, 56.0, anchor.h);
+        Some(Self {
+            card,
+            plane,
+            hue,
+            reset,
+        })
+    }
+
+    pub(crate) fn hit(self, x: f32, y: f32) -> Option<PickerPart> {
+        if self.reset.contains(x, y) {
+            return Some(PickerPart::Reset);
+        }
+        if !self.card.contains(x, y) {
+            return None;
+        }
+        Some(if self.plane.inset(-5.0, -5.0).contains(x, y) {
+            PickerPart::Plane
+        } else if self.hue.inset(-5.0, -5.0).contains(x, y) {
+            PickerPart::Hue
+        } else {
+            PickerPart::Body
+        })
+    }
 }

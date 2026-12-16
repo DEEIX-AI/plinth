@@ -1940,6 +1940,7 @@ templates = "templates"
 #[test]
 fn appearance_pick_colors_independently_and_restore_the_preset() {
     use crate::layout::settings::themes::ColorRole::{Accent, Background, Foreground};
+    use crate::layout::settings::themes::PickerPart;
     let dir = sample_folder("appearance-palette");
     let path = dir.join("config.json");
     let mut app = blank_app(false);
@@ -1960,7 +1961,9 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     assert!(layout.row(Setting::ThemeStudio).is_none());
     assert!(layout.colorways.is_none());
     assert_eq!(layout.theme_bar.shuffle.w, 0.0);
-    assert_eq!(layout.segment_rects(Setting::Theme).unwrap().len(), 3);
+    let segments = layout.segment_rects(Setting::Theme).unwrap();
+    assert_eq!(segments.len(), 3);
+    assert!(segments[1].x - segments[0].x <= 32.0);
     let bg = Setting::ThemeColor {
         dark: false,
         role: Background,
@@ -1977,8 +1980,33 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     assert_eq!(app.theme_choice, ThemeChoice::Light);
     let original = app.palette.editor_bg;
     click_part(&mut app, SettingsPart::Field(bg));
-    shoot(&mut app, "appearance-swatches");
-    click_part(&mut app, SettingsPart::ThemeSwatch(bg, Some(3)));
+    let opened = app.settings_layout();
+    assert_eq!(opened.content_h, layout.content_h);
+    assert_eq!(
+        opened.row(fg).unwrap().control,
+        layout.row(fg).unwrap().control
+    );
+    let panel = opened.color_panel.unwrap();
+    assert!(panel.card.y > opened.row(bg).unwrap().control.bottom());
+    shoot(&mut app, "appearance-picker");
+    // White has no hue. Moving only the hue must still affect the next plane drag.
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
+    let plane = panel.plane;
+    app.on_mouse_move(plane.x + 4.0, plane.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(plane.x + plane.w * 0.05, plane.y + plane.h * 0.03);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xebf7f7));
+    assert!(app.config.theme_colors.is_empty());
+    app.settings_cancel_field();
+    assert_eq!(app.palette.editor_bg, original);
+    assert!(app.settings_layout().color_panel.is_none());
+    click_part(&mut app, SettingsPart::Field(bg));
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#FAF7F0")
+    });
+    click(&mut app, (plane.x - 28.0, plane.y));
     assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
     click_part(&mut app, SettingsPart::Field(fg));
     app.edit_field(|f| {
@@ -2001,14 +2029,19 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     app.dismiss_popup();
     let light = app.palette.base;
     click_part(&mut app, SettingsPart::Field(accent));
-    click_part(&mut app, SettingsPart::ThemeSwatch(accent, Some(5)));
+    let panel = app.settings_layout().color_panel.unwrap();
+    assert!(panel.card.bottom() < app.settings_layout().row(accent).unwrap().control.y);
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
+    let plane = panel.plane;
+    click(&mut app, (plane.x + plane.w * 0.5, plane.y + plane.h * 0.2));
+    app.settings_commit_field();
     assert_eq!(app.palette.base, light);
     assert_eq!(
         Config::load_from(&path).0.theme_colors,
         app.config.theme_colors
     );
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
-    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x65ccc5));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
     app.frame
         .renderer
         .as_mut()
@@ -2018,12 +2051,12 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "appearance-dark");
     click_part(&mut app, SettingsPart::Field(accent));
-    shoot(&mut app, "appearance-dark-swatches");
+    shoot(&mut app, "appearance-dark-picker");
     app.settings_cancel_field();
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
     assert_eq!(app.palette.base, light);
     click_part(&mut app, SettingsPart::Field(bg));
-    click_part(&mut app, SettingsPart::ThemeSwatch(bg, None));
+    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Reset));
     assert_eq!(app.palette.editor_bg, original);
     assert_eq!(app.config.theme_colors.len(), 2);
     let _ = std::fs::remove_dir_all(dir);

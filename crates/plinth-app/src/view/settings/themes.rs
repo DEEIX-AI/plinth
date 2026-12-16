@@ -4,6 +4,7 @@ use plinth_i18n::t;
 use plinth_render::Frame;
 
 use super::*;
+use crate::layout::settings::themes::ColorPanel;
 use crate::layout::{SettingsLayout, SettingsPage};
 
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
@@ -125,7 +126,9 @@ pub(super) fn draw_colorways(
 pub(super) fn mode_icons(
     app: &App,
     frame: &mut Frame<'_>,
+    track: Rect,
     segs: &[Rect],
+    slot: Rect,
     active: usize,
     clip: Rect,
 ) {
@@ -134,6 +137,25 @@ pub(super) fn mode_icons(
     let hover = segs
         .iter()
         .position(|r| widgets::hovered_rect(app, *r, clip, None));
+    let theme = p.cpui_theme();
+    let tint = theme.controls.secondary.normal.background;
+    frame.rect_clipped(track, tint, track.h / 2.0, clip);
+    let (raised, edge) = theme.segment_colors(tint.over(theme.surface));
+    let circle = |r: Rect| r.inset(((r.w - r.h) * 0.5).max(0.0), 0.0);
+    let active_slot = circle(slot);
+    let radius = active_slot.h / 2.0;
+    frame.rect_clipped(active_slot, edge, radius, clip);
+    frame.rect_clipped(active_slot.inset(0.6, 0.6), raised, radius - 0.6, clip);
+    if let Some(i) = hover
+        && i != active
+    {
+        frame.rect_clipped(
+            circle(segs[i]),
+            theme.controls.secondary.hover.background,
+            radius,
+            clip,
+        );
+    }
     for (i, &seg) in segs.iter().enumerate() {
         let (x, y) = center(seg);
         let ink = if i == active || hover == Some(i) {
@@ -192,6 +214,7 @@ pub(super) fn draw_color(
     row: &SettingRow,
     dark: bool,
     role: crate::layout::settings::themes::ColorRole,
+    panel: Option<ColorPanel>,
     clip: Rect,
 ) -> Option<Rect> {
     let p = &app.palette;
@@ -209,72 +232,146 @@ pub(super) fn draw_color(
     let room = (field.x - x - 10.0).max(0.0);
     let name = widgets::truncate_medium_end(frame, &name, app.fonts.ui, room);
     let end = widgets::ui_text_medium(frame, app, x, field, &name, p.text, clip);
-    if let Some((setting, message)) = &app.settings.error
-        && *setting == row.setting
-    {
-        let error = ellipsize(
+    let picker = app.settings.color_picker.filter(|_| {
+        app.settings
+            .editing
+            .as_ref()
+            .is_some_and(|(setting, _)| *setting == row.setting)
+    });
+    let reset = panel.filter(|_| picker.is_some()).map(|panel| panel.reset);
+    if let Some(rect) = reset {
+        widgets::reset_link(app, frame, rect, t!("settings-color-reset"), true, clip);
+    }
+    let error = app
+        .settings
+        .error
+        .as_ref()
+        .filter(|(key, _)| *key == row.setting);
+    if let Some((_, message)) = error {
+        let right = reset.map_or(field.x, |r| r.x);
+        let message = ellipsize(
             frame,
             message,
             app.fonts.ui_small,
-            (field.x - end - 20.0).max(0.0),
+            (right - end - 16.0).max(0.0),
         );
-        ui_text_small(frame, app, end + 10.0, field, &error, p.error, clip);
+        ui_text_small(frame, app, end + 8.0, field, &message, p.error, clip);
     }
-    let color = app.theme_ink(dark, role);
-    let value = plinth_theme::format_hex_rgb(color);
-    if row.row.h <= SETTINGS_ROW {
-        let hot = widgets::hovered_rect(app, field, clip, None);
-        frame.rect_clipped(field, widgets::pill_bg(p, hot), 7.0, clip);
-        let area = clip.intersect(field);
-        let chip = Rect::new(field.x + 9.0, field.y + field.h / 2.0 - 8.0, 16.0, 16.0);
-        frame.rect_clipped(chip, color, 4.0, area);
-        frame.stroke(
-            &icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, 4.0),
-            1.0,
-            p.text.alpha(0.14),
-            area,
-        );
-        label(
-            frame,
-            app,
-            app.fonts.ui,
-            (chip.right() + 8.0, field),
-            &value,
-            p.text,
-            area,
-        );
-        return None;
-    }
-    let samples = role.samples(dark);
-    for (idx, rect) in crate::layout::settings::themes::swatches(row.row) {
-        let Some(i) = idx else {
-            widgets::reset_link(app, frame, rect, t!("settings-color-reset"), true, clip);
-            continue;
+
+    let color = picker.map_or_else(|| app.theme_ink(dark, role), |picker| picker.color());
+    let hot = widgets::hovered_rect(app, field, clip, panel.map(|panel| panel.card));
+    let radius = field.h / 2.0;
+    frame.rect_clipped(field, widgets::pill_bg(p, hot), radius, clip);
+    let outline = icons::rounded_outline(field.x, field.y, field.w, field.h, radius);
+    if picker.is_some() || hot {
+        let color = if error.is_some() {
+            p.error
+        } else if picker.is_some() {
+            p.accent
+        } else {
+            p.text.alpha(0.14)
         };
-        let (cx, cy) = center(rect);
-        let radius = (rect.w / 2.0 - 4.0).clamp(2.0, 10.0);
-        let sample = plinth_theme::Rgba::hex(samples[i]);
-        let hot = widgets::hovered_rect(app, rect, clip, None);
-        let circle = |r: f32| Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
-        if color == sample || hot {
-            frame.stroke(
-                &[plinth_render::Stroke::Circle(cx, cy, radius + 2.5)],
-                1.5,
-                if color == sample {
-                    p.accent
-                } else {
-                    p.text_muted
-                },
-                clip,
-            );
-        }
-        frame.rect_clipped(circle(radius), sample, radius, clip);
-        frame.stroke(
-            &[plinth_render::Stroke::Circle(cx, cy, radius)],
-            1.0,
-            p.text.alpha(0.14),
-            clip,
-        );
+        frame.stroke(&outline, 1.0, color, clip);
     }
-    draw_field(app, frame, row, clip)
+    let area = clip.intersect(field);
+    let chip = Rect::new(field.x + 10.0, field.y + field.h / 2.0 - 8.0, 16.0, 16.0);
+    frame.rect_clipped(chip, color, 4.0, area);
+    frame.stroke(
+        &icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, 4.0),
+        1.0,
+        p.text.alpha(0.14),
+        area,
+    );
+    let text_x = chip.right() + 7.0;
+    if picker.is_some()
+        && let Some((setting, mut input)) = app.settings.editing.take()
+    {
+        let rect = Rect::new(
+            text_x,
+            field.y,
+            (field.right() - text_x - 7.0).max(0.0),
+            field.h,
+        );
+        let caret = draw_bar_field(
+            app,
+            frame,
+            rect,
+            &mut input,
+            "#RRGGBB",
+            app.focus == Focus::Setting,
+        );
+        app.settings.editing = Some((setting, input));
+        return caret;
+    }
+    label(
+        frame,
+        app,
+        app.fonts.ui,
+        (text_x, field),
+        &plinth_theme::format_hex_rgb(color),
+        p.text,
+        area,
+    );
+    None
+}
+
+/// A white-to-hue ramp under a transparent-to-black ramp gives the continuous HSV plane.
+pub(super) fn draw_picker(app: &App, frame: &mut Frame<'_>, panel: ColorPanel, clip: Rect) {
+    use super::theme_studio::color_picker::draw_slider_knob;
+    use crate::app::settings::theme_studio::meta::hsv_to_rgba;
+    use plinth_render::{ColorStop, GradientShape::Linear};
+    let Some(picker) = app.settings.color_picker else {
+        return;
+    };
+    let p = &app.palette;
+    let ColorPanel {
+        card, plane, hue, ..
+    } = panel;
+    let pure = hsv_to_rgba(picker.h, 1.0, 1.0, 1.0);
+    draw_card(frame, p, card, 13.0, p.popup_bg.alpha(1.0));
+    frame.fill_gradient(
+        plane,
+        6.0,
+        Linear(90.0),
+        &[
+            ColorStop::new(Color::hex(0xffffff), 0.0),
+            ColorStop::new(pure, 1.0),
+        ],
+        clip,
+    );
+    frame.fill_gradient(
+        plane,
+        6.0,
+        Linear(180.0),
+        &[
+            ColorStop::new(Color::hex(0).alpha(0.0), 0.0),
+            ColorStop::new(Color::hex(0), 1.0),
+        ],
+        clip,
+    );
+    let spectrum = [
+        0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000,
+    ];
+    let stops: [_; 7] =
+        std::array::from_fn(|i| ColorStop::new(Color::hex(spectrum[i]), i as f32 / 6.0));
+    frame.fill_gradient(hue, hue.h / 2.0, Linear(90.0), &stops, clip);
+    draw_slider_knob(
+        frame,
+        (
+            plane.x + picker.s * plane.w,
+            plane.y + (1.0 - picker.v) * plane.h,
+        ),
+        6.0,
+        picker.color(),
+        p,
+        clip,
+    );
+    draw_slider_knob(
+        frame,
+        (hue.x + picker.h / 360.0 * hue.w, hue.y + hue.h / 2.0),
+        6.5,
+        pure,
+        p,
+        clip,
+    );
 }

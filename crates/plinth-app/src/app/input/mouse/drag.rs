@@ -145,6 +145,10 @@ impl App {
                     self.drag_sidebar_transparency(track, x);
                     true
                 }
+                Drag::ThemeColor { part, rect } => {
+                    self.drag_theme_ink(part, rect, x, y);
+                    true
+                }
                 Drag::StudioColorPicker { channel, rect } => {
                     self.theme_studio_picker_drag(channel, rect, x, y);
                     true
@@ -481,6 +485,7 @@ impl App {
             | Drag::FontChain { .. }
             | Drag::SettingsCard { .. }
             | Drag::SidebarTransparency { .. }
+            | Drag::ThemeColor { .. }
             | Drag::StudioColorPicker { .. } => {}
         }
     }

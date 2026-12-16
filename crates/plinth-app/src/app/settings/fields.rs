@@ -38,7 +38,9 @@ impl App {
 
         let current = match setting {
             Setting::ThemeColor { dark, role } => {
-                Some(plinth_theme::format_hex_rgb(self.theme_ink(dark, role)))
+                let color = self.theme_ink(dark, role);
+                self.settings.color_picker = Some(super::colors::Picker::new(color));
+                Some(plinth_theme::format_hex_rgb(color))
             }
             Setting::MarkdownFontSize
             | Setting::LineHeight
@@ -149,6 +151,10 @@ impl App {
             return;
         }
         self.settings_commit_field();
+        if self.settings.color_picker.is_some() {
+            self.settings_cancel_field();
+            return;
+        }
         let error = self.settings.error.take();
         self.settings_cancel_field();
         self.settings.error = error;
@@ -180,6 +186,7 @@ impl App {
             return;
         };
 
+        self.end_theme_picker();
         let original = self.settings.editing_original.take();
         if setting.control() == SettingControl::Font {
             *self.font_setting(setting) = original;
@@ -363,6 +370,7 @@ impl App {
 
     pub(in crate::app) fn finish_setting_edit(&mut self) {
         self.settings.editing = None;
+        self.end_theme_picker();
         self.settings.editing_original = None;
         self.settings.error = None;
         self.focus = Focus::Settings;

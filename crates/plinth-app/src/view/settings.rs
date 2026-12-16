@@ -203,6 +203,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
     preview::draw(app, frame, layout);
+    if let Some(panel) = layout.color_panel {
+        themes::draw_picker(app, frame, panel, layout.body);
+    }
     let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -602,7 +605,7 @@ fn draw_row(
 
     let x = row.row.x + SETTINGS_INSET;
     if let Setting::ThemeColor { dark, role } = row.setting {
-        return themes::draw_color(app, frame, row, dark, role, clip);
+        return themes::draw_color(app, frame, row, dark, role, layout.color_panel, clip);
     }
     if row.setting == Setting::StatusBarMode && !layout.searching {
         status_bar::draw_styles(app, frame, layout, clip);
@@ -916,7 +919,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let menu_open = app.settings_menu_open(row.setting);
 
     let (configured, placeholder) = match row.setting {
-        Setting::ThemeColor { .. } => (None, "#RRGGBB"),
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
             t!("settings-terminal-font-default"),

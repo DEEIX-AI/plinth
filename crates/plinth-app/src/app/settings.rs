@@ -112,6 +112,7 @@ pub struct SettingsState {
     pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
+    pub(crate) color_picker: Option<colors::Picker>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。

@@ -1,6 +1,6 @@
 //! 「主题工作室」二级页面的绘制：极性分段顶栏、6 分页栏、对齐双行表单、悬浮拾色器与 TOML 编辑器。
 
-mod color_picker;
+pub(super) mod color_picker;
 
 use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};

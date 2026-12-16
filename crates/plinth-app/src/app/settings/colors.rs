@@ -1,7 +1,35 @@
 //! Per-preset appearance overrides. Keep the installed theme and the other mode intact.
+use super::theme_studio::meta::{hsv_to_rgba, rgba_to_hsv};
 use super::*;
-use crate::layout::settings::themes::ColorRole;
+use crate::layout::settings::themes::{ColorRole, PickerPart};
+use plinth_render::Rect;
 use plinth_theme::{Palette, Rgba, format_hex_rgb, parse_hex_rgb};
+
+/// Keep HSV independently of the rounded HEX value. White, gray and black must
+/// preserve the selected hue until saturation or brightness is raised again.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Picker {
+    pub h: f32,
+    pub s: f32,
+    pub v: f32,
+    preview: Option<Rgba>,
+}
+
+impl Picker {
+    pub(super) fn new(color: Rgba) -> Self {
+        let (h, s, v, _) = rgba_to_hsv(color);
+        Self {
+            h,
+            s,
+            v,
+            preview: None,
+        }
+    }
+
+    pub(crate) fn color(self) -> Rgba {
+        hsv_to_rgba(self.h, self.s, self.v, 1.0)
+    }
+}
 
 fn key(id: &str, dark: bool, role: ColorRole) -> String {
     let mode = if dark { "dark" } else { "light" };
@@ -48,6 +76,15 @@ impl App {
         }
         let dark = p.dark;
         let read = |role| {
+            if let Some(color) = self.settings.color_picker.and_then(|picker| picker.preview)
+                && self
+                    .settings
+                    .editing
+                    .as_ref()
+                    .is_some_and(|(setting, _)| *setting == Setting::ThemeColor { dark, role })
+            {
+                return Some(color);
+            }
             if self.config.theme_colors.is_empty() {
                 return None;
             }
@@ -111,35 +148,107 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn commit_theme_color(
-        &mut self,
-        dark: bool,
-        role: ColorRole,
-        value: Option<&str>,
-    ) {
+    fn checked_ink(&self, dark: bool, role: ColorRole, raw: &str) -> Result<Rgba, &'static str> {
+        let color = parse_hex_rgb(raw).ok_or_else(|| t!("settings-color-invalid"))?;
+        let p = self.scheme_palette(dark);
+        let valid = match role {
+            ColorRole::Background => {
+                color.contrast(p.text) >= 4.5 && (color.luminance() < p.text.luminance()) == dark
+            }
+            ColorRole::Foreground => color.contrast(p.editor_bg) >= 4.5,
+            ColorRole::Accent => color.contrast(p.editor_bg) >= 2.5,
+        };
+        valid
+            .then_some(color)
+            .ok_or_else(|| t!("settings-color-contrast"))
+    }
+
+    pub(in crate::app) fn drag_theme_ink(&mut self, part: PickerPart, rect: Rect, x: f32, y: f32) {
+        let (Some(picker), Some((_, field))) =
+            (&mut self.settings.color_picker, &mut self.settings.editing)
+        else {
+            return;
+        };
+        let u = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+        match part {
+            PickerPart::Plane => {
+                picker.s = u;
+                picker.v = 1.0 - ((y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+            }
+            PickerPart::Hue => picker.h = u * 360.0,
+            _ => return,
+        }
+        field.set_text(&format_hex_rgb(picker.color()));
+        self.preview_theme_ink(false);
+    }
+
+    /// Only update this window while dragging. The usual field commit publishes the final value.
+    pub(in crate::app) fn preview_theme_ink(&mut self, typed: bool) {
+        let Some((setting @ Setting::ThemeColor { dark, role }, field)) =
+            self.settings.editing.as_ref()
+        else {
+            return;
+        };
+        let (setting, dark, role) = (*setting, *dark, *role);
+        let checked = self.checked_ink(dark, role, field.text());
+        let Some(picker) = self.settings.color_picker.as_mut() else {
+            return;
+        };
+        if typed && let Some(color) = parse_hex_rgb(field.text()) {
+            let (h, s, v, _) = rgba_to_hsv(color);
+            if s > 0.0 {
+                picker.h = h;
+            }
+            if v > 0.0 {
+                picker.s = s;
+            }
+            picker.v = v;
+        }
+        self.settings.error = checked
+            .as_ref()
+            .err()
+            .map(|message| (setting, (*message).to_owned()));
+        if let Ok(color) = checked
+            && picker.preview != Some(color)
+        {
+            picker.preview = Some(color);
+            if self.palette.dark == dark {
+                self.select_theme(dark);
+            }
+        }
+        self.request_redraw();
+    }
+
+    pub(super) fn end_theme_picker(&mut self) {
+        if self
+            .settings
+            .color_picker
+            .take()
+            .is_some_and(|picker| picker.preview.is_some())
+        {
+            self.select_theme(self.palette.dark);
+        }
+    }
+
+    pub(in crate::app) fn reset_theme_ink(&mut self) {
+        if let Some((Setting::ThemeColor { dark, role }, _)) = self.settings.editing {
+            self.commit_theme_color(dark, role, None);
+        }
+    }
+
+    pub(super) fn commit_theme_color(&mut self, dark: bool, role: ColorRole, value: Option<&str>) {
         let setting = Setting::ThemeColor { dark, role };
         let preset = self.themes.select(self.configured_theme(dark), dark);
         let name = key(&preset.meta.id, dark, role);
         if let Some(raw) = value {
-            let Some(color) = parse_hex_rgb(raw) else {
-                self.settings.error = Some((setting, t!("settings-color-invalid").to_owned()));
-                self.request_redraw();
-                return;
-            };
-            let p = self.scheme_palette(dark);
-            let valid = match role {
-                ColorRole::Background => {
-                    color.contrast(p.text) >= 4.5
-                        && (color.luminance() < p.text.luminance()) == dark
+            let color = match self.checked_ink(dark, role, raw) {
+                Ok(color) => color,
+                Err(error) => {
+                    self.settings.error = Some((setting, error.to_owned()));
+                    self.request_redraw();
+                    return;
                 }
-                ColorRole::Foreground => color.contrast(p.editor_bg) >= 4.5,
-                ColorRole::Accent => color.contrast(p.editor_bg) >= 2.5,
             };
-            if !valid {
-                self.settings.error = Some((setting, t!("settings-color-contrast").to_owned()));
-                self.request_redraw();
-                return;
-            }
             self.config.theme_colors.insert(name, format_hex_rgb(color));
         } else {
             self.config.theme_colors.remove(&name);

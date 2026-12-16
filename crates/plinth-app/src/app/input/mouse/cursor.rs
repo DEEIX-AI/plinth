@@ -274,6 +274,14 @@ impl App {
                 Some(SettingsPart::ThemeStudio(
                     crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
+                Some(SettingsPart::ThemePicker(part)) => {
+                    use crate::layout::settings::themes::PickerPart;
+                    match part {
+                        PickerPart::Plane | PickerPart::Hue => CursorIcon::Crosshair,
+                        PickerPart::Reset => CursorIcon::Pointer,
+                        PickerPart::Body => CursorIcon::Default,
+                    }
+                }
                 Some(SettingsPart::PreviewBody) => CursorIcon::Default,
                 Some(SettingsPart::TypographyReset) => {
                     if self.typography_is_default() {
@@ -325,7 +333,6 @@ impl App {
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::Colorway(_)
-                    | SettingsPart::ThemeSwatch(..)
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderRename(_)

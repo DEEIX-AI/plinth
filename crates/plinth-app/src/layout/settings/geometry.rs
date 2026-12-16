@@ -88,7 +88,7 @@ pub enum SettingsPart {
     ThemeMixReset,
     /// 点击主题色样或自定义色盘。
     Colorway(themes::ColorwayAction),
-    ThemeSwatch(Setting, Option<usize>),
+    ThemePicker(themes::PickerPart),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
     /// 「工作区」列表：重命名内置工作区。
@@ -222,6 +222,7 @@ pub struct SettingsLayout {
     /// 主题与排版页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
     pub(crate) colorways: Option<themes::ColorwayParts>,
+    pub(crate) color_panel: Option<themes::ColorPanel>,
     /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
     /// 动效分组的恢复默认按钮。
@@ -402,6 +403,7 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut color_panel = None;
         let mut colorways = None;
         let mut typography_reset = None;
         let mut motion_reset = None;
@@ -562,7 +564,7 @@ impl SettingsLayout {
                 if matches!(setting, Setting::ThemeColor { .. }) {
                     let control = control_rect(setting, row, editing, measure);
                     if editing {
-                        row.h += themes::SWATCH_HEIGHT;
+                        color_panel = themes::ColorPanel::attached(body, control);
                     }
                     rows.push(SettingRow {
                         setting,
@@ -622,13 +624,20 @@ impl SettingsLayout {
                 let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
                     && let Some(labels) = setting.segmented_labels()
                 {
-                    let (track, segs) = compute_segments(row, labels, &mut |text| {
-                        if setting == Setting::Theme {
-                            0.0
-                        } else {
+                    let (track, segs) = if setting == Setting::Theme {
+                        let width = (row.w - SETTINGS_INSET * 2.0).clamp(0.0, 98.0);
+                        let track = Rect::new(
+                            row.right() - SETTINGS_INSET - width,
+                            row.y + (row.h - 32.0) / 2.0,
+                            width,
+                            32.0,
+                        );
+                        (track, equal_segments(track, labels.len()).collect())
+                    } else {
+                        compute_segments(row, labels, &mut |text| {
                             measure(SettingsMeasure::SmallText(text))
-                        }
-                    });
+                        })
+                    };
                     (track, Some(segs))
                 } else {
                     (control_rect(setting, row, editing, measure), None)
@@ -685,6 +694,7 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
+            color_panel,
             colorways,
             typography_reset,
             motion_reset,
@@ -759,6 +769,9 @@ impl SettingsLayout {
             return sub.part_at(x, y);
         }
 
+        if let Some(part) = self.color_panel.and_then(|panel| panel.hit(x, y)) {
+            return Some(SettingsPart::ThemePicker(part));
+        }
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::MotionReset);
         }
@@ -798,12 +811,6 @@ impl SettingsLayout {
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
-        if matches!(row.setting, Setting::ThemeColor { .. })
-            && row.row.h > SETTINGS_ROW
-            && let Some((index, _)) = themes::swatches(row.row).find(|(_, r)| r.contains(x, y))
-        {
-            return Some(SettingsPart::ThemeSwatch(row.setting, index));
-        }
         if row.preview.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::Preview(row.setting));
         }

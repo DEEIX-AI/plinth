@@ -182,6 +182,12 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        if self.settings.color_picker.is_some() {
+            if matches!(self.pointer.drag, Drag::ThemeColor { .. }) {
+                return;
+            }
+            self.settings_leave_field();
+        }
         self.clear_writing_preview();
         if self.settings.font_subpage().is_some_and(|s| s.show_filters)
             && let Some(panel) = self

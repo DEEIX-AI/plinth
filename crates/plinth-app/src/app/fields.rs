@@ -113,6 +113,9 @@ impl App {
                         self.picker_refresh();
                     }
                 }
+                Focus::Setting if self.settings.color_picker.is_some() => {
+                    self.preview_theme_ink(true)
+                }
                 Focus::Setting => self.settings_live_font(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
