@@ -9,6 +9,7 @@ mod import;
 mod mv_cmd;
 mod open_cmd;
 mod outline;
+mod plugin;
 mod props_cmd;
 mod theme;
 mod workspace_fs;
@@ -57,6 +58,8 @@ fn main() -> ExitCode {
 
     let result = if let Some(rest) = subcommand_args(&args, "theme") {
         theme::run(&rest, wants_json)
+    } else if let Some(rest) = subcommand_args(&args, "plugin") {
+        plugin::run(&rest, wants_json)
     } else if let Some(rest) = subcommand_args(&args, "import") {
         import::run(&rest, wants_json)
     } else {

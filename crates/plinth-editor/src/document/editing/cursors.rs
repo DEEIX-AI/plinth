@@ -671,6 +671,7 @@ impl Document {
                 marks: &mut self.marks,
                 attribution: &mut self.attribution,
                 parked: &mut self.parked,
+                snippet: &mut self.snippet_edits,
                 byte_steps: &mut byte_steps,
             });
             typing &= transaction.kind == EditKind::Typing;
@@ -739,6 +740,7 @@ impl Document {
                 marks: &mut self.marks,
                 attribution: &mut self.attribution,
                 parked: &mut self.parked,
+                snippet: &mut self.snippet_edits,
                 byte_steps: &mut byte_steps,
             };
             let result = if command == Command::Undo {

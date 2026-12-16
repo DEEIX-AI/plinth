@@ -15,6 +15,8 @@ pub(crate) mod hits;
 pub(crate) mod import;
 mod input;
 mod lifecycle;
+#[cfg(not(target_arch = "wasm32"))]
+mod plugins;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
@@ -145,6 +147,18 @@ pub enum UserEvent {
     #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
     ExtensionFilesChanged,
+    /// 用户同意启用指定版本的本机插件。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginGrant(String, String),
+    /// 授权只适用于这个编号对应的单次调用。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginDecision(u64, bool),
+    /// 插件表单的原生弹窗回传当前步骤所选的选项。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginChoice(u64, usize),
+    /// 已收齐命令输出，主线程重新核对文档和授权。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginOutput(u64),
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Picked(Pick, Option<PathBuf>),
@@ -860,6 +874,8 @@ pub struct App {
     pub(crate) themes: crate::theme::registry::ThemeRegistry,
     /// 已安装的扩展与活跃 L0 贡献能力（由实验性开关控制）。
     pub(crate) extensions: crate::extensions::ExtensionRegistry,
+    #[cfg(not(target_arch = "wasm32"))]
+    plugin_runs: plugins::Runs,
     /// 界面字体和等宽字体的字体、字号。
     pub fonts: ViewFonts,
     /// 字体重载版本号，切换正文或代码字体时递增以失效排版缓存。

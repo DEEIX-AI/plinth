@@ -2159,6 +2159,8 @@ dependencies = [
  "plinth-emoji",
  "plinth-ext",
  "plinth-i18n",
+ "plinth-lsp",
+ "plinth-plugin",
  "plinth-preview",
  "plinth-pty",
  "plinth-render",
@@ -2201,6 +2203,9 @@ dependencies = [
  "ignore",
  "plinth-config",
  "plinth-core",
+ "plinth-editor",
+ "plinth-ext",
+ "plinth-plugin",
  "plinth-preview",
  "plinth-theme",
  "serde_json",
@@ -2215,6 +2220,7 @@ dependencies = [
  "plinth-core",
  "plinth-i18n",
  "plinth-syntax",
+ "regex",
  "unicode-normalization",
 ]
 
@@ -2289,12 +2295,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "plinth-lsp"
+version = "0.0.0"
+dependencies = [
+ "globset",
+ "libc",
+ "notify",
+ "ropey",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "plinth-markdown"
 version = "0.0.0"
 dependencies = [
  "memchr",
  "pulldown-cmark",
  "serde_yaml",
+]
+
+[[package]]
+name = "plinth-plugin"
+version = "0.0.0"
+dependencies = [
+ "fancy-regex",
+ "plinth-config",
+ "plinth-ext",
+ "plinth-i18n",
+ "plinth-preview",
+ "plinth-theme",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -619,6 +619,7 @@ impl App {
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
             theme_colorways: self.theme_preview.is_none(),
+            icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
         }
     }

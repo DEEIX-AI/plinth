@@ -26,6 +26,7 @@ catalog![
     "preview",
     "settings",
     "config",
+    "plugins",
     "menu",
 ];
 

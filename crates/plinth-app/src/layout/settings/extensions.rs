@@ -221,7 +221,11 @@ pub(crate) fn compute(
                 format!("{} · v{} · {}", entry.id, entry.version, entry.author)
             };
 
-            let toggle = if entry.is_valid() && entry.tier == Tier::L0 && entry.platform_supported {
+            let callable = app.extensions.supports_process(&entry.id);
+            let toggle = if entry.is_valid()
+                && (entry.tier == Tier::L0 || callable)
+                && entry.platform_supported
+            {
                 let track = Rect::new(
                     x + card_w - CARD_PAD_X - SETTINGS_SWITCH_W,
                     y + CARD_PAD_Y + (22.0 - SETTINGS_SWITCH_H) / 2.0,
@@ -238,6 +242,8 @@ pub(crate) fn compute(
                 (None, true)
             } else if !entry.platform_supported {
                 (Some(t!("settings-extensions-unsupported-os")), false)
+            } else if callable {
+                (Some(t!("plugin-local-manual")), false)
             } else if entry.tier == Tier::L1 {
                 (Some(t!("settings-extensions-l1-pending")), false)
             } else {

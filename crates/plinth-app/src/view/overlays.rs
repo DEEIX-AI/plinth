@@ -783,29 +783,36 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let hit = app.overlays.picker.hits[i];
         let Some(&action) = crate::app::palette().get(hit) else {
-            let Some(tpl) = app
-                .extensions
-                .templates
-                .get(hit.saturating_sub(builtin_len))
-            else {
+            let index = hit.saturating_sub(builtin_len);
+            let (title, sub) = if let Some(tpl) = app.extensions.templates.get(index) {
+                (
+                    &tpl.title,
+                    t!("palette-template-label", id = tpl.extension_id.as_str()),
+                )
+            } else {
+                #[cfg(target_arch = "wasm32")]
                 continue;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let Some(entry) = app
+                        .extensions
+                        .items
+                        .get(index - app.extensions.templates.len())
+                    else {
+                        continue;
+                    };
+                    (
+                        &entry.title,
+                        t!("plugin-palette-label", id = entry.id.as_str()),
+                    )
+                }
             };
             let row = parts.row(i, scroll);
             let clip = row.intersect(list);
             draw_pick_row(app, frame, row, i, clip);
-            let marked = app.palette_matched(&tpl.title);
+            let marked = app.palette_matched(title);
             let at = (row.x + PICKER_TEXT_X, row);
-            let x = marked_label(
-                frame,
-                app,
-                app.fonts.ui,
-                at,
-                &tpl.title,
-                &marked,
-                p.text,
-                clip,
-            );
-            let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
+            let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
             let room = (row.right() - 14.0 - x - 8.0).max(0.0);
             if room > 20.0 {
                 let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);

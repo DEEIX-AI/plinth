@@ -1338,6 +1338,7 @@ plinth-cli — Plinth 本地 Markdown 工作区与 AI 归属命令行工具
   attr record <FILE> [--before PATH] [--source ai|quote|mixed] [--agent ...] [--model ...]
   attr clear <FILE> (--lines|--chars|--all)
   attr hook --harness <claude|codex|cursor|NAME> [--event pre|post]
+  plugin --help                       创建、校验、打包、安装、列出和移除本地插件
   theme check DIR                     校验主题清单、对比度与字体文件
   theme init DIR --id ID --name NAME [--scheme light|dark|auto]
   theme list                          列出内置和已安装的主题

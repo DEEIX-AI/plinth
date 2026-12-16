@@ -1,0 +1,7 @@
+{
+  "name": "Character mapping",
+  "source": "Source characters",
+  "target": "Replacement characters",
+  "translate": "Map selected characters",
+  "options": "Edit character mapping"
+}

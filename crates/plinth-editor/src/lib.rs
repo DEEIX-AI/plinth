@@ -18,6 +18,8 @@ mod navigation;
 pub mod panes;
 pub mod proxy;
 pub mod scopes;
+/// 片段编辑的变更记录。
+pub mod snippet;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ssh;
 mod tools;

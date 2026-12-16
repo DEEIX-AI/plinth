@@ -1,0 +1,7 @@
+{
+  "name": "字符映射",
+  "source": "原字符",
+  "target": "替换字符",
+  "translate": "映射所选字符",
+  "options": "编辑字符映射"
+}

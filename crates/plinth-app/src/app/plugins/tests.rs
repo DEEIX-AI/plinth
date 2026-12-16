@@ -1,0 +1,710 @@
+//! 离屏命令面板与真实子进程。测试包、授权记录和文档都在临时目录内。
+use super::*;
+use crate::app::lifecycle::alert::AlertPart;
+use crate::app::snapshot::{blank_app, click, paint, sample_folder};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+use winit::keyboard::{Key, NamedKey};
+
+const FORMAT: &str = r#"{
+  "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
+  "permissions":[{"kind":"process","command":"tr","args":["a-z","A-Z"]}],
+  "contributes":{"commands":[{"id":"uppercase","title":"Uppercase","command":"tr",
+    "args":["a-z","A-Z"],"in":"background","shell":false,"stdin":"selection",
+    "output":"replaceSelection","when":{"extensions":["txt"]}}]}}"#;
+
+fn setup(name: &str, source: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let root = dir.join("extensions");
+    let pack = root.join("test.words");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("plugin.json"), source).unwrap();
+    fs::write(dir.join("words.txt"), "one two 三").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&dir.join("words.txt"));
+    app.config.experimental_extensions = Some(true);
+    app.extensions.scan_dir(&root);
+    assert!(!app.extensions.entries[0].enabled);
+    let p = plinth_plugin::inspect(&pack).unwrap();
+    assert!(p.can_activate(), "{:?}", p.warnings);
+    app.review_plugin("test.words", true);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("test.words")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(!state_path(&pack).unwrap().exists());
+    app.review_plugin("test.words", true);
+    approve(&mut app);
+    // 设置窗口保存后，模拟主窗口经目录监听重新加载。
+    app.extensions.state = commands::read_state(&state_path(&pack).unwrap()).unwrap();
+    app.extensions.scan_dir(&root);
+    assert!(app.extensions.entries[0].enabled);
+    app.select(4, 7);
+    (app, dir)
+}
+
+fn approve(app: &mut App) {
+    press_first_action(app);
+    assert!(app.overlays.alert.is_none());
+}
+
+fn press_first_action(app: &mut App) {
+    paint(app);
+    let rect = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&AlertPart::Button(1))
+        .unwrap();
+    click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+}
+
+fn choose(app: &mut App) {
+    app.open_palette();
+    app.overlays.picker.input.set_text(">test.words");
+    app.palette_refresh();
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.overlays.picker.selected = 0;
+    app.palette_accept();
+    let alert = app.overlays.alert.as_ref().expect("invocation review");
+    assert!(alert.detail.contains("test.words"));
+}
+
+fn text(app: &App) -> String {
+    app.editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap()
+}
+fn finish(app: &mut App) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while app.plugin_runs.task.is_some() {
+        assert!(Instant::now() < until, "command did not complete");
+        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn palette_consent_process_and_single_undo() {
+    let (mut app, _) = setup("plugin-undo", FORMAT);
+    choose(&mut app);
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains("A-Z"));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(app.plugin_runs.task.is_none());
+    assert_eq!(text(&app), "one two 三");
+    choose(&mut app);
+    approve(&mut app);
+    assert!(app.plugin_runs.task.is_some());
+    finish(&mut app);
+    assert_eq!(text(&app), "one TWO 三");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "one two 三");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::new(4, 7));
+}
+
+#[test]
+fn late_output_cannot_overwrite_typing_or_a_different_selection() {
+    let (mut app, _) = setup("plugin-stale", FORMAT);
+    choose(&mut app);
+    approve(&mut app);
+    app.run(Command::Paste("updated".into()));
+    finish(&mut app);
+    assert_eq!(text(&app), "one updated 三");
+    app.select(0, 3);
+    choose(&mut app);
+    approve(&mut app);
+    app.select(4, 11);
+    finish(&mut app);
+    assert_eq!(text(&app), "one updated 三");
+}
+
+#[test]
+fn switch_away_and_back_invalidates_the_original_call() {
+    let (mut app, dir) = setup("plugin-tabs", FORMAT);
+    choose(&mut app);
+    approve(&mut app);
+    let i = app.editor.active.unwrap();
+    app.open_path(&dir.join("a.txt"));
+    app.activate_tab(i);
+    finish(&mut app);
+    assert_eq!(text(&app), "one two 三");
+}
+
+#[test]
+fn changed_package_and_revoked_permission_invalidate_pending_results() {
+    let (mut app, dir) = setup("plugin-revoke", FORMAT);
+    choose(&mut app);
+    let pack = dir.join("extensions/test.words");
+    fs::write(pack.join("extra.txt"), "changed").unwrap();
+    approve(&mut app);
+    assert!(app.plugin_runs.task.is_none());
+    fs::remove_file(pack.join("extra.txt")).unwrap();
+    choose(&mut app);
+    approve(&mut app);
+    fs::remove_file(state_path(&pack).unwrap()).unwrap();
+    finish(&mut app);
+    assert_eq!(text(&app), "one two 三");
+}
+
+#[test]
+#[ignore = "requires PLINTH_PTY pointing to a built helper and git on PATH"]
+fn winc_git_status_uses_an_isolated_terminal() {
+    use crate::app::terminal::TabEnd;
+    let (mut app, dir) = setup(
+        "plugin-terminal",
+        r#"{
+      "id":"test.words","name":"Git","version":"0.1.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"git"}],
+      "contributes":{"commands":[{"id":"git-status","title":"Git status","command":"git",
+        "args":["status","--short","--branch"],"in":"terminal","when":{"projectFiles":[".git"]}}]}}"#,
+    );
+    assert!(!app.plugin_available(&app.extensions.commands[0]));
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    app.config.terminal_enabled = Some(true);
+    choose(&mut app);
+    approve(&mut app);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.poll_terminal();
+        paint(&mut app);
+        app.after_terminal_frame();
+        if app.terminal.tab().is_some_and(|t| {
+            t.ended.is_some() && t.rows.iter().any(|r| r.text.contains("words.txt"))
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "terminal: {:?}, error: {:?}, task: {}, lines: {:?}",
+            app.terminal.tab().and_then(|tab| tab.ended),
+            app.terminal.error,
+            app.plugin_runs.task.is_some(),
+            app.terminal
+                .tab()
+                .map(|t| t.rows.iter().map(|r| &r.text).collect::<Vec<_>>())
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let tab = app.terminal.tab().unwrap();
+    assert!(matches!(tab.ended, Some(TabEnd::Exited(0))));
+    assert!(tab.shell.is_none());
+    assert!(
+        tab.rows.iter().any(|r| r.text.contains("words.txt")),
+        "{:?}",
+        tab.rows.iter().map(|l| &l.text).collect::<Vec<_>>()
+    );
+    app.extensions.state.grants.clear();
+    app.close_revoked_plugin_tabs();
+    assert!(app.terminal.tab().is_none());
+}
+
+fn mapping() -> String {
+    include_str!("../../../../../docs/examples/plugins/transform/plugin.json")
+        .replace("example.transform", "test.words")
+}
+
+fn submit(app: &mut App, raw: &str) {
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text(raw);
+    app.submit_form_dialog();
+}
+
+#[test]
+fn context_menu_shortcut_and_cancelled_or_remembered_input() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use plinth_plugin::interface::Place;
+    let (mut app, dir) = setup(
+        "plugin-context",
+        &mapping().replace("\"remember\": false", "\"remember\": true"),
+    );
+    let i = app
+        .extensions
+        .items
+        .iter()
+        .position(|i| matches!(i.place, Place::Menu(..)))
+        .unwrap();
+    let editor = MenuTarget::Editor(app.editor.active().unwrap().id);
+    app.open_context_menu(editor.clone(), (150.0, 150.0));
+    app.run_menu_command(MenuCommand::Plugin(i));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().name.text(),
+        "A-Z"
+    );
+    submit(&mut app, " ");
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_some());
+    submit(&mut app, "B-Z");
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains("B-Z"));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let saved = || commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    assert!(!saved().config.contains_key("test.words"));
+    let (stroke, _) = crate::keymap::parse_spec("ctrl+alt+shift+u").unwrap();
+    assert!(app.on_shortcut(stroke));
+    submit(&mut app, "A-Z");
+    approve(&mut app);
+    finish(&mut app);
+    assert_eq!(text(&app), "one TWO 三");
+    let entry = &app.extensions.commands[0];
+    assert_eq!(
+        entry
+            .schema
+            .values(&saved(), &entry.id, app.editor.root())
+            .inputs["target"]
+            .as_str(),
+        Some("A-Z")
+    );
+    assert!(
+        entry
+            .schema
+            .values(&saved(), &entry.id, Some(&dir.join("another-project")))
+            .inputs
+            .is_empty()
+    );
+    app.select(0, 0);
+    assert!(app.with_plugin_menu(&editor, vec![]).is_empty());
+    assert!(!app.on_shortcut(stroke));
+}
+
+#[test]
+fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
+    use crate::app::workspace::doc_chrome::DocActionButton;
+    let (mut app, dir) = setup("plugin-toolbar", &mapping());
+    app.relayout();
+    paint(&mut app);
+    let (rect, _) = app
+        .doc_action_rects()
+        .into_iter()
+        .find(|(_, b)| matches!(b, DocActionButton::Plugin(_)))
+        .expect("plugin button");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    submit(&mut app, "tw");
+    submit(&mut app, "TW");
+    press_first_action(&mut app);
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains("TW"));
+    approve(&mut app);
+    finish(&mut app);
+    assert_eq!(text(&app), "one TWo 三");
+    let state = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    assert_eq!(state.config["test.words"]["source"], "tw");
+    assert_eq!(state.config["test.words"].len(), 1);
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "one two 三");
+}
+
+#[test]
+fn plugin_preferences_apply_cancel_and_revocation() {
+    use plinth_plugin::interface::Target;
+    let (mut app, dir) = setup("plugin-preferences", &mapping());
+    let i = app
+        .extensions
+        .items
+        .iter()
+        .position(|i| i.target == Target::Settings)
+        .unwrap();
+    app.invoke_plugin_item(i, None);
+    app.close_form_dialog();
+    assert!(app.plugin_runs.form.is_none());
+    app.invoke_plugin_item(i, None);
+    submit(&mut app, "a-f");
+    approve(&mut app);
+    let path = dir.join("extensions-state.json");
+    assert_eq!(
+        commands::read_state(&path).unwrap().config["test.words"]["source"],
+        "a-f"
+    );
+    app.invoke_plugin_item(i, None);
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().name.text(),
+        "a-f"
+    );
+    submit(&mut app, "a-z");
+    fs::remove_file(&path).unwrap();
+    approve(&mut app);
+    assert!(!path.exists());
+    assert!(app.plugin_runs.form.is_none());
+}
+
+#[test]
+fn shortcut_conflicts_and_active_composition_do_not_launch_a_command() {
+    use plinth_plugin::interface::Place;
+    let (mut app, _) = setup("plugin-shortcut-conflict", &mapping());
+    let (stroke, _) = crate::keymap::parse_spec("ctrl+alt+shift+u").unwrap();
+    app.ime.preedit = "拼".into();
+    assert!(!app.try_plugin_shortcut(stroke));
+    app.ime.preedit.clear();
+    let shortcut = app
+        .extensions
+        .items
+        .iter()
+        .find(|i| matches!(i.place, Place::Shortcut(..)))
+        .unwrap()
+        .clone();
+    app.extensions.items.push(shortcut);
+    assert!(app.on_shortcut(stroke));
+    assert!(app.plugin_runs.form.is_none() && app.plugin_runs.task.is_none());
+    app.extensions.items.pop();
+    let (select_all, _) = crate::keymap::parse_spec(if cfg!(target_os = "macos") {
+        "cmd+a"
+    } else {
+        "ctrl+a"
+    })
+    .unwrap();
+    if let Some(Place::Shortcut(key, _)) = app
+        .extensions
+        .items
+        .iter_mut()
+        .find(|i| matches!(i.place, Place::Shortcut(..)))
+        .map(|i| &mut i.place)
+    {
+        *key = if cfg!(target_os = "macos") {
+            "cmd+a"
+        } else {
+            "ctrl+a"
+        }
+        .into();
+    }
+    assert!(app.on_shortcut(select_all));
+    assert!(app.plugin_runs.form.is_none() && app.plugin_runs.task.is_none());
+    assert_eq!(app.editor.active().unwrap().selection.range(), 0..9);
+}
+
+#[test]
+fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
+    use plinth_plugin::interface::Target;
+    let src = r#"{
+      "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"tr"}],
+      "contributes":{
+        "commands":[{"id":"upper","title":"Upper","command":"tr","args":["a-z","A-Z"],"in":"background","shell":false}],
+        "settings":[{"key":"enabled","title":"Enabled","type":"boolean","default":false},
+          {"key":"mode","title":"Mode","type":"choice","options":["a","b"],"default":"b"}],
+        "dialogs":[{"id":"settings","title":"Options","fields":["enabled",{"key":"mode","when":{"values":{"enabled":true}}}],
+          "footer":{"right":[{"action":"apply"}]}}]
+      }}"#;
+    let (mut app, dir) = setup("plugin-conditional", src);
+    let i = app
+        .extensions
+        .items
+        .iter()
+        .position(|i| matches!(i.target, Target::Dialog(_)))
+        .unwrap();
+    app.invoke_plugin_item(i, None);
+    press_first_action(&mut app);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Mode")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(app.plugin_runs.form.is_none());
+    assert!(!app.extensions.state.config.contains_key("test.words"));
+    app.invoke_plugin_item(i, None);
+    press_first_action(&mut app);
+    press_first_action(&mut app);
+    approve(&mut app);
+    let saved = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    assert_eq!(saved.config["test.words"]["enabled"], true);
+    assert_eq!(saved.config["test.words"]["mode"], "a");
+}
+
+fn example(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/examples/plugins")
+        .join(name)
+        .join("plugin.json");
+    fs::read_to_string(path)
+        .unwrap()
+        .replace(&format!("example.{name}"), "test.words")
+}
+
+fn tool(app: &mut App, op: Operation) {
+    use plinth_plugin::interface::{Place, Target};
+    let i = app
+        .extensions
+        .items
+        .iter()
+        .position(|item| {
+            item.target == Target::Command
+                && matches!(item.place, Place::Palette)
+                && app.extensions.commands[item.index].operation == op
+        })
+        .unwrap();
+    assert!(
+        app.plugin_item_available(i, None),
+        "{op:?}, {}",
+        app.editor.active().unwrap().highlighter.language().id
+    );
+    app.invoke_plugin_item(i, None);
+    assert!(
+        app.overlays.alert.is_some(),
+        "tool approval missing for {op:?}"
+    );
+    approve(app);
+    let until = Instant::now() + Duration::from_secs(35);
+    while app.plugin_runs.task.is_some() {
+        assert!(Instant::now() < until, "{op:?} did not complete");
+        app.handle_event(UserEvent::PluginOutput(app.plugin_runs.number));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn formatter_and_fixer_run_on_snapshots_and_undo() {
+    let src = r#"{
+      "id":"test.words","name":"Tools","version":"1.0.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"tr"}],
+      "contributes":{
+        "formatters":[{"language":"text","command":"tr a-z A-Z"}],
+        "fixers":[{"language":"text","command":"tr A-Z a-z"}]
+      }}"#;
+    let (mut app, dir) = setup("plugin-format", src);
+    tool(&mut app, Operation::Formatter);
+    assert_eq!(text(&app), "ONE TWO 三");
+    assert_eq!(app.editor.active().unwrap().selection, Selection::new(4, 7));
+    tool(&mut app, Operation::Fixer);
+    assert_eq!(text(&app), "one two 三");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "ONE TWO 三");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "one two 三");
+    assert_eq!(
+        fs::read_to_string(dir.join("words.txt")).unwrap(),
+        "one two 三"
+    );
+}
+
+#[test]
+fn snippet_mirrors_choices_and_transforms_track_unicode() {
+    let dir = sample_folder("plugin-mirrors");
+    let mut app = blank_app(false);
+    fs::write(dir.join("words.md"), "文").unwrap();
+    app.open_path(&dir.join("words.md"));
+    app.select(1, 1);
+    app.insert_code_snippet(
+        r#"${1:名} [$1] ${1/(.*)/${1:/upcase}/} ${2|甲,乙|}$0"#,
+        None,
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(text(&app), "文名 [名] 名 甲");
+    assert!(app.editor.active().unwrap().has_cursors());
+    app.run(Command::Insert("abc".into()));
+    assert!(app.plugin_snippet_key(&Key::Named(NamedKey::Tab)));
+    assert_eq!(text(&app), "文abc [abc] ABC 甲");
+    assert!(app.plugin_snippet_key(&Key::Named(NamedKey::ArrowDown)));
+    assert_eq!(text(&app), "文abc [abc] ABC 乙");
+    assert!(app.plugin_snippet_key(&Key::Named(NamedKey::Tab)));
+    assert!(app.plugin_runs.snippet.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().selection.head,
+        text(&app).chars().count()
+    );
+}
+
+#[test]
+fn escape_stops_typing_at_mirror_cursors() {
+    let (mut app, _) = setup("plugin-escape", &example("format-markdown"));
+    app.insert_code_snippet("${1:x} / $1", None, vec![])
+        .unwrap();
+    assert!(app.editor.active().unwrap().has_cursors());
+    assert!(app.plugin_snippet_key(&Key::Named(NamedKey::Escape)));
+    app.run(Command::Insert("y".into()));
+    assert_eq!(text(&app), "one y / x 三");
+}
+
+#[test]
+fn notebook_theme_slash_and_palette_selection() {
+    let dir = sample_folder("plugin-notebook");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/notebook");
+    let root = dir.join("extensions");
+    let dest = root.join("example.notebook");
+    fs::create_dir_all(&dest).unwrap();
+    for name in ["plugin.json", "lake.json", "markdown.json"] {
+        fs::copy(source.join(name), dest.join(name)).unwrap();
+    }
+    let mut app = blank_app(false);
+    fs::write(dir.join("周报.md"), "文稿").unwrap();
+    app.open_path(&dir.join("周报.md"));
+    app.config.experimental_extensions = Some(true);
+    app.extensions.scan_dir(&root);
+    assert!(
+        app.extensions.entries[0].enabled,
+        "{:?}",
+        app.extensions.entries[0].errors
+    );
+    app.themes
+        .set_extension_themes(app.extensions.themes.clone());
+    let id = app.extensions.themes[0].meta.id.clone();
+    assert_eq!(app.themes.select(Some(&id), false).meta.name, "Lake");
+    app.select(0, 2);
+    app.open_palette();
+    app.overlays.picker.input.set_text(">Quote selection");
+    app.palette_refresh();
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.overlays.picker.selected = 0;
+    app.palette_accept();
+    assert_eq!(text(&app), "> 文稿\n> — Source");
+    assert!(app.plugin_snippet_key(&Key::Named(NamedKey::Escape)));
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "文稿");
+    app.select(2, 2);
+    app.run(Command::Insert("\n/meeting".into()));
+    app.track_suggest();
+    let i = app
+        .preview
+        .markdown
+        .suggest
+        .hits
+        .iter()
+        .position(|h| {
+            matches!(
+                h,
+                crate::app::preview::markdown::suggest::Hit::Snippet { dynamic: true, .. }
+            )
+        })
+        .expect("dynamic snippet");
+    paint(&mut app);
+    app.accept_suggest(i);
+    assert!(
+        text(&app).starts_with("文稿\n## 周报 · "),
+        "{:?}",
+        text(&app)
+    );
+    assert!(!text(&app).contains('$'));
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "文稿\n/meeting");
+    assert!(!app.plugin_snippet_key(&Key::Named(NamedKey::Tab)));
+}
+
+#[test]
+#[ignore = "requires prettier on PATH"]
+fn prettier_accepts_file_paths_with_spaces() {
+    let (mut app, dir) = setup("plugin-prettier", &example("format-markdown"));
+    let file = dir.join("示例 文档.md");
+    fs::write(&file, "#   Heading\n\n-   Item").unwrap();
+    app.open_path(&file);
+    tool(&mut app, Operation::Formatter);
+    assert_eq!(text(&app), "# Heading\n\n- Item\n");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "#   Heading\n\n-   Item");
+}
+
+#[test]
+#[ignore = "requires clangd on PATH"]
+fn clangd_formats_and_checks_the_unsaved_snapshot() {
+    use plinth_plugin::tools::Query;
+    let (mut app, dir) = setup("plugin-clangd", &example("c-language"));
+    let file = dir.join("code.c");
+    fs::write(&file, "int main(){return 0;}\n").unwrap();
+    app.open_path(&file);
+    tool(&mut app, Operation::Lsp(Query::Format));
+    assert_eq!(text(&app), "int main() { return 0; }\n");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "int main(){return 0;}\n");
+    app.select(0, text(&app).chars().count());
+    app.run(Command::Paste("int main(){return unknown_value;}\n".into()));
+    tool(&mut app, Operation::Lsp(Query::Diagnostics));
+    let report = &app.overlays.alert.as_ref().expect("diagnostics").detail;
+    assert!(report.contains("unknown_value"), "{report}");
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let code = "int counter = 1;\nint main(){return counter;}\n";
+    app.select(0, text(&app).chars().count());
+    app.run(Command::Paste(code.into()));
+    let pos = code.rfind("counter").unwrap() + 2;
+    app.select(pos, pos);
+    tool(&mut app, Operation::Lsp(Query::Hover));
+    let hover = &app.overlays.alert.as_ref().expect("hover").detail;
+    assert!(hover.contains("counter"), "{hover}");
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let prefix = "int counter = 1;\nint main(){return coun";
+    app.select(0, text(&app).chars().count());
+    app.run(Command::Paste(prefix.into()));
+    tool(&mut app, Operation::Lsp(Query::Completions));
+    let list = &app.overlays.alert.as_ref().expect("completions").detail;
+    assert!(list.contains("counter"), "{list}");
+    assert_eq!(text(&app), prefix);
+    assert_eq!(fs::read_to_string(file).unwrap(), "int main(){return 0;}\n");
+}
+
+#[test]
+fn snippet_language_filters_palette_and_slash_and_switching_ends_mirrors() {
+    let dir = sample_folder("plugin-snippet-lang");
+    let root = dir.join("extensions");
+    let pack = root.join("example.snippets");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(
+        pack.join("plugin.json"),
+        r#"{
+      "id":"example.snippets", "name":"Scoped", "version":"1.0.0", "winc":">=0.3.0",
+      "contributes":{"snippets":[{"language":"*", "path":"all.json"}]}
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        pack.join("all.json"),
+        r#"{
+      "Pair":{"scope":"rust,c","prefix":"pair","body":"${1:name} = $1"},
+      "Common":{"prefix":"common","body":"$TM_FILENAME"}
+    }"#,
+    )
+    .unwrap();
+    let mut app = blank_app(false);
+    let file = dir.join("sample.rs");
+    fs::write(&file, "").unwrap();
+    app.open_path(&file);
+    let tab = app.editor.active.unwrap();
+    app.config.experimental_extensions = Some(true);
+    app.extensions.scan_dir(&root);
+    let entry = |title| {
+        app.extensions
+            .items
+            .iter()
+            .position(|item| item.title == title)
+            .unwrap()
+    };
+    let pair = entry("Pair");
+    let common = entry("Common");
+    assert!(app.plugin_item_available(pair, None));
+    app.invoke_plugin_item(pair, None);
+    assert_eq!(text(&app), "name = name");
+    assert!(app.editor.active().unwrap().has_cursors());
+    let markdown = dir.join("note.md");
+    fs::write(&markdown, "").unwrap();
+    app.open_path(&markdown);
+    assert!(!app.plugin_item_available(pair, None));
+    assert!(app.plugin_item_available(common, None));
+    app.run(Command::Insert("/pair".into()));
+    app.track_suggest();
+    assert!(
+        !app.preview.markdown.suggest.hits.iter().any(|h| matches!(h,
+        crate::app::preview::markdown::suggest::Hit::Snippet {title,..} if title == "Pair"))
+    );
+    app.activate_tab(tab);
+    assert!(app.plugin_runs.snippet.is_none());
+    assert!(!app.editor.active().unwrap().has_cursors());
+}

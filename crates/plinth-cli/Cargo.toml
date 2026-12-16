@@ -13,6 +13,9 @@ name = "plinth-cli"
 path = "src/main.rs"
 
 [dependencies]
+plinth-ext.workspace = true
+plinth-plugin.workspace = true
+plinth-editor.workspace = true
 plinth-theme.workspace = true
 serde_json.workspace = true
 ignore.workspace = true

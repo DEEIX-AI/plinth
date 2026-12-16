@@ -1,0 +1,10 @@
+{
+  "id": "example.format-markdown",
+  "name": "Markdown · Prettier",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "permissions": [{ "kind": "process", "command": "prettier" }],
+  "contributes": {
+    "formatters": [{ "language": "markdown", "command": "prettier --stdin-filepath \"{file}\"" }]
+  }
+}

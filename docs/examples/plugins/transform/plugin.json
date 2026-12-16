@@ -1,0 +1,39 @@
+{
+  "id": "example.transform",
+  "name": "%name%",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "platforms": ["macos", "linux"],
+  "permissions": [{ "kind": "process", "command": "tr" }],
+  "contributes": {
+    "settings": [
+      { "key": "source", "title": "%source%", "type": "string", "default": "a-z" }
+    ],
+    "inputs": [
+      { "key": "target", "title": "%target%", "type": "text", "required": true, "remember": false, "default": "A-Z" }
+    ],
+    "commands": [
+      {
+        "id": "translate",
+        "title": "%translate%",
+        "command": "tr",
+        "args": ["${setting:source}", "${input:target}"],
+        "shell": false,
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelection"
+      }
+    ],
+    "dialogs": [
+      {
+        "id": "options",
+        "title": "%options%",
+        "fields": ["source", "target"],
+        "footer": { "right": [{ "title": "%translate%", "command": "translate" }] }
+      }
+    ],
+    "menus": [{ "where": ["selection"], "command": "translate" }],
+    "buttons": [{ "where": "toolbar", "title": "%options%", "command": "dialog:example.transform.options" }],
+    "keybindings": [{ "key": "ctrl+alt+shift+u", "command": "translate" }]
+  }
+}

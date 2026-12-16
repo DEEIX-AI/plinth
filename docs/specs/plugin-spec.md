@@ -1,0 +1,142 @@
+# Plinth 本地插件
+
+桌面实验构建在同一扩展目录识别 `plinth-extension.toml` 和 `plugin.json`。一个包只放一种清单，安装目录名须与插件 ID 相同。两类包沿用同一份启停状态。桌面端需要在编译时开启 `plinth-app/experimental-modules`，并在设置中启用扩展（`experimental.extensions`）。
+
+## 从图标包开始
+
+在仓库根目录构建 CLI，创建一个为 Markdown 文件提供图标的示例。以下命令中的安装步骤会写入当前用户的 Plinth 扩展目录。
+
+```sh
+cargo build -p plinth-cli
+target/debug/plinth-cli plugin new paper --id example.paper
+target/debug/plinth-cli plugin check paper --json
+target/debug/plinth-cli plugin pack paper paper.zip
+target/debug/plinth-cli plugin install paper.zip
+target/debug/plinth-cli plugin list
+cargo run -p plinth --features plinth-app/experimental-modules
+```
+
+启用扩展后，在「设置 → 外观 → 文件图标」选择 **Paper**。打开文件树，检查 Markdown 和其他类型的文件，再在扩展页停用示例。找不到主题或匹配项时回退到内置图标。原有系统图标选项仍可单独选择。
+
+## 清单与兼容性
+
+`plugin.json` 允许注释和末尾逗号。字段定义见 [JSON Schema](../schemas/plugin.schema.json)，也可用 `plinth-cli plugin schema` 导出。以 Winc `d39271e33` 的清单解析、诊断和补全规则为基线。`winc` 版本范围与兼容基线 `0.3.601` 比较，独立于 Plinth 的发行版本。
+
+```json
+{
+  "id": "example.paper",
+  "name": "Paper",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "iconThemes": [
+      { "id": "paper", "label": "Paper", "path": "theme.json" }
+    ]
+  }
+}
+```
+
+| 声明 | 桌面端实际行为 |
+| --- | --- |
+| `iconThemes` | Plinth 增加的贡献点。把图标主题列入外观菜单 |
+| `snippets` | 按语言在命令面板提供片段，Markdown 另有斜杠入口。支持占位符、变量、候选和转换 |
+| `themes` | 将 Winc JSONC 或 Plinth TOML 主题加入外观选项 |
+| `formatters`、`fixers` | 从命令面板手动格式化或修复当前文档 |
+| `languageServers` | 手动查看光标处的说明、补全候选、文档诊断或执行格式化 |
+| `locales/*.json` | 按当前语言查找 `%key%` 格式的插件名称、说明和图标标签 |
+| `commands` | 在命令面板提供支持的本机命令。可在后台处理文本，也可以启动一次性终端 |
+| `menus`、`buttons`、`keybindings` | 将菜单、文档操作按钮、编辑区快捷键绑定到同包的命令或对话框 |
+| `settings`、`inputs`、`dialogs` | 支持普通设置、运行前输入和带保存或命令按钮的分步对话框 |
+| 其余 Winc 贡献 | 语言定义、语法片段等目前仅解析与校验 |
+| 含进程权限的包 | 归入 L1，默认停用。仅允许经用户启用和逐次确认的手动调用。安装、扫描和检查均不会运行包内程序 |
+
+`check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示当前桌面宿主有可以加载的资源或命令，`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
+
+## Markdown 片段与配色
+
+运行 `target/debug/plinth-cli plugin install docs/examples/plugins/notebook`，在桌面端启用扩展。这个示例不需要启动外部程序。
+
+- 打开 `周报.md`，在空行输入 `/meeting` 或 `/会议`，选择 **Meeting notes**。标题会带上文件主名和当天日期。用 Tab 前进、Shift+Tab 返回，停在 TODO 时用上下方向键切换 TODO 和 DONE。到 `$0` 结束，Esc 可提前退出。
+- 选中文字，在命令面板搜索 **Quote selection**。片段会引用选区，并选中来源占位符。未选中文字时可直接填写引文。
+- 清单用 `language` 指定语言，`*` 表示任意语言。单条片段可以用 `"scope": "rust,c"` 进一步限定，只有同时满足两处声明才会显示。检查报告的 `snippets` 是片段总数，`markdownSnippets` 是其中适用于 Markdown 的数量。
+- 片段支持 `${1:默认值}`、同号镜像、`${2|甲,乙|}`、嵌套、正则转换和 `$0`。可读取选区、文件名、行号、工作区路径、日期时间和 UUID 等变量。宿主不会为片段读取剪贴板。既有 TOML 写作扩展沿用原语法。
+- 在外观设置中选择 **Lake**。示例 [lake.json](../examples/plugins/notebook/lake.json) 按 Winc 配色令牌声明界面与语法颜色。支持 `#RGB`、`#RGBA`、`#RRGGBB` 和 `#RRGGBBAA`。基础色采用 Plinth Day 或 Night，其他基底和无法映射的颜色会在检查报告中提示。主题标识由包 ID 与主题相对路径生成，改名、换色或升级版本时保持不变。
+
+## 格式化、修复与语言服务
+
+```sh
+target/debug/plinth-cli plugin install docs/examples/plugins/format-markdown
+target/debug/plinth-cli plugin install docs/examples/plugins/c-language
+```
+
+这两个示例需要在本机 PATH 中分别提供 `prettier` 和 `clangd`。安装插件不会安装工具。按下文的授权步骤启用所需插件，打开有路径的对应文档，在命令面板按插件 ID 搜索。
+
+- **格式化和修复**　以当前编辑内容作为标准输入，使用标准输出替换文档。`{file}` 作为参数传入，中文路径和空格不会被二次拆分。示例用 Prettier 的 `--stdin-filepath` 识别 Markdown。输出与原文相同时不产生撤销记录，空输出不会清空非空文档。
+- **语言服务**　打开 `.c` 文件，试用符号说明、文档诊断、补全候选和格式化。每次确认后启动一次服务，发送含未保存编辑的文档快照。按服务器能力请求诊断或等待推送。补全最多列出 24 个候选，诊断最多列出 16 条。只有格式化会改动文档，编辑范围按协商的字符编码换算，越界或重叠时放弃整批改动。请求最长等待 15 秒，整次交互最长 30 秒。宿主拒绝服务器主动请求的工作区修改和打开文档操作。
+- **当前边界**　没有常驻服务、自动弹出的补全或保存时执行。工具声明中的 `localBin`、自定义环境、包依赖、`{temp-file}` 和 `{rust-edition}` 暂不支持。程序本身使用当前用户的权限，可以访问磁盘和网络。
+
+## 本机命令
+
+桌面端仍需打开实验扩展。以下三个示例演示普通命令、终端和表单。下方命令会把示例复制到本机 Plinth 配置目录。
+
+```sh
+target/debug/plinth-cli plugin install docs/examples/plugins/uppercase
+target/debug/plinth-cli plugin install docs/examples/plugins/git-status
+target/debug/plinth-cli plugin install docs/examples/plugins/transform
+target/debug/plinth-cli plugin list --json
+```
+
+1. 打开设置中的扩展页，启用示例。先检查安装位置、权限、程序、参数和文本用途。启用后仍需对每次调用单独确认。
+2. 在 macOS 或 Linux 上选中一段含英文的正文，按 ⇧⌘P 或 Ctrl+Shift+P 搜索 `example.uppercase`。确认后，宿主将选区经标准输入发送给 `tr a-z A-Z`，用成功返回的文本替换选区。撤销一次即可恢复。没有选区时不显示此命令。
+3. 打开根目录含 `.git` 的工作区并打开内置终端开关。在命令面板搜索 `example.git-status` 或点击文档右上角的分支按钮。示例沿用 Winc 脚手架的命令和按钮声明，在新的终端标签内执行 `git status --short --branch`。恢复会话不会重放命令。
+4. 在 macOS 或 Linux 上选中 `one two` 中的 `two`。右键选「映射所选字符」，或按 Ctrl+Alt+Shift+U。保留默认替换字符 `A-Z`，核对运行参数后执行，结果为 `one TWO`。若要更改原字符，可在命令面板搜索 `example.transform` 并选「配置插件」，也可在工具栏点「编辑字符映射」同时填写两组字符。
+5. 在扩展页停用，或运行 `plinth-cli plugin disable ID` 取消授权。删除命令注册项后，尚未写回的结果失效，正在运行的插件终端也会关闭。
+
+### 入口与表单
+
+- 菜单可指定文件、文件夹、文档标签、编辑区、选区或项目。文件树和后台标签使用点中的路径，只有活动文档能提供编辑器文本。支持放在内置菜单项之前或之后。
+- `toolbar`、`tabBar` 和 `statusBar` 按钮在 Plinth 共用文档右上角的操作区，根据宽度最多显示六个。可以提供包内 SVG 或 `winc:` 图标名，缺少对应图标时显示拼图。窄窗口可通过命令面板调用同一目标。
+- 编辑区先处理用户绑定和内置快捷键。插件只响应含 Ctrl、⌘ 或 Meta 的单段快捷键及功能键。输入法组字期间暂停响应。两个插件争用同一按键时不执行，改用命令面板选择。
+- 在命令面板按插件 ID 查找「配置插件」或对话框。表单按清单顺序逐项填写，支持文本、数字、布尔、单选与多选。最多三个选项的单选用按钮，更多选项填写实际值。多选填写 JSON 字符串数组。校验包括必填、范围、模式和候选值。对话框可通过 `when.values` 按草稿值显示字段，页脚可保存或调用同一包的命令。
+- `${setting:source}` 从设置读取，`${input:target}` 在运行前询问。整项参数引用布尔开关或多选时可以展开为多个参数。保存设置或确认执行后才写入 `extensions-state.json`，设置全局共享，输入按工作区根目录隔离。`remember` 默认为 `true`，设为 `false` 或未打开工作区时不保存输入。取消、文档切换、撤销授权或发现磁盘状态变化时放弃草稿。请勿在普通字段填写密钥。
+- 暂未接入密钥、路径选择、多行设置、动态发现、对话框内嵌按钮行，以及指向其他插件、内置命令或片段的入口。
+
+### 授权范围
+
+本机进程使用当前用户的权限运行，可访问文件和网络。只启用信任的插件和程序。程序名和参数前缀限定宿主可以启动的命令，程序启动后的行为由程序本身决定。
+
+- 桌面端的启用操作和 CLI 共用 `extensions-state.json`。用 CLI 时先在 `plugin list --json` 中查看已安装包的 `localCommands`、`permissions` 和 `grantHash`，再用 `plugin enable ID --grant HASH` 启用。普通 `enable ID` 只能启用无执行权限的包。
+- 授权绑定本机平台、安装目录和插件包内容。安装另一份包或修改包后需要重新审阅。确认运行时会显示实际程序路径、参数数组、工作目录和文本用途。尚不支持远端工作区或远端文件。
+- 当前仅支持通过本机 PATH 直接查找的单个程序名，参数通过 `args` 逐项传入。即使清单省略 `shell`，也不拼接 shell 命令行。含 shell 表达式、额外环境变量、保存前置条件或不支持的表单字段的命令不会注册。`runOnSave` 不会触发自动执行。
+- 支持当前文件路径、目录、文件名、文件主名、行号、项目根目录、主机系统和架构变量。支持平台、语言、文件名、扩展名、设置值和无通配符的项目文件条件。只在当前工作区或有路径的文件目录下运行。
+- 后台命令支持 `stdin` 的 `none`、`selection`、`document` 及 `output` 的 `notify`（可用 `{"to":"notify","title":false}` 省略标题）、`insert`、`replaceSelection`、`replaceDocument`。每窗口同时运行一个后台命令。输入和输出各限 16 MiB，超时为 60 秒。非零退出、无效 UTF-8 和含 NUL 的结果均不写回。
+- 文本处理限单光标普通文档。等待期间可以继续编辑。文档切换、版本或选区变化、权限撤销和包变更会使旧结果失效。一次写回只产生一条撤销记录。
+
+## 图标映射
+
+`path` 相对于插件根目录。映射中的 PNG 或独立 SVG 路径相对于映射文件所在目录，均使用 `/` 分隔。下面的示例需要另行提供相应图像。
+
+```json
+{
+  "defaults": {
+    "fileNames": { "README.md": "readme.svg" },
+    "fileExtensions": { "md": "paper.svg" },
+    "folderNames": { "assets": "assets.png" },
+    "folderNamesExpanded": { "assets": "assets-open.png" },
+    "folder": "folder.svg",
+    "folderExpanded": "open.svg"
+  },
+  "dark": { "fileExtensions": { "md": "paper-dark.svg" } }
+}
+```
+
+- 文件按完整文件名、最后一个扩展名、`file` 的顺序匹配。文件名区分大小写，扩展名忽略 ASCII 大小写。隐藏 Markdown 后缀不影响匹配。
+- 展开的目录依次查找专属展开图标、专属普通图标、通用展开图标和通用普通图标。每一级先用 `light` 或 `dark` 覆盖，再查 `defaults`。
+- 选择保存到 `ui.fileIconTheme`，值形如 `example.paper:paper`。选择内置或系统图标时清除这个值。
+- 每包最多 32 个图标主题、512 个不同的图标文件和 8192 条映射。每个图标最多 256 KiB，PNG 每边最多 1024 像素。SVG 不支持嵌套图片、脚本、外部对象和 `use`。
+
+## 安装、更新与恢复
+
+`plugin install SOURCE` 支持本地目录、ZIP 和无内嵌凭据的 HTTPS Git 仓库。Git 读取仓库根目录的插件，输出包含提交号。ZIP 可多包一层目录。本地打包会包含目录中非隐藏的普通文件，发布前请检查目录内容。包总大小上限为 20 MiB，最多 4096 个目录和文件，不允许符号链接。
+
+重复安装拒绝覆盖。用 `plugin update example.paper SOURCE` 显式替换同一 ID 的插件。新包先在临时目录校验，成功后输出旧版本的 `backup` 路径。再次更新时可把该路径用作来源。用 `plugin remove example.paper` 移出已装目录，保留一份可用 `plugin install` 恢复的副本。备份留在本机，插件扫描会跳过它们。

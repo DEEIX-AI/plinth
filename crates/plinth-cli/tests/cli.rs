@@ -1063,3 +1063,79 @@ fn attribution_and_history_default_off_writes_nothing() {
 
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
+    let dir = temp_dir("plugin-home");
+    let run = |args: &[&str], ok: bool| {
+        let out = Command::new(bin())
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env("APPDATA", &dir)
+            .env("XDG_CONFIG_HOME", &dir)
+            .args(["--json", "plugin"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{args:?} {out:?}");
+        if ok {
+            serde_json::from_slice(&out.stdout).unwrap()
+        } else {
+            serde_json::Value::Null
+        }
+    };
+    run(&["new", "paper", "--id", "example.paper"], true);
+    run(&["new", "paper", "--id", "example.paper"], false);
+    assert_eq!(run(&["check", "paper"], true)["canActivate"], true);
+    assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
+    run(&["pack", "paper", "paper.zip"], true);
+    run(&["pack", "paper", "paper.zip"], false);
+    run(&["install", "paper.zip"], true);
+    run(&["install", "paper"], false);
+    let list = run(&["list"], true);
+    assert_eq!(list["plugins"][0]["iconThemes"][0], "example.paper:paper");
+    assert_eq!(list["plugins"][0]["enabled"], true);
+    run(&["disable", "example.paper"], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["update", "example.paper", "paper.zip"], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["enable", "example.paper"], true);
+    let state_file = Path::new(list["directory"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .join("extensions-state.json");
+    let previous = std::fs::read(&state_file).unwrap();
+    std::fs::write(&state_file, "invalid").unwrap();
+    run(&["disable", "example.paper"], false);
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), "invalid");
+    std::fs::write(&state_file, previous).unwrap();
+    let out = run(&["remove", "example.paper"], true);
+    assert!(
+        Path::new(out["backup"].as_str().unwrap())
+            .join("plugin.json")
+            .exists()
+    );
+    assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
+
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/git-status");
+    let source = fixture.to_str().unwrap();
+    let pkg = run(&["install", source], true);
+    let hash = pkg["grantHash"].as_str().unwrap();
+    assert_eq!(pkg["localCommands"][0]["id"], "git-status");
+    assert_eq!(pkg["deferred"], serde_json::json!([]));
+    let id = "example.git-status";
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["enable", id], false);
+    run(&["enable", id, "--grant", "wrong"], false);
+    run(&["enable", id, "--grant", hash], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], true);
+    run(&["disable", id], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["enable", id, "--grant", hash], true);
+    run(&["update", id, source], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["enable", id, "--grant", hash], false);
+    run(&["remove", id], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}

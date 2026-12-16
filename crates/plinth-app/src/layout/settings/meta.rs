@@ -29,7 +29,7 @@ impl Setting {
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
-            Setting::FileIcons => t!("settings-file-icons"),
+            Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -311,7 +311,7 @@ impl Setting {
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
-            Setting::FileIcons => Some(t!("settings-file-icons-desc")),
+            Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -673,6 +673,7 @@ impl Setting {
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FilesVisibility
+            | Setting::FileIconThemes
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
             | Setting::Language

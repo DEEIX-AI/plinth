@@ -235,14 +235,7 @@ impl App {
                     self.set_tab_style(choice);
                 }
             }
-            Setting::FileIcons => {
-                if let Some(&choice) = plinth_config::FileIcons::ALL.get(index) {
-                    self.config.ui_file_icons = Some(choice);
-                    self.settings.cache = None;
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
+            Setting::FileIcons => self.choose_file_icons(index),
             Setting::IconStyle => {
                 if let Some(&choice) = plinth_config::IconStyle::ALL.get(index) {
                     self.set_icon_style(choice);

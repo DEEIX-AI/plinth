@@ -65,6 +65,16 @@ pub(crate) struct Resolver<'a> {
 
 impl App {
     pub(crate) fn file_icons(&self) -> Resolver<'_> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.extensions_enabled()
+            && let Some(key) = self.config.ui_file_icon_theme.as_deref()
+            && let Some(pack) = self.extensions.icon_packs.iter().find(|p| p.key == key)
+        {
+            return Resolver {
+                palette: &self.palette,
+                provider: Some(pack),
+            };
+        }
         let provider: Option<&dyn Provider> = match self.effective_file_icons() {
             FileIcons::Plinth => None,
             FileIcons::System => Some(&self.frame.system_icons),
@@ -100,6 +110,86 @@ impl Resolver<'_> {
                 color: self.palette.folder,
             },
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Provider for plinth_plugin::IconPack {
+    fn lookup(&self, target: IconTarget<'_>, dark: bool) -> Option<Rc<Pixels>> {
+        match target {
+            IconTarget::File(name) => self.file(name, dark),
+            IconTarget::Folder { name, expanded } => self.folder(name, expanded, dark),
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn icon_pack_count(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.extensions_enabled() {
+            return self.extensions.icon_packs.len();
+        }
+        0
+    }
+
+    /// 内置和系统图标沿用原设置值，扩展选择用稳定的包与主题 ID 跨重启保存。
+    pub(crate) fn file_icon_choice(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.extensions_enabled()
+            && let Some(key) = &self.config.ui_file_icon_theme
+            && let Some(index) = self
+                .extensions
+                .icon_packs
+                .iter()
+                .position(|p| &p.key == key)
+        {
+            return FileIcons::ALL.len() + index;
+        }
+        FileIcons::ALL
+            .iter()
+            .position(|v| *v == self.effective_file_icons())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn file_icon_label(&self, index: usize) -> &str {
+        use plinth_i18n::t;
+        match FileIcons::ALL.get(index) {
+            Some(FileIcons::Plinth) => t!("settings-file-icons-plinth"),
+            Some(FileIcons::System) => t!("settings-file-icons-system"),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self
+                .extensions
+                .icon_packs
+                .get(index - FileIcons::ALL.len())
+                .map_or("", |p| p.label.as_str()),
+            #[cfg(target_arch = "wasm32")]
+            None => "",
+        }
+    }
+
+    pub(crate) fn choose_file_icons(&mut self, index: usize) {
+        if let Some(&builtin) = FileIcons::ALL.get(index) {
+            self.config.ui_file_icons = Some(builtin);
+            self.config.ui_file_icon_theme = None;
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if !self.extensions_enabled() {
+                    return;
+                }
+                let Some(pack) = self.extensions.icon_packs.get(index - FileIcons::ALL.len())
+                else {
+                    return;
+                };
+                self.config.ui_file_icons = Some(FileIcons::Plinth);
+                self.config.ui_file_icon_theme = Some(pack.key.clone());
+            }
+            #[cfg(target_arch = "wasm32")]
+            return;
+        }
+        self.settings.cache = None;
+        self.save_config();
+        self.request_redraw();
     }
 }
 

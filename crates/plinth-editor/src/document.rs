@@ -481,6 +481,7 @@ pub struct Document {
     ///
     /// 有多个光标时是其中的主选区，其余的见 `Document::extra`。
     pub selection: Selection,
+    pub(crate) snippet_edits: Option<Vec<crate::snippet::Edit>>,
     /// 连续上下移动光标时保持的显示列（从 0 起）；其他命令会将其重置。
     pub goal_cell: Option<usize>,
     /// 撤销与重做栈，同时记录内容是否已保存。
@@ -647,6 +648,7 @@ impl Document {
             id,
             path: None,
             selection: Selection::default(),
+            snippet_edits: None,
             goal_cell: None,
             history: History::default(),
             highlighter: Highlighter::new(plinth_syntax::detect("")),
@@ -1262,6 +1264,7 @@ impl Document {
             marks: &mut self.marks,
             attribution: &mut self.attribution,
             parked: &mut self.parked,
+            snippet: &mut self.snippet_edits,
             byte_steps: &mut byte_steps,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());

@@ -37,6 +37,7 @@ pub struct Modules {
     pub terminal: bool,
     pub theme_colorways: bool,
     pub theme_rhythms: bool,
+    pub icon_packs: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -117,6 +118,12 @@ impl SettingsPage {
         let mut sections = self.sections();
         if self == Self::Appearance {
             for section in &mut sections {
+                if modules.icon_packs
+                    && let Some(setting) =
+                        section.items.iter_mut().find(|s| **s == Setting::FileIcons)
+                {
+                    *setting = Setting::FileIconThemes;
+                }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                         modules.theme_colorways

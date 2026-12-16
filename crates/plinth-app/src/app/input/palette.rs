@@ -202,6 +202,35 @@ impl App {
                 hits.extend(scored.into_iter().map(|(_, i)| i));
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.extensions_enabled() {
+            let base = palette().len() + self.extensions.templates.len();
+            let q = needle(&query);
+            let mut extra = self
+                .extensions
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, entry)| {
+                    if !matches!(entry.place, plinth_plugin::interface::Place::Palette)
+                        || !self.plugin_item_available(i, None)
+                    {
+                        return None;
+                    }
+                    let score = if q.is_empty() {
+                        0
+                    } else {
+                        [entry.title.as_str(), entry.id.as_str(), entry.key.as_str()]
+                            .into_iter()
+                            .filter_map(|s| super::pinyin::fuzzy_score_with_pinyin(&q, s))
+                            .min()?
+                    };
+                    Some((score, base + i))
+                })
+                .collect::<Vec<_>>();
+            extra.sort();
+            hits.extend(extra.into_iter().map(|(_, i)| i));
+        }
         self.overlays.picker.hits = hits;
     }
 
@@ -232,6 +261,12 @@ impl App {
         if let Some(tpl) = self.extensions.templates.get(tpl_idx).cloned() {
             self.close_picker();
             self.new_file_from_template(&tpl.content);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(index) = tpl_idx.checked_sub(self.extensions.templates.len()) {
+            self.close_picker();
+            self.invoke_plugin_item(index, None);
         }
     }
 }

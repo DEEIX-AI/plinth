@@ -65,7 +65,7 @@ std::thread_local! {
         const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
 }
 
-fn sample_folder(name: &str) -> PathBuf {
+pub(super) fn sample_folder(name: &str) -> PathBuf {
     let parent = std::env::temp_dir().join(format!("plinth-snapshot-{}", std::process::id()));
     let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);

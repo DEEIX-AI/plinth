@@ -277,6 +277,8 @@ pub enum Setting {
     IconStyle,
     /// 文件和文件夹的图标来源。
     FileIcons,
+    /// 已加载图标包时，同一偏好改用下拉菜单。
+    FileIconThemes,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。

@@ -73,17 +73,11 @@ fn bands_fold_and_unfold_a_command_output() {
     let t = tab(&app);
     assert!(t.folded.contains(&t.blocks[0].id));
     assert_eq!(t.display_len(), before - 2);
-    assert_eq!(t.view()[1], ViewRow::Fold(0, 3));
-    assert_eq!(
-        t.view()[2],
-        ViewRow::Line(4),
-        "折起的下一行是 false 的提示符"
-    );
+    let view = t.rows_from(t.view_top(), t.grid_rows() as u64);
+    assert_eq!(view[1], ViewRow::Fold(0, 3));
+    assert_eq!(view[2], ViewRow::Line(4), "折起的下一行是 false 的提示符");
     // 光标仍在提示符上：光标所在的行向上移动了两行。
-    assert_eq!(
-        t.view().iter().position(|r| *r == ViewRow::Line(5)),
-        Some(3)
-    );
+    assert_eq!(view.iter().position(|r| *r == ViewRow::Line(5)), Some(3));
     paint(&mut app);
 
     // 点折起的那一行展开。

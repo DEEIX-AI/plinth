@@ -1588,3 +1588,92 @@ fn font_library_online_is_browsable_offline() {
         plinth_render::installed_fonts().len()
     );
 }
+
+#[cfg(all(target_os = "macos", feature = "experimental-modules"))]
+#[test]
+fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
+    use crate::app::file_icons::{FileIcon, IconTarget};
+    let (mut plinth, _, key, path) = appearance_windows("plugin-file-icons");
+    let settings = plinth.app(key);
+    let root = path.parent().unwrap().join("test-packages");
+    let pack = root.join("acme.example");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("plugin.json"),r#"{"id":"acme.example","name":"Example","version":"1.0.0","winc":">=0.3.0","contributes":{"iconThemes":[{"id":"ink","label":"Ink","path":"theme.json"}]}}"#).unwrap();
+    std::fs::write(
+        pack.join("theme.json"),
+        r#"{"defaults":{"fileExtensions":{"md":"note.svg"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("note.svg"),
+        r#"<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    let legacy = root.join("acme.legacy");
+    std::fs::create_dir_all(legacy.join("templates")).unwrap();
+    std::fs::write(
+        legacy.join("plinth-extension.toml"),
+        r#"schema_version = 1
+id = "acme.legacy"
+version = "1.0.0"
+name = "Legacy"
+author = "Plinth"
+description = "Old template pack"
+[contributes]
+templates = "templates"
+"#,
+    )
+    .unwrap();
+    std::fs::write(legacy.join("templates/one.md"), "# Markdown").unwrap();
+    let bad = root.join("bad");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.join("plugin.json"), "{").unwrap();
+    settings.config.experimental_extensions = Some(true);
+    settings.extensions.scan_dir(&root);
+    assert_eq!(settings.extensions.entries.len(), 3);
+    assert!(
+        settings
+            .extensions
+            .entries
+            .iter()
+            .any(|e| e.id == "bad" && !e.is_valid())
+    );
+    assert_eq!(
+        settings.extensions.templates.len(),
+        1,
+        "{:?}",
+        settings.extensions.entries
+    );
+    let item = Setting::FileIconThemes;
+    settings.settings.cache = None;
+    assert!(settings.settings_layout().row(item).is_some());
+    settings.settings_scroll_setting_into_view(item);
+    paint_once(settings);
+    settings.settings_open_menu(item);
+    let index = plinth_config::FileIcons::ALL.len();
+    assert!(menu_commands(settings).contains(&(MenuCommand::FileIconTheme(index), true)));
+    settings.run_menu_command(MenuCommand::FileIconTheme(index));
+    assert_eq!(settings.settings_popup_label(item), "Ink");
+    assert_eq!(
+        Config::load_from(&path).0.ui_file_icon_theme.as_deref(),
+        Some("acme.example:ink")
+    );
+    let note = IconTarget::File("dir/README.md");
+    assert!(matches!(
+        settings.file_icons().resolve(note),
+        FileIcon::Bitmap(_)
+    ));
+    assert!(matches!(
+        settings.file_icons().resolve(IconTarget::File("note.rs")),
+        FileIcon::Glyph(..)
+    ));
+    settings.extensions.state.set_enabled("acme.example", false);
+    settings.extensions.scan_dir(&root);
+    assert_eq!(settings.icon_pack_count(), 0);
+    assert!(matches!(
+        settings.file_icons().resolve(note),
+        FileIcon::Glyph(..)
+    ));
+    settings.choose_file_icons(1);
+    assert_eq!(Config::load_from(&path).0.ui_file_icon_theme, None);
+}

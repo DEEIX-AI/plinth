@@ -1,0 +1,10 @@
+{
+  "id": "example.notebook",
+  "name": "Notebook",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "themes": ["lake.json"],
+    "snippets": [{ "language": "markdown", "path": "markdown.json" }]
+  }
+}

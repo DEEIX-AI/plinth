@@ -293,11 +293,17 @@ fn terminal_runs_a_command_in_the_login_shell() {
     wait(&mut app, &|app| app.terminal.tabs.len() == 2);
     app.terminal_input(b"echo second-$((1+1))\r".to_vec());
     wait(&mut app, &|app| screen(app).contains("second-2"));
+    let second = app.terminal.tab().unwrap().id;
     app.activate_terminal_tab(0);
+    assert_ne!(app.terminal.tab().unwrap().id, second);
     app.terminal_input(b"exit\r".to_vec());
-    wait(&mut app, &|app| {
-        app.terminal.tab().is_some_and(|t| t.ended.is_some())
-    });
+    // 普通 shell 正常退出会关闭自己的标签。另一个标签仍能收发命令。
+    wait(&mut app, &|app| app.terminal.tabs.len() == 1);
+    let remaining = app.terminal.tab().unwrap();
+    assert_eq!(remaining.id, second);
+    assert!(remaining.ended.is_none());
+    app.terminal_input(b"echo remaining-$((1+2))\r".to_vec());
+    wait(&mut app, &|app| screen(app).contains("remaining-3"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -322,7 +328,7 @@ fn dragging_the_divider_resizes_live_without_jumping() {
     // 光标那一行在网格的第几行；网格上的历史行都已经有了（没有先空着的行）。
     let cursor_row = |app: &App| {
         let tab = app.terminal.tab().unwrap();
-        let view = tab.view();
+        let view = tab.rows_from(tab.view_top(), tab.grid_rows() as u64);
         for row in &view {
             if let terminal::ViewRow::Line(l) = row {
                 assert!(tab.line(*l).is_some(), "第 {l} 行空着");

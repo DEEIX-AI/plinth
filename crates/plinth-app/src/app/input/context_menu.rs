@@ -236,6 +236,10 @@ pub enum MenuCommand {
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
     FileTreeSortOrder(usize),
+    /// 文件图标菜单中的序号。
+    FileIconTheme(usize),
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
@@ -662,7 +666,9 @@ impl MenuCommand {
                     crate::layout::file_tree_sort_order_label(choice)
                 }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
-            MenuCommand::SettingsExternalLocale(_) => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::Plugin(_) => "",
+            MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
             MenuCommand::FontFacet(_, Some(filter)) => filter.label(),
             MenuCommand::FontFacet(_, None) => t!("settings-font-filter-any"),
@@ -978,6 +984,8 @@ pub enum MenuTarget {
     FilesVisibility,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,
+    /// 文件图标来源。
+    FileIconThemes,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
     /// Preset selector dropdown inside the Export Presets Manager subpage.

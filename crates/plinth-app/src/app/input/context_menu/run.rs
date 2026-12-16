@@ -27,6 +27,11 @@ impl App {
             return;
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if let MenuCommand::Plugin(i) = command {
+            self.invoke_plugin_menu(i, &menu.target);
+            return;
+        }
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
@@ -350,6 +355,11 @@ impl App {
                     && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
                 {
                     self.set_files_visibility(choice);
+                }
+            }
+            MenuTarget::FileIconThemes => {
+                if let MenuCommand::FileIconTheme(i) = command {
+                    self.choose_file_icons(i);
                 }
             }
             MenuTarget::FileTreeSortOrder => {

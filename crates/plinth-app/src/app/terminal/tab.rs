@@ -170,6 +170,9 @@ pub(crate) struct TermTab {
     pub ended: Option<TabEnd>,
     /// 从菜单选的 shell 的启动命令；`None` 是默认 shell。
     pub shell: Option<String>,
+    /// 手动启动的插件进程不参与会话恢复，停用后按标签 ID 挂断。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub plugin: Option<(String, String)>,
     /// 最近一次告诉辅助进程的尺寸。
     pub size: Size,
     /// 收到了一帧还没给额度。
@@ -292,6 +295,8 @@ impl TermTab {
             process: String::new(),
             ended: None,
             shell: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin: None,
             size,
             credit_due: false,
             history: (0, 0),
