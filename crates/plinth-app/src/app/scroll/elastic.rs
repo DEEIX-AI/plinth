@@ -49,15 +49,10 @@ fn pull_delta(scroll: f32, max: f32, offset: f32, dy: f32, limit: f32) -> (f32, 
 }
 
 impl App {
-    pub(super) fn elastic_delta(&mut self, target: ScrollTarget, dy: f32) -> f32 {
-        if dy == 0.0 || !dy.is_finite() {
-            return 0.0;
-        }
+    pub(super) fn scroll_range(&self, target: ScrollTarget) -> Option<(f32, f32, f32)> {
         let (scroll, max, height) = match target {
             ScrollTarget::Editor(id) => {
-                let Some(doc) = self.editor.active().filter(|d| d.id == id) else {
-                    return dy;
-                };
+                let doc = self.editor.active().filter(|d| d.id == id)?;
                 let lh = self.fonts.line_height;
                 (
                     (doc.scroll_line as f32) * lh,
@@ -66,9 +61,7 @@ impl App {
                 )
             }
             ScrollTarget::Markdown | ScrollTarget::Tree | ScrollTarget::Outline => {
-                let Some(pos) = self.pane_scroll(target) else {
-                    return dy;
-                };
+                let pos = self.pane_scroll(target)?;
                 let height = match target {
                     ScrollTarget::Tree => self.layout.tree.h,
                     ScrollTarget::Markdown => self.preview.markdown.area.h,
@@ -76,18 +69,35 @@ impl App {
                 };
                 (pos, self.pane_max(target), height)
             }
-            _ => return dy,
+            _ => return None,
         };
-        // 正常滚动无需读取系统的动画偏好，也不应在补全浮层下拉动正文。
-        if max <= 0.0
-            || height < 24.0
-            || (self.scroll.wheel.pull.is_none() && (0.0..=max).contains(&(scroll - dy)))
-            || self
+        (max > 0.0 && height >= 24.0 && (height + max).is_finite()).then_some((scroll, max, height))
+    }
+
+    pub(super) fn can_stretch(&self) -> bool {
+        !self.dragging()
+            && !self
                 .hits
                 .suggest_card
                 .is_some_and(|r| r.contains(self.pointer.mouse.0, self.pointer.mouse.1))
-            || self.dragging()
-            || !self.animations_on()
+            && self.animations_on()
+    }
+
+    pub(super) fn elastic_delta(&mut self, target: ScrollTarget, dy: f32) -> f32 {
+        // 真实的 macOS 窗口只用原生弹性，无法取得手势时按普通滚轮处理。
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            return dy;
+        }
+        if dy == 0.0 || !dy.is_finite() {
+            return 0.0;
+        }
+        let Some((scroll, max, height)) = self.scroll_range(target) else {
+            self.scroll.wheel.pull = None;
+            return dy;
+        };
+        if (self.scroll.wheel.pull.is_none() && (0.0..=max).contains(&(scroll - dy)))
+            || !self.can_stretch()
         {
             self.scroll.wheel.pull = None;
             return dy;
@@ -120,7 +130,37 @@ impl App {
         })
     }
 
+    pub(in crate::app) fn cancel_elastic(&mut self) -> bool {
+        let changed = self.scroll.wheel.pull.take().is_some();
+        #[cfg(target_os = "macos")]
+        if let Some(session) = self.scroll.wheel.native.take() {
+            return changed || session.track.offset != 0.0;
+        }
+        changed
+    }
+
+    pub(in crate::app) fn stretched(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .scroll
+            .wheel
+            .native
+            .as_ref()
+            .is_some_and(|s| s.track.offset != 0.0)
+        {
+            return true;
+        }
+        self.scroll.wheel.pull.is_some()
+    }
+
     pub(crate) fn edge_offset(&self, target: ScrollTarget) -> f32 {
+        #[cfg(target_os = "macos")]
+        if let Some(s) = &self.scroll.wheel.native
+            && s.track.target == target
+            && s.track.matches(self)
+        {
+            return s.track.offset;
+        }
         self.current_pull(target).map_or(0.0, |p| p.shown)
     }
 

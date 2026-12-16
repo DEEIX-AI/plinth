@@ -24,6 +24,7 @@ pub mod install;
 mod mouse;
 mod pasteboard;
 mod recent_documents;
+pub(crate) mod scroll;
 #[cfg(not(test))]
 mod spell;
 mod text_input;

@@ -11,6 +11,8 @@ pub(crate) mod editor;
 mod elastic;
 pub(crate) mod fling;
 pub(crate) mod glide;
+#[cfg(target_os = "macos")]
+mod native;
 pub(crate) mod target;
 pub(crate) mod wheel;
 

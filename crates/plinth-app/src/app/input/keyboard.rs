@@ -70,7 +70,7 @@ impl App {
         base: &str,
         raw_terminal: Option<&KeyEvent>,
     ) {
-        self.scroll.wheel.pull = None;
+        self.cancel_elastic();
         self.track_tap_key(event.state, &event.logical_key, event.repeat);
         if event.state != ElementState::Pressed {
             return;

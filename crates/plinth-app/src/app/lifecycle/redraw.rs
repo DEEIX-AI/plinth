@@ -155,6 +155,8 @@ impl App {
             return;
         }
         self.disk.loads.held = false;
+        #[cfg(target_os = "macos")]
+        self.sample_native_scroll();
         self.settle_animations();
         self.advance_wheel_glide();
         self.advance_fling(Instant::now());
@@ -210,7 +212,7 @@ impl App {
         let scrolled = self.begin_scroll_frame();
         let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
         let scale = renderer.scale_factor();
-        let cur_scroll = if self.scroll.wheel.pull.is_some() {
+        let cur_scroll = if self.stretched() {
             None
         } else {
             self.clean_editor_scroll_snapshot(scale)

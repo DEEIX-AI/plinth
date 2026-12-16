@@ -16,7 +16,7 @@ impl App {
     ) {
         // 按屏幕上可见的位置命中行，再取消回弹，避免点中相邻文件或文字。
         self.dispatch_mouse_down(button, native_click_count);
-        if self.scroll.wheel.pull.take().is_some() {
+        if self.cancel_elastic() {
             self.request_redraw();
         }
     }
