@@ -1166,6 +1166,16 @@ impl App {
     /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
     /// 某一项删除失败时提示原因，其余各项仍然删除。
     pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
+        self.delete_entries_checked(paths, permanent, |_| Ok(()));
+    }
+
+    /// Recheck a previewed file in the worker immediately before moving it.
+    pub(in crate::app) fn delete_entries_checked(
+        &mut self,
+        paths: &[PathBuf],
+        permanent: bool,
+        check: impl Fn(&Path) -> std::io::Result<()> + Send + 'static,
+    ) {
         if self.tasks.deleting {
             self.flash(t!("common-trash-in-progress"));
             return;
@@ -1189,6 +1199,7 @@ impl App {
             let results: Vec<std::io::Result<()>> = targets
                 .iter()
                 .map(|(path, _)| {
+                    check(path)?;
                     if permanent {
                         plinth_backend::fs::remove_all(path)
                     } else if let Some(root) = workspace_trash_root.as_deref()

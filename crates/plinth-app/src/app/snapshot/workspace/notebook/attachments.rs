@@ -210,12 +210,13 @@ fn cleanup_rechecks_late_references_and_cancels_on_incomplete_notes() {
     app.trash = |_| panic!("stale or incomplete scan must not trash files");
     let (scope, unused) = app.find_unused_images().unwrap();
     assert_eq!(unused, [scope.join("新图.png")]);
+    let plan = app.image_cleanup_plan().unwrap();
     std::fs::write(root.join("新增.md"), "![新增](新图.png)").unwrap();
-    app.confirm_unused_images(&scope, &unused);
+    app.confirm_unused_images(plan.clone());
     assert!(unused[0].exists());
     std::fs::write(&note, [0xff, 0xfe, 0x5b]).unwrap();
     assert!(app.find_unused_images().is_err());
-    app.confirm_unused_images(&scope, &unused);
+    app.confirm_unused_images(plan.clone());
     assert!(unused[0].exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -223,3 +224,49 @@ fn cleanup_rechecks_late_references_and_cancels_on_incomplete_notes() {
 static TRASH_CAPTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static TRASH_CAPTURE_LOG: std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>>> =
     std::sync::Mutex::new(None);
+
+#[test]
+fn cleanup_keeps_picked_images_in_untitled_notes_and_rejects_same_path_replacements() {
+    let root = sample_folder("ws-cleanup-identity");
+    let draft = root.join("draft.png");
+    let other = root.join("other.png");
+    std::fs::write(&draft, b"draft").unwrap();
+    std::fs::write(&other, b"before").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.editor.new_untitled_note();
+    app.insert_picked_file(&draft);
+    assert!(app.editor.active().unwrap().path.is_none());
+    let (scope, unused) = app.find_unused_images().unwrap();
+    assert_eq!(unused, [scope.join("other.png")]);
+    app.trash = |_| panic!("a confirmed path was reused for a different image");
+    let plan = app.image_cleanup_plan().unwrap();
+    let modified = other.metadata().unwrap().modified().unwrap();
+    std::fs::write(&other, b"after!").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    app.confirm_unused_images(plan);
+}
+
+#[test]
+fn insertion_and_cleanup_distinguish_html_entity_filenames() {
+    let root = sample_folder("ws-entity-images");
+    let literal = root.join("AT&amp;T.png");
+    let parsed = root.join("AT&T.png");
+    std::fs::write(&literal, b"literal").unwrap();
+    std::fs::write(&parsed, b"parsed").unwrap();
+    let note = root.join("ref.md");
+    std::fs::write(&note, "![legacy](AT&amp;T.png)").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    assert!(app.find_unused_images().unwrap().1.is_empty());
+    let snippet = plinth_editor::paste::markdown_links(Some(&root), Some(&root), &[literal]);
+    assert!(snippet.text.ends_with("(AT%26amp;T.png)"));
+    std::fs::write(note, snippet.text).unwrap();
+    let (scope, unused) = app.find_unused_images().unwrap();
+    assert_eq!(unused, [scope.join("AT&T.png")]);
+}

@@ -196,7 +196,9 @@ pub enum UserEvent {
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。
-    ConfirmUnusedImages(PathBuf, Vec<PathBuf>),
+    ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
+    /// 后台扫描完成，回到界面线程核对草稿版本。
+    UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
     /// 重命名确认框中确认了跨笔记内部链接改写计划。
     ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
     /// 「要保存修改吗」提示框中的一个按钮被点击。

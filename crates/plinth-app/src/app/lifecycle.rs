@@ -185,6 +185,7 @@ pub(crate) struct BackgroundTasks {
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,
     pub(crate) deleting: bool,
+    pub(crate) scanning_images: bool,
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,
 }
