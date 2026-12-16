@@ -202,7 +202,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
-    themes::draw_inactive_preview(app, frame, layout);
     preview::draw(app, frame, layout);
     let caret = caret.or(search_caret);
     if caret.is_some() {

@@ -50,22 +50,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 }
 
-fn colorway_name(theme: &plinth_theme::Theme, action: ColorwayAction) -> &str {
-    let label = match action {
-        ColorwayAction::Select(0) => theme.options.base_colorway.as_ref(),
-        ColorwayAction::Select(i) => theme
-            .options
-            .labels(plinth_theme::ThemeOption::Colorway)
-            .nth(i - 1),
-        ColorwayAction::Saved => return t!("settings-theme-saved-colors"),
-        ColorwayAction::Customize => return t!("settings-theme-customize-palette"),
-        ColorwayAction::ResetAccent => return t!("settings-theme-reset-accent"),
-    };
-    label.map_or(t!("settings-theme-option-default"), |l| {
-        l.display_name(plinth_i18n::locale() == plinth_i18n::Locale::ZhCn)
-    })
-}
-
 pub(super) fn draw_colorways(
     app: &App,
     frame: &mut Frame<'_>,
@@ -158,78 +142,6 @@ pub(super) fn draw_colorways(
             );
         }
     }
-}
-
-/// An inactive scheme previews locally, so moving across a row never flashes the whole window.
-pub(super) fn draw_inactive_preview(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let Some(crate::layout::SettingsPart::Colorway(dark, action)) = app.settings.hover else {
-        return;
-    };
-    let Some(hit) = layout.colorways[dark as usize].and_then(|parts| parts.button(action)) else {
-        return;
-    };
-    let clip = layout.body;
-    if !widgets::hovered_rect(app, hit, clip, None) {
-        return;
-    }
-    let (theme, scheme) = app.colorway_scheme(dark);
-    if scheme == app.palette.dark {
-        return;
-    }
-    let index = match action {
-        ColorwayAction::Select(i) => i,
-        ColorwayAction::Saved => app.colorway_index(&theme, true),
-        _ => return,
-    };
-    let Some(variant) = theme.colorway_variant(index, scheme) else {
-        return;
-    };
-    let palette = variant.palette;
-    let saved = action == ColorwayAction::Saved;
-    let [paper, text, accent] = if saved {
-        app.saved_swatch(&theme.meta.id, palette)
-    } else {
-        [palette.editor_bg, palette.text, palette.accent]
-    };
-    let w = 178.0_f32.min(clip.w - 16.0);
-    let h = 76.0;
-    if w < 80.0 || clip.h < h + 16.0 {
-        return;
-    }
-    let x = (center(hit).0 - w / 2.0).clamp(clip.x + 8.0, clip.right() - 8.0 - w);
-    let y = if hit.y >= clip.y + h + 10.0 {
-        hit.y - h - 5.0
-    } else {
-        hit.bottom() + 5.0
-    };
-    if y + h > clip.bottom() {
-        return;
-    }
-    let card = Rect::new(x, y, w, h);
-    draw_card(frame, &app.palette, card, 11.0, palette.frame_bg.alpha(1.0));
-    if let Some(bg) = variant.backdrop {
-        super::super::backdrop::fill(frame, card, clip.intersect(card), bg, 1.0, 11.0);
-    }
-    let page = card.inset(10.0, 10.0);
-    frame.rect_clipped(page, paper, 6.0, clip);
-    let (top, bottom) = two_lines(page);
-    let name = truncate_end(frame, &theme.meta.name, app.fonts.ui, page.w - 20.0);
-    widgets::ui_text_medium(frame, app, page.x + 10.0, top, &name, text, page);
-    let label = truncate_end(
-        frame,
-        colorway_name(&theme, action),
-        app.fonts.ui_small,
-        page.w - 20.0,
-    );
-    ui_text_small(
-        frame,
-        app,
-        page.x + 10.0,
-        bottom,
-        &label,
-        accent.readable(paper, 3.5),
-        page,
-    );
 }
 
 /// Use the same animated selection track and hit areas as other segmented controls.

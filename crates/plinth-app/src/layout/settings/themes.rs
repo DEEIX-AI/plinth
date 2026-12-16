@@ -92,6 +92,7 @@ impl ColorwayParts {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn button(self, action: ColorwayAction) -> Option<Rect> {
         self.buttons().find(|(a, _)| *a == action).map(|(_, r)| r)
     }
