@@ -18,7 +18,7 @@ pub(super) fn collect_all(
     cancel: &AtomicBool,
 ) -> Files {
     let main = collect(root, limit, cancel);
-    if extra.is_empty() {
+    if main.remote_failed || extra.is_empty() {
         return main;
     }
     let mut paths: Packed = main.paths.iter().collect();
@@ -26,6 +26,9 @@ pub(super) fn collect_all(
     let mut scratch = String::new();
     for (label, folder) in extra {
         let part = collect(folder, limit.saturating_sub(paths.len()), cancel);
+        if part.remote_failed {
+            return part;
+        }
         dirs.push(label.clone());
         dirs.extend(part.dirs.iter().map(|dir| format!("{label}/{dir}")));
         for path in part.paths.iter() {
@@ -49,6 +52,10 @@ pub(super) fn collect_all(
 /// （[`ignore::IncrementalIgnore`]），每列出 [`MATCHER_DIRS`] 个目录换一个匹配器以限制规则缓存
 /// （家目录能占一百多 MB）；只用一个线程，因为 macOS 的分配器不回收短命线程用过的内存。
 pub(super) fn collect(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
+    #[cfg(not(target_arch = "wasm32"))]
+    if plinth_backend::is_remote(root) {
+        return collect_remote(root, limit, cancel);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let fresh = || walker(root).build_matchers().into_iter().next();
     #[cfg(not(target_arch = "wasm32"))]
@@ -282,6 +289,10 @@ pub(super) fn patch(
     paths: &[PathBuf],
     cancel: &AtomicBool,
 ) -> Option<Files> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if plinth_backend::is_remote(root) {
+        return patch_remote(root, base, paths, cancel);
+    }
     let mut removed: HashSet<String> = HashSet::new();
     let mut added: Vec<String> = Vec::new();
     let mut dirs: Vec<String> = Vec::new();
@@ -473,4 +484,114 @@ pub(super) fn relative_path(relative: &Path) -> Option<String> {
     }
 
     (!out.is_empty()).then_some(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::workspace::listing::probe_remote;
+#[cfg(not(target_arch = "wasm32"))]
+use plinth_search::Probe;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_remote(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
+    let listed = probe_remote(root, &[String::new()], None, cancel);
+    let Some(Probe::Dir { files, dirs }) = listed.and_then(|mut found| found.pop()) else {
+        return Files {
+            remote_failed: true,
+            ..Files::default()
+        };
+    };
+    let files: Packed = files.iter().map(String::as_str).collect();
+    let mut table = Files::sorted(&files, limit);
+    table.dirs = DirSet::new(dirs.iter().map(String::as_str));
+    table
+}
+
+/// 把一批变更合并为一次远端查询，避免按文件等待网络往返。
+#[cfg(not(target_arch = "wasm32"))]
+fn patch_remote(
+    root: &Path,
+    base: &Files,
+    paths: &[PathBuf],
+    cancel: &AtomicBool,
+) -> Option<Files> {
+    let mut wanted: Vec<String> = Vec::new();
+    for path in paths {
+        let Some(rel) = path.strip_prefix(root).ok().and_then(relative_path) else {
+            continue;
+        };
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
+        if !base.walked(parent) {
+            continue;
+        }
+        if name == ".gitignore" || name == ".ignore" {
+            if parent.is_empty() {
+                return Some(collect(root, MAX_FILES, cancel));
+            }
+            wanted.push(parent.to_owned());
+        } else {
+            wanted.push(rel);
+        }
+    }
+    // 按路径的层级排序：目录之下的路径紧随其后，重新收录过的目录下的变化不必再看。
+    wanted.sort_by(|a, b| Path::new(a).cmp(Path::new(b)));
+    wanted.dedup();
+    if wanted.is_empty() {
+        return None;
+    }
+    let Some(probes) = probe_remote(root, &wanted, base.layers, cancel) else {
+        return Some(Files {
+            remote_failed: true,
+            ..Files::default()
+        });
+    };
+    if cancel.load(Ordering::Relaxed) || probes.len() != wanted.len() {
+        return None;
+    }
+
+    let mut removed: HashSet<String> = HashSet::new();
+    let (mut added, mut dirs) = (Vec::new(), Vec::new());
+    for (rel, probe) in wanted.into_iter().zip(probes) {
+        let was_file = base.position(&rel).is_some();
+        let was_dir = base.dirs.contains(rel.as_str());
+        match probe {
+            Probe::File if was_file && !was_dir => {}
+            Probe::File => {
+                if was_dir {
+                    removed.insert(rel.clone());
+                }
+                added.push(rel);
+            }
+            // 目录可能被整个换掉（删除后把另一个目录改名移入），此时只有这一条通知，里面的
+            // 文件没有各自的通知，因此与磁盘对照；没有变化时不更新文件表。
+            Probe::Dir {
+                mut files,
+                dirs: mut found,
+            } => {
+                // 文件没变、也没有新的目录时不更新：其下的变化已在这次查看之内（见
+                // `Probe::Covered`），新建的空目录也要记为遍历过。
+                let known = found.iter().all(|dir| base.dirs.contains(dir.as_str()));
+                if was_dir && !was_file && known && same_files(base, &rel, &mut files) {
+                    continue;
+                }
+                if was_file || was_dir {
+                    removed.insert(rel);
+                }
+                added.append(&mut files);
+                dirs.append(&mut found);
+            }
+            Probe::Missing | Probe::Unlisted if was_file || was_dir => {
+                removed.insert(rel);
+            }
+            Probe::Missing | Probe::Unlisted | Probe::Covered => {}
+        }
+    }
+
+    if removed.is_empty() && added.is_empty() && dirs.is_empty() {
+        return None;
+    }
+    let files = merge(base, &removed, added, dirs);
+    if files.len() > MAX_FILES {
+        return Some(collect(root, MAX_FILES, cancel));
+    }
+    Some(files)
 }

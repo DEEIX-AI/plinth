@@ -20,6 +20,13 @@ use web_time::Instant;
 
 use plinth_i18n::t;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod remote;
+#[cfg(not(target_arch = "wasm32"))]
+mod stream;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use stream::{Stream, StreamError};
+
 /// 标准输出、标准错误各自允许收集的最大字节数（64 MiB，经验值）。
 ///
 /// 任一路超过该值即视为失败（[`RunError::TooLarge`]）并终止进程组，防止失控的程序耗尽内存。
@@ -37,12 +44,10 @@ const SPAWN_TRIES: u32 = 5;
 #[derive(Debug)]
 pub(crate) struct Output {
     /// 程序的退出状态。
-    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub status: ExitStatus,
     /// 标准输出的内容（字节）。
     pub stdout: Vec<u8>,
     /// 标准错误的内容（字节）；调用方没有把它设为 `Stdio::piped()` 时为空。
-    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub stderr: Vec<u8>,
 }
 
@@ -130,6 +135,7 @@ impl Cancel {
 fn spawn(command: &mut Command) -> std::io::Result<Child> {
     /// Unix 上 `ETXTBSY` 的错误码。
     const TEXT_BUSY: i32 = 26;
+    crate::wsl::drop_unset(command);
     let mut tries = 1;
     loop {
         match command.spawn() {
@@ -177,18 +183,41 @@ pub(crate) fn run_watched(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        run_watched_native(command, input, timeout, cancel, watch)
+        if let Some(dir) = command.get_current_dir()
+            && plinth_backend::is_remote(dir)
+        {
+            return remote::run_remote(command, dir, input, timeout, cancel);
+        }
+        run_local(command, input, timeout, cancel, watch, MAX_OUTPUT)
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_watched_native(
+pub(crate) fn run_limited(
+    command: &mut Command,
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &Cancel,
+    stdout_limit: usize,
+) -> Result<Output, RunError> {
+    if let Some(dir) = command.get_current_dir() {
+        plinth_backend::ensure_local(dir).map_err(RunError::Spawn)?;
+    }
+    run_local(command, input, timeout, cancel, None, stdout_limit)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_local(
     command: &mut Command,
     input: Vec<u8>,
     timeout: Duration,
     cancel: &Cancel,
     watch: Option<Watch>,
+    stdout_limit: usize,
 ) -> Result<Output, RunError> {
+    if cancel.is_cancelled() {
+        return Err(RunError::Cancelled);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     // Windows 上图形程序启动命令行工具时，默认会弹出控制台窗口；`CREATE_NO_WINDOW`（0x0800_0000）
@@ -241,13 +270,14 @@ fn run_watched_native(
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     ]
     .into_iter()
-    .map(|pipe| {
+    .zip([stdout_limit, MAX_OUTPUT])
+    .map(|(pipe, limit)| {
         let (sender, receiver) = mpsc::channel();
         let too_large = too_large.clone();
         let watch = watch.clone();
         if let Some(pipe) = pipe {
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref()));
+                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
             });
         } else {
             let _ = sender.send(Vec::new());
@@ -308,7 +338,7 @@ fn run_watched_native(
     })
 }
 
-/// 读取管道直到关闭，最多读 [`MAX_OUTPUT`] 字节，返回已读到的内容；每读到一段先交给 `watch`。
+/// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容；每读到一段先交给 `watch`。
 ///
 /// 超过上限时设置 `too_large` 并终止进程组 `pid`。
 #[cfg(not(target_arch = "wasm32"))]
@@ -317,6 +347,7 @@ fn read_capped(
     pid: u32,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
+    limit: usize,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     // 每次读 64 KiB（经验值），与常见的管道缓冲区大小相当，读满一次的等待即可返回。
@@ -324,7 +355,7 @@ fn read_capped(
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) if out.len() + n > MAX_OUTPUT => {
+            Ok(n) if out.len() + n > limit => {
                 too_large.store(true, Ordering::Relaxed);
                 kill_group(pid);
                 break;

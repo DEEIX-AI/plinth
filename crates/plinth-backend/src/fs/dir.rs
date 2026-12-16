@@ -1,14 +1,13 @@
 //! 列目录。
 
-#[cfg(test)]
-mod tests;
-
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::Kind;
+#[cfg(test)]
+mod tests;
 
 /// 目录中的一项。
 #[derive(Debug, Clone)]
@@ -33,9 +32,18 @@ impl Entry {
 pub struct ReadDir {
     dir: Arc<Path>,
     #[cfg(not(target_arch = "wasm32"))]
-    entries: std::fs::ReadDir,
+    entries: Entries,
     #[cfg(target_arch = "wasm32")]
     entries: std::vec::IntoIter<(OsString, Kind)>,
+}
+
+/// 目录项的来源。
+#[cfg(not(target_arch = "wasm32"))]
+enum Entries {
+    /// 本机的目录，逐项读取。部分系统上该类型有数百字节，装箱后两个变体大小相近。
+    Local(Box<std::fs::ReadDir>),
+    /// 远端的目录，已随一次应答全部取回：名字（远端的原始字节）和种类。
+    Remote(std::vec::IntoIter<(Vec<u8>, Kind)>),
 }
 
 impl Iterator for ReadDir {
@@ -46,16 +54,23 @@ impl Iterator for ReadDir {
         #[cfg(target_arch = "wasm32")]
         {
             let (name, kind) = self.entries.next()?;
-            return Some(Ok(Entry { name, kind, dir }));
+            Some(Ok(Entry { name, kind, dir }))
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Some(self.entries.next()?.and_then(|entry| {
-            Ok(Entry {
-                name: entry.file_name(),
-                kind: entry.file_type()?.into(),
-                dir,
-            })
-        }))
+        match &mut self.entries {
+            Entries::Local(entries) => Some(entries.next()?.and_then(|entry| {
+                Ok(Entry {
+                    name: entry.file_name(),
+                    kind: entry.file_type()?.into(),
+                    dir,
+                })
+            })),
+            Entries::Remote(entries) => {
+                let (name, kind) = entries.next()?;
+                let name = crate::path::segment_name(&name);
+                Some(Ok(Entry { name, kind, dir }))
+            }
+        }
     }
 }
 
@@ -63,17 +78,21 @@ impl Iterator for ReadDir {
 ///
 /// # Errors
 ///
-/// 与 `std::fs::read_dir` 相同。
+/// 与 `std::fs::read_dir` 相同；`path` 是虚拟路径时还有连接的错误，见 [`fs`](crate::fs) 的说明。
 pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
     let path = path.as_ref();
     #[cfg(target_arch = "wasm32")]
-    return Ok(ReadDir {
-        dir: Arc::from(path),
-        entries: crate::vfs::list_dir(path)?.into_iter(),
-    });
+    let entries = crate::vfs::list_dir(path)?.into_iter();
     #[cfg(not(target_arch = "wasm32"))]
-    return Ok(ReadDir {
+    let entries = match crate::locate(path) {
+        None => Entries::Local(Box::new(std::fs::read_dir(path)?)),
+        Some(at) => {
+            let entries = crate::remote::connection(&at.target)?.read_dir(&at.path)?;
+            Entries::Remote(entries.into_iter())
+        }
+    };
+    Ok(ReadDir {
         dir: Arc::from(path),
-        entries: std::fs::read_dir(path)?,
-    });
+        entries,
+    })
 }

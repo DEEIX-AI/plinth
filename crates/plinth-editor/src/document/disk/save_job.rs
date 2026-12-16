@@ -16,14 +16,20 @@ pub struct SaveJob {
     /// 写给哪个文件：路径是符号链接时取链接指向的文件。
     target: PathBuf,
     destination: SaveDestination,
-    /// 大文件的片段表副本。
-    text: Box<LargeText>,
+    /// 大文件片段表或远端文档的不可变快照。
+    text: Snapshot,
     /// 保存时使用的编码。
     encoding: Encoding,
     /// 发起时的撤销版本，即 [`plinth_core::History::seal`] 的返回值。
     version: u64,
     /// 发起时的文档版本号（`revision`）。
     revision: u64,
+}
+
+enum Snapshot {
+    Large(Box<LargeText>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Remote(Rope, Option<FileRevision>),
 }
 
 /// 后台保存的结果，交给 [`Document::finish_save`]。
@@ -58,6 +64,7 @@ impl HandedSave {
             let metadata = plinth_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
+                base: None,
                 mtime: metadata.modified,
                 len: metadata.len,
             })
@@ -76,6 +83,7 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
+    base: Option<(Rope, FileRevision)>,
     mtime: Option<Stamp>,
     len: u64,
 }
@@ -85,20 +93,44 @@ impl SaveJob {
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
         // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-        let result =
-            write_large(&self.target, &self.text, self.encoding, self.destination).map(|written| {
-                Written {
-                    fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
-                        .then(|| {
-                            plinth_backend::fs::open(&self.target, 0)
-                                .and_then(|opened| LargeText::open(opened.into_handle()))
-                                .ok()
-                        })
-                        .flatten(),
-                    mtime: written.modified,
-                    len: written.len,
-                }
-            });
+        let result = match &self.text {
+            Snapshot::Large(large) => {
+                write_large(&self.target, large, self.encoding, self.destination).map(|written| {
+                    Written {
+                        base: None,
+                        fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
+                            .then(|| {
+                                plinth_backend::fs::open(&self.target, 0)
+                                    .and_then(|opened| open_large(&self.target, opened, None))
+                                    .ok()
+                            })
+                            .flatten(),
+                        mtime: written.modified,
+                        len: written.len,
+                    }
+                })
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Snapshot::Remote(rope, revision) => {
+                let validate = |path: &Path| {
+                    self.destination.check(path)?;
+                    if let Some(metadata) = self.destination.0
+                        && Some(FileRevision::read(path, metadata.len)?) != *revision
+                    {
+                        return Err(version::changed());
+                    }
+                    Ok(())
+                };
+                write_rope(&self.target, rope, self.encoding, Some(&validate)).map(
+                    |(meta, revision)| Written {
+                        fresh: None,
+                        base: Some((rope.clone(), revision)),
+                        mtime: meta.modified,
+                        len: meta.len,
+                    },
+                )
+            }
+        };
         let changed = if result.is_err() {
             SaveDestination::read(&self.target)
                 .ok()
@@ -119,7 +151,7 @@ impl SaveJob {
 }
 
 impl Document {
-    /// 发起后台保存；普通文档返回 `None`。
+    /// 发起后台保存；本机普通文档返回 `None`。远端保存需要读取目标元数据。
     ///
     /// 返回的 [`SaveJob`] 在后台线程上调用 `SaveJob::run`，写完交给 [`Document::finish_save`]；
     /// 返回 `None` 时调用方走 [`Document::save`]。
@@ -139,11 +171,15 @@ impl Document {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
         let text = match &self.text {
+            #[cfg(not(target_arch = "wasm32"))]
+            Content::Rope(rope) if plinth_backend::is_remote(path) => {
+                Snapshot::Remote(rope.clone(), self.disk_revision)
+            }
             Content::Rope(_) => return Ok(None),
             Content::Large(large) if large.original_changed() => {
                 return Err(io::Error::other(t!("editor-original-changed")));
             }
-            Content::Large(large) => Box::new(large.try_clone()?),
+            Content::Large(large) => Snapshot::Large(Box::new(large.try_clone()?)),
         };
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let destination = SaveDestination::read(&target)?;
@@ -219,6 +255,11 @@ impl Document {
             }
         } else {
             self.history.mark_saved_version(saved.version);
+        }
+        if let Some((rope, revision)) = written.base {
+            self.disk_revision = Some(revision);
+            self.disk_base = Some(rope.to_string());
+            self.reviewed = None;
         }
         self.disk_mtime = written.mtime;
         self.disk_len = written.len;

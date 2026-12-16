@@ -200,6 +200,10 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     return Ok(plinth_backend::vfs::normalize_path(path.as_ref()));
     #[cfg(not(target_arch = "wasm32"))]
     {
+        // 虚拟路径属于远端主机，不能交给本机文件系统解析。
+        if plinth_backend::is_remote(path.as_ref()) {
+            return Ok(path.as_ref().to_path_buf());
+        }
         let path = std::fs::canonicalize(path)?;
         Ok(if cfg!(windows) {
             simplify_verbatim(path)

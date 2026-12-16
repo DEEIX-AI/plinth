@@ -5,6 +5,8 @@
 //! 用户操作与后台结果之间转发。
 
 pub(crate) mod excludes;
+#[cfg(not(target_arch = "wasm32"))]
+mod listing;
 pub(crate) mod picker;
 pub(crate) mod project_search;
 #[cfg(not(target_arch = "wasm32"))]

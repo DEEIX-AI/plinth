@@ -175,6 +175,8 @@ enum Message {
 
 /// 正在进行的一次搜索。
 struct Job {
+    #[cfg(not(target_arch = "wasm32"))]
+    remote: Arc<RemoteRun>,
     cancel: Arc<AtomicBool>,
     truncated: Arc<AtomicBool>,
     receiver: Receiver<Message>,
@@ -199,6 +201,8 @@ impl Drop for Job {
     fn drop(&mut self) {
         // 查询变化或关闭搜索时，通知后台线程尽快停止。
         self.cancel.store(true, Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.remote.stop();
     }
 }
 
@@ -222,6 +226,8 @@ pub struct ProjectSearch {
     truncated: bool,
     error: Option<SearchError>,
     job: Option<Job>,
+    remote_failed: bool,
+    remote_gave_up: bool,
     /// 结果每变化一次加 1，界面据此判断是否需要重新排列结果列表。
     version: u64,
 }
@@ -284,6 +290,8 @@ impl ProjectSearch {
         };
         let (sender, receiver) = mpsc::channel();
         let job = Job {
+            #[cfg(not(target_arch = "wasm32"))]
+            remote: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             truncated: Arc::new(AtomicBool::new(false)),
             receiver,
@@ -391,6 +399,8 @@ impl ProjectSearch {
         self.wake = None;
         self.total = 0;
         self.truncated = false;
+        self.remote_failed = false;
+        self.remote_gave_up = false;
         self.error = None;
     }
 
@@ -438,6 +448,17 @@ impl ProjectSearch {
     ///
     /// 重新搜索一批文件时，送来的结果先存起来，搜完时才替换这些文件原有的结果（见 [`Refresh`]）。
     fn finish(&mut self, batch: Vec<FileResult>, done: bool) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if done && let Some(job) = &self.job {
+            self.remote_failed |= job.remote.failed.load(Relaxed);
+            self.remote_gave_up |= job.remote.gave_up.load(Relaxed);
+            // 远端刷新失败不应让原有命中被当作已删除。
+            if job.refresh.is_some() && job.remote.failed.load(Relaxed) {
+                self.job = None;
+                self.version += 1;
+                return true;
+            }
+        }
         if let Some(job) = &mut self.job
             && let Some(refresh) = &mut job.refresh
         {
@@ -506,7 +527,12 @@ impl ProjectSearch {
     ///
     /// 按当前查询计：查询变化后重新编译匹配器，标记随之清除。
     pub fn gave_up(&self) -> bool {
-        self.matcher.as_ref().is_some_and(Matcher::gave_up)
+        self.remote_gave_up || self.matcher.as_ref().is_some_and(Matcher::gave_up)
+    }
+
+    /// 当前查询是否有远端目录因连接或协议错误未搜索完。
+    pub fn remote_failed(&self) -> bool {
+        self.remote_failed
     }
 
     /// 返回正则表达式或 glob 有误时的说明；没有错误时返回 `None`。

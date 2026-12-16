@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod remote;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use remote::RemoteRun;
+
 impl ProjectSearch {
     /// 按当前的匹配器在后台搜索 `source` 中的文件，取代正在进行的搜索（旧的随之停止）。
     ///
@@ -17,6 +22,8 @@ impl ProjectSearch {
         };
         let (sender, receiver) = mpsc::channel();
         let job = Job {
+            #[cfg(not(target_arch = "wasm32"))]
+            remote: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             truncated: Arc::new(AtomicBool::new(false)),
             receiver,
@@ -27,6 +34,10 @@ impl ProjectSearch {
             excludes.set(&query.workspace_exclude);
         }
         let walk = Walk {
+            #[cfg(not(target_arch = "wasm32"))]
+            remote: job.remote.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            query: self.query.clone().unwrap_or_default(),
             root: self.root.clone(),
             extra: Arc::clone(&self.labelled),
             matcher: matcher.clone(),
@@ -94,6 +105,10 @@ pub(crate) fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
 
 /// 一次搜索的后台部分。
 pub(super) struct Walk {
+    #[cfg(not(target_arch = "wasm32"))]
+    remote: Arc<RemoteRun>,
+    #[cfg(not(target_arch = "wasm32"))]
+    query: Query,
     root: PathBuf,
     /// 一并搜索的附加目录：相对路径中的前缀和目录。
     extra: Arc<[(String, PathBuf)]>,
@@ -185,6 +200,7 @@ impl Walk {
             // 各个目录依次遍历，各自按所在的仓库判断忽略规则。
             Source::Tree(overrides, ignored) => Box::new(
                 (std::iter::once(&self.root).chain(self.extra.iter().map(|(_, dir)| dir)))
+                    .filter(|dir| !plinth_backend::is_remote(dir))
                     .flat_map(move |dir| {
                         if *ignored {
                             walker_with_ignored(dir)
@@ -202,10 +218,18 @@ impl Walk {
                         .map(ignore::DirEntry::into_path)
                     }),
             ),
-            Source::Files(files) => Box::new(files.iter().cloned()),
+            Source::Files(files) => Box::new(
+                files
+                    .iter()
+                    .filter(|file| !plinth_backend::is_remote(file))
+                    .cloned(),
+            ),
             Source::Dependencies => {
                 let roots = std::iter::once(&self.root).chain(self.extra.iter().map(|(_, d)| d));
-                let folders: Vec<PathBuf> = roots.flat_map(|dir| dependency_folders(dir)).collect();
+                let folders: Vec<PathBuf> = roots
+                    .filter(|dir| !plinth_backend::is_remote(dir))
+                    .flat_map(|dir| dependency_folders(dir))
+                    .collect();
                 Box::new(folders.into_iter().flat_map(move |dir| {
                     (walker_with_ignored(&dir).build().flatten())
                         .filter(|entry| {
@@ -216,6 +240,8 @@ impl Walk {
             }
         };
         let mut worker = Worker::new(&self, sender.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        worker.search_remote();
         for path in paths {
             if self.cancel.load(Relaxed) {
                 break;
@@ -362,6 +388,10 @@ impl<'a> Worker<'a> {
             }
         };
 
+        self.emit(file)
+    }
+
+    fn emit(&self, file: Option<FileResult>) -> WalkState {
         let Some(mut file) = file else {
             return WalkState::Continue;
         };

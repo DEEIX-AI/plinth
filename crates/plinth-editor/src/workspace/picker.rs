@@ -58,6 +58,10 @@ pub struct IndexedFile<'a> {
 /// `String` 约省一半，打分时顺序读内存也更快。
 #[derive(Debug, Default)]
 struct Files {
+    /// 整体遍历后交给索引更新的附加目录前缀。
+    labels: Option<Arc<[(String, PathBuf)]>>,
+    /// 任一远端目录遍历失败时不发布不完整的表。
+    remote_failed: bool,
     /// 所有相对路径（以 `/` 分隔），每个文件一条，按 [`path_order`] 排序。
     paths: Packed,
     /// 与 `paths` 一一对应：文件名在路径中的起始字节偏移。
@@ -274,6 +278,7 @@ impl Drop for CancelGuard {
 /// 快速打开的文件索引。
 #[derive(Default)]
 pub struct FileIndex {
+    remote_failed: bool,
     root: Option<PathBuf>,
     /// 一并收录的附加目录：文件表中的路径前缀（其下的路径以它加 `/` 开头）和目录。
     extra: Arc<[(String, PathBuf)]>,
@@ -333,6 +338,7 @@ impl FileIndex {
         FileIndex {
             root: Some(root.to_path_buf()),
             extra,
+            remote_failed: files.remote_failed,
             files: Arc::new(files),
             ..FileIndex::default()
         }
@@ -351,11 +357,8 @@ impl FileIndex {
             return;
         };
         self.cancel();
-        // 整个重新遍历时重新确定前缀：根目录下可能新出现了同名的项。
-        if matches!(job, Job::Walk) {
-            let folders: Vec<PathBuf> = self.extra.iter().map(|(_, f)| f.clone()).collect();
-            self.extra = extra_labels(&root, &folders);
-        }
+        // 断线期间可能漏掉变更，恢复后必须重新遍历。
+        let job = if self.remote_failed { Job::Walk } else { job };
         let cancel = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
         let worker_cancel = Arc::clone(&cancel);
@@ -365,7 +368,14 @@ impl FileIndex {
 
         background::spawn(move || {
             let files = match job {
-                Job::Walk => Some(collect_all(&root, &extra, MAX_FILES, &worker_cancel)),
+                Job::Walk => {
+                    // 标签和文件表一起发布，失败时旧表的路径仍对应原来的目录。
+                    let folders: Vec<PathBuf> = extra.iter().map(|(_, f)| f.clone()).collect();
+                    let labels = extra_labels(&root, &folders);
+                    let mut files = collect_all(&root, &labels, MAX_FILES, &worker_cancel);
+                    files.labels = Some(labels);
+                    Some(files)
+                }
                 Job::Patch(paths) => patch(&root, &base, &paths, &worker_cancel),
             };
             // 发送失败说明界面一侧已不再需要结果，直接退出。
@@ -411,7 +421,15 @@ impl FileIndex {
         };
 
         let changed = match receiver.try_recv() {
-            Ok(Some(files)) => {
+            Ok(Some(files)) if files.remote_failed => {
+                self.remote_failed = true;
+                false
+            }
+            Ok(Some(mut files)) => {
+                self.remote_failed = false;
+                if let Some(labels) = files.labels.take() {
+                    self.extra = labels;
+                }
                 self.files = Arc::new(files);
                 self.narrowing = Narrowing::default();
                 true
@@ -479,6 +497,11 @@ impl FileIndex {
         } else {
             self.start(Job::Patch(changes.paths));
         }
+    }
+
+    /// 远端遍历失败时保留上一次的完整索引。重新连接后调用 [`Self::refresh`] 更新。
+    pub fn remote_failed(&self) -> bool {
+        self.remote_failed
     }
 
     /// 索引是否已经就绪（要么建好了，要么本来就不需要建）。

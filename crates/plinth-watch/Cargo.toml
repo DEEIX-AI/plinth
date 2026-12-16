@@ -1,0 +1,20 @@
+[package]
+name = "plinth-watch"
+description = "在文件所在的机器上监视目录（WSL 发行版内、远端主机上），把变化经标准输出报告给 plinth。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+# 路径在消息中的写法（`host_path`）。
+plinth-backend.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+plinth-config.workspace = true
+
+[lints]
+workspace = true

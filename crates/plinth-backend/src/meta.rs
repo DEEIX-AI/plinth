@@ -16,6 +16,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// 是否为特殊文件（设备、命名管道、套接字等）。
+    pub fn is_other(self) -> bool {
+        self == Self::Other
+    }
+
     /// 是否为普通文件。
     pub fn is_file(self) -> bool {
         self == Self::File
@@ -150,6 +155,11 @@ pub fn is_cloud_placeholder(metadata: &std::fs::Metadata) -> bool {
 }
 
 impl Metadata {
+    /// 是否为普通文件，且在 Unix 主机上有执行权限。
+    pub fn is_executable(&self) -> bool {
+        self.is_file() && self.unix.is_none_or(|unix| unix.mode & 0o111 != 0)
+    }
+
     /// 是否为普通文件。
     pub fn is_file(&self) -> bool {
         self.kind.is_file()

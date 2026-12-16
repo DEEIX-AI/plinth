@@ -1,4 +1,4 @@
-//! 无界面编辑器：管理打开的文档与工作区，并提供编辑命令、查找、格式化和跳转。
+//! 无界面编辑器：管理打开的文档与工作区，并提供编辑命令、查找、格式化、Git 操作和跳转。
 //!
 //! 核心类型是 [`Editor`]（打开的 [`Document`] 与可选的 [`Workspace`]），界面层通过它的方法读写
 //! 状态，本 crate 不做绘制。所有位置都是 `char` 偏移（从 0 起），行号、列号从 0 起。
@@ -12,10 +12,14 @@ pub mod background;
 pub mod backup;
 pub mod diff_view;
 mod document;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod git;
 mod navigation;
 pub mod panes;
 pub mod proxy;
 pub mod scopes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ssh;
 mod tools;
 mod workspace;
 
@@ -72,6 +76,8 @@ pub use document::{editorconfig, encoding};
 pub use navigation::{keypath, symbols};
 pub use tools::copying::Copying;
 pub use tools::shell;
+#[cfg(not(target_arch = "wasm32"))]
+pub use tools::{host, remote_env, wsl};
 pub use workspace::excludes::search_filter;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
@@ -807,6 +813,29 @@ fn replace_document(slot: &mut Document, mut fresh: Document) {
     fresh.set_all_locked(slot.all_locked());
     fresh.adopt_parked(slot);
     *slot = fresh;
+}
+
+/// 把真实路径 `path` 换成目录 `given`（真实路径为 `real`）的写法；换不了时返回 `None`。
+///
+/// `path` 在 `real` 下时直接换前缀。否则取 `given` 与 `real` 末尾相同的各段之前的部分作为链接
+/// 两端（`/var/x` 与 `/private/var/x` 是 `/var` 与 `/private/var`），换前缀后解开符号链接仍是
+/// `path` 才采用：链接也可能只指向 `real` 本身，不涉及它的上级。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn respell(path: &Path, given: &Path, real: &Path) -> Option<PathBuf> {
+    let join = |base: &Path, rest: &Path| match rest.as_os_str().is_empty() {
+        true => base.to_path_buf(),
+        false => base.join(rest),
+    };
+    if let Ok(rest) = path.strip_prefix(real) {
+        return Some(join(given, rest));
+    }
+    let (mut link, mut target) = (given, real);
+    while link.file_name().is_some() && link.file_name() == target.file_name() {
+        (link, target) = (link.parent()?, target.parent()?);
+    }
+    let candidate = join(link, path.strip_prefix(target).ok()?);
+    let same = plinth_config::files::canonicalize(&candidate).is_ok_and(|c| c == path);
+    same.then_some(candidate)
 }
 
 /// 返回用于显示的名称：路径的最后一段；没有最后一段（如根目录）时返回整个路径。
