@@ -3,14 +3,14 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.0-beta.5</title>
-      <sparkle:version>0.1.0-beta.5</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.5</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.5/Plinth-0.1.0-beta.5-linux-x64.AppImage" length="10295800" type="application/octet-stream" sparkle:os="linux" arch="x86_64" sparkle:edSignature="pXMmFFOcuJeSA4+/f6SB+n67ASKxEihZ171VFw9JBsUs5evxMRDZsem3sOk+d2LySAPDQZ1bvMOenC2kFknjBA=="/>
+      <title>0.1.0-beta.6</title>
+      <sparkle:version>0.1.0-beta.6</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.6</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.6/Plinth-0.1.0-beta.6-linux-x64.AppImage" length="10439160" type="application/octet-stream" sparkle:os="linux" arch="x86_64" sparkle:edSignature="mUHtkftYfX5FIvlHzfQi0dmD9/4FMORzKGkVDxdvxx7QpZM5dhRrj3OmYTGKN1JpTn0cFh4Ll60D4nVOuOEYCw=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: ePs+Lcz6WzeAHB93a0DNpKKBD+BJBAxh5x9r4tylkN1iKEoZiQ0XydaA5ti5Yc5qbOB0aEesV1gPzF4AnDiXBA==
+edSignature: gdt67uus9WPPw9LanpORoxKhPNf+P81vnkkbfit7G0syum7tQLYCi3PWWeFaLWNBmsYwlDwBzb7RUEMkLihhCg==
 length: 697
 -->
