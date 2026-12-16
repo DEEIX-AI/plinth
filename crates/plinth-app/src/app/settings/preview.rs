@@ -1,11 +1,27 @@
 //! 写作预览只在打开时生成一次脚本。绘制和唤醒都按同一条时间轴采样，停顿期间无需重绘。
 use super::*;
+use crate::app::animation::Clock;
 use crate::layout::PreviewExample;
 use std::ops::Range;
 
 use plinth_core::LineEnding;
 use plinth_richtext::{CjkInsertOptions, input_rules, plan_cjk_insert_rule};
 use ropey::Rope;
+
+const TITLE_DELAY: Duration = Duration::from_millis(350);
+const LEAVE_DELAY: Duration = Duration::from_millis(120);
+const ICON_FADE: Duration = Duration::from_millis(150);
+const PANEL_IN: Duration = Duration::from_millis(160);
+const PANEL_OUT: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Default)]
+pub(crate) struct PreviewHover {
+    pub group: Option<usize>,
+    pub fade: Option<Clock>,
+    pub target: Option<Setting>,
+    /// 有目标时等候标题停留，无目标时等候指针穿过入口和浮层之间的空隙。
+    pub(in crate::app) deadline: Option<Instant>,
+}
 
 const FADE_OUT: u64 = 280;
 const FADE_IN: u64 = 140;
@@ -26,7 +42,8 @@ pub(crate) struct Stroke {
 /// 首次绘制时按悬浮层宽度排版，后续循环复用正文绘制项。
 pub(crate) struct MarkdownSample {
     pub source: &'static str,
-    pub layout: Option<Box<SampleLayout>>,
+    pub code: bool,
+    pub layout: Option<SampleLayout>,
 }
 
 impl MarkdownSample {
@@ -35,10 +52,10 @@ impl MarkdownSample {
     /// 开头保留上下文，只逐字补完末尾。返回已输入的原文和下次变化的时刻。
     pub fn typing(&self, ms: u64) -> (&str, u64) {
         const START: u64 = 250;
-        const STEP: u64 = 95;
+        let (tail, step) = if self.code { (19, 75) } else { (10, 95) };
         let total = self.source.chars().count();
-        let remaining = total.saturating_sub(1).min(10);
-        let typed = (ms.saturating_sub(START) / STEP) as usize;
+        let remaining = total.saturating_sub(1).min(tail);
+        let typed = (ms.saturating_sub(START) / step) as usize;
         if typed >= remaining {
             return (self.source, Self::REVEAL_MS);
         }
@@ -48,14 +65,23 @@ impl MarkdownSample {
             .nth(total - remaining + typed)
             .unwrap()
             .0;
-        (&self.source[..end], START + (typed as u64 + 1) * STEP)
+        (&self.source[..end], START + (typed as u64 + 1) * step)
     }
 }
 
 pub(crate) struct SampleLayout {
     pub width: f32,
     pub theme_rev: u64,
-    pub block: plinth_typeset::LaidBlock,
+    pub blocks: Vec<plinth_typeset::LaidBlock>,
+}
+
+impl SampleLayout {
+    pub const GAP: f32 = 10.0;
+
+    pub fn height(&self) -> f32 {
+        self.blocks.iter().map(|block| block.height).sum::<f32>()
+            + Self::GAP * self.blocks.len().saturating_sub(1) as f32
+    }
 }
 
 impl std::fmt::Debug for MarkdownSample {
@@ -78,6 +104,9 @@ pub(crate) enum Scene {
 pub(crate) struct WritingPreview {
     pub setting: Setting,
     pub scene: Scene,
+    /// 仅悬停时不改变设置页的焦点、选中项和滚动位置。
+    pub(in crate::app) hover_only: bool,
+    pub transition: Option<(bool, Clock)>,
     started: Instant,
     wake: Instant,
     #[cfg(test)]
@@ -112,16 +141,21 @@ impl WritingPreview {
                 input,
                 start_ms,
             } => Scene::Typing(script(setting, initial, input, start_ms)),
-            PreviewExample::Markdown(source) => Scene::Markdown(MarkdownSample {
-                source,
-                layout: None,
-            }),
+            example @ (PreviewExample::Markdown(source) | PreviewExample::Code(source)) => {
+                Scene::Markdown(MarkdownSample {
+                    source,
+                    code: matches!(example, PreviewExample::Code(_)),
+                    layout: None,
+                })
+            }
             PreviewExample::Task => Scene::Task,
             PreviewExample::Toolbar => Scene::Toolbar,
         };
         Self {
             setting,
             scene,
+            hover_only: false,
+            transition: None,
             started,
             wake: started,
             #[cfg(test)]
@@ -177,7 +211,8 @@ impl WritingPreview {
                 if t < MarkdownSample::REVEAL_MS {
                     (0, t, page.typing(t).1, 0)
                 } else {
-                    (1, t - MarkdownSample::REVEAL_MS, fade, GLIDE_MS)
+                    let motion = if page.code { 0 } else { GLIDE_MS };
+                    (1, t - MarkdownSample::REVEAL_MS, fade, motion)
                 }
             }
             Scene::Toolbar | Scene::Task => {
@@ -230,8 +265,90 @@ impl WritingPreview {
 }
 
 impl App {
+    pub(in crate::app) fn dismiss_hover_preview(&mut self) -> bool {
+        let pending = self.settings.preview_hover.deadline.take().is_some();
+        if !self.settings.preview.as_ref().is_some_and(|p| p.hover_only) {
+            return pending;
+        }
+        self.settings.preview = None;
+        self.request_overlay_redraw();
+        true
+    }
+
+    pub(in crate::app) fn track_preview_hover(
+        &mut self,
+        layout: &SettingsLayout,
+        part: Option<SettingsPart>,
+    ) {
+        if self.dragging() {
+            return;
+        }
+        let (x, y) = self.pointer.mouse;
+        let active = self.settings.preview.as_ref().map(|p| p.setting);
+        let over_panel = part == Some(SettingsPart::PreviewBody);
+        let group = if over_panel {
+            self.settings.preview_hover.group
+        } else {
+            layout.preview_group_at(x, y)
+        };
+        if group != self.settings.preview_hover.group {
+            self.settings.preview_hover.group = group;
+            self.settings.preview_hover.fade = group.and_then(|_| self.clock(ICON_FADE));
+            self.request_overlay_redraw();
+        }
+        let target = match part {
+            Some(SettingsPart::Preview(setting)) => Some(setting),
+            Some(SettingsPart::PreviewBody) => active,
+            _ => layout.preview_title_at(x, y),
+        };
+        let icon = matches!(part, Some(SettingsPart::Preview(_)));
+        let hover = &mut self.settings.preview_hover;
+        // 标题内微移不重置计时。Esc 后也要先离开，再回来才重新打开。
+        if target == hover.target && !(icon && part != self.settings.hover) {
+            return;
+        }
+        hover.target = target;
+        hover.deadline = None;
+        let now = Instant::now();
+        match target {
+            Some(setting) if icon || active.is_some() => self.show_hover_preview(setting),
+            Some(_) => hover.deadline = Some(now + TITLE_DELAY),
+            None if self.settings.preview.as_ref().is_some_and(|p| p.hover_only) => {
+                hover.deadline = Some(now + LEAVE_DELAY);
+            }
+            None => {}
+        }
+        self.request_overlay_redraw();
+    }
+
+    /// 鼠标点击图标与移入图标相同，不固定浮层，也不转移焦点。
+    pub(in crate::app) fn show_hover_preview(&mut self, setting: Setting) {
+        self.settings.preview_hover.target = Some(setting);
+        self.settings.preview_hover.deadline = None;
+        if let Some(preview) = &mut self.settings.preview
+            && preview.setting == setting
+        {
+            if let Some((false, clock)) = preview.transition {
+                preview.transition = Some((true, clock.reversed()));
+            }
+            return;
+        }
+        let mut preview = self.new_writing_preview(setting);
+        preview.hover_only = true;
+        self.settings.preview = Some(preview);
+        self.request_overlay_redraw();
+    }
+
+    fn new_writing_preview(&mut self, setting: Setting) -> WritingPreview {
+        let paragraph = setting == Setting::MarkdownFocus && self.segmented_index(setting) == 2;
+        let mut preview = WritingPreview::new(setting, paragraph, Instant::now());
+        preview.transition = self.clock(PANEL_IN).map(|c| (true, c));
+        preview
+    }
+
     pub(in crate::app) fn clear_writing_preview(&mut self) {
         self.settings.preview = None;
+        self.settings.preview_hover = PreviewHover::default();
         self.settings.preview_focus = false;
     }
 
@@ -244,44 +361,76 @@ impl App {
                 .is_some_and(|row| row.preview.is_some())
     }
 
-    pub(in crate::app) fn open_writing_preview(&mut self, setting: Setting, keyboard: bool) {
+    pub(in crate::app) fn open_writing_preview(&mut self, setting: Setting) {
         if !self.can_preview_setting(setting) {
             return;
         }
+        self.clear_writing_preview();
         self.settings.selected = setting;
-        self.settings.keyboard = keyboard;
-        self.settings.preview_focus = false;
+        self.settings.keyboard = true;
         self.focus = Focus::Settings;
         self.settings_scroll_setting_into_view(setting);
-        let paragraph = setting == Setting::MarkdownFocus && self.segmented_index(setting) == 2;
-        self.settings.preview = Some(WritingPreview::new(setting, paragraph, Instant::now()));
+        self.settings.preview = Some(self.new_writing_preview(setting));
         self.request_overlay_redraw();
     }
 
     pub(in crate::app) fn close_writing_preview(&mut self) {
         self.settings.preview = None;
+        self.settings.preview_hover.deadline = None;
         self.settings.preview_focus = self.settings.keyboard;
-        self.settings.hover = None;
         self.request_overlay_redraw();
     }
 
     pub(in crate::app) fn writing_preview_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.settings.preview.is_none()
-            || !self.settings.open
-            || self.unseen()
-            || !self.animations_on()
-        {
+        if !self.settings.open || self.unseen() {
             return None;
         }
-        let preview = self.settings.preview.as_mut()?;
-        if now < preview.wake {
-            return Some(preview.wake);
+        // 停留和离开是交互计时，关闭动画后依然生效。等待期间无需持续刷新。
+        if self
+            .settings
+            .preview_hover
+            .deadline
+            .is_some_and(|at| now >= at)
+        {
+            self.settings.preview_hover.deadline = None;
+            if let Some(setting) = self.settings.preview_hover.target {
+                let (x, y) = self.pointer.mouse;
+                let layout = self.settings_layout();
+                if self
+                    .settings_ui_input_in::<()>(layout.body)
+                    .pointer
+                    .is_some()
+                    && !self.dragging()
+                    && layout.preview_title_at(x, y) == Some(setting)
+                {
+                    self.show_hover_preview(setting);
+                }
+            } else if self.settings.preview.as_ref().is_some_and(|p| p.hover_only) {
+                if let Some(clock) = self.clock(PANEL_OUT) {
+                    if let Some(preview) = &mut self.settings.preview {
+                        preview.transition = Some((false, clock));
+                    }
+                    self.request_overlay_redraw();
+                } else {
+                    self.dismiss_hover_preview();
+                }
+            }
         }
-        let ms = now.saturating_duration_since(preview.started).as_millis() as u64;
-        let wake = now + Duration::from_millis(preview.sample(ms).delay);
-        preview.wake = wake;
-        self.request_overlay_redraw();
-        Some(wake)
+        let deadline = self.settings.preview_hover.deadline;
+        if self.settings.preview.is_none() || !self.animations_on() {
+            return deadline;
+        }
+        let preview = self.settings.preview.as_mut()?;
+        let wake = if now < preview.wake {
+            preview.wake
+        } else {
+            let ms = now.saturating_duration_since(preview.started).as_millis() as u64;
+            let wake = now + Duration::from_millis(preview.sample(ms).delay);
+            preview.wake = wake;
+            self.request_overlay_redraw();
+            wake
+        };
+        Some(deadline.map_or(wake, |at| wake.min(at)))
     }
 }
 

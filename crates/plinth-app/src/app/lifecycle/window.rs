@@ -57,6 +57,11 @@ impl App {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
+        if self.settings.open {
+            self.settings.hover = None;
+            self.dismiss_hover_preview();
+            self.settings.preview_hover = Default::default();
+        }
         self.clear_outline_hover();
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();

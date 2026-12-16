@@ -804,12 +804,18 @@ settings-clear-recent-desc = 立即清除「打开最近的项目」中的历史
 settings-clear-recent-btn = 清空…
 settings-markdown-tab-escape = Tab 跳出行内格式
 settings-markdown-tab-escape-desc = 按 Tab / Shift+Tab 跳出加粗、代码、公式或配对符号
-settings-preview = 预览
 settings-demo-key-space = 空格
 settings-demo-heading-word = 旅行手记
 settings-demo-hide-syntax = 窗外的**月光**
 settings-demo-highlight = 记得带上==雨伞==
 settings-demo-wiki = 参见 [[旅行清单]]
+settings-demo-footnote = 海边的灯塔[^1]
+
+    { "[^1]:" } 建于 1892 年。
+settings-demo-toc = [TOC]
+    # 海边手记
+    ## 潮汐
+    ## 灯塔
 settings-demo-comment = 出发%%待确认%%，去看海。
 settings-demo-emoji = 写完了 :tada:
 settings-demo-callout = > [!NOTE]

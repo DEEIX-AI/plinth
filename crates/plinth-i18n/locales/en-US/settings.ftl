@@ -808,12 +808,18 @@ settings-clear-recent-desc = Clear all recently opened folders and files from hi
 settings-clear-recent-btn = Clear…
 settings-markdown-tab-escape = Tab Escapes Formatting
 settings-markdown-tab-escape-desc = Press Tab to jump past closing formatting marks or pairs
-settings-preview = Preview
 settings-demo-key-space = Space
 settings-demo-heading-word = Field notes
 settings-demo-hide-syntax = A **quiet** evening
 settings-demo-highlight = Bring an ==umbrella==
 settings-demo-wiki = See [[Packing list]]
+settings-demo-footnote = The lighthouse[^1]
+
+    { "[^1]:" } Built in 1892.
+settings-demo-toc = [TOC]
+    # Coastal notes
+    ## Tides
+    ## Lighthouse
 settings-demo-comment = Meet at noon%%confirm%%.
 settings-demo-emoji = All done :tada:
 settings-demo-callout = > [!NOTE]

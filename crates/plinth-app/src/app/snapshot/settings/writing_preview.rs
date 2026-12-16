@@ -34,7 +34,7 @@ fn show(app: &mut App, setting: Setting) {
 }
 
 #[test]
-fn writing_preview_follows_the_hovered_row_without_making_it_clickable() {
+fn writing_preview_reveals_icons_for_the_group_without_making_rows_clickable() {
     let mut app = blank_app(false);
     app.settings.standalone = true;
     app.frame
@@ -73,18 +73,23 @@ fn writing_preview_follows_the_hovered_row_without_making_it_clickable() {
     let idle = icon(&app, pair);
     assert!(idle.iter().all(|pixel| *pixel == idle[0]));
     assert_eq!(icon(&app, tab), idle);
-    for (target, other) in [(pair, tab), (tab, pair)] {
-        let (x, y) = description(target);
-        assert_eq!(app.settings_part_at(x, y), None);
-        app.frame.dirty = false;
-        app.on_mouse_move(x, y);
-        assert!(app.frame.dirty);
-        paint_once(&mut app);
-        assert_ne!(icon(&app, target), idle);
-        assert_eq!(icon(&app, other), idle);
-        assert!(app.settings.preview.is_none());
-    }
-    shoot(&mut app, "writing-preview-hover");
+    let (x, y) = description(pair);
+    assert_eq!(app.settings_part_at(x, y), None);
+    app.frame.dirty = false;
+    app.on_mouse_move(x, y);
+    assert!(app.frame.dirty);
+    shoot(&mut app, "writing-preview-group");
+    assert_ne!(icon(&app, pair), idle);
+    let muted = icon(&app, tab);
+    assert_ne!(muted, idle);
+    assert_eq!(icon(&app, Setting::SelectionToolbar), idle);
+    assert!(app.settings.preview_hover.deadline.is_none());
+    let y = layout.row(tab).unwrap().preview.unwrap().y + 12.0;
+    app.on_mouse_move(x, y);
+    shoot(&mut app, "writing-preview-title");
+    assert_ne!(icon(&app, tab), muted);
+    assert!(app.settings.preview.is_none());
+    assert!(app.settings.preview_hover.deadline.is_some());
     app.frame.dirty = false;
     app.cursor_left();
     assert!(app.frame.dirty);
@@ -95,6 +100,108 @@ fn writing_preview_follows_the_hovered_row_without_making_it_clickable() {
     app.on_mouse_move(x, y);
     paint_once(&mut app);
     assert_ne!(icon(&app, tab), idle);
+}
+
+#[test]
+fn writing_preview_opens_on_hover_and_tracks_the_pointer_without_stealing_focus() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Editor));
+    let first = Setting::MarkdownAutoPair;
+    let last = Setting::MarkdownTabEscape;
+    let layout = app.settings_layout();
+    app.settings.scroll = layout.row(first).unwrap().row.y - layout.body.y - 130.0;
+    let layout = app.settings_layout();
+    let before = (app.settings.selected, app.settings.scroll, app.focus);
+    for setting in [first, last] {
+        let (x, y) = settings_point(&app, SettingsPart::Preview(setting));
+        app.on_mouse_move(x, y);
+        let preview = app.settings.preview.as_mut().unwrap();
+        assert_eq!(preview.setting, setting);
+        assert!(preview.hover_only);
+        preview.fixed_ms = Some(845);
+        app.on_mouse_move(x + 1.0, y);
+        let panel = layout.preview(setting).unwrap();
+        let edge = if panel.y > y { panel.y } else { panel.bottom() };
+        let trigger = layout.row(setting).unwrap().preview.unwrap();
+        let start = if panel.y > y {
+            trigger.bottom()
+        } else {
+            trigger.y
+        };
+        app.on_mouse_move((x + panel.right()) / 2.0, (edge + start) / 2.0);
+        assert!(app.settings.preview.is_some());
+        app.on_mouse_move(panel.right() - 20.0, panel.y + 20.0);
+        assert_eq!(app.settings.preview.as_ref().unwrap().fixed_ms, Some(845));
+        assert_eq!(
+            (app.settings.selected, app.settings.scroll, app.focus),
+            before
+        );
+        let control = layout.row(setting).unwrap().control;
+        app.on_mouse_move(control.x + 5.0, control.y + 5.0);
+        let leave = app.settings.preview_hover.deadline.unwrap();
+        app.writing_preview_tick(leave - Duration::from_millis(1));
+        assert!(app.settings.preview.is_some());
+        app.writing_preview_tick(leave);
+        assert!(app.settings.preview.is_none());
+    }
+    let (x, y) = settings_point(&app, SettingsPart::Preview(first));
+    app.on_mouse_move(x, y);
+    press(&mut app, NamedKey::Escape);
+    app.on_mouse_move(x + 1.0, y);
+    assert!(app.settings.open && app.settings.preview.is_none());
+    app.on_mouse_move(x - 90.0, y);
+    app.on_mouse_move(x, y);
+    assert!(app.settings.preview.is_some());
+    app.cursor_left();
+    assert!(app.settings.preview.is_none());
+}
+
+#[test]
+fn writing_preview_title_waits_before_opening_and_switches_without_restarting() {
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.open_settings_page(Some(SettingsPage::Editor));
+    let first = Setting::MarkdownAutoPair;
+    let last = Setting::MarkdownTabEscape;
+    let layout = app.settings_layout();
+    app.settings.scroll = layout.row(first).unwrap().row.y - layout.body.y - 130.0;
+    let layout = app.settings_layout();
+    let x = layout.row(first).unwrap().row.x + 30.0;
+    let y = |s| layout.row(s).unwrap().preview.unwrap().y + 12.0;
+    let start = Instant::now();
+    app.on_mouse_move(x, y(first));
+    let due = app.writing_preview_tick(start).unwrap();
+    assert!(due >= start + Duration::from_millis(350));
+    app.on_mouse_move(x + 8.0, y(first));
+    assert_eq!(
+        app.writing_preview_tick(due - Duration::from_millis(1)),
+        Some(due)
+    );
+    assert!(app.settings.preview.is_none());
+    app.on_mouse_move(x, y(first) + 20.0);
+    assert_eq!(app.writing_preview_tick(due), None);
+    assert!(app.settings.preview.is_none());
+    app.on_mouse_move(x, y(first));
+    app.writing_preview_tick(app.settings.preview_hover.deadline.unwrap());
+    assert_eq!(app.settings.preview.as_ref().unwrap().setting, first);
+    app.on_mouse_move(x, y(last));
+    assert_eq!(app.settings.preview.as_ref().unwrap().setting, last);
+    let start = Instant::now();
+    app.on_mouse_move(x, y(last) + 20.0);
+    let leave = app.settings.preview_hover.deadline.unwrap();
+    assert!(leave >= start + Duration::from_millis(120));
+    let (px, py) = settings_point(&app, SettingsPart::PreviewBody);
+    app.on_mouse_move(px, py);
+    app.writing_preview_tick(leave);
+    assert!(app.settings.preview.is_some());
+    click_part(&mut app, SettingsPart::Preview(last));
+    app.on_mouse_move(x, y(last) + 20.0);
+    app.writing_preview_tick(app.settings.preview_hover.deadline.unwrap());
+    assert!(app.settings.preview.is_none());
+    app.on_mouse_move(x, y(first));
+    app.settings_scroll_by(-25.0);
+    assert_eq!(app.writing_preview_tick(due), None);
+    assert!(app.settings.preview.is_none());
 }
 
 #[test]
@@ -112,7 +219,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         app.open_settings_page(Some(SettingsPage::Editor));
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
-        for (page, count) in [(SettingsPage::Editor, 15), (SettingsPage::Markdown, 10)] {
+        for (page, count) in [(SettingsPage::Editor, 15), (SettingsPage::Markdown, 14)] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
             let examples: Vec<_> = layout
@@ -146,18 +253,21 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 }
                 let preview = app.settings.preview.as_ref().unwrap();
                 if let crate::app::settings::preview::Scene::Markdown(sample) = &preview.scene {
-                    let block = &sample.layout.as_ref().unwrap().block;
-                    assert!(!block.items().is_empty(), "{setting:?}");
+                    let sheet = sample.layout.as_ref().unwrap();
                     assert!(
-                        block.height <= layout.preview(setting).unwrap().h - 20.0,
+                        sheet.blocks.iter().all(|b| !b.items().is_empty()),
+                        "{setting:?}"
+                    );
+                    assert!(
+                        sheet.height() <= layout.preview(setting).unwrap().h - 20.0,
                         "{setting:?} {}",
-                        block.height
+                        sheet.height()
                     );
                 }
                 assert!(app.hits.selection_tools.is_empty());
                 click_part(&mut app, SettingsPart::PreviewBody);
                 assert!(app.settings.preview.is_some());
-                click_part(&mut app, SettingsPart::Preview(setting));
+                app.cursor_left();
                 assert!(app.settings.preview.is_none());
             }
         }
@@ -165,6 +275,75 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         assert!(app.editor.active().is_none());
         app.settings_show_page(SettingsPage::Appearance);
         assert!(app.settings_layout().status_preview.is_some());
+    }
+}
+
+#[test]
+fn writing_preview_footnotes_contents_and_code_use_document_layout() {
+    use Setting::*;
+    use plinth_typeset::Item;
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Markdown));
+    for setting in [
+        MarkdownExtFootnotes,
+        MarkdownExtToc,
+        MarkdownCodeLineNumbers,
+        MarkdownCodeWordWrap,
+    ] {
+        let layout = app.settings_layout();
+        app.settings.scroll += layout.row(setting).unwrap().row.y - layout.body.y - 90.0;
+        let (x, y) = settings_point(&app, SettingsPart::Preview(setting));
+        app.on_mouse_move(x, y);
+        for ms in [945, 2340] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("writing-{setting:?}-{ms}"));
+        }
+        let preview = app.settings.preview.as_ref().unwrap();
+        let crate::app::settings::preview::Scene::Markdown(sample) = &preview.scene else {
+            panic!("{setting:?}")
+        };
+        let blocks = &sample.layout.as_ref().unwrap().blocks;
+        match setting {
+            MarkdownExtFootnotes => {
+                assert_eq!(blocks.len(), 3);
+                assert!(!blocks[0].text().contains("[^1]"));
+                assert!(blocks[2].text().contains("1892"));
+            }
+            MarkdownExtToc => {
+                assert_eq!(blocks.len(), 1);
+                for title in sample.source.lines().skip(1) {
+                    assert!(
+                        blocks[0]
+                            .text()
+                            .contains(title.trim_start_matches('#').trim())
+                    );
+                }
+                assert!(!blocks[0].text().contains("[TOC]"));
+            }
+            _ => {
+                let mut numbers = 0;
+                let mut baselines = vec![];
+                for item in blocks[0].items() {
+                    if let Item::Text { baseline, span, .. } = item {
+                        if span.is_none() {
+                            numbers += 1;
+                        } else if !baselines.contains(baseline) {
+                            baselines.push(*baseline);
+                        }
+                    }
+                }
+                assert_eq!(numbers, sample.source.lines().count());
+                assert_eq!(baselines.len() > numbers, setting == MarkdownCodeWordWrap);
+            }
+        }
+        app.cursor_left();
     }
 }
 
@@ -196,7 +375,9 @@ fn writing_preview_search_keyboard_and_dismissal_do_not_activate_the_row() {
     assert_eq!(app.settings.search.text(), setting.label());
     click_part(&mut app, SettingsPart::Preview(setting));
     assert!(app.settings.preview.is_some());
-    click_part(&mut app, SettingsPart::Switch(setting));
+    let (x, y) = settings_point(&app, SettingsPart::Switch(setting));
+    app.on_mouse_move(x, y);
+    app.writing_preview_tick(app.settings.preview_hover.deadline.unwrap());
     assert!(app.settings.preview.is_none());
     assert_eq!(app.switch_on(setting), before);
     click_part(&mut app, SettingsPart::Preview(setting));
@@ -285,7 +466,7 @@ fn writing_preview_flips_in_a_short_window_and_preserves_keyboard_order() {
     let layout = app.settings_layout();
     app.settings.scroll = (layout.row(tab).unwrap().row.bottom() - layout.body.bottom() + 20.0)
         .clamp(0.0, layout.max_scroll());
-    click_part(&mut app, SettingsPart::Preview(tab));
+    app.open_writing_preview(tab);
     let layout = app.settings_layout();
     let panel = layout.preview(tab).unwrap();
     assert!(panel.bottom() < layout.row(tab).unwrap().row.y);
@@ -309,7 +490,7 @@ fn writing_preview_flips_in_a_short_window_and_preserves_keyboard_order() {
     assert_eq!(app.settings.preview.as_ref().unwrap().setting, pair);
     assert!(app.settings.preview.is_some());
     press(&mut app, NamedKey::Escape);
-    show(&mut app, Setting::MarkdownFocus);
+    app.open_writing_preview(Setting::MarkdownFocus);
     shoot(&mut app, "writing-narrow-focus");
     let config = app.config.clone();
     press(&mut app, NamedKey::ArrowDown);

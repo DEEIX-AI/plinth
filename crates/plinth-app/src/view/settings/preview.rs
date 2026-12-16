@@ -9,7 +9,7 @@ pub(super) fn draw_trigger(
     app: &App,
     frame: &mut Frame<'_>,
     row: &SettingRow,
-    hovered: Option<Setting>,
+    group: Option<Rect>,
     clip: Rect,
 ) {
     let Some(rect) = row.preview else {
@@ -23,14 +23,24 @@ pub(super) fn draw_trigger(
         .as_ref()
         .is_some_and(|s| s.setting == setting);
     let focused = app.settings.preview_focus && app.settings.selected == setting;
-    if !active && !focused && hovered != Some(setting) {
+    let (cx, cy) = center(row.row);
+    let in_group = group.is_some_and(|r| r.contains(cx, cy));
+    if !active && !focused && !in_group {
         return;
     }
-    let hot = active || focused || widgets::hovered_rect(app, rect, clip, None);
-    let ink = if hot { p.accent } else { p.text_muted };
-    if hot {
-        frame.rect_clipped(rect, p.accent.alpha(0.12), 6.0, clip);
-    }
+    let hover = &app.settings.preview_hover;
+    let hot = active || focused || (in_group && hover.target == Some(setting));
+    let fade = if active || focused {
+        1.0
+    } else {
+        hover.fade.map_or(1.0, |c| c.progress())
+    };
+    let color = if hot {
+        p.accent
+    } else {
+        p.text_muted.alpha(0.75)
+    };
+    let ink = color.alpha(color.a * fade);
     if focused {
         frame.stroke_rounded(rect, 6.0, StrokeStyle::new(1.0), p.accent, clip);
     }
@@ -49,24 +59,13 @@ pub(super) fn draw_trigger(
         .line_to(x - 1.5, y + 2.9)
         .close();
     frame.fill_path(&triangle, FillRule::NonZero, ink, clip);
-    if rect.w > 24.0 {
-        ui_text_small(
-            frame,
-            app,
-            rect.x + 22.0,
-            rect,
-            t!("settings-preview"),
-            ink,
-            clip,
-        );
-    }
 }
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let Some(d) = &app.settings.preview else {
         return;
     };
-    let Some(card) = layout.preview(d.setting) else {
+    let Some(mut card) = layout.preview(d.setting) else {
         return;
     };
     if let Scene::Markdown(page) = &d.scene
@@ -79,6 +78,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     let Some(d) = app.settings.preview.as_ref() else {
         return;
     };
+    let (opacity, offset) = match d.transition {
+        Some((true, clock)) => {
+            let t = clock.progress();
+            (t, 3.0 * (1.0 - t))
+        }
+        Some((false, clock)) => (1.0 - clock.progress(), 0.0),
+        None => (1.0, 0.0),
+    };
+    if let Some(row) = layout.row(d.setting) {
+        card.y += if card.y < row.row.y { offset } else { -offset };
+    }
+    frame.with_opacity(opacity, |frame| draw_panel(app, frame, layout, card, d));
+}
+
+fn draw_panel(
+    app: &App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    card: Rect,
+    d: &crate::app::settings::preview::WritingPreview,
+) {
     let p = &app.palette;
     super::super::draw_card_frame(frame, p, card, 12.0);
     frame.rounded(card, p.popup_bg, 12.0);

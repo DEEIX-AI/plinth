@@ -496,19 +496,17 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         frame.rect_clipped(line, divider, 0.0, body);
     }
 
-    let panel = app
-        .settings
-        .preview
-        .as_ref()
-        .and_then(|p| layout.preview(p.setting));
-    let hovered_preview = layout.preview_row_at(widgets::pointer_in(app, body, panel));
+    let hover = &app.settings.preview_hover;
+    let hovered_group = widgets::pointer_in(app, body, None)
+        .and(hover.group)
+        .and_then(|i| layout.groups.get(i).copied());
     let mut caret = None;
     for row in &layout.rows {
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
         caret = caret.or(draw_row(app, frame, layout, row, body));
-        preview::draw_trigger(app, frame, row, hovered_preview, body);
+        preview::draw_trigger(app, frame, row, hovered_group, body);
     }
     if let Some(parts) = layout.colorways {
         themes::draw_colorways(app, frame, parts, body);

@@ -135,10 +135,8 @@ impl App {
             } else {
                 let layout = self.settings_layout();
                 let part = self.settings_part_in(&layout, x, y);
-                // 相邻两行的标题和说明都不是可点击部件，跨行时仍需更新预览入口。
-                if modality_flipped
-                    || layout.preview_row_at(prev_pointer) != layout.preview_row_at(Some((x, y)))
-                {
+                self.track_preview_hover(&layout, part);
+                if modality_flipped {
                     self.request_overlay_redraw();
                 }
                 part

@@ -397,6 +397,17 @@ impl App {
             }
         }
         settle(&mut self.settings.segment_slide, |s| s.2);
+        settle(&mut self.settings.preview_hover.fade, |c| *c);
+        if let Some(preview) = &mut self.settings.preview
+            && let Some((entering, clock)) = preview.transition
+            && clock.done()
+        {
+            if entering {
+                preview.transition = None;
+            } else {
+                self.settings.preview = None;
+            }
+        }
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);
         if let Some(bar) = &mut self.disk.loads.bar {
             bar.settle();
@@ -517,6 +528,12 @@ impl App {
             || self.motion.jump_pulse.is_some()
             || self.panels.sidebar.view_slide.is_some()
             || self.settings.motion.is_some()
+            || self.settings.preview_hover.fade.is_some()
+            || self
+                .settings
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.transition.is_some())
             || self.overlays.picker.card.motion.is_some()
             || self.motion.bar_card.motion.is_some()
             || self.motion.dialog_card.motion.is_some()

@@ -606,6 +606,10 @@ impl App {
     ///   `Esc`、`⌘,` 或 `⌘W` 关闭浮层。
     fn on_key_settings(&mut self, event: &KeyPress, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
+        if self.dismiss_hover_preview() && matches!(event.logical_key, Key::Named(NamedKey::Escape))
+        {
+            return;
+        }
 
         // 修改快捷键时，按键都记作新键。
         if self.settings.key_edit.is_some() {
@@ -762,7 +766,7 @@ impl App {
         if self.settings.selected.has_preview() && self.settings.subpage.is_none() {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter | NamedKey::Space) if self.settings.preview_focus => {
-                    self.open_writing_preview(self.settings.selected, true);
+                    self.open_writing_preview(self.settings.selected);
                     return;
                 }
                 Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)

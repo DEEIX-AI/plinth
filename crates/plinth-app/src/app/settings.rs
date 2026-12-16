@@ -98,6 +98,8 @@ pub struct SettingsState {
     pub(crate) agent_probe: agent_probe::AgentProbe,
     /// 用户主动打开的写作示例，与真实编辑缓冲区隔离。
     pub(crate) preview: Option<preview::WritingPreview>,
+    /// 鼠标所在分组、标题和待触发的预览时刻。
+    pub(crate) preview_hover: preview::PreviewHover,
     /// 当前行的键盘焦点是否在预览入口。
     pub(crate) preview_focus: bool,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%

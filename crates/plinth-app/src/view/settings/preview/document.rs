@@ -4,13 +4,14 @@ use crate::app::preview::markdown::toolbar::Tool;
 use crate::app::settings::preview::{MarkdownSample, SampleLayout};
 use crate::view::preview::markdown as editor;
 use plinth_preview::markdown::parse;
+use plinth_typeset::Item;
 
 pub(super) fn prepare(
     app: &App,
     frame: &mut Frame<'_>,
     page: &MarkdownSample,
     card: Rect,
-) -> Option<Box<SampleLayout>> {
+) -> Option<SampleLayout> {
     let width = card.w - 40.0;
     if page
         .layout
@@ -19,16 +20,32 @@ pub(super) fn prepare(
     {
         return None;
     }
-    let parsed = parse(page.source);
-    let block = parsed.blocks.first()?;
-    let laid = editor::with_isolated_typesetter(app, frame, app.fonts.ui + 2.0, |cx, env| {
-        cx.layout_block(block, width, env, None)
+    let parsed = if page.code {
+        parse(&format!("```js\n{}\n```", page.source))
+    } else {
+        parse(page.source)
+    };
+    // 目录由后面的标题生成，只展示展开的目录。脚注则连同正文和分隔线一起排版。
+    let sample = if parsed.has_toc {
+        parsed.blocks.get(..1)?
+    } else {
+        &parsed.blocks
+    };
+    if sample.is_empty() {
+        return None;
+    }
+    let blocks = editor::with_isolated_typesetter(app, frame, app.fonts.ui + 2.0, |cx, env| {
+        cx.line_numbers = page.code;
+        sample
+            .iter()
+            .map(|block| cx.layout_block(block, width, env, None))
+            .collect()
     });
-    Some(Box::new(SampleLayout {
+    Some(SampleLayout {
         width,
         theme_rev: app.theme_rev,
-        block: laid,
-    }))
+        blocks,
+    })
 }
 
 /// 先输入语法，再在原处显示排版结果。
@@ -40,6 +57,12 @@ pub(super) fn markdown(
     m: &Moment,
 ) {
     let clip = card.inset(20.0, 10.0);
+    if page.code
+        && let Some(sheet) = &page.layout
+    {
+        code(app, frame, clip, page, sheet, m);
+        return;
+    }
     let reveal = if m.index == 0 || page.layout.is_none() {
         0.0
     } else {
@@ -83,11 +106,71 @@ pub(super) fn markdown(
     if let Some(sheet) = &page.layout
         && reveal > 0.0
     {
-        let y = center(clip).1 - sheet.block.height / 2.0 + (1.0 - reveal) * 5.0;
+        let mut y = center(clip).1 - sheet.height() / 2.0 + (1.0 - reveal) * 5.0;
         frame.with_opacity(reveal * m.opacity, |frame| {
-            editor::draw_sample_items(frame, sheet.block.items(), (clip.x, y), clip, false);
+            for block in &sheet.blocks {
+                editor::draw_sample_items(frame, block.items(), (clip.x, y), clip, false);
+                y += block.height + SampleLayout::GAP;
+            }
         });
     }
+}
+
+/// 按排版器给出的字符位置逐字显示。软折行延续同一行号，真正的换行才显示新行号。
+fn code(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    page: &MarkdownSample,
+    sheet: &SampleLayout,
+    m: &Moment,
+) {
+    let source = if m.index == 0 {
+        page.typing(m.age).0
+    } else {
+        page.source
+    };
+    let written = source.chars().count();
+    let lines = source.split('\n').count();
+    let origin = (clip.x, center(clip).1 - sheet.height() / 2.0);
+    frame.with_opacity(m.opacity, |frame| {
+        let mut cursor = None;
+        let mut number = 0;
+        for item in sheet.blocks[0].items() {
+            let mut visible = clip;
+            if let Item::Text {
+                x,
+                baseline,
+                size,
+                span,
+                ..
+            } = item
+            {
+                if let Some(span) = span {
+                    if span.start > written {
+                        continue;
+                    }
+                    let n = written - span.start;
+                    if n <= span.advances.len() {
+                        let end = origin.0 + x + span.advances[..n].iter().sum::<f32>();
+                        let metrics = frame.metrics(FontKind::Mono, *size);
+                        let cy = origin.1 + baseline - (metrics.ascent - metrics.descent) / 2.0;
+                        cursor = Some((end, cy, *size));
+                        visible.w = (end - visible.x).max(0.0);
+                    }
+                } else {
+                    number += 1;
+                    if number > lines {
+                        continue;
+                    }
+                }
+            }
+            editor::draw_sample_items(frame, std::slice::from_ref(item), origin, visible, false);
+        }
+        if let Some((x, y, size)) = cursor {
+            caret(app, frame, x, y, size + 3.0, clip);
+        }
+    });
 }
 
 pub(super) fn selection(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {

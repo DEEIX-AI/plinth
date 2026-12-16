@@ -11,14 +11,17 @@ impl App {
         let layout = self.settings_layout();
         let part = self.settings_part_in(&layout, x, y);
 
-        if let Some(preview) = &self.settings.preview {
-            match part {
-                Some(SettingsPart::PreviewBody) => {}
-                Some(SettingsPart::Preview(setting)) if setting != preview.setting => {
-                    self.open_writing_preview(setting, false);
-                }
-                _ => self.close_writing_preview(),
-            }
+        if matches!(part, Some(SettingsPart::PreviewBody)) {
+            return;
+        }
+        if let Some(SettingsPart::Preview(setting)) = part {
+            self.show_hover_preview(setting);
+            return;
+        }
+        // 悬停预览不吞掉其他控件的点击，键盘打开的预览仍可点空白处关闭。
+        self.dismiss_hover_preview();
+        if self.settings.preview.is_some() {
+            self.close_writing_preview();
             return;
         }
         self.settings.preview_focus = false;
@@ -111,8 +114,7 @@ impl App {
         }
 
         match part {
-            Some(SettingsPart::Preview(setting)) => self.open_writing_preview(setting, false),
-            Some(SettingsPart::PreviewBody) => {}
+            Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::SubpageBack) => {
                 self.close_settings_subpage();

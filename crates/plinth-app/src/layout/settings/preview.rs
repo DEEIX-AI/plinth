@@ -13,6 +13,7 @@ pub(crate) enum PreviewExample {
         start_ms: u64,
     },
     Markdown(&'static str),
+    Code(&'static str),
     Toolbar,
     Task,
     Focus,
@@ -50,6 +51,10 @@ impl Setting {
             Self::MarkdownExtHighlight => Markdown(t!("settings-demo-highlight")),
             Self::MarkdownExtSuperSub => Markdown("H~2~O   ·   x^2^ + y^2^"),
             Self::MarkdownExtWikiLinks => Markdown(t!("settings-demo-wiki")),
+            Self::MarkdownExtFootnotes => Markdown(t!("settings-demo-footnote")),
+            Self::MarkdownExtToc => Markdown(t!("settings-demo-toc")),
+            Self::MarkdownCodeLineNumbers => Code("const x = 3;\nconst y = 4;\nx + y;"),
+            Self::MarkdownCodeWordWrap => Code("const path = \"notes/travel/kyoto.md\";"),
             Self::MarkdownExtComments => Markdown(t!("settings-demo-comment")),
             Self::MarkdownExtEmoji => Markdown(t!("settings-demo-emoji")),
             Self::MarkdownExtAutolink => Markdown("https://example.com"),
@@ -72,12 +77,7 @@ pub(super) fn trigger(
     }
     let room = description_room(row, control);
     let label = measure(SettingsMeasure::UiText(setting.label())).ceil() + 4.0;
-    let full = measure(SettingsMeasure::SmallText(t!("settings-preview"))).ceil() + 29.0;
-    let width = if room >= label + full + 4.0 {
-        full
-    } else {
-        24.0
-    };
+    let width = 24.0;
     if room < width {
         return None;
     }
@@ -92,16 +92,32 @@ pub(super) fn trigger(
 }
 
 impl SettingsLayout {
-    /// 整行都能唤出预览入口，点击范围仍然只有按钮本身。
-    pub(crate) fn preview_row_at(&self, pointer: Option<(f32, f32)>) -> Option<Setting> {
-        let (x, y) = pointer?;
+    /// 只跟踪有演示的分组，避免其他页面在鼠标经过时启动空的淡入动画。
+    pub(crate) fn preview_group_at(&self, x: f32, y: f32) -> Option<usize> {
         if !self.body.contains(x, y) {
             return None;
         }
+        let index = self.groups.iter().position(|group| group.contains(x, y))?;
         self.rows
             .iter()
-            .find(|row| row.preview.is_some() && row.row.contains(x, y))
-            .map(|row| row.setting)
+            .any(|row| {
+                row.preview.is_some()
+                    && self.groups[index].contains(row.row.x + 1.0, row.row.y + 1.0)
+            })
+            .then_some(index)
+    }
+
+    /// 标题和图标共用一条 24 像素高的区域，不包括说明和控件。标题本身保留原点击行为。
+    pub(crate) fn preview_title_at(&self, x: f32, y: f32) -> Option<Setting> {
+        if !self.body.contains(x, y) {
+            return None;
+        }
+        let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        let icon = row.preview?;
+        let left = row.row.x + SETTINGS_INSET;
+        Rect::new(left, icon.y, icon.x - left, icon.h)
+            .contains(x, y)
+            .then_some(row.setting)
     }
 
     /// 悬浮层以入口为中心，沿设置行的上下边缘避让说明文字。
@@ -113,6 +129,8 @@ impl SettingsLayout {
         let height = match setting {
             Setting::SelectionToolbar => 116.0,
             Setting::MarkdownExtCallouts => 144.0,
+            Setting::MarkdownExtFootnotes | Setting::MarkdownCodeWordWrap => 124.0,
+            Setting::MarkdownExtToc | Setting::MarkdownCodeLineNumbers => 148.0,
             Setting::MarkdownTaskStrikethrough => 104.0,
             Setting::MarkdownFocus => 146.0,
             Setting::MarkdownTypewriter => 154.0,
