@@ -1,13 +1,74 @@
 //! 文件操作只在示例字符串中执行。路径均为虚拟路径，不访问当前工作区。
 use super::Setting;
-use plinth_config::{Config, DropFileAction, ImagePathStyle, LinkUpdatePolicy};
+use plinth_config::{Config, DropFileAction, ImageInsertAction, ImagePathStyle, LinkUpdatePolicy};
 use plinth_editor::paste;
 use plinth_i18n::t;
 use std::path::Path;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageSource {
+    Local(ImageInsertAction),
+    Remote,
+}
+
+impl ImageSource {
+    pub const NOTE: &str = if cfg!(windows) {
+        "C:/notes/Trip.md"
+    } else {
+        "/notes/Trip.md"
+    };
+    pub const SAVED: &str = if cfg!(windows) {
+        "C:/notes/img/bay.png"
+    } else {
+        "/notes/img/bay.png"
+    };
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Remote => "https://a.test/bay.png",
+            // “始终复制”用工作区内、附件目录外的图片，“复制外部”用工作区外的图片。
+            Self::Local(ImageInsertAction::CopyAlways) => {
+                if cfg!(windows) {
+                    "C:/notes/day/bay.png"
+                } else {
+                    "/notes/day/bay.png"
+                }
+            }
+            Self::Local(_) => {
+                if cfg!(windows) {
+                    "C:/Pics/bay.png"
+                } else {
+                    "/Pics/bay.png"
+                }
+            }
+        }
+    }
+
+    pub fn destination(self) -> &'static str {
+        if self == Self::Local(ImageInsertAction::KeepPath) {
+            self.path()
+        } else {
+            Self::SAVED
+        }
+    }
+
+    fn saved_target(style: ImagePathStyle) -> String {
+        // 虚拟绝对路径不能交给文件系统做规范化。
+        if style == ImagePathStyle::Absolute {
+            Self::SAVED.to_owned()
+        } else {
+            paste::format_link_path(None, None, Path::new("img/bay.png"), style)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum FileSample {
     Compact(String),
+    Image {
+        source: ImageSource,
+        target: String,
+    },
     Rename {
         before: String,
         after: String,
@@ -50,6 +111,11 @@ impl FileSample {
             _ if self.asks() => &[0, 580, 1200, 1800, 2450, 2640],
             Self::Rename { .. } => &[0, 580, 1200, 1800],
             Self::Compact(_) | Self::Drop { .. } => &[0, 580, 1200],
+            Self::Image {
+                source: ImageSource::Remote,
+                ..
+            } => &[0, 420, 420 + super::TRAVEL_MS],
+            Self::Image { .. } => &[0, 580, 1080, 1660],
             Self::Attachment {
                 folder: Some(_), ..
             } => &[0, 900, 1690],
@@ -59,6 +125,20 @@ impl FileSample {
 
     pub fn new(setting: Setting, config: &Config) -> Self {
         match setting {
+            Setting::ImageInsertAction | Setting::ImageLocalizeRemote => {
+                let source = if setting == Setting::ImageLocalizeRemote {
+                    ImageSource::Remote
+                } else {
+                    ImageSource::Local(config.markdown_image_insert_action.unwrap_or_default())
+                };
+                let target = if source == ImageSource::Local(ImageInsertAction::KeepPath) {
+                    // 工作区外的原图即使选择相对路径，也需要保留完整路径。
+                    source.path().to_owned()
+                } else {
+                    ImageSource::saved_target(config.markdown_image_path_style.unwrap_or_default())
+                };
+                Self::Image { source, target }
+            }
             Setting::CompactFolders => {
                 Self::Compact(format!("{}.md", t!("settings-demo-tree-note")))
             }
@@ -99,24 +179,14 @@ impl FileSample {
                         ("Trip.md", template, name)
                     }
                     Setting::ImageRelativePath => {
-                        // 对虚拟绝对路径直接保留前缀，避免查询系统的真实路径和符号链接。
-                        let absolute = if cfg!(windows) {
-                            "C:/notes/img/bay.png"
-                        } else {
-                            "/notes/img/bay.png"
-                        };
-                        let target = match config.markdown_image_path_style.unwrap_or_default() {
-                            ImagePathStyle::Absolute => absolute.to_owned(),
-                            style => {
-                                paste::format_link_path(None, None, Path::new("img/bay.png"), style)
-                            }
-                        };
-                        let note = if cfg!(windows) {
-                            "C:/notes/Trip.md"
-                        } else {
-                            "/notes/Trip.md"
-                        };
-                        (note, absolute, format!("![bay]({target})"))
+                        let target = ImageSource::saved_target(
+                            config.markdown_image_path_style.unwrap_or_default(),
+                        );
+                        (
+                            ImageSource::NOTE,
+                            ImageSource::SAVED,
+                            format!("![bay]({target})"),
+                        )
                     }
                     Setting::ImageEscapeUrl => {
                         let file = "bay 1#2.png";

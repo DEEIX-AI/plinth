@@ -220,11 +220,11 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
         for (page, count) in [
-            (SettingsPage::Editor, 19),
+            (SettingsPage::Editor, 20),
             (SettingsPage::Markdown, 23),
             (SettingsPage::Workspace, 5),
             (SettingsPage::Appearance, 5),
-            (SettingsPage::Images, 3),
+            (SettingsPage::Images, 5),
         ] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
@@ -418,6 +418,104 @@ fn writing_preview_tables_diagrams_and_properties_use_real_blocks() {
             }
         }
         app.cursor_left();
+    }
+}
+
+#[test]
+fn writing_preview_image_sources_and_unified_diff_stay_in_the_sample() {
+    use crate::app::settings::preview::{FileSample, ImageSource, Scene};
+    use plinth_config::{ImageInsertAction, ImagePathStyle};
+
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut app = blank_app(dark);
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(800.0, 618.0, SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Editor));
+        show(&mut app, Setting::DiffInline);
+        let preview = app.settings.preview.as_ref().unwrap();
+        let Scene::Diff(sample) = &preview.scene else {
+            unreachable!()
+        };
+        assert_eq!(sample.marks[0].len(), 1);
+        assert_eq!(sample.marks[0][0], 0..2);
+        assert_eq!(sample.marks[1], sample.marks[0]);
+        assert_eq!(preview.moment(false).index, 3);
+        for ms in [280, 850, 2020] {
+            app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+            shoot(&mut app, &format!("diff-{theme}-{ms}"));
+        }
+        app.cursor_left();
+        app.settings_show_page(SettingsPage::Images);
+        for (setting, action, style, name) in [
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::CopyExternal,
+                ImagePathStyle::Relative,
+                "external",
+            ),
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::CopyAlways,
+                ImagePathStyle::DotSlash,
+                "inside",
+            ),
+            (
+                Setting::ImageInsertAction,
+                ImageInsertAction::KeepPath,
+                ImagePathStyle::DotSlash,
+                "keep",
+            ),
+            (
+                Setting::ImageLocalizeRemote,
+                ImageInsertAction::KeepPath,
+                ImagePathStyle::Absolute,
+                "remote",
+            ),
+        ] {
+            app.config.markdown_image_insert_action = Some(action);
+            app.config.markdown_image_path_style = Some(style);
+            let before = app.config.clone();
+            show(&mut app, setting);
+            let preview = app.settings.preview.as_ref().unwrap();
+            let Scene::Files(FileSample::Image { source, target }) = &preview.scene else {
+                unreachable!()
+            };
+            assert_eq!(
+                preview.moment(false).index,
+                if setting == Setting::ImageLocalizeRemote {
+                    2
+                } else {
+                    3
+                }
+            );
+            if setting == Setting::ImageLocalizeRemote {
+                assert_eq!(*source, ImageSource::Remote);
+                assert_eq!(target, ImageSource::SAVED);
+            } else {
+                assert_eq!(*source, ImageSource::Local(action));
+                assert_eq!(
+                    target,
+                    match action {
+                        ImageInsertAction::CopyExternal => "img/bay.png",
+                        ImageInsertAction::CopyAlways => "./img/bay.png",
+                        ImageInsertAction::KeepPath => source.path(),
+                    }
+                );
+            }
+            for ms in [280, 1120, 1830, 2370] {
+                app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+                shoot(&mut app, &format!("image-{name}-{theme}-{ms}"));
+            }
+            assert_eq!(app.config, before);
+            app.cursor_left();
+        }
+        assert!(app.editor.active().is_none() && app.editor.workspace.is_none());
     }
 }
 

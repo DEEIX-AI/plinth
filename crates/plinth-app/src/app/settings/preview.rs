@@ -14,7 +14,7 @@ use ropey::Rope;
 mod files;
 mod workspace;
 pub(crate) use crate::app::lifecycle::window::strip_markdown_ext;
-pub(crate) use files::FileSample;
+pub(crate) use files::{FileSample, ImageSource};
 pub(crate) use workspace::WorkspaceSample;
 
 const TITLE_DELAY: Duration = Duration::from_millis(350);
@@ -173,11 +173,37 @@ impl std::fmt::Debug for MarkdownSample {
     }
 }
 
+/// 同一次改动的前后两行，标记范围按字符计，与差异编辑器一致。
+#[derive(Debug)]
+pub(crate) struct DiffSample {
+    pub lines: [String; 4],
+    pub marks: [Vec<Range<usize>>; 2],
+}
+
+impl DiffSample {
+    fn new() -> Self {
+        let stop = t!("settings-demo-tower");
+        let old = format!("08:30  {stop}");
+        let new = format!("09:30  {stop}");
+        let (removed, added) = plinth_core::diff::inline_changes(&old, &new);
+        Self {
+            lines: [
+                format!("# {}", t!("settings-demo-shore")),
+                old,
+                new,
+                format!("11:00  {}", t!("settings-demo-tides")),
+            ],
+            marks: [removed, added],
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Scene {
     Markdown(MarkdownSample),
     Clipboard(ClipboardSample),
     Files(FileSample),
+    Diff(DiffSample),
     Workspace(WorkspaceSample),
     Bullets(&'static str),
     Link,
@@ -253,6 +279,7 @@ impl WritingPreview {
             },
             PreviewExample::Bullets(second) => Scene::Bullets(second),
             PreviewExample::Files => Scene::Files(FileSample::new(setting, config)),
+            PreviewExample::Diff => Scene::Diff(DiffSample::new()),
             PreviewExample::Workspace => Scene::Workspace(WorkspaceSample::new(setting, config)),
             PreviewExample::Typewriter => Scene::Typewriter,
             PreviewExample::Clipboard(source) => Scene::Clipboard(ClipboardSample::new(
@@ -295,7 +322,7 @@ impl WritingPreview {
             Scene::Typing(keys) => keys.last().unwrap().at + 1460,
             Scene::Markdown(_) => 3680,
             Scene::Bullets(_) => 3640,
-            Scene::Files(_) => 3920,
+            Scene::Files(_) | Scene::Diff(_) => 3920,
             Scene::Workspace(WorkspaceSample::Outline) => 5110,
             Scene::Workspace(_) => 3960,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
@@ -408,7 +435,12 @@ impl WritingPreview {
                     (1 + typed as usize, 0, next, 0)
                 }
             }
-            Scene::Files(file) => steps(file.stages()),
+            Scene::Diff(_) => steps(&[0, 540, 980, 1380]),
+            Scene::Files(file) => {
+                let (i, age, next, motion) = steps(file.stages());
+                let downloading = i == 1 && self.setting == Setting::ImageLocalizeRemote;
+                (i, age, next, if downloading { TRAVEL_MS } else { motion })
+            }
             Scene::Clipboard(_) => steps(&[0, 450, 1140, 1410]),
             Scene::Link => steps(&[0, 450, 1140, 1410, 2010, 2210]),
             Scene::Typewriter | Scene::Focus { .. } => {

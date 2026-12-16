@@ -1,4 +1,5 @@
 //! 侧栏及附件示例只绘制本地样本，不接收拖放或按钮事件。
+mod image;
 use super::*;
 use crate::app::settings::preview::{FileSample, strip_markdown_ext};
 use crate::icons::UiIcon;
@@ -10,6 +11,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, card: Rect, sample: &FileSa
     let clip = card.inset(20.0, 12.0);
     frame.with_opacity(m.opacity, |frame| match sample {
         FileSample::Compact(name) => compact(app, frame, clip, name, m),
+        FileSample::Image { source, target } => image::draw(app, frame, clip, *source, target, m),
         FileSample::Rename { .. } => rename(app, frame, clip, sample, m),
         FileSample::Drop { action, link } => dropped(app, frame, clip, *action, link, m),
         FileSample::Attachment { .. } => attachment(app, frame, clip, sample, m),

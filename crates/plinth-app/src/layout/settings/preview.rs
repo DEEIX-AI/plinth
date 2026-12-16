@@ -17,6 +17,7 @@ pub(crate) enum PreviewExample {
     Code(&'static str),
     Clipboard(&'static str),
     Files,
+    Diff,
     Workspace,
     Bullets(&'static str),
     Link,
@@ -63,9 +64,12 @@ impl Setting {
             Self::FirstLineIndent | Self::ParagraphSpacing | Self::ContentWidth => {
                 Typography(t!("settings-demo-page"))
             }
+            Self::DiffInline => Diff,
             Self::MarkdownDropFileAction
             | Self::CompactFolders
             | Self::AutoUpdateLinksOnRename
+            | Self::ImageInsertAction
+            | Self::ImageLocalizeRemote
             | Self::ImageName
             | Self::ImageRelativePath
             | Self::ImageEscapeUrl => Files,
@@ -182,7 +186,8 @@ impl SettingsLayout {
             Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
             Setting::FirstLineIndent | Setting::ParagraphSpacing => 154.0,
             Setting::ContentWidth => 176.0,
-            Setting::ImageName => 144.0,
+            Setting::ImageName | Setting::DiffInline => 144.0,
+            Setting::ImageInsertAction | Setting::ImageLocalizeRemote => 138.0,
             Setting::ImageRelativePath | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,
         };

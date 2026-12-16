@@ -1,6 +1,7 @@
 //! 写作设置的按需预览。只投影示例缓冲区，不读取或改动编辑器中的文档。
 
 mod actions;
+mod diff;
 mod document;
 mod files;
 mod window;
@@ -143,6 +144,7 @@ fn draw_panel(
         Scene::Workspace(sample) => workspace::draw(app, frame, card, sample, &moment),
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
         Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),
+        Scene::Diff(sample) => diff::draw(app, frame, card, sample, &moment),
         Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),
         Scene::Link => actions::link(app, frame, card, &moment),
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
