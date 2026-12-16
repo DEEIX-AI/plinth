@@ -1302,7 +1302,7 @@ impl App {
                 Separator,
                 Item(TreeLocate, true),
                 Item(TreeCollapseAll, true),
-                Item(NotebookOutline, true),
+                Item(NotebookOutline, self.outline_view_available()),
                 Separator,
                 Item(NewFolder, true),
                 Item(TreeRefresh, true),

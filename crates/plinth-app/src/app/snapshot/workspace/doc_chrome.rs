@@ -48,7 +48,7 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     assert_eq!(requests, [Request::OpenStandaloneFile(second.clone())]);
 
     // 验证独立文档窗口（`window.standalone_doc = true`）默认保持纯净：隐藏侧栏、标签栏、终端按钮与状态栏，
-    // 保留右上角 `⋮` 与 Markdown 页内左侧大纲刻度条。
+    // 保留右上角 `⋮`，单标题文档不显示页内大纲刻度条。
     let mut solo = blank_app(false);
     solo.panels.sidebar.legacy_chrome = false;
     solo.init_standalone_doc();
@@ -68,7 +68,7 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     assert_eq!(solo.tabs.new_tab, Rect::default());
     assert!(solo.layout.doc_actions.w > 0.0);
     assert_eq!(solo.panels.outline.items.len(), 1);
-    assert!(solo.layout.outline_rail.w > 0.0);
+    assert_eq!(solo.layout.outline_rail, Rect::default());
     assert!(!solo.run_action(Action::ShowFiles));
 
     // `ToggleStatusBar` 在独立窗口内独立生效，不改写全局 `config.status_bar`。
