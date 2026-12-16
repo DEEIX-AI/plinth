@@ -9,12 +9,35 @@ use plinth_cpui::widgets::{
 };
 use plinth_cpui::{
     ButtonVariants, CardFrame, Disableable, Elevation, FrameInput, HitMap, InputModality,
-    PointPlacement, PopoverOptions, ScrollMetrics, ScrollbarSpec, Selectable, Sizable,
-    SubmenuPlacement, SurfaceCache, TextBasis, Theme, UiCtx, VisibleWindow, Widget, box_, custom,
-    divider, hstack, place_at_point, place_below_or_above, place_submenu, render, render_dirty,
-    render_with_input, text, virtual_list, vstack, wrap_text,
+    PointPlacement, PopoverOptions, ScrollMetrics, ScrollViewport, ScrollbarSpec, Selectable,
+    Sizable, SubmenuPlacement, SurfaceCache, TextBasis, Theme, UiCtx, VisibleWindow, Widget, box_,
+    custom, divider, hstack, place_at_point, place_below_or_above, place_submenu, render,
+    render_dirty, render_with_input, text, virtual_list, vstack, wrap_text,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
+
+#[test]
+fn overscroll_moves_visible_rows_and_hits_but_not_the_scrollbar() {
+    let clip = Rect::new(16.0, 50.0, 150.0, 100.0);
+    let spec = ScrollbarSpec {
+        thickness: 5.0,
+        inset: 2.0,
+        end_margin: 3.0,
+        min_thumb: 10.0,
+    };
+    let base = ScrollViewport::new(clip, 400.0, 0.0);
+    let top = base.with_overscroll(27.0);
+    assert_eq!(top.visible_rows(20.0, 20), 0..4);
+    assert_eq!(top.row_at(76.0, 20.0, 20), None);
+    assert_eq!(top.row_at(top.row(1, 20.0).y, 20.0, 20), Some(1));
+    assert_eq!(top.thumb(spec), base.thumb(spec));
+
+    let bottom = ScrollViewport::new(clip, 400.0, 300.0).with_overscroll(-27.0);
+    assert_eq!(bottom.visible_rows(20.0, 20), 16..20);
+    assert_eq!(bottom.row_at(clip.bottom() - 1.0, 20.0, 20), None);
+    assert_eq!(bottom.row_at(clip.y - 1.0, 20.0, 20), None);
+    assert_eq!(bottom.drag_to(spec, clip.bottom(), 0.0), Some(300.0));
+}
 
 fn test_theme() -> Theme {
     Theme::default_light()

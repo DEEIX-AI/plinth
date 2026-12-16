@@ -48,10 +48,29 @@ cargo test -p plinth-cpui
 | 交互与样式精化 | `Node::{hover, group, group_hover, visible_on_hover, active, focus_visible, occlude}`、`PaintRefinement` |
 | 布局与跨帧复用 | `layout`、`render`、`render_with_input`、`render_dirty`、`render_dirty_with_input`、`LaidOut::{root_size, paint_*, repaint_*}`、`wrap_text` |
 | 命中与缓存 | `HitMap`、`FrameInput`、`InputModality`、`SurfaceCache` |
-| 浮层与虚拟滚动 | `place_below_or_above`、`place_at_point`、`place_submenu`、`clamp_rect`、`ScrollMetrics`、`ScrollbarSpec`、`VisibleWindow`、`virtual_list` |
+| 浮层与虚拟滚动 | `place_below_or_above`、`place_at_point`、`place_submenu`、`clamp_rect`、`ScrollViewport`、`ScrollMetrics`、`ScrollbarSpec`、`VisibleWindow`、`virtual_list` |
 | 能力 Trait 与上下文 | `UiCtx`、`Theme`、`Size`、`Elevation`、`ButtonVariant`、`Widget`、`Disableable`、`Sizable`、`Selectable`、`ButtonVariants` |
 | 声明式 Builder 组件 | `Button`、`IconButton`、`Badge`、`Card`、`Checkbox`、`Switch`、`Select`、`Segmented`、`Stepper`、`SearchBox`、`ListItem`、`TabItem`、`TabBar`、`Dialog`、`Popover` |
 | 无头交互原语 | `headless::{ChangeReason, ChangeEvent, ControlFlags, ListNavState, step_index, find_typeahead_match, DismissStack, SafePolygon, TransitionState, place_popup, FieldState}` |
+
+## 接入纵向滚动
+
+给 `ScrollViewport` 传入固定的裁剪区域、内容高度和逻辑位置。在每帧开始时叠加一次手势产生的临时位移，绘制和命中都使用这份快照。
+
+```rust
+let view = ScrollViewport::new(clip, count as f32 * row_height, position)
+    .with_overscroll(translation);
+for index in view.visible_rows(row_height, count) {
+    let row = view.row(index, row_height);
+    draw_row(index, row, view.clip());
+}
+let hovered = view.row_at(pointer_y, row_height, count);
+```
+
+- 行底色、图标和文字共用 `row`。选中动画只对内容坐标做插值。
+- 变高内容用 `screen_y` 和 `content_y` 在内容与窗口坐标间换算。按屏幕上已显示的帧处理点击。
+- 滑块绘制、抓取和拖动使用同一份 `ScrollbarSpec` 与 `view.thumb`、`view.drag_to`。保存阅读位置时只取 `view.metrics().offset`。
+- 应用层管理手势生命周期。CPUI 只计算几何，平台事件、窗口句柄与文档状态留在应用层。
 
 ## 依赖边界与跨平台复用
 
