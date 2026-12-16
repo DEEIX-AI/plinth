@@ -11,6 +11,7 @@ Plinth builds and packages releases inside the **private** source repository (`L
 3. Add matching `## <version> · YYYY-MM-DD` sections at the top of both `CHANGELOG.md` and `CHANGELOG.zh-CN.md`:
    - English headings: `### ✨ Feature`, `### ⚡ Optimization`, `### 🐛 Fixed`
    - Chinese headings: `### ✨ 新功能`, `### ⚡ 优化与性能`, `### 🐛 问题修复`
+   - Write for people using Plinth. Lead with the feature or task and describe what the reader can do in one short sentence. For a fix, name the situation and the new behavior. Keep both languages aligned and cover only changes available in the release build.
    - Omit empty categories; omit external Issue/PR links when internal or unavailable (`release/common/publish.mjs` handles private-to-public notes cleanly).
 4. Run full local verification before committing and tagging:
 

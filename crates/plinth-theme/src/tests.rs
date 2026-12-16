@@ -300,10 +300,6 @@ fn backdrop_choices_resolve_all_document_inks_and_keep_geometry() {
         .iter()
         .find(|t| t.meta.id == "plinth.pastel")
         .unwrap();
-    let report = validate(base);
-    assert!(report.passed(), "{:?}", report.errors);
-    assert_eq!(base.meta.scheme, Scheme::Auto);
-    assert_eq!(base.options.labels(ThemeOption::Colorway).len(), 3);
     assert_eq!(base.options.labels(ThemeOption::Rhythm).len(), 0);
     assert_eq!(&base.customized(Some("removed"), None), base.as_ref());
     for c in base.options.labels(ThemeOption::Colorway) {

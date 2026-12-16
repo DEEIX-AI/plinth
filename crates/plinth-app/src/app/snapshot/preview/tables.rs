@@ -220,29 +220,22 @@ fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
     paint(&mut app);
 
     let hit = app.hits.markdown_tables[0].clone();
-    let mut seen_offsets = Vec::new();
     for r in 0..3 {
         let cy = hit.rect.y + hit.rows[..r].iter().sum::<f32>() + hit.rows[r] / 2.0;
         for c in 0..3 {
             let cx = hit.rect.x + hit.cols[..c].iter().sum::<f32>() + hit.cols[c] / 2.0;
             super::click(&mut app, (cx, cy));
             let caret = app.live_caret_source().unwrap();
-            let text = doc_text(&app);
+            assert_eq!(doc_text(&app), table, "click changed cell ({r},{c})");
             assert_eq!(
-                cells::cell_at(Default::default(), &text, caret),
+                cells::cell_at(Default::default(), table, caret),
                 Some((r, c)),
                 "cell ({r},{c})"
             );
-            seen_offsets.push(caret);
         }
     }
-    seen_offsets.sort_unstable();
-    seen_offsets.dedup();
-    assert_eq!(seen_offsets.len(), 9);
 
-    let cx = hit.rect.x + hit.cols[0] + hit.cols[1] + hit.cols[2] / 2.0;
-    let cy = hit.rect.y + hit.rows[0] + hit.rows[1] + hit.rows[2] / 2.0;
-    super::click(&mut app, (cx, cy));
+    // 最后一次点击已落在右下角，直接验证输入位置。
     app.run(plinth_editor::Command::Insert("Z".into()));
     settle(&mut app);
     let caret = app.live_caret_source().unwrap();

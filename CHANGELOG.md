@@ -1,3 +1,31 @@
+## 0.1.0-beta.5 · 2026-12-16
+
+### ✨ Feature
+
+- Font previews — Compare installed fonts using the same sample and filter for fonts that cover every character. Download fonts from the Online tab or import TTF, OTF, and ZIP font packs for use in Plinth only.
+- Writing settings — Hover over a setting to see how automatic spacing between Chinese and English, paired punctuation, or typewriter mode works as you type.
+- Four new themes — Try Compass, Type, Cloud, and Study. Click a swatch to fine-tune a color, then save the result as your own theme.
+- Document outline — Hover over the left margin to see your headings and click one to jump there. Pin the outline beside the text when working on a longer piece.
+
+### ⚡ Optimization
+
+- The sidebar now uses system file icons by default and can shrink further to give you more room to write. On Mac, you can adjust the sidebar’s translucency.
+- Typing is smoother in long notes with many broken links. Workspace search skips ignored folders.
+- The caret now follows clicks and arrow keys immediately in both source and live preview.
+
+### 🐛 Fixed
+
+- When you save a recovered draft, Plinth warns you if another app changed the file, even if its size and modification time stayed the same.
+- Reference links and local version history now follow notes when you move them or rename a folder. A new note at the old path starts with its own history.
+- Image cleanup now checks unsaved notes and discards outdated results if a note changes or an image is replaced before you confirm.
+- Nested items and tasks keep their indentation when a numbered list goes from 9 to 10.
+- Editing an empty table cell now puts text in the correct column.
+- Superscripts and subscripts like `x^2^` and `H~2~O` now display as x² and H₂O.
+- Editing a LaTeX formula preserves its original delimiters. Mermaid flowcharts now show separate connections and labels even when several share a line.
+- Fixed an issue where installing or upgrading Plinth with the Windows MSI could uninstall Winc ([#312](https://github.com/DEEIX-AI/plinth/issues/312)).
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.5)
+
 ## 0.1.0-beta.4 · 2026-12-14
 
 ### ✨ Feature
