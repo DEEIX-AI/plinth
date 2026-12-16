@@ -6,6 +6,42 @@ use super::*;
 mod rows;
 
 #[test]
+fn active_file_highlight_stays_on_its_row_while_a_folder_toggles() {
+    let dir = sample_folder("tree-fold-active-file");
+    let folder = dir.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["one.md", "two.md", "three.md"] {
+        std::fs::write(folder.join(name), "# Child").unwrap();
+    }
+    let note = dir.join("current.md");
+    std::fs::write(&note, "# Current").unwrap();
+    let mut app = app_with(&note, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(true);
+    paint(&mut app);
+
+    let active_pixel = |app: &App| {
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let scale = renderer.scale_factor();
+        let image = renderer.image().unwrap();
+        let (_, y) = tree_row_center(app, row_of(app, "current.md"));
+        let x = app.layout.tree.right() - 28.0;
+        image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize]
+    };
+    let expected = active_pixel(&app);
+    for expanded in [true, false, true, false] {
+        let at = tree_row_center(&app, row_of(&app, "folder"));
+        click(&mut app, at);
+        paint(&mut app);
+        let ws = app.editor.workspace.as_ref().unwrap();
+        assert_eq!(ws.rows()[row_of(&app, "folder")].expanded, expanded);
+        assert_eq!(active_pixel(&app), expected, "expanded = {expanded}");
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn tree_tools_create_a_file_and_collapse_folders() {
     let dir = sample_folder("tools");
     let mut app = app_with(&dir.join("a.txt"), false);

@@ -175,25 +175,33 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                         .is_some_and(|g| !g.into_folder && g.path == entry.path);
                 if !hidden_by_drag {
                     let (mut row, row_clip) = layout.row(v);
+                    let content_y = layout.view.content_y(row.y);
                     row.y += app.panels.tree.drag_fx.row_shift(&entry.path);
-                    active_slot = Some((v, row, row_clip));
+                    active_slot = Some((content_y, row, row_clip));
                 }
                 break;
             }
         }
-        if let Some((v, row, row_clip)) = active_slot {
+        if let Some((content_y, row, row_clip)) = active_slot {
             let mut pill = app.motion.sidebar_pill.get();
+            if app.panels.tree.highlighted_path.as_deref() == active_file_path {
+                pill.rebase_row(content_y);
+            } else {
+                app.panels.tree.highlighted_path =
+                    active_file_path.map(std::path::Path::to_path_buf);
+            }
             let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
             let key = (ws.root.as_os_str().len() as u64) | sheet_bit;
             let selected = pill.step_row(
                 key,
-                v as f32 * row_height,
+                content_y,
                 row.inset(0.0, 1.0),
                 app.motion_on(plinth_config::Motion::Highlight),
             );
             app.motion.sidebar_pill.set(pill);
             draw_active_row(app, frame, selected, row_clip);
         } else {
+            app.panels.tree.highlighted_path = None;
             let mut pill = app.motion.sidebar_pill.get();
             pill.reset();
             app.motion.sidebar_pill.set(pill);
