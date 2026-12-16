@@ -226,15 +226,23 @@ impl ExtensionRegistry {
         self.state = plinth_plugin::commands::read_state(&path).unwrap_or_default();
     }
 
-    /// 普通资源的设置不能重新写入其它窗口已经撤销的授权。
-    pub(crate) fn save_state(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = plinth_config::files::extensions_state_path()
-            && let Ok(prior) = plinth_plugin::commands::read_state(&path)
-            && prior.grants == self.state.grants
-        {
-            let _ = plinth_plugin::commands::save_state(&path, &prior, &self.state);
+    /// 仅用当前窗口实际读过的快照提交更改，不能用旧窗口覆盖新配置。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn update_state(
+        &mut self,
+        path: &Path,
+        edit: impl FnOnce(&mut ExtensionsState),
+    ) -> bool {
+        let mut next = self.state.clone();
+        edit(&mut next);
+        if !matches!(
+            plinth_plugin::commands::save_state(path, &self.state, &next),
+            Ok(true)
+        ) {
+            return false;
         }
+        self.state = next;
+        true
     }
 
     /// 扫描扩展目录并加载所有已启用 L0 扩展的能力。

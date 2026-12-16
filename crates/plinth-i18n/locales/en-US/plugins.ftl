@@ -181,6 +181,7 @@ plugin-enable-detail = Only enable plugins you trust. Programs can access files 
     Available commands
     { $commands }
 plugin-enable = Enable commands
+plugin-state-save-failed = Extension settings changed or could not be saved. Settings have been reloaded. Review them and try again.
 plugin-changed = The plugin or its permissions changed. Nothing was saved. Refresh and review it again.
 plugin-stale = The document, selection, or plugin changed. The operation was discarded.
 plugin-terminal-disabled = Enable the built-in terminal in Settings first.

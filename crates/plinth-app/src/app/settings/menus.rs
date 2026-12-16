@@ -52,8 +52,9 @@ impl App {
         let had_external = self.extensions.state.active_locale.is_some()
             || plinth_i18n::external_locale().is_some();
         if had_external {
-            self.extensions.state.active_locale = None;
-            self.extensions.save_state();
+            if !self.edit_extension_state(|state| state.active_locale = None) {
+                return;
+            }
             plinth_i18n::clear_external_locale();
         }
         if !had_external && self.config.language.unwrap_or_default() == choice {

@@ -181,6 +181,7 @@ plugin-enable-detail = 仅启用你信任的插件。程序可以使用你的本
     可用命令
     { $commands }
 plugin-enable = 启用命令
+plugin-state-save-failed = 扩展设置已变更或无法写入。已重新加载，请检查后重试。
 plugin-changed = 插件或授权记录已变更，未保存。请刷新后重新审阅。
 plugin-stale = 文档、选区或插件已变更，已放弃这次操作。
 plugin-terminal-disabled = 请先在设置中启用内置终端。

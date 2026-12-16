@@ -79,6 +79,23 @@ impl App {
         }
     }
 
+    pub(super) fn edit_extension_state(
+        &mut self,
+        edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        edit(&mut self.extensions.state);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !plinth_config::files::extensions_state_path()
+            .is_some_and(|path| self.extensions.update_state(&path, edit))
+        {
+            self.sync_extensions();
+            self.flash(t!("plugin-state-save-failed"));
+            return false;
+        }
+        true
+    }
+
     /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
     pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
         let Some(entry) = self.extensions.entries.get(index) else {
@@ -94,9 +111,9 @@ impl App {
         }
         let id = entry.id.clone();
         let next = !entry.enabled;
-        self.extensions.state.set_enabled(&id, next);
-        self.extensions.save_state();
-        self.sync_extensions();
+        if self.edit_extension_state(|state| state.set_enabled(&id, next)) {
+            self.sync_extensions();
+        }
     }
 
     /// 在系统文件管理器中打开本地扩展目录（不存在时先创建）。
@@ -128,8 +145,9 @@ impl App {
             .collect();
         match plinth_i18n::set_external_locale(&loc.locale, &refs) {
             Ok(()) => {
-                self.extensions.state.active_locale = Some(loc.key);
-                self.extensions.save_state();
+                if !self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
+                    return;
+                }
                 let _ = self.apply_fonts();
                 self.settings_search_changed();
                 self.request_redraw();

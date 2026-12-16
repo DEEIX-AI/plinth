@@ -274,6 +274,24 @@ fn invocation_keeps_arguments_literal_and_requires_all_conditions() {
 }
 
 #[test]
+fn concurrent_state_writer_leaves_the_snapshot_untouched() {
+    use plugin::commands::{read_state, save_state};
+    let dir = scratch("state-lock");
+    let path = dir.join("extensions-state.json");
+    let initial = read_state(&path).unwrap();
+    let mut next = initial.clone();
+    next.set_enabled("example.icons", false);
+    let lock =
+        plinth_config::WorkspaceLayout::acquire_lock_at(&dir.join("extensions-state.json.lock"))
+            .unwrap();
+    assert!(!save_state(&path, &initial, &next).unwrap());
+    assert_eq!(read_state(&path).unwrap(), initial);
+    drop(lock);
+    assert!(save_state(&path, &initial, &next).unwrap());
+    assert_eq!(read_state(&path).unwrap(), next);
+}
+
+#[test]
 fn stale_writers_cannot_restore_a_revoked_grant() {
     use plugin::commands::{read_state, save_state};
     let root = scratch("process-state");

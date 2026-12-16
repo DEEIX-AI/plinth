@@ -432,6 +432,28 @@ fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
     assert_eq!(saved.config["test.words"]["mode"], "a");
 }
 
+#[test]
+fn stale_resource_toggle_cannot_overwrite_another_windows_plugin_settings() {
+    let dir = sample_folder("plugin-settings-two-windows");
+    let path = dir.join("extensions-state.json");
+    let mut registry = crate::extensions::ExtensionRegistry::default();
+    let mut settings = registry.state.clone();
+    settings
+        .config
+        .entry("example.transform".into())
+        .or_default()
+        .insert("source".into(), "a-z".into());
+    assert!(commands::save_state(&path, &registry.state, &settings).unwrap());
+    let disable = |s: &mut plinth_ext::ExtensionsState| s.set_enabled("paper.icons", false);
+    assert!(!registry.update_state(&path, disable));
+    assert!(registry.state.is_l0_enabled("paper.icons"));
+    assert_eq!(commands::read_state(&path).unwrap(), settings);
+    registry.state = settings.clone();
+    assert!(registry.update_state(&path, disable));
+    disable(&mut settings);
+    assert_eq!(commands::read_state(&path).unwrap(), settings);
+}
+
 fn example(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/examples/plugins")

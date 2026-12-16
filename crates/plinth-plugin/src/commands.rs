@@ -39,6 +39,12 @@ pub fn save_state(
     before: &ExtensionsState,
     after: &ExtensionsState,
 ) -> std::io::Result<bool> {
+    // 原子替换只能防止半份文件。桌面窗口和 CLI 还必须串行检查并提交同一份快照。
+    let Some(_lock) =
+        plinth_config::WorkspaceLayout::try_acquire_lock_at(&path.with_extension("json.lock"))?
+    else {
+        return Ok(false);
+    };
     let data = after.to_json_pretty()?;
     plinth_config::files::write_atomic_bytes_if(path, data.as_bytes(), || {
         read_state(path).is_ok_and(|s| s == *before)
