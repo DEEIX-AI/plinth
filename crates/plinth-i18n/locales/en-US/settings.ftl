@@ -966,7 +966,6 @@ settings-font-failure-archive = Extraction failed. Check for bsdtar, unzip or 7z
 settings-font-failure-disk = Check storage space and permissions.
 settings-font-failure-format = Unsupported font format
 settings-font-preparing = Verifying
-settings-font-refresh = Refresh
 settings-font-refreshed = Rescanned installed fonts
 
 settings-auto-space-cjk = Auto-Space CJK & Latin

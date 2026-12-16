@@ -962,7 +962,6 @@ settings-font-failure-archive = 解压失败，请检查系统解压工具
 settings-font-failure-disk = 写入失败，请检查空间和权限
 settings-font-failure-format = 无法读取此字体
 settings-font-preparing = 正在校验
-settings-font-refresh = 刷新
 settings-font-refreshed = 已重新扫描本机字库
 
 settings-auto-space-cjk = 中英文自动加空格
