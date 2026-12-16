@@ -14,6 +14,19 @@ fn key(id: &str, dark: bool, role: ColorRole) -> String {
 }
 
 impl App {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn forget_theme_colors(&mut self, id: &str) {
+        for dark in [false, true] {
+            for role in [
+                ColorRole::Background,
+                ColorRole::Foreground,
+                ColorRole::Accent,
+            ] {
+                self.config.theme_colors.remove(&key(id, dark, role));
+            }
+        }
+    }
+
     /// Resolve against the original preset every time. Editing a second color must
     /// never bake the first edit into the preset or compound derived tints.
     pub(in crate::app) fn preset_theme(&self, dark: bool) -> std::sync::Arc<plinth_theme::Theme> {

@@ -549,6 +549,8 @@ settings-extensions-unsupported-os = Not supported on this OS
 
 settings-letter-spacing = Letter Spacing
 settings-letter-spacing-desc = Adjust spacing between characters in formatted prose
+settings-section-theme-files = Theme files
+settings-theme-package = Local theme package
 settings-themes-directory = Theme directory
 settings-themes-open = Open folder
 settings-theme-reload-failed = Could not reload theme: { $error }

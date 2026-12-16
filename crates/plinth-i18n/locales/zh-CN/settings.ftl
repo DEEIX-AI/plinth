@@ -545,6 +545,8 @@ settings-extensions-unsupported-os = 不适用于当前操作系统
 
 settings-letter-spacing = 字间距
 settings-letter-spacing-desc = 调整正文文字之间的间距
+settings-section-theme-files = 主题文件
+settings-theme-package = 本地主题包
 settings-themes-directory = 主题目录
 settings-themes-open = 打开目录
 settings-theme-reload-failed = 主题重载失败：{ $error }

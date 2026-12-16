@@ -382,21 +382,6 @@ pub(super) fn button(
     button_with_focus(app, frame, rect, label, role, enabled, false, clip);
 }
 
-/// 绘制可显式附带键盘焦点环的统一操作按钮，按 `clip` 裁剪。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn button_focused(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    role: ButtonRole,
-    enabled: bool,
-    focused: bool,
-    clip: Rect,
-) {
-    button_with_focus(app, frame, rect, label, role, enabled, focused, clip);
-}
-
 #[allow(clippy::too_many_arguments)]
 fn button_with_focus(
     app: &App,

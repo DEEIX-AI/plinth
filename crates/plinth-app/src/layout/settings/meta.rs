@@ -82,7 +82,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => t!("settings-install-theme"),
+            Setting::InstallTheme => t!("settings-theme-package"),
             Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::HeadingFont => t!("settings-heading-font"),
@@ -486,14 +486,6 @@ impl Setting {
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
-    }
-
-    /// 是否属于主题管理操作条。
-    pub(crate) fn is_theme_action(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return matches!(self, Setting::InstallTheme | Setting::ThemesDirectory);
-        #[cfg(target_arch = "wasm32")]
-        false
     }
 
     /// 是否进入字体与降级链二级页面。

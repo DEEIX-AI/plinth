@@ -577,16 +577,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 ///
 /// 用键盘移动时，选中的行铺一层圆角底色。分组下方的文字按钮（「添加语言…」）前有一个加号，
 /// 使用强调色，悬停时铺淡底色。返回正在编辑的输入框的光标矩形。
-#[cfg(not(target_arch = "wasm32"))]
-fn matches_theme_directory(setting: Setting) -> bool {
-    setting == Setting::ThemesDirectory
-}
-
-#[cfg(target_arch = "wasm32")]
-fn matches_theme_directory(_: Setting) -> bool {
-    false
-}
-
 fn draw_row(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -600,24 +590,6 @@ fn draw_row(
         && app.settings.preview.is_none()
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    if row.setting.is_theme_action() && !app.settings_searching() {
-        let label = if matches_theme_directory(row.setting) {
-            t!("settings-themes-open")
-        } else {
-            row.setting.label()
-        };
-        widgets::button_focused(
-            app,
-            frame,
-            row.control,
-            label,
-            ButtonRole::Normal,
-            true,
-            selected,
-            clip,
-        );
-        return None;
-    }
     if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(

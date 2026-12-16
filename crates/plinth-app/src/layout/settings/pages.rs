@@ -133,7 +133,6 @@ impl SettingsPage {
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
-                    setting if setting.is_theme_action() => modules.theme_tools,
                     Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                         modules.theme_colorways
                     }
@@ -227,10 +226,6 @@ impl SettingsPage {
                         Setting::Theme,
                         Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
                         Setting::ThemeStudio,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::InstallTheme,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::ThemesDirectory,
                     ],
                 ),
                 palette(false),
@@ -257,6 +252,11 @@ impl SettingsPage {
                         Setting::TextDirection,
                         Setting::MarkdownLineNumbers,
                     ],
+                ),
+                #[cfg(not(target_arch = "wasm32"))]
+                group(
+                    t!("settings-section-theme-files"),
+                    vec![Setting::InstallTheme, Setting::ThemesDirectory],
                 ),
             ],
             SettingsPage::Interface => {

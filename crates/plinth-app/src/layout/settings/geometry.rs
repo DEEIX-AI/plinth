@@ -522,10 +522,7 @@ impl SettingsLayout {
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
-            let (theme_actions, items): (Vec<_>, Vec<_>) = section
-                .items
-                .into_iter()
-                .partition(|setting| !searching && setting.is_theme_action());
+            let items = section.items;
             let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
@@ -666,24 +663,6 @@ impl SettingsLayout {
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
-            }
-            for setting in theme_actions {
-                let button = match setting {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Setting::InstallTheme => theme_bar.install,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Setting::ThemesDirectory => theme_bar.open_dir,
-                    _ => None,
-                };
-                if let Some(button) = button {
-                    rows.push(SettingRow {
-                        setting,
-                        preview: None,
-                        prefer_preview_below: false,
-                        row: button,
-                        control: button,
-                    });
-                }
             }
         }
 

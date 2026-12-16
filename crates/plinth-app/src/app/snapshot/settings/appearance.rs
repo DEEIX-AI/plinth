@@ -1216,6 +1216,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     app.select_theme_option(Colorway, 2, rev);
     assert_eq!(app.theme_option_index(Colorway), 0, "stale menu");
     app.select_theme_option(Colorway, 2, app.theme_rev);
+    app.settings_scroll_setting_into_view(rhythm);
     click_part(&mut app, SettingsPart::Action(rhythm));
     app.run_menu_command(MenuCommand::ThemeOption(Rhythm, 1));
     assert_eq!(app.markdown_line_height(), 1.95);
@@ -1281,6 +1282,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     assert!(root.join(&copy).is_dir());
     let mid = |r: Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
     let delete = |app: &mut App, idx, setting| {
+        app.settings_scroll_setting_into_view(setting);
         click_part(app, SettingsPart::Action(setting));
         app.dismiss_notice();
         shoot(
