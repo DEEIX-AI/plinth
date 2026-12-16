@@ -652,6 +652,8 @@ workspace-drop-file-insert-link = Insert Relative Link
 workspace-drop-file-open = Open File
 
 workspace-unused-images-no-scope = Open a workspace folder or saved Markdown note first
+workspace-unused-images-incomplete = Some notes or folders could not be read. Cleanup stopped. Check permissions and text encoding, then try again.
+workspace-unused-images-changed = The list of unused images or the workspace changed. No images were removed. Scan again.
 workspace-unused-images-none = No unused local images found
 workspace-unused-images-confirm = Move { $count ->
         [one] { $count } unused image

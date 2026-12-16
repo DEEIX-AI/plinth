@@ -92,14 +92,17 @@ struct RewriteCtx<'a> {
 }
 
 impl RewriteCtx<'_> {
-    fn rewrite_destination(&mut self, raw_dest: &str, is_image_ctx: bool) -> Option<String> {
-        let mut dest = raw_dest.trim();
-        let mut had_brackets = false;
-        if dest.starts_with('<') && dest.ends_with('>') && dest.len() >= 2 {
-            dest = &dest[1..dest.len() - 1];
-            had_brackets = true;
-        }
-        let _ = had_brackets;
+    // 相对路径使用真实文件名，后缀仍是来源文档的 URL 文本，由写入端选择对应的转义方式。
+    fn rewrite_destination<'a>(
+        &mut self,
+        raw_dest: &'a str,
+        is_image_ctx: bool,
+    ) -> Option<(String, &'a str)> {
+        let raw = raw_dest.trim();
+        let dest = raw
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(raw);
         if has_url_scheme_or_non_relative(dest) {
             return None;
         }
@@ -136,7 +139,7 @@ impl RewriteCtx<'_> {
         };
 
         let rel = relative_posix(self.dst_dir, &target_path)?;
-        Some(format!("{rel}{suffix}"))
+        Some((rel, suffix))
     }
 }
 
@@ -282,12 +285,11 @@ fn rewrite_html_tag(
             let start = pos + needle.len();
             if let Some(rel_end) = tag[start..].find(quote) {
                 let raw_val = &tag[start..start + rel_end];
-                if let Some(new_val) = ctx.rewrite_destination(raw_val, is_image) {
-                    let encoded = new_val.replace(' ', "%20");
+                if let Some((path, suffix)) = ctx.rewrite_destination(raw_val, is_image) {
+                    let encoded = plinth_core::percent::encode_link_path(&path);
                     return Some(format!(
-                        "{}{}{}",
+                        "{}{encoded}{suffix}{}",
                         &tag[..start],
-                        encoded,
                         &tag[start + rel_end..]
                     ));
                 }
@@ -319,8 +321,8 @@ fn rewrite_ref_definition(line: &str, ctx: &mut RewriteCtx<'_>) -> Option<String
         return None;
     }
     let raw_dest = &body[..dest_len];
-    let new_dest = ctx.rewrite_destination(raw_dest, false)?;
-    let formatted = escape_link_path(&new_dest);
+    let (path, suffix) = ctx.rewrite_destination(raw_dest, false)?;
+    let formatted = escape_link_path(&path, suffix);
     let prefix_len = line.len() - body.len();
     Some(format!(
         "{}{formatted}{}",
@@ -359,11 +361,11 @@ fn rewrite_line(line: &str, ctx: &mut RewriteCtx<'_>) -> String {
             && let Some(close_br) = find_closing_bracket(line, bracket_at)
             && line[close_br + 1..].starts_with('(')
             && let Some((after_link, raw_dest, tail)) = parse_link_parens(line, close_br + 1)
-            && let Some(new_dest) = ctx.rewrite_destination(raw_dest, is_image)
+            && let Some((path, suffix)) = ctx.rewrite_destination(raw_dest, is_image)
         {
             out.push_str(&line[i..=close_br]);
             out.push('(');
-            out.push_str(&escape_link_path(&new_dest));
+            out.push_str(&escape_link_path(&path, suffix));
             out.push_str(tail);
             out.push(')');
             i = after_link;

@@ -529,6 +529,8 @@ workspace-drop-file-insert-link = 插入相对链接
 workspace-drop-file-open = 直接打开
 
 workspace-unused-images-no-scope = 请先打开工作区文件夹或已保存的 Markdown 笔记
+workspace-unused-images-incomplete = 无法完整读取笔记或目录，已停止清理。请检查文件权限和笔记编码后重试。
+workspace-unused-images-changed = 图片引用或清理范围已变化，本次未清理。请重新扫描。
 workspace-unused-images-none = 未发现未被引用的本地图片
 workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
 workspace-unused-images-detail = 共计 { $size }：

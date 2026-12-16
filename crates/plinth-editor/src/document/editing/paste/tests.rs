@@ -246,7 +246,7 @@ fn percent_encode_and_markdown_links_with_options_handle_special_chars() {
         plinth_config::ImagePathStyle::Relative,
         false,
     );
-    assert_eq!(unescaped.text, "![shot (1) #a](<assets/shot (1) #a.png>)");
+    assert_eq!(unescaped.text, "![shot (1) #a](<assets/shot (1) %23a.png>)");
 
     let escaped = markdown_links_with_options(
         Some(&dir),
@@ -261,4 +261,24 @@ fn percent_encode_and_markdown_links_with_options_handle_special_chars() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn copy_across_folders_encodes_the_filename_once_and_preserves_url_suffixes() {
+    let root = std::env::temp_dir().join("plinth-paste-encoded");
+    let source = concat!(
+        "![图](图%23%3F%2520.png?v=1#原图 \"标题\")\n",
+        "[图]: 图%23%3F%2520.png#缩略图\n",
+        "<img src=\"图%23%3F%2520.png?fit=1\">\n",
+    );
+    let (rewritten, created) = rewrite_cross_doc_markdown(
+        source,
+        &root.join("原稿/文档.md"),
+        &root.join("发布/文档.md"),
+        None,
+        false,
+        Some(&root),
+    );
+    assert!(created.is_empty());
+    assert_eq!(rewritten, source.replace("图%23", "../原稿/图%23"));
 }

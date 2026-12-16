@@ -164,6 +164,62 @@ fn clean_unused_images_scans_markdown_html_wiki_and_unsaved_buffers_then_trashes
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn cleanup_protects_pending_utf16_notes_and_both_sides_of_unsaved_replacements() {
+    let dir = sample_folder("ws-cleanup-drafts");
+    let root = dir.join("vault");
+    std::fs::create_dir_all(&root).unwrap();
+    let pending = root.join("手册.md");
+    let draft = root.join("草稿.md");
+    let original = "![图](旧.png)";
+    std::fs::write(&draft, original).unwrap();
+    let utf16: Vec<_> = std::iter::once(0xfeff_u16)
+        .chain("![图](后台.png)".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(&pending, utf16).unwrap();
+    for name in ["旧.png", "新.png", "后台.png", "孤图.png"] {
+        std::fs::write(root.join(name), b"image").unwrap();
+    }
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    let index = app.editor.open_pending(&pending);
+    app.open_path(&draft);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.select(0, original.chars().count());
+    app.run(Command::Insert("![图](新.png)".into()));
+    assert!(app.editor.documents[index].is_pending());
+    let (scope, unused) = app.find_unused_images().unwrap();
+    assert_eq!(unused, [scope.join("孤图.png")]);
+    assert_eq!(std::fs::read_to_string(draft).unwrap(), original);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cleanup_rechecks_late_references_and_cancels_on_incomplete_notes() {
+    let dir = sample_folder("ws-cleanup-recheck");
+    let root = dir.join("vault");
+    std::fs::create_dir_all(&root).unwrap();
+    for name in ["入口%20甲.png", "入口 甲.png", "新图.png"] {
+        std::fs::write(root.join(name), b"image").unwrap();
+    }
+    let note = root.join("索引.md");
+    std::fs::write(&note, "![旧版](入口%20甲.png)").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.trash = |_| panic!("stale or incomplete scan must not trash files");
+    let (scope, unused) = app.find_unused_images().unwrap();
+    assert_eq!(unused, [scope.join("新图.png")]);
+    std::fs::write(root.join("新增.md"), "![新增](新图.png)").unwrap();
+    app.confirm_unused_images(&scope, &unused);
+    assert!(unused[0].exists());
+    std::fs::write(&note, [0xff, 0xfe, 0x5b]).unwrap();
+    assert!(app.find_unused_images().is_err());
+    app.confirm_unused_images(&scope, &unused);
+    assert!(unused[0].exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 static TRASH_CAPTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static TRASH_CAPTURE_LOG: std::sync::Mutex<Option<std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>>> =
     std::sync::Mutex::new(None);

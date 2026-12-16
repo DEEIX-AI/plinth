@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use plinth_editor::display_name;
+use plinth_editor::{Document, Encoding, encoding::decode_unknown};
 use plinth_i18n::t;
 use plinth_preview::note_links::extract_raw_targets;
 
@@ -50,31 +50,28 @@ fn collect_dir(
     visited_dirs: &mut HashSet<PathBuf>,
     md_files: &mut Vec<PathBuf>,
     images: &mut Vec<PathBuf>,
-) {
-    let Ok(rd) = plinth_backend::fs::read_dir(root) else {
-        return;
-    };
-    let mut entries = Vec::new();
-    for entry in rd.flatten() {
-        entries.push(entry.path());
-    }
+) -> std::io::Result<()> {
+    let mut entries = plinth_backend::fs::read_dir(root)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
     entries.sort();
     for path in entries {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy()) else {
             continue;
         };
-        if name.starts_with('.') || IGNORED_DIRS.contains(&name) {
+        if name.starts_with('.') || IGNORED_DIRS.contains(&name.as_ref()) {
             continue;
         }
-        if plinth_backend::fs::is_symlink(&path) {
+        let metadata = plinth_backend::fs::symlink_metadata(&path)?;
+        if metadata.is_symlink() {
             continue;
         }
-        if plinth_backend::fs::is_dir(&path) {
+        if metadata.is_dir() {
             let key = canonical_or_lexical(&path);
             if visited_dirs.insert(key) {
-                collect_dir(&path, collect_markdown, visited_dirs, md_files, images);
+                collect_dir(&path, collect_markdown, visited_dirs, md_files, images)?;
             }
-        } else if plinth_backend::fs::is_file(&path) {
+        } else if metadata.is_file() {
             if collect_markdown && is_markdown_file(&path) {
                 md_files.push(path);
             } else if plinth_editor::paste::is_markdown_image(&path) {
@@ -82,11 +79,12 @@ fn collect_dir(
             }
         }
     }
+    Ok(())
 }
 
 fn is_external_url(raw: &str) -> bool {
     let lower = raw.trim().to_ascii_lowercase();
-    if lower.starts_with('#') || lower.is_empty() {
+    if lower.is_empty() {
         return true;
     }
     if let Some((scheme, _)) = lower.split_once(':')
@@ -98,24 +96,30 @@ fn is_external_url(raw: &str) -> bool {
     false
 }
 
-fn clean_link_target(raw: &str) -> Option<String> {
-    let mut t = raw.trim();
-    if t.starts_with('<') && t.ends_with('>') && t.len() >= 2 {
-        t = &t[1..t.len() - 1];
+/// 早期插入的链接可能直接包含文件名中的 `#`、`?` 或字面量 `%20`。
+/// 预览仍遵循 URL 语义。清理时同时保护两种解释，不能凭旧链接猜用户要保留哪一张。
+fn visit_local_paths(raw: &str, mut visit: impl FnMut(&str)) {
+    let raw = raw.trim();
+    let raw = raw
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(raw)
+        .trim();
+    if is_external_url(raw) {
+        return;
     }
-    let t = t.trim();
-    if t.is_empty() || is_external_url(t) {
-        return None;
-    }
-    let t = t
+    let raw = raw
         .strip_prefix("file://")
-        .or_else(|| t.strip_prefix("FILE://"))
-        .unwrap_or(t);
-    let no_frag = t.split(['#', '?']).next().unwrap_or("").trim();
-    if no_frag.is_empty() {
-        return None;
+        .or_else(|| raw.strip_prefix("FILE://"))
+        .unwrap_or(raw);
+    let path = raw.split(['#', '?']).next().unwrap_or_default().trim();
+    let decoded = plinth_core::percent::decode(path);
+    if !decoded.is_empty() {
+        visit(&decoded);
     }
-    Some(plinth_core::percent::decode(no_frag).into_owned())
+    if decoded != raw && plinth_editor::paste::is_markdown_image(Path::new(raw)) {
+        visit(raw);
+    }
 }
 
 fn extract_wiki_embeds(text: &str, targets: &mut Vec<String>) {
@@ -160,16 +164,13 @@ fn extract_doc_image_targets(text: &str) -> Vec<String> {
 }
 
 fn mark_referenced(
-    raw_target: &str,
+    decoded: &str,
     md_dir: &Path,
     scope_root: &Path,
     image_by_name: &HashMap<String, Vec<PathBuf>>,
     referenced: &mut HashSet<PathBuf>,
 ) {
-    let Some(decoded) = clean_link_target(raw_target) else {
-        return;
-    };
-    let rel = PathBuf::from(&decoded);
+    let rel = PathBuf::from(decoded);
     let candidate = if rel.is_absolute() {
         rel
     } else {
@@ -178,9 +179,9 @@ fn mark_referenced(
     referenced.insert(canonical_or_lexical(&candidate));
     if !decoded.starts_with("./")
         && !decoded.starts_with("../")
-        && !Path::new(&decoded).is_absolute()
+        && !Path::new(decoded).is_absolute()
     {
-        let root_candidate = scope_root.join(&decoded);
+        let root_candidate = scope_root.join(decoded);
         referenced.insert(canonical_or_lexical(&root_candidate));
         if !decoded.contains(['/', '\\'])
             && let Some(matches) = image_by_name.get(&decoded.to_ascii_lowercase())
@@ -192,13 +193,21 @@ fn mark_referenced(
     }
 }
 
-/// 扫描 `scope_root`（以及工作区外的额外图片目录）中未被任何 Markdown 文档引用的本地图片，
-/// 优先使用 `open_docs` 中的内存最新内容，避免误删尚未保存的新增引用。
-pub(crate) fn scan_unused_images(
+// 自定义图片目录可能尚未创建，草稿可能尚未落盘。权限或连接错误不能当成文件不存在。
+fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::Metadata>> {
+    match plinth_backend::fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if plinth_backend::fs::is_absent(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选。
+fn scan_unused_images(
     scope_root: &Path,
-    open_docs: &[(PathBuf, String)],
+    open_docs: &[Document],
     extra_image_dirs: &[PathBuf],
-) -> Vec<PathBuf> {
+) -> std::io::Result<Vec<PathBuf>> {
     let mut visited_dirs = HashSet::new();
     let scope_canon = canonical_or_lexical(scope_root);
     visited_dirs.insert(scope_canon.clone());
@@ -211,24 +220,13 @@ pub(crate) fn scan_unused_images(
         &mut visited_dirs,
         &mut md_files,
         &mut images,
-    );
+    )?;
     for dir in extra_image_dirs {
         let dir_canon = canonical_or_lexical(dir);
-        if visited_dirs.insert(dir_canon) && plinth_backend::fs::is_dir(dir) {
-            collect_dir(dir, false, &mut visited_dirs, &mut md_files, &mut images);
-        }
-    }
-
-    let mut open_map: HashMap<PathBuf, &str> = HashMap::new();
-    let mut seen_md = HashSet::new();
-    for path in &md_files {
-        seen_md.insert(canonical_or_lexical(path));
-    }
-    for (path, text) in open_docs {
-        let key = canonical_or_lexical(path);
-        open_map.insert(key.clone(), text.as_str());
-        if is_markdown_file(path) && seen_md.insert(key) {
-            md_files.push(path.clone());
+        if visited_dirs.insert(dir_canon)
+            && optional_metadata(dir)?.is_some_and(|meta| meta.is_dir())
+        {
+            collect_dir(dir, false, &mut visited_dirs, &mut md_files, &mut images)?;
         }
     }
 
@@ -249,29 +247,44 @@ pub(crate) fn scan_unused_images(
         unique_images.push((canon, img));
     }
 
+    if unique_images.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let mut referenced = HashSet::new();
-    for md in md_files {
-        let canon = canonical_or_lexical(&md);
-        let owned;
-        let text = if let Some(buf) = open_map.get(&canon) {
-            *buf
-        } else {
-            let Ok(disk) = plinth_backend::fs::read_to_string(&md) else {
-                continue;
-            };
-            owned = disk;
-            &owned
-        };
-        let md_dir = md.parent().unwrap_or(scope_root);
+    let mut mark_note = |path: &Path, text: &str| {
+        let md_dir = path.parent().unwrap_or(scope_root);
         for target in extract_doc_image_targets(text) {
-            mark_referenced(
-                &target,
-                md_dir,
-                &scope_canon,
-                &image_by_name,
-                &mut referenced,
-            );
+            visit_local_paths(&target, |path| {
+                mark_referenced(path, md_dir, &scope_canon, &image_by_name, &mut referenced);
+            });
         }
+    };
+
+    // 恢复中的标签可能只是空占位。打开的工作区外笔记也可能引用这里的图片。
+    let mut seen: HashSet<_> = md_files.iter().map(|p| canonical_or_lexical(p)).collect();
+    for doc in open_docs {
+        let Some(path) = doc.path.as_deref().filter(|p| is_markdown_file(p)) else {
+            continue;
+        };
+        if seen.insert(canonical_or_lexical(path))
+            && optional_metadata(path)?.is_some_and(|meta| meta.is_file())
+        {
+            md_files.push(path.to_path_buf());
+        }
+        if !doc.is_pending()
+            && let Some(rope) = doc.text().rope()
+        {
+            mark_note(path, &rope.to_string());
+        }
+    }
+    for md in md_files {
+        let bytes = plinth_backend::fs::read(&md)?;
+        let (text, encoding) = decode_unknown(&bytes);
+        if matches!(encoding, Encoding::Binary | Encoding::Lossy) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        mark_note(&md, &text);
     }
 
     let mut unused: Vec<PathBuf> = unique_images
@@ -280,7 +293,7 @@ pub(crate) fn scan_unused_images(
         .map(|(_, path)| path)
         .collect();
     unused.sort();
-    unused
+    Ok(unused)
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -295,46 +308,52 @@ fn format_bytes(bytes: u64) -> String {
 
 impl App {
     /// 扫描工作区（或当前保存笔记所在目录）内未被任何 Markdown 文档引用的本地图片。
-    pub(crate) fn find_unused_images(&self) -> Option<(PathBuf, Vec<PathBuf>)> {
-        let scope_root = self.editor.root().map(Path::to_path_buf).or_else(|| {
-            self.editor
-                .active()
-                .and_then(|d| d.path.as_deref())
-                .and_then(Path::parent)
-                .map(Path::to_path_buf)
-        })?;
-        let open_docs: Vec<(PathBuf, String)> = self
+    pub(crate) fn find_unused_images(&self) -> Result<(PathBuf, Vec<PathBuf>), String> {
+        let scope_root = self
             .editor
-            .documents
-            .iter()
-            .filter_map(|doc| {
-                let path = doc.path.clone()?;
-                let text = doc.text().rope()?.to_string();
-                Some((path, text))
+            .root()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.editor
+                    .active()
+                    .and_then(|d| d.path.as_deref())
+                    .and_then(Path::parent)
+                    .map(Path::to_path_buf)
             })
-            .collect();
-        let mut extra = Vec::new();
-        if let Some(folder) = self.markdown_image_folder() {
-            extra.push(folder);
+            .ok_or_else(|| t!("workspace-unused-images-no-scope"))?;
+        let extra = self.markdown_image_folder();
+        let unused = scan_unused_images(&scope_root, &self.editor.documents, extra.as_slice())
+            .map_err(|_| t!("workspace-unused-images-incomplete"))?;
+        Ok((scope_root, unused))
+    }
+
+    /// 确认框打开期间，外部写入或草稿修改都可能让原有候选失效。
+    pub(in crate::app) fn confirm_unused_images(&mut self, root: &Path, paths: &[PathBuf]) {
+        self.wait_for_saves();
+        match self.find_unused_images() {
+            Ok((current, unused)) if current == root && unused == paths => {
+                self.delete_entries(paths, false);
+            }
+            Ok(_) => self.notify(NoticeKind::Warning, t!("workspace-unused-images-changed")),
+            Err(message) => self.notify(NoticeKind::Warning, message),
         }
-        Some((
-            scope_root.clone(),
-            scan_unused_images(&scope_root, &open_docs, &extra),
-        ))
     }
 
     /// 扫描并预览未被引用的本地图片，确认后安全移入系统回收站/废纸篓。
     pub(in crate::app) fn clean_unused_images(&mut self) {
-        let Some((scope_root, unused)) = self.find_unused_images() else {
-            self.notify(NoticeKind::Warning, t!("workspace-unused-images-no-scope"));
-            return;
+        let (scope_root, unused) = match self.find_unused_images() {
+            Ok(scan) => scan,
+            Err(message) => {
+                self.notify(NoticeKind::Warning, message);
+                return;
+            }
         };
         if unused.is_empty() {
             self.flash_done(t!("workspace-unused-images-none"));
             return;
         }
         if self.window.handle.is_none() {
-            self.delete_entries(&unused, false);
+            self.confirm_unused_images(&scope_root, &unused);
             return;
         }
         let total_bytes: u64 = unused
@@ -362,9 +381,8 @@ impl App {
             list = lines.join("\n")
         );
         let button = t!("common-trash-move");
-        let _ = display_name(&scope_root);
         self.show_confirm(&title, &detail, button, move |ok| {
-            ok.then(|| UserEvent::Delete(unused.clone(), false))
+            ok.then(|| UserEvent::ConfirmUnusedImages(scope_root.clone(), unused.clone()))
         });
     }
 }

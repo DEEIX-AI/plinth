@@ -675,6 +675,9 @@ impl App {
                     self.run_menu_command(command);
                 }
             }
+            UserEvent::ConfirmUnusedImages(root, paths) => {
+                self.confirm_unused_images(&root, &paths)
+            }
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {
