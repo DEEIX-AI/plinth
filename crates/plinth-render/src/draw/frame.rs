@@ -526,6 +526,26 @@ impl<'a> Frame<'a> {
         self.canvas.replace_rect(area, premul, clip, None);
     }
 
+    /// 将矩形内的内容逐渐淡回 `backdrop`，`amount` 为 1 时完全恢复底色及其透明度。
+    /// 与叠加半透明色块不同，已经是该底色的像素保持不变。
+    pub fn fade_rect_to(&mut self, rect: Rect, backdrop: Color, amount: f32) {
+        let amount = amount.clamp(0.0, 1.0);
+        if backdrop.a >= 1.0 {
+            self.rect(rect, backdrop.alpha(amount));
+            return;
+        }
+        let weight = (amount * self.opacity * 255.0).round() as u32;
+        if weight == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let area = rect.to_pixels(self.scale);
+        let clip = self.limit.to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
+        let color = self.faded(backdrop).alpha(backdrop.a);
+        self.canvas
+            .fade_rect(area, canvas::premultiply_argb(color.argb()), weight, clip);
+    }
+
     /// 绘制一个直角矩形，超出 [`Self::bounds`] 的部分被裁剪。
     pub fn rect(&mut self, rect: Rect, color: Color) {
         self.rect_clipped(rect, color, 0.0, self.bounds);

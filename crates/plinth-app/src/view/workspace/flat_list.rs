@@ -273,5 +273,6 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
+    draw_sidebar_scroll_edges(app, frame, view);
     draw_viewport_scrollbar(app, frame, ScrollArea::Tree, 0, view);
 }

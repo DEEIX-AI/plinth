@@ -326,6 +326,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         frame.rect_clipped(dot, p.accent, 3.0, tree);
     }
 
+    draw_sidebar_scroll_edges(app, frame, layout.view);
     draw_sticky(app, frame, rows, &mut segments, &mut row_actions);
 
     if let Some((orig_row, open, index)) = gliding_row

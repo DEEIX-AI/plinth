@@ -688,6 +688,18 @@ impl Canvas<'_> {
         }
     }
 
+    /// 将已有像素向预乘底色插值，连同透明度一起还原。
+    pub(crate) fn fade_rect(&mut self, area: IRect, premul: u32, weight: u32, clip: IRect) {
+        let Some(v) = self.visible(area, clip) else {
+            return;
+        };
+        for y in v.y0..v.y1 {
+            for pixel in self.row(y, v) {
+                *pixel = mix_premul(*pixel, premul, weight);
+            }
+        }
+    }
+
     /// 绘制实心矩形，跳过 `covered` 中的像素；`color` 不透明时直接覆盖，否则与底色混合。
     pub fn rect(&mut self, area: IRect, color: u32, clip: IRect, covered: Option<Covered>) {
         let Some(v) = self.visible(area, clip) else {

@@ -722,6 +722,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
     app.panels.global.names.end_frame();
 
+    draw_sidebar_scroll_edges(app, frame, view);
     draw_viewport_scrollbar(app, frame, ScrollArea::Panel, 0, view);
 }
 

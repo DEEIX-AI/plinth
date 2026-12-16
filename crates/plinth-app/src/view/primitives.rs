@@ -396,11 +396,38 @@ fn scroll_veil(frame: &mut Frame<'_>, area: Rect, bg: Color, distance: f32, top:
             area.bottom() - n - 1.0
         };
         let opacity = 1.0 - (n + 0.5) / SCROLL_VEIL;
-        frame.rect(
+        frame.fade_rect_to(
             Rect::new(area.x, y, area.w, 1.0),
-            bg.alpha(strength * opacity * opacity),
+            bg,
+            strength * opacity * opacity,
         );
     }
+}
+
+/// 只淡出滚动内容。固定目录、拖拽浮卡和滚动条在这之后绘制。
+pub(in crate::view) fn draw_sidebar_scroll_edges(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: crate::ui::ScrollViewport,
+) {
+    let metrics = view.metrics();
+    if !app.writing_workspace() || !metrics.can_scroll() {
+        return;
+    }
+    let bg = if sidebar_backdrop_translucent(app) {
+        sidebar_vibrancy_tint(app)
+    } else if app.sidebar_card().is_some() {
+        app.palette.sidebar_bg.alpha(1.0)
+    } else if !app.panels.sidebar.peek && app.theme_variant().backdrop.is_some() {
+        // 窗口渐变没有统一的底色，保留原有渐变。
+        return;
+    } else {
+        workspace_sidebar_bg(app).alpha(1.0)
+    };
+    let track = view.clip();
+    let remaining = metrics.max_offset() - metrics.offset;
+    scroll_veil(frame, track, bg, metrics.offset, true);
+    scroll_veil(frame, track, bg, remaining, false);
 }
 
 /// 滑块变细时保留靠外的一边，交互仍使用完整的轨道和抓取距离。
@@ -468,18 +495,8 @@ pub(in crate::view) fn draw_scrollbar(
     let look = app.scrollbar_look(area, owner, scroll, thumb.map(|_| track));
 
     if let Some(thumb) = thumb {
-        if app.writing_workspace() {
-            match area {
-                ScrollArea::Tree | ScrollArea::Panel => {
-                    let bg = workspace_sidebar_bg(app);
-                    scroll_veil(frame, track, bg, scroll, true);
-                    scroll_veil(frame, track, bg, content - track.h - scroll, false);
-                }
-                ScrollArea::Markdown | ScrollArea::Editor => {
-                    scroll_veil(frame, track, app.palette.editor_bg, scroll, true);
-                }
-                _ => {}
-            }
+        if app.writing_workspace() && matches!(area, ScrollArea::Markdown | ScrollArea::Editor) {
+            scroll_veil(frame, track, app.palette.editor_bg.alpha(1.0), scroll, true);
         }
         if matches!(
             area,

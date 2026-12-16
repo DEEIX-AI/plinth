@@ -12,6 +12,37 @@ fn pixel(app: &App, x: f32, y: f32) -> u32 {
 }
 
 #[test]
+fn scrolling_fades_rows_without_painting_bands_on_sidebar_glass() {
+    let root = sample_folder("sidebar-glass").join("沿岸观察");
+    std::fs::create_dir_all(&root).unwrap();
+    for i in 0..60 {
+        std::fs::write(root.join(format!("{i:02} 海岸线观察.md")), "").unwrap();
+    }
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(false);
+    app.open_path(&root);
+    app.set_sidebar(true);
+    app.window.vibrancy = SidebarVibrancy::Simulated;
+    app.panels.tree.scroll = 180.0;
+
+    for transparency in [60, 100] {
+        app.config.ui_sidebar_transparency = Some(transparency);
+        paint_once(&mut app);
+        let tree = app.layout.tree;
+        let metrics = app.tree_rows().view.metrics();
+        assert!(metrics.offset > 0.0 && metrics.offset < metrics.max_offset());
+        // 左侧留白没有文字或选中背景，渐隐区域应与中段的预乘像素完全一致。
+        let x = tree.x + 3.0;
+        let glass = pixel(&app, x, tree.y + tree.h / 2.0);
+        assert!(glass >> 24 < 255);
+        for y in [tree.y + 1.0, tree.bottom() - 1.0] {
+            assert_eq!(pixel(&app, x, y), glass);
+        }
+    }
+}
+
+#[test]
 fn vibrancy_card_replaces_previous_pixels_even_with_translucent_theme() {
     let (mut app, root) = note_app("vibrancy-card");
     app.open_path(&root.join("薄荷.md"));
