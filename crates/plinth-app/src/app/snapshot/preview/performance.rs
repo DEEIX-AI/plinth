@@ -680,3 +680,147 @@ fn scrolling_across_markdown_images_retains_lru_pixels_and_keeps_scroll_blitting
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn developer_mode_tracks_ime_commits_but_excludes_preedit_and_panel_refreshes() {
+    use winit::event::Ime;
+    let (mut app, _dir) = live_doc("developer-ime", "# Performance\n\nText");
+    app.config.ui_developer_mode = Some(true);
+    app.redraw();
+    app.track_editor_input(|app| app.on_ime(Ime::Preedit("zi".into(), None)));
+    app.redraw();
+    assert_eq!(app.frame.monitor.as_ref().unwrap().input(), None);
+    app.track_editor_input(|app| app.on_ime(Ime::Commit("字".into())));
+    app.redraw();
+    let monitor = app.frame.monitor.as_ref().unwrap();
+    assert!(monitor.input().is_some());
+    let count = monitor.samples().len();
+    app.request_damage_redraw(app.performance_bounds().unwrap());
+    app.redraw();
+    assert_eq!(app.frame.monitor.as_ref().unwrap().samples().len(), count);
+}
+
+#[test]
+fn developer_mode_does_not_leave_panel_pixels_behind_when_scrolling() {
+    let dir = sample_folder("developer-scroll");
+    let path = dir.join("perf.md");
+    std::fs::write(
+        &path,
+        "## Scroll test\n\nReadable Markdown content.\n\n".repeat(80),
+    )
+    .unwrap();
+    let mut app = app_with(&path, true);
+    app.panels.sidebar.legacy_chrome = false;
+    app.frame.renderer = Some(
+        Renderer::offscreen_with_glyphs(
+            SIZE.0,
+            SIZE.1,
+            SCALE,
+            app.palette.frame_bg,
+            shared_default_glyphs(),
+        )
+        .with_buffers(3),
+    );
+    app.config.ui_developer_mode = Some(true);
+    app.pointer.mouse = (-10.0, -10.0);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.redraw();
+    app.wait_for_markdown();
+    app.redraw();
+    let panel = app.performance_bounds().unwrap();
+    for delta in [-60.0, -48.0, -120.0, 36.0, 72.0, 60.0] {
+        app.scroll_markdown(delta);
+        app.redraw();
+    }
+    let renderer = app.frame.renderer.as_mut().unwrap();
+    assert!(renderer.last_frame_moved());
+    let monitor = app.frame.monitor.as_ref().unwrap();
+    assert!(monitor.reused > 0 && monitor.reused <= monitor.scroll_frames);
+    let scrolled = renderer.image().unwrap().pixels.clone();
+    renderer.invalidate();
+    app.redraw();
+    let full = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let width = full.width as usize;
+    for (index, (actual, expected)) in scrolled.iter().zip(&full.pixels).enumerate() {
+        if actual != expected {
+            let x = (index % width) as f32 / SCALE;
+            let y = (index / width) as f32 / SCALE;
+            assert!(
+                panel.inset(-1.0, -1.0).contains(x, y),
+                "unexpected pixel at ({x}, {y})"
+            );
+        }
+    }
+    shoot(&mut app, "developer-mode-markdown");
+}
+
+#[test]
+fn developer_mode_cached_pixels_match_the_original_and_expire_on_idle() {
+    use crate::frame_log::{FramePhases, monitor::Monitor};
+    use web_time::{Duration, Instant};
+
+    let (mut app, dir) = live_doc("developer-cache", "# Performance\n\nScroll and type.");
+    app.config.ui_developer_mode = Some(true);
+    app.redraw();
+    let panel = app.performance_bounds().unwrap();
+    let mut monitor = Monitor::default();
+    // 固定样本覆盖长间隔、慢帧、合并输入与像素复用，截图不依赖测试机的速度。
+    let us = Duration::from_micros;
+    let mut at = Instant::now();
+    for i in 0..=90 {
+        at += if i == 58 { us(16_666) } else { us(8_333) };
+        if i <= 5 {
+            monitor.edited(at - us(1_900 + i * 240));
+        }
+        let draw = us(if i == 74 {
+            10_720
+        } else {
+            960 + (i * 1379) % 3200
+        });
+        let phases = FramePhases {
+            draw,
+            total: draw,
+            ..Default::default()
+        };
+        monitor.presented(at, phases, us(8_333), i as f64, i % 5 != 0);
+    }
+    app.frame.monitor = Some(Box::new(monitor));
+    let pixels = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x = (panel.x * SCALE) as usize;
+        let w = (panel.w * SCALE) as usize;
+        image
+            .pixels
+            .chunks_exact(image.width as usize)
+            .skip((panel.y * SCALE) as usize)
+            .take((panel.h * SCALE) as usize)
+            .flat_map(|row| row[x..x + w].iter().copied())
+            .collect::<Vec<_>>()
+    };
+    paint_once(&mut app);
+    let fresh = pixels(&app);
+    let reuses = app.frame.panel_cache.reuses();
+    paint_once(&mut app);
+    assert_eq!(app.frame.panel_cache.reuses(), reuses + 1);
+    assert!(
+        fresh == pixels(&app),
+        "restoring the cache changed the panel"
+    );
+    shoot(&mut app, "developer-mode-active");
+    let reuses = app.frame.panel_cache.reuses();
+    app.select_theme(true);
+    paint_once(&mut app);
+    assert_eq!(app.frame.panel_cache.reuses(), reuses);
+    let dark = pixels(&app);
+    assert!(fresh != dark, "theme switch restored the old panel");
+    shoot(&mut app, "developer-mode-active-dark");
+    let idle = at + Duration::from_secs(1);
+    assert!(app.frame.monitor.as_mut().unwrap().idle_tick(idle).0);
+    paint_once(&mut app);
+    assert!(dark != pixels(&app), "idle badge was not repainted");
+    app.config.ui_developer_mode = Some(false);
+    app.redraw();
+    assert!(app.frame.monitor.is_none() && !app.frame.panel_cache.is_valid());
+    std::fs::remove_dir_all(dir).unwrap();
+}

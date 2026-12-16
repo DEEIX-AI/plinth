@@ -256,6 +256,7 @@ pub enum Setting {
     #[default]
     Language,
     RestoreWindow,
+    DeveloperMode,
     RemoteImages,
     UiZoom,
     /// 外观 → 界面：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。

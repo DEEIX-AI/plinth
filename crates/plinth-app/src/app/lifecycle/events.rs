@@ -480,9 +480,9 @@ impl ApplicationHandler<UserEvent> for App {
                 // 以输入法在按键时直接提交的文字（如拼音输入法下的中文标点）代替按键本身的字符。
                 #[cfg(target_os = "macos")]
                 let event = crate::macos::with_inserted_text(event);
-                self.on_key(&event);
+                self.track_editor_input(|app| app.on_key(&event));
             }
-            WindowEvent::Ime(ime) => self.on_ime(ime),
+            WindowEvent::Ime(ime) => self.track_editor_input(|app| app.on_ime(ime)),
             WindowEvent::Touch(touch) => self.on_touch(touch),
             // 有接触点时指针位置由接触点决定；由触摸提升的鼠标事件不得再次触发点击或改变拖动目标。
             WindowEvent::CursorMoved { .. }
@@ -871,6 +871,14 @@ impl App {
 
         earliest(&mut wake, self.bench_wheel_tick(now));
 
+        if let Some(monitor) = self.frame.monitor.as_mut() {
+            let (expired, deadline) = monitor.idle_tick(now);
+            earliest(&mut wake, deadline);
+            if expired && let Some(rect) = self.performance_bounds() {
+                self.request_damage_redraw(rect);
+            }
+        }
+
         earliest(&mut wake, self.markdown_image_tick(now));
 
         if let Some(at) = self.frame.next_frame {
@@ -902,6 +910,25 @@ impl App {
         }
 
         wake
+    }
+
+    /// 记录键盘或输入法提交引起的实际文档编辑，排除快捷键切换标签、移动光标和组字等待。
+    pub(in crate::app) fn track_editor_input(&mut self, dispatch: impl FnOnce(&mut Self)) {
+        let before = self.frame.monitor.as_ref().and_then(|_| {
+            self.editor
+                .active()
+                .map(|doc| (doc.id, doc.revision, Instant::now()))
+        });
+        dispatch(self);
+        if let Some((id, revision, start)) = before
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.id == id && doc.revision != revision)
+            && let Some(monitor) = self.frame.monitor.as_mut()
+        {
+            monitor.edited(start);
+        }
     }
 
     /// 在事件循环结束前收尾：等待后台保存完成，补写同意退出后的修改，记录会话状态。

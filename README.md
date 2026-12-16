@@ -24,6 +24,17 @@ node --test release/common/release.test.mjs     # release script unit tests
 
 Note: `.github/workflows/ci.yml` is **`workflow_dispatch` only** on this private repository to avoid consuming runner minutes on regular commits. Merge or squash task branches locally into `dev`.
 
+### Measure scrolling and typing
+
+In the desktop app, enable **Developer Mode** under **Settings → General → Application** (`ui.developerMode`, off by default). Open a document to see the panel in the top right of the editor. Use a release build for measurements.
+
+- **FPS and gap** use frame submission timestamps. After 300 ms without a frame the badge switches to Idle and the last readings remain visible. Sparse input can produce low FPS in an on-demand renderer. The system compositor determines which frames reach the display.
+- **Long gaps** counts intervals longer than 1.5 refresh periods between consecutive vertical scrolling frames, alongside the total number of such intervals measured. At 120 Hz the threshold is about 12.5 ms. **Reuse** shows the share of scrolling frames that moved existing pixels.
+- **Render** bars cover the last 60 frames. The horizontal line marks one refresh period. Red bars exceed the render budget. Orange bars mark long scroll gaps within the render budget. The panel shows the dominant stage and total time of the last slow frame. Skipped counts only attempts that could not acquire a presentation buffer.
+- **Input latency** starts when a keyboard or IME event edits the document and ends at frame submission. When a frame includes several edits, timing starts at the earliest event. Input P95 uses a separate history of the last 60 submissions with edits.
+
+P95 means the 95th percentile. The panel samples each frame, updates its readings every 100 ms and includes the final frame when idle. Measurements stay in memory and reset when you switch documents, switch between source and Markdown preview, or close the panel. Drawing the panel adds overhead. Benchmarks disable it by default. To measure its cost, repeat a `PLINTH_BENCH=wheel-preview` run with `PLINTH_BENCH_HUD=1`.
+
 ---
 
 ## Cross-Repo Release Process (`Loosand/plinth` -> `DEEIX-AI/plinth`)

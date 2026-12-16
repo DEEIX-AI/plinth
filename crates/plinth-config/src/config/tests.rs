@@ -107,6 +107,7 @@ fn round_trips_through_json() {
         ui_outline_side: Some(OutlineSide::Right),
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
+        ui_developer_mode: Some(true),
         status_bar_show_words: Some(false),
         status_bar_show_lines: Some(false),
         status_bar_show_read_time: Some(false),
@@ -641,4 +642,11 @@ fn effective_attribution_enabled_defaults_off_and_honors_global_and_project_over
     assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_perf_hud_does_not_opt_in_to_developer_mode() {
+    let (config, problems) = Config::parse(r#"{"ui":{"perfHud":true}}"#);
+    assert!(problems.is_empty());
+    assert_eq!(config.ui_developer_mode, None);
 }

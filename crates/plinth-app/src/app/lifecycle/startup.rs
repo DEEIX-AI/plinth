@@ -257,6 +257,8 @@ impl App {
                 frame_interval: Duration::from_micros(16_667),
                 bench,
                 frame_log: crate::frame_log::FrameLog::from_env(),
+                monitor: None,
+                panel_cache: Default::default(),
                 presented: 0,
                 dirty: true,
                 damage: crate::app::lifecycle::FrameDamage::Full,

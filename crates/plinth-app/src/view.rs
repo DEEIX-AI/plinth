@@ -37,6 +37,7 @@ mod overlays;
 #[cfg(all(test, unix))]
 #[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
+mod performance;
 mod popup_menu;
 pub(crate) mod preview;
 mod primitives;
@@ -428,6 +429,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     draw_window_controls(app, frame);
     draw_status(app, frame);
+    performance::draw(app, frame);
     draw_island_corners(app, frame, !covered);
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;

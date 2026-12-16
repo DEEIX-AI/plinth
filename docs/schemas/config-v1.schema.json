@@ -1121,6 +1121,11 @@
           "description": "Enable UI transition animations (follows OS reduce-motion if unset). 界面过渡动画开关。",
           "type": "boolean"
         },
+        "developerMode": {
+          "default": false,
+          "description": "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
+          "type": "boolean"
+        },
         "font": {
           "description": "UI font family for sidebar, tabs, and status bar. 界面字体（侧栏、标签、状态栏）。",
           "type": "string"
@@ -1171,7 +1176,7 @@
         },
         "perfHud": {
           "deprecated": true,
-          "description": "Deprecated and ignored (performance HUD removed). 已废弃，忽略保留。",
+          "description": "Deprecated and ignored. Use ui.developerMode. 已废弃，请使用 ui.developerMode。",
           "type": "boolean"
         },
         "persistentTabs": {

@@ -379,10 +379,15 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&StatusBarDateFormat::ALL, StatusBarDateFormat::name),
                     "Date display format in status bar: relative, short, full, or date. 状态栏日期格式。",
                 ),
+                b(
+                    "developerMode",
+                    false,
+                    "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
+                ),
                 deprecated(
                     "perfHud",
                     ConfigValueKind::Boolean,
-                    "Deprecated and ignored (performance HUD removed). 已废弃，忽略保留。",
+                    "Deprecated and ignored. Use ui.developerMode. 已废弃，请使用 ui.developerMode。",
                 ),
                 n(
                     "size",

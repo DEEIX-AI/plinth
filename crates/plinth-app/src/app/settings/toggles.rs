@@ -428,6 +428,7 @@ impl App {
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
+            Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
             Setting::StatusBarShowSelection => self.status_bar_show_selection(),
@@ -571,6 +572,7 @@ impl App {
                 return;
             }
             Setting::RestoreWindow => self.config.restore_window = Some(on),
+            Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();

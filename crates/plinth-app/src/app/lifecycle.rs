@@ -110,6 +110,10 @@ pub(crate) struct FrameState {
     pub(in crate::app) bench: Bench,
     /// 帧日志（`PLINTH_FRAME_LOG`）。
     frame_log: crate::frame_log::FrameLog,
+    /// 仅在开发者面板可见时分配，不影响独立帧日志或基准测量。
+    pub(crate) monitor: Option<Box<crate::frame_log::monitor::Monitor>>,
+    /// 面板不透明内层的像素，键依次为主题、字体、语言与最近一次读数更新。
+    pub(crate) panel_cache: crate::ui::SurfaceCache<(u64, u64, u64, Option<Instant>)>,
     /// 已呈现的帧数，供测量钩子使用。
     presented: usize,
     /// 是否需要重新绘制。

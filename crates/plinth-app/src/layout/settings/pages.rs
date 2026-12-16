@@ -219,7 +219,7 @@ impl SettingsPage {
                     app_items.push(Setting::QuitOnLastWindowClose);
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                app_items.push(Setting::TerminalModule);
+                app_items.extend([Setting::TerminalModule, Setting::DeveloperMode]);
                 app_items.push(Setting::ResetWarnings);
 
                 #[allow(unused_mut)]

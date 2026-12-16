@@ -117,3 +117,45 @@ fn external_file_open_choice_and_plan_route_correctly() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn developer_mode_switch_is_searchable_and_updates_the_editor() {
+    let dir = sample_folder("developer-mode-toggle");
+    let path = dir.join("config.json");
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(app_with(&dir.join("short.rs"), false));
+    let editor = plinth.app(main);
+    editor.store.config_path = Some(path.clone());
+    editor.redraw();
+    assert!(editor.frame.monitor.is_none());
+    let settings = plinth.settings_for_test(main, SettingsPage::General);
+    let key = settings.link.key.unwrap();
+    let side = crate::theme::SETTINGS_W;
+    settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        side,
+        side,
+        SCALE,
+        settings.palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    settings.measure_fonts();
+    let item = Setting::DeveloperMode;
+    assert!(Setting::found("FPS", settings.settings_modules()).contains(&item));
+    assert!(!settings.switch_on(item));
+    for enabled in [true, false] {
+        let settings = plinth.app(key);
+        paint(settings);
+        click_part(settings, SettingsPart::Switch(item));
+        assert_eq!(settings.switch_on(item), enabled);
+        assert!(settings.performance_bounds().is_none());
+        plinth.settle_for_test();
+        let editor = plinth.app(main);
+        editor.redraw();
+        assert_eq!(editor.frame.monitor.is_some(), enabled);
+        assert_eq!(Config::load_from(&path).0.ui_developer_mode, Some(enabled));
+        if enabled {
+            shoot(editor, "developer-mode-editor");
+            shoot(plinth.app(key), "developer-mode-settings");
+        }
+    }
+}

@@ -6,6 +6,8 @@
 //!
 //! 另记录鼠标移动到画面更新的间隔、查询光标下的窗口的耗时、跳过的帧数和被系统收回的呈现缓冲数。
 
+pub(crate) mod monitor;
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt::Write as _;

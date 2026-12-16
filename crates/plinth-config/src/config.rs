@@ -86,6 +86,8 @@ pub struct Config {
     pub ui_outline_side: Option<OutlineSide>,
     /// 状态栏与文档统计的字数计算口径，默认为按字/词统计。
     pub ui_word_count_unit: Option<WordCountUnit>,
+    /// 在桌面编辑区显示本地性能面板，默认关闭。
+    pub ui_developer_mode: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
     /// 状态栏是否显示行数，默认为是。

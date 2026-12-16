@@ -424,6 +424,7 @@ impl Config {
             WordCountUnit,
             |name| t!("config-word-count-unit-invalid", name = name)
         ),
+        bool_field!("developerMode", ui_developer_mode),
         bool_field!("statusBarShowWords", status_bar_show_words),
         bool_field!("statusBarShowLines", status_bar_show_lines),
         bool_field!("statusBarShowReadTime", status_bar_show_read_time),
@@ -436,7 +437,7 @@ impl Config {
             |name| t!("config-status-bar-date-format-invalid", name = name)
         ),
         Field {
-            // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
+            // 旧版面板开关不自动启用开发者模式，写回时省略。
             key: "perfHud",
             read: |_, _, _, _| {},
             write: |_| None,

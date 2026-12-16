@@ -108,6 +108,8 @@ pub enum Next {
 /// 测量钩子的状态。
 pub struct Bench {
     mode: Mode,
+    /// 仅供对照测量，避免用户设置影响默认基准。
+    pub(crate) hud: bool,
     /// 滚动、按键与预览测量中已采集的每帧分阶段耗时。
     frame_times: Vec<FramePhases>,
     /// 按键测量中最近一次按键的处理耗时，计入随后一帧。
@@ -134,8 +136,8 @@ struct WheelRun {
     notch: f32,
     /// 最后一格的送出时刻。
     last: Option<Instant>,
-    /// 送出第一格之后各次呈现的时刻，以及当时画面落后的行数。
-    frames: Vec<(Instant, f32)>,
+    /// 送出第一格之后各次提交的时刻、落后距离（像素）与渲染耗时。
+    frames: Vec<(Instant, f32, Duration)>,
 }
 
 impl Bench {
@@ -145,6 +147,7 @@ impl Bench {
     pub fn off() -> Self {
         Self {
             mode: Mode::Off,
+            hud: false,
             frame_times: Vec::new(),
             key_time: Duration::ZERO,
             live_wait: None,
@@ -188,6 +191,7 @@ impl Bench {
         };
 
         Self {
+            hud: std::env::var("PLINTH_BENCH_HUD").as_deref() == Ok("1"),
             mode,
             ..Self::off()
         }
@@ -406,7 +410,7 @@ impl Bench {
     ///
     /// 送完全部格数且画面停在目标位置时，或最后一格之后超过 [`WHEEL_SETTLE_LIMIT`] 时，输出
     /// 帧间隔的 p50、p95，画面落后格数的 p95 和最大值，以及最后一格之后画面停止的耗时。
-    pub fn on_wheel_frame(&mut self, scroll: f64) -> bool {
+    pub fn on_wheel_frame(&mut self, scroll: f64, render: Option<Duration>) -> bool {
         let Some(run) = &mut self.wheel else {
             return false;
         };
@@ -415,7 +419,10 @@ impl Bench {
         }
         let now = Instant::now();
         let behind = (run.target - scroll).max(0.0) as f32;
-        run.frames.push((now, behind));
+        // 截止时间检查也会走到这里，仅把实际提交计入帧率。
+        if let Some(render) = render {
+            run.frames.push((now, behind, render));
+        }
         let Some(last) = run.last.filter(|_| run.sent == WHEEL_NOTCHES) else {
             return false;
         };
@@ -434,16 +441,31 @@ impl Bench {
             .map(|f| f64::from(f.1) / notch)
             .collect();
         lags.sort_by(f64::total_cmp);
-        let pick = |v: &[f64], q: f64| v.get(((v.len() - 1) as f64 * q) as usize).copied();
+        let mut render: Vec<_> = run.frames.iter().map(|f| ms(f.2)).collect();
+        render.sort_by(f64::total_cmp);
+        let pick = |v: &[f64], q: f64| {
+            v.get((v.len().saturating_sub(1) as f64 * q) as usize)
+                .copied()
+        };
+        let span = intervals.iter().sum::<f64>() / 1000.0;
         println!(
             "PLINTH wheel_frames={} interval_p50_ms={:.2} interval_p95_ms={:.2} \
-             lag_p95_notches={:.2} lag_max_notches={:.2} settle_ms={:.1}",
+             lag_p95_notches={:.2} lag_max_notches={:.2} settle_ms={:.1} \
+             submit_fps={:.2} render_p50_ms={:.3} render_p95_ms={:.3} interval_max_ms={:.2}",
             run.frames.len(),
             pick(&intervals, 0.5).unwrap_or(0.0),
             pick(&intervals, 0.95).unwrap_or(0.0),
             pick(&lags, 0.95).unwrap_or(0.0),
             pick(&lags, 1.0).unwrap_or(0.0),
             if settled { ms(now - last) } else { f64::NAN },
+            if span > 0.0 {
+                intervals.len() as f64 / span
+            } else {
+                0.0
+            },
+            pick(&render, 0.50).unwrap_or(0.0),
+            pick(&render, 0.95).unwrap_or(0.0),
+            pick(&intervals, 1.0).unwrap_or(0.0),
         );
         true
     }

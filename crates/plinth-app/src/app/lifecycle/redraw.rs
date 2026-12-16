@@ -102,6 +102,36 @@ impl App {
         }
     }
 
+    /// 默认基准独立于桌面设置，仅在显式测量面板开销时打开。
+    fn developer_mode(&self) -> bool {
+        !cfg!(target_arch = "wasm32")
+            && if self.frame.bench.silent() {
+                self.frame.bench.hud
+            } else {
+                self.config.ui_developer_mode == Some(true)
+            }
+    }
+
+    /// 绘制、滚动搬移和空闲刷新使用同一外框。避开滚动条，在过小的窗格中隐藏。
+    pub(crate) fn performance_bounds(&self) -> Option<Rect> {
+        const WIDTH: f32 = 252.0;
+        const HEIGHT: f32 = 236.0;
+        const PAD: f32 = 12.0;
+        if !self.developer_mode()
+            || self.settings.standalone
+            || self.settings.open
+            || self.settings.motion.is_some()
+            || self.library_shown()
+            || self.editor.active().is_none()
+        {
+            return None;
+        }
+        let area = self.layout.editor;
+        let margin = PAD + SCROLLBAR_HIT;
+        (area.w >= WIDTH + 2.0 * margin && area.h >= HEIGHT + 2.0 * PAD)
+            .then(|| Rect::new(area.right() - WIDTH - margin, area.y + PAD, WIDTH, HEIGHT))
+    }
+
     /// 绘制一帧并提交。
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
@@ -133,10 +163,29 @@ impl App {
         self.track_search_rows();
         self.track_words();
         self.track_suggest();
-        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent();
+        // 仅刷新闪烁光标或面板空闲状态时不采样，避免统计行为自行触发下一轮重绘。
+        let measure =
+            self.developer_mode() && !matches!(self.frame.damage, FrameDamage::Partial(_));
+        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent() || measure;
         crate::frame_log::begin_frame(timed);
         crate::frame_log::time_layout(|| self.relayout());
         self.run_when_loaded();
+        let panel = self.performance_bounds();
+        if panel.is_some() {
+            let view = self
+                .editor
+                .active()
+                .map(|doc| (doc.id, self.markdown_shown_area().is_some()));
+            let monitor = self.frame.monitor.get_or_insert_with(Default::default);
+            if monitor.view != view {
+                **monitor = Default::default();
+                monitor.view = view;
+                self.frame.panel_cache.invalidate();
+            }
+        } else if self.frame.monitor.take().is_some() {
+            self.frame.panel_cache.clear();
+        }
+        let measure = measure && panel.is_some();
         self.advance_search();
         self.advance_images();
 
@@ -168,6 +217,7 @@ impl App {
                 self.clean_markdown_scroll_snapshot(scale)
                     .map(ScrollSnapshot::Markdown)
             });
+        let mut scroll_delta = None;
         if !full_redraw_forced() && !renderer.is_invalidated() {
             if let FrameDamage::Partial(rects) = pending_damage {
                 for rect in rects {
@@ -214,6 +264,7 @@ impl App {
                     let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
                     let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
                     if scroll_w > 0.0 {
+                        scroll_delta = Some(dy);
                         renderer.scroll_next_frame(
                             Rect::new(cur.gutter_area.x, scroll_y, scroll_w, scroll_h),
                             0.0,
@@ -323,6 +374,7 @@ impl App {
                     && blit_w > 0.0
                     && self.markdown_hover_clear_for_scroll(cur.area, dy)
                 {
+                    scroll_delta = Some(dy);
                     renderer.scroll_next_frame(
                         Rect::new(blit_x, safe_top, blit_w, scroll_h),
                         0.0,
@@ -359,6 +411,14 @@ impl App {
                 }
             }
         }
+        if let (Some(rect), Some(dy)) = (panel, scroll_delta) {
+            // 上一帧面板的像素也会被搬走。重画原位和搬移后的区域，保留其余正文的滚动优化。
+            renderer.damage_next_frame(rect);
+            renderer.damage_next_frame(Rect {
+                y: rect.y + dy,
+                ..rect
+            });
+        }
         let present = if timed {
             crate::frame_log::in_draw_phase(|| {
                 renderer.draw_timed(|frame| {
@@ -374,12 +434,21 @@ impl App {
                 })
                 .then_some(Duration::ZERO)
         };
+        let scroll_y = if measure {
+            self.scroll_pixels().round()
+        } else {
+            0.0
+        };
+        let moved = measure && scroll_delta.is_some() && renderer.last_frame_moved();
         self.end_scroll_frame(scrolled);
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);
         let Some(present) = present else {
             crate::frame_log::cancel_frame();
             self.frame.frame_log.frame_skipped();
+            if measure && let Some(monitor) = self.frame.monitor.as_mut() {
+                monitor.skipped += 1;
+            }
             self.frame.scroll_snapshot = None;
             self.frame.damage = FrameDamage::Full;
             self.retry_frame(started);
@@ -387,14 +456,37 @@ impl App {
         };
         self.frame.scroll_snapshot = cur_scroll;
         let phases = crate::frame_log::finish_frame(elapsed, present);
-        if self.frame.frame_log.enabled()
-            && let Some(window) = &self.window.handle
-        {
-            let size = window.inner_size();
-            let refresh = super::window::frame_interval(window);
-            let reclaimed = (self.frame.renderer.as_mut()).map_or(0, Renderer::take_reclaimed);
-            let size = (size.width, size.height);
-            (self.frame.frame_log).record(phases, refresh, size, reclaimed);
+        if measure || self.frame.frame_log.enabled() {
+            let submitted = Instant::now();
+            let refresh = || {
+                self.window
+                    .handle
+                    .as_deref()
+                    .map_or(self.frame.frame_interval, super::window::frame_interval)
+            };
+            let logging = self.frame.frame_log.enabled();
+            let budget = if measure && let Some(monitor) = self.frame.monitor.as_mut() {
+                let budget = if logging {
+                    refresh()
+                } else {
+                    monitor.budget(submitted, refresh)
+                };
+                monitor.presented(submitted, phases, budget, scroll_y, moved);
+                budget
+            } else {
+                refresh()
+            };
+            if logging && let Some(window) = &self.window.handle {
+                let size = window.inner_size();
+                let reclaimed = self
+                    .frame
+                    .renderer
+                    .as_mut()
+                    .map_or(0, Renderer::take_reclaimed);
+                self.frame
+                    .frame_log
+                    .record(phases, budget, (size.width, size.height), reclaimed);
+            }
         }
         self.refresh_hover();
         // 命中测试区域随本帧的布局更新；两帧之间的落指与抬手由 `on_touch` 另行同步。
@@ -472,14 +564,16 @@ impl App {
                     doc.selection = plinth_core::Selection::point(at);
                 }
                 let started = Instant::now();
-                if self.markdown_live() {
-                    self.start_live_editing();
-                }
-                if !list_item && step % 40 == 39 {
-                    self.run(Command::Newline);
-                } else {
-                    self.run(Command::Insert("x".into()));
-                }
+                self.track_editor_input(|app| {
+                    if app.markdown_live() {
+                        app.start_live_editing();
+                    }
+                    if !list_item && step % 40 == 39 {
+                        app.run(Command::Newline);
+                    } else {
+                        app.run(Command::Insert("x".into()));
+                    }
+                });
                 self.frame.bench.key_handled(started.elapsed());
                 self.request_redraw();
             }
@@ -532,8 +626,18 @@ impl App {
         if self.frame.bench.on_progress(done) {
             self.closing.quit_requested = true;
         }
-        let scroll = self.bench_scroll_pixels();
-        if self.frame.bench.on_wheel_frame(scroll) {
+        let scroll = self.scroll_pixels();
+        if self.frame.bench.on_wheel_frame(scroll, Some(phases.total)) {
+            if let Some(monitor) = &self.frame.monitor {
+                println!(
+                    "PLINTH hud_cache_hits={} scroll_moves={} reused_moves={} long_gaps={} scroll_intervals={}",
+                    self.frame.panel_cache.reuses(),
+                    monitor.scroll_frames,
+                    monitor.reused,
+                    monitor.long_gaps,
+                    monitor.scroll_intervals,
+                );
+            }
             self.closing.quit_requested = true;
         }
     }
@@ -800,7 +904,7 @@ impl App {
         })
     }
 
-    fn bench_scroll_pixels(&self) -> f64 {
+    fn scroll_pixels(&self) -> f64 {
         if self.markdown_shown_area().is_some() {
             f64::from(self.preview.markdown.scroll())
         } else {
@@ -827,13 +931,13 @@ impl App {
             };
             self.frame
                 .bench
-                .wheel_sent(self.bench_scroll_pixels(), self.wheel_step().1, limit);
+                .wheel_sent(self.scroll_pixels(), self.wheel_step().1, limit);
             self.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
             self.request_redraw();
         }
         if let Some(deadline) = self.frame.bench.wheel_deadline() {
             if now >= deadline {
-                if self.frame.bench.on_wheel_frame(self.bench_scroll_pixels()) {
+                if self.frame.bench.on_wheel_frame(self.scroll_pixels(), None) {
                     self.closing.quit_requested = true;
                 }
                 return None;
