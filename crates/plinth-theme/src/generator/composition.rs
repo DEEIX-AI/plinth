@@ -183,7 +183,6 @@ impl Plan {
             tree_selection_shadow: Some(self.workspace == Wash),
             tree_row_height: Some(row),
             tree_icons: Some(true),
-            compact_search: Some(true),
             tabs_inside: Some(true),
             page_padding: Some(padding),
         };

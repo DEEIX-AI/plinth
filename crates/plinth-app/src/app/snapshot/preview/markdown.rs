@@ -381,6 +381,8 @@ fn random_theme_preview_keeps_geometry_and_document_in_both_modes() {
 
 #[test]
 fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
+    use crate::app::workspace::notebook::SidebarTarget;
+
     let mut app = theme_reading_workspace("adaptive-catalog");
     let selection = app.editor.active().unwrap().selection;
     for theme in plinth_theme::builtin_themes() {
@@ -393,6 +395,22 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
             assert_eq!(app.palette.dark, mode == "dark");
             let name = theme.meta.id.trim_start_matches("plinth.");
             shoot(&mut app, &format!("{name}-{mode}"));
+            let nav = &app.panels.sidebar.navigation;
+            assert_eq!(nav.search.y, nav.folder_menu.y);
+            assert_eq!(nav.search.y, nav.new_menu.y);
+            assert!(nav.search.x >= nav.folder_menu.right());
+            assert!(nav.search.right() <= nav.new_menu.x);
+            for (button, target) in [
+                (nav.folder_menu, SidebarTarget::FolderMenu),
+                (nav.search, SidebarTarget::Search),
+                (nav.new_menu, SidebarTarget::NewMenu),
+            ] {
+                assert_eq!(
+                    app.notebook_sidebar_at(button.x + button.w / 2.0, button.y + button.h / 2.0),
+                    Some(target),
+                    "{name}-{mode}"
+                );
+            }
             if name == "ignorance" {
                 let (card, radius) = app.sidebar_card().unwrap();
                 assert_eq!(card, app.layout.sidebar.inset(8.0, 8.0));
@@ -443,13 +461,6 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     let initial_height = app.preview.markdown.height;
     let card = app.layout.card;
     shoot(&mut app, "pastel-lavender");
-    let nav = &app.panels.sidebar.navigation;
-    assert_eq!(nav.search.y, nav.folder_menu.y);
-    assert!(nav.search.x >= nav.folder_menu.right() && nav.search.right() <= nav.new_menu.x);
-    assert!(
-        app.notebook_sidebar_at(nav.search.x + 15.0, nav.search.y + 15.0)
-            .is_some()
-    );
     assert_eq!(app.tree_row_height(), 34.0);
     app.config.ui_sidebar_density = Some(plinth_config::UiDensity::Compact);
     assert_eq!(app.tree_row_height(), 23.0);

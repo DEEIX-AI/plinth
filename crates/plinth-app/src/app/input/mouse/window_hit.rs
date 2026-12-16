@@ -68,6 +68,7 @@ impl App {
             nav.files_tab,
             nav.folder_menu,
             nav.search,
+            nav.new_menu,
             self.tabs.new_tab,
             l.terminal_divider,
             l.split_divider,

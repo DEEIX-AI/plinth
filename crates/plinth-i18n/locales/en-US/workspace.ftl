@@ -682,7 +682,6 @@ workspace-status-backlinks-tip = Show backlinks in sidebar
 workspace-tree-created-order = Sort by Created Time
 workspace-merged-note-stem = Merged Notes
 workspace-notes-merged = Merged { $count } notes into “{ $name }”
-workspace-sidebar-search-placeholder = Search…
 workspace-sidebar-documents = Documents
 workspace-doc-outline-pin = Pin Outline
 workspace-doc-outline-unpin = Unpin Outline

@@ -151,11 +151,13 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     let tea = root.join("Recipes/茶.md");
     paint(&mut app);
 
-    // Sidebar places workspace switcher & new button above unified picker trigger.
+    // The picker sits immediately before the new menu in the workspace header.
     let nav = &app.panels.sidebar.navigation;
     assert_eq!(nav.files_tab, Rect::default());
     assert!(nav.folder_menu.w > 0.0 && nav.new_menu.x > nav.folder_menu.right());
-    assert!(nav.search.y > nav.folder_menu.bottom());
+    assert_eq!(nav.search.y, nav.folder_menu.y);
+    assert_eq!(nav.search.y, nav.new_menu.y);
+    assert_eq!(nav.explorer_bar.y, nav.search.bottom());
     let search = nav.search;
     press(&mut app, search);
     assert!(app.overlays.picker.open);

@@ -26,8 +26,6 @@ pub struct ThemeLayout {
     pub tree_icons: Option<bool>,
     /// 文件树舒适模式的行高，用户选择紧凑模式时优先使用紧凑行高。
     pub tree_row_height: Option<u8>,
-    /// 将侧栏搜索入口收为工作区名称旁的图标。
-    pub compact_search: Option<bool>,
     /// 标签是否放入编辑卡片。用户明确选择标签样式时优先。
     pub tabs_inside: Option<bool>,
     /// Markdown 阅读面内边距。窄窗口自动收缩。

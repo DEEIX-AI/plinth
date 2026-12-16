@@ -178,7 +178,7 @@ impl ControlColors {
 pub struct SidebarColors {
     /// 文件行。
     pub row: ItemColors,
-    /// 侧栏搜索入口。
+    /// 侧栏文件和搜索视图的切换按钮。
     pub search: InteractionColors,
 }
 
@@ -298,7 +298,7 @@ impl Palette {
         )
     }
 
-    /// 侧栏行与搜索框按各自底板计算。选中条保留主题指定的背景和文字。
+    /// 侧栏行与视图切换按钮按各自底板计算。选中条保留主题指定的背景和文字。
     pub fn sidebar_colors(&self, surface: Rgba, selected: Rgba, text: Rgba) -> SidebarColors {
         let row = self.items(surface, self.interaction.sidebar_hover, selected, text);
         let tint = self.text.alpha(if self.dark { 0.06 } else { 0.04 });

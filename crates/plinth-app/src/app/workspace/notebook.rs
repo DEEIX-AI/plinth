@@ -55,7 +55,6 @@ pub(crate) enum SidebarTarget {
 pub(crate) struct Navigation {
     pub(crate) files_tab: Rect,
     pub(crate) search: Rect,
-    pub(crate) compact_search: bool,
     pub(crate) explorer_bar: Rect,
     pub(crate) new_note: Rect,
     pub(crate) new_menu: Rect,
@@ -75,37 +74,27 @@ pub(crate) struct Navigation {
 }
 
 impl Navigation {
-    /// 空间足够才将搜索移到首行。绘制、点击与下方分组使用同一次布局的结果。
-    fn place_header(&mut self, side: Rect, floating: bool, prefer_compact: bool) {
+    /// 搜索与新建始终靠右并排，工作区名称使用剩余宽度。
+    fn place_header(&mut self, side: Rect, floating: bool) {
         const INSET: f32 = 10.0;
         const BUTTON: f32 = 30.0;
         const CREATE_GAP: f32 = 6.0;
         const SEARCH_GAP: f32 = 4.0;
-        const MIN_CREATE_WIDTH: f32 = 64.0;
-        const MIN_FOLDER_WIDTH: f32 = 66.0;
         let x = side.x + INSET;
-        let width = (side.w - INSET * 2.0).max(0.0);
         let y = if floating {
             side.y + INSET
         } else {
             (side.y + INSET).max(TOP_BAR_END + 2.0)
         };
-        let create = width > MIN_CREATE_WIDTH;
-        let create_width = if create { BUTTON } else { 0.0 };
-        let gap = if create { CREATE_GAP } else { 0.0 };
-        self.folder_menu =
-            Rect::new(x, y, (width - create_width - gap).max(0.0), BUTTON).intersect(side);
-        self.new_menu =
-            Rect::new(self.folder_menu.right() + gap, y, create_width, BUTTON).intersect(side);
-        self.compact_search =
-            prefer_compact && self.folder_menu.w >= MIN_FOLDER_WIDTH + SEARCH_GAP + BUTTON;
-        self.search = if self.compact_search {
-            self.folder_menu.w -= SEARCH_GAP + BUTTON;
-            Rect::new(self.folder_menu.right() + SEARCH_GAP, y, BUTTON, BUTTON)
-        } else {
-            Rect::new(x, y + BUTTON + CREATE_GAP, width, BUTTON)
-        }
-        .intersect(side);
+        // 侧栏收起动画期间也保留三个互不重叠的命中区。
+        let available = (side.w - INSET * 2.0 - SEARCH_GAP - CREATE_GAP).max(0.0);
+        let button_w = BUTTON.min((available / 3.0).floor());
+        let folder_w = available - button_w * 2.0;
+        let search_x = x + folder_w + SEARCH_GAP;
+        let create_x = search_x + button_w + CREATE_GAP;
+        self.folder_menu = Rect::new(x, y, folder_w, BUTTON).intersect(side);
+        self.search = Rect::new(search_x, y, button_w, BUTTON).intersect(side);
+        self.new_menu = Rect::new(create_x, y, button_w, BUTTON).intersect(side);
     }
 }
 
@@ -212,11 +201,7 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                nav.place_header(
-                    side,
-                    self.layout.sidebar.y > 0.5,
-                    self.active_theme.layout.compact_search.unwrap_or_default(),
-                );
+                nav.place_header(side, self.layout.sidebar.y > 0.5);
 
                 let footer = Rect::new(
                     side.x,
@@ -241,7 +226,7 @@ impl App {
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
-                    let mut y = nav.search.bottom() + if nav.compact_search { 0.0 } else { 10.0 };
+                    let mut y = nav.folder_menu.bottom();
                     if !pinned_items.is_empty() {
                         let head = Rect::new(row_x, y, row_w, SECTION_H).intersect(side);
                         nav.sections.push((head, SidebarSection::Pinned));
@@ -748,20 +733,19 @@ impl App {
 }
 
 #[test]
-fn compact_search_yields_to_the_folder_menu_in_a_narrow_sidebar() {
-    let mut nav = Navigation::default();
-    for (width, prefer, compact) in [
-        (250.0, true, true),
-        (155.0, true, false),
-        (250.0, false, false),
-    ] {
-        nav.place_header(Rect::new(8.0, 8.0, width, 600.0), false, prefer);
-        assert_eq!(nav.compact_search, compact);
-        if compact {
+fn header_keeps_search_between_workspace_and_create_at_every_width() {
+    for floating in [false, true] {
+        for width in [250.0, 155.0, 100.0, 80.0] {
+            let side = Rect::new(8.0, 8.0, width, 600.0);
+            let mut nav = Navigation::default();
+            nav.place_header(side, floating);
+            assert!(nav.folder_menu.w > 0.0);
+            assert_eq!(nav.folder_menu.y, nav.search.y);
+            assert_eq!(nav.search.y, nav.new_menu.y);
             assert!(nav.search.x >= nav.folder_menu.right());
+            assert!(nav.search.w > 0.0 && nav.search.w == nav.new_menu.w);
             assert!(nav.search.right() <= nav.new_menu.x);
-        } else {
-            assert!(nav.search.y >= nav.folder_menu.bottom());
+            assert!(nav.new_menu.right() <= side.right());
         }
     }
 }

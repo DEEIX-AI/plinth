@@ -18,7 +18,6 @@ tree_selection_inset = 8
 tree_selection_shadow = true
 tree_row_height = 34
 tree_icons = true
-compact_search = true
 tabs_inside = true
 page_padding = 48
 

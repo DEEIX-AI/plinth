@@ -19,9 +19,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 绘制写作工作区侧栏顶部的两段产品入口：
-/// 1) 主栏首行的工作区下拉切换器 + 右侧新建图标按钮（`SquarePen`）；
-/// 2) 无边框柔和搜索胶囊（右侧附 `⌘P` 键帽），点击打开统一命令与搜索面板。
+/// 工作区切换、统一搜索和新建菜单位于侧栏首行。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let Some(root) = app.library_root() else {
         return;
@@ -116,72 +114,15 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
-        if nav.compact_search {
-            if hovered {
-                frame.rect_clipped(search, p.sidebar.row.hover.background, RADIUS_ROW, clip);
-            }
-            icons::ui(
-                frame,
-                icons::UiIcon::Search,
-                center(search),
-                15.0,
-                p.sidebar.row.resolve(false, hovered).foreground,
-                search,
-            );
-            return;
+        let colors = p.sidebar.row.resolve(false, hovered);
+        if hovered {
+            frame.rect_clipped(search, colors.background, RADIUS_ROW, clip);
         }
-        let colors = p.sidebar.search.resolve(true, hovered, false);
-        frame.rect_clipped(search, colors.background, 8.0, clip);
-        let cy = center(search).1;
-        let icon_color = colors.foreground;
         icons::ui(
             frame,
             icons::UiIcon::Search,
-            (search.x + 14.0, cy),
-            13.5,
-            icon_color,
-            search,
-        );
-        let key = crate::keymap::shortcut(Action::QuickOpen).unwrap_or_else(|| "⌘P".to_owned());
-        let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &key);
-        let badge_w = key_w + 10.0;
-        let badge = Rect::new(
-            search.right() - 6.0 - badge_w,
-            (cy - 9.0).round(),
-            badge_w,
-            18.0,
-        );
-        if badge.x > search.x + 36.0 {
-            let theme = p.cpui_theme();
-            crate::ui::widgets::paint_keycap(
-                frame,
-                theme,
-                crate::ui::text_basis(app.fonts.ui, app.metrics.ui),
-                badge,
-                &key,
-                app.fonts.ui_small,
-                search,
-            );
-        }
-        let text_x = search.x + 28.0;
-        let text_max = ((if badge.x > text_x {
-            badge.x - 6.0
-        } else {
-            search.right() - 8.0
-        }) - text_x)
-            .max(0.0);
-        let placeholder = ellipsize(
-            frame,
-            t!("workspace-sidebar-search-placeholder"),
-            app.fonts.ui_small,
-            text_max,
-        );
-        ui_text_small(
-            frame,
-            app,
-            text_x,
-            search,
-            &placeholder,
+            center(search),
+            15.0,
             colors.foreground,
             search,
         );

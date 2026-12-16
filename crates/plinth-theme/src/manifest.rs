@@ -54,7 +54,7 @@ pub struct Manifest {
     pub(crate) elements: BTreeMap<String, Table>,
     #[serde(default)]
     pub(crate) fonts: Vec<Font>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_layout")]
     pub(crate) layout: crate::ThemeLayout,
     default_colorway_name: Option<String>,
     default_colorway_name_zh: Option<String>,
@@ -62,6 +62,19 @@ pub struct Manifest {
     colorways: Vec<RawColorway>,
     #[serde(default)]
     rhythms: Vec<RawRhythm>,
+}
+
+// 旧版随机主题和色盘副本保存过这个开关。只在导入时丢弃，其他字段仍严格校验。
+fn read_layout<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<crate::ThemeLayout, D::Error> {
+    let mut layout = Table::deserialize(input)?;
+    if layout.get("compact_search").is_some_and(Value::is_bool) {
+        layout.remove("compact_search");
+    }
+    Value::Table(layout)
+        .try_into()
+        .map_err(serde::de::Error::custom)
 }
 
 #[derive(Deserialize)]

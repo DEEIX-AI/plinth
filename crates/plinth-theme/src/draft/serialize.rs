@@ -84,7 +84,6 @@ impl ThemeDraft {
                 tree_selection_shadow,
                 tree_icons,
                 tree_row_height,
-                compact_search,
                 tabs_inside,
                 page_padding
             );

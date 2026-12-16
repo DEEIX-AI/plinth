@@ -391,6 +391,21 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
     assert_eq!(app.active_theme.meta.id, id);
     assert_eq!(saved.layout, preview.layout);
     assert_eq!(saved.variant(false).unwrap(), day);
+    // 旧随机主题仍可原地编辑，重新导出不再写搜索布局开关。
+    assert!(!source.contains("compact_search"));
+    for value in [true, false] {
+        let legacy = source.replace(
+            "[layout]\n",
+            &format!("[layout]\ncompact_search = {value}\n"),
+        );
+        assert_ne!(legacy, source);
+        std::fs::write(root.join(&id).join("theme.toml"), legacy).unwrap();
+        assert!(app.themes.scan(&root).is_empty());
+        assert_eq!(
+            app.themes.saved_draft(&id, false).unwrap().to_toml(),
+            source
+        );
+    }
     assert!(
         saved
             .variant(true)

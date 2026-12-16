@@ -112,7 +112,15 @@ impl ThemeRegistry {
             let file = self.user_dir.as_ref()?.join(id).join("theme.toml");
             let source = std::fs::read_to_string(file).ok()?;
             let draft = plinth_theme::ThemeDraft::from_toml(&source, dark).ok()?;
-            (draft.id == id && draft.to_toml() == source).then_some(draft)
+            // 旧工作室导出的布局开关已停用。比较时只略过原序列化器生成的这一行。
+            let canonical = draft.to_toml();
+            let lines = source.split_inclusive('\n').filter(|line| {
+                !matches!(
+                    *line,
+                    "compact_search = true\n" | "compact_search = false\n"
+                )
+            });
+            (draft.id == id && canonical.split_inclusive('\n').eq(lines)).then_some(draft)
         }
     }
 

@@ -236,9 +236,6 @@
           "type": "integer",
           "minimum": 24,
           "maximum": 48
-        },
-        "compact_search": {
-          "type": "boolean"
         }
       }
     },
