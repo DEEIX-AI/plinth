@@ -165,3 +165,106 @@ fn note_pinning_floats_in_tree_and_flat_list_relocates_prunes_and_persists_local
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn standalone_window_regains_sidebar_when_opening_a_workspace() {
+    let dir = sample_folder("standalone-workspace");
+    let root = dir.join("写作笔记");
+    std::fs::create_dir_all(root.join("随笔")).unwrap();
+    let note = root.join("春日散步.md");
+    std::fs::write(&note, "# 春日散步\n\n午后沿河走，桥下停着几只白鹭。\n\n## 途中所见\n\n- 河边的新柳\n- 石桥上的光影\n\n## 明天\n\n带上相机，去看看河的另一面。\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.state.panel_width = Some(248.0);
+    app.config.ui_animations = Some(true);
+    app.config.terminal_enabled = Some(false);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900.0, 1050.0, SCALE);
+    app.init_standalone_doc();
+    app.open_path(&note);
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+    assert!(!app.sidebar_button_shown());
+
+    // 从独立文档窗口切换到目录，再打开其中的笔记并切回前台。
+    app.switch_folder(&root);
+    app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.hide_window();
+    app.show_window();
+    shoot(&mut app, "sidebar-workspace");
+    assert!(app.editor.root().is_some());
+    assert_eq!(app.layout.sidebar.right(), 248.0);
+    assert!(app.layout.tree.h > 0.0);
+    assert!(app.notebook_sidebar());
+    assert!(app.sidebar_button_shown());
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+    assert!(app.run_action(Action::ShowFiles));
+    app.remember_session();
+    assert!(app.state.session_for(app.editor.root().unwrap()).is_some());
+}
+
+#[test]
+fn standalone_window_stays_minimal_until_reused() {
+    let dir = sample_folder("standalone-reuse");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.init_standalone_doc();
+    app.open_path(&note);
+    app.open_folder_now(&dir.join("missing"));
+    app.set_sidebar(true);
+    app.hide_window();
+    app.show_window();
+    paint(&mut app);
+    assert!(app.window.standalone_doc);
+    assert!(!app.sidebar_open());
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+
+    // 关闭最后一个独立窗口后，从程序坞重新打开，开始页应能作为普通窗口使用。
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+    app.reopen_window();
+    assert!(!app.window.standalone_doc);
+    assert!(app.is_start_home());
+    app.open_path(&note);
+    assert!(app.run_action(Action::ShowFiles));
+    paint(&mut app);
+    assert!(app.sidebar_button_shown());
+    assert!(app.panels.sidebar.navigation.open_folder.h > 0.0);
+}
+
+#[test]
+fn reused_standalone_window_honors_hidden_workspace_sidebar() {
+    let root = plinth_config::files::canonicalize(sample_folder("standalone-hidden")).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.init_standalone_doc();
+    app.open_path(&note);
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+
+    // 从外部直接打开目录时，先在隐藏的窗口里恢复目录，再把窗口带回前台。
+    app.state.set_session(plinth_config::Session {
+        folder: root.clone(),
+        sidebar_hidden: true,
+        ..Default::default()
+    });
+    app.open_folder_now(&root);
+    app.raise();
+    paint(&mut app);
+    assert!(app.notebook_sidebar());
+    assert!(app.sidebar_button_shown());
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+    assert!(app.run_action(Action::ToggleSidebar));
+    paint(&mut app);
+    assert!(app.layout.tree.h > 0.0);
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+}
