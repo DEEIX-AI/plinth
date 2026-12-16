@@ -27,6 +27,27 @@ pub enum AutoMergeOutcome {
     Unavailable,
 }
 
+/// Regular text's saved size and timestamp, captured for a background check.
+#[derive(Clone, Copy)]
+pub struct DiskProbe {
+    modified: Option<Stamp>,
+    len: u64,
+}
+
+impl DiskProbe {
+    /// Only read bytes when metadata alone cannot distinguish two revisions.
+    pub fn read(self, path: &Path, metadata: &Metadata) -> Option<FileRevision> {
+        if self.modified != metadata.modified
+            || self.len != metadata.len
+            || !metadata.is_file()
+            || metadata.cloud_placeholder
+        {
+            return None;
+        }
+        FileRevision::read(path, self.len).ok()
+    }
+}
+
 /// [`Document::check_disk`] 的结果。
 #[derive(Debug)]
 pub enum DiskSync {
@@ -591,12 +612,33 @@ impl Document {
     /// 普通文本首次出现冲突时读取磁盘指纹，后续通知不能改变用户正在确认的版本。
     pub fn check_disk(&mut self) -> DiskSync {
         let metadata = (self.path.as_ref()).and_then(|p| plinth_backend::fs::metadata(p).ok());
-        self.check_disk_with(metadata.as_ref())
+        let revision = self
+            .disk_probe()
+            .and_then(|probe| probe.read(self.path.as_deref()?, metadata.as_ref()?));
+        self.check_disk_version(metadata.as_ref(), revision)
+    }
+
+    /// Pending, conflicted and lazily mapped files do not have a comparable text snapshot.
+    pub fn disk_probe(&self) -> Option<DiskProbe> {
+        self.disk_revision?;
+        (!self.pending && !self.conflict && self.unsupported.is_none()).then_some(DiskProbe {
+            modified: self.disk_mtime,
+            len: self.disk_len,
+        })
     }
 
     /// 和 [`Document::check_disk`] 一样，但用调用方读好的文件元数据 `metadata`（文件不存在或
     /// 无法访问时为 `None`），自身不访问磁盘。
     pub fn check_disk_with(&mut self, metadata: Option<&Metadata>) -> DiskSync {
+        self.check_disk_version(metadata, None)
+    }
+
+    /// Apply a metadata check and, if sampled, compare the exact bytes to the saved base.
+    pub fn check_disk_version(
+        &mut self,
+        metadata: Option<&Metadata>,
+        revision: Option<FileRevision>,
+    ) -> DiskSync {
         let Some(path) = self.path.clone() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
@@ -643,7 +685,11 @@ impl Document {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
-        if !self.disk_differs(metadata) {
+        let rewritten = !self.conflict
+            && revision
+                .zip(self.disk_revision)
+                .is_some_and(|(now, saved)| now != saved);
+        if !self.disk_differs(metadata) && !rewritten {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
@@ -1359,15 +1405,7 @@ fn write_rope(
         })?;
         return Ok((written, FileRevision::utf8(rope, bom)));
     }
-    let bytes = charset::encode(&rope.to_string(), encoding).map_err(|c| {
-        let (char, encoding) = (c.to_string(), encoding.label());
-        let message = t!(
-            "editor-encoding-unencodable",
-            char = char,
-            encoding = encoding
-        );
-        io::Error::other(message)
-    })?;
+    let bytes = encoding.encode_for_save(&rope.to_string())?;
     let written = write_atomic(target, false, true, validate, |out| out.write_all(&bytes))?;
     Ok((written, FileRevision::of(&bytes)))
 }
