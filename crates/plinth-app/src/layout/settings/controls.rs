@@ -39,6 +39,29 @@ pub(crate) fn search_clear_button(search: Rect, right_edge: f32) -> Rect {
     )
 }
 
+/// 轨道内边距与相邻段间距独立，选中、悬停和命中共用同一组内框。
+const SEGMENT_INSET: f32 = 2.0;
+
+pub(super) fn segment_gaps(count: usize) -> f32 {
+    2.0 * SEGMENT_INSET + count.saturating_sub(1) as f32 * SEGMENT_SPACING
+}
+
+pub(super) fn place_segment(track: Rect) -> impl FnMut(f32) -> Rect {
+    let inner = track.inset(SEGMENT_INSET, SEGMENT_INSET);
+    let mut x = inner.x;
+    move |width| {
+        let slot = Rect::new(x, inner.y, width, inner.h);
+        x += width + SEGMENT_SPACING;
+        slot
+    }
+}
+
+/// 等宽分页与按标签宽度排列的选项使用相同的底槽布局。
+pub(super) fn equal_segments(track: Rect, count: usize) -> impl Iterator<Item = Rect> {
+    let width = (track.w - segment_gaps(count)).max(0.0) / count.max(1) as f32;
+    std::iter::repeat_n(width, count).map(place_segment(track))
+}
+
 /// 按各段标签宽度计算分段控件的底槽矩形与每段矩形。
 ///
 /// 底槽右缘与 `row.right() - SETTINGS_INSET` 对齐；若各段总宽超过行内可用最大宽度，则按比例压缩各段宽度。
@@ -66,7 +89,7 @@ pub(super) fn compute_segments(
                 .max(SETTINGS_SEGMENT_MIN_W)
         })
         .collect();
-    let gaps = (n.saturating_sub(1)) as f32 * SEGMENT_SPACING + 4.0;
+    let gaps = segment_gaps(n);
     let ideal_sum: f32 = ideal.iter().sum();
     let max_w = (row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0);
     let widths: Vec<f32> = if ideal_sum + gaps > max_w && ideal_sum > 0.0 {
@@ -86,15 +109,7 @@ pub(super) fn compute_segments(
         track_w,
         SETTINGS_CONTROL_H,
     );
-    let mut cx = track.x + 2.0;
-    let segments = widths
-        .into_iter()
-        .map(|w| {
-            let rect = Rect::new(cx, track.y + 2.0, w, track.h - 4.0);
-            cx += w + SEGMENT_SPACING;
-            rect
-        })
-        .collect();
+    let segments = widths.into_iter().map(place_segment(track)).collect();
     (track, segments)
 }
 

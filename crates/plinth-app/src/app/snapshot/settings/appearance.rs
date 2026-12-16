@@ -1510,6 +1510,25 @@ fn font_library_online_is_browsable_offline() {
     let rows = app.filtered_catalog_indices();
     assert_eq!(rows.len(), PACKAGES.len());
     let layout = app.settings_layout().font_subpage_layout.unwrap();
+    let track = layout.tab_track;
+    let tabs = &layout.tab_rects;
+    assert_eq!(tabs.len(), FontTab::ALL.len());
+    assert_eq!(tabs[0].x, track.x + 2.0);
+    assert!((tabs.last().unwrap().right() - (track.right() - 2.0)).abs() < 0.001);
+    for (&tab, rect) in FontTab::ALL.iter().zip(tabs) {
+        assert_eq!(rect.y, track.y + 2.0);
+        assert_eq!(rect.bottom(), track.bottom() - 2.0);
+        let mid = rect.x + rect.w / 2.0;
+        assert_eq!(layout.part_at(mid, track.y + 1.0), None);
+        assert_eq!(
+            layout.part_at(mid, rect.y + 1.0),
+            Some(SettingsPart::FontTab(tab))
+        );
+        assert_eq!(layout.part_at(rect.right() + 1.0, rect.y + 1.0), None);
+    }
+    for pair in tabs.windows(2) {
+        assert!((pair[1].x - pair[0].right() - 2.0).abs() < 0.001);
+    }
     let (first, row) = layout.catalog_rows[0];
     let b = crate::layout::FontSubpageLayout::package_button(row);
     assert_eq!(
