@@ -215,9 +215,24 @@ static FONTS: std::sync::LazyLock<RwLock<Catalog>> = std::sync::LazyLock::new(Rw
 /// 解析单个应用私有字体，使用与系统目录一模一样的字形、覆盖率和别名检查。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_application_font(path: &std::path::Path) -> Option<FontFamily> {
-    let mut font = scan(std::iter::once(&path.to_owned())).pop()?;
-    font.system = false;
-    Some(font)
+    read_application_fonts(&[path.to_owned()]).pop()
+}
+
+/// 同一包中出现多个字重时，按系统字库的规则选择每一族的常规体。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_application_fonts(paths: &[PathBuf]) -> Vec<FontFamily> {
+    let mut fonts = scan(paths.iter());
+    for font in &mut fonts {
+        font.system = false;
+    }
+    fonts
+}
+
+impl FontFamily {
+    /// 已选常规体的真实来源，供应用识别自己持有的副本。
+    pub fn source_path(&self) -> &std::path::Path {
+        &self.file.path
+    }
 }
 
 /// 替换仅本进程可见的字库。保留系统字体的扫描结果和同名优先级。

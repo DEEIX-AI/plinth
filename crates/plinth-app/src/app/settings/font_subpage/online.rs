@@ -38,7 +38,10 @@ impl FontSubpageState {
                     || catalog::key(pkg.family).contains(&query)
                     || catalog::key(pkg.label).contains(&query))
             {
-                entries.push((!uses.contains(&role), i));
+                entries.push((
+                    catalog::suggestion_order(pkg.tags, uses.contains(&role).then_some(i)),
+                    i,
+                ));
             }
         }
         entries.sort_unstable();
@@ -48,25 +51,66 @@ impl FontSubpageState {
 
 impl App {
     pub(crate) fn font_switch_tab(&mut self, tab: FontTab) {
+        let scroll = self.settings.scroll;
         let Some(sub) = self.settings.font_subpage_mut() else {
             return;
         };
         if sub.tab == tab {
             return;
         }
+        sub.saved_tabs[sub.tab as usize] = Some((
+            sub.search.text().to_owned(),
+            std::mem::take(&mut sub.filters),
+            sub.chain_return_scroll.unwrap_or(scroll),
+        ));
         sub.tab = tab;
+        sub.import_note = None;
         sub.custom_error = None;
         sub.chain_return_scroll = None;
-        sub.search.set_text("");
-        sub.filters = Default::default();
-        if tab != FontTab::Downloaded
+        let saved = sub.saved_tabs[tab as usize].take();
+        let first = saved.is_none();
+        let (query, filters, scroll) = saved.unwrap_or_default();
+        sub.search.set_text(&query);
+        sub.filters = filters;
+        if first
+            && tab != FontTab::Downloaded
             && matches!(sub.setting, Setting::CodeFont | Setting::TerminalFont)
             && sub.studio_slot != Some(7)
         {
             sub.filters.toggle(FontFilter::Monospace);
         }
         self.focus = Focus::Settings;
+        self.settings.scroll = scroll.min(self.settings_scroll_area().1);
+        self.request_redraw();
+    }
+
+    pub(crate) fn font_toggle_filters(&mut self) {
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.show_filters = !sub.show_filters;
+            self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
+            self.request_redraw();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn font_import(&mut self, path: std::path::PathBuf) {
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        if self.link.shared.font_library.borrow().importing {
+            return;
+        }
+        self.font_switch_tab(FontTab::Downloaded);
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.search.set_text("");
+            sub.filters = Default::default();
+            sub.custom_error = None;
+            sub.import_note = None;
+            sub.chain_return_scroll = None;
+        }
         self.settings.scroll = 0.0;
+        self.link.shared.font_library.borrow_mut().importing = true;
+        crate::font_library::import(path, proxy);
         self.request_redraw();
     }
 
@@ -116,22 +160,16 @@ impl App {
                 let Some(font) = families.get(row_index) else {
                     return;
                 };
-                let index = self
-                    .link
-                    .shared
-                    .font_library
-                    .borrow()
-                    .package_for(&font.name);
-                let Some(index) = index else {
-                    return;
-                };
-                let error = if self.font_in_use(font, index) {
+                let error = if self.font_in_use(font) {
                     Some(t!("settings-font-protected"))
-                } else if font_library::remove(index).is_err() {
-                    Some(t!("settings-font-delete-failed"))
                 } else {
-                    let _ = proxy.send_event(UserEvent::FontTransfer(index, Change::Removed));
-                    None
+                    match self.link.shared.font_library.borrow().remove(&font.name) {
+                        Ok(key) => {
+                            let _ = proxy.send_event(UserEvent::FontTransfer(Change::Removed(key)));
+                            None
+                        }
+                        Err(_) => Some(t!("settings-font-delete-failed")),
+                    }
                 };
                 if let Some(sub) = self.settings.font_subpage_mut() {
                     sub.custom_error = error.map(str::to_owned);
@@ -144,9 +182,11 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn font_in_use(&self, font: &plinth_render::FontFamily, index: usize) -> bool {
+    fn font_in_use(&self, font: &plinth_render::FontFamily) -> bool {
         use plinth_render::FontSpec;
-        let matches = |name: &str| font.matches_name(name) || PACKAGES[index].is_file(name);
+        let matches = |name: &str| {
+            font.matches_name(name) || font.source_path() == std::path::Path::new(name)
+        };
         let configured = [
             Setting::UiFont,
             Setting::HeadingFont,
@@ -158,7 +198,7 @@ impl App {
         .any(|s| self.font_chain_for(s).iter().any(|n| matches(n)));
         let theme = self.font_specs().iter().flatten().any(|spec| match spec {
             FontSpec::Name(name) => matches(name),
-            FontSpec::Path(path) => PACKAGES[index].is_file(&path.to_string_lossy()),
+            FontSpec::Path(path) => font.source_path() == path,
         });
         let draft = self
             .settings
@@ -174,18 +214,38 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn font_library_changed(&mut self, changed: bool) {
+    pub(crate) fn font_library_changed(
+        &mut self,
+        changed: bool,
+        imported: Option<Result<usize, crate::font_library::Failure>>,
+    ) {
         if changed {
             if let Some(renderer) = self.frame.renderer.as_mut() {
                 renderer.clear_preview_fonts();
             }
             if let Some(sub) = self.settings.font_subpage_mut() {
                 sub.profiles = FontSubpageState::profiles(sub.setting);
+                sub.import_note = None;
                 sub.custom_error = None;
                 self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
             }
         }
-        if self.settings.font_subpage().is_some() {
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            if sub.tab == FontTab::Downloaded
+                && let Some(result) = imported
+            {
+                match result {
+                    Ok(0) => sub.import_note = Some(t!("settings-font-existing").to_owned()),
+                    Ok(n) => {
+                        sub.import_note =
+                            Some(t!("settings-font-imported-count", count = n.to_string()))
+                    }
+                    Err(crate::font_library::Failure::Disk) => {
+                        sub.custom_error = Some(t!("settings-font-failure-disk").to_owned())
+                    }
+                    Err(_) => sub.custom_error = Some(t!("settings-font-import-error").to_owned()),
+                }
+            }
             self.request_redraw();
         }
     }

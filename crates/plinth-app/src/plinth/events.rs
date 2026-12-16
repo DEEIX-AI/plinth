@@ -15,10 +15,16 @@ impl ApplicationHandler<Envelope> for Plinth {
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             #[cfg(not(target_arch = "wasm32"))]
-            UserEvent::FontTransfer(index, change) => {
-                let changed = self.shared.font_library.borrow_mut().update(index, change);
+            UserEvent::FontTransfer(change) => {
+                let imported = match &change {
+                    crate::font_library::Change::Imported(result) => {
+                        Some(result.as_ref().map(Vec::len).map_err(|e| *e))
+                    }
+                    _ => None,
+                };
+                let changed = self.shared.font_library.borrow_mut().update(change);
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {
-                    slot.app.font_library_changed(changed);
+                    slot.app.font_library_changed(changed, imported);
                 }
             }
             UserEvent::UpdateFound(version) => {

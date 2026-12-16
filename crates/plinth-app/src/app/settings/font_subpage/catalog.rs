@@ -144,6 +144,10 @@ impl FontFilters {
         self.selected.contains(&filter)
     }
 
+    pub fn len(&self) -> usize {
+        self.selected.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.selected.is_empty()
     }
@@ -225,7 +229,22 @@ pub(super) fn role(setting: Setting) -> FontFilter {
     }
 }
 
+/// 优先展示当前用途的推荐字族。简体中文界面先显示覆盖中文的候选，其余字族保留原顺序。
+pub(super) fn suggestion_order(tags: &[FontFilter], rank: Option<usize>) -> (bool, bool, usize) {
+    let local = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn
+        && tags.contains(&FontFilter::Simplified);
+    (
+        rank.is_none(),
+        rank.is_some() && !local,
+        rank.unwrap_or_default(),
+    )
+}
+
 impl Profile {
+    pub(super) fn order(&self) -> (bool, bool, usize) {
+        suggestion_order(&self.tags, self.rank)
+    }
+
     pub fn style(&self) -> Option<FontFilter> {
         FontFacet::Style
             .options()

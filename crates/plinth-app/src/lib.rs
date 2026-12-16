@@ -32,6 +32,8 @@ mod recents;
 mod release_notes;
 mod shell_command;
 mod system;
+#[cfg(test)]
+mod test_zip;
 mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;

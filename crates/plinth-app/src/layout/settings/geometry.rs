@@ -121,6 +121,8 @@ pub enum SettingsPart {
     FontSampleClear,
     FontFacet(crate::app::settings::FontFacet),
     /// 字体二级页面：刷新本机已安装字库。
+    FontImport,
+    FontFilters,
     FontCatalogRefresh,
     FontTab(crate::app::settings::FontTab),
     FontPackageAction(usize),

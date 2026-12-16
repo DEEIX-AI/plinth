@@ -27,4 +27,4 @@ pub mod relocate;
 pub mod svg;
 pub mod table;
 pub mod xml;
-mod zip;
+pub mod zip;

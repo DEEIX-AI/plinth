@@ -8,6 +8,8 @@ use plinth_render::FontFamily;
 #[cfg(not(target_arch = "wasm32"))]
 mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
+mod imports;
+#[cfg(not(target_arch = "wasm32"))]
 mod storage;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -42,14 +44,6 @@ pub(crate) struct Package {
     sha256: &'static str,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Package {
-    pub(crate) fn is_file(&self, name: &str) -> bool {
-        storage::directory()
-            .is_some_and(|dir| dir.join(self.id).join(self.filename) == std::path::Path::new(name))
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
     Network,
@@ -68,25 +62,52 @@ pub(crate) enum Status {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) enum Change {
-    Progress(u8),
-    Installed(Box<FontFamily>),
-    Failed(Failure),
-    Removed,
+    Progress(usize, u8),
+    Installed(usize, Box<FontFamily>),
+    Failed(usize, Failure),
+    Imported(Result<Vec<FontFamily>, Failure>),
+    Removed(Managed),
+}
+
+#[derive(Debug)]
+pub(crate) enum Managed {
+    Download(usize),
+    Import(String),
 }
 
 /// 所有窗口共享同一份下载进度。关闭设置窗口不会丢弃后台任务的结果。
 #[derive(Default, Debug)]
 pub(crate) struct Library {
+    pub imported: BTreeMap<String, FontFamily>,
+    pub importing: bool,
     pub installed: BTreeMap<usize, FontFamily>,
     pub transfers: BTreeMap<usize, Status>,
 }
 
 impl Library {
     // 只按已注册的字族名查找私有副本，避免别名命中同名的其他字体。
-    pub fn package_for(&self, family: &str) -> Option<usize> {
-        self.installed
+    pub fn is_empty(&self) -> bool {
+        self.installed.is_empty() && self.imported.is_empty()
+    }
+
+    pub fn owns(&self, family: &str) -> bool {
+        self.imported.contains_key(family) || self.installed.values().any(|f| f.name == family)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn remove(&self, family: &str) -> Result<Managed, Failure> {
+        let dir = storage::directory().ok_or(Failure::Disk)?;
+        if let Some(font) = self.imported.get(family) {
+            imports::remove(&dir, font.source_path())?;
+            return Ok(Managed::Import(family.to_owned()));
+        }
+        let index = self
+            .installed
             .iter()
             .find_map(|(&i, f)| (f.name == family).then_some(i))
+            .ok_or(Failure::Disk)?;
+        storage::remove(&dir, &PACKAGES[index])?;
+        Ok(Managed::Download(index))
     }
 }
 
@@ -94,6 +115,10 @@ impl Library {
 impl Library {
     pub fn restore(&mut self) {
         if let Some(dir) = storage::directory() {
+            self.imported = imports::restore(&dir)
+                .into_iter()
+                .map(|f| (f.name.clone(), f))
+                .collect();
             self.installed = PACKAGES
                 .iter()
                 .enumerate()
@@ -104,31 +129,62 @@ impl Library {
     }
 
     fn publish(&self) {
-        plinth_render::set_application_fonts(self.installed.values().cloned().collect());
+        plinth_render::set_application_fonts(
+            self.installed
+                .values()
+                .chain(self.imported.values())
+                .cloned()
+                .collect(),
+        );
     }
 
-    pub fn update(&mut self, index: usize, change: Change) -> bool {
-        let state = match change {
-            Change::Installed(font) => {
+    pub fn update(&mut self, change: Change) -> bool {
+        match change {
+            Change::Installed(index, font) => {
                 self.installed.insert(index, *font);
-                None
+                self.transfers.remove(&index);
             }
-            Change::Removed => {
+            Change::Removed(Managed::Download(index)) => {
                 self.installed.remove(&index);
-                None
             }
-            Change::Progress(percent) => Some(Status::Progress(percent)),
-            Change::Failed(reason) => Some(Status::Failed(reason)),
-        };
-        if let Some(state) = state {
-            self.transfers.insert(index, state);
-            false
-        } else {
-            self.transfers.remove(&index);
-            self.publish();
-            true
+            Change::Removed(Managed::Import(name)) => {
+                self.imported.remove(&name);
+            }
+            Change::Imported(result) => {
+                self.importing = false;
+                let Ok(fonts) = result else {
+                    return false;
+                };
+                if fonts.is_empty() {
+                    return false;
+                }
+                self.imported
+                    .extend(fonts.into_iter().map(|f| (f.name.clone(), f)));
+            }
+            Change::Progress(index, percent) => {
+                self.transfers.insert(index, Status::Progress(percent));
+                return false;
+            }
+            Change::Failed(index, reason) => {
+                self.transfers.insert(index, Status::Failed(reason));
+                return false;
+            }
         }
+        self.publish();
+        true
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn import(path: std::path::PathBuf, proxy: crate::plinth::WindowProxy) {
+    plinth_editor::background::spawn_blocking(move || {
+        let result = storage::directory()
+            .ok_or(Failure::Disk)
+            .and_then(|root| imports::install(&root, &path));
+        let _ = proxy.send_event(crate::app::UserEvent::FontTransfer(Change::Imported(
+            result,
+        )));
+    });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,24 +192,16 @@ pub(crate) fn download(index: usize, proxy: crate::plinth::WindowProxy) {
     use crate::app::UserEvent;
     plinth_editor::background::spawn_blocking(move || {
         let send = |change| {
-            let _ = proxy.send_event(UserEvent::FontTransfer(index, change));
+            let _ = proxy.send_event(UserEvent::FontTransfer(change));
         };
         let outcome = storage::directory().ok_or(Failure::Disk).and_then(|dir| {
             storage::install(&dir, &PACKAGES[index], |percent| {
-                send(Change::Progress(percent))
+                send(Change::Progress(index, percent))
             })
         });
         send(match outcome {
-            Ok(font) => Change::Installed(Box::new(font)),
-            Err(reason) => Change::Failed(reason),
+            Ok(font) => Change::Installed(index, Box::new(font)),
+            Err(reason) => Change::Failed(index, reason),
         });
     });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn remove(index: usize) -> Result<(), Failure> {
-    storage::remove(
-        &storage::directory().ok_or(Failure::Disk)?,
-        &PACKAGES[index],
-    )
 }

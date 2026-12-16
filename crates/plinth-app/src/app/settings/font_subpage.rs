@@ -38,6 +38,9 @@ pub struct FontSubpageState {
     pub chain_return_scroll: Option<f32>,
     pub tab: FontTab,
     pub filters: FontFilters,
+    pub show_filters: bool,
+    saved_tabs: [Option<(String, FontFilters, f32)>; 3],
+    pub import_note: Option<String>,
     pub profiles: Vec<Profile>,
     pub custom_error: Option<String>,
 }
@@ -57,6 +60,9 @@ impl FontSubpageState {
             search: TextField::with_text("", false),
             tab: FontTab::Local,
             filters,
+            show_filters: false,
+            saved_tabs: Default::default(),
+            import_note: None,
             sample: TextField::with_text("", false),
             chain_return_scroll: None,
             profiles: Self::profiles(setting),
@@ -581,6 +587,12 @@ impl App {
 
     /// 聚焦到字体库搜索框并全选当前搜索词。
     pub(crate) fn font_subpage_focus_search(&mut self) {
+        if self.settings.font_subpage().is_some_and(|s| {
+            s.tab == FontTab::Downloaded && s.filters.is_empty() && s.search.text().is_empty()
+        }) && self.link.shared.font_library.borrow().is_empty()
+        {
+            return;
+        }
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.search.select_all();
             self.focus = Focus::FontSearch;
@@ -624,14 +636,16 @@ impl App {
             .zip(&sub.profiles)
             .enumerate()
             .filter(|(_, (font, profile))| {
-                (sub.tab != FontTab::Downloaded || library.package_for(&font.name).is_some())
+                (sub.tab != FontTab::Downloaded || library.owns(&font.name))
                     && font.matches_query(query)
                     && sub.filters.matches(profile, font, sample)
             })
             .map(|(idx, _)| idx)
             .collect::<Vec<_>>();
-        if sub.filters.active(FontFilter::Recommended) {
-            indices.sort_by_key(|&i| sub.profiles[i].rank);
+        if sub.tab == FontTab::Local && query.trim().is_empty()
+            || sub.filters.active(FontFilter::Recommended)
+        {
+            indices.sort_by_key(|&i| sub.profiles[i].order());
         }
         indices
     }

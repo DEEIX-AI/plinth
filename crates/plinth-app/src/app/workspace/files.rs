@@ -52,6 +52,9 @@ pub enum Pick {
     /// 安装主题清单所在的本机主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 将本机字面或 ZIP 包导入应用私有字库。
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportFonts,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
     /// Export a document to the given target format and save path.

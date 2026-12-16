@@ -37,7 +37,7 @@ pub use text::font_list::{
     refresh_installed_fonts,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use text::font_list::{read_application_font, set_application_fonts};
+pub use text::font_list::{read_application_font, read_application_fonts, set_application_fonts};
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
 use cache::Generations;

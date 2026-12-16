@@ -246,6 +246,17 @@ impl App {
                         CursorIcon::Pointer
                     }
                 }
+                Some(SettingsPart::FontCatalogRow(i))
+                    if self
+                        .settings
+                        .font_subpage()
+                        .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
+                        && crate::font_library::PACKAGES.get(i).is_some_and(|pkg| {
+                            plinth_render::find_installed_family(pkg.family).is_none()
+                        }) =>
+                {
+                    CursorIcon::Default
+                }
                 Some(
                     SettingsPart::Close
                     | SettingsPart::Preview(_)
@@ -292,6 +303,8 @@ impl App {
                     | SettingsPart::FontSampleClear
                     | SettingsPart::FontFacet(_)
                     | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontFilters
+                    | SettingsPart::FontImport
                     | SettingsPart::FontTab(_)
                     | SettingsPart::FontPackageAction(_)
                     | SettingsPart::FontCatalogRefresh
