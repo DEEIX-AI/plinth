@@ -1,4 +1,4 @@
-//! 界面图标：主体采用双变体矢量图标（`MingCute` v1.60 与自定义搜索图标），少数随动画
+//! 界面图标：主体采用双变体矢量图标（`MingCute` v1.60 与 Plinth 自绘图标），少数随动画
 //! 连续旋转或按像素对齐绘制的微小几何记号（折叠箭头、进度环、缩放按钮、行号书签）保留
 //! 运行时 `frame.stroke` 绘制。
 //!
@@ -259,12 +259,12 @@ const RING_STROKE: f32 = STROKE;
 /// 进度环与旋转刷新弧的半径（逻辑像素）。
 const RING: f32 = 5.5;
 
-/// 绘制「新建文件」图标（MingCute `file_new`）。
+/// 绘制右下角翻起的「新建文件」图标。
 pub fn add_file(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::FilePlus, center, 14.5, color, clip);
 }
 
-/// 绘制「新建目录」图标（MingCute `new_folder`）。
+/// 绘制正面带加号的「新建目录」图标。
 pub fn add_folder(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::FolderPlus, center, 15.0, color, clip);
 }
@@ -406,7 +406,7 @@ pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Col
     ui(frame, icon, center, 16.0, tint, clip);
 }
 
-/// 绘制写作侧栏顶部的书写/新建图标（MingCute `edit_2`）。
+/// 绘制「编辑与写作」和新建菜单使用的纸笔图标。
 pub fn compose_new(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ComposeNew, center, 15.0, color, clip);
 }

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Synchronize bundled MingCute SVG icons (`regular/` and `filled/`) and generate the
-3 Plinth-authored MingCute-proportioned search glyphs (`regex`, `replace`, `replace-all`).
+"""Sync MingCute SVG pairs and generate search glyphs and sidebar toggles.
+
+Plinth's settings and sidebar icons are maintained directly in regular/ and
+filled/ and stay outside the upstream mapping. See assets/icons/LICENSE.
 
 Usage:
     HTTPS_PROXY=http://127.0.0.1:7890 python3 scripts/sync-icons.py
@@ -52,8 +54,6 @@ MINGCUTE_ICONS: dict[str, str] = {
     "code-xml": "development/brackets_angle.svg",
     "columns-2": "design/columns_2.svg",
     "command": "development/command.svg",
-    "compose-new": "editing/edit_2.svg",
-    "contrast": "design/contrast.svg",
     "copy": "files/copy_2.svg",
     "corner-down-left": "arrow/corner_down_left.svg",
     "crosshair": "locations/aiming_2.svg",
@@ -66,7 +66,6 @@ MINGCUTE_ICONS: dict[str, str] = {
     "eye": "system/eye.svg",
     "file-code": "files/file_code.svg",
     "file-music": "files/file_music.svg",
-    "file-plus": "files/file_new.svg",
     "file-spreadsheet": "files/file_spreadsheet.svg",
     "file-text": "files/document.svg",
     "file-video": "files/file_video_camera.svg",
@@ -75,7 +74,6 @@ MINGCUTE_ICONS: dict[str, str] = {
     "files": "files/documents.svg",
     "folder": "files/folder.svg",
     "folder-open": "files/folder_open.svg",
-    "folder-plus": "files/new_folder.svg",
     "folder-tree": "files/folder_tree.svg",
     "folders": "files/folders.svg",
     "font": "editing/font.svg",
@@ -124,7 +122,6 @@ MINGCUTE_ICONS: dict[str, str] = {
     "rows-2": "design/rows_2.svg",
     "scissors": "design/scissors.svg",
     "search": "files/search.svg",
-    "settings": "system/settings_1.svg",
     "sigma": "editing/formula.svg",
     "square-check": "editing/list_todo.svg",
     "square-chevron-right": "arrow/square_arrow_right.svg",
@@ -355,7 +352,7 @@ def main() -> None:
     print(
         f"Synced {len(synced)} MingCute {MINGCUTE_VERSION} icons + "
         f"{len(custom)} custom/derived glyphs into regular/ and filled/ "
-        f"({len(synced) + len(custom)} total pairs)."
+        f"({len(synced) + len(custom)} pairs written)."
     )
 
 

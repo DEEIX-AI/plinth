@@ -1,5 +1,4 @@
-//! Typed bundled SVG icon registry (`MingCute` v1.60, Apache-2.0 License, plus Plinth-authored
-//! search glyphs `regex`, `replace`, `replace-all`).
+//! Typed bundled SVG icon registry (MingCute v1.60 and Plinth icons, see assets/icons/LICENSE).
 //!
 //! Every [`UiIcon`] embeds both `regular/` (outline) and `filled/` variants and resolves lazily per
 //! [`IconStyle`] choice (`Smart`, `Regular`, `Filled`) before rendering through `plinth_render`.
@@ -24,7 +23,7 @@ pub fn set_style(style: IconStyle) {
 
 /// Runs `f` with the emphasized (active/selected/toggled) icon flag temporarily set.
 ///
-/// In [`IconStyle::Smart`] mode, emphasized draws resolve to filled `MingCute` variants.
+/// In [`IconStyle::Smart`] mode, emphasized draws resolve to filled variants.
 pub fn with_emphasized<R>(emphasized: bool, f: impl FnOnce() -> R) -> R {
     EMPHASIZED.with(|cell| {
         let prev = cell.replace(emphasized);
@@ -70,6 +69,7 @@ pub enum UiIcon {
     Cloud,
     Code,
     CodeXml,
+    CollapseRows,
     Columns2,
     Command,
     ComposeNew,
@@ -82,6 +82,7 @@ pub enum UiIcon {
     Download,
     Ellipsis,
     Eraser,
+    ExpandRows,
     ExternalLink,
     Eye,
     FileCode,
@@ -93,6 +94,7 @@ pub enum UiIcon {
     FileX,
     FileZip,
     Files,
+    FlatList,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -151,6 +153,7 @@ pub enum UiIcon {
     SidebarClose,
     SidebarOpen,
     Sigma,
+    SortLines,
     SquareCheck,
     SquareChevronRight,
     SquareTerminal,
@@ -164,6 +167,8 @@ pub enum UiIcon {
     Upload,
     Warning,
     Workflow,
+    WorkspaceGrid,
+    WorkspacePlus,
     X,
     ZoomIn,
     ZoomOut,
@@ -240,6 +245,7 @@ icon_table! {
     Cloud => "cloud",
     Code => "code",
     CodeXml => "code-xml",
+    CollapseRows => "collapse-rows",
     Columns2 => "columns-2",
     Command => "command",
     ComposeNew => "compose-new",
@@ -252,6 +258,7 @@ icon_table! {
     Download => "download",
     Ellipsis => "ellipsis",
     Eraser => "eraser",
+    ExpandRows => "expand-rows",
     ExternalLink => "external-link",
     Eye => "eye",
     FileCode => "file-code",
@@ -263,6 +270,7 @@ icon_table! {
     FileX => "file-x",
     FileZip => "file-zip",
     Files => "files",
+    FlatList => "flat-list",
     Folder => "folder",
     FolderOpen => "folder-open",
     FolderPlus => "folder-plus",
@@ -321,6 +329,7 @@ icon_table! {
     SidebarClose => "sidebar-close",
     SidebarOpen => "sidebar-open",
     Sigma => "sigma",
+    SortLines => "sort-lines",
     SquareCheck => "square-check",
     SquareChevronRight => "square-chevron-right",
     SquareTerminal => "square-terminal",
@@ -334,6 +343,8 @@ icon_table! {
     Upload => "upload",
     Warning => "warning",
     Workflow => "workflow",
+    WorkspaceGrid => "workspace-grid",
+    WorkspacePlus => "workspace-plus",
     X => "x",
     ZoomIn => "zoom-in",
     ZoomOut => "zoom-out",

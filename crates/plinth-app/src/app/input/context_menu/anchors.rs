@@ -34,7 +34,7 @@ pub(super) fn target_uses_anchor_icons(target: &MenuTarget) -> bool {
 pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon> {
     match command {
         MenuCommand::AddNotebookWorkspace => Some(MenuAnchorIcon::NewFolder),
-        MenuCommand::NewManagedWorkspace => Some(MenuAnchorIcon::NewFile),
+        MenuCommand::NewManagedWorkspace => Some(MenuAnchorIcon::NewWorkspace),
         MenuCommand::ManageWorkspaces => Some(MenuAnchorIcon::Settings),
         MenuCommand::WorkspacePinToggle => Some(MenuAnchorIcon::Pin),
         MenuCommand::NewFile => Some(MenuAnchorIcon::NewFile),

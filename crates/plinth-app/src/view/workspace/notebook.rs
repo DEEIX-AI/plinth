@@ -381,44 +381,28 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     }
 
     let items = [
-        (
-            nav.new_folder,
-            SidebarTarget::NewFolder,
-            false,
-            icons::UiIcon::FolderPlus,
-            13.5_f32,
-        ),
-        (
-            nav.tree_menu,
-            SidebarTarget::TreeMenu,
-            tools_open,
-            icons::UiIcon::ArrowUpNarrowWide,
-            13.5_f32,
-        ),
+        (nav.new_folder, false, icons::UiIcon::FolderPlus),
+        (nav.tree_menu, tools_open, icons::UiIcon::SortLines),
         (
             nav.view_mode,
-            SidebarTarget::ViewModeToggle,
             flat,
             if flat {
                 icons::UiIcon::FolderTree
             } else {
-                icons::UiIcon::LayoutList
+                icons::UiIcon::FlatList
             },
-            13.5_f32,
         ),
         (
             nav.collapse_all,
-            SidebarTarget::CollapseAll,
             false,
             if app.tree_has_expanded_folders() {
-                icons::UiIcon::ChevronsDownUp
+                icons::UiIcon::CollapseRows
             } else {
-                icons::UiIcon::ChevronsUpDown
+                icons::UiIcon::ExpandRows
             },
-            13.5_f32,
         ),
     ];
-    for (rect, _target, pressed, icon, size) in items {
+    for (rect, pressed, icon) in items {
         if rect.w <= 0.0 {
             continue;
         }
@@ -432,7 +416,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             p.text_dim
         };
         icons::with_emphasized(pressed, || {
-            icons::ui(frame, icon, center(rect), size, color, rect);
+            icons::ui(frame, icon, center(rect), 15.0, color, rect);
         });
     }
 }
@@ -478,11 +462,9 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             draw_button(frame, p, settings, clip, hovered, false);
             let color = if hovered { p.text } else { p.text_muted };
             icons::with_emphasized(app.settings.open, || {
-                icons::ui(
+                icons::gear(
                     frame,
-                    icons::UiIcon::Settings,
                     (settings.x + 12.0, center(settings).1),
-                    14.5,
                     color,
                     settings,
                 );

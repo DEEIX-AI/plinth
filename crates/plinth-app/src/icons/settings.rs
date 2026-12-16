@@ -19,9 +19,9 @@ pub fn status_lock(
     ui(frame, icon, center, 13.5, color, clip);
 }
 
-/// 绘制「外观」图标（MingCute `contrast`），用于设置的分类栏。
+/// 绘制「外观」的明暗对分圆。
 pub fn appearance(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Contrast, center, 14.5, color, clip);
+    ui(frame, UiIcon::Contrast, center, 15.0, color, clip);
 }
 
 /// 绘制「扩展」拼图图标（MingCute `plugin_2`），用于设置的分类栏。
@@ -59,7 +59,7 @@ pub fn keyboard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     ui(frame, UiIcon::Keyboard, center, 15.5, color, clip);
 }
 
-/// 绘制「设置」齿轮图标（MingCute `settings_1`）。
+/// 绘制「设置」齿轮图标。
 pub fn gear(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Settings, center, 15.0, color, clip);
 }

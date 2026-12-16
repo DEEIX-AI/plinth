@@ -452,6 +452,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 fn writing_sidebar_pins_and_workspace_switcher_management() {
     use crate::app::input::context_menu::{MenuCommand, MenuIcon, MenuTarget, PopupRow};
     use crate::app::workspace::notebook::SidebarSection;
+    use crate::icons::UiIcon;
 
     let (mut app, root) = note_app("writing-sidebar-pins");
     let parent = root.parent().unwrap();
@@ -507,13 +508,33 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
     // Compose button opens downward SidebarNew popup menu.
     let new_menu = app.panels.sidebar.navigation.new_menu;
     press(&mut app, new_menu);
-    paint(&mut app);
+    shoot(&mut app, "writing-sidebar-new");
     let menu = app
         .overlays
         .context_menu
         .as_ref()
         .expect("SidebarNew menu open");
     assert_eq!(menu.target, MenuTarget::SidebarNew);
+    let icons: Vec<_> = menu.popup.as_ref().unwrap().levels[0]
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            PopupRow::Item {
+                icon: Some(MenuIcon::Anchor(icon)),
+                ..
+            } => Some(*icon),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        icons,
+        [
+            UiIcon::FilePlus,
+            UiIcon::FolderPlus,
+            UiIcon::FileText,
+            UiIcon::WorkspacePlus
+        ]
+    );
     app.dismiss_popup();
 
     // Switcher right-click: active row disables Hide from List; pinning inactive sorts first; hiding leaves files intact.

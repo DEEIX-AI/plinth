@@ -1,7 +1,7 @@
 Icon Assets License
 
-The bundled UI icons under `regular/` and `filled/` (except `regex.svg`,
-`replace.svg`, and `replace-all.svg`) are from MingCute Icons (v1.60):
+The bundled UI icons under `regular/` and `filled/`, except for the original
+Plinth designs listed below, are from or derived from MingCute Icons (v1.60).
 
   https://github.com/mingcute-design/mingcute-icons
   Copyright (c) MingCute Design
@@ -19,6 +19,10 @@ The bundled UI icons under `regular/` and `filled/` (except `regex.svg`,
 
 ---
 
-The search and replace glyphs (`regex.svg`, `replace.svg`, `replace-all.svg`
-in both `regular/` and `filled/`) are original vector assets created for
-Plinth and licensed under the same terms as the Plinth repository.
+The following SVG pairs in `regular/` and `filled/` are original vector
+assets created for Plinth and licensed under the same terms as the Plinth
+repository.
+
+  collapse-rows, compose-new, contrast, expand-rows, file-plus, flat-list,
+  folder-plus, regex, replace, replace-all, settings, sort-lines,
+  workspace-grid, workspace-plus

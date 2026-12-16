@@ -31,6 +31,8 @@ pub(crate) enum DesktopEntry {
 pub(crate) enum MenuAnchorIcon {
     Settings,
     NewFile,
+    NewFromTemplate,
+    NewWorkspace,
     OpenFolder,
     Save,
     Trash,
@@ -79,7 +81,9 @@ impl MenuAnchorIcon {
     pub(crate) const fn sf_symbol(self) -> &'static str {
         match self {
             Self::Settings => "gearshape",
-            Self::NewFile => "plus",
+            Self::NewFile => "doc.badge.plus",
+            Self::NewFromTemplate => "doc.text",
+            Self::NewWorkspace => "square.grid.2x2",
             Self::OpenFolder => "folder",
             Self::Save => "square.and.arrow.down",
             Self::Trash => "trash",
@@ -128,7 +132,9 @@ impl MenuAnchorIcon {
         use crate::icons::UiIcon;
         match self {
             Self::Settings => UiIcon::Settings,
-            Self::NewFile => UiIcon::Plus,
+            Self::NewFile => UiIcon::FilePlus,
+            Self::NewFromTemplate => UiIcon::FileText,
+            Self::NewWorkspace => UiIcon::WorkspacePlus,
             Self::OpenFolder => UiIcon::Folder,
             Self::Save => UiIcon::Download,
             Self::Trash => UiIcon::Trash2,
@@ -178,7 +184,8 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
     use Action::*;
     match action {
         Settings => Some(MenuAnchorIcon::Settings),
-        NewFile | NewFromTemplate => Some(MenuAnchorIcon::NewFile),
+        NewFile => Some(MenuAnchorIcon::NewFile),
+        NewFromTemplate => Some(MenuAnchorIcon::NewFromTemplate),
         OpenFolder => Some(MenuAnchorIcon::OpenFolder),
         Save => Some(MenuAnchorIcon::Save),
         DeleteFile => Some(MenuAnchorIcon::Trash),
