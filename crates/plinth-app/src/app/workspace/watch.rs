@@ -27,8 +27,12 @@ type ReadBack = (DocumentId, u64, DiskBack);
 
 /// 后台对一个文档完成的一步磁盘检查。
 pub(crate) enum DiskBack {
-    /// 读到的文件元数据（文件不存在或无法访问时为 `None`），交给 `Document::check_disk_with`。
-    Checked(Option<plinth_backend::fs::Metadata>),
+    /// 后台读取的元数据与可选的内容指纹。改名后丢弃旧路径的检查结果。
+    Checked(
+        PathBuf,
+        Option<plinth_backend::fs::Metadata>,
+        Option<plinth_editor::FileRevision>,
+    ),
     /// 读到的文件内容（末尾追加的部分或整个文件），交给 `Document::apply_reread`。
     Read(DiskRead),
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
@@ -217,7 +221,7 @@ impl App {
             .markdown
             .images
             .evict_paths(changes.rescan, &changes.paths);
-        self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
+        self.sync_documents((!changes.rescan).then_some(changes.paths.as_slice()));
         if self.editor.root().is_some()
             && (changes.rescan
                 || changes.paths.iter().any(|p| {
@@ -251,23 +255,34 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把已打开的文档中 `touched` 返回 `true` 的那些与磁盘内容同步。
+    /// 同步指定路径的已打开文档；`None` 表示检查全部文档的元数据。
     ///
-    /// 只在后台读取元数据（见 [`Rereads`]），读好后由 [`App::poll_rereads`] 判断：没有未保存修改
+    /// 在后台读取元数据和必要的内容指纹（见 [`Rereads`]），读好后由 [`App::poll_rereads`] 判断：没有未保存修改
     /// 的文档在后台重新读取；有未保存修改的文档标记为冲突，当前文档由冲突卡片提示（见
     /// `conflict.rs`），其余标签在右上角提示一次。窗口重新获得焦点时，文件可能在未被监视的位置
     /// 被修改，因此对所有文档调用。
-    pub(in crate::app) fn sync_documents(&mut self, touched: impl Fn(&Path) -> bool) {
+    pub(in crate::app) fn sync_documents(&mut self, paths: Option<&[PathBuf]>) {
         let mut checks = Vec::new();
         for doc in &self.editor.documents {
             // 正在后台保存的文档不同步：写出的文件来自本程序，保存完成后再检查
             // （见 `background_save.rs`）。
-            let Some(path) = doc.path.as_deref().filter(|p| touched(p)) else {
+            let Some(path) = doc
+                .path
+                .as_ref()
+                .filter(|p| paths.is_none_or(|list| list.contains(p)))
+            else {
                 continue;
             };
             if !self.disk.saves.running.contains(&doc.id) {
                 let ticket = self.disk.rereads.tickets.issue(doc.id);
-                checks.push((doc.id, ticket, path.to_path_buf()));
+                // 精确通知只核验命中的文件。全量检查只核验前台文档，避免每次聚焦重读所有标签。
+                let verify =
+                    paths.is_some() || self.editor.active().is_some_and(|d| d.id == doc.id);
+                // Web 只使用虚拟文件系统，没有桌面端的远程主机路径。
+                #[cfg(not(target_arch = "wasm32"))]
+                let verify = verify && !plinth_backend::is_remote(path);
+                let probe = doc.disk_probe().filter(|_| verify);
+                checks.push((doc.id, ticket, path.clone(), probe));
             }
         }
         if checks.is_empty() {
@@ -276,10 +291,15 @@ impl App {
         let sender = self.disk.rereads.results.0.clone();
         self.spawn_then(UserEvent::Reread, move || {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
-            let paths: Vec<&Path> = checks.iter().map(|(_, _, path)| path.as_path()).collect();
+            let paths: Vec<&Path> = checks
+                .iter()
+                .map(|(_, _, path, _)| path.as_path())
+                .collect();
             let found = plinth_backend::fs::metadata_many(&paths);
-            for ((id, ticket, _), metadata) in checks.iter().zip(found) {
-                let _ = sender.send((*id, *ticket, DiskBack::Checked(metadata.ok())));
+            for ((id, ticket, path, probe), metadata) in checks.into_iter().zip(found) {
+                let metadata = metadata.ok();
+                let revision = probe.and_then(|probe| probe.read(&path, metadata.as_ref()?));
+                let _ = sender.send((id, ticket, DiskBack::Checked(path, metadata, revision)));
             }
         });
     }
@@ -348,8 +368,11 @@ impl App {
                 continue;
             };
             let read = match back {
-                DiskBack::Checked(metadata) => {
-                    match doc.check_disk_with(metadata.as_ref()) {
+                DiskBack::Checked(path, metadata, revision) => {
+                    if doc.path.as_ref() != Some(&path) {
+                        continue;
+                    }
+                    match doc.check_disk_version(metadata.as_ref(), revision) {
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
                         DiskSync::Done(DiskChange::Reloaded) => {
                             report.reloaded.push(doc.name().into_owned());
@@ -451,7 +474,7 @@ impl App {
         }
         self.report_disk(report);
         if !recheck.is_empty() {
-            self.sync_documents(|path| recheck.iter().any(|p| p == path));
+            self.sync_documents(Some(&recheck));
         }
     }
 

@@ -1467,7 +1467,7 @@ impl App {
     /// 文件树和 `⌘P` 的文件表已经保持最新；没有监视（启动监视失败）时，重读文件树，并让
     /// `⌘P` 的文件表在下次使用时于后台重新遍历。
     pub(in crate::app) fn check_disk(&mut self) {
-        self.sync_documents(|_| true);
+        self.sync_documents(None);
         self.preview.markdown.images.evict_changed_local();
         let live = self
             .disk

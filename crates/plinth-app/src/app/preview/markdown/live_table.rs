@@ -143,8 +143,14 @@ impl App {
         let text = slice.to_string();
         match op {
             "copy-table" => {
-                self.set_clipboard(text.trim_end().to_owned(), false);
-                self.flash(t!("preview-table-copied"));
+                let markdown = text.trim_end();
+                if self.clipboard.set_text(markdown.to_owned(), false) {
+                    self.sync_markdown_copy_source(&[markdown]);
+                    self.flash(t!("preview-table-copied"));
+                } else {
+                    self.link.shared.copied_markdown_source.borrow_mut().take();
+                    self.flash(t!("editor-paste-clipboard-unavailable"));
+                }
                 return true;
             }
             "copy-row" => {

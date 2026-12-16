@@ -135,7 +135,7 @@ impl App {
         };
         // 后台保存期间没有同步磁盘：现在补一次，期间其他程序确实修改过就报冲突。
         if let Some(path) = path {
-            self.sync_documents(|p| p == path);
+            self.sync_documents(Some(std::slice::from_ref(&path)));
         }
         if let Some(quiet) = self.disk.saves.again.remove(&id)
             && ok

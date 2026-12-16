@@ -332,7 +332,8 @@ pub fn parse(source: &str) -> Option<Diagram> {
     Some(match kind {
         "gitGraph" | "gitGraph:" => Diagram::Git(git::parse(args, &rest)?),
         "graph" | "flowchart" | "flowchart-elk" => {
-            Diagram::Flow(flowchart(direction(args.trim()), &rest)?)
+            let (dir, inline) = args.split_once(';').unwrap_or((args, ""));
+            Diagram::Flow(flowchart(direction(dir), inline, &rest)?)
         }
         "stateDiagram" | "stateDiagram-v2" => Diagram::Flow(state(&rest)?),
         "sequenceDiagram" => {
@@ -410,7 +411,7 @@ fn label(raw: &str) -> String {
         .strip_prefix('`')
         .and_then(|s| s.strip_suffix('`'))
         .unwrap_or(s);
-    let mut out = s
+    let mut out = super::html::decode_entities(s)
         .replace("<br/>", "\n")
         .replace("<br />", "\n")
         .replace("<br>", "\n")
@@ -446,7 +447,7 @@ fn direction(s: &str) -> Dir {
 const MAX_EDGES: usize = 500;
 
 /// 解析流程图的正文；连线超过 `MAX_EDGES` 条时返回 `None`。
-fn flowchart(dir: Dir, lines: &[&str]) -> Option<Flow> {
+fn flowchart(dir: Dir, inline: &str, lines: &[&str]) -> Option<Flow> {
     let mut b = FlowBuilder {
         flow: Flow {
             dir,
@@ -457,12 +458,33 @@ fn flowchart(dir: Dir, lines: &[&str]) -> Option<Flow> {
         open: Vec::new(),
         ids: HashMap::new(),
     };
-    for line in lines {
-        for statement in line.split(';') {
+    for line in std::iter::once(inline).chain(lines.iter().copied()) {
+        for statement in flow_statements(line) {
             b.statement(statement.trim());
         }
     }
     b.finish()
+}
+
+/// A semicolon only terminates a statement outside node shapes and quoted or piped labels.
+/// Restart on each line so a half-typed label cannot swallow the rest of the chart.
+fn flow_statements(line: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut piped = false;
+    let mut depth = 0usize;
+    line.split(move |c| {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '|' if depth == 0 => piped = !piped,
+            _ if piped => {}
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => return true,
+            _ => {}
+        }
+        false
+    })
 }
 
 struct FlowBuilder {

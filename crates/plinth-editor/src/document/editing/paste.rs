@@ -176,9 +176,28 @@ fn doc_stem(doc: &Path) -> String {
 /// 创建目录、文件或写入失败时返回对应的 `std::io::Error`；写入中途失败时删除未写完的文件。
 pub fn save_image(dir: &Path, name: &str, png: &[u8]) -> io::Result<PathBuf> {
     plinth_backend::fs::create_dir_all(dir)?;
+    create_unique(dir, OsStr::new(name), png, Naming::Numbered)
+}
+
+/// Duplicate the in-memory text under the same naming rules as a filesystem copy.
+///
+/// # Errors
+///
+/// Encoding and exclusive creation failures leave the original untouched.
+pub fn duplicate_text(
+    dir: &Path,
+    name: &OsStr,
+    text: &str,
+    encoding: crate::Encoding,
+) -> io::Result<PathBuf> {
+    let bytes = encoding.encode_for_save(text)?;
+    create_unique(dir, name, &bytes, Naming::Copy)
+}
+
+fn create_unique(dir: &Path, name: &OsStr, bytes: &[u8], naming: Naming) -> io::Result<PathBuf> {
     loop {
-        let path = free_path(dir, OsStr::new(name), false, Naming::Numbered);
-        match plinth_backend::fs::create_new(&path, png) {
+        let path = free_path(dir, name, false, naming);
+        match plinth_backend::fs::create_new(&path, bytes) {
             Ok(()) => return Ok(path),
             // 取名与创建之间文件名可能已被其他程序占用：此时换下一个名字。
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}

@@ -224,7 +224,7 @@ fn paste_plain_escapes_markdown_in_prose_only() {
     app.clipboard.copied_html = Some("<h1>Title</h1>".into());
     assert!(app.run_action(crate::keymap::Action::MarkdownPastePlain));
     assert!(
-        doc_text(&app).starts_with("正文 \\# Title \\*em\\* \\[link\\](https://a.dev)\n"),
+        doc_text(&app).starts_with("正文 \\# Title \\*em\\* &#91;link&#93;(https://a.dev)\n"),
         "{}",
         doc_text(&app)
     );
@@ -298,5 +298,74 @@ fn cross_doc_copy_paste_recalculates_relative_links_and_copies_per_doc_assets() 
     );
     assert!(root.join("b/other/target.assets/shot.png").is_file());
 
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plain_pasted_brackets_remain_text_on_reopen() {
+    let (mut app, dir) = live_doc("literal-brackets", "");
+    let text = "通知 [待确认] 南桥集合 [网站](https://example.org)";
+    app.clipboard.copied = Some(text.to_owned());
+    assert!(app.run_action(crate::keymap::Action::MarkdownPastePlain));
+    settle(&mut app);
+    app.save_active();
+    let mut reopened = app_with(&dir.join("LIVE.md"), false);
+    paint(&mut reopened);
+    reopened.set_preview_mode(PreviewMode::Preview);
+    settle(&mut reopened);
+    assert_eq!(
+        reopened.preview.markdown.full_text().unwrap().trim_end(),
+        text
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
+    let root = sample_folder("menu-table-copy");
+    let source = root.join("src.md");
+    let target = root.join("other");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(
+        &source,
+        "| 位置 | 示意 |\n| --- | --- |\n| 桥 | ![图](map.png) |\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("map.png"), b"original").unwrap();
+    std::fs::write(target.join("map.png"), b"namesake").unwrap();
+    std::fs::write(target.join("copy.md"), "").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&source);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let paste_table = |app: &mut App, file: &str| {
+        let range = app.hits.markdown_tables[0].range.clone();
+        assert!(app.run_table_handle_op(range, 1, 1, "copy-table"));
+        app.open_path(&target.join(file));
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(app);
+        app.paste();
+        settle(app);
+    };
+    paste_table(&mut app, "copy.md");
+    assert!(
+        doc_text(&app).contains("![图](../map.png)"),
+        "{}",
+        doc_text(&app)
+    );
+    assert_eq!(std::fs::read(target.join("map.png")).unwrap(), b"namesake");
+
+    std::fs::write(target.join("note.md"), "").unwrap();
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    app.open_path(&source);
+    settle(&mut app);
+    paste_table(&mut app, "note.md");
+    assert!(doc_text(&app).contains("![图](note.assets/map.png)"));
+    assert_eq!(
+        std::fs::read(target.join("note.assets/map.png")).unwrap(),
+        b"original"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

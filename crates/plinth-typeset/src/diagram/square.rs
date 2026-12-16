@@ -216,16 +216,20 @@ pub(super) fn square_routes(
         let n = centers.len();
         centers[0].0 = tail[k];
         centers[n - 1].0 = head[k];
+        // 分层布局已按标签的实际宽高预留位置。将带文字的中点吸附到端点会让并行边共用同一列。
+        let reserved = |i: usize| !edge.label.is_empty() && route.label == Some(route.points[i]);
         // 相邻两个偶数层的点横向相差不到 [`SNAP`] 时对齐。
         for i in (2..n - 1).step_by(2) {
-            if (centers[i].0 - centers[i - 2].0).abs() < s * SNAP {
+            if !reserved(i) && (centers[i].0 - centers[i - 2].0).abs() < s * SNAP {
                 centers[i].0 = centers[i - 2].0;
             }
         }
         // 真节点都在偶数层，奇数层只有连线经过的点：把这些点移到下一点所在的列，连线只在偶数层
-        // 之后的空隙里横向移动，不逐层来回。连线文字跟随所在的点移动。
+        // 之后的空隙里横向移动，不逐层来回。有标签时保留文字所在的列。
         for i in (1..n - 1).step_by(2) {
-            centers[i].0 = centers[i + 1].0;
+            if !reserved(i) {
+                centers[i].0 = centers[i + 1].0;
+            }
         }
         let near = |p: Point, q: Point| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01;
         labels[k] = route.label.map(|p| {

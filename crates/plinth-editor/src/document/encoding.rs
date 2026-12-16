@@ -159,6 +159,17 @@ impl Encoding {
         encode(text, self)
     }
 
+    pub(crate) fn encode_for_save(self, text: &str) -> std::io::Result<Vec<u8>> {
+        self.encode(text).map_err(|c| {
+            let (char, encoding) = (c.to_string(), self.label());
+            std::io::Error::other(t!(
+                "editor-encoding-unencodable",
+                char = char,
+                encoding = encoding
+            ))
+        })
+    }
+
     /// 返回写进备份头的名字，[`Encoding::from_key`] 能还原。
     ///
     /// 不能写回的 `Lossy`、`Binary` 返回 `None`。

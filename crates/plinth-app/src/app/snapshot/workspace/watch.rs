@@ -641,3 +641,73 @@ fn overwrite_choices_do_not_authorize_a_newer_disk_version() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn same_stamp_notifications_and_refocus_check_the_saved_bytes() {
+    let dir = plinth_config::files::canonicalize(sample_folder("watch-matching-stamp")).unwrap();
+    let path = dir.join("note.md");
+    std::fs::write(&path, "one").unwrap();
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    let replace = |s: &str| {
+        std::fs::write(&path, s).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    let mut app = app_with(&path, false);
+    replace("two");
+    app.apply_changes(changes(&dir, &["note.md"]));
+    let current = |a: &App| {
+        a.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(current(&app), "two");
+    let revision = app.editor.active().unwrap().revision;
+    app.check_disk();
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+    replace("new");
+    app.check_disk();
+    assert_eq!(current(&app), "new");
+
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.run(Command::Insert("local ".into()));
+    let draft = current(&app);
+    replace("ext");
+    app.apply_changes(changes(&dir, &["note.md"]));
+    assert!(app.editor.active().unwrap().in_conflict());
+    assert_eq!(current(&app), draft);
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ext");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn duplicate_dirty_text_preserves_encoding_line_endings_and_original() {
+    use plinth_editor::{Command, Encoding};
+    let dir = plinth_config::files::canonicalize(sample_folder("duplicate-encoded")).unwrap();
+    for encoding in [Encoding::Utf16Le, Encoding::Utf8Bom, Encoding::Utf16Be] {
+        let path = dir.join(format!("{encoding:?}.md"));
+        let original = encoding.encode("正文\r\n").unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let mut app = app_with(&path, false);
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        app.run(Command::Insert("新".into()));
+        app.duplicate_paths(vec![path.clone()]);
+        let copy = app.editor.active().unwrap().path.as_deref().unwrap();
+        assert_ne!(copy, path);
+        assert_eq!(
+            std::fs::read(copy).unwrap(),
+            encoding.encode("新正文\r\n").unwrap()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

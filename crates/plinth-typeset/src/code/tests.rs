@@ -373,3 +373,37 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
         });
     }
 }
+
+#[test]
+fn parallel_flow_edges_keep_separate_label_backgrounds() {
+    crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for dir in ["TD", "LR"] {
+            let source = format!(
+                "```mermaid\nflowchart {dir}\nstart((Lake));\nmiddle[Estuary];\nstart -->|A river| middle;\nstart -->|Another river| middle;\nstart -->|A third river| middle;\nmiddle --> Ocean;\n```"
+            );
+            let doc = plinth_markdown::parse(&source);
+            let laid = cx.layout_block_with_options(
+                &doc.blocks[0],
+                640.0,
+                env,
+                None,
+                BlockLayoutOptions::default(),
+            );
+            let labels: Vec<_> = laid
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Fill { rect, radius, .. } if *radius == 2.0 => Some(*rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels.len(), 3, "{dir}: {labels:?}");
+            for (i, a) in labels.iter().enumerate() {
+                for b in &labels[..i] {
+                    let overlap = a.intersect(*b);
+                    assert!(overlap.w <= 0.0 || overlap.h <= 0.0, "{dir}: {labels:?}");
+                }
+            }
+        }
+    });
+}

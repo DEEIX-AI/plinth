@@ -908,30 +908,35 @@ impl App {
                 self.copy_entries_into(vec![from], parent);
                 continue;
             }
-            let copying = plinth_editor::Copying::default();
-            match plinth_editor::paste::copy_into(std::slice::from_ref(&from), &parent, &copying) {
-                Ok(copied) => {
-                    if let Some(dest) = copied.into_iter().next() {
-                        if !plinth_backend::fs::is_dir(&dest)
-                            && let Some(dirty_text) = self
-                                .editor
-                                .documents
-                                .iter()
-                                .find(|d| d.path.as_deref() == Some(from.as_path()) && d.is_dirty())
-                                .and_then(|d| d.text().rope().map(|r| r.to_string()))
-                        {
-                            let _ = plinth_backend::fs::write(&dest, dirty_text.as_bytes());
-                        }
-                        created.push(dest);
-                    }
-                }
-                Err(err) => {
+            // 先编码再独占创建，避免先复制磁盘旧稿、写入失败后却把旧稿当作成功的副本。
+            let draft = self
+                .editor
+                .documents
+                .iter()
+                .find(|d| d.path.as_deref() == Some(from.as_path()) && d.is_dirty())
+                .and_then(|d| Some((from.file_name()?, d.text().rope()?, d.encoding)));
+            let result = if let Some((name, rope, encoding)) = draft {
+                plinth_editor::paste::duplicate_text(&parent, name, &rope.to_string(), encoding)
+                    .map(Some)
+            } else {
+                plinth_editor::paste::copy_into(
+                    std::slice::from_ref(&from),
+                    &parent,
+                    &Default::default(),
+                )
+                .map(|paths| paths.into_iter().next())
+                .map_err(|err| err.error)
+            };
+            match result {
+                Ok(Some(dest)) => created.push(dest),
+                Ok(None) => {}
+                Err(error) => {
                     self.notify(
                         NoticeKind::Error,
                         t!(
                             "editor-paste-failed",
-                            name = plinth_editor::display_name(&err.path),
-                            error = err.error.to_string()
+                            name = plinth_editor::display_name(&from),
+                            error = error.to_string()
                         ),
                     );
                 }
