@@ -3,7 +3,7 @@
 use plinth_i18n::t;
 use plinth_render::Rect;
 
-/// 普通外观设置只开放三个独立颜色，其余控件色随它们派生。
+/// 同一张色板中的三种用途，也决定配置读写与色样预览的顺序。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorRole {
     Background,
@@ -12,6 +12,8 @@ pub enum ColorRole {
 }
 
 impl ColorRole {
+    pub const ALL: [Self; 3] = [Self::Background, Self::Foreground, Self::Accent];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Background => t!("settings-color-background"),
@@ -196,6 +198,61 @@ fn wrapped_palette_buttons_stay_in_the_row_and_keep_their_actions() {
     assert_eq!(parts.buttons().last().unwrap().0, ColorwayAction::Customize);
 }
 
+/// 第一项沿用主题原色，最后一格为微调入口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteSample {
+    Theme,
+    Sand,
+    Forest,
+    Lake,
+    Iris,
+    Rose,
+}
+
+impl PaletteSample {
+    pub const ALL: [Self; 6] = [
+        Self::Theme,
+        Self::Sand,
+        Self::Forest,
+        Self::Lake,
+        Self::Iris,
+        Self::Rose,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Theme => t!("settings-theme-option-default"),
+            Self::Sand => t!("settings-palette-sand"),
+            Self::Forest => t!("settings-palette-forest"),
+            Self::Lake => t!("settings-palette-lake"),
+            Self::Iris => t!("settings-palette-iris"),
+            Self::Rose => t!("settings-palette-rose"),
+        }
+    }
+
+    pub fn colors(self, dark: bool) -> Option<[u32; 3]> {
+        Some(match (self, dark) {
+            (Self::Theme, _) => return None,
+            (Self::Sand, false) => [0xfaf5e9, 0x463727, 0xa15c20],
+            (Self::Sand, true) => [0x29251f, 0xf1e4cc, 0xe8b664],
+            (Self::Forest, false) => [0xeff6f0, 0x223e34, 0x297655],
+            (Self::Forest, true) => [0x172923, 0xd6eae0, 0x78c9a2],
+            (Self::Lake, false) => [0xeff5fb, 0x233c50, 0x266ca9],
+            (Self::Lake, true) => [0x152432, 0xd3e6f7, 0x79b9fc],
+            (Self::Iris, false) => [0xf3f1fc, 0x392f54, 0x7551ba],
+            (Self::Iris, true) => [0x262137, 0xe7dff8, 0xb9a2ff],
+            (Self::Rose, false) => [0xfbf1f2, 0x502d39, 0xae405f],
+            (Self::Rose, true) => [0x302127, 0xf6dce2, 0xf48fa9],
+        })
+    }
+}
+
+/// Hit areas include the spacing between the palette previews.
+pub(crate) fn palette_tiles(control: Rect) -> [Rect; PaletteSample::ALL.len() + 1] {
+    let width = control.w / (PaletteSample::ALL.len() + 1) as f32;
+    std::array::from_fn(|i| Rect::new(control.x + i as f32 * width, control.y, width, control.h))
+}
+
 const SWATCH_COUNT: usize = 10;
 
 /// Samples are suggestions. The same field accepts any six-digit RGB value.
@@ -236,6 +293,8 @@ pub enum PickerPart {
     Plane,
     Hue,
     Preset(usize),
+    Role(ColorRole),
+    Hex,
     Reset,
     Body,
 }
@@ -243,7 +302,9 @@ pub enum PickerPart {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ColorPanel {
     pub card: Rect,
+    pub tabs: Rect,
     pub plane: Rect,
+    pub hex: Rect,
     pub hue: Rect,
     rows: usize,
     pub reset: Rect,
@@ -259,12 +320,13 @@ impl ColorPanel {
         }
         let above = anchor.y - bounds.y - GAP;
         let below = bounds.bottom() - anchor.bottom() - GAP;
-        let w = 226.0_f32.min(bounds.w);
+        let w = 266.0_f32.min(bounds.w);
         let rows = if w < 190.0 { 2 } else { 1 };
-        let height = 174.0 + 7.0 + 21.0 * rows as f32;
+        let height = 244.0 + 21.0 * rows as f32;
         let upward = below < height && above > below;
-        let h = height.min(above.max(below));
-        if h < 68.0 {
+        // On very short windows the popup can cover the trigger, but all controls stay reachable.
+        let h = height.min(above.max(below).max(184.0)).min(bounds.h);
+        if h < 144.0 {
             return None;
         }
         let x = (anchor.right() - w).clamp(bounds.x, (bounds.right() - w).max(bounds.x));
@@ -272,21 +334,39 @@ impl ColorPanel {
             anchor.y - GAP - h
         } else {
             anchor.bottom() + GAP
-        };
+        }
+        .clamp(bounds.y, (bounds.bottom() - h).max(bounds.y));
         let card = Rect::new(x, y, w, h);
         let inner = card.inset(PAD, PAD);
-        // Keep the hue track and swatches separate even when the window is short.
-        let swatch_h = (21.0 * rows as f32).min((inner.h - 29.0) * 0.72);
-        let plane = Rect::new(inner.x, inner.y, inner.w, inner.h - 29.0 - swatch_h);
+        let tabs = Rect::new(inner.x, inner.y, inner.w, 28.0);
+        let hex = Rect::new(
+            inner.x,
+            inner.bottom() - 26.0,
+            112.0_f32.min(inner.w * 0.65),
+            26.0,
+        );
+        let reset_w = 52.0_f32.min(inner.w * 0.35);
+        let reset = Rect::new(inner.right() - reset_w, hex.y, reset_w, hex.h);
+        let plane_y = tabs.bottom() + 10.0;
+        // Reserve the hue strip (12), gaps around it (10 + 7) and a footer gap (8).
+        let room = hex.y - plane_y - 37.0;
+        let swatch_h = (21.0 * rows as f32).min(room * 0.65);
+        let plane = Rect::new(inner.x, plane_y, inner.w, room - swatch_h);
         let hue = Rect::new(inner.x, plane.bottom() + 10.0, inner.w, 12.0);
-        let reset = Rect::new(anchor.x - 62.0, anchor.y, 56.0, anchor.h);
         Some(Self {
             card,
+            tabs,
             plane,
             hue,
             rows,
+            hex,
             reset,
         })
+    }
+
+    pub(crate) fn roles(self) -> [Rect; 3] {
+        let w = (self.tabs.w - super::controls::segment_gaps(3)) / 3.0;
+        [w; 3].map(super::controls::place_segment(self.tabs))
     }
 
     /// Adjacent hit boxes include the narrow gap between the visible color chips.
@@ -294,7 +374,7 @@ impl ColorPanel {
         let cols = SWATCH_COUNT / self.rows;
         let width = (self.hue.w + 4.0) / cols as f32;
         let top = self.hue.bottom() + 7.0;
-        let height = (self.card.bottom() - 10.0 - top) / self.rows as f32;
+        let height = (self.hex.y - 8.0 - top) / self.rows as f32;
         (0..SWATCH_COUNT).map(move |i| {
             Rect::new(
                 self.hue.x - 2.0 + (i % cols) as f32 * width,
@@ -306,6 +386,12 @@ impl ColorPanel {
     }
 
     pub(crate) fn hit(self, x: f32, y: f32) -> Option<PickerPart> {
+        if let Some(i) = self.roles().iter().position(|r| r.contains(x, y)) {
+            return Some(PickerPart::Role(ColorRole::ALL[i]));
+        }
+        if self.hex.contains(x, y) {
+            return Some(PickerPart::Hex);
+        }
         if self.reset.contains(x, y) {
             return Some(PickerPart::Reset);
         }
@@ -332,8 +418,15 @@ fn picker_presets_are_reachable_above_and_below_on_narrow_panels() {
             let panel =
                 ColorPanel::attached(body, Rect::new(width - 120.0, y, 110.0, 28.0)).unwrap();
             assert_eq!(panel.swatches().len(), SWATCH_COUNT);
+            for (role, r) in ColorRole::ALL.into_iter().zip(panel.roles()) {
+                assert_eq!(
+                    panel.hit(r.x + r.w / 2.0, r.y + r.h / 2.0),
+                    Some(PickerPart::Role(role))
+                );
+            }
+            assert!(panel.card.y >= 0.0 && panel.card.bottom() <= body.bottom());
             for (i, hit) in panel.swatches().enumerate() {
-                assert!(hit.y > panel.hue.bottom() && hit.bottom() < panel.card.bottom());
+                assert!(hit.y > panel.hue.bottom() && hit.bottom() < panel.hex.y);
                 assert!(hit.x > panel.card.x && hit.right() < panel.card.right());
                 assert_eq!(
                     panel.hit(hit.x + hit.w / 2.0, hit.y + hit.h / 2.0),

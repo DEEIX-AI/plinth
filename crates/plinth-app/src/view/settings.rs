@@ -203,10 +203,10 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
     preview::draw(app, frame, layout);
-    if let Some(panel) = layout.color_panel {
-        themes::draw_picker(app, frame, panel, layout.body);
-    }
-    let caret = caret.or(search_caret);
+    let picker_caret = layout
+        .color_panel
+        .and_then(|panel| themes::draw_picker(app, frame, panel, layout.body));
+    let caret = picker_caret.or(caret).or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
     }
@@ -604,8 +604,9 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
-    if let Setting::ThemeColor { dark, role } = row.setting {
-        return themes::draw_color(app, frame, row, dark, role, layout.color_panel, clip);
+    if let Setting::ThemePalette { dark } = row.setting {
+        themes::draw_palette(app, frame, row, dark, layout.color_panel, clip);
+        return None;
     }
     if row.setting == Setting::StatusBarMode && !layout.searching {
         status_bar::draw_styles(app, frame, layout, clip);

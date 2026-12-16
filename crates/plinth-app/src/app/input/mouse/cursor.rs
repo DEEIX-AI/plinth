@@ -249,10 +249,10 @@ impl App {
                 _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
                 Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
                 Some(SettingsPart::Field(s))
-                    if (matches!(s.control(), SettingControl::Font | SettingControl::Text)
-                        && !matches!(s, crate::layout::Setting::ThemeColor { .. }))
-                        || s.stepper_editable()
-                        || editing == Some(s) =>
+                    if !matches!(s, crate::layout::Setting::ThemePalette { .. })
+                        && (matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                            || s.stepper_editable()
+                            || editing == Some(s)) =>
                 {
                     CursorIcon::Text
                 }
@@ -278,7 +278,10 @@ impl App {
                     use crate::layout::settings::themes::PickerPart;
                     match part {
                         PickerPart::Plane | PickerPart::Hue => CursorIcon::Crosshair,
-                        PickerPart::Preset(_) | PickerPart::Reset => CursorIcon::Pointer,
+                        PickerPart::Hex => CursorIcon::Text,
+                        PickerPart::Preset(_) | PickerPart::Role(_) | PickerPart::Reset => {
+                            CursorIcon::Pointer
+                        }
                         PickerPart::Body => CursorIcon::Default,
                     }
                 }
@@ -332,6 +335,7 @@ impl App {
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
+                    | SettingsPart::PaletteSample { .. }
                     | SettingsPart::Colorway(_)
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)

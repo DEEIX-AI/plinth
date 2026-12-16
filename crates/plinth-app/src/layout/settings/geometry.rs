@@ -88,6 +88,10 @@ pub enum SettingsPart {
     ThemeMixReset,
     /// 点击主题色样或自定义色盘。
     Colorway(themes::ColorwayAction),
+    PaletteSample {
+        dark: bool,
+        sample: themes::PaletteSample,
+    },
     ThemePicker(themes::PickerPart),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
@@ -561,7 +565,7 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                if matches!(setting, Setting::ThemeColor { .. }) {
+                if matches!(setting, Setting::ThemePalette { .. }) {
                     let control = control_rect(setting, row, editing, measure);
                     if editing {
                         color_panel = themes::ColorPanel::attached(body, control);
@@ -821,6 +825,17 @@ impl SettingsLayout {
             return None;
         }
 
+        if let Setting::ThemePalette { dark } = row.setting {
+            let tiles = themes::palette_tiles(row.control);
+            return tiles
+                .into_iter()
+                .zip(themes::PaletteSample::ALL)
+                .find_map(|(tile, sample)| {
+                    tile.contains(x, y)
+                        .then_some(SettingsPart::PaletteSample { dark, sample })
+                })
+                .or(Some(SettingsPart::Field(row.setting)));
+        }
         if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
             return self.colorways?.at(x, y).map(SettingsPart::Colorway);
         }

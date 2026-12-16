@@ -37,11 +37,7 @@ impl App {
         self.settings_leave_field();
 
         let current = match setting {
-            Setting::ThemeColor { dark, role } => {
-                let color = self.theme_ink(dark, role);
-                self.settings.color_picker = Some(super::colors::Picker::new(color));
-                Some(plinth_theme::format_hex_rgb(color))
-            }
+            Setting::ThemePalette { dark } => Some(self.start_theme_palette(dark)),
             Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
@@ -94,7 +90,7 @@ impl App {
         self.settings.selected = setting;
         self.settings.editing = Some((setting, field));
         self.settings.editing_original = current;
-        if matches!(setting, Setting::ThemeColor { .. }) {
+        if matches!(setting, Setting::ThemePalette { .. }) {
             self.settings_scroll_setting_into_view(setting);
         }
         self.settings.error = None;
@@ -208,12 +204,8 @@ impl App {
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
-        if let Setting::ThemeColor { dark, role } = setting {
-            if self.settings.editing_original == value {
-                self.finish_setting_edit();
-            } else {
-                self.commit_theme_color(dark, role, value.as_deref());
-            }
+        if let Setting::ThemePalette { dark } = setting {
+            self.commit_theme_palette(dark);
             return;
         }
         if self.commit_typography_field(setting, value.as_deref()) {

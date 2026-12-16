@@ -1938,9 +1938,9 @@ templates = "templates"
 }
 
 #[test]
-fn appearance_pick_colors_independently_and_restore_the_preset() {
+fn appearance_choose_a_palette_and_fine_tune_in_one_edit() {
     use crate::layout::settings::themes::ColorRole::{Accent, Background, Foreground};
-    use crate::layout::settings::themes::PickerPart;
+    use crate::layout::settings::themes::{PaletteSample, PickerPart};
     let dir = sample_folder("appearance-palette");
     let path = dir.join("config.json");
     let mut app = blank_app(false);
@@ -1964,33 +1964,47 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     let segments = layout.segment_rects(Setting::Theme).unwrap();
     assert_eq!(segments.len(), 3);
     assert!(segments[1].x - segments[0].x <= 32.0);
-    let bg = Setting::ThemeColor {
-        dark: false,
-        role: Background,
-    };
-    let fg = Setting::ThemeColor {
-        dark: false,
-        role: Foreground,
-    };
-    let accent = Setting::ThemeColor {
-        dark: true,
-        role: Accent,
-    };
+    let light_row = Setting::ThemePalette { dark: false };
+    let dark_row = Setting::ThemePalette { dark: true };
+    let sample = |dark, sample| SettingsPart::PaletteSample { dark, sample };
+    let pick = SettingsPart::ThemePicker;
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
     assert_eq!(app.theme_choice, ThemeChoice::Light);
-    let original = app.palette.editor_bg;
-    click_part(&mut app, SettingsPart::Field(bg));
+    let original = app.palette.base;
+    click_part(&mut app, sample(false, PaletteSample::Sand));
+    let [paper, text, accent] = PaletteSample::Sand
+        .colors(false)
+        .unwrap()
+        .map(plinth_theme::Rgba::hex);
+    assert_eq!(app.palette.editor_bg, paper);
+    assert_eq!(app.palette.text, text);
+    assert_eq!(app.palette.accent, accent);
+    assert_eq!(app.config.theme_colors.len(), 3);
+    assert!(app.settings_layout().color_panel.is_none());
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "palette-sand");
+    click_part(&mut app, sample(false, PaletteSample::Theme));
+    assert_eq!(app.palette.base, original);
+    assert!(app.config.theme_colors.is_empty());
+    app.settings_step(true);
+    assert_eq!(app.palette.editor_bg, paper);
+    app.settings_step(false);
+    assert_eq!(app.palette.base, original);
+
+    click_part(&mut app, SettingsPart::Field(light_row));
+    click_part(&mut app, pick(PickerPart::Role(Background)));
     let opened = app.settings_layout();
     assert_eq!(opened.content_h, layout.content_h);
     assert_eq!(
-        opened.row(fg).unwrap().control,
-        layout.row(fg).unwrap().control
+        opened.row(dark_row).unwrap().control,
+        layout.row(dark_row).unwrap().control
     );
     let panel = opened.color_panel.unwrap();
-    assert!(panel.card.y > opened.row(bg).unwrap().control.bottom());
-    shoot(&mut app, "appearance-picker");
+    assert!(panel.card.y > opened.row(light_row).unwrap().control.bottom());
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "palette-picker");
     // White has no hue. Moving only the hue must still affect the next plane drag.
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
+    click_part(&mut app, pick(PickerPart::Hue));
     let plane = panel.plane;
     app.on_mouse_move(plane.x + 4.0, plane.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
@@ -1999,24 +2013,26 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xebf7f7));
     assert!(app.config.theme_colors.is_empty());
     app.settings_cancel_field();
-    assert_eq!(app.palette.editor_bg, original);
+    assert_eq!(app.palette.base, original);
     assert!(app.settings_layout().color_panel.is_none());
-    click_part(&mut app, SettingsPart::Field(bg));
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(3)));
+    click_part(&mut app, SettingsPart::Field(light_row));
+    click_part(&mut app, pick(PickerPart::Role(Background)));
+    click_part(&mut app, pick(PickerPart::Preset(3)));
     assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "#FAF7F0");
-    assert!(app.settings_layout().color_panel.is_some());
     assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
-    assert!(app.config.theme_colors.is_empty());
-    click(&mut app, (plane.x - 28.0, plane.y));
-    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
-    click_part(&mut app, SettingsPart::Field(fg));
+    click_part(&mut app, pick(PickerPart::Role(Foreground)));
     app.edit_field(|f| {
         f.select_all();
         f.insert("#442C1C")
     });
-    app.settings_commit_field();
     assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
-    click_part(&mut app, SettingsPart::Field(fg));
+    assert!(app.config.theme_colors.is_empty());
+    click(&mut app, (plane.x - 28.0, plane.y));
+    assert_eq!(app.config.theme_colors.len(), 2);
+    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
+    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
+    click_part(&mut app, SettingsPart::Field(light_row));
+    click_part(&mut app, pick(PickerPart::Role(Foreground)));
     app.edit_field(|f| {
         f.select_all();
         f.insert("ffffff")
@@ -2029,9 +2045,17 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     assert!(app.overlays.context_menu.is_some());
     app.dismiss_popup();
     let light = app.palette.base;
-    click_part(&mut app, SettingsPart::Field(accent));
+    // With two compact rows per scheme, shorten the window to force the upward placement.
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720.0, 610.0, SCALE);
+    app.relayout();
+    click_part(&mut app, SettingsPart::Field(dark_row));
+    assert_eq!(app.settings.color_picker.unwrap().role, Accent);
     let panel = app.settings_layout().color_panel.unwrap();
-    assert!(panel.card.bottom() < app.settings_layout().row(accent).unwrap().control.y);
+    assert!(panel.card.bottom() < app.settings_layout().row(dark_row).unwrap().control.y);
     click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
     let plane = panel.plane;
     click(&mut app, (plane.x + plane.w * 0.5, plane.y + plane.h * 0.2));
@@ -2051,24 +2075,40 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     app.relayout();
     app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "appearance-dark");
-    click_part(&mut app, SettingsPart::Field(accent));
+    click_part(&mut app, SettingsPart::Field(dark_row));
+    assert_eq!(app.settings.color_picker.unwrap().role, Accent);
     click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(7)));
     assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
     app.on_mouse_move(0.0, 0.0);
-    shoot(&mut app, "appearance-dark-picker");
+    shoot(&mut app, "palette-dark-picker");
     let panel = app.settings_layout().color_panel.unwrap();
     click(
         &mut app,
         (panel.plane.x + panel.plane.w * 0.4, panel.plane.y + 8.0),
     );
     assert_ne!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
+    let original_text = app.palette.text;
+    click_part(&mut app, pick(PickerPart::Role(Foreground)));
+    click_part(&mut app, pick(PickerPart::Preset(5)));
+    assert_ne!(app.palette.text, original_text);
     app.settings_cancel_field();
+    assert_eq!(app.palette.text, original_text);
     assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
+    click_part(&mut app, sample(true, PaletteSample::Iris));
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "palette-iris");
+    assert_eq!(app.config.theme_colors.len(), 5);
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
     assert_eq!(app.palette.base, light);
-    click_part(&mut app, SettingsPart::Field(bg));
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Reset));
-    assert_eq!(app.palette.editor_bg, original);
-    assert_eq!(app.config.theme_colors.len(), 2);
+    click_part(&mut app, SettingsPart::Field(light_row));
+    click_part(&mut app, pick(PickerPart::Role(Background)));
+    click_part(&mut app, pick(PickerPart::Reset));
+    app.settings_commit_field();
+    assert_eq!(app.palette.editor_bg, original.editor_bg);
+    assert_eq!(app.config.theme_colors.len(), 4);
+    assert_eq!(
+        Config::load_from(&path).0.theme_colors,
+        app.config.theme_colors
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

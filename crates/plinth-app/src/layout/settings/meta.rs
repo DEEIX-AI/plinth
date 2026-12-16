@@ -73,7 +73,7 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
-            Setting::ThemeColor { role, .. } => role.label(),
+            Setting::ThemePalette { .. } => t!("settings-palette"),
             Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 t!("settings-theme-colorway")
             }
@@ -588,7 +588,7 @@ impl Setting {
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
-            Setting::ThemeColor { .. } => SettingControl::Text,
+            Setting::ThemePalette { .. } => SettingControl::Text,
             Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
                 SettingControl::Choice
             }

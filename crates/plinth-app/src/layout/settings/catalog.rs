@@ -342,9 +342,8 @@ pub enum Setting {
     /// 深色外观使用的主题。
     DarkTheme,
     /// 每个明暗模式独立的核心配色。
-    ThemeColor {
+    ThemePalette {
         dark: bool,
-        role: themes::ColorRole,
     },
     /// 当前主题在清单中提供的可选配色或阅读节奏。
     ThemeOption(plinth_theme::ThemeOption),
@@ -698,7 +697,12 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        has(self.label()) || self.description().is_some_and(has)
+        has(self.label())
+            || self.description().is_some_and(has)
+            || (matches!(self, Self::ThemePalette { .. })
+                && themes::ColorRole::ALL
+                    .into_iter()
+                    .any(|role| has(role.label())))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见

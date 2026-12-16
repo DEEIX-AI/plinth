@@ -149,19 +149,14 @@ impl SettingsPage {
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
         let palette = |dark| {
-            use themes::ColorRole::*;
             let preset = if dark {
                 Setting::DarkTheme
             } else {
                 Setting::LightTheme
             };
-            let mut items = vec![preset];
-            items.extend(
-                [Background, Foreground, Accent].map(|role| Setting::ThemeColor { dark, role }),
-            );
             Section {
                 title: Some(preset.label()),
-                items,
+                items: vec![preset, Setting::ThemePalette { dark }],
             }
         };
         let group = |title, items| Section {

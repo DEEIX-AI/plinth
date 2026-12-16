@@ -238,6 +238,19 @@ impl App {
         let setting = self.settings.selected;
         self.settings.keyboard = true;
 
+        if let Setting::ThemePalette { dark } = setting {
+            use crate::layout::settings::themes::PaletteSample;
+            let (_, selected) = self.theme_swatches(dark);
+            let samples = PaletteSample::ALL;
+            let next = match samples.iter().position(|&s| Some(s) == selected) {
+                Some(i) if forward => (i + 1).min(samples.len() - 1),
+                Some(i) => i.saturating_sub(1),
+                None if forward => 0,
+                None => samples.len() - 1,
+            };
+            self.select_palette_sample(dark, samples[next]);
+            return;
+        }
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Slider => {

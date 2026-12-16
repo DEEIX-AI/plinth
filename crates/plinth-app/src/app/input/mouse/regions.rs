@@ -72,7 +72,12 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some()
+        // Picking a whole palette supersedes the draft for this mode. Only publish the final choice.
+        if let Some(SettingsPart::PaletteSample { dark, .. }) = part
+            && editing == Some(crate::layout::Setting::ThemePalette { dark })
+        {
+            self.settings_cancel_field();
+        } else if editing.is_some()
             && part != editing.map(SettingsPart::Field)
             && !matches!(part, Some(SettingsPart::ThemePicker(_)))
         {
@@ -190,7 +195,9 @@ impl App {
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
                 self.settings.selected = setting;
-                if editing == Some(setting) {
+                if editing == Some(setting) && self.settings.color_picker.is_some() {
+                    self.settings_leave_field();
+                } else if editing == Some(setting) {
                     // 已经在编辑这一项时：点击定位光标，拖动选择文字。
                     self.focus = Focus::Setting;
                     self.click_field(x, y);
@@ -324,6 +331,9 @@ impl App {
             Some(SettingsPart::StatusBarReset) => {
                 self.reset_status_bar_defaults();
             }
+            Some(SettingsPart::PaletteSample { dark, sample }) => {
+                self.select_palette_sample(dark, sample);
+            }
             Some(SettingsPart::ThemePicker(part)) => {
                 use crate::layout::settings::themes::PickerPart;
                 let Some(panel) = layout.color_panel else {
@@ -333,6 +343,11 @@ impl App {
                     PickerPart::Plane => panel.plane,
                     PickerPart::Hue => panel.hue,
                     PickerPart::Preset(index) => return self.pick_theme_sample(index),
+                    PickerPart::Role(role) => return self.edit_theme_role(role),
+                    PickerPart::Hex => {
+                        self.focus = Focus::Setting;
+                        return self.click_field(x, y);
+                    }
                     PickerPart::Reset => return self.reset_theme_ink(),
                     PickerPart::Body => return,
                 };

@@ -4,7 +4,7 @@ use plinth_i18n::t;
 use plinth_render::Frame;
 
 use super::*;
-use crate::layout::settings::themes::ColorPanel;
+use crate::layout::settings::themes::{ColorPanel, ColorRole, PaletteSample, palette_tiles};
 use crate::layout::{SettingsLayout, SettingsPage};
 
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
@@ -176,141 +176,145 @@ pub(super) fn mode_icons(
             ),
         }
     }
-    let hint = match hover.unwrap_or(active) {
-        0 => t!("settings-theme-system"),
-        1 => t!("settings-theme-light"),
-        _ => t!("settings-theme-dark"),
-    };
-    let left = segs[0].x - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, hint);
-    if left > clip.x + 135.0 {
-        ui_text_small(frame, app, left, segs[0], hint, p.text_muted, clip);
-    }
 }
 
-pub(super) fn draw_color(
-    app: &mut App,
+/// Each tile shows real ink on paper, with the accent as a short underline.
+pub(super) fn draw_palette(
+    app: &App,
     frame: &mut Frame<'_>,
     row: &SettingRow,
     dark: bool,
-    role: crate::layout::settings::themes::ColorRole,
     panel: Option<ColorPanel>,
     clip: Rect,
-) -> Option<Rect> {
+) {
     let p = &app.palette;
-    let field = row.control;
     let x = row.row.x + SETTINGS_INSET;
-    let mut name = role.label().to_owned();
+    let mut name = Cow::Borrowed(row.setting.label());
     if app.settings_searching() {
         let section = if dark {
             Setting::DarkTheme
         } else {
             Setting::LightTheme
         };
-        name = format!("{} · {name}", section.label());
+        name = Cow::Owned(format!("{} · {name}", section.label()));
     }
-    let room = (field.x - x - 10.0).max(0.0);
+    let room = (row.control.x - x - 10.0).max(0.0);
     let name = widgets::truncate_medium_end(frame, &name, app.fonts.ui, room);
-    let end = widgets::ui_text_medium(frame, app, x, field, &name, p.text, clip);
-    let picker = app.settings.color_picker.filter(|_| {
-        app.settings
-            .editing
-            .as_ref()
-            .is_some_and(|(setting, _)| *setting == row.setting)
-    });
-    let reset = panel.filter(|_| picker.is_some()).map(|panel| panel.reset);
-    if let Some(rect) = reset {
-        widgets::reset_link(app, frame, rect, t!("settings-color-reset"), true, clip);
-    }
-    let error = app
-        .settings
-        .error
-        .as_ref()
-        .filter(|(key, _)| *key == row.setting);
-    if let Some((_, message)) = error {
-        let right = reset.map_or(field.x, |r| r.x);
-        let message = ellipsize(
-            frame,
-            message,
-            app.fonts.ui_small,
-            (right - end - 16.0).max(0.0),
-        );
-        ui_text_small(frame, app, end + 8.0, field, &message, p.error, clip);
-    }
+    widgets::ui_text_medium(frame, app, x, row.control, &name, p.text, clip);
 
-    let color = picker.map_or_else(|| app.theme_ink(dark, role), |picker| picker.color());
-    let hot = widgets::hovered_rect(app, field, clip, panel.map(|panel| panel.card));
-    let radius = RADIUS_ROW + 1.0;
-    frame.rect_clipped(field, widgets::pill_bg(p, hot), radius, clip);
-    let outline = icons::rounded_outline(field.x, field.y, field.w, field.h, radius);
-    if picker.is_some() || hot {
-        let color = if error.is_some() {
-            p.error
-        } else if picker.is_some() {
-            p.accent
-        } else {
-            p.text.alpha(0.14)
+    let (theme, selected) = app.theme_swatches(dark);
+    let mut tip = None;
+    for (i, hit) in palette_tiles(row.control).into_iter().enumerate() {
+        let sample = PaletteSample::ALL.get(i).copied();
+        let active = selected == sample;
+        let hot = widgets::hovered_rect(app, hit, clip, panel.map(|p| p.card));
+        let (cx, cy) = center(hit);
+        let side = (hit.w.min(hit.h) - 7.0).max(1.0);
+        let tile = Rect::new(cx - side * 0.5, cy - side * 0.5, side, side);
+        let colors = match sample {
+            Some(sample) => Some(sample.colors(dark).map_or(theme, |rgb| rgb.map(Color::hex))),
+            None if active => {
+                // Even with the other appearance active, show the actual custom colors.
+                let custom = app.scheme_palette(dark);
+                Some([custom.editor_bg, custom.text, custom.accent])
+            }
+            None => None,
         };
-        frame.stroke(&outline, 1.0, color, clip);
-    }
-    let area = clip.intersect(field);
-    let chip = Rect::new(field.x + 10.0, field.y + field.h / 2.0 - 8.0, 16.0, 16.0);
-    frame.rect_clipped(chip, color, 4.0, area);
-    frame.stroke(
-        &icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, 4.0),
-        1.0,
-        p.text.alpha(0.14),
-        area,
-    );
-    let text_x = chip.right() + 7.0;
-    if picker.is_some()
-        && let Some((setting, mut input)) = app.settings.editing.take()
-    {
-        let rect = Rect::new(
-            text_x,
-            field.y,
-            (field.right() - text_x - 7.0).max(0.0),
-            field.h,
+        let [paper, ink, _] = colors.unwrap_or([widgets::pill_bg(p, hot), p.text, p.accent]);
+        frame.rect_clipped(tile, paper, 5.0, clip);
+        let size = 12.0_f32.min(side * 0.56);
+        let w = frame.measure(FontKind::Ui, size, "Aa");
+        let content = Rect::new(
+            tile.x,
+            tile.y,
+            side,
+            if colors.is_some() { side - 4.0 } else { side },
         );
-        let caret = draw_bar_field(
-            app,
-            frame,
-            rect,
-            &mut input,
-            "#RRGGBB",
-            app.focus == Focus::Setting,
-        );
-        app.settings.editing = Some((setting, input));
-        return caret;
+        if let Some([_, _, accent]) = colors {
+            let edge = icons::rounded_outline(tile.x, tile.y, side, side, 5.0);
+            frame.stroke(&edge, 1.0, p.text.alpha(0.15), clip);
+            frame.rect_clipped(
+                Rect::new(cx - w * 0.5, tile.bottom() - 6.0, w, 2.5),
+                accent,
+                1.25,
+                clip,
+            );
+        }
+        if sample.is_some() {
+            label(
+                frame,
+                app,
+                size,
+                (cx - w * 0.5, content),
+                "Aa",
+                ink,
+                clip.intersect(tile),
+            );
+        } else {
+            icons::ui(
+                frame,
+                icons::UiIcon::Pencil,
+                center(content),
+                side.min(14.0),
+                ink,
+                clip.intersect(tile),
+            );
+        }
+        if active || hot {
+            let ring = tile.inset(-2.0, -2.0);
+            let edge = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 7.0);
+            frame.stroke(
+                &edge,
+                if active { 1.5 } else { 1.0 },
+                if active { p.accent } else { p.text_dim },
+                clip,
+            );
+        }
+        if hot && panel.is_none() {
+            let name = sample.map_or_else(
+                || t!("settings-theme-customize-palette"),
+                PaletteSample::label,
+            );
+            tip = Some((tile, name, false));
+        }
     }
-    label(
-        frame,
-        app,
-        app.fonts.ui,
-        (text_x, field),
-        &plinth_theme::format_hex_rgb(color),
-        p.text,
-        area,
-    );
-    None
+    if let Some(tip) = tip {
+        super::super::tooltip::draw_tip(app, frame, tip, 1.0);
+    }
 }
 
 /// A white-to-hue ramp under a transparent-to-black ramp gives the continuous HSV plane.
-pub(super) fn draw_picker(app: &App, frame: &mut Frame<'_>, panel: ColorPanel, clip: Rect) {
+pub(super) fn draw_picker(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    panel: ColorPanel,
+    clip: Rect,
+) -> Option<Rect> {
     use super::theme_studio::color_picker::draw_slider_knob;
     use crate::app::settings::theme_studio::meta::hsv_to_rgba;
     use plinth_render::{ColorStop, GradientShape::Linear};
-    let Some((Setting::ThemeColor { dark, role }, field)) = app.settings.editing.as_ref() else {
-        return;
+    let (Setting::ThemePalette { dark }, field) = app.settings.editing.as_ref()? else {
+        return None;
     };
-    let Some(picker) = app.settings.color_picker else {
-        return;
-    };
+    let picker = app.settings.color_picker?;
+    let role = picker.role;
     let p = &app.palette;
     let ColorPanel {
         card, plane, hue, ..
     } = panel;
     let pure = hsv_to_rgba(picker.h, 1.0, 1.0, 1.0);
     draw_card(frame, p, card, 13.0, p.popup_bg.alpha(1.0));
+    widgets::segmented_pills(
+        app,
+        frame,
+        panel.tabs,
+        &panel.roles(),
+        &ColorRole::ALL.map(ColorRole::label),
+        role as usize,
+        None,
+        None,
+        clip,
+    );
     frame.fill_gradient(
         plane,
         6.0,
@@ -381,4 +385,55 @@ pub(super) fn draw_picker(app: &App, frame: &mut Frame<'_>, panel: ColorPanel, c
             icons::check(frame, (x, y), side * 0.5, ink, clip);
         }
     }
+
+    let error = app.settings.error.as_ref().map(|(_, error)| error);
+    let field = panel.hex;
+    frame.rect_clipped(field, widgets::pill_bg(p, false), RADIUS_ROW, clip);
+    let edge = icons::rounded_outline(field.x, field.y, field.w, field.h, RADIUS_ROW);
+    frame.stroke(
+        &edge,
+        1.0,
+        if error.is_some() { p.error } else { p.accent },
+        clip,
+    );
+    let chip = Rect::new(field.x + 8.0, field.y + 6.0, 14.0, 14.0);
+    frame.rect_clipped(chip, picker.color(), 3.5, clip);
+    let edge = icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, 3.5);
+    frame.stroke(&edge, 1.0, p.text.alpha(0.15), clip);
+    widgets::reset_link(
+        app,
+        frame,
+        panel.reset,
+        t!("settings-color-reset"),
+        true,
+        clip,
+    );
+    if let Some(message) = error {
+        // Keep the reset button and both picker axes available when validation fails.
+        let bottom = Rect::new(
+            field.right() + 6.0,
+            field.y,
+            panel.reset.x - field.right() - 6.0,
+            field.h,
+        );
+        let message = ellipsize(frame, message, app.fonts.ui_small, bottom.w.max(0.0));
+        ui_text_small(frame, app, bottom.x, bottom, &message, p.error, clip);
+    }
+    let (setting, mut input) = app.settings.editing.take()?;
+    let rect = Rect::new(
+        chip.right() + 6.0,
+        field.y,
+        (field.right() - chip.right() - 10.0).max(0.0),
+        field.h,
+    );
+    let caret = draw_bar_field(
+        app,
+        frame,
+        rect,
+        &mut input,
+        "#RRGGBB",
+        app.focus == Focus::Setting,
+    );
+    app.settings.editing = Some((setting, input));
+    caret
 }

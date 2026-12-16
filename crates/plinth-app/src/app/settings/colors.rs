@@ -1,9 +1,18 @@
 //! Per-preset appearance overrides. Keep the installed theme and the other mode intact.
 use super::theme_studio::meta::{hsv_to_rgba, rgba_to_hsv};
 use super::*;
-use crate::layout::settings::themes::{ColorRole, PickerPart};
+use crate::layout::settings::themes::{ColorRole, PaletteSample, PickerPart};
 use plinth_render::Rect;
 use plinth_theme::{Palette, Rgba, format_hex_rgb, parse_hex_rgb};
+
+// None inherits this channel from the theme. All three channels commit or cancel together.
+type Inks = [Option<Rgba>; 3];
+
+fn sample_inks(sample: PaletteSample, dark: bool) -> Inks {
+    sample
+        .colors(dark)
+        .map_or([None; 3], |colors| colors.map(|rgb| Some(Rgba::hex(rgb))))
+}
 
 /// Keep HSV independently of the rounded HEX value. White, gray and black must
 /// preserve the selected hue until saturation or brightness is raised again.
@@ -12,17 +21,19 @@ pub(crate) struct Picker {
     pub h: f32,
     pub s: f32,
     pub v: f32,
-    preview: Option<Rgba>,
+    pub role: ColorRole,
+    inks: Inks,
 }
 
 impl Picker {
-    pub(super) fn new(color: Rgba) -> Self {
+    fn new(color: Rgba, role: ColorRole, inks: Inks) -> Self {
         let (h, s, v, _) = rgba_to_hsv(color);
         Self {
             h,
             s,
             v,
-            preview: None,
+            role,
+            inks,
         }
     }
 
@@ -45,11 +56,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn forget_theme_colors(&mut self, id: &str) {
         for dark in [false, true] {
-            for role in [
-                ColorRole::Background,
-                ColorRole::Foreground,
-                ColorRole::Accent,
-            ] {
+            for role in ColorRole::ALL {
                 self.config.theme_colors.remove(&key(id, dark, role));
             }
         }
@@ -70,32 +77,35 @@ impl App {
         }
     }
 
+    fn saved_inks(&self, id: &str, dark: bool) -> Inks {
+        if self.config.theme_colors.is_empty() {
+            return [None; 3];
+        }
+        ColorRole::ALL.map(|role| {
+            self.config
+                .theme_colors
+                .get(&key(id, dark, role))
+                .and_then(|hex| parse_hex_rgb(hex))
+        })
+    }
+
+    fn scheme_inks(&self, id: &str, dark: bool) -> Inks {
+        if let Some((Setting::ThemePalette { dark: editing }, _)) = &self.settings.editing
+            && *editing == dark
+            && let Some(picker) = self.settings.color_picker
+        {
+            return picker.inks;
+        }
+        self.saved_inks(id, dark)
+    }
+
     pub(in crate::app) fn palette_for_preset(&self, id: &str, mut p: Palette) -> Palette {
         if self.theme_preview.is_some() {
             return p;
         }
         let dark = p.dark;
-        let read = |role| {
-            if let Some(color) = self.settings.color_picker.and_then(|picker| picker.preview)
-                && self
-                    .settings
-                    .editing
-                    .as_ref()
-                    .is_some_and(|(setting, _)| *setting == Setting::ThemeColor { dark, role })
-            {
-                return Some(color);
-            }
-            if self.config.theme_colors.is_empty() {
-                return None;
-            }
-            self.config
-                .theme_colors
-                .get(&key(id, dark, role))
-                .and_then(|hex| parse_hex_rgb(hex))
-        };
-        let background = read(ColorRole::Background);
-        let foreground = read(ColorRole::Foreground);
-        let accent = read(ColorRole::Accent).or_else(|| self.configured_accent_color());
+        let [background, foreground, accent] = self.scheme_inks(id, dark);
+        let accent = accent.or_else(|| self.configured_accent_color());
         if let Some(bg) = background {
             let ink = Rgba::hex(if dark { 0xffffff } else { 0 });
             p.editor_bg = bg;
@@ -128,7 +138,7 @@ impl App {
         p
     }
 
-    fn scheme_palette(&self, dark: bool) -> Palette {
+    pub(crate) fn scheme_palette(&self, dark: bool) -> Palette {
         if self.palette.dark == dark {
             return self.palette.base;
         }
@@ -139,13 +149,53 @@ impl App {
         self.palette_for_preset(&theme.meta.id, variant.palette)
     }
 
-    pub(crate) fn theme_ink(&self, dark: bool, role: ColorRole) -> Rgba {
+    pub(crate) fn theme_swatches(&self, dark: bool) -> ([Rgba; 3], Option<PaletteSample>) {
+        let theme = self.preset_theme(dark);
+        let p = theme.variant(dark).expect("selected appearance").palette;
+        let inks = self.scheme_inks(&theme.meta.id, dark);
+        let selected = PaletteSample::ALL
+            .into_iter()
+            .find(|&sample| sample_inks(sample, dark) == inks);
+        (
+            [
+                p.editor_bg,
+                p.text,
+                self.configured_accent_color().unwrap_or(p.accent),
+            ],
+            selected,
+        )
+    }
+
+    pub(super) fn start_theme_palette(&mut self, dark: bool) -> String {
+        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let inks = self.saved_inks(&theme.meta.id, dark);
+        let accent = self.scheme_palette(dark).accent;
+        self.settings.color_picker = Some(Picker::new(accent, ColorRole::Accent, inks));
+        format_hex_rgb(accent)
+    }
+
+    pub(in crate::app) fn edit_theme_role(&mut self, role: ColorRole) {
+        let Some((Setting::ThemePalette { dark }, _)) = self.settings.editing else {
+            return;
+        };
+        let Some(picker) = self.settings.color_picker else {
+            return;
+        };
         let p = self.scheme_palette(dark);
-        match role {
+        let color = match role {
             ColorRole::Background => p.editor_bg,
             ColorRole::Foreground => p.text,
             ColorRole::Accent => p.accent,
+        };
+        self.settings.color_picker = Some(Picker::new(color, role, picker.inks));
+        if let Some((_, field)) = &mut self.settings.editing {
+            field.set_text(&format_hex_rgb(color));
+            field.select_all();
         }
+        self.settings.error = None;
+        self.focus = Focus::Setting;
+        self.reset_blink();
+        self.request_redraw();
     }
 
     fn checked_ink(&self, dark: bool, role: ColorRole, raw: &str) -> Result<Rgba, &'static str> {
@@ -184,17 +234,20 @@ impl App {
 
     /// Only update this window while dragging. The usual field commit publishes the final value.
     pub(in crate::app) fn preview_theme_ink(&mut self, typed: bool) {
-        let Some((setting @ Setting::ThemeColor { dark, role }, field)) =
+        let Some((setting @ Setting::ThemePalette { dark }, field)) =
             self.settings.editing.as_ref()
         else {
             return;
         };
-        let (setting, dark, role) = (*setting, *dark, *role);
-        let checked = self.checked_ink(dark, role, field.text());
+        let (setting, dark) = (*setting, *dark);
+        let Some(role) = self.settings.color_picker.map(|p| p.role) else {
+            return;
+        };
+        let checked = self.checked_ink(dark, role, field.text().trim());
         let Some(picker) = self.settings.color_picker.as_mut() else {
             return;
         };
-        if typed && let Some(color) = parse_hex_rgb(field.text()) {
+        if typed && let Some(color) = parse_hex_rgb(field.text().trim()) {
             let (h, s, v, _) = rgba_to_hsv(color);
             if s > 0.0 {
                 picker.h = h;
@@ -209,9 +262,9 @@ impl App {
             .err()
             .map(|message| (setting, (*message).to_owned()));
         if let Ok(color) = checked
-            && picker.preview != Some(color)
+            && picker.inks[role as usize] != Some(color)
         {
-            picker.preview = Some(color);
+            picker.inks[role as usize] = Some(color);
             if self.palette.dark == dark {
                 self.select_theme(dark);
             }
@@ -220,20 +273,17 @@ impl App {
     }
 
     pub(super) fn end_theme_picker(&mut self) {
-        if self
-            .settings
-            .color_picker
-            .take()
-            .is_some_and(|picker| picker.preview.is_some())
-        {
+        if self.settings.color_picker.take().is_some() {
             self.select_theme(self.palette.dark);
         }
     }
 
     /// A preset is a starting point. Leave the panel open for fine-tuning and Esc.
     pub(in crate::app) fn pick_theme_sample(&mut self, index: usize) {
-        let Some((Setting::ThemeColor { dark, role }, field)) = self.settings.editing.as_mut()
-        else {
+        let Some(role) = self.settings.color_picker.map(|p| p.role) else {
+            return;
+        };
+        let Some((Setting::ThemePalette { dark }, field)) = self.settings.editing.as_mut() else {
             return;
         };
         let Some(&rgb) = role.samples(*dark).get(index) else {
@@ -245,32 +295,47 @@ impl App {
     }
 
     pub(in crate::app) fn reset_theme_ink(&mut self) {
-        if let Some((Setting::ThemeColor { dark, role }, _)) = self.settings.editing {
-            self.commit_theme_color(dark, role, None);
+        if let Some(picker) = self.settings.color_picker.as_mut() {
+            let role = picker.role;
+            picker.inks[role as usize] = None;
+            self.select_theme(self.palette.dark);
+            self.edit_theme_role(role);
         }
     }
 
-    pub(super) fn commit_theme_color(&mut self, dark: bool, role: ColorRole, value: Option<&str>) {
-        let setting = Setting::ThemeColor { dark, role };
+    pub(in crate::app) fn select_palette_sample(&mut self, dark: bool, sample: PaletteSample) {
+        self.settings.selected = Setting::ThemePalette { dark };
+        self.store_theme_palette(dark, sample_inks(sample, dark));
+    }
+
+    pub(super) fn commit_theme_palette(&mut self, dark: bool) {
+        if let Some(picker) = self.settings.color_picker
+            && self.settings.error.is_none()
+        {
+            self.store_theme_palette(dark, picker.inks);
+        }
+    }
+
+    fn store_theme_palette(&mut self, dark: bool, inks: Inks) {
         let preset = self.themes.select(self.configured_theme(dark), dark);
-        let name = key(&preset.meta.id, dark, role);
-        if let Some(raw) = value {
-            let color = match self.checked_ink(dark, role, raw) {
-                Ok(color) => color,
-                Err(error) => {
-                    self.settings.error = Some((setting, error.to_owned()));
-                    self.request_redraw();
-                    return;
+        let id = &preset.meta.id;
+        let changed = self.saved_inks(id, dark) != inks;
+        if changed {
+            for (role, ink) in ColorRole::ALL.into_iter().zip(inks) {
+                let name = key(id, dark, role);
+                if let Some(color) = ink {
+                    self.config.theme_colors.insert(name, format_hex_rgb(color));
+                } else {
+                    self.config.theme_colors.remove(&name);
                 }
-            };
-            self.config.theme_colors.insert(name, format_hex_rgb(color));
-        } else {
-            self.config.theme_colors.remove(&name);
+            }
         }
         self.finish_setting_edit();
-        if self.palette.dark == dark {
-            self.apply_theme(self.theme_choice);
+        if changed {
+            if self.palette.dark == dark {
+                self.apply_theme(self.theme_choice);
+            }
+            self.save_config();
         }
-        self.save_config();
     }
 }

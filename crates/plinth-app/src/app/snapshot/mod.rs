@@ -459,6 +459,19 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
         }
         SettingsPart::StatusBarReset => layout.status_bar_reset.unwrap(),
+        SettingsPart::Field(s @ Setting::ThemePalette { .. }) => {
+            *crate::layout::settings::themes::palette_tiles(layout.row(s).unwrap().control)
+                .last()
+                .unwrap()
+        }
+        SettingsPart::PaletteSample { dark, sample } => {
+            use crate::layout::settings::themes::{PaletteSample, palette_tiles};
+            let row = layout.row(Setting::ThemePalette { dark }).unwrap();
+            palette_tiles(row.control)[PaletteSample::ALL
+                .iter()
+                .position(|&s| s == sample)
+                .unwrap()]
+        }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Agent && !layout.searching {
                 app.agent_layout(layout.body)
@@ -521,6 +534,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 PickerPart::Plane => picker.plane,
                 PickerPart::Hue => picker.hue,
                 PickerPart::Preset(index) => picker.swatches().nth(index).unwrap(),
+                PickerPart::Role(role) => picker.roles()[role as usize],
+                PickerPart::Hex => picker.hex,
                 PickerPart::Reset => picker.reset,
                 PickerPart::Body => picker.card,
             }
