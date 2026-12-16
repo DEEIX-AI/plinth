@@ -173,14 +173,25 @@ impl App {
         0
     }
 
+    pub(in crate::app) fn refresh_sidebar_entries(&mut self) {
+        self.panels.tree.motion = None;
+        self.refresh_library();
+        self.relayout();
+        self.clamp_tree_scroll();
+        if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
+            self.scroll_tree_to(row, false);
+        }
+    }
+
     pub(crate) fn place_notebook_sidebar(&mut self) {
         let notebook = self.notebook_sidebar();
+        let hidden = self.tree_hidden_entries();
         let (supported_only, excludes) = {
             let (s, e) = self.effective_file_filters();
             (s, e.to_vec())
         };
         if let Some(ws) = &mut self.editor.workspace {
-            ws.set_hide_dot_entries(notebook && !self.panels.sidebar.show_hidden_files);
+            ws.set_hidden_entries(hidden);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
             ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
             ws.set_sort_by_created(self.panels.sidebar.sort_by_created);
@@ -444,7 +455,7 @@ impl App {
         let Some(root) = self.library_root().map(Path::to_path_buf) else {
             return;
         };
-        let show_hidden = self.panels.sidebar.show_hidden_files;
+        let show_hidden = self.config.files_show_hidden == Some(true);
         let reverse = self.panels.sidebar.reverse_name_order;
         let pinned_notes = self
             .editor

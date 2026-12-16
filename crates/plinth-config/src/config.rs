@@ -409,6 +409,8 @@ pub struct Config {
     pub remember_recent_files: Option<bool>,
     /// 文件树可见性预设（全部文件 / 仅受支持格式 / 自定义排除规则）。
     pub files_visibility: Option<FileTreeVisibility>,
+    /// 文件树是否显示隐藏项。与格式筛选独立，默认关闭。
+    pub files_show_hidden: Option<bool>,
     /// 新建文档与默认保存使用的行尾风格（LF 或 CRLF）。
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。

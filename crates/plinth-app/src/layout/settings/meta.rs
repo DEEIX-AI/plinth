@@ -121,6 +121,7 @@ impl Setting {
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
+            Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
@@ -356,6 +357,7 @@ impl Setting {
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
+            Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
@@ -613,6 +615,7 @@ impl Setting {
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
+            | Setting::ShowHiddenFiles
             | Setting::MarkdownHideSyntax
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair

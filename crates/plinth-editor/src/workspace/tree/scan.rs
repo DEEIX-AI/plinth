@@ -48,7 +48,7 @@ impl DirScan {
     /// 通常在后台线程上调用。在不能等待读取的线程上调用时，读不了的目录不当作已不存在，
     /// 由 [`Workspace::apply_scan`] 记下，留待后台重读。
     pub fn run(self) -> DirListing {
-        let read = |dir: &Path| match list_dir(dir) {
+        let read = |dir: &Path| match ops::read_entries(dir, true) {
             Ok(fresh) => Read::Listed(fresh),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Read::Blocked,
             Err(error) if plinth_backend::fs::is_absent(&error) => Read::Absent,

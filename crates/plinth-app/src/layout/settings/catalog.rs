@@ -395,6 +395,8 @@ pub enum Setting {
     DefaultFileLocation,
     /// 文件树显示的文件范围。
     FilesVisibility,
+    /// 文件树显示隐藏项。
+    ShowHiddenFiles,
     /// 工作区排除匹配模式（逗号分隔）。
     FilesExclude,
     /// 自动换行。

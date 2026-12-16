@@ -425,6 +425,7 @@ impl SettingsPage {
                         Setting::FileTreeSortOrder,
                         Setting::FilesVisibility,
                         Setting::FilesExclude,
+                        Setting::ShowHiddenFiles,
                     ],
                 ),
                 group(

@@ -868,6 +868,7 @@ impl MenuCommand {
             MenuCommand::NewWindow => Action::NewWindow,
             MenuCommand::OpenFolder => Action::OpenFolder,
             MenuCommand::CloseFolder => Action::CloseFolder,
+            MenuCommand::NotebookShowHidden => Action::ToggleHiddenFiles,
             MenuCommand::Cut => Action::Cut,
             MenuCommand::Copy => Action::Copy,
             MenuCommand::Paste => Action::Paste,

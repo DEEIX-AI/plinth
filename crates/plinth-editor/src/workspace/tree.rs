@@ -150,8 +150,7 @@ pub struct Workspace {
     segment: Option<PathBuf>,
     /// 是否把连续的单子目录合并显示为一行。
     compact: bool,
-    /// Hide dot-prefixed entries in the notebook tree without changing the filesystem.
-    hide_dot_entries: bool,
+    hidden_entries: HiddenEntries,
     supported_only: bool,
     excludes: Excludes,
     reverse_name_order: bool,
@@ -197,7 +196,7 @@ pub const EXPAND_DIRS: usize = 1000;
 /// 递归展开最多查看的目录项数（个，经验值）：放着大量文件的目录不拖慢界面。
 const EXPAND_ENTRIES: usize = 50_000;
 
-/// 文件树中不显示的目录和文件名（按名字精确匹配），快速打开的文件索引同样跳过。
+/// 文件树默认不显示的系统项。快速打开和搜索始终跳过这些名字。
 pub(crate) const HIDDEN: &[&str] = &[
     ".git",
     ".svn",
@@ -208,6 +207,37 @@ pub(crate) const HIDDEN: &[&str] = &[
     ".mypy_cache",
     ".pytest_cache",
 ];
+
+/// 仅控制文件树。搜索索引和其他文件列表不继承显示系统目录的选择。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HiddenEntries {
+    /// 隐藏点文件和系统项。
+    Hide,
+    /// 允许普通点文件，仍过滤系统项。
+    DotFiles,
+    /// 允许所有文件名，包括系统目录。
+    All,
+}
+
+impl HiddenEntries {
+    pub(super) fn hides(self, name: &str) -> bool {
+        self != Self::All
+            && (HIDDEN.contains(&name) || (self == Self::Hide && name.starts_with('.')))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tree_walker(self, dir: &Path) -> WalkBuilder {
+        if self == Self::All {
+            let mut walk = WalkBuilder::new(dir);
+            walk.standard_filters(false).follow_links(false);
+            walk
+        } else {
+            let mut walk = walker(dir);
+            walk.hidden(self == Self::Hide);
+            walk
+        }
+    }
+}
 
 /// 返回遍历工作区目录的配置，快速打开的文件索引和全局搜索共用，两者看到的文件相同。
 ///
@@ -288,7 +318,7 @@ impl Workspace {
             anchor: None,
             segment: None,
             compact: true,
-            hide_dot_entries: false,
+            hidden_entries: HiddenEntries::DotFiles,
             supported_only: false,
             excludes: Excludes::default(),
             reverse_name_order: false,
@@ -306,10 +336,10 @@ impl Workspace {
         Ok(workspace)
     }
 
-    /// Choose whether the file tree includes dot-prefixed files and directories.
-    pub fn set_hide_dot_entries(&mut self, hide: bool) {
-        if self.hide_dot_entries != hide {
-            self.hide_dot_entries = hide;
+    /// 使用已缓存的目录内容切换隐藏项，不重新扫描工作区。
+    pub fn set_hidden_entries(&mut self, mode: HiddenEntries) {
+        if self.hidden_entries != mode {
+            self.hidden_entries = mode;
             self.rebuild();
         }
     }
@@ -548,7 +578,8 @@ impl Workspace {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let listed = path.parent().is_some_and(|parent| {
-                walker(parent)
+                self.hidden_entries
+                    .tree_walker(parent)
                     .max_depth(Some(1))
                     .build()
                     .filter_map(Result::ok)
@@ -583,10 +614,7 @@ impl Workspace {
                 self.expanded.extend(found);
                 return limited;
             }
-            let mut walk = walker(dir);
-            if self.hide_dot_entries {
-                walk.hidden(true);
-            }
+            let mut walk = self.hidden_entries.tree_walker(dir);
             walk.sort_by_file_name(|a, b| a.cmp(b));
             for item in walk.build().filter_map(Result::ok) {
                 if *entries_left == 0 {
@@ -623,7 +651,7 @@ impl Workspace {
                     let Some(name) = item.name.to_str() else {
                         continue;
                     };
-                    if HIDDEN.contains(&name) || (self.hide_dot_entries && name.starts_with('.')) {
+                    if self.hidden_entries.hides(name) {
                         continue;
                     }
                     if item.kind.is_dir() {
@@ -670,11 +698,10 @@ impl Workspace {
         let Ok(relative) = path.strip_prefix(&folder) else {
             return;
         };
-        if self.hide_dot_entries
-            && relative
-                .components()
-                .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
-        {
+        if relative.components().any(|part| {
+            self.hidden_entries
+                .hides(&part.as_os_str().to_string_lossy())
+        }) {
             return;
         }
         // 文件夹自己的一行收起着时先展开。
@@ -1039,7 +1066,7 @@ impl Workspace {
     fn entry_visible(&self, entry: &DirEntry) -> bool {
         super::visibility::visible_entry(
             entry,
-            self.hide_dot_entries,
+            self.hidden_entries,
             self.supported_only,
             &self.excludes,
             &self.root,
@@ -1081,7 +1108,7 @@ impl Workspace {
                 visible: &|entry| {
                     super::visibility::visible_entry(
                         entry,
-                        self.hide_dot_entries,
+                        self.hidden_entries,
                         self.supported_only,
                         &self.excludes,
                         &self.root,
@@ -1125,7 +1152,7 @@ fn cached_children(
     if let Some(children) = cache.get(dir) {
         return Rc::clone(children);
     }
-    let children: Rc<[DirEntry]> = match list_dir(dir) {
+    let children: Rc<[DirEntry]> = match ops::read_entries(dir, true) {
         Ok(children) => children.into(),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
             missing.want(dir.to_path_buf());

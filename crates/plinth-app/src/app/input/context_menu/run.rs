@@ -615,8 +615,10 @@ impl App {
             },
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
+                MenuCommand::NotebookShowHidden => {
+                    self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
+                }
                 MenuCommand::NotebookNameOrder(_)
-                | MenuCommand::NotebookShowHidden
                 | MenuCommand::TreeModifiedOrder
                 | MenuCommand::TreeCreatedOrder
                 | MenuCommand::TreeManualOrder => {
@@ -641,22 +643,15 @@ impl App {
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        MenuCommand::TreeManualOrder => {
+                        _ => {
                             self.panels.sidebar.manual_sort = true;
                             self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        _ => self.panels.sidebar.show_hidden_files ^= true,
                     }
-                    self.panels.tree.motion = None;
-                    self.refresh_library();
-                    self.relayout();
-                    self.clamp_tree_scroll();
-                    if let Some(row) = self.editor.workspace.as_ref().and_then(|ws| ws.selected) {
-                        self.scroll_tree_to(row, false);
-                    }
+                    self.refresh_sidebar_entries();
                 }
                 _ => {
                     if let Some(tool) = tree_tool_of(command) {

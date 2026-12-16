@@ -911,6 +911,7 @@ settings-files-visibility-desc = “支持的格式”和“自定义”都会�
 settings-files-visibility-all = 全部
 settings-files-visibility-supported = 支持的格式
 settings-files-visibility-custom = 自定义
+settings-files-show-hidden-desc = 显示 .env 等隐藏项。选择“全部”时也显示 .git 等系统目录
 settings-files-exclude = 排除规则
 settings-files-exclude-desc = 用逗号分隔文件或目录规则，例如 target, *.log
 settings-files-exclude-paused = 选择“全部”时，规则会保留但不生效

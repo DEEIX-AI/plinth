@@ -335,6 +335,11 @@
           "description": "Remember recently opened files and workspaces. 记住最近打开的文件与工作区。",
           "type": "boolean"
         },
+        "showHidden": {
+          "default": false,
+          "description": "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
+          "type": "boolean"
+        },
         "sortOrder": {
           "default": "name-asc",
           "description": "File tree sorting order: name-asc, name-desc, modified-desc, or created-desc. 文件树排序方式。",

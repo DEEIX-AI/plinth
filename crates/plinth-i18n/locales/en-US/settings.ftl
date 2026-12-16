@@ -915,6 +915,7 @@ settings-files-visibility-desc = Supported and Custom both apply exclude pattern
 settings-files-visibility-all = All
 settings-files-visibility-supported = Supported
 settings-files-visibility-custom = Custom
+settings-files-show-hidden-desc = Show hidden items like .env. Choose “All” to also show system folders like .git
 settings-files-exclude = Exclude Patterns
 settings-files-exclude-desc = Comma-separated glob patterns hidden from the tree and search
 settings-files-exclude-paused = Patterns are saved but inactive when “All” is selected

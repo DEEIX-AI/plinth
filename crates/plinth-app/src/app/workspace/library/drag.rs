@@ -416,7 +416,8 @@ impl App {
             if let Some(p) = preview {
                 p.count += 1;
             } else {
-                *preview = folder_preview(&root, &into, self.panels.sidebar.show_hidden_files);
+                *preview =
+                    folder_preview(&root, &into, self.config.files_show_hidden == Some(true));
             }
         }
         self.move_entries(&[from], &into);

@@ -553,6 +553,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&FileTreeVisibility::ALL, FileTreeVisibility::name),
                     "File tree visibility filter: all, supported, or custom. 文件树显示范围。",
                 ),
+                b(
+                    "showHidden",
+                    false,
+                    "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
+                ),
                 e(
                     "eol",
                     Some(DefaultEol::Lf.name()),

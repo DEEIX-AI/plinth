@@ -222,6 +222,12 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     row(Settings, Global, &["cmd+,"], &["ctrl+,"]),
     row(ToggleSidebar, Global, &["cmd+\\"], &["ctrl+\\"]),
     row(ShowFiles, Global, &["shift+cmd+e"], &["ctrl+shift+e"]),
+    row(
+        ToggleHiddenFiles,
+        Global,
+        &["shift+cmd+."],
+        &["ctrl+shift+."],
+    ),
     row(ShowOutline, Global, &["alt+cmd+l"], &["ctrl+alt+l"]),
     row(IncreaseFontSize, Global, &["cmd+="], &["ctrl+="]),
     row(DecreaseFontSize, Global, &["cmd+-"], &["ctrl+-"]),

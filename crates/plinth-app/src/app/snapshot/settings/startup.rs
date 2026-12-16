@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn hidden_files_switch_menu_and_shortcut_share_state_without_changing_filters() {
+    use crate::keymap::{Action, Context};
+    use plinth_config::FileTreeVisibility;
+    let dir = search_folder("settings-hidden-files");
+    for name in [".git", ".idea", ".notes"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    std::fs::write(dir.join(".env"), "").unwrap();
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.files_exclude = vec![".notes".into()];
+    app.relayout();
+    let has = |app: &App, name: &str| {
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|row| row.name == name)
+    };
+    let action = Action::ToggleHiddenFiles;
+    let command = MenuCommand::NotebookShowHidden;
+    assert!(!has(&app, ".env") && !has(&app, ".git"));
+    let stroke = command.shortcut(Context::Tree).unwrap();
+    assert!(app.on_shortcut(stroke));
+    assert!(app.menu_checked(command) && app.desktop_menu_state(action).checked);
+    assert!(has(&app, ".env") && !has(&app, ".git") && !has(&app, ".notes"));
+    assert_eq!(app.config.files_visibility, None);
+    app.open_context_menu(MenuTarget::TreeTools, (20.0, 30.0));
+    app.run_menu_command(command);
+    assert_eq!(app.config.files_show_hidden, Some(false));
+    assert!(!has(&app, ".env"));
+
+    app.open_settings_page(Some(SettingsPage::Workspace));
+    app.set_files_visibility(FileTreeVisibility::All);
+    assert!(!has(&app, ".git") && !has(&app, ".notes"));
+    let setting = Setting::ShowHiddenFiles;
+    app.settings_scroll_setting_into_view(setting);
+    click_part(&mut app, SettingsPart::Switch(setting));
+    assert!(app.switch_on(setting) && app.menu_checked(command));
+    for name in [".env", ".git", ".idea", ".notes"] {
+        assert!(has(&app, name), "{name}");
+    }
+    app.set_files_visibility(FileTreeVisibility::Custom);
+    assert!(has(&app, ".env") && !has(&app, ".git") && !has(&app, ".notes"));
+    assert_eq!(app.config.files_exclude, [".notes"]);
+    assert_eq!(app.config.files_show_hidden, Some(true));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     use plinth_config::{DefaultEol, FileTreeVisibility};
     use plinth_core::text::LineEnding;

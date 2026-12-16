@@ -179,6 +179,7 @@ impl Config {
             },
         },
         bool_field!("rememberRecent", remember_recent_files),
+        bool_field!("showHidden", files_show_hidden),
         enum_field!(
             "visibility",
             files_visibility,

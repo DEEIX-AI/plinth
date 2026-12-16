@@ -999,7 +999,7 @@ impl App {
             return self.panels.sidebar.manual_sort;
         }
         if command == MenuCommand::NotebookShowHidden {
-            return self.panels.sidebar.show_hidden_files;
+            return self.switch_on(crate::layout::Setting::ShowHiddenFiles);
         }
         if let Some(MenuTarget::NoteProperty(menu)) =
             self.overlays.context_menu.as_ref().map(|m| &m.target)

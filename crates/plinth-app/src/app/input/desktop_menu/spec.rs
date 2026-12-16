@@ -664,6 +664,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         Divider,
         ToggleSidebar.into(),
         ShowFiles.into(),
+        ToggleHiddenFiles.into(),
         ShowOutline.into(),
         ToggleStatusBar.into(),
         Divider,

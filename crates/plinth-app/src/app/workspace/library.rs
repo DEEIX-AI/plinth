@@ -760,7 +760,7 @@ impl App {
             None
         };
         ListingOptions {
-            show_hidden: self.panels.sidebar.show_hidden_files,
+            show_hidden: self.config.files_show_hidden == Some(true),
             reverse: self.panels.sidebar.reverse_name_order,
             manual,
         }

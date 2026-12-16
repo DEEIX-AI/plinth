@@ -3,6 +3,22 @@
 use super::*;
 
 impl App {
+    /// “全部”仅解除格式与规则筛选。只有再开启显示隐藏文件，文件树才展示系统项。
+    pub(in crate::app) fn tree_hidden_entries(&self) -> plinth_editor::HiddenEntries {
+        use plinth_editor::HiddenEntries;
+        if self.config.files_show_hidden == Some(true) {
+            if self.config.files_visibility == Some(plinth_config::FileTreeVisibility::All) {
+                HiddenEntries::All
+            } else {
+                HiddenEntries::DotFiles
+            }
+        } else if self.notebook_sidebar() {
+            HiddenEntries::Hide
+        } else {
+            HiddenEntries::DotFiles
+        }
+    }
+
     /// 返回当前工作区应启用的（仅显示受支持文件，自定义排除列表）。
     pub(crate) fn effective_file_filters(&self) -> (bool, &[String]) {
         match self.config.files_visibility {
@@ -18,9 +34,11 @@ impl App {
 
     /// 把当前的 `files.visibility` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
     pub(in crate::app) fn apply_file_filters(&mut self) {
+        let hidden = self.tree_hidden_entries();
         let (supported_only, excludes) = self.effective_file_filters();
         let excludes = excludes.to_vec();
         if let Some(ws) = &mut self.editor.workspace {
+            ws.set_hidden_entries(hidden);
             ws.set_supported_only(supported_only);
             ws.set_excludes(&excludes);
         }
@@ -447,6 +465,7 @@ impl App {
             Setting::StatusBarShowSelection => self.status_bar_show_selection(),
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
+            Setting::ShowHiddenFiles => self.config.files_show_hidden == Some(true),
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
@@ -598,6 +617,10 @@ impl App {
             Setting::StatusBarAutoFade => self.config.status_bar_auto_fade = Some(on),
             Setting::HideMarkdownExt => {
                 self.config.ui_hide_markdown_extension = Some(on);
+            }
+            Setting::ShowHiddenFiles => {
+                self.config.files_show_hidden = Some(on);
+                self.refresh_sidebar_entries();
             }
             Setting::UiAnimations => self.config.ui_animations = Some(on),
             Setting::Motion(effect) => {
