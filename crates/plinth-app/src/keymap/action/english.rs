@@ -19,7 +19,6 @@ impl Action {
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewFile => "New File",
-            NewFromTemplate => "New from Template",
             NewWindow => "New Window",
             OpenFile => "Open",
             OpenFolder => "Open Folder",

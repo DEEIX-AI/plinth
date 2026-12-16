@@ -10,6 +10,44 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 #[test]
+fn recent_file_path_line_opens_the_same_entry_as_its_title() {
+    use crate::app::workspace::picker::picker_parts;
+    let (mut app, root) = note_app("recent-file-rows");
+    app.config.ui_animations = Some(false);
+    let tea = root.join("Recipes/茶.md");
+    let mint = root.join("薄荷.md");
+    app.state.recent.clear();
+    app.state.recent_files = vec![tea.clone(), mint.clone()];
+    app.run_action(Action::OpenRecent);
+    shoot(&mut app, "recent-items");
+    let parents = app.recent_parents(&app.state.recent_files);
+    assert_eq!(parents[0].text, "Notebook › Recipes");
+    assert_eq!(parents[1].text, "Notebook");
+    let parts = picker_parts(&app, app.picker_rect());
+    let first = parts.row(0, 0.0);
+    assert!(first.h >= 34.0);
+    assert!(parts.list.h >= 2.0 * first.h);
+    click(&mut app, (first.x + 64.0, first.bottom() - 9.0));
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&tea));
+
+    app.open_path(&mint);
+    app.open_recent_files();
+    shoot(&mut app, "recent-workspace");
+    let parts = picker_parts(&app, app.picker_rect());
+    let picker = &app.overlays.picker;
+    let index = picker
+        .hits
+        .iter()
+        .position(|&i| picker.index.absolute(i).as_ref() == Some(&tea))
+        .unwrap();
+    let row = parts.row(index, 0.0);
+    assert!(row.h >= 34.0);
+    click(&mut app, (row.x + 64.0, row.bottom() - 9.0));
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&tea));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn recent_folders_are_listed_filtered_and_opened_from_the_keyboard() {
     let alpha = search_folder("recent-alpha");
     let bravo = sample_folder("recent-bravo");

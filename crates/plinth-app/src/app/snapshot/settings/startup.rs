@@ -123,7 +123,7 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
 }
 
 #[test]
-fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
+fn settings_reorganized_pages_toggles_subpage_and_recent_files() {
     use plinth_config::WordCountUnit;
 
     let dir = search_folder("settings-ia-toggles");
@@ -143,16 +143,7 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
     app.run_menu_command(MenuCommand::WordCountUnit(1));
     assert_eq!(app.word_count_unit(), WordCountUnit::Characters);
 
-    // 2. Activating TemplatesFolder creates `<root>/templates` when absent.
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        app.settings_show_page(SettingsPage::Files);
-        app.settings.selected = Setting::TemplatesFolder;
-        app.settings_activate();
-        assert!(dir.join("templates").is_dir());
-    }
-
-    // 3. ClearRecentFiles clears recent history when non-empty.
+    // 2. ClearRecentFiles clears recent history when non-empty.
     app.state.recent.push(dir.clone());
     app.settings_show_page(SettingsPage::Files);
     assert!(
@@ -169,7 +160,7 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
             .enabled
     );
 
-    // 4. DefaultFileName + suggested_markdown_stem drives untitled save_as_name.
+    // 3. DefaultFileName + suggested_markdown_stem drives untitled save_as_name.
     use crate::app::workspace::files::suggested_markdown_stem;
     assert_eq!(
         suggested_markdown_stem("---\ntitle: \"Project Plan: v1/v2\"\n---\n# Ignored\n").as_deref(),

@@ -270,7 +270,7 @@ impl App {
         if selected.is_empty() {
             return;
         }
-        self.new_file_from_template(&selected);
+        self.new_file_with_text(&selected);
     }
 
     /// 选中的各行（首行、末行）；只有光标、没有选区时另给出光标在行中的位置（字节偏移）。

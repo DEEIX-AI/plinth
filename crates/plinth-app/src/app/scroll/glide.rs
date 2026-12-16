@@ -159,7 +159,9 @@ impl App {
     /// 返回区域 `target` 一行的高度（逻辑像素），用于换算过渡的最小距离。
     fn pane_row(&self, target: ScrollTarget) -> f32 {
         match target {
-            ScrollTarget::Picker => PICKER_ROW,
+            ScrollTarget::Picker => {
+                crate::app::workspace::picker::picker_parts(self, self.picker_rect()).row_height
+            }
             ScrollTarget::Markdown | ScrollTarget::Pdf => self.fonts.line_height,
             _ => TREE_ROW,
         }

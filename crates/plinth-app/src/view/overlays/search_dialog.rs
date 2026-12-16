@@ -3,7 +3,7 @@
 
 use plinth_i18n::t;
 
-use super::picker_rows::{draw_location_row, draw_picker_badge};
+use super::picker_rows::{draw_indexed_file_label, draw_location_row, draw_picker_badge};
 use super::*;
 use crate::app::{Focus, PickerPart, Recent};
 use crate::layout::{FOLDER_POPOVER_HEADER_H, FOLDER_POPOVER_ROW_H, PickerParts};
@@ -422,10 +422,7 @@ fn draw_file_hit_row(
     let Some(file) = app.overlays.picker.index.file(file_index) else {
         return;
     };
-    let (dir, raw_name) = match file.path.rsplit_once('/') {
-        Some((dir, name)) => (dir, name),
-        None => ("", file.path),
-    };
+    let raw_name = file.path.rsplit('/').next().unwrap_or(file.path);
     let title = display_note_title(raw_name);
     let abs = app.overlays.picker.index.absolute(file_index);
     let is_current = active_path.is_some() && abs.as_deref() == active_path;
@@ -470,52 +467,9 @@ fn draw_file_hit_row(
         right -= 10.0;
     }
 
-    let matched = app.picker_matched(row_index);
-    let dir_len = file
-        .path
-        .chars()
-        .count()
-        .saturating_sub(raw_name.chars().count());
-    let title_chars = title.chars().count();
-    let in_title: Vec<usize> = matched
-        .iter()
-        .filter_map(|&c| c.checked_sub(dir_len))
-        .filter(|&c| c < title_chars)
-        .collect();
-
-    let title_x = row.x + TEXT_OFFSET;
-    let title_max = (right - title_x).max(0.0);
-    let shown_title = ellipsize(frame, title, app.fonts.ui, title_max);
-    let title_end = if shown_title == title {
-        marked_label(
-            frame,
-            app,
-            app.fonts.ui,
-            (title_x, row),
-            &shown_title,
-            &in_title,
-            p.text,
-            clip,
-        )
-    } else {
-        ui_text(frame, app, title_x, row, &shown_title, p.text, clip)
-    };
-
-    let snippet = app.overlays.picker.body_snippets.get(&file_index);
-    let meta = match (dir.is_empty(), snippet) {
-        (true, None) => None,
-        (false, None) => Some(format!("— {}", dir.replace('/', " / "))),
-        (true, Some(snip)) => Some(format!("· {snip}")),
-        (false, Some(snip)) => Some(format!("— {} · {snip}", dir.replace('/', " / "))),
-    };
-    if let Some(meta) = meta {
-        let meta_x = title_end + 8.0;
-        let room = (right - meta_x).max(0.0);
-        if room > 28.0 {
-            let shown = ellipsize(frame, &meta, app.fonts.ui_small, room);
-            ui_text_small(frame, app, meta_x, row, &shown, p.text_dim, clip);
-        }
-    }
+    let x = row.x + TEXT_OFFSET;
+    let label = Rect::new(x, row.y, (right - x).max(0.0), row.h);
+    draw_indexed_file_label(app, frame, label, row_index, file.path, title, clip);
 }
 
 fn display_note_title(filename: &str) -> &str {

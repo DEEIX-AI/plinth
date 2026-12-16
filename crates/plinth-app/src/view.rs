@@ -744,6 +744,7 @@ fn draw_card_outline(
         return;
     }
     let r = radius.min(card.w * 0.5).min(card.h * 0.5);
+    let left_edge = |top| Stroke::Line(card.x - 0.5, top, card.x - 0.5, card.bottom() - r);
     let bottom_shapes = [
         Stroke::Arc(card.x + r, card.bottom() - r, r + 0.5, FRAC_PI_2, PI),
         Stroke::Line(
@@ -758,6 +759,7 @@ fn draw_card_outline(
 
     let Some(jt) = joined else {
         let rest = [
+            left_edge(card.y + r),
             Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
             Stroke::Line(card.x + r, card.y - 0.5, card.right() - r, card.y - 0.5),
             Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
@@ -779,14 +781,13 @@ fn draw_card_outline(
     let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
     let side_bottom = (card.y - fr).max(tab.y + tr);
 
-    if !flush_left {
-        let mut left_shapes = vec![Stroke::Arc(
-            card.x + r,
-            card.y + r,
-            r + 0.5,
-            -PI,
-            -FRAC_PI_2,
-        )];
+    if flush_left {
+        frame.stroke(&[left_edge(tab.y + tr)], 1.0, border, clip);
+    } else {
+        let mut left_shapes = vec![
+            left_edge(card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+        ];
         let x0 = card.x + r;
         let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
         if x1 > x0 {

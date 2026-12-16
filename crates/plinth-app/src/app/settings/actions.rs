@@ -100,11 +100,6 @@ impl App {
                 normal(t!("settings-discarded-drafts-folder-btn"), true)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => normal(
-                t!("settings-templates-folder-btn"),
-                self.editor.root().is_some(),
-            ),
-            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
             Setting::CleanUnusedImages => {
                 let has_scope = self.editor.root().is_some()
@@ -307,12 +302,6 @@ impl App {
             Setting::DiscardedDraftsFolder => {
                 self.settings.selected = setting;
                 self.open_discarded_drafts_dir();
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::TemplatesFolder => {
-                self.settings.selected = setting;
-                self.open_templates_dir();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

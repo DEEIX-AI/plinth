@@ -863,8 +863,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按纯 `.md` 模板内容新建未命名笔记。
-    pub(in crate::app) fn new_file_from_template(&mut self, content: &str) {
+    /// 用选区或拖入的文本新建未命名笔记。
+    pub(in crate::app) fn new_file_with_text(&mut self, content: &str) {
         self.auto_save_active();
         let replaceable = self
             .writing_workspace()

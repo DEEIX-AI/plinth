@@ -16,6 +16,15 @@ pub(super) mod top_bar;
 pub(in crate::view) use super::controls::list::retracting_color;
 pub(in crate::view) use super::controls::{over, segment_colors};
 
+/// 两行共用同一个左边界和可用宽度，避免长标题把路径挤出列表。
+pub(in crate::view) fn location_lines(row: Rect) -> (Rect, Rect) {
+    let mid = center(row).1 + 1.0;
+    (
+        Rect::new(row.x, mid - 17.0, row.w, 17.0),
+        Rect::new(row.x, mid, row.w, 15.0),
+    )
+}
+
 /// 开始页、单文件侧栏和快速打开共用标题与父目录的排列方式。
 pub(in crate::view) fn draw_location_label(
     app: &App,
@@ -30,9 +39,7 @@ pub(in crate::view) fn draw_location_label(
         ui_text(frame, app, row.x, row, &title, app.palette.text, clip);
         return;
     };
-    let mid = center(row).1 + 1.0;
-    let top = Rect::new(row.x, mid - 17.0, row.w, 17.0);
-    let bottom = Rect::new(row.x, mid, row.w, 15.0);
+    let (top, bottom) = location_lines(row);
     let location = app.workspace_path_label(parent);
     let location = ellipsize(frame, &location, app.fonts.ui_small, row.w);
     ui_text(frame, app, row.x, top, &title, app.palette.text, clip);

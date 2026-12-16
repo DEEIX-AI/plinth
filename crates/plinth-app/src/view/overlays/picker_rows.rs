@@ -1,4 +1,4 @@
-//! 专用快速选择器（语言、主题、本地版本历史、模板）列表行绘制。
+//! 专用快速选择器（语言、主题、本地版本历史）列表行绘制。
 
 use super::*;
 
@@ -195,76 +195,6 @@ pub(super) fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &
     }
 }
 
-/// 绘制「从模板新建…」选择器列表：模板标题，以及右侧来源标签。
-pub(super) fn draw_template_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
-    let p = &app.palette;
-    let list = parts.list;
-    if app.overlays.picker.hits.is_empty() {
-        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("workspace-template-picker-empty");
-        ui_text(
-            frame,
-            app,
-            list.x + PICKER_TEXT_X,
-            row,
-            message,
-            p.text_dim,
-            list,
-        );
-        return;
-    }
-
-    let scroll = drawn_scroll(app.overlays.picker.scroll);
-    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(entry) = app
-            .overlays
-            .picker
-            .hits
-            .get(i)
-            .and_then(|&idx| app.overlays.picker.template_entries().get(idx))
-        else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-
-        let (in_title, in_source) = app.template_picker_matched(i);
-        let source_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.source);
-        let right = row.right() - 14.0 - source_w;
-        marked_label(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (right, row),
-            &entry.source,
-            &in_source,
-            p.text_dim,
-            clip,
-        );
-
-        let room = (right - (row.x + PICKER_TEXT_X) - 10.0).max(0.0);
-        if room > 20.0 {
-            let shown = ellipsize(frame, &entry.title, app.fonts.ui, room);
-            let marked = if shown.len() == entry.title.len() {
-                in_title
-            } else {
-                Vec::new()
-            };
-            marked_label(
-                frame,
-                app,
-                app.fonts.ui,
-                (row.x + PICKER_TEXT_X, row),
-                &shown,
-                &marked,
-                p.text,
-                clip,
-            );
-        }
-    }
-}
-
 pub(super) fn draw_picker_badge(
     frame: &mut Frame<'_>,
     app: &App,
@@ -336,32 +266,10 @@ pub(super) fn draw_quick_open_rows(app: &mut App, frame: &mut Frame<'_>, parts: 
         let Some(file) = app.overlays.picker.index.file(index) else {
             continue;
         };
-        let (dir, name) = match file.path.rsplit_once('/') {
-            Some((dir, name)) => (dir, name),
-            None => ("", file.path),
-        };
-        draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
-
-        let matched = app.picker_matched(i);
-        let dir_len = file
-            .path
-            .chars()
-            .count()
-            .saturating_sub(name.chars().count());
-        let in_name: Vec<usize> = matched
-            .iter()
-            .filter_map(|&c| c.checked_sub(dir_len))
-            .collect();
-        let x = marked_label(
-            frame,
-            app,
-            app.fonts.ui,
-            (row.x + PICKER_TEXT_X, row),
-            name,
-            &in_name,
-            p.text,
-            clip,
-        );
+        let name = file.path.rsplit('/').next().unwrap_or(file.path);
+        icons::with_emphasized(app.overlays.picker.selected == i, || {
+            draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
+        });
         if i == 0 || i == recent {
             let label = if i < recent {
                 t!("workspace-picker-recently-opened")
@@ -372,27 +280,9 @@ pub(super) fn draw_quick_open_rows(app: &mut App, frame: &mut Frame<'_>, parts: 
             ui_text_small(frame, app, right, row, label, p.text_dim, clip);
             right -= 10.0;
         }
-        if !dir.is_empty() {
-            let room = (right - x - 8.0).max(0.0);
-            if room > 20.0 {
-                let shown = ellipsize(frame, dir, app.fonts.ui_small, room);
-                let in_dir: Vec<usize> = if shown.len() == dir.len() {
-                    matched.iter().copied().filter(|&c| c < dir_len).collect()
-                } else {
-                    Vec::new()
-                };
-                marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui_small,
-                    (x + 8.0, row),
-                    &shown,
-                    &in_dir,
-                    p.text_muted,
-                    clip,
-                );
-            }
-        }
+        let x = row.x + PICKER_TEXT_X;
+        let label = Rect::new(x, row.y, (right - x).max(0.0), row.h);
+        draw_indexed_file_label(app, frame, label, i, file.path, name, clip);
     }
     if let Some((track, content)) = app.picker_scrollbar() {
         super::super::draw_scrollbar(
@@ -405,6 +295,80 @@ pub(super) fn draw_quick_open_rows(app: &mut App, frame: &mut Frame<'_>, parts: 
             content,
         );
     }
+}
+
+/// 两种快速打开面板共用同一套标题、路径和命中标记。索引中的字符位置以相对路径为准。
+pub(super) fn draw_indexed_file_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    label: Rect,
+    row_index: usize,
+    relative: &str,
+    title: &str,
+    clip: Rect,
+) {
+    let (top, bottom) = crate::view::workspace::location_lines(label);
+    let matched = app.picker_matched(row_index);
+    let dir = relative
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or_default();
+    let title_start = dir.chars().count() + usize::from(!dir.is_empty());
+    let shown = ellipsize(frame, title, app.fonts.ui, label.w);
+    let mut marks = Vec::new();
+    if shown == title {
+        marks.extend(matched.iter().filter_map(|c| c.checked_sub(title_start)));
+    }
+    marked_label(
+        frame,
+        app,
+        app.fonts.ui,
+        (label.x, top),
+        &shown,
+        &marks,
+        app.palette.text,
+        clip,
+    );
+
+    marks.clear();
+    let mut path = app.workspace_display_name().unwrap_or_default();
+    if !dir.is_empty() {
+        if !path.is_empty() {
+            path.push_str(" › ");
+        }
+        // 路径分隔符从一个字符变为三个，目录中的命中也要随之平移。
+        let mut offset = path.chars().count();
+        for (i, c) in dir.chars().enumerate() {
+            if c == '/' {
+                path.push_str(" › ");
+                offset += 2;
+            } else {
+                if matched.contains(&i) {
+                    marks.push(offset + i);
+                }
+                path.push(c);
+            }
+        }
+    }
+    let picker = &app.overlays.picker;
+    if let Some(snippet) = picker.body_snippets.get(&picker.hits[row_index]) {
+        path.push_str(" · ");
+        path.push_str(snippet);
+    }
+    let shown = ellipsize(frame, &path, app.fonts.ui_small, label.w);
+    if shown != path {
+        marks.clear();
+    }
+    marked_label(
+        frame,
+        app,
+        app.fonts.ui_small,
+        (label.x, bottom),
+        &shown,
+        &marks,
+        app.palette.text_muted,
+        clip,
+    );
 }
 
 /// 目录与文件共用同一列图标、标题和路径，不在行尾重复标注类型。

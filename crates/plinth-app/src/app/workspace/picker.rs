@@ -199,6 +199,25 @@ impl App {
         }
     }
 
+    /// 只有文件和最近项目需要两行。命令、符号等选择器仍使用紧凑行高。
+    pub(in crate::app) fn compact_picker_row_height(&self) -> f32 {
+        let picker = &self.overlays.picker;
+        if picker.is_folders()
+            || (picker.is_search()
+                && picker.places.is_none()
+                && picker.notebook.is_none()
+                && picker.property.is_none()
+                && picker.filter != PickerFilter::Folders
+                && !self.picker_lists_commands()
+                && !self.picker_lists_symbols()
+                && !self.picker_lists_headings())
+        {
+            crate::layout::SEARCH_LOCATION_ROW_H
+        } else {
+            PICKER_ROW
+        }
+    }
+
     pub(in crate::app) fn open_recent_files(&mut self) {
         if self.editor.root().is_none() {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
@@ -600,12 +619,6 @@ impl App {
             self.local_history_picker_refresh();
             return;
         }
-        if self.overlays.picker.is_templates() {
-            self.overlays.picker.goto = None;
-            self.drop_symbols();
-            self.template_picker_refresh();
-            return;
-        }
         if self.overlays.picker.is_languages() {
             self.overlays.picker.goto = None;
             self.drop_symbols();
@@ -870,10 +883,6 @@ impl App {
             self.local_history_picker_accept();
             return;
         }
-        if self.overlays.picker.is_templates() {
-            self.template_picker_accept();
-            return;
-        }
         if self.overlays.picker.is_languages() {
             self.language_picker_accept();
             return;
@@ -1062,7 +1071,10 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
             .then_some(app.overlays.picker.hits.len());
         PickerParts::search_dialog(card, app.product_search_shows_filters(), recent)
     } else {
-        PickerParts::new(card)
+        PickerParts {
+            row_height: app.compact_picker_row_height(),
+            ..PickerParts::new(card)
+        }
     }
 }
 
@@ -1087,7 +1099,6 @@ pub(in crate::app) enum PickerMode {
     Folders,
     Languages,
     Themes(Vec<ThemePickerRow>),
-    Templates(Vec<super::templates::TemplateEntry>),
     History(Vec<super::local_history::HistorySnapshot>),
 }
 
@@ -1104,9 +1115,6 @@ impl Picker {
     pub(crate) fn is_themes(&self) -> bool {
         matches!(self.mode, PickerMode::Themes(_))
     }
-    pub(crate) fn is_templates(&self) -> bool {
-        matches!(self.mode, PickerMode::Templates(_))
-    }
     pub(crate) fn is_local_history(&self) -> bool {
         matches!(self.mode, PickerMode::History(_))
     }
@@ -1114,13 +1122,6 @@ impl Picker {
     pub(crate) fn theme_rows(&self) -> &[ThemePickerRow] {
         match &self.mode {
             PickerMode::Themes(rows) => rows,
-            _ => &[],
-        }
-    }
-
-    pub(crate) fn template_entries(&self) -> &[super::templates::TemplateEntry] {
-        match &self.mode {
-            PickerMode::Templates(rows) => rows,
             _ => &[],
         }
     }

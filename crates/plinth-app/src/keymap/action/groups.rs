@@ -148,7 +148,6 @@ impl Action {
             | NextResult | PreviousResult | QuickOpen | RecentFiles | GoToSymbol | GoToLine
             | GoBack | GoForward => Group::Search,
             NewFile
-            | NewFromTemplate
             | NewWindow
             | OpenFile
             | OpenFolder

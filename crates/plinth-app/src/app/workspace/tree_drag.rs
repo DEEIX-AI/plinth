@@ -989,7 +989,7 @@ impl App {
             .active()
             .and_then(|d| d.text().rope().map(|r| r.to_string()))
         {
-            self.new_file_from_template(&text);
+            self.new_file_with_text(&text);
         }
     }
 
