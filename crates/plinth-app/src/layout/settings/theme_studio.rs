@@ -176,18 +176,9 @@ impl ThemeStudioLayout {
             .max(measure(super::SettingsMeasure::SmallText(dark_lbl)))
             + 24.0)
             .clamp(54.0, 74.0);
-        let polarity_track = Rect::new(x, sy, seg_w * 2.0 + 4.0, SETTINGS_CONTROL_H);
-        let pol_inner = polarity_track.inset(2.0, 2.0);
-        let polarity_rects = [
-            (
-                false,
-                Rect::new(pol_inner.x, pol_inner.y, seg_w, pol_inner.h),
-            ),
-            (
-                true,
-                Rect::new(pol_inner.x + seg_w, pol_inner.y, seg_w, pol_inner.h),
-            ),
-        ];
+        let polarity_track = Rect::new(x, sy, seg_w * 2.0 + segment_gaps(2), SETTINGS_CONTROL_H);
+        let mut slot = place_segment(polarity_track);
+        let polarity_rects = [false, true].map(|dark| (dark, slot(seg_w)));
 
         let can_reset = studio.draft != studio.baseline;
         let mut specs: Vec<(ThemeStudioPart, &str, bool, bool)> = vec![(
@@ -234,15 +225,10 @@ impl ThemeStudioLayout {
 
         // 2. 六分页分段条
         let tab_track = Rect::new(x, sy, group_w, SETTINGS_CONTROL_H);
-        let inner = tab_track.inset(2.0, 2.0);
-        let tab_w = inner.w / ThemeStudioTab::ALL.len() as f32;
-        let mut tab_rects = Vec::with_capacity(ThemeStudioTab::ALL.len());
-        for (i, &tab) in ThemeStudioTab::ALL.iter().enumerate() {
-            tab_rects.push((
-                tab,
-                Rect::new(inner.x + i as f32 * tab_w, inner.y, tab_w, inner.h),
-            ));
-        }
+        let tab_rects = ThemeStudioTab::ALL
+            .into_iter()
+            .zip(equal_segments(tab_track, ThemeStudioTab::ALL.len()))
+            .collect();
         sy += SETTINGS_CONTROL_H + 8.0;
 
         let mut field_error_rect = None;

@@ -102,22 +102,15 @@ impl FontSubpageLayout {
         let tab_track = Rect::new(
             search_x,
             toolbar_y,
-            width - import_w - TOOLBAR_GAP,
+            (width - import_w - TOOLBAR_GAP).max(0.0),
             SETTINGS_CONTROL_H,
         );
-        let mut tab_rects = Vec::new();
-        if !crate::font_library::PACKAGES.is_empty() {
-            let cell = tab_track.w / FontTab::ALL.len() as f32;
-            for i in 0..FontTab::ALL.len() {
-                tab_rects.push(Rect::new(
-                    search_x + i as f32 * cell,
-                    toolbar_y,
-                    cell,
-                    SETTINGS_CONTROL_H,
-                ));
-            }
+        let tab_rects = if crate::font_library::PACKAGES.is_empty() {
+            Vec::new()
+        } else {
             toolbar_y = tab_track.bottom() + 8.0;
-        }
+            equal_segments(tab_track, FontTab::ALL.len()).collect()
+        };
         let toggle_w = (measure(t!("settings-font-filters")) + 47.).clamp(78., 110.);
         let filter_toggle = Rect::new(
             search_x + width - toggle_w,
