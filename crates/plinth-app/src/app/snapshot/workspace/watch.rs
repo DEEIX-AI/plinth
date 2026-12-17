@@ -298,7 +298,7 @@ fn background_rereads_keep_only_the_latest_and_skip_edited_documents() {
 }
 
 #[test]
-fn case_only_rename_updates_tab_preview_scroll_and_attribution() {
+fn case_only_rename_updates_tab_preview_scroll_without_touching_legacy_metadata() {
     let dir = sample_folder("watch-case-only-rename");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();
     let old = dir.join("note.md");
@@ -318,23 +318,9 @@ fn case_only_rename_updates_tab_preview_scroll_and_attribution() {
     paint(&mut app);
     app.close_tabs(vec![id]);
 
-    // 写入归属 sidecar 并通过 submit_rename 执行仅改大小写重命名。
-    let layout = plinth_config::WorkspaceLayout::new(&dir);
-    let map = plinth_core::attribution::AttributionMap::new(vec![
-        plinth_core::attribution::AttributionSpan {
-            start: 0,
-            end: 9,
-            contributor: plinth_core::attribution::Contributor::new(
-                plinth_core::attribution::ContributorKind::Ai,
-            ),
-            quote: None,
-            conversation_id: None,
-            updated_at: None,
-        },
-    ]);
-    plinth_config::AttributionDocument::save_for_file(&layout, "note.md", &content, &map).unwrap();
-
-    // 再重新打开并检查标签路径与滚动/归属迁移。
+    let legacy = dir.join(".plinth/attribution/legacy.json");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, "legacy").unwrap();
     app.open_path(&old);
     let id = app.editor.active().unwrap().id;
     app.submit_rename(&old, "Note.md");
@@ -356,13 +342,7 @@ fn case_only_rename_updates_tab_preview_scroll_and_attribution() {
         (actual_scroll - 140.0).abs() < 0.5,
         "expected restored scroll 140.0, got {actual_scroll}"
     );
-    assert!(
-        plinth_config::AttributionDocument::load_for_file(&layout, "Note.md", &content).is_some()
-    );
-    assert!(
-        plinth_config::AttributionDocument::load_for_file(&layout, "note.md", &content).is_none()
-    );
-
+    assert_eq!(std::fs::read_to_string(legacy).unwrap(), "legacy");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

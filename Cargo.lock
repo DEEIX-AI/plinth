@@ -2136,6 +2136,7 @@ name = "plinth"
 version = "0.0.0"
 dependencies = [
  "plinth-app",
+ "tempfile",
 ]
 
 [[package]]
@@ -2172,6 +2173,7 @@ dependencies = [
  "rfd",
  "ropey",
  "roxmltree",
+ "rustix 1.1.6",
  "serde_json",
  "sha2",
  "unicode-segmentation",
@@ -2194,21 +2196,6 @@ dependencies = [
  "libc",
  "web-time",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "plinth-cli"
-version = "0.0.0"
-dependencies = [
- "ignore",
- "plinth-config",
- "plinth-core",
- "plinth-editor",
- "plinth-ext",
- "plinth-plugin",
- "plinth-preview",
- "plinth-theme",
- "serde_json",
 ]
 
 [[package]]
@@ -4266,6 +4253,9 @@ version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
  "plinth-config",
+ "plinth-editor",
+ "plinth-ext",
+ "plinth-plugin",
  "plinth-preview",
  "plinth-render",
  "plinth-syntax",
@@ -4274,6 +4264,8 @@ dependencies = [
  "plinth-version",
  "png",
  "roxmltree",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

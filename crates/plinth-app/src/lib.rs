@@ -78,21 +78,22 @@ pub fn run() {
     windows::attach_console();
     // `--help` 和无法识别的选项不需要窗口，先处理参数；用法与错误信息按系统语言输出。
     plinth_i18n::set_locale(plinth_i18n::Locale::system());
-    let args = match cli::parse(std::env::args_os().skip(1)) {
-        Ok(args) if args.help => {
-            println!("{}", cli::usage());
-            return;
-        }
-        Ok(args) if args.version => {
-            println!("plinth {}", plinth_version::VERSION);
-            return;
-        }
-        Ok(args) => args,
+    let args = match cli::dispatch(std::env::args_os().skip(1)) {
+        Ok(None) => return,
+        Ok(Some(args)) => args,
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);
         }
     };
+    if args.help {
+        println!("{}", cli::usage());
+        return;
+    }
+    if args.version {
+        println!("plinth {}", plinth_version::VERSION);
+        return;
+    }
 
     let bench = Bench::from_env();
     bench.on_start();

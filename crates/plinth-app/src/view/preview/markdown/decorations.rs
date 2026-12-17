@@ -171,7 +171,7 @@ pub(super) fn draw_mark_overlay(
     }
 }
 
-/// 按字符级弱化系数分段绘制含 AI 归属的文字，保持与整段绘制完全相同的字距与字形对齐。
+/// 按字符级弱化系数分段绘制文字，保持与整段绘制完全相同的字距与字形对齐。
 pub(super) fn draw_dimmed_text_slices(
     frame: &mut Frame<'_>,
     (font, faux, size): (FontKind, plinth_render::Faux, f32),

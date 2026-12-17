@@ -1257,8 +1257,8 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         });
         // 扩展名统一按位图写，读取时按内容判断真实格式。优先放在用户私有状态目录下，避免共享 `/tmp` 路径被抢占。
         return remote.then(|| {
-            let base = plinth_config::state_path()
-                .and_then(|p| p.parent().map(|d| d.join("cache").join(REMOTE_CACHE)))
+            let base = plinth_config::files::cache_dir()
+                .map(|dir| dir.join(REMOTE_CACHE))
                 .unwrap_or_else(|| std::env::temp_dir().join(REMOTE_CACHE));
             base.join(format!("{hash:016x}.png"))
         });

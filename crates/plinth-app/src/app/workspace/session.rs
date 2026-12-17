@@ -260,7 +260,7 @@ impl App {
         // 目录已成功打开。必须先切换窗口模式，侧栏布局和会话恢复才能识别这个工作区。
         self.leave_standalone_doc();
         self.reset_folder_views();
-        self.refresh_project_attribution();
+        self.refresh_project_markdown();
         self.watch_folder();
         self.set_sidebar(true);
         if self.panels.sidebar.view == SidebarView::Search
@@ -301,7 +301,7 @@ impl App {
             self.close_documents(&placeholder_tabs);
         }
         self.editor.workspace = None;
-        self.refresh_project_attribution();
+        self.refresh_project_markdown();
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
         self.reset_folder_views();

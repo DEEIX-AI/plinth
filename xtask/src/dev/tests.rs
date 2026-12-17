@@ -42,7 +42,6 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
     for (file, consumer) in [
         ("CHANGELOG.zh-CN.md", "plinth-app"),
         ("testdata/theme-reading.md", "plinth-app"),
-        ("skills/plinth/SKILL.md", "plinth-cli"),
         ("docs/public/example-zh/声学与波谱/示例.md", "plinth-web"),
         ("examples/themes/plinth.ash/theme.toml", "plinth-app"),
         ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
@@ -84,14 +83,14 @@ fn workspace_dependencies_follow_the_layers() {
         ["plinth-cpui → plinth-app", "plinth-theme → plinth-cpui"]
     );
     // 未登记的依赖会被报告。
-    let extra = ["plinth-core", "plinth-theme", "plinth-cli"]
+    let extra = ["plinth-core", "plinth-theme", "plinth"]
         .map(|name| member(name, &format!("crates/{name}"), &["plinth-render"]));
     assert_eq!(
         layer_violations(&extra),
         [
             "plinth-core → plinth-render",
             "plinth-theme → plinth-render",
-            "plinth-cli → plinth-render"
+            "plinth → plinth-render"
         ]
     );
 }

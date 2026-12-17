@@ -1146,17 +1146,17 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
         ),
         (
             "attribution",
-            "AI content attribution tracking and highlight visibility. AI 内容归属记录与视觉高亮设置。",
+            "Legacy attribution settings are ignored. 旧版归属设置不再生效。",
             vec![
-                b(
+                deprecated(
                     "enabled",
-                    false,
-                    "Opt in to track AI/external agent edits and workspace history in .plinth/ (default false; zero writes until enabled). 启用 AI 内容归属与历史追踪（默认关闭，开启前零写入）。",
+                    ConfigValueKind::Boolean,
+                    "Deprecated and ignored. 已废弃，仅兼容旧配置。",
                 ),
-                b(
+                deprecated(
                     "showHighlights",
-                    false,
-                    "Visually dim AI-authored spans in the editor (iA Writer style). 在编辑区淡化显示 AI 归属文字（默认关闭，检测到 AI 改动时可一键开启）。",
+                    ConfigValueKind::Boolean,
+                    "Deprecated and ignored. 已废弃，仅兼容旧配置。",
                 ),
             ],
         ),
@@ -1245,10 +1245,10 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
             "experimental",
             "Experimental feature module gates. 实验性功能模块开关。",
             vec![
-                b(
+                deprecated(
                     "agent",
-                    true,
-                    "Enable Agent Connector, CLI integration, and AI attribution features. 启用连接 Agent 与 AI 归属模块。",
+                    ConfigValueKind::Boolean,
+                    "Deprecated and ignored. 已废弃，仅兼容旧配置。",
                 ),
                 b(
                     "extensions",

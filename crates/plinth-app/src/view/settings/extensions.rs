@@ -5,7 +5,7 @@ use plinth_render::{Faux, FontKind, Frame, Rect};
 
 use super::widgets::{self, BadgeTone};
 use super::*;
-use crate::layout::settings::agent::{CARD_PAD_X, CARD_PAD_Y, SNIPPET_RADIUS};
+use crate::layout::settings::extensions::{CARD_PAD_X, CARD_PAD_Y, SNIPPET_RADIUS};
 use crate::layout::settings::extensions::{ExtItemCard, compute};
 use crate::layout::{SettingsPage, settings_thumb};
 use crate::theme::SETTINGS_DESC_LINE;

@@ -29,11 +29,6 @@ pub fn puzzle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     ui(frame, UiIcon::Puzzle, center, 14.5, color, clip);
 }
 
-/// 绘制「连接 Agent」图标（MingCute `code`），用于设置的分类栏。
-pub fn brackets(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Code, center, 14.5, color, clip);
-}
-
 /// 按比例 `k` 缩放绘制编辑器代码图标（MingCute `brackets_angle`）。
 pub fn code_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::CodeXml, center, 15.0 * k, color, clip);

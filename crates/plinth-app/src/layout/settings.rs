@@ -3,7 +3,6 @@
 use super::*;
 
 mod about;
-pub(crate) mod agent;
 mod catalog;
 mod controls;
 pub(crate) mod extensions;

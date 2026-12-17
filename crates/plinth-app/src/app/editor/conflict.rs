@@ -362,7 +362,6 @@ impl App {
                 }
                 self.preview.markdown.reset_doc_transients(id);
                 self.caches.sticky_cache = None;
-                self.load_document_attribution(id);
                 self.advance_markdown();
                 self.relayout();
                 self.ensure_caret_visible();

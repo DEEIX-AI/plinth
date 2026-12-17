@@ -1,9 +1,9 @@
-//! 工作区文件或目录重命名/移动后的缓存、归属元数据和笔记链接同步。
+//! 工作区文件或目录重命名/移动后的缓存和笔记链接同步。
 
 use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
-use plinth_preview::relocate::{path_to_posix, rewrite_relocated_note_text};
+use plinth_preview::relocate::rewrite_relocated_note_text;
 
 use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
 use super::*;
@@ -11,7 +11,7 @@ use super::*;
 const MAX_LINK_REWRITE_BYTES: u64 = 4 << 20;
 
 impl App {
-    /// 本机快照按绝对路径存放。工作区日志只追加路径事件，保留原事件 ID 及作者。
+    /// 本机快照按绝对路径存放。
     pub(super) fn relocate_history(&mut self, from: &Path, to: &Path) {
         if from == to || plinth_backend::fs::is_symlink(to) {
             return;
@@ -22,28 +22,7 @@ impl App {
             .local_history_root()
             .map(|root| plinth_config::local_history::relocate(&root, &source, &dest))
             .transpose();
-        let workspace = self
-            .editor
-            .root()
-            .and_then(|root| {
-                let layout = plinth_config::WorkspaceLayout::new(root);
-                if !self.attribution_enabled()
-                    || !plinth_backend::fs::is_dir(layout.history_events_dir())
-                {
-                    return None;
-                }
-                let old = layout.normalize_relative(&source)?;
-                let new = layout.normalize_relative(&dest)?;
-                Some(plinth_config::WorkspaceHistory::record_rename(
-                    &layout,
-                    &old,
-                    &new,
-                    None,
-                    plinth_config::HistoryMeta::human(),
-                ))
-            })
-            .transpose();
-        if let Err(error) = local.and(workspace) {
+        if let Err(error) = local {
             self.notify(
                 NoticeKind::Warning,
                 t!(
@@ -54,7 +33,7 @@ impl App {
         }
     }
 
-    /// 同步重命名/移动后的预览缓存、`.plinth/attribution/` 元数据、断链索引，以及受影响的
+    /// 同步重命名/移动后的预览缓存、断链索引，以及受影响的
     /// `[[双链]]` 与相对 Markdown 链接/图片路径（遵循 `files.autoUpdateLinks` 策略）。
     pub(super) fn relocate_workspace_references(&mut self, from: &Path, to: &Path) {
         self.preview.markdown.relocate_paths(from, to);
@@ -69,8 +48,6 @@ impl App {
         let to_canon = plinth_editor::canonical_path(to);
         let from_canon = plinth_editor::canonical_source(from, &to_canon);
 
-        self.relocate_attribution(&root, &root_canon, from, &from_canon, to, &to_canon);
-
         let policy = self.auto_update_links_policy();
         if policy == plinth_config::LinkUpdatePolicy::Never {
             return;
@@ -81,11 +58,8 @@ impl App {
             return;
         };
 
-        let Some(plan) =
-            self.plan_relocated_links(from, to, &root_canon, &from_canon, &to_canon, dir_move)
-        else {
-            return;
-        };
+        let plan =
+            self.plan_relocated_links(from, to, &root_canon, &from_canon, &to_canon, dir_move);
         if plan.edits.is_empty() {
             return;
         }
@@ -119,64 +93,15 @@ impl App {
         from_canon: &Path,
         to_canon: &Path,
         dir_move: bool,
-    ) -> Option<LinkRewritePlan> {
-        let md_files = collect_markdown_notes(root_canon);
-        if md_files.is_empty() {
-            return None;
-        }
-        let moving_markdown = !dir_move && is_markdown_file(to_canon);
-        let mut edits = Vec::new();
-
-        for note_path in md_files {
-            let Some(text) = self.note_text_for_relocate(&note_path) else {
-                continue;
-            };
-            let Some((next_text, replacements)) = rewrite_relocated_note_text(
-                &text,
-                root_canon,
-                &note_path,
-                from_canon,
-                to_canon,
-                moving_markdown,
-                dir_move,
-            ) else {
-                continue;
-            };
-            edits.push(LinkRewriteFile {
-                path: note_path,
-                original: plinth_editor::FileRevision::of(text.as_bytes()),
-                next_text,
-                replacements,
-            });
-        }
-
-        Some(LinkRewritePlan {
+    ) -> LinkRewritePlan {
+        let edits = plan_links(root_canon, from_canon, to_canon, dir_move, |path| {
+            self.note_text_for_relocate(path)
+        });
+        LinkRewritePlan {
             old_path: from.to_path_buf(),
             new_path: to.to_path_buf(),
             edits,
-        })
-    }
-
-    fn relocate_attribution(
-        &self,
-        root: &Path,
-        root_canon: &Path,
-        from: &Path,
-        from_canon: &Path,
-        to: &Path,
-        to_canon: &Path,
-    ) {
-        let Some((from_rel, to_rel)) =
-            relative_pair(root, root_canon, from, from_canon, to, to_canon)
-        else {
-            return;
-        };
-        let layout = plinth_config::WorkspaceLayout::new(root_canon);
-        let _ = plinth_config::AttributionDocument::relocate_path(
-            &layout,
-            &path_to_posix(&from_rel),
-            &path_to_posix(&to_rel),
-        );
+        }
     }
 
     fn note_text_for_relocate(&self, note_path: &Path) -> Option<String> {
@@ -188,12 +113,43 @@ impl App {
         }) {
             return doc.text().rope().map(ToString::to_string);
         }
-        let meta = plinth_backend::fs::metadata(note_path).ok()?;
-        if !meta.is_file() || meta.len > MAX_LINK_REWRITE_BYTES {
-            return None;
-        }
-        plinth_backend::fs::read_to_string(note_path).ok()
+        disk_note(note_path)
     }
+}
+
+pub(crate) fn disk_note(path: &Path) -> Option<String> {
+    let meta = plinth_backend::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len > MAX_LINK_REWRITE_BYTES || meta.cloud_placeholder {
+        return None;
+    }
+    plinth_backend::fs::read_to_string(path).ok()
+}
+
+/// GUI 在移动后扫描，命令行在移动前扫描。相对链接都按移动后的位置计算。
+pub(crate) fn plan_links(
+    root: &Path,
+    from: &Path,
+    to: &Path,
+    dir_move: bool,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Vec<LinkRewriteFile> {
+    let moving_markdown = !dir_move && is_markdown_file(to);
+    let mut edits = Vec::new();
+    for path in collect_markdown_notes(root) {
+        let Some(text) = read(&path) else { continue };
+        let dest = if path == from { to } else { &path };
+        if let Some((next_text, replacements)) =
+            rewrite_relocated_note_text(&text, root, dest, from, to, moving_markdown, dir_move)
+        {
+            edits.push(LinkRewriteFile {
+                path: dest.to_owned(),
+                original: plinth_editor::FileRevision::of(text.as_bytes()),
+                next_text,
+                replacements,
+            });
+        }
+    }
+    edits
 }
 
 fn relative_pair(
@@ -263,9 +219,7 @@ fn delayed_link_rewrites_skip_changed_notes_and_still_update_unchanged_ones() {
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     app.open_path(&dir);
     app.open_path(&open);
-    let plan = app
-        .plan_relocated_links(&old, &new, &dir, &old, &new, false)
-        .unwrap();
+    let plan = app.plan_relocated_links(&old, &new, &dir, &old, &new, false);
     assert_eq!(plan.edits.len(), 3);
     fs::write(&closed, "See [[Old]]\nexternal\n").unwrap();
     app.run(plinth_editor::Command::Insert("local\n".into()));

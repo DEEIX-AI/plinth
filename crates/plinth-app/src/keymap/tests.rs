@@ -3,6 +3,19 @@
 
 use super::*;
 
+#[test]
+fn retired_shortcuts_are_inert_even_with_experimental_modules() {
+    let (custom, problems) = Custom::from_config(
+        &[
+            ("pasteAsAi".to_owned(), vec!["ctrl+v".to_owned()]),
+            ("toggleAttribution".to_owned(), vec![]),
+        ]
+        .into(),
+    );
+    assert!(problems.is_empty());
+    assert!(custom.is_empty());
+}
+
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
 fn bindings(os: Os) -> Vec<Binding> {

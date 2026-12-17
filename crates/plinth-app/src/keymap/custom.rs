@@ -26,6 +26,17 @@ impl Custom {
         let mut custom = Custom::default();
         let mut problems = Vec::new();
         for (id, specs) in map {
+            // Retired actions may still be present in keyboard.shortcuts.
+            if matches!(
+                id.as_str(),
+                "toggleAttribution"
+                    | "pasteAsAi"
+                    | "pasteEditsFromAi"
+                    | "markSelectionAsAi"
+                    | "clearSelectionAttribution"
+            ) {
+                continue;
+            }
             let Some(action) = Action::from_id(id) else {
                 problems.push(t!("config-shortcut-unknown-command", name = id.as_str()));
                 continue;

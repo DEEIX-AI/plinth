@@ -3,7 +3,6 @@
 //! 分类、滚动位置和控件状态来自 `app::settings`；本模块按 [`SettingsLayout`] 给出的
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
-pub(crate) mod agent;
 mod extensions;
 mod fonts;
 mod keys;
@@ -193,8 +192,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout)
-    } else if layout.page == SettingsPage::Agent && !layout.searching {
-        frame.within(layout.body, |frame| agent::draw(app, frame, layout.body))
     } else if layout.page == SettingsPage::Extensions && !layout.searching {
         frame.within(layout.body, |frame| {
             extensions::draw(app, frame, layout.body)
@@ -334,7 +331,6 @@ fn draw_nav_row(
         ),
         SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
-        SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),
         SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
@@ -699,15 +695,6 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = match setting {
-                        Setting::AgentInstallCli => {
-                            if crate::shell_command::agent_cli_installed() {
-                                t!("settings-agent-install-cli-done")
-                            } else if crate::shell_command::bundled_agent_cli().is_some() {
-                                t!("settings-agent-install-cli-desc")
-                            } else {
-                                t!("settings-agent-install-cli-missing")
-                            }
-                        }
                         Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
                             t!("settings-workspace-image-folder-no-workspace")
                         }

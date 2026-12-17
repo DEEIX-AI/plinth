@@ -1,4 +1,4 @@
-//! 无 GUI 批量导入子命令：`plinth-cli import <source> --to <dest> [--format ...] [--localize-images] [--json]`。
+//! 无 GUI 批量导入子命令：`cargo xtask import <source> --to <dest> [--format ...] [--localize-images] [--json]`。
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -11,7 +11,7 @@ use crate::commands::{CliError, ExitCode, Result};
 pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)> {
     if args.is_empty() || matches!(args, ["-h" | "--help"]) {
         return Ok((
-            "plinth-cli import <SOURCE> --to <DEST> [--format auto|notion|feishu|docx|markdown|html|epub] [--localize-images] [--json]\n"
+            "cargo xtask import <SOURCE> --to <DEST> [--format auto|notion|feishu|docx|markdown|html|epub] [--localize-images] [--json]\n"
                 .to_owned(),
             ExitCode::Ok,
         ));
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn cli_import_writes_json_report_for_markdown_folder() {
-        let dir = std::env::temp_dir().join(format!("plinth-cli-import-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plinth-xtask-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let src = dir.join("src");
         let dest = dir.join("dest");

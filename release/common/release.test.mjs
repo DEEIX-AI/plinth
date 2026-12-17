@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, copyFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -342,6 +343,23 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
     () => updateReleasesTs("export const empty = true;", { version: "0.0.7", publishedAt: "2026-12-10T00:00:00Z", sizes }),
     /FALLBACK_VERSION/,
   );
+});
+
+test("Windows shell launcher forwards desktop commands and converts absolute WSL paths", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "plinth launcher-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "bin"));
+  const launcher = join(dir, "bin", "plinth");
+  copyFileSync(join(root, "release/windows/plinth"), launcher);
+  writeFileSync(join(dir, "plinth.exe"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  writeFileSync(join(dir, "wslpath"), '#!/bin/sh\n[ "$1" = -w ] || exit 1\nprintf "C:%s\\n" "$2"\n', { mode: 0o755 });
+  const args = (...words) => execFileSync("sh", [launcher, ...words], {
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, WSL_DISTRO_NAME: "Test" },
+  }).trimEnd().split("\n");
+  assert.deepEqual(args("open", "/My Notes/a.md"), ["--launcher", "open", "C:/My Notes/a.md"]);
+  assert.deepEqual(args("mv", "--dry-run", "old.md", "/My Notes/new.md"),
+    ["--launcher", "mv", "--dry-run", "old.md", "C:/My Notes/new.md"]);
+  assert.deepEqual(args("workspaces", "My Notes"), ["--launcher", "workspaces", "My Notes"]);
 });
 
 test("Plinth keeps an independent MSI family and only detects the shared legacy family", () => {

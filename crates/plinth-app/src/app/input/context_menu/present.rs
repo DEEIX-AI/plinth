@@ -574,12 +574,6 @@ impl App {
                     .bookmarks()
                     .lines()
                     .contains(&doc.text().line_of(doc.selection.head));
-                let can_mark = selected
-                    || self
-                        .attribution
-                        .last_paste
-                        .as_ref()
-                        .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
                 self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
@@ -591,14 +585,6 @@ impl App {
                             MenuEntry::Item(MenuCommand::CopyPlainText, true),
                             MenuEntry::Item(MenuCommand::CopyHtml, true),
                         ],
-                    ));
-                }
-                if is_markdown && self.agent_enabled() {
-                    menu.push(MenuEntry::Separator);
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-attribution").into(),
-                        None,
-                        attribution_submenu(editable, can_mark),
                     ));
                 }
                 menu
@@ -620,17 +606,13 @@ impl App {
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
             MenuTarget::Markdown if self.markdown_live() => {
-                let (selected, editable, can_mark) = match self.editor.active() {
+                let (selected, editable) = match self.editor.active() {
                     Some(doc) => {
                         let selected = !doc.selection.is_empty();
                         let editable = doc.readonly_reason().is_none();
-                        let can_mark = selected
-                            || self.attribution.last_paste.as_ref().is_some_and(
-                                |(pid, prev, _)| *pid == doc.id && *prev == doc.revision,
-                            );
-                        (selected, editable, can_mark)
+                        (selected, editable)
                     }
-                    None => (false, false, false),
+                    None => (false, false),
                 };
                 let copy_as = vec![
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
@@ -649,14 +631,6 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
-                if self.agent_enabled() {
-                    menu.push(MenuEntry::Separator);
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-attribution").into(),
-                        None,
-                        attribution_submenu(editable, can_mark),
-                    ));
-                }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
                 self.add_link_copy_entries(&mut menu);
                 let (picture, image) = (
@@ -1354,18 +1328,6 @@ impl App {
             self.frame.renderer = Some(renderer);
         }
     }
-}
-
-fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
-    vec![
-        MenuEntry::Item(MenuCommand::PasteAsAi, editable),
-        MenuEntry::Item(MenuCommand::PasteEditsFromAi, editable),
-        MenuEntry::Separator,
-        MenuEntry::Item(MenuCommand::MarkSelectionAsAi, editable && can_mark),
-        MenuEntry::Item(MenuCommand::ClearSelectionAttribution, editable && can_mark),
-        MenuEntry::Separator,
-        MenuEntry::Item(MenuCommand::ToggleAttribution, true),
-    ]
 }
 
 pub(super) fn notebook_workspace_entries(

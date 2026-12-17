@@ -2,10 +2,9 @@
 
 use super::*;
 
-/// 搜索高亮、断链诊断与 AI 归属层使用的保留 ID 段，避免与用户批注标识冲突。
+/// 搜索高亮与断链诊断使用的保留 ID 段，避免与用户批注标识冲突。
 const SEARCH_DECO_BASE: u64 = 0x4000_0000_0000_0000;
 const DIAG_DECO_BASE: u64 = 0x8000_0000_0000_0000;
-const ATTR_DECO_BASE: u64 = 0xC000_0000_0000_0000;
 pub(super) const SPELL_DECO_BASE: u64 = 0xD000_0000_0000_0000;
 
 fn color_bits(color: plinth_render::Color) -> [u32; 4] {
@@ -151,66 +150,7 @@ impl App {
             }
         }
 
-        // 4. 同步 AI 内容归属层（`DecorationLayer::Attribution`）。
-        let attr_visible = self.attribution_highlights_visible(doc_id)
-            && self
-                .editor
-                .active()
-                .is_some_and(|d| !d.attribution.is_empty());
-        if attr_visible && let Some(doc) = self.editor.active() {
-            use std::collections::hash_map::DefaultHasher;
-            use std::hash::{Hash, Hasher};
-            let mut h = DefaultHasher::new();
-            for span in doc.attribution.spans() {
-                span.start.hash(&mut h);
-                span.end.hash(&mut h);
-                span.contributor.kind.hash(&mut h);
-            }
-            let attr_key = Some((doc_id, doc_rev, h.finish()));
-            if self.preview.markdown.attribution_deco_key != attr_key {
-                let mut built = Vec::with_capacity(doc.attribution.spans().len());
-                if let Some(rope) = doc.text().rope() {
-                    let len = rope.len_chars();
-                    for (idx, span) in doc.attribution.spans().iter().enumerate() {
-                        let mut start = rope.char_to_byte(span.start.min(len));
-                        let mut end = rope.char_to_byte(span.end.min(len));
-                        while start < end && matches!(rope.byte(start), b'\n' | b'\r') {
-                            start += 1;
-                        }
-                        while end > start && matches!(rope.byte(end - 1), b'\n' | b'\r') {
-                            end -= 1;
-                        }
-                        if start < end {
-                            let factor = match span.contributor.kind {
-                                plinth_core::attribution::ContributorKind::Quote => 0.50,
-                                plinth_core::attribution::ContributorKind::Mixed => 0.55,
-                                plinth_core::attribution::ContributorKind::Ai => 0.42,
-                            };
-                            built.push(plinth_richtext::Decoration::mark(
-                                plinth_richtext::DecorationId(ATTR_DECO_BASE + idx as u64),
-                                plinth_richtext::DecorationLayer::Attribution,
-                                plinth_richtext::ByteOffset::range(start..end),
-                                plinth_richtext::MarkStyle::Dimmed(factor),
-                            ));
-                        }
-                    }
-                }
-                self.preview
-                    .markdown
-                    .session
-                    .decorations
-                    .replace_layer(plinth_richtext::DecorationLayer::Attribution, built);
-                self.preview.markdown.attribution_deco_key = attr_key;
-            }
-        } else if self.preview.markdown.attribution_deco_key.take().is_some() {
-            self.preview
-                .markdown
-                .session
-                .decorations
-                .clear_layer(plinth_richtext::DecorationLayer::Attribution);
-        }
-
-        // 5. 同步英文拼写检查波浪线层（`DecorationLayer::SpellCheck`）。
+        // 4. 同步英文拼写检查波浪线层（`DecorationLayer::SpellCheck`）。
         let spell_active = self.markdown_live() && self.config.markdown_spell_check == Some(true);
         if spell_active {
             use std::collections::hash_map::DefaultHasher;

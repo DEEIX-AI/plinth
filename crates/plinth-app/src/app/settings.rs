@@ -5,7 +5,6 @@
 
 mod actions;
 mod adopt;
-pub(crate) mod agent_probe;
 mod card;
 mod colors;
 pub(crate) mod export_subpage;
@@ -93,10 +92,6 @@ pub struct SettingsState {
     pub(crate) key_edit: Option<shortcuts::KeyEdit>,
     /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和时钟；展开的是 `key_edit` 的一行。
     pub key_slide: Option<(Option<keymap::Action>, super::animation::Clock)>,
-    /// 最近一次在「连接 Agent」页点复制的设置项及反馈对勾的截止时刻。
-    pub copied: Option<(Setting, Instant)>,
-    /// 本机 CLI Agent 与 Skill 环境只读探测缓存。
-    pub(crate) agent_probe: agent_probe::AgentProbe,
     /// 用户主动打开的写作示例，与真实编辑缓冲区隔离。
     pub(crate) preview: Option<preview::WritingPreview>,
     /// 鼠标所在分组、标题和待触发的预览时刻。
@@ -208,12 +203,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 刷新「连接 Agent」页缓存的本机 CLI Agent 与 Skill 安装状态。
-    pub(crate) fn refresh_agent_probe(&mut self) {
-        self.settings.agent_probe = agent_probe::probe_host();
-        self.request_redraw();
-    }
-
     /// 关闭设置浮层。
     ///
     /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
@@ -246,7 +235,6 @@ impl App {
             renderer.clear_preview_fonts();
         }
         self.settings.hover = None;
-        self.settings.copied = None;
         self.clear_writing_preview();
         self.ime.field_preedit.clear();
 
@@ -346,9 +334,6 @@ impl App {
         {
             return Some(part);
         }
-        if layout.page == SettingsPage::Agent && !layout.searching && layout.body.contains(x, y) {
-            return self.agent_layout(layout.body).part_at(x, y);
-        }
         if layout.page == SettingsPage::Extensions
             && !layout.searching
             && layout.body.contains(x, y)
@@ -384,12 +369,6 @@ impl App {
             }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
-            SettingsPart::Action(Setting::AgentInstallCli)
-                if crate::shell_command::agent_cli_installed()
-                    || crate::shell_command::bundled_agent_cli().is_none() =>
-            {
-                None
-            }
             SettingsPart::Action(Setting::DefaultMarkdownApp)
                 if self.settings.default_markdown_status != DefaultMarkdownStatus::Available =>
             {
@@ -650,11 +629,9 @@ impl App {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
         let terminal_on = self.terminal_enabled();
-        let agent_on = self.agent_enabled();
         let keep = |row: &keymap::Row| {
             let module_ok = match row.action.module() {
                 Some(crate::keymap::Module::Terminal) => terminal_on,
-                Some(crate::keymap::Module::Agent) => agent_on,
                 None => true,
             };
             row.action.available_in_build()
@@ -718,14 +695,6 @@ impl App {
         self.focus = Focus::KeySearch;
         self.reset_blink();
         self.request_redraw();
-    }
-
-    /// 返回「连接 Agent」卡片页的几何布局，供命中检测与滚动计算共用。
-    pub(crate) fn agent_layout(&self, body: Rect) -> crate::layout::settings::agent::AgentLayout {
-        let renderer = self.frame.renderer.as_ref();
-        crate::layout::settings::agent::compute(self, body, &mut |font, size, text| {
-            renderer.map_or(0.0, |r| r.measure(font, size, text))
-        })
     }
 
     /// 处理「通用」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台

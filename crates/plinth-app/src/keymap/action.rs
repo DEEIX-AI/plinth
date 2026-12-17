@@ -225,16 +225,6 @@ pub enum Action {
     MarkdownCopyRich,
     /// 整理全文中英文与数字间空格（跳过代码块、链接与公式）。
     FormatCjkSpacing,
-    /// 切换或开启 AI 内容归属高亮显示。
-    ToggleAttribution,
-    /// 将剪贴板内容粘贴并标为 AI 生成。
-    PasteAsAi,
-    /// 粘贴自 AI 的修改（按词 diff 仅标出修改部分）。
-    PasteEditsFromAi,
-    /// 将当前选区（或刚粘贴的片段）标为 AI 生成。
-    MarkSelectionAsAi,
-    /// 清除当前选区（或刚粘贴片段）的 AI 归属，恢复为人类撰写。
-    ClearSelectionAttribution,
     DeleteLine,
     DeleteAllLeft,
     IndentLines,
@@ -409,8 +399,6 @@ pub enum Action {
 pub enum Module {
     /// 终端模块。
     Terminal,
-    /// 实验性「连接 Agent 与 AI 内容归属」模块。
-    Agent,
 }
 
 impl Action {
@@ -598,11 +586,6 @@ impl Action {
             MarkdownCopyHtml => t!("cmd-markdown-copy-html"),
             MarkdownCopyRich => t!("cmd-markdown-copy-rich"),
             FormatCjkSpacing => t!("cmd-format-cjk-spacing"),
-            ToggleAttribution => t!("cmd-toggle-attribution"),
-            PasteAsAi => t!("cmd-paste-as-ai"),
-            PasteEditsFromAi => t!("cmd-paste-edits-from-ai"),
-            MarkSelectionAsAi => t!("cmd-mark-selection-as-ai"),
-            ClearSelectionAttribution => t!("cmd-clear-selection-attribution"),
             DeleteLine => t!("cmd-delete-line"),
             DeleteAllLeft => t!("cmd-delete-all-left"),
             IndentLines => t!("cmd-indent-lines"),
@@ -827,11 +810,6 @@ impl Action {
                 | ToggleHideMarkdownSyntax
                 | MarkdownPastePlain
                 | MarkdownCopy
-                | ToggleAttribution
-                | PasteAsAi
-                | PasteEditsFromAi
-                | MarkSelectionAsAi
-                | ClearSelectionAttribution
         )
     }
 
@@ -900,26 +878,21 @@ impl Action {
             | MarkdownCopy
             | MarkdownCopyPlain
             | MarkdownCopyHtml
-            | MarkdownCopyRich
-            | ToggleAttribution
-            | PasteAsAi
-            | PasteEditsFromAi
-            | MarkSelectionAsAi
-            | ClearSelectionAttribution => false,
+            | MarkdownCopyRich => false,
             _ => self.group() == Group::Edit,
         }
     }
 
     /// 焦点在终端里时，带 ⌘ 的全局快捷键是否还作用于这个命令。
     ///
-    /// 编辑、写作、AI 归属和查找栏命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，
+    /// 编辑、写作和查找栏命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，
     /// 交给终端（粘贴由终端自己处理；复制、全选在终端里另有绑定）。
     pub fn reaches_terminal(self) -> bool {
         use Action::*;
         if self == Paste {
             return true;
         }
-        if matches!(self.group(), Group::Writing | Group::Edit | Group::Agent) {
+        if matches!(self.group(), Group::Writing | Group::Edit) {
             return false;
         }
         !matches!(
@@ -981,11 +954,6 @@ impl Action {
             | Action::NextError
             | Action::PreviousError
             | Action::SendToTerminal => Some(Module::Terminal),
-            Action::ToggleAttribution
-            | Action::PasteAsAi
-            | Action::PasteEditsFromAi
-            | Action::MarkSelectionAsAi
-            | Action::ClearSelectionAttribution => Some(Module::Agent),
             _ => None,
         }
     }
@@ -999,9 +967,6 @@ impl Action {
         }
         if cfg!(feature = "experimental-modules") {
             return true;
-        }
-        if self.module() == Some(Module::Agent) {
-            return false;
         }
         !matches!(
             self,
@@ -1338,12 +1303,6 @@ pub const ACTIONS: &[Action] = {
         PreviousDifference,
         ToggleDiffLayout,
         EnableTerminal,
-        // AI 归属
-        ToggleAttribution,
-        PasteAsAi,
-        PasteEditsFromAi,
-        MarkSelectionAsAi,
-        ClearSelectionAttribution,
         // 终端
         ToggleTerminal,
         ToggleTerminalPanel,

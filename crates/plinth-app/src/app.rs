@@ -949,8 +949,6 @@ pub struct App {
     pub(crate) bars: editor::InputBars,
     /// 阅读时固定的词或短选区及其颜色编号，按标记时间从早到晚排列。
     pub(crate) word_highlights: Vec<(usize, WordHighlight)>,
-    /// AI 内容归属的窗口级开关缓存与近期粘贴上下文。
-    pub(crate) attribution: editor::attribution::AttributionState,
     /// 源码模式下的英文拼写检查问题缓存与可见文档。
     pub(crate) source_spell: editor::spell::SourceSpellState,
     /// 测试中记录最近一次触发「打印…」生成的临时 PDF 路径。

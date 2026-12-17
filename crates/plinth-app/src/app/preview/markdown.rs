@@ -245,8 +245,6 @@ pub(crate) struct MarkdownPreview {
     search_deco_key: Option<(DocumentId, u64, u64)>,
     /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题颜色）。
     diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
-    /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
-    attribution_deco_key: Option<(DocumentId, u64, u64)>,
     /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
     pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
     /// 后台正在扫描的拼写检查键与结果通道。
@@ -392,7 +390,6 @@ impl Default for MarkdownPreview {
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
-            attribution_deco_key: None,
             spell_deco_key: None,
             spell_pending_key: None,
             spell_rx: None,
@@ -502,7 +499,6 @@ impl MarkdownPreview {
             self.decorations_revision = None;
             self.search_deco_key = None;
             self.diag_deco_key = None;
-            self.attribution_deco_key = None;
         }
     }
 
@@ -697,7 +693,6 @@ impl MarkdownPreview {
         self.decorations_revision = None;
         self.search_deco_key = None;
         self.diag_deco_key = None;
-        self.attribution_deco_key = None;
     }
 }
 

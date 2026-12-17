@@ -1300,7 +1300,7 @@ fn remember_recent_path(paths: &mut Vec<PathBuf>, file: &Path) {
 ///
 /// 便携版放在便携数据目录中（见 [`crate::files::portable_dir`]）。
 pub fn state_path() -> Option<PathBuf> {
-    let dir = crate::files::portable_dir().or_else(crate::files::user_state_dir)?;
+    let dir = crate::files::state_dir()?;
     Some(dir.join("state.json"))
 }
 

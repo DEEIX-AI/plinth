@@ -72,9 +72,6 @@ pub(crate) struct Clipboard {
     /// 测试中代替系统剪贴板的 HTML。
     #[cfg(test)]
     pub copied_html: Option<String>,
-    /// 测试中代替系统剪贴板来源应用 Bundle ID（`org.nspasteboard.source`）。
-    #[cfg(test)]
-    pub copied_source: Option<String>,
     #[cfg(test)]
     pub copied_editor_data: Option<String>,
     /// 测试中代替系统剪贴板的图片（PNG）。
@@ -180,22 +177,6 @@ impl Clipboard {
             .is_some_and(|mode| mode.eq_ignore_ascii_case("markdown"))
     }
 
-    /// 返回剪贴板自带的来源应用标识（如 macOS 上的 `org.nspasteboard.source`）；不存在时返回 `None`。
-    pub(in crate::app) fn source_bundle(&self) -> Option<String> {
-        #[cfg(test)]
-        {
-            self.copied_source.clone()
-        }
-        #[cfg(all(not(test), target_os = "macos"))]
-        {
-            crate::macos::pasteboard_source()
-        }
-        #[cfg(all(not(test), not(target_os = "macos")))]
-        {
-            None
-        }
-    }
-
     /// 把 `text` 写入剪贴板，替换其中的文件和图片；返回是否写入了。
     ///
     /// `whole_line` 为 `true` 表示 `text` 是整行，见 [`Self::holds_line`]。
@@ -209,7 +190,6 @@ impl Clipboard {
         {
             self.copied = Some(text);
             self.copied_html = None;
-            self.copied_source = None;
             self.copied_editor_data = None;
             self.copied_files.clear();
             self.copied_image = None;

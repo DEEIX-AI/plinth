@@ -60,7 +60,7 @@ pub use mouse::{capture_left_click_count, take_left_click_count};
 #[cfg(not(test))]
 pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
 #[cfg_attr(test, allow(unused_imports))]
-pub use pasteboard::{pasteboard_has_image, pasteboard_png, pasteboard_source};
+pub use pasteboard::{pasteboard_has_image, pasteboard_png};
 pub use recent_documents::sync_recent_documents;
 #[cfg(not(test))]
 pub(crate) use spell::{

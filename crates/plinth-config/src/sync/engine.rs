@@ -1,5 +1,5 @@
 //! 内容寻址工作区同步引擎：
-//! - 隔离 `.plinth/cache`、`.plinth/locks`、`.git`、`.DS_Store` 与云盘占位符；
+//! - 隔离 `.plinth/` 中除配置与忽略规则外的文件、`.git`、`.DS_Store` 与云盘占位符；
 //! - 检测跨平台仅大小写不同的路径冲突；
 //! - 客户端端到端加密对象与目录清单后经 [`RemoteStore`] 原子交换；
 //! - 基于最近本机基线对双端并发改动执行三方自动合并，交叉冲突另存冲突副本。
@@ -310,6 +310,17 @@ pub fn sync_workspace(
     let mut uploaded_blobs = HashSet::new();
 
     for rel in all_paths {
+        // Keep old remote records intact without downloading, deleting or re-uploading them.
+        if rel.eq_ignore_ascii_case(".plinth")
+            || rel
+                .split_once('/')
+                .is_some_and(|(dir, name)| private_metadata(dir, name))
+        {
+            if let Some(entry) = remote_manifest.files.get(&rel) {
+                next_manifest.files.insert(rel, entry.clone());
+            }
+            continue;
+        }
         let local_item = scanned.files.get(&rel);
         let remote_entry = remote_manifest.files.get(&rel);
         let base_entry = baseline.files.get(&rel);
@@ -377,7 +388,18 @@ pub fn sync_workspace(
                         continue;
                     }
                     // 存在不可无损合并的交叉冲突：本地另存冲突副本，工作路径写回远端最新版本以免丢任何一方。
-                    write_sync_conflict_copy(root, &rel, &local.bytes)?;
+                    if let Some((dir, file)) = rel.split_once('/')
+                        && dir.eq_ignore_ascii_case(".plinth")
+                    {
+                        // 共享配置的冲突副本留在本机同一工作区的同步状态旁。
+                        write_sync_conflict_copy(
+                            &baseline_path.with_extension("conflicts"),
+                            file,
+                            &local.bytes,
+                        )?;
+                    } else {
+                        write_sync_conflict_copy(root, &rel, &local.bytes)?;
+                    }
                     write_local_synced_file(root, &rel, &remote_bytes)?;
                     next_manifest.files.insert(rel, rem.clone());
                     summary.conflicts += 1;
@@ -509,8 +531,11 @@ fn should_ignore_entry(prefix: &str, name: &str) -> bool {
     {
         return true;
     }
-    // 严格隔离 .plinth/cache 与 .plinth/locks，不同步本机临时状态或写锁。
-    prefix == ".plinth" && matches!(name, "cache" | "locks")
+    private_metadata(prefix, name)
+}
+
+fn private_metadata(dir: &str, name: &str) -> bool {
+    dir.eq_ignore_ascii_case(".plinth") && !matches!(name, "config.json" | ".gitignore")
 }
 
 fn build_local_entry(key: Option<&[u8; 32]>, bytes: &[u8], modified_unix: u64) -> ManifestEntry {
@@ -614,9 +639,13 @@ fn write_local_synced_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), S
     if !is_safe_sync_rel(rel) {
         return Err(format!("Refusing unsafe sync path: {rel:?}"));
     }
-    let target = rel
-        .split('/')
-        .fold(root.to_path_buf(), |acc, p| acc.join(p));
+    let mut target = root.to_owned();
+    for component in rel.split('/') {
+        target.push(component);
+        if plinth_backend::fs::is_symlink(&target) {
+            return Err(format!("Refusing symlink in sync path: {rel:?}"));
+        }
+    }
     write_atomic_bytes(&target, bytes)
         .map_err(|e| format!("Failed writing {}: {e}", target.display()))
 }

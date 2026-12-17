@@ -121,7 +121,7 @@ def git_changed_files(root: Path, base: str, head: str) -> list[str]:
 def run_self_test() -> None:
     members = load_members(ROOT)
 
-    assert compute_test_args(members, ["crates/plinth-cli/src/main.rs"]) == "-p plinth-cli"
+    assert compute_test_args(members, ["crates/plinth/src/main.rs"]) == "-p plinth"
 
     render_args = compute_test_args(members, ["crates/plinth-render/src/lib.rs"]).split()
     render_crates = {render_args[i + 1] for i in range(0, len(render_args), 2)}
@@ -136,17 +136,16 @@ def run_self_test() -> None:
         "xtask",
     }
     assert expected_render.issubset(render_crates), f"Missing expected crates: {expected_render - render_crates}"
-    assert "plinth-cli" not in render_crates
     assert "plinth-core" not in render_crates
 
     for owner, path in EMBEDDED_INPUTS:
         assert owner in compute_test_args(members, [path]).split(), path
     assert compute_test_args(members, ["Cargo.toml"]) == "--workspace"
     assert compute_test_args(members, [".github/workflows/ci.yml"]) == "--workspace"
-    assert compute_test_args(members, ["crates/plinth-cli/src/main.rs", "README.md"]) == "-p plinth-cli"
+    assert compute_test_args(members, ["crates/plinth/src/main.rs", "README.md"]) == "-p plinth"
     assert compute_test_args(members, ["README.md"]) == "--workspace"
     assert compute_test_args(members, ["xtask/src/sparkle.rs"], doc_only=True) == ""
-    assert compute_test_args(members, ["crates/plinth-cli/src/main.rs"], doc_only=True) == ""
+    assert compute_test_args(members, ["crates/plinth/src/main.rs"], doc_only=True) == ""
     render_doc = compute_test_args(members, ["crates/plinth-render/src/lib.rs"], doc_only=True).split()
     assert "plinth-render" in render_doc and "plinth-app" in render_doc
     assert "xtask" not in render_doc and "plinth" not in render_doc

@@ -109,3 +109,88 @@ fn lock_path_stays_outside_workspace_and_mutex_works() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn configuration_is_opt_in_and_missing_ignore_rules_are_repaired() {
+    let root = temp_dir("metadata-v2");
+    let layout = WorkspaceLayout::new(&root);
+    let dir = layout.plinth_dir();
+    assert!(crate::Config::load_project(&root).is_none());
+    assert!(!dir.exists());
+    crate::Config::save_project_image_folder(&root, Some("images")).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_file(layout.gitignore_path()).unwrap();
+    let (config, errors) = crate::Config::load_project(&root).unwrap();
+    assert!(errors.is_empty());
+    assert_eq!(config.markdown_image_folder.as_deref(), Some("images"));
+    let rules = std::fs::read_to_string(layout.gitignore_path()).unwrap();
+    for rule in [
+        "cache/",
+        "history/",
+        "attribution/",
+        "*.tmp",
+        "*.bak",
+        ".DS_Store",
+    ] {
+        assert!(rules.lines().any(|s| s == rule));
+    }
+    std::fs::write(layout.gitignore_path(), "personal\n").unwrap();
+    layout.ensure_initialized().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(layout.gitignore_path()).unwrap(),
+        "personal\n"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_metadata_cannot_redirect_writes_through_links() {
+    use std::os::unix::fs::symlink;
+    let root = temp_dir("ws-symlinks");
+    let layout = WorkspaceLayout::new(&root);
+    let outside = root.join("other");
+    std::fs::create_dir(&outside).unwrap();
+    symlink(&outside, layout.plinth_dir()).unwrap();
+    assert!(crate::Config::load_project(&root).is_none());
+    assert!(crate::Config::save_project_image_folder(&root, Some("images")).is_err());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    std::fs::remove_file(layout.plinth_dir()).unwrap();
+    std::fs::create_dir(layout.plinth_dir()).unwrap();
+    symlink(outside.join("new"), layout.gitignore_path()).unwrap();
+    layout.ensure_initialized().unwrap();
+    assert!(!outside.join("new").exists());
+    assert!(layout.gitignore_path().is_symlink());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn legacy_history_is_read_only_and_bad_records_are_skipped() {
+    let root = temp_dir("ws-legacy");
+    let layout = WorkspaceLayout::new(&root);
+    let text = "a saved version";
+    let hash = crate::sha256_hex(text.as_bytes());
+    let blob = layout
+        .history_objects_dir()
+        .join(&hash[..2])
+        .join(format!("{}.txt", &hash[2..]));
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, text).unwrap();
+    std::fs::create_dir_all(layout.history_events_dir()).unwrap();
+    let event = format!(
+        r#"{{"v":1,"id":"1","ts":1,"at":"date","device":"d","file":"note.md","op":"edit","afterBlob":"{hash}","author":"ai","agent":"legacy"}}"#
+    );
+    let log = layout.history_events_dir().join("device.jsonl");
+    let content = format!("{event}\ninvalid\n");
+    std::fs::write(&log, &content).unwrap();
+    let events = crate::WorkspaceHistory::file_events(&layout, "note.md");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].display_author("", ""), "legacy");
+    assert_eq!(
+        crate::WorkspaceHistory::read_blob(&layout, &hash).as_deref(),
+        Some(text)
+    );
+    assert!(crate::WorkspaceHistory::read_blob(&layout, "../bad").is_none());
+    assert_eq!(std::fs::read_to_string(log).unwrap(), content);
+    std::fs::remove_dir_all(root).unwrap();
+}

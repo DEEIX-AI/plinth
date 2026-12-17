@@ -53,6 +53,11 @@ pub fn import_into_portable() -> bool {
     return false;
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if override_dir("PLINTH_CONFIG_DIR", "config").is_some()
+            || override_dir("PLINTH_STATE_DIR", "state").is_some()
+        {
+            return false;
+        }
         let Some(dir) = portable_dir() else {
             return false;
         };
@@ -81,10 +86,32 @@ pub(crate) fn import_missing(into: &Path, sources: [(Option<PathBuf>, &str); 2])
     copied
 }
 
+fn override_dir(variable: &str, layer: &str) -> Option<PathBuf> {
+    let env_path = |key| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    env_path(variable).or_else(|| env_path("PLINTH_DATA_ROOT").map(|root| root.join(layer)))
+}
+
+pub(crate) fn lock_dir() -> Option<PathBuf> {
+    std::env::var_os("PLINTH_LOCK_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            override_dir("PLINTH_RUNTIME_DIR", "runtime")
+                .or_else(state_dir)
+                .map(|dir| dir.join("locks"))
+        })
+}
+
 /// 返回 plinth 的配置目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的配置
 /// 目录，规则与 [`config_path`](crate::config_path) 相同；无法确定用户目录时返回 `None`。
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    portable_dir().or_else(user_config_dir)
+    override_dir("PLINTH_CONFIG_DIR", "config")
+        .or_else(portable_dir)
+        .or_else(user_config_dir)
 }
 
 /// 返回用户可安装主题的目录。
@@ -107,9 +134,14 @@ pub fn local_history_dir() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("local-history"))
 }
 
+/// 可重建缓存，默认沿用本机状态目录下的旧位置。
+pub fn cache_dir() -> Option<PathBuf> {
+    override_dir("PLINTH_CACHE_DIR", "cache").or_else(|| state_dir().map(|dir| dir.join("cache")))
+}
+
 /// 返回应用运行与排障日志的存放目录。
 pub fn logs_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("logs"))
+    override_dir("PLINTH_LOGS_DIR", "logs").or_else(|| state_dir().map(|dir| dir.join("logs")))
 }
 
 /// 确保本地日志目录存在后返回其路径；无法确定状态目录时返回 `Ok(None)`。
@@ -131,7 +163,9 @@ pub fn ensure_logs_dir() -> std::io::Result<Option<PathBuf>> {
 /// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 `portable_dir`），否则为用户目录中的状态
 /// 目录（`user_state_dir`）；无法确定用户目录时返回 `None`。
 pub fn state_dir() -> Option<PathBuf> {
-    portable_dir().or_else(user_state_dir)
+    override_dir("PLINTH_STATE_DIR", "state")
+        .or_else(portable_dir)
+        .or_else(user_state_dir)
 }
 
 /// 返回用户目录中 plinth 的配置目录，不考虑便携版；无法确定用户目录时返回 `None`。

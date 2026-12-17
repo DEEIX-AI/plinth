@@ -99,7 +99,11 @@ fn two_device_e2ee_sync_keeps_remote_opaque_merges_cleanly_and_protects_conflict
     let state_b = dir.join("state-b");
     let remote_dir = dir.join("remote");
 
-    std::fs::create_dir_all(dev_a.join(".plinth/cache")).unwrap();
+    for dir in ["history", "attribution", "cache/baselines"] {
+        let path = dev_a.join(".plinth").join(dir);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("legacy.json"), "legacy").unwrap();
+    }
     std::fs::create_dir_all(&dev_b).unwrap();
     std::fs::write(dev_a.join("TopSecretNote.md"), "Line 1\nLine 2\nLine 3\n").unwrap();
     std::fs::write(dev_a.join(".plinth/cache/index.bin"), b"CACHE_NOISE").unwrap();
@@ -345,4 +349,72 @@ fn credentials_redacted_debug_permissions_and_profiles_round_trip() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_preserves_remote_legacy_metadata_without_downloading_objects() {
+    use super::{MemoryStore, RemoteStore};
+    let store = MemoryStore::default();
+    let dir = temp_dir("legacy-metadata");
+    let root = dir.join("notes");
+    std::fs::create_dir_all(&root).unwrap();
+    let manifest = format!(
+        r#"{{"version":1,"files":{{".plinth/history/events/legacy.jsonl":{{"blobHash":"{}","size":42,"modifiedUnix":1}}}}}}"#,
+        sha256_hex(b"legacy")
+    );
+    store
+        .put_object("manifest.json", manifest.as_bytes(), None)
+        .unwrap();
+    let result = sync_workspace(
+        &root,
+        &dir.join("state"),
+        &store,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(result.downloaded, 0);
+    assert!(!root.join(".plinth").exists());
+    assert_eq!(
+        store.get_object("manifest.json").unwrap().unwrap().0,
+        manifest.as_bytes()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn metadata_conflict_keeps_both_versions_without_extra_project_files() {
+    let dir = temp_dir("config-conflict");
+    let store = LocalDirStore::new(dir.join("remote"));
+    let state = dir.join("state");
+    let a = dir.join("a");
+    let b = dir.join("b");
+    for (root, content) in [(&a, "remote"), (&b, "local")] {
+        std::fs::create_dir_all(root.join(".plinth")).unwrap();
+        std::fs::write(root.join(".plinth/config.json"), content).unwrap();
+    }
+    let sync = |root: &std::path::Path| {
+        sync_workspace(root, &state, &store, None, SyncConflictPolicy::AlwaysAsk).unwrap()
+    };
+    assert_eq!(sync(&a).uploaded, 1);
+    assert_eq!(sync(&b).conflicts, 1);
+    assert_eq!(std::fs::read_dir(b.join(".plinth")).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_to_string(b.join(".plinth/config.json")).unwrap(),
+        "remote"
+    );
+    let folder = std::fs::read_dir(state.join("sync-state"))
+        .unwrap()
+        .flatten()
+        .find(|e| e.path().is_dir())
+        .unwrap()
+        .path();
+    let copy = std::fs::read_dir(folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "local");
+    std::fs::remove_dir_all(dir).unwrap();
 }

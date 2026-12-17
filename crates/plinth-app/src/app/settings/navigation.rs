@@ -89,13 +89,9 @@ impl App {
         if self.settings.selected.page() != Some(page) {
             self.settings.selected = page.first();
             self.settings.scroll = 0.0;
-            self.settings.copied = None;
             self.settings.error = self.broken_font(page);
         }
         self.set_recording(false);
-        if page == SettingsPage::Agent && !self.settings.agent_probe.probed {
-            self.refresh_agent_probe();
-        }
         self.focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {
@@ -151,13 +147,7 @@ impl App {
     /// 滚动设置页，使指定设置项进入可见范围。
     pub(in crate::app) fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
         let layout = self.settings_layout();
-        let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
-            let agent = self.agent_layout(layout.body);
-            let Some(&(rect, _)) = agent.parts.iter().find(|(_, part)| {
-                matches!(*part, SettingsPart::Copy(s) | SettingsPart::Action(s) | SettingsPart::Link(s) | SettingsPart::Switch(s) if s == setting)
-            }) else { return };
-            (rect, agent.max_scroll())
-        } else if layout.page == SettingsPage::Extensions && !layout.searching {
+        let (rect, max_scroll) = if layout.page == SettingsPage::Extensions && !layout.searching {
             let ext = self.extensions_layout(layout.body);
             let Some(&(rect, _)) = ext.parts.iter().find(|(_, part)| {
                 matches!(*part, SettingsPart::Action(s) | SettingsPart::Switch(s) if s == setting)
@@ -211,9 +201,6 @@ impl App {
             (keys.list, keys.max_scroll())
         } else {
             let layout = self.settings_layout();
-            if layout.page == SettingsPage::Agent && !layout.searching {
-                return (layout.body, self.agent_layout(layout.body).max_scroll());
-            }
             if layout.page == SettingsPage::Extensions && !layout.searching {
                 return (
                     layout.body,

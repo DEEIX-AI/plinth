@@ -237,7 +237,6 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         ToggleReadOnly => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
         ToggleHideMarkdownSyntax => t!("menu-hide-markdown-syntax"),
-        ToggleAttribution => t!("menu-display-attribution"),
         ToggleSmartQuotes => t!("menu-smart-quotes"),
         ToggleSmartDashes => t!("menu-smart-dashes"),
         ToggleTextReplacements => t!("menu-text-replacements"),
@@ -465,19 +464,6 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 ToggleAutoCorrectSpelling.into(),
             ],
         ),
-        #[cfg(feature = "experimental-modules")]
-        Divider,
-        #[cfg(feature = "experimental-modules")]
-        DesktopEntry::Group(
-            t!("menu-attribution-group"),
-            None,
-            &[
-                PasteAsAi,
-                PasteEditsFromAi,
-                MarkSelectionAsAi,
-                ClearSelectionAttribution,
-            ],
-        ),
     ]
 }
 
@@ -625,8 +611,6 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleTerminalPanel.into(),
         #[cfg(not(target_arch = "wasm32"))]
         EnableTerminal.into(),
-        #[cfg(feature = "experimental-modules")]
-        ToggleAttribution.into(),
     ];
 
     let mut items = vec![

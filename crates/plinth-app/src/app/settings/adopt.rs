@@ -85,8 +85,6 @@ impl App {
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let terminal_module = old.terminal_enabled != new.terminal_enabled;
         let stop_terminal = terminal_module && new.terminal_enabled == Some(false);
-        let attribution_enabled_changed = old.attribution_enabled != new.attribution_enabled;
-        let experimental_agent_changed = old.experimental_agent != new.experimental_agent;
         let experimental_extensions_changed =
             old.experimental_extensions != new.experimental_extensions;
 
@@ -179,19 +177,9 @@ impl App {
         if title_bar {
             self.sync_title_bar();
         }
-        self.refresh_project_attribution();
-        if !self.agent_enabled() {
-            self.attribution.last_paste = None;
-        }
+        self.refresh_project_markdown();
         if experimental_extensions_changed || (language && self.extensions_enabled()) {
             self.sync_extensions();
-        }
-        if (attribution_enabled_changed || experimental_agent_changed) && self.attribution_enabled()
-        {
-            let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-            for id in ids {
-                self.load_document_attribution(id);
-            }
         }
         self.relayout();
         self.request_redraw();

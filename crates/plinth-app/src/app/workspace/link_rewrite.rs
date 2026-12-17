@@ -229,7 +229,7 @@ impl App {
 }
 
 impl LinkRewriteFile {
-    fn write_if_unchanged(&self) -> std::io::Result<()> {
+    pub(crate) fn write_if_unchanged(&self) -> std::io::Result<()> {
         use plinth_backend::fs::{self, SaveOptions};
         let validate = |path: &Path| {
             if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {

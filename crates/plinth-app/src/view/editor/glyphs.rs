@@ -195,7 +195,7 @@ pub(in crate::view) fn draw_glyphs(
     )
 }
 
-/// 同 [`draw_glyphs`]，支持按行内字符区间弱化前景对比度（用于 AI 归属淡化显示）。
+/// 同 [`draw_glyphs`]，支持按行内字符区间弱化前景对比度（用于专注模式）。
 pub(super) fn draw_glyphs_dimmed(
     app: &App,
     frame: &mut Frame<'_>,

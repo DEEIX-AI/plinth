@@ -34,7 +34,6 @@ pub fn about_value(setting: Setting) -> Option<String> {
         Setting::ReleaseNotes => t!("settings-release-notes-view"),
         Setting::Website => env!("CARGO_PKG_HOMEPAGE").trim_start_matches("https://"),
         Setting::Documentation => t!("settings-documentation-open"),
-        Setting::AgentInstallGuide => "docs/AGENT_INSTALL.md",
         _ => return None,
     };
     Some(text.to_owned())
@@ -44,11 +43,6 @@ pub fn about_link(setting: Setting) -> Option<String> {
     Some(match setting {
         Setting::Website => website_url().to_owned(),
         Setting::Documentation => documentation_url().to_owned(),
-        Setting::AgentInstallGuide => concat!(
-            env!("CARGO_PKG_REPOSITORY"),
-            "/blob/HEAD/docs/AGENT_INSTALL.md"
-        )
-        .to_owned(),
         _ => return None,
     })
 }

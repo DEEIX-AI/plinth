@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-# Deferred post-0.1.0 UI modules (Agent / AI attribution, extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
+# Deferred post-0.1.0 UI modules (extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
 experimental-modules = []
 
 [dependencies]
@@ -42,6 +42,9 @@ plinth-plugin.workspace = true
 plinth-lsp.workspace = true
 arboard.workspace = true
 notify.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]

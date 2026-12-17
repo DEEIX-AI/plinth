@@ -89,18 +89,13 @@ fn search_finds_settings_on_every_page() {
 
 #[cfg(not(feature = "experimental-modules"))]
 #[test]
-fn deferred_agent_and_extensions_pages_are_hidden_from_settings_and_keys() {
-    use crate::keymap::Action;
-
+fn deferred_extensions_page_is_hidden_from_settings() {
     let dir = search_folder("settings-deferred-hidden");
     let mut app = app_with(&dir, false);
-    app.config.experimental_agent = Some(true);
     app.config.experimental_extensions = Some(true);
-    app.config.attribution_enabled = Some(true);
     app.open_settings();
 
     let listed_pages: Vec<SettingsPage> = SettingsPage::listed(app.settings_modules()).collect();
-    assert!(!listed_pages.contains(&SettingsPage::Agent));
     assert!(!listed_pages.contains(&SettingsPage::Extensions));
 
     let nav_pages: Vec<SettingsPage> = app
@@ -109,12 +104,9 @@ fn deferred_agent_and_extensions_pages_are_hidden_from_settings_and_keys() {
         .iter()
         .map(|(page, _)| *page)
         .collect();
-    assert!(!nav_pages.contains(&SettingsPage::Agent));
     assert!(!nav_pages.contains(&SettingsPage::Extensions));
 
     // Trying to navigate directly to deferred pages keeps current page unchanged.
-    assert_eq!(app.settings_layout().page, SettingsPage::General);
-    app.settings_show_page(SettingsPage::Agent);
     assert_eq!(app.settings_layout().page, SettingsPage::General);
     app.settings_show_page(SettingsPage::Extensions);
     assert_eq!(app.settings_layout().page, SettingsPage::General);
@@ -138,20 +130,6 @@ fn deferred_agent_and_extensions_pages_are_hidden_from_settings_and_keys() {
                 | Setting::ExtensionsReload
         )),
         "expected no Extensions-page settings in search results, got {ext_rows:?}"
-    );
-
-    // Keys page omits deferred Agent/Attribution actions.
-    app.focus_settings_search();
-    app.edit_field(|f| {
-        f.set_text("");
-        true
-    });
-    app.settings_show_page(SettingsPage::Keys);
-    let keys = app.keys_layout();
-    assert!(
-        !keys
-            .rows()
-            .any(|(_, row)| matches!(row.action, Action::ToggleAttribution | Action::PasteAsAi))
     );
 
     let _ = std::fs::remove_dir_all(&dir);
