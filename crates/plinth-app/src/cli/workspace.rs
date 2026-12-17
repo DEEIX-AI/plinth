@@ -187,17 +187,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
         renameat_with(CWD, &from, CWD, &to, RenameFlags::NOREPLACE)?;
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-        let (src, dst) = (wide(&from), wide(&to));
-        // SAFETY: the paths are live, NUL-terminated UTF-16 buffers. MoveFileW refuses replacement.
-        if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(src.as_ptr(), dst.as_ptr()) }
-            == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-    }
+    crate::windows::rename_no_replace(&from, &to)?;
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     fs::rename(&from, &to)?;
 
