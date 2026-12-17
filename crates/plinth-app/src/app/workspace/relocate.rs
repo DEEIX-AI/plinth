@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
-use plinth_preview::relocate::rewrite_relocated_note_text;
+use plinth_preview::relocate::Relocation;
 
 use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
 use super::*;
@@ -131,16 +131,19 @@ pub(crate) fn plan_links(
     from: &Path,
     to: &Path,
     dir_move: bool,
-    read: impl Fn(&Path) -> Option<String>,
+    mut read: impl FnMut(&Path) -> Option<String>,
 ) -> Vec<LinkRewriteFile> {
     let moving_markdown = !dir_move && is_markdown_file(to);
+    let paths = collect_markdown_notes(root);
+    let mut relocation = Relocation::new(root, from, to, moving_markdown);
+    for path in &paths {
+        relocation.add_note(path);
+    }
     let mut edits = Vec::new();
-    for path in collect_markdown_notes(root) {
+    for path in paths {
         let Some(text) = read(&path) else { continue };
         let dest = if path == from { to } else { &path };
-        if let Some((next_text, replacements)) =
-            rewrite_relocated_note_text(&text, root, dest, from, to, moving_markdown, dir_move)
-        {
+        if let Some((next_text, replacements)) = relocation.rewrite(&text, dest) {
             edits.push(LinkRewriteFile {
                 path: dest.to_owned(),
                 original: plinth_editor::FileRevision::of(text.as_bytes()),

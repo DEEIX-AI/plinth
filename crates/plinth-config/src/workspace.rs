@@ -18,7 +18,10 @@ pub const WORKSPACE_DIR: &str = ".plinth";
 /// 工作区目录布局版本。
 pub const WORKSPACE_SPEC_VERSION: u32 = 2;
 
-/// 只补建缺失的忽略文件，保留用户已有规则和旧数据。
+const V1_GITIGNORE: &str =
+    "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
+
+/// 缺失时补建，旧版原样生成的文件升级到此版本。
 pub const DEFAULT_GITIGNORE: &str = "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\nattribution/\n*.tmp\n*.bak\n.DS_Store\n";
 
 /// 工作区 `.plinth/` 目录布局与安全路径解析器。
@@ -119,7 +122,7 @@ impl WorkspaceLayout {
         self.ensure_gitignore()
     }
 
-    /// 打开已有项目时只补文件，不为普通目录创建 .plinth。
+    /// 打开已有项目时补建或升级默认忽略规则，不为普通目录创建 .plinth。
     pub(crate) fn ensure_gitignore(&self) -> std::io::Result<()> {
         use plinth_backend::fs;
         if !fs::symlink_metadata(self.plinth_dir())?.is_dir() {
@@ -127,7 +130,33 @@ impl WorkspaceLayout {
         }
         let path = self.gitignore_path();
         if fs::symlink_metadata(&path).is_ok() {
-            return Ok(());
+            // 用户编辑过的规则保持原样。写入临时文件后再次确认，避免覆盖并发修改。
+            let stock = |path: &Path| {
+                fs::symlink_metadata(self.plinth_dir()).is_ok_and(|m| m.is_dir())
+                    && fs::symlink_metadata(path).is_ok_and(|m| {
+                        m.is_file() && m.len == V1_GITIGNORE.len() as u64 && !m.cloud_placeholder
+                    })
+                    && fs::read(path).is_ok_and(|bytes| bytes == V1_GITIGNORE.as_bytes())
+            };
+            if !stock(&path) {
+                return Ok(());
+            }
+            let validate = |p: &Path| {
+                if stock(p) {
+                    Ok(())
+                } else {
+                    Err(ErrorKind::AlreadyExists.into())
+                }
+            };
+            let options = fs::SaveOptions {
+                before_publish: Some(&validate),
+                ..Default::default()
+            };
+            return fs::save(&path, &options, |out| {
+                out.write_all(DEFAULT_GITIGNORE.as_bytes())
+            })
+            .map(drop)
+            .map_err(Error::other);
         }
         match fs::create_new(path, DEFAULT_GITIGNORE.as_bytes()) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),

@@ -194,3 +194,20 @@ fn legacy_history_is_read_only_and_bad_records_are_skipped() {
     assert_eq!(std::fs::read_to_string(log).unwrap(), content);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn upgrade_only_the_unmodified_v1_gitignore() {
+    let root = temp_dir("old-ignore");
+    let layout = WorkspaceLayout::new(&root);
+    std::fs::create_dir(layout.plinth_dir()).unwrap();
+    let old = "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
+    let path = layout.gitignore_path();
+    std::fs::write(&path, old).unwrap();
+    assert!(crate::Config::load_project(&root).is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_GITIGNORE);
+    let custom = format!("{old}!cache/\n");
+    std::fs::write(&path, &custom).unwrap();
+    layout.ensure_initialized().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), custom);
+    std::fs::remove_dir_all(root).unwrap();
+}

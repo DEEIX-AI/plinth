@@ -189,3 +189,148 @@ fn open_and_workspace_switch_reach_the_desktop_listener() {
         registry
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn absolute_moves_reject_symlinks_even_under_an_aliased_root() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    let alias = dir.path().join("alias");
+    fs::create_dir(&root).unwrap();
+    symlink(&root, &alias).unwrap();
+    fs::write(root.join("real.md"), "original").unwrap();
+    symlink("real.md", root.join("shortcut.md")).unwrap();
+    fs::create_dir(root.join("actual")).unwrap();
+    symlink("actual", root.join("folder")).unwrap();
+    for (src, dst) in [
+        ("shortcut.md", "new.md"),
+        ("real.md", "folder/new.md"),
+        ("real.md", "actual/../new.md"),
+    ] {
+        let from = alias.join(src);
+        let to = alias.join(dst);
+        run(
+            &root,
+            &["mv", from.to_str().unwrap(), to.to_str().unwrap()],
+            false,
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("real.md")).unwrap(),
+        "original"
+    );
+    assert!(root.join("shortcut.md").is_symlink());
+    assert!(!root.join("actual/new.md").exists());
+    // A spelling of the root such as /tmp on macOS is harmless by itself.
+    let source = alias.join("real.md");
+    run(
+        &root,
+        &["mv", source.to_str().unwrap(), "actual/new.md"],
+        true,
+    );
+    assert!(root.join("actual/new.md").is_file());
+}
+
+#[test]
+fn move_disambiguates_old_and_new_wiki_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for sub in ["A", "B", "C"] {
+        fs::create_dir(root.join(sub)).unwrap();
+    }
+    for file in ["A/Old.md", "B/Old.md", "A/New.md"] {
+        fs::write(root.join(file), "note").unwrap();
+    }
+    fs::write(
+        root.join("A/link.md"),
+        "[[Old]] ![[Old.md#s|alias]] [[New]]",
+    )
+    .unwrap();
+    fs::write(root.join("B/link.md"), "[[Old|B]] [[Old.md]]").unwrap();
+    fs::write(root.join("root.md"), "[[Old]] [[A/Old]]").unwrap();
+    run(root, &["mv", "A/Old.md", "C/New.md"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("A/link.md")).unwrap(),
+        "[[C/New]] ![[C/New.md#s|alias]] [[New]]"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("B/link.md")).unwrap(),
+        "[[Old|B]] [[Old.md]]"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("root.md")).unwrap(),
+        "[[Old]] [[C/New]]"
+    );
+}
+
+#[test]
+fn move_preserves_relative_and_short_wiki_targets_in_the_moved_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for sub in ["a", "b"] {
+        fs::create_dir(root.join(sub)).unwrap();
+        fs::write(root.join(sub).join("ref.md"), sub).unwrap();
+    }
+    fs::write(
+        root.join("a/note.md"),
+        "[[./ref#s|local]] ![[./ref.md]] [[ref]] [ref](ref.md) `[[./ref]]`",
+    )
+    .unwrap();
+    run(root, &["mv", "a/note.md", "b/note.md"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("b/note.md")).unwrap(),
+        "[[../a/ref#s|local]] ![[../a/ref.md]] [[a/ref]] [ref](../a/ref.md) `[[./ref]]`"
+    );
+}
+
+#[test]
+fn move_uses_disk_spelling_on_case_insensitive_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("Old.md"), "[ref](ref.md)").unwrap();
+    fs::write(root.join("ref.md"), "[[Old]] [text](Old.md)").unwrap();
+    let insensitive = root.join("old.md").exists();
+    run(root, &["mv", "old.md", "sub/New.md"], insensitive);
+    if insensitive {
+        assert_eq!(
+            fs::read_to_string(root.join("ref.md")).unwrap(),
+            "[[New]] [text](sub/New.md)"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("sub/New.md")).unwrap(),
+            "[ref](../ref.md)"
+        );
+    } else {
+        assert!(root.join("Old.md").is_file());
+    }
+}
+
+#[test]
+fn move_skips_git_ignored_notes_and_respects_negation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::create_dir(root.join("gen")).unwrap();
+    fs::write(root.join(".gitignore"), "gen/*\n!gen/keep.md\n").unwrap();
+    fs::write(root.join("Old.md"), "text").unwrap();
+    for name in ["gen/keep.md", "gen/out.md"] {
+        fs::write(root.join(name), "[[Old]]").unwrap();
+    }
+    let preview = run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+    assert!(
+        String::from_utf8(preview.stdout)
+            .unwrap()
+            .trim_end()
+            .ends_with("\t1")
+    );
+    run(root, &["mv", "Old.md", "New.md"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("gen/out.md")).unwrap(),
+        "[[Old]]"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("gen/keep.md")).unwrap(),
+        "[[New]]"
+    );
+}

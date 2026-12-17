@@ -18,7 +18,9 @@ Run `plinth --help` to check the desktop launcher. On macOS, install **Launcher 
 | `plinth config path` | Print the user configuration path without changing it. |
 | `plinth --version` | Print the desktop version. |
 
-Use `plinth -- mv` or `plinth ./mv` to open a file named like a command. For moves, keep both paths inside the working folder. Existing files and symlinks are protected. Save open notes first. If a note changes during the scan, Plinth reports the skipped rewrite. Check the reported files before retrying, as the move itself may already have completed. See the [workspace specification](specs/workspace-spec.md) for scan limits.
+Use `plinth -- mv` or `plinth ./mv` to open a file named like a command. For moves, keep both paths inside the working folder. Existing files and symlinks are protected. Save open notes first.
+
+The command skips rewriting notes excluded by workspace search rules, including `.gitignore`. It leaves ambiguous wiki links alone and adds a path when a short name would lose its original target. If a note changes during the scan, Plinth reports the skipped rewrite. Check the reported files before retrying, as the move itself may already have completed. See the [workspace specification](specs/workspace-spec.md) for scan limits.
 
 ## Existing installations
 

@@ -6,6 +6,8 @@ use std::sync::{Arc, mpsc};
 
 use plinth_editor::EntryKind;
 use plinth_preview::note_links::{LinkSyntax, extract};
+use plinth_preview::relocate::WikiNames;
+pub(crate) use plinth_preview::relocate::WikiResult;
 
 use super::*;
 use crate::app::preview::markdown::local_target;
@@ -31,13 +33,6 @@ pub(crate) fn wiki_target(raw: &str) -> Wiki<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum WikiResult<'a> {
-    Found(&'a Path),
-    Ambiguous(&'a [PathBuf]),
-    Missing,
-}
-
 /// One parsed note link citation.
 #[derive(Clone)]
 pub(crate) struct Citation {
@@ -52,7 +47,7 @@ pub(crate) type Backlinks = BTreeMap<PathBuf, Vec<Citation>>;
 #[derive(Default)]
 pub(crate) struct Index {
     notes: BTreeMap<PathBuf, Arc<Vec<Citation>>>,
-    names: BTreeMap<String, Vec<PathBuf>>,
+    names: WikiNames,
     incoming: BTreeMap<PathBuf, Backlinks>,
 }
 
@@ -100,40 +95,8 @@ impl Index {
                 None => WikiResult::Missing,
             };
         }
-        match self.names.get(name).map(Vec::as_slice) {
-            Some([path]) => WikiResult::Found(path),
-            Some(paths) => nearest_note(from.parent().unwrap_or(root), paths),
-            None => WikiResult::Missing,
-        }
+        self.names.resolve(from.parent().unwrap_or(root), name)
     }
-}
-
-fn nearest_note<'a>(source_dir: &Path, paths: &'a [PathBuf]) -> WikiResult<'a> {
-    let source_depth = source_dir.components().count();
-    let mut best = None;
-    let mut distance = usize::MAX;
-    for path in paths {
-        let Some(dir) = path.parent() else {
-            continue;
-        };
-        // Count steps up to the shared directory and down to the candidate. Only an
-        // unambiguous minimum may contribute a backlink; alphabetical order is not evidence.
-        let common = source_dir
-            .components()
-            .zip(dir.components())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let steps = (source_depth - common) + (dir.components().count() - common);
-        match steps.cmp(&distance) {
-            std::cmp::Ordering::Less => {
-                distance = steps;
-                best = Some(path.as_path());
-            }
-            std::cmp::Ordering::Equal => best = None,
-            std::cmp::Ordering::Greater => {}
-        }
-    }
-    best.map_or(WikiResult::Ambiguous(paths), WikiResult::Found)
 }
 
 fn normalize(path: &Path) -> Option<PathBuf> {
@@ -246,15 +209,7 @@ fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
         ..Index::default()
     };
     for path in index.notes.keys() {
-        for name in [path.file_stem(), path.file_name()].into_iter().flatten() {
-            let entries = index
-                .names
-                .entry(name.to_string_lossy().into_owned())
-                .or_default();
-            if entries.last() != Some(path) {
-                entries.push(path.clone());
-            }
-        }
+        index.names.insert(path);
     }
     for (source, links) in &index.notes {
         for link in links.iter() {

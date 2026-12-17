@@ -359,7 +359,7 @@ fn sync_preserves_remote_legacy_metadata_without_downloading_objects() {
     let root = dir.join("notes");
     std::fs::create_dir_all(&root).unwrap();
     let manifest = format!(
-        r#"{{"version":1,"files":{{".plinth/history/events/legacy.jsonl":{{"blobHash":"{}","size":42,"modifiedUnix":1}}}}}}"#,
+        r#"{{"version":1,"files":{{".plinth/history/events/legacy.jsonl":{{"blobHash":"{0}","size":42,"modifiedUnix":1}},"nested/.plinth/cache/baselines/old":{{"blobHash":"{0}","size":42,"modifiedUnix":1}}}}}}"#,
         sha256_hex(b"legacy")
     );
     store
@@ -416,5 +416,39 @@ fn metadata_conflict_keeps_both_versions_without_extra_project_files() {
         .unwrap()
         .path();
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "local");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nested_workspaces_sync_only_shared_metadata() {
+    use super::MemoryStore;
+    let dir = temp_dir("nested-metadata");
+    let a = dir.join("a");
+    let b = dir.join("b");
+    let metadata = "one/two/.plinth";
+    for sub in ["history/events", "attribution", "cache/baselines"] {
+        let folder = a.join(metadata).join(sub);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("old"), "legacy").unwrap();
+    }
+    for name in ["config.json", ".gitignore"] {
+        std::fs::write(a.join(metadata).join(name), "shared").unwrap();
+    }
+    std::fs::create_dir_all(&b).unwrap();
+    let store = MemoryStore::default();
+    let sync = |root: &std::path::Path| {
+        sync_workspace(
+            root,
+            &dir.join("state"),
+            &store,
+            None,
+            SyncConflictPolicy::AutoMerge,
+        )
+        .unwrap()
+    };
+    assert_eq!(sync(&a).uploaded, 2);
+    assert_eq!(sync(&b).downloaded, 2);
+    assert_eq!(std::fs::read_dir(b.join(metadata)).unwrap().count(), 2);
+    assert!(a.join(metadata).join("history/events/old").is_file());
     std::fs::remove_dir_all(dir).unwrap();
 }

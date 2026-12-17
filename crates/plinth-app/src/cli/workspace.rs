@@ -3,6 +3,7 @@
 use super::{Args, LAUNCHER_FLAG, Target, parse, target, usage};
 use crate::app::workspace::relocate::{disk_note, plan_links};
 use plinth_backend::fs;
+use plinth_config::files::canonicalize;
 use plinth_config::{WorkspaceLayout, WorkspaceRegistry};
 use plinth_i18n::t;
 use std::ffi::OsString;
@@ -120,17 +121,50 @@ fn checked_path(layout: &WorkspaceLayout, input: &Path) -> io::Result<PathBuf> {
             t!("cmd-cli-invalid-path", path = input.display().to_string()),
         )
     };
-    let rel = layout.normalize_relative(input).ok_or_else(invalid)?;
+    // 只解析根目录的别名（如 macOS 的 /tmp）。不能先 canonicalize 整条输入，
+    // 否则工作区内部的符号链接会在逐层检查前被替换成真实目标。
+    if input
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(invalid());
+    }
+    let relative = if !input.is_absolute() {
+        input
+    } else if let Ok(rel) = input.strip_prefix(layout.root()) {
+        rel
+    } else {
+        let prefixes: Vec<_> = input.ancestors().skip(1).collect();
+        let boundary = prefixes
+            .into_iter()
+            .rev()
+            .find(|dir| canonicalize(dir).is_ok_and(|p| p == layout.root()))
+            .ok_or_else(invalid)?;
+        input.strip_prefix(boundary).map_err(|_| invalid())?
+    };
+    let rel = layout.normalize_relative(relative).ok_or_else(invalid)?;
     let mut path = layout.root().to_owned();
     for part in rel.split('/') {
         if part.eq_ignore_ascii_case(".git") {
             return Err(invalid());
         }
-        path.push(part);
-        match fs::symlink_metadata(&path) {
+        #[cfg(windows)]
+        if part.contains(':') || part.ends_with(['.', ' ']) {
+            return Err(invalid());
+        }
+        let candidate = path.join(part);
+        match fs::symlink_metadata(&candidate) {
             Ok(meta) if meta.is_symlink() => return Err(invalid()),
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
+            Ok(_) => {
+                // 链接匹配、移动和本机历史都必须使用磁盘上的实际大小写。
+                let actual = canonicalize(&candidate)?;
+                if actual.parent() != Some(path.as_path()) {
+                    return Err(invalid());
+                }
+                path = actual;
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => path = candidate,
+            Err(e) => return Err(e),
         }
     }
     Ok(path)
@@ -160,7 +194,14 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     if fs::symlink_metadata(&to).is_ok() {
         return Err(ErrorKind::AlreadyExists.into());
     }
-    let edits = plan_links(layout.root(), &from, &to, false, disk_note);
+    // 忽略文件的名称仍参与双链消歧，但不读取或改写这些文件的正文。
+    let mut include = plinth_editor::search_filter(layout.root(), &[]);
+    let edits = plan_links(layout.root(), &from, &to, false, |path| {
+        if !include(path.strip_prefix(layout.root()).ok()?, false) {
+            return None;
+        }
+        disk_note(path)
+    });
     for edit in &edits {
         let path = if edit.path == to { &from } else { &edit.path };
         if fs::symlink_metadata(checked_path(&layout, path)?)?.readonly {
@@ -176,10 +217,16 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
         return Ok(());
     }
 
-    checked_path(&layout, &to)?;
+    let recheck = |path: &Path| {
+        if checked_path(&layout, path)? != path {
+            return Err(io::Error::from(ErrorKind::InvalidInput));
+        }
+        Ok(())
+    };
+    recheck(&to)?;
     fs::create_dir_all(to.parent().ok_or(ErrorKind::InvalidInput)?)?;
-    checked_path(&layout, &from)?;
-    checked_path(&layout, &to)?;
+    recheck(&from)?;
+    recheck(&to)?;
     // A concurrent creator of the destination must win even after a long scan.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
@@ -204,9 +251,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     }
     let mut failed = false;
     for edit in edits {
-        if let Err(error) =
-            checked_path(&layout, &edit.path).and_then(|_| edit.write_if_unchanged())
-        {
+        if let Err(error) = edit.write_if_unchanged(recheck) {
             eprintln!("{}: {error}", edit.path.display());
             failed = true;
         }
