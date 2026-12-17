@@ -645,6 +645,13 @@ impl ImagePool {
 }
 
 impl App {
+    /// HTML previews load SVG images without resolving any nested file references.
+    fn markdown_allows_svg_file_references(&self) -> bool {
+        self.editor
+            .active()
+            .is_none_or(|doc| doc.preview_kind() != Some(PreviewKind::Html))
+    }
+
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台仅探测尺寸，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
         if self.preview.markdown.images.slots.contains_key(path) {
@@ -684,6 +691,7 @@ impl App {
         path: &Path,
         url: &str,
     ) -> impl FnOnce() -> Result<LoadedImage, String> + Send + 'static {
+        let svg_files = self.markdown_allows_svg_file_references();
         let path = path.to_path_buf();
         let data_url = is_data_image(url).then(|| url.to_owned());
         let remote = is_remote(url).then(|| url.to_owned());
@@ -714,7 +722,8 @@ impl App {
                     plinth_backend::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())
                         .and_then(|text| {
-                            image::load_svg(&text, path.parent(), Some(system_glyphs()))
+                            let base = path.parent().filter(|_| svg_files);
+                            image::load_svg(&text, base, Some(system_glyphs()))
                         })
                         .map(|pic| LoadedImage::Full(Arc::new(pic), stamp))
                 }
@@ -733,6 +742,7 @@ impl App {
         path: &Path,
         url: &str,
     ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
+        let svg_files = self.markdown_allows_svg_file_references();
         let path = path.to_path_buf();
         let data_url = is_data_image(url).then(|| url.to_owned());
         let remote = is_remote(url).then(|| url.to_owned());
@@ -756,7 +766,10 @@ impl App {
                 (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
                 (None, None) if image::is_svg(&path) => plinth_backend::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|text| image::load_svg(&text, path.parent(), Some(system_glyphs()))),
+                    .and_then(|text| {
+                        let base = path.parent().filter(|_| svg_files);
+                        image::load_svg(&text, base, Some(system_glyphs()))
+                    }),
                 (None, None) => image::load(&path),
             }
         }

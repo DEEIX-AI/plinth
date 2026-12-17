@@ -106,6 +106,77 @@ fn settle(app: &mut App) {
     }
 }
 
+#[test]
+fn html_preview_renders_static_content_and_preserves_the_source() {
+    use plinth_preview::markdown::Block;
+
+    let dir = sample_folder("static-html-preview");
+    let pages = dir.join("pages");
+    std::fs::create_dir(&pages).unwrap();
+    let path = pages.join("report.html");
+    let html = r#"<!doctype html><head><title>Metadata</title><style>body{color:red}</style></head>
+        <body><script>const example = '<style><script>';</SCRIPT>
+        <h1>Weekly report</h1><p><strong>Results</strong> are ready.</p>
+        <table><tr><th>Count</th><th>Day</th></tr><tr><td>24</td><td>Friday</td></tr></table>
+        <p><img src="logo.svg" alt="Chart"><img src="../outside.svg" alt="Outside">
+        <img src="external-link.svg" alt="Linked outside">
+        <img src="https://example.invalid/remote.png" alt="Remote"></p></body>"#;
+    std::fs::write(&path, html).unwrap();
+    std::fs::write(pages.join("logo.svg"), LOGO).unwrap();
+    std::fs::write(dir.join("outside.svg"), LOGO).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("outside.svg"), pages.join("external-link.svg")).unwrap();
+
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+    assert!(app.preview_switch_available());
+    assert!(app.browser_page().is_some());
+
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert!(matches!(
+        doc.tab_surface(),
+        plinth_editor::TabSurface::MarkdownPreview
+    ));
+    assert!(!doc.edits_text());
+    assert!(!app.markdown_live());
+    let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
+    assert!(matches!(&parsed.blocks[0], Block::Heading(1, title) if title.text == "Weekly report"));
+    assert!(parsed.blocks.iter().any(|b| matches!(b, Block::Table(..))));
+    let images: Vec<&str> = parsed
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Paragraph(inline) => Some(&inline.images),
+            _ => None,
+        })
+        .flatten()
+        .map(|image| image.url.as_str())
+        .collect();
+    assert_eq!(images, ["logo.svg"]);
+    let logo =
+        crate::app::preview::markdown::image_path(doc.path.as_deref(), "logo.svg", false).unwrap();
+    assert!(matches!(
+        app.preview.markdown.images.get(&logo),
+        Some(crate::app::preview::markdown::ImageSlot::Ready { .. })
+    ));
+
+    app.choose_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    assert_eq!(app.markdown_shown_area(), Some(app.layout.split));
+    assert!(app.editor.active().unwrap().edits_text());
+    app.choose_preview_mode(PreviewMode::Source);
+    paint(&mut app);
+    assert_eq!(doc_text(&app), html);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), html);
+}
+
 /// 按住 ⌘（其他平台为 Ctrl）在 `at` 处单击。
 fn command_click(app: &mut App, at: (f32, f32)) {
     app.pointer.modifiers = if cfg!(target_os = "macos") {
@@ -370,6 +441,7 @@ fn each_kind_of_file_keeps_its_own_preview_mode() {
             PreviewMode::Source,
             PreviewMode::Preview,
             PreviewMode::Preview,
+            PreviewMode::Source,
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);

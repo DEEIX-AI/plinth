@@ -16,28 +16,33 @@ pub struct Converted {
 
 /// 把 HTML `html` 转换为 Markdown。
 pub fn from_html(html: &str) -> Converted {
-    let mut w = Writer::default();
+    from_html_with_images(html, |_| true)
+}
+
+/// Convert HTML and retain only images whose source is accepted by the caller.
+pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) -> Converted {
+    convert(html, allow_image, false).finish()
+}
+
+fn convert(html: &str, mut allow_image: impl FnMut(&str) -> bool, collect_tables: bool) -> Writer {
+    let mut w = Writer {
+        collect_tables,
+        ..Writer::default()
+    };
     for token in Tokens(html) {
         match token {
-            Token::Open(name, attrs) => w.open(&name, attrs),
+            Token::Open(name, attrs) => w.open(&name, attrs, &mut allow_image),
             Token::Close(name) => w.close(&name),
             Token::Text(text) => w.text(&super::html::decode_entities(text)),
         }
     }
-    w.finish()
+    w
 }
 
 /// 从剪贴板 HTML 中提取结构化表格并序列化为制表符分隔文本（TSV）；
 /// 仅当存在至少两行或两列的 `<table>` 时返回 `Some`，供表格框选粘贴优先保持单元格结构。
 pub fn html_table_tsv(html: &str) -> Option<String> {
-    let mut w = Writer::default();
-    for token in Tokens(html) {
-        match token {
-            Token::Open(name, attrs) => w.open(&name, attrs),
-            Token::Close(name) => w.close(&name),
-            Token::Text(text) => w.text(&super::html::decode_entities(text)),
-        }
-    }
+    let w = convert(html, |_| true, true);
     let rows = w.tables.into_iter().find(|rows| {
         let non_empty: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
         let cols = non_empty.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -116,12 +121,34 @@ impl<'a> Iterator for Tokens<'a> {
             let end = tag_end(body).unwrap_or(body.len());
             self.0 = body.get(end + 1..).unwrap_or("");
             let name = body[..name_len].to_ascii_lowercase();
+            if !close && matches!(name.as_str(), "script" | "style" | "title") {
+                self.0 = after_raw_text(self.0, &name);
+                continue;
+            }
             return Some(match close {
                 true => Token::Close(name),
                 false => Token::Open(name, &body[name_len..end]),
             });
         }
     }
+}
+
+/// Raw text may itself contain strings that look like opening tags.
+fn after_raw_text<'a>(text: &'a str, name: &str) -> &'a str {
+    for (at, _) in text.match_indices("</") {
+        let tail = &text[at + 2..];
+        if tail
+            .get(..name.len())
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+            && tail
+                .as_bytes()
+                .get(name.len())
+                .is_some_and(|ch| ch.is_ascii_whitespace() || matches!(ch, b'>' | b'/'))
+        {
+            return tag_end(tail).map_or("", |end| &tail[end + 1..]);
+        }
+    }
+    ""
 }
 
 /// 标签里引号之外的第一个 `>` 的位置。
@@ -180,6 +207,7 @@ struct Writer {
     /// 预排版文字的内容和语言。
     pre: Option<(String, String)>,
     table: Option<Table>,
+    collect_tables: bool,
     tables: Vec<Vec<Vec<String>>>,
     /// 位于内容不输出的元素中的层数。
     skip: usize,
@@ -195,7 +223,7 @@ struct Table {
 }
 
 impl Writer {
-    fn open(&mut self, name: &str, attrs: &str) {
+    fn open(&mut self, name: &str, attrs: &str, allow_image: &mut impl FnMut(&str) -> bool) {
         // 只按同类的开始、结束标签计层数，其中的其他标签不计入。
         if is_skipped(name) {
             self.skip += 1;
@@ -291,7 +319,7 @@ impl Writer {
             "br" => self.inline.push_str("\\\n"),
             "img" => {
                 let alt = attr(attrs, "alt").unwrap_or_default();
-                match attr(attrs, "src").filter(|s| usable_url(s)) {
+                match attr(attrs, "src").filter(|s| usable_url(s) && allow_image(s)) {
                     Some(src) => self.image(&alt, &src),
                     None => self.inline.push_str(&escape(&alt)),
                 }
@@ -615,7 +643,9 @@ impl Writer {
         if rows.is_empty() || columns == 0 {
             return;
         }
-        self.tables.push(rows.clone());
+        if self.collect_tables {
+            self.tables.push(rows.clone());
+        }
         // 只有一格的表格作为一段文字。
         if rows.len() == 1 && columns == 1 {
             self.emit(&rows[0][0]);

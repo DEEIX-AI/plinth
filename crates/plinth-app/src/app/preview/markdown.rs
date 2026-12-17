@@ -712,7 +712,10 @@ impl App {
         if converted || reading {
             return Some(self.layout.editor);
         }
-        if doc.preview_kind() != Some(PreviewKind::Markdown) {
+        if !matches!(
+            doc.preview_kind(),
+            Some(PreviewKind::Markdown | PreviewKind::Html)
+        ) {
             return None;
         }
         match doc.preview_mode() {

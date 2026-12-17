@@ -92,6 +92,12 @@ target/debug/plinth-cli plugin list --json
 4. 在 macOS 或 Linux 上选中 `one two` 中的 `two`。右键选「映射所选字符」，或按 Ctrl+Alt+Shift+U。保留默认替换字符 `A-Z`，核对运行参数后执行，结果为 `one TWO`。若要更改原字符，可在命令面板搜索 `example.transform` 并选「配置插件」，也可在工具栏点「编辑字符映射」同时填写两组字符。
 5. 在扩展页停用，或运行 `plinth-cli plugin disable ID` 取消授权。删除命令注册项后，尚未写回的结果失效，正在运行的插件终端也会关闭。
 
+### 在浏览器中打开 HTML
+
+Plinth 可以直接预览 `.html`、`.htm` 和 `.xhtml` 的标题、段落、列表、表格和本地图片。工具栏可切换源码、分栏和只读预览。静态预览使用 Plinth 的排版，支持常见的行内强调，加载同目录或子目录里的相对图片。完整的网页样式和脚本交给浏览器。工具栏已有「在浏览器中打开」，使用系统默认浏览器读取已保存的版本。
+
+[Safari 示例](../examples/plugins/html-browser/plugin.json) 演示如何用插件指定浏览器。macOS 上可用 `plinth-cli plugin install docs/examples/plugins/html-browser` 安装，在扩展页授权后，从命令面板运行「在 Safari 中打开已保存的 HTML 文件」。这个命令仅用于 HTML 文件，每次运行前都会确认。
+
 ### 入口与表单
 
 - 菜单可指定文件、文件夹、文档标签、编辑区、选区或项目。文件树和后台标签使用点中的路径，只有活动文档能提供编辑器文本。支持放在内置菜单项之前或之后。

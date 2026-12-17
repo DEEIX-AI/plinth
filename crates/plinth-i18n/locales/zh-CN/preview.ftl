@@ -101,6 +101,7 @@ preview-table-sheet = 工作表 { $number }
 
 ## 在浏览器中打开
 preview-browser-open = 在浏览器中打开
+preview-html-static = 静态 HTML 预览
 preview-browser-unsaved = 已在浏览器中打开；浏览器显示上次保存的内容，不含未保存的修改
 preview-browser-failed = 无法打开浏览器：{ $error }
 
