@@ -140,9 +140,9 @@ impl PlinthWasm {
         self.inner.pointer_up(button, x, y);
     }
 
-    /// 转发滚轮/触控板滚动增量（物理像素）。
-    pub fn wheel(&mut self, dx: f64, dy: f64) {
-        self.inner.wheel(dx, dy);
+    /// 转发滚轮/触控板滚动增量（物理像素），返回内部是否实际滚动。
+    pub fn wheel(&mut self, dx: f64, dy: f64) -> bool {
+        self.inner.wheel(dx, dy)
     }
 
     /// 转发键盘按下事件。
