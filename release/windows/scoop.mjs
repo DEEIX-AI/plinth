@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { isPrerelease, parseSemver, root } from "../common/version.mjs";
+import { compareSemver, isPrerelease, parseSemver, root } from "../common/version.mjs";
 
 const REPO_URL = "https://github.com/DEEIX-AI/plinth";
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -105,6 +105,7 @@ export function updateScoopManifest({ version, sha256, manifestPath = DEFAULT_MA
   }
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.version = version;
+  manifest.license = compareSemver(version, "0.1.0") >= 0 ? "Proprietary" : "Apache-2.0";
   manifest.architecture = manifest.architecture ?? {};
   manifest.architecture["64bit"] = {
     url: portableAssetUrl(version),

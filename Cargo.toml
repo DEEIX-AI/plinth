@@ -7,9 +7,9 @@ default-members = ["crates/plinth"]
 edition = "2024"
 rust-version = "1.89"
 publish = false
-license = "Apache-2.0"
+license-file = "LICENSE"
 repository = "https://github.com/DEEIX-AI/plinth"
-homepage = "https://plinthwrite.vercel.app"
+homepage = "https://plinthwrite.com"
 
 [workspace.dependencies]
 plinth-config = { path = "crates/plinth-config" }

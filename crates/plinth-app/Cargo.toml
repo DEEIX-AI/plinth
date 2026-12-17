@@ -4,7 +4,7 @@ description = "plinth 桌面程序的实现：窗口、布局、圆润风格界�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

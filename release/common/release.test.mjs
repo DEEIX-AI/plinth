@@ -202,6 +202,7 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   });
   assert.match(embeddedBody, /<details>\n<summary>简体中文更新日志<\/summary>/);
   assert.match(embeddedBody, /新增分组发布日志/);
+  assert.match(embeddedBody, /proprietary software governed by the `LICENSE` file.*`NOTICE`/);
   assert.doesNotMatch(embeddedBody, /blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 });
 
@@ -264,12 +265,16 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
     writeFileSync(manifestPath, readFileSync(join(root, "bucket", "plinth.json"), "utf8"));
     const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, manifestPath });
     assert.equal(updated.version, "0.1.0");
+    assert.equal(updated.license, "Proprietary");
     assert.equal(
       updated.architecture["64bit"].url,
       "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-x64-portable.zip",
     );
     assert.equal(updated.architecture["64bit"].hash, digest);
     validateScoopManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+
+    const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
+    assert.equal(legacy.license, "Apache-2.0");
 
     assert.throws(
       () => updateScoopManifest({ version: "0.1.0-beta.1", sha256: digest, manifestPath }),
@@ -490,4 +495,17 @@ test("publication rejects unsigned bytes, wrong keys, substituted feeds and dama
       writeFileSync(join(directory, name), name);
     }
   }
+});
+
+test("repository license is pure ASCII proprietary terms and NOTICE preserves third-party texts", () => {
+  const license = readFileSync(join(root, "LICENSE"), "utf8");
+  assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(license), false, "LICENSE must stay pure ASCII for WiX RTF");
+  assert.match(license, /^Plinth Software License Agreement/m);
+  assert.doesNotMatch(license, /This product is licensed under the Apache License|TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/);
+
+  const notice = readFileSync(join(root, "NOTICE"), "utf8");
+  assert.match(notice, /Plinth \(version 0\.1\.0 and later\) is proprietary software/);
+  assert.match(notice, /MingCute Icons/);
+  assert.match(notice, /MIT License/);
+  assert.match(notice, /Apache License\s+Version 2\.0, January 2004/);
 });

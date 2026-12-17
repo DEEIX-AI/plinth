@@ -4,7 +4,7 @@ description = "Plinth 工作区命令行工具：安全读写 Markdown、并发�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

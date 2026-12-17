@@ -23,8 +23,8 @@ pub fn website_url() -> &'static str {
 
 pub fn documentation_url() -> &'static str {
     match plinth_i18n::locale() {
-        plinth_i18n::Locale::ZhCn => concat!(env!("CARGO_PKG_HOMEPAGE"), "/zh/docs"),
-        plinth_i18n::Locale::EnUs => concat!(env!("CARGO_PKG_HOMEPAGE"), "/docs"),
+        plinth_i18n::Locale::ZhCn => "https://docs.plinthwrite.com/zh/docs",
+        plinth_i18n::Locale::EnUs => "https://docs.plinthwrite.com/docs",
     }
 }
 

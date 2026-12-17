@@ -24,14 +24,16 @@ const RELEASE_STUB_README = `# Plinth Release Downloads
 This tag points to a minimal distribution stub generated automatically for closed-source \`v0.1.0+\` releases.
 
 - **Download compiled installers** (macOS, Linux, Windows): <https://github.com/DEEIX-AI/plinth/releases>
-- **Legacy \`v0.0.8\` open-source archive**: <https://github.com/DEEIX-AI/plinth/tree/main>
+- **License**: \`v0.1.0+\` installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices in \`NOTICE\`).
+- **Legacy \`v0.0.8\` open-source archive** (Apache-2.0): <https://github.com/DEEIX-AI/plinth/tree/main>
 
 ---
 
 此标签指向用于闭源 \`v0.1.0+\` 跨仓发布的极简分发占位分支（不包含新版本源码）。
 
 - **下载各平台正式安装包**（macOS / Linux / Windows）：<https://github.com/DEEIX-AI/plinth/releases>
-- **查看旧版 \`v0.0.8\` 开源归档代码**：<https://github.com/DEEIX-AI/plinth/tree/main>
+- **许可协议**：\`v0.1.0+\` 安装包为闭源专有软件，适用随应用分发的 \`LICENSE\` 条款（第三方开源声明见 \`NOTICE\`）。
+- **查看旧版 \`v0.0.8\` 开源归档代码**（Apache-2.0）：<https://github.com/DEEIX-AI/plinth/tree/main>
 `;
 
 function hashFile(path) {
@@ -286,10 +288,12 @@ export function releaseNotes(version, {
   const windows = links("windows-x64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
+  let licenseSection = "";
   if (embedZhChangelog) {
     const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
     const zhNotes = formatReleaseChangelog(zhContent, version);
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
+    licenseSection = `\nPlinth v0.1.0+ installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices are in \`NOTICE\`).\n`;
   }
   return `${notes}
 
@@ -305,7 +309,7 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}| Windows · x8
 | Windows · x86_64 · Portable | ${windows.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
-
+${licenseSection}
 ${zhSection}
 `;
 }
