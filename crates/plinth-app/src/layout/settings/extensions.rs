@@ -3,13 +3,25 @@
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
-use super::agent::{CARD_GAP, CARD_PAD_X, CARD_PAD_Y, TOGGLE_ROW_H, ToggleItem};
 use super::{
     SETTINGS_BOTTOM, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H,
     SETTINGS_SWITCH_W, Setting, SettingsPart, wrap_text,
 };
 use crate::app::App;
 use crate::extensions::Tier;
+
+pub(crate) const CARD_GAP: f32 = 16.0;
+pub(crate) const CARD_PAD_X: f32 = 20.0;
+pub(crate) const CARD_PAD_Y: f32 = 16.0;
+pub(crate) const SNIPPET_RADIUS: f32 = 8.0;
+pub(crate) const TOGGLE_ROW_H: f32 = 40.0;
+
+pub(crate) struct ToggleItem {
+    pub(crate) row: Rect,
+    pub(crate) track: Rect,
+    pub(crate) setting: Setting,
+    pub(crate) label: &'static str,
+}
 
 const PILL_H: f32 = 20.0;
 const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;

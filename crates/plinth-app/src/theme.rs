@@ -543,7 +543,7 @@ pub const SETTINGS_DESC_LINE: f32 = 18.0;
 /// 说明文字最多折成的行数；更窄时最后一行在末尾截短。
 pub const SETTINGS_DESC_LINES: usize = 3;
 
-/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys、Agent 与扩展卡片。
+/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys 与扩展卡片。
 pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 28.0;

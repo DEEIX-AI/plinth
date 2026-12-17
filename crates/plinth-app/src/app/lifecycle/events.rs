@@ -758,15 +758,9 @@ impl App {
             self.request_redraw();
         }
 
-        if self.settings.copied.is_some_and(|(_, until)| now >= until) {
-            self.settings.copied = None;
-            self.request_redraw();
-        }
-
         let mut wake = [
             self.status.until,
             self.notice.until,
-            self.settings.copied.map(|(_, until)| until),
             self.preview.markdown.copied_code.map(|(_, until)| until),
             self.touch_tick(now),
         ]

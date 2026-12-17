@@ -107,16 +107,6 @@ impl Setting {
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
             Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
             Setting::ExtensionsReload => t!("settings-extensions-reload"),
-            Setting::AttributionEnabled => t!("settings-attribution-enabled"),
-            Setting::AttributionShowHighlights => t!("settings-attribution-highlights"),
-            Setting::AgentInstallSkill => t!("settings-agent-install-skill"),
-            Setting::AgentSetupPrompt => t!("settings-agent-setup-prompt"),
-            Setting::AgentInstallGuide => t!("settings-agent-install-guide"),
-            Setting::AgentInstallCli => t!("settings-agent-install-cli"),
-            Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
-            Setting::AgentConfigPrompt => t!("settings-agent-config-prompt"),
-            Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
-            Setting::AgentRescan => t!("settings-agent-rescan"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
@@ -358,15 +348,6 @@ impl Setting {
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
-            Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
-            Setting::AttributionShowHighlights => Some(t!("settings-attribution-highlights-desc")),
-            Setting::AgentInstallSkill => Some(t!("settings-agent-install-skill-desc")),
-            Setting::AgentSetupPrompt => Some(t!("settings-agent-setup-prompt-desc")),
-            Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
-            Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
-            Setting::AgentConfigPrompt => Some(t!("settings-agent-config-prompt-desc")),
-            Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
-            Setting::AgentRescan => Some(t!("settings-agent-rescan-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
@@ -617,8 +598,6 @@ impl Setting {
             | Setting::SidebarVibrancy
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
-            | Setting::AttributionEnabled
-            | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownCodeLineNumbers
             | Setting::MarkdownPreserveLineBreaks
@@ -700,10 +679,9 @@ impl Setting {
             Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
                 SettingControl::CopyValue
             }
-            Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Documentation
-            | Setting::AgentInstallGuide => SettingControl::Link,
+            Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
+                SettingControl::Link
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
             | Setting::InstallTheme
@@ -723,13 +701,6 @@ impl Setting {
             | Setting::WorkspaceConfig
             | Setting::CleanUnusedImages
             | Setting::ClearRecentFiles
-            | Setting::AgentInstallSkill
-            | Setting::AgentSetupPrompt
-            | Setting::AgentInstallCli
-            | Setting::AgentCliExamples
-            | Setting::AgentConfigPrompt
-            | Setting::AgentHookCommand
-            | Setting::AgentRescan
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory

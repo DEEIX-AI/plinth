@@ -330,20 +330,7 @@ unsafe fn append(
             Entry::Command(action) => action_item(*action, target),
             Entry::Group(title, _, actions) => {
                 let children: Vec<_> = actions.iter().copied().map(Entry::Command).collect();
-                submenu(title, &children, target, false).map(|(item, _)| {
-                    if let Some(&action) = actions.first()
-                        && action.module() == Some(crate::keymap::Module::Agent)
-                    {
-                        ITEMS.with_borrow_mut(|items| {
-                            items.push(CommandItem {
-                                item: item.clone(),
-                                action,
-                                state: MenuState::default(),
-                            })
-                        });
-                    }
-                    item
-                })
+                submenu(title, &children, target, false).map(|(item, _)| item)
             }
             Entry::Submenu(title, _, children) => {
                 submenu(title, children, target, false).map(|(item, _)| item)

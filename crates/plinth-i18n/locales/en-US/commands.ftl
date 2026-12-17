@@ -98,11 +98,6 @@ cmd-markdown-copy-plain = Copy as Plain Text
 cmd-markdown-copy-html = Copy as HTML
 cmd-markdown-copy-rich = Copy as Rich Text
 cmd-format-cjk-spacing = Format CJK & Latin Spacing
-cmd-toggle-attribution = AI Attribution: Toggle Highlights
-cmd-paste-as-ai = AI Attribution: Paste as AI
-cmd-paste-edits-from-ai = AI Attribution: Paste Edits From AI
-cmd-mark-selection-as-ai = AI Attribution: Mark Selection as AI
-cmd-clear-selection-attribution = AI Attribution: Mark Selection as Human
 cmd-delete-line = Delete Line
 cmd-delete-all-left = Delete to Line Start
 cmd-indent-lines = Indent Line
@@ -267,6 +262,11 @@ cmd-cli-usage =
       plinth                  Restore the last opened folder
       plinth .                Open the current folder
       plinth file:line[:col]  Open a file and go to that line
+      plinth open PATH[:LINE[:COL]]           Open a file at a line or open a folder
+      plinth mv [--dry-run] SRC DST           Move a file and update links in the current folder
+      plinth workspaces [ID|NAME]             List workspaces or open one by ID or unique name
+      plinth config path                      Print the user configuration path
+      plinth -- PATH                          Treat a command name as a path
       plinth ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       plinth -                Read standard input (e.g. cargo build 2>&1 | plinth -)
@@ -274,6 +274,11 @@ cmd-cli-usage =
       -n, --new-instance    Start a separate process instead of handing off to the running Plinth
       -h, --help            Show this help
       -v, --version         Show the version
+cmd-cli-no-config = Cannot determine the user configuration directory
+cmd-cli-missing-path = File or folder unavailable: { $path }
+cmd-cli-workspace-unknown = No unique workspace matches “{ $key }”. Use an ID from plinth workspaces.
+cmd-cli-invalid-path = Expected a local path inside the working folder without symlinks: { $path }
+cmd-cli-moved-partial = File moved. Some links could not be updated.
 cmd-cli-unknown-option = Unrecognized option “{ $flag }”
 cmd-cli-bad-link = Can’t open the link “{ $link }”: expected plinth://file/ followed by an absolute path
 cmd-cli-wait-needs-file = --wait requires a file
@@ -297,7 +302,6 @@ cmd-group-edit = Edit
 cmd-group-search = Search & Navigation
 cmd-group-file = Files & Workspace
 cmd-group-view = View & Window
-cmd-group-agent = AI Attribution
 cmd-group-terminal = Terminal
 
 cmd-save-all = Save All

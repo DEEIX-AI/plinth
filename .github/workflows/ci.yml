@@ -81,7 +81,7 @@ jobs:
           if [[ -z "${code}" ]]; then
             code="$(git diff --name-only "${BASE}...${HEAD}" -- \
               crates/ testdata/ docs/public/example/ docs/public/example-zh/ \
-              CHANGELOG.md CHANGELOG.zh-CN.md skills/plinth/SKILL.md)"
+              CHANGELOG.md CHANGELOG.zh-CN.md)"
           fi
           has_code=$([[ -n "${code}" ]] && echo true || echo false)
           echo "code=${has_code}" >> "$GITHUB_OUTPUT"

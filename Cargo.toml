@@ -12,6 +12,7 @@ repository = "https://github.com/DEEIX-AI/plinth"
 homepage = "https://plinthwrite.com"
 
 [workspace.dependencies]
+rustix = { version = "1", features = ["fs"] }
 plinth-config = { path = "crates/plinth-config" }
 plinth-core = { path = "crates/plinth-core" }
 plinth-emoji = { path = "crates/plinth-emoji" }

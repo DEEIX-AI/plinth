@@ -45,8 +45,10 @@ const INLINE_PARSE_BYTES: usize = 128 * 1024;
 fn parse_html_preview(text: &str, path: Option<&Path>) -> Markdown {
     use std::path::Component;
 
+    // Web 宿主仅提供虚拟文件系统，没有桌面端的远程路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    let path = path.filter(|path| !plinth_backend::is_remote(path));
     let directory = path
-        .filter(|path| !plinth_backend::is_remote(path))
         .and_then(Path::parent)
         .and_then(|dir| plinth_config::files::canonicalize(dir).ok());
     let converted = markdown::from_html::from_html_with_images(text, |url| {

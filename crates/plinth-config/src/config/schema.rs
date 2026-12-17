@@ -142,7 +142,6 @@ impl Config {
         ("network", Self::NETWORK),
         ("keyboard", Self::KEYBOARD),
         ("format", Self::FORMAT),
-        ("attribution", Self::ATTRIBUTION),
         ("import", Self::IMPORT),
         ("export", Self::EXPORT),
         ("sync", Self::SYNC),
@@ -945,12 +944,6 @@ impl Config {
         },
     ];
 
-    /// `attribution` 一节，用户配置和项目配置共用。
-    pub(super) const ATTRIBUTION: &[Field<Self>] = &[
-        bool_field!("enabled", attribution_enabled),
-        bool_field!("showHighlights", attribution_show_highlights),
-    ];
-
     /// 项目配置 `.plinth/config.json` 允许覆盖的 `markdown` 字段。
     pub(super) const PROJECT_MARKDOWN: &[Field<Self>] = &[
         IMAGE_FOLDER_FIELD,
@@ -1052,7 +1045,11 @@ impl Config {
 
     /// `experimental` 一节，存放尚未稳定的实验性功能开关。
     const EXPERIMENTAL: &[Field<Self>] = &[
-        bool_field!("agent", experimental_agent),
+        Field {
+            key: "agent",
+            read: |_, _, _, _| {},
+            write: |_| None,
+        },
         bool_field!("extensions", experimental_extensions),
     ];
 

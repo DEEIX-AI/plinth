@@ -5,7 +5,6 @@
 //! 记录成一个撤销单元。换行只认 LF、CRLF、CR 三种（[`LineEnding`]）。[`graph`] 与 [`hash`]
 //! 分别提供提交图和 FNV-1a 哈希，与文本内容无关。
 
-pub mod attribution;
 pub mod diff;
 mod editing;
 pub mod graph;

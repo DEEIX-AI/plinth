@@ -26,7 +26,7 @@ pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)
             Ok((output, ExitCode::Ok))
         }
         [] | ["--help" | "-h"] => Ok((
-            "plinth-cli theme check DIR [--json]\nplinth-cli theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--json]\nplinth-cli theme list [--json]\n".to_owned(), ExitCode::Ok,
+            "cargo xtask theme check DIR [--json]\ncargo xtask theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--json]\ncargo xtask theme list [--json]\n".to_owned(), ExitCode::Ok,
         )),
         _ => Err(CliError::usage("expected theme check DIR, theme init DIR or theme list")),
     }

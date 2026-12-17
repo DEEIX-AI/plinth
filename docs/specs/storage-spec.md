@@ -2,7 +2,7 @@
 
 > 类型：现行规范与目标架构契约（长期维护）
 >
-> 与 [`workspace-spec.md`](./workspace-spec.md) 分工：本文定义 Plinth 跨平台本机应用数据四层目录、全量文件清单、工作区 `.plinth/` 瘦身边界、隐私权限、GC 配额、迁移兼容及测试隔离契约；[`workspace-spec.md`](./workspace-spec.md) 负责 `.plinth/` 内部配置与 sidecar schema 细节。
+> 与 [`workspace-spec.md`](./workspace-spec.md) 分工：本文定义 Plinth 跨平台本机应用数据四层目录、全量文件清单、工作区 `.plinth/` 瘦身边界、隐私权限、GC 配额、迁移兼容及测试隔离契约；[`workspace-spec.md`](./workspace-spec.md) 负责 `.plinth/` 内部配置、旧数据兼容和桌面命令。
 
 ---
 
@@ -26,7 +26,7 @@
 | 分层 | 当前文件与目录 | 解析及写入 |
 | :--- | :--- | :--- |
 | Config | `config.json`、`config.json.bak`、`export-presets.json`、`sync-profiles.json`、`themes/`、`extensions/`、`extensions-state.json`、`shell/` | `config_dir()`。插件授权状态由 `extensions_state_path()` 定位。 |
-| State | `state.json`、`state.lock`、`workspaces.json`、`workspaces/`、`device-id` | `state_dir()`。状态文件锁仍在状态文件旁。 |
+| State | `state.json`、`state.lock`、`workspaces.json`、`workspaces/` | `state_dir()`。状态文件锁仍在状态文件旁。 |
 | State | `backups/`、`discarded-drafts/`、`local-history/<16-hex>/<ts>.snap` | `backups_dir()`、`discarded_drafts_dir()`、`local_history_dir()`。保留原有快照散列及读写格式。 |
 | Data | `fonts/` | `fonts_dir()`。Linux 新安装使用 XDG 数据目录，旧库兼容见 §4。 |
 | Cache | `plinth-markdown-images/` | `cache_dir()`。图片缓存可重建。 |
@@ -37,9 +37,9 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 ### 2.2 工作区与后续规划
 
-[`WorkspaceLayout::ensure_initialized()`](../../crates/plinth-config/src/workspace.rs) 在初始化或再次写入元数据时补齐缺失的 `.gitignore`，已有文件保持原样。仅打开普通目录不会触发初始化。
+打开普通目录不会创建 `.plinth/`。加载已有项目设置或调用 [`WorkspaceLayout::ensure_initialized()`](../../crates/plinth-config/src/workspace.rs) 时会补建缺失的 `.gitignore`。只有与 v1 默认模板完全一致的文件会自动补上 `attribution/` 规则，自定义内容保持原样。
 
-现有 `.plinth/attribution/`、`.plinth/history/` 和 `.plinth/cache/baselines/` 继续按 [工作区规范](./workspace-spec.md) 运行。§3.2 的权限、配额矩阵是目标契约，§3.3 的重资产迁出、§3.4 的统一历史对象库及审阅能力尚未实现。
+工作区只维护共享配置和忽略文件。旧归属、历史和基线数据留在原处，兼容策略见[工作区规范](./workspace-spec.md)。§3.2 的权限、配额矩阵是目标契约，§3.4 的统一历史对象库及审阅能力尚未实现。
 
 ---
 
@@ -62,10 +62,10 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 | 路径（相对所属分层根） | 分层 | Unix 权限 | 写入方 | 系统备份 | 可安全删除 | 保留与 GC 策略 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `config.json`、`config.json.bak` | Config | `0644` | GUI / CLI / 用户手改 | 是 | 否（删即重置设置） | 永久；写回前发现注释或坏 JSON 先备份 `.bak` |
+| `config.json`、`config.json.bak` | Config | `0644` | GUI / 用户手改 | 是 | 否（删即重置设置） | 永久；写回前发现注释或坏 JSON 先备份 `.bak` |
 | `export-presets.json`、`sync-profiles.json` | Config | `0644` / `0600` | GUI / 用户手改 | 是 | 否 | 永久；若含凭据应尽量收敛至最小权限或系统钥匙串 |
 | `themes/`、`extensions/`、`extensions-state.json`、`shell/` | Config | `0755` / `0644` | 插件管理 / GUI | 是 | 按需重装 | 永久 |
-| `state.json`、`state.lock`、`workspaces.json`、`device-id` | Data / State | `0700` / `0600` | GUI 启动与关闭 | 是 | 是（重置最近打开列表） | 永久，记录规范化工作区路径与最近会话 |
+| `state.json`、`state.lock`、`workspaces.json` | Data / State | `0700` / `0600` | GUI 启动与关闭 | 是 | 是（重置最近打开列表） | 永久，记录规范化工作区路径与最近会话 |
 | `history/`（含 `objects/` 与 `workspaces/<ws-id>/`） | Data / State | **`0700` / `0600`** | GUI 历史与审阅引擎 | 仅本机 | 仅在放弃历史与审阅时删 | 全局配额 + 对象引用计数 GC（见 3.4） |
 | `backups/` | Data / State | **`0700` / `0600`** | 热退出后台线程 | 仅本机 | 否（未保存草稿恢复前） | 会话正常关闭且已存盘后清理对应备份；启动回收陈旧 `.lock` |
 | `discarded-drafts/` | Data / State | **`0700` / `0600`** | 关闭文档选「不保存」 | 仅本机 | 是 | 默认保留 30 天后自动清理 |
@@ -86,7 +86,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 - **默认不自动创建**：打开普通文件夹且无工作区自定义配置时，不在用户目录生成 `.plinth/`；
 - **修复 `.gitignore` 漏写**：无论 `.plinth/` 是否新建，只要 `ensure_initialized()` 检测到 `.plinth/.gitignore` 缺失，均应安全补写默认忽略规则（含对旧版遗留 `cache/`、`history/`、`attribution/` 的忽略，防止旧工作区误提交）；
-- **重资产全部外迁**：v1 原型中的 `attribution/`、`history/`、`cache/baselines/` 迁出到本机 `Data / State` 层的 `history/workspaces/<ws-id>/`，用户工作区不再产生高并发读写文件或二进制碎片。
+- **旧数据兼容**：停止向 `attribution/`、`history/`、`cache/baselines/` 写入，不自动搬移或删除旧文件。历史面板按需读取旧快照，新快照写入本机 `local-history/`。
 
 ### 3.4 统一历史与审阅对象库布局（`history/`，`0700`）
 
@@ -111,7 +111,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 ### 3.5 运行时写锁契约（`locks/`）
 
-- 写锁仅用于同机 GUI 与外部 CLI 并发写入保护，禁止放入工作区 `.plinth/`，并从持久 `Application Support` 移至操作系统运行时临时目录（`Runtime/locks/`）。
+- 写锁仅用于同机 GUI 与 `plinth mv` 并发写入保护，禁止放入工作区 `.plinth/`，并从持久 `Application Support` 移至操作系统运行时临时目录（`Runtime/locks/`）。
 - 桌面应用启动时扫描当前 `locks/` 和 `backups/` 第一层。只处理 16 位十六进制哈希、`empty` 或 `empty-<数字>` 命名的普通 `.lock` 文件。无法立即取得独占锁、非空、符号链接及其他名称一律跳过。正常释放备份锁时清空进程号，异常退出残留的非空文件留待下次使用该槽位。
 - 回收备份锁前和取得锁后都检查对应目录。目录有内容、不可读或为符号链接时，保留锁。若任一编号槽位仍有草稿，同时保留恢复所有无目录窗口所需的 `empty.lock`。恢复时遇到回收中的空锁或已删除的锁路径会重试，所有槽位共用 5 秒等待上限。已由其他 Plinth 实例持有并写入进程号的槽位直接跳过。
 - 回收者持锁核实路径和长度，仍持锁时删除。Unix 上所有等待者获得锁后比对文件描述符与当前路径的设备号、inode，不匹配时重新打开。Windows 上持有者打开文件时禁止共享删除。实现见 [锁协议](../../crates/plinth-config/src/files/locks.rs)。
@@ -152,7 +152,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 **强制要求**：
 - [`xtask/src/dev.rs`](../../xtask/src/dev.rs) 中的 `cargo xtask test`、[`crates/plinth-app/src/app/snapshot/mod.rs`](../../crates/plinth-app/src/app/snapshot/mod.rs) 及所有配置/历史/备份单元测试，必须在进程/用例启动前将上述根目录重定向到独立临时目录（并在清理时移除），任何自动化测试禁止在默认用户家目录创建或修改文件。
-- 所有写入磁盘的模块（如 `local_history_dir`、`discarded-drafts`、`backups`、`crash.log`、`device-id`、`plinth-markdown-images`）必须统一经由 `files.rs` 的分层函数解析路径，禁止再私自拼接 `parent()` 绕过隔离。
+- 所有写入磁盘的模块（如 `local_history_dir`、`discarded-drafts`、`backups`、`crash.log`、`plinth-markdown-images`）必须统一经由 `files.rs` 的分层函数解析路径，禁止再私自拼接 `parent()` 绕过隔离。
 
 ---
 

@@ -1065,12 +1065,6 @@ impl App {
         if command == MenuCommand::MarkdownCodeLineNumbers {
             return self.markdown_code_line_numbers_on();
         }
-        if command == MenuCommand::ToggleAttribution {
-            return self.editor.active().map_or_else(
-                || self.attribution_enabled(),
-                |d| self.attribution_highlights_visible(d.id),
-            );
-        }
         if let Some(MenuTarget::Base(menu)) = self.overlays.context_menu.as_ref().map(|m| &m.target)
         {
             use plinth_preview::base::SortDir;

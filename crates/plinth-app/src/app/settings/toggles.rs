@@ -496,10 +496,6 @@ impl App {
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
-            Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
-            Setting::AttributionShowHighlights => {
-                self.config.attribution_show_highlights == Some(true)
-            }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::NewDocDefaultH1 => self.config.markdown_new_doc_default_h1 == Some(true),
             Setting::CollapseTallBlocks => self.config.markdown_collapse_tall_blocks == Some(true),
@@ -652,18 +648,6 @@ impl App {
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
-            Setting::AttributionEnabled => {
-                self.config.attribution_enabled = Some(on);
-                if on {
-                    let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-                    for id in ids {
-                        self.load_document_attribution(id);
-                    }
-                }
-            }
-            Setting::AttributionShowHighlights => {
-                self.config.attribution_show_highlights = Some(on);
-            }
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownCodeLineNumbers => self.config.markdown_code_line_numbers = Some(on),

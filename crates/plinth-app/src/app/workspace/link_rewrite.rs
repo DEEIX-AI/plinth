@@ -201,7 +201,7 @@ impl App {
                     updated_files += 1;
                     updated_links += edit.replacements;
                 }
-            } else if edit.write_if_unchanged().is_ok() {
+            } else if edit.write_if_unchanged(|_| Ok(())).is_ok() {
                 updated_files += 1;
                 updated_links += edit.replacements;
             }
@@ -229,9 +229,13 @@ impl App {
 }
 
 impl LinkRewriteFile {
-    fn write_if_unchanged(&self) -> std::io::Result<()> {
+    pub(crate) fn write_if_unchanged(
+        &self,
+        check_path: impl Fn(&Path) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         use plinth_backend::fs::{self, SaveOptions};
         let validate = |path: &Path| {
+            check_path(path)?;
             if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {
                 return Err(std::io::Error::other(t!("editor-original-changed")));
             }

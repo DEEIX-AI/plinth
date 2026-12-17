@@ -11,16 +11,16 @@ use plinth_ext::ExtensionsState;
 use plinth_plugin::{self as plugin, Package};
 use serde_json::{Value, json};
 
-const HELP: &str = "plinth-cli plugin new DIR --id ID
-plinth-cli plugin check DIR
-plinth-cli plugin schema
-plinth-cli plugin pack DIR FILE.zip
-plinth-cli plugin install DIR|FILE.zip|HTTPS_URL
-plinth-cli plugin update ID DIR|FILE.zip|HTTPS_URL
-plinth-cli plugin list
-plinth-cli plugin enable ID [--grant HASH]
-plinth-cli plugin disable ID
-plinth-cli plugin remove ID
+const HELP: &str = "cargo xtask plugin new DIR --id ID
+cargo xtask plugin check DIR
+cargo xtask plugin schema
+cargo xtask plugin pack DIR FILE.zip
+cargo xtask plugin install DIR|FILE.zip|HTTPS_URL
+cargo xtask plugin update ID DIR|FILE.zip|HTTPS_URL
+cargo xtask plugin list
+cargo xtask plugin enable ID [--grant HASH]
+cargo xtask plugin disable ID
+cargo xtask plugin remove ID
 ";
 
 fn invalid(message: String) -> CliError {

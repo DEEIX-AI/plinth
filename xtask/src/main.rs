@@ -22,15 +22,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 mod bench;
+mod commands;
 #[cfg(unix)]
 mod dev;
 mod dmg;
 #[cfg(test)]
 mod file_types;
 mod icons;
+mod import;
+mod plugin;
 mod samples;
 mod server;
 mod sparkle;
+mod theme;
 mod theme_preview;
 mod verify_updates;
 
@@ -38,6 +42,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let result = match args.first().map(String::as_str) {
+        Some(cmd @ ("plugin" | "theme" | "import")) => return commands::run(cmd, &args[1..]),
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("server") => server::build(&args[1..]).map(|_| true),
         Some("app") => app_options(&args[1..])
@@ -74,7 +79,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }

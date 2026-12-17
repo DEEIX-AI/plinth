@@ -1,84 +1,27 @@
-# Installing Plinth CLI & Skill for AI Agents
+# Use Plinth with an AI assistant
 
-These instructions are for an AI coding agent (Claude Code, Codex, Cursor, or another assistant) when a user asks to connect or install the Plinth skill and CLI. Follow the steps in order. Ask the user before modifying their shell profile.
+Open the same folder in Plinth and in Claude Code, Codex, Cursor or another editor. Use the assistant’s normal file tools to read, search and edit Markdown. Plinth watches files on disk. Save pending edits in Plinth before another tool changes the same file. If both versions change, review the conflict in Plinth.
 
-Plinth is a local-first Markdown writing workspace. Your notes stay standard `.md` files on disk, while **`plinth-cli`** adds what plain file tools cannot do on their own: querying & hot-reloading Plinth settings (`config schema/get/set`), jumping the desktop app to edited paragraphs (`open`), auditing & rolling back agent rounds (`.plinth/history/`), lossless YAML Front Matter (`props`), link-safe moving (`mv`), and keeping `.plinth/attribution/` sidecars synchronized. The `plinth` skill (`skills/plinth/`) teaches your agent how to use it without getting in the way of normal file editing.
+Sharing a folder requires no installation, agent hooks, skill or project setup. Keep Markdown and front matter free of tracking markers. Leave the user’s configuration and existing hidden folders alone.
 
----
+## Optional desktop commands
 
-## 1. Check or Install `plinth-cli`
+Run `plinth --help` to check the desktop launcher. On macOS, install **Launcher Command (plinth)** in **Settings → General** if needed. You can also invoke the desktop executable by path. For a source build, run `cargo build -p plinth` and use `target/debug/plinth`.
 
-First check if `plinth-cli` is already on `PATH`:
+| Command | Effect |
+| --- | --- |
+| `plinth open notes/draft.md:12:3` | Open the file at line 12, column 3. Both numbers start at 1 and are optional. A folder also works. |
+| `plinth workspaces` | List registered workspaces with an active marker, ID, name and path. |
+| `plinth workspaces "My Notes"` | Open a registered workspace in the desktop app. Use the ID if names repeat. |
+| `plinth mv --dry-run notes/Old.md archive/New.md` | Preview the move and the number of links to update. Run from the workspace root. |
+| `plinth mv notes/Old.md archive/New.md` | Move one file and update wiki links and relative Markdown references in the current folder tree. |
+| `plinth config path` | Print the user configuration path without changing it. |
+| `plinth --version` | Print the desktop version. |
 
-```sh
-plinth-cli --version
-```
+Use `plinth -- mv` or `plinth ./mv` to open a file named like a command. For moves, keep both paths inside the working folder. Existing files and symlinks are protected. Save open notes first.
 
-If it prints `plinth-cli <version>`, proceed to Step 2. Otherwise:
+The command skips rewriting notes excluded by workspace search rules, including `.gitignore`. It leaves ambiguous wiki links alone and adds a path when a short name would lose its original target. If a note changes during the scan, Plinth reports the skipped rewrite. Check the reported files before retrying, as the move itself may already have completed. See the [workspace specification](specs/workspace-spec.md) for scan limits.
 
-- **macOS (Packaged App)**: Open Plinth and go to **Settings › Agent Connector › CLI (`plinth-cli`) › Install**, or link the bundled binary yourself (no administrator password needed):
+## Existing installations
 
-  ```sh
-  mkdir -p ~/.local/bin
-  ln -sf /Applications/Plinth.app/Contents/MacOS/plinth-cli ~/.local/bin/plinth-cli
-  ```
-
-  If `~/.local/bin` is not in `PATH`, ask the user before adding `export PATH="$HOME/.local/bin:$PATH"` to `~/.zprofile`, and invoke `~/.local/bin/plinth-cli` in the meantime.
-- **Windows**: `plinth-cli.exe` sits beside `plinth.exe` in the installation folder (or add it to user `PATH`).
-- **Linux**: `plinth-cli` sits beside the `plinth` executable in the package's `bin/` directory. Symlink it to `~/.local/bin/plinth-cli`.
-- **From Source Checkout**:
-
-  ```sh
-  cargo build --release -p plinth-cli
-  mkdir -p ~/.local/bin
-  ln -sf "$PWD/target/release/plinth-cli" ~/.local/bin/plinth-cli
-  ```
-
----
-
-## 2. Install the Plinth Skill
-
-The universal skill lives in `skills/plinth/` (`SKILL.md`). Install it with the [skills](https://github.com/vercel-labs/skills) CLI (requires Node.js):
-
-### Claude Code
-
-```sh
-npx skills add DEEIX-AI/plinth -g -a claude-code -y
-```
-
-### Codex
-
-```sh
-npx skills add DEEIX-AI/plinth -g -a codex -y
-```
-
-### Other Agents
-
-```sh
-npx skills add DEEIX-AI/plinth -g -y
-```
-
-Without Node.js, copy `skills/plinth/` directly into your agent's skills folder (e.g., `~/.claude/skills/plinth/` or `~/.agents/skills/plinth/`).
-
----
-
-## 3. Optional: Auto-Track AI Edits via Agent Hooks
-
-Even when your agent uses its built-in file editing tools (`Edit` / `Write`) instead of `plinth-cli write`, you can keep `.plinth/attribution/` accurate by wiring a `PostToolUse` (and optional `PreToolUse`) hook:
-
-```sh
-plinth-cli attr hook --workspace <WORKSPACE_DIR> --harness claude --event post --json
-```
-
-Supported harnesses: `claude`, `codex`, `cursor`. Read `plinth-cli guide` for exact `.claude/settings.json` / `.cursor/hooks.json` snippets.
-
----
-
-## 4. Verify
-
-```sh
-plinth-cli --version
-plinth-cli config schema --query indent --json
-plinth-cli ls --workspace <WORKSPACE_DIR> --json
-plinth-cli guide
-```
+Old attribution settings have no effect. Previously installed hooks can still call an older executable independently. If you configured those hooks, disable the Plinth tracking entries in the assistant’s settings. Leave unrelated automation and existing `.plinth/` data intact. Plinth continues to show readable legacy snapshots in Local History.

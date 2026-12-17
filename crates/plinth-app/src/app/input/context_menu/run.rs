@@ -247,15 +247,6 @@ impl App {
                         self.reveal_path(&path);
                     }
                 }
-                MenuCommand::PasteAsAi => self.paste_as_ai(),
-                MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
-                MenuCommand::MarkSelectionAsAi => {
-                    self.mark_selection_attribution(Some(
-                        plinth_core::attribution::ContributorKind::Ai,
-                    ));
-                }
-                MenuCommand::ClearSelectionAttribution => self.mark_selection_attribution(None),
-                MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
                 _ => {}
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
@@ -716,15 +707,6 @@ impl App {
             MenuCommand::CopyRichText => self.copy_as_rich_text(),
             MenuCommand::CopyPlainText => self.copy_as_plain_text(),
             MenuCommand::CopyHtml => self.copy_as_html(),
-            MenuCommand::PasteAsAi => self.paste_as_ai(),
-            MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
-            MenuCommand::MarkSelectionAsAi => {
-                self.mark_selection_attribution(Some(
-                    plinth_core::attribution::ContributorKind::Ai,
-                ));
-            }
-            MenuCommand::ClearSelectionAttribution => self.mark_selection_attribution(None),
-            MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
             _ => {}
         }
     }

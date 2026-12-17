@@ -9,8 +9,7 @@ mod schema;
 mod types;
 
 pub use json_schema::{
-    ConfigEditError, ConfigEditResult, ConfigFieldMeta, ConfigValueKind, config_json_schema,
-    config_schema_entries,
+    ConfigFieldMeta, ConfigValueKind, config_json_schema, config_schema_entries,
 };
 pub use types::*;
 
@@ -439,12 +438,6 @@ pub struct Config {
     ///
     /// 没写的语言自动选择工具。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用 AI 内容归属与历史追踪记录；默认关闭（仅在用户显式开启时写入 `.plinth/attribution/` 与 `.plinth/history/`）。
-    pub attribution_enabled: Option<bool>,
-    /// 启用 AI 内容归属时，是否在编辑区淡化显示归属视觉标记；默认为否。
-    pub attribution_show_highlights: Option<bool>,
-    /// 是否启用实验性功能（连接 Agent 与 AI 内容归属）；默认开启，显式设为 `false` 时关闭。
-    pub experimental_agent: Option<bool>,
     /// 是否启用实验性扩展与插件体系（Beta），默认为否。
     pub experimental_extensions: Option<bool>,
     /// 导入时是否自动将外链图片下载至工作区附件目录，默认为是。
@@ -568,27 +561,27 @@ impl Config {
         }
     }
 
-    /// 计算指定工作区下生效的 AI 内容归属追踪开关状态。
-    ///
-    /// 默认关闭（`false`），仅当用户显式开启全局或项目 `attribution.enabled` 且未关闭 `experimental.agent` 时返回 `true`；
-    /// 项目级 `.plinth/config.json` 优先级高于全局配置。
-    pub fn effective_attribution_enabled(workspace: &Path, global_path: Option<&Path>) -> bool {
-        let global = global_path
-            .map(|p| Config::load_from(p).0)
-            .unwrap_or_default();
-        if global.experimental_agent == Some(false) {
-            return false;
-        }
-        let project = Config::load_project(workspace).and_then(|(p, _)| p.attribution_enabled);
-        project.or(global.attribution_enabled).unwrap_or(false)
-    }
-
-    /// 读取项目配置（`root` 下的 `.plinth/config.json`），支持 `format` 与 `attribution` 两节，
+    /// 读取项目配置，仅应用 `format` 与 `markdown` 附件白名单，忽略旧版归属开关。
     /// 其他内容报告后忽略。
     ///
     /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
     pub fn load_project(root: &Path) -> Option<(Config, Vec<String>)> {
-        let text = match plinth_backend::fs::read_to_string(project_config_path(root)) {
+        let layout = crate::WorkspaceLayout::new(root);
+        // 已有目录补建忽略规则。只读工作区仍可加载配置。
+        if !plinth_backend::fs::symlink_metadata(layout.plinth_dir())
+            .ok()?
+            .is_dir()
+        {
+            return None;
+        }
+        let _ = layout.ensure_gitignore();
+        let path = layout.config_path();
+        if plinth_backend::fs::symlink_metadata(&path)
+            .is_ok_and(|m| !m.is_file() || m.len > 4 << 20)
+        {
+            return None;
+        }
+        let text = match plinth_backend::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(e) => {
@@ -613,15 +606,11 @@ impl Config {
                 "format" => {
                     Self::read_section(&mut config, "format", Self::FORMAT, value, &mut problems);
                 }
-                "attribution" => {
-                    Self::read_section(
-                        &mut config,
-                        "attribution",
-                        Self::ATTRIBUTION,
-                        value,
-                        &mut problems,
-                    );
-                }
+                "attribution" => {}
+                "experimental"
+                    if value
+                        .as_object()
+                        .is_some_and(|fields| fields.keys().all(|key| key == "agent")) => {}
                 "markdown" => {
                     Self::read_section(
                         &mut config,
@@ -683,15 +672,32 @@ impl Config {
     }
 
     /// 把工作区 `.plinth/config.json` 中的 `markdown.imageFolder` 设为 `folder`（`None` 或空串时移除），
-    /// 同时保留 `format`、`attribution` 等其他配置节与键值。
+    /// 同时保留其他配置节与键值。
     ///
     /// # Errors
     ///
     /// 初始化 `.plinth/` 目录或读取、原子写回 `.plinth/config.json` 失败时返回 `std::io::Error`。
     pub fn save_project_image_folder(root: &Path, folder: Option<&str>) -> std::io::Result<()> {
+        Self::save_project_image_folder_at(
+            root,
+            folder,
+            crate::files::local_history_dir().as_deref(),
+        )
+    }
+
+    fn save_project_image_folder_at(
+        root: &Path,
+        folder: Option<&str>,
+        history: Option<&Path>,
+    ) -> std::io::Result<()> {
         let layout = crate::WorkspaceLayout::new(root);
         layout.ensure_initialized()?;
         let path = layout.config_path();
+        if plinth_backend::fs::symlink_metadata(&path)
+            .is_ok_and(|m| !m.is_file() || m.len > 4 << 20)
+        {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
         let old = match plinth_backend::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -702,14 +708,14 @@ impl Config {
         } else {
             std::str::from_utf8(&old).ok().and_then(Json::parse_jsonc)
         };
-        let mut root_map = parsed
-            .as_ref()
-            .and_then(|(root, _)| root.as_object())
-            .cloned()
-            .unwrap_or_default();
-        if parsed.is_none() || parsed.as_ref().is_some_and(|&(_, comments)| comments) {
-            let backup = path.with_extension("json.bak");
-            write_atomic(&backup, &String::from_utf8_lossy(&old))?;
+        let Some((Json::Object(mut root_map), comments)) = parsed else {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        };
+        // JSON 序列化会丢失注释，保留旧版备份行为，但备份只留在本机。
+        if comments {
+            let history = history.ok_or(std::io::ErrorKind::NotFound)?;
+            let backup = crate::local_history::snapshot_dir(history, &path).join("config.json.bak");
+            crate::files::write_atomic_bytes(&backup, &old)?;
         }
 
         let clean = folder.map(str::trim).filter(|s| !s.is_empty());
@@ -763,6 +769,7 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.plinth/config.json`。
+#[cfg(test)]
 pub(crate) fn project_config_path(root: &Path) -> PathBuf {
     crate::workspace::WorkspaceLayout::new(root).config_path()
 }

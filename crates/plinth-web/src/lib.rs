@@ -187,11 +187,6 @@ impl PlinthWasm {
         self.inner.needs_redraw()
     }
 
-    /// 打开设置浮层并直接切换到「连接 Agent」页。
-    pub fn open_settings_agent(&mut self) {
-        self.inner.open_settings_agent();
-    }
-
     /// 关闭设置浮层。
     pub fn close_settings(&mut self) {
         self.inner.close_settings();

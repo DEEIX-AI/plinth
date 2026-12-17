@@ -426,16 +426,6 @@ pub enum MenuCommand {
     CopyImagePixels,
     CopyLinkText,
     CopyLinkAddress,
-    /// 粘贴为 AI 生成内容。
-    PasteAsAi,
-    /// 粘贴自 AI 的修改（按词比对）。
-    PasteEditsFromAi,
-    /// 将选中或刚粘贴的内容标为 AI。
-    MarkSelectionAsAi,
-    /// 清除选中或刚粘贴内容的 AI 归属。
-    ClearSelectionAttribution,
-    /// 切换当前文档的 AI 归属标记显示。
-    ToggleAttribution,
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
     /// 桌面主菜单里的「检查更新…」。
@@ -715,11 +705,6 @@ impl MenuCommand {
             MenuCommand::CopyRichText => t!("cmd-markdown-copy-rich"),
             MenuCommand::CopyPlainText => t!("cmd-markdown-copy-plain"),
             MenuCommand::CopyHtml => t!("cmd-markdown-copy-html"),
-            MenuCommand::PasteAsAi => t!("menu-paste-as-ai"),
-            MenuCommand::PasteEditsFromAi => t!("menu-paste-edits-from-ai"),
-            MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
-            MenuCommand::ClearSelectionAttribution => t!("menu-mark-as-human"),
-            MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
@@ -872,11 +857,6 @@ impl MenuCommand {
             MenuCommand::Cut => Action::Cut,
             MenuCommand::Copy => Action::Copy,
             MenuCommand::Paste => Action::Paste,
-            MenuCommand::PasteAsAi => Action::PasteAsAi,
-            MenuCommand::PasteEditsFromAi => Action::PasteEditsFromAi,
-            MenuCommand::MarkSelectionAsAi => Action::MarkSelectionAsAi,
-            MenuCommand::ClearSelectionAttribution => Action::ClearSelectionAttribution,
-            MenuCommand::ToggleAttribution => Action::ToggleAttribution,
             MenuCommand::SelectAll => Action::SelectAll,
             MenuCommand::TerminalFind => Action::FindInTerminal,
             MenuCommand::TerminalClear => Action::ClearTerminal,

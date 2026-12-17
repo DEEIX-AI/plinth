@@ -16,8 +16,6 @@ use super::App;
 use super::input::keyboard::KeyPress;
 use super::scroll::ScrollTarget;
 use crate::bench::Bench;
-#[cfg(feature = "experimental-modules")]
-use crate::layout::SettingsPage;
 
 /// 运行于浏览器 Canvas 上的无窗口 [`App`] 实例。
 pub struct WebApp {
@@ -52,11 +50,6 @@ impl WebApp {
             ThemeChoice::Light
         });
         config.language = Some(LocaleChoice::Fixed(locale));
-        #[cfg(feature = "experimental-modules")]
-        {
-            config.attribution_enabled = Some(true);
-            config.attribution_show_highlights = Some(true);
-        }
         config.ui_animations = Some(true);
 
         let editor = Editor::default();
@@ -294,20 +287,6 @@ impl WebApp {
     /// 是否存在尚未绘制到像素缓冲区的脏状态。
     pub fn needs_redraw(&self) -> bool {
         self.app.frame.dirty || self.app.frame.next_frame.is_some()
-    }
-
-    /// 打开设置浮层并直接定位到「连接 Agent」页（仅 `experimental-modules` 开启时跳转）。
-    pub fn open_settings_agent(&mut self) {
-        #[cfg(feature = "experimental-modules")]
-        {
-            self.app.config.experimental_agent = Some(true);
-        }
-        self.app.open_settings();
-        #[cfg(feature = "experimental-modules")]
-        {
-            self.app.settings_show_page(SettingsPage::Agent);
-        }
-        self.app.request_redraw();
     }
 
     /// 关闭设置浮层。

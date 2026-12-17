@@ -1,9 +1,14 @@
 #!/usr/bin/env sh
-# Starts plinth from a shell. WSL finds this script through the Windows Path; plinth receives the
-# distribution so that absolute paths given here resolve inside it. --launcher lets plinth.exe start its
-# window in the background, so the command returns instead of waiting for plinth to exit.
+# Windows interop supplies the working directory. Convert absolute WSL paths here
+# so plinth.exe receives the same command and flags as it does from plinth.cmd.
 dir="$(dirname "$(dirname "$(realpath "$0")")")"
 if [ -n "$WSL_DISTRO_NAME" ]; then
-    exec "$dir/plinth.exe" --launcher --wsl "$WSL_DISTRO_NAME" "$@"
+    for arg do
+        shift
+        case "$arg" in
+            /*) arg=$(wslpath -w "$arg") || exit 2 ;;
+        esac
+        set -- "$@" "$arg"
+    done
 fi
 exec "$dir/plinth.exe" --launcher "$@"

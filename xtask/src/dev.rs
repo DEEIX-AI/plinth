@@ -29,18 +29,6 @@ struct Member {
 const LAYERS: &[(&str, &[&str])] = &[
     ("plinth", &["plinth-app"]),
     (
-        "plinth-cli",
-        &[
-            "plinth-config",
-            "plinth-core",
-            "plinth-editor",
-            "plinth-ext",
-            "plinth-plugin",
-            "plinth-preview",
-            "plinth-theme",
-        ],
-    ),
-    (
         "plinth-server",
         &["plinth-backend", "plinth-search", "plinth-watch"],
     ),
@@ -48,7 +36,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("plinth-watch", &["plinth-backend", "plinth-config"]),
     ("plinth-theme", &[]),
     ("plinth-ext", &[]),
-    // 保持扩展协议可独立用于排版层，桌面与 CLI 共享读取、校验和安装插件包的实现。
+    // 保持扩展协议可独立用于排版层，桌面与开发工具共享读取、校验和安装插件包的实现。
     (
         "plinth-plugin",
         &[
@@ -157,6 +145,9 @@ const LAYERS: &[(&str, &[&str])] = &[
         "xtask",
         &[
             "plinth-config",
+            "plinth-editor",
+            "plinth-ext",
+            "plinth-plugin",
             "plinth-preview",
             "plinth-render",
             "plinth-syntax",

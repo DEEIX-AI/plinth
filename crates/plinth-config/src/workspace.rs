@@ -1,7 +1,6 @@
 //! 工作区 `.plinth/` 目录布局、安全路径归一化和本机写锁。
 //!
-//! 规范见 `docs/specs/workspace-spec.md`：`.md` 正文保持纯净，工作区数据按共享配置（`config.json`）、
-//! 按文档分片的伴生归属数据（`attribution/`）和可丢弃本机缓存（`cache/`）三层物理隔离；
+//! 工作区只存放项目配置和忽略规则。旧版历史只读兼容。
 //! 进程间并发写锁保存在本机运行时目录的 `locks/` 中，不写入工作区目录。
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,15 +15,13 @@ use crate::files::{self, canonicalize};
 /// 工作区元数据目录名。
 pub const WORKSPACE_DIR: &str = ".plinth";
 
-/// `.plinth/` 目录布局与归属元数据规范版本。
-pub const WORKSPACE_SPEC_VERSION: u32 = 1;
+/// 工作区目录布局版本。
+pub const WORKSPACE_SPEC_VERSION: u32 = 2;
 
-/// 单个 sidecar 元数据文件的最大读取字节数（4 MiB），防止异常或恶意大文件阻塞编辑。
-pub const MAX_SIDECAR_BYTES: usize = 4 * 1024 * 1024;
+const V1_GITIGNORE: &str =
+    "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
 
-/// 初始化 `.plinth/` 时写入 `.plinth/.gitignore` 的默认内容。
-///
-/// 缺失时补建，保留用户已有的全部规则。
+/// 缺失时补建，旧版原样生成的文件升级到此版本。
 pub const DEFAULT_GITIGNORE: &str = "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\nattribution/\n*.tmp\n*.bak\n.DS_Store\n";
 
 /// 工作区 `.plinth/` 目录布局与安全路径解析器。
@@ -60,16 +57,6 @@ impl WorkspaceLayout {
         self.plinth_dir().join(".gitignore")
     }
 
-    /// 返回 AI 归属 sidecar 目录 `.plinth/attribution/` 的路径。
-    pub fn attribution_dir(&self) -> PathBuf {
-        self.plinth_dir().join("attribution")
-    }
-
-    /// 返回本机可丢弃缓存目录 `.plinth/cache/` 的路径。
-    pub fn cache_dir(&self) -> PathBuf {
-        self.plinth_dir().join("cache")
-    }
-
     /// 返回工作区轻量版本历史目录 `.plinth/history/` 的路径。
     pub fn history_dir(&self) -> PathBuf {
         self.plinth_dir().join("history")
@@ -85,19 +72,9 @@ impl WorkspaceLayout {
         self.history_dir().join("events")
     }
 
-    /// 返回用于 `diff` 重映射的本机基线目录 `.plinth/cache/baselines/` 的路径。
-    pub fn baselines_dir(&self) -> PathBuf {
-        self.cache_dir().join("baselines")
-    }
-
     /// 返回当前工作区的稳定标识（16 位小写十六进制 `FNV-1a` 哈希）。
     pub fn workspace_id(&self) -> String {
         hex_fnv(self.root.to_string_lossy().as_bytes())
-    }
-
-    /// 返回归一化相对路径对应的文档分片标识（16 位小写十六进制 `FNV-1a` 哈希）。
-    pub fn doc_id(relative: &str) -> String {
-        hex_fnv(relative.as_bytes())
     }
 
     /// 把工作区内的绝对或相对路径归一化为 POSIX 风格相对路径（如 `notes/draft.md`）。
@@ -124,45 +101,66 @@ impl WorkspaceLayout {
             }
         }
 
-        if segments.is_empty() || segments[0] == WORKSPACE_DIR {
+        if segments.is_empty()
+            || segments
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(WORKSPACE_DIR))
+        {
             return None;
         }
         Some(segments.join("/"))
     }
 
-    /// 返回相对路径 `relative` 对应的 AI 归属 sidecar 文件路径；路径非法或越界时返回 `None`。
-    pub fn attribution_path(&self, relative: &str) -> Option<PathBuf> {
-        let normalized = self.normalize_relative(Path::new(relative))?;
-        Some(
-            self.attribution_dir()
-                .join(format!("{}.json", Self::doc_id(&normalized))),
-        )
-    }
-
-    /// 返回相对路径 `relative` 对应的本机基线缓存文件路径；路径非法或越界时返回 `None`。
-    pub fn baseline_path(&self, relative: &str) -> Option<PathBuf> {
-        let normalized = self.normalize_relative(Path::new(relative))?;
-        Some(
-            self.baselines_dir()
-                .join(format!("{}.txt", Self::doc_id(&normalized))),
-        )
-    }
-
-    /// 补齐工作区元数据目录及默认忽略规则，不覆盖已有文件。
+    /// 确保项目配置目录存在，补建缺失的忽略文件。拒绝沿符号链接写入。
     ///
     /// # Errors
     ///
-    /// 无法创建目录或写入忽略文件时返回错误。
+    /// 目录无效或无法写入时返回文件系统错误。
     pub fn ensure_initialized(&self) -> std::io::Result<()> {
         let dir = self.plinth_dir();
         plinth_backend::fs::create_dir_all(&dir)?;
-        // 已有的 .plinth 可能来自不可信仓库，不能跟随目录链接在外部补写规则。
-        if !plinth_backend::fs::symlink_metadata(&dir)?.is_dir() {
-            return Err(ErrorKind::NotADirectory.into());
+        self.ensure_gitignore()
+    }
+
+    /// 打开已有项目时补建或升级默认忽略规则，不为普通目录创建 .plinth。
+    pub(crate) fn ensure_gitignore(&self) -> std::io::Result<()> {
+        use plinth_backend::fs;
+        if !fs::symlink_metadata(self.plinth_dir())?.is_dir() {
+            return Err(ErrorKind::InvalidInput.into());
         }
-        match plinth_backend::fs::create_new(self.gitignore_path(), DEFAULT_GITIGNORE.as_bytes()) {
+        let path = self.gitignore_path();
+        if fs::symlink_metadata(&path).is_ok() {
+            // 用户编辑过的规则保持原样。写入临时文件后再次确认，避免覆盖并发修改。
+            let stock = |path: &Path| {
+                fs::symlink_metadata(self.plinth_dir()).is_ok_and(|m| m.is_dir())
+                    && fs::symlink_metadata(path).is_ok_and(|m| {
+                        m.is_file() && m.len == V1_GITIGNORE.len() as u64 && !m.cloud_placeholder
+                    })
+                    && fs::read(path).is_ok_and(|bytes| bytes == V1_GITIGNORE.as_bytes())
+            };
+            if !stock(&path) {
+                return Ok(());
+            }
+            let validate = |p: &Path| {
+                if stock(p) {
+                    Ok(())
+                } else {
+                    Err(ErrorKind::AlreadyExists.into())
+                }
+            };
+            let options = fs::SaveOptions {
+                before_publish: Some(&validate),
+                ..Default::default()
+            };
+            return fs::save(&path, &options, |out| {
+                out.write_all(DEFAULT_GITIGNORE.as_bytes())
+            })
+            .map(drop)
+            .map_err(Error::other);
+        }
+        match fs::create_new(path, DEFAULT_GITIGNORE.as_bytes()) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-            result => result,
+            other => other,
         }
     }
 

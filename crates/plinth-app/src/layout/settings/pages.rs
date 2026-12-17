@@ -20,8 +20,6 @@ pub enum SettingsPage {
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
-    /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
-    Agent,
     /// 扩展与插件（Beta）：管理本地 L0/L1 扩展包与目录。
     Extensions,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
@@ -53,7 +51,7 @@ pub struct Section {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 14] = [
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Interface,
@@ -64,7 +62,6 @@ impl SettingsPage {
         SettingsPage::Images,
         SettingsPage::ImportExport,
         SettingsPage::Keys,
-        SettingsPage::Agent,
         SettingsPage::Extensions,
         SettingsPage::Terminal,
         SettingsPage::About,
@@ -72,16 +69,15 @@ impl SettingsPage {
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
-        matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+        matches!(self, SettingsPage::Extensions)
     }
 
     /// 返回该设置页在当前构建配置下是否对外展示。
     ///
-    /// `v0.1.0` 默认构建暂不考虑外部 Agent / AI 归属与扩展模块，隐藏对应设置页；
+    /// `v0.1.0` 默认构建暂不考虑扩展模块，隐藏对应设置页；
     /// 开启 `experimental-modules` 编译特性后恢复展示。
     pub fn available_in_build(self) -> bool {
-        cfg!(feature = "experimental-modules")
-            || !matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+        cfg!(feature = "experimental-modules") || !matches!(self, SettingsPage::Extensions)
     }
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；「终端」按开关动态显隐。
@@ -99,7 +95,6 @@ impl SettingsPage {
             SettingsPage::Interface => t!("settings-page-interface"),
             SettingsPage::Editor => t!("settings-page-editor"),
             SettingsPage::Markdown => t!("settings-page-markdown"),
-            SettingsPage::Agent => t!("settings-page-agent"),
             SettingsPage::Extensions => t!("settings-page-extensions"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Keys => t!("settings-page-keys"),
@@ -572,36 +567,6 @@ impl SettingsPage {
                 ));
                 sections
             }
-            SettingsPage::Agent => vec![
-                Section {
-                    title: Some(t!("settings-section-agent-env")),
-                    items: vec![Setting::AgentRescan],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-skill")),
-                    items: vec![Setting::AgentInstallSkill],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-prompt")),
-                    items: vec![Setting::AgentSetupPrompt, Setting::AgentInstallGuide],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-cli")),
-                    items: vec![
-                        Setting::AgentInstallCli,
-                        Setting::AgentCliExamples,
-                        Setting::AgentConfigPrompt,
-                    ],
-                },
-                Section {
-                    title: Some(t!("settings-section-attribution")),
-                    items: vec![
-                        Setting::AttributionEnabled,
-                        Setting::AttributionShowHighlights,
-                        Setting::AgentHookCommand,
-                    ],
-                },
-            ],
             SettingsPage::Extensions => vec![Section {
                 title: Some(t!("settings-section-extensions-manage")),
                 items: vec![

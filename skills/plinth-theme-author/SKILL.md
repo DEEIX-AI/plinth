@@ -10,7 +10,7 @@ Read the [theme contract](../../docs/specs/theme-spec.md) and use the
 [Han](../../examples/themes/plinth.han/theme.toml) for CJK typography and
 [Ash](../../examples/themes/plinth.ash/theme.toml) for a paired appearance.
 
-1. Scaffold the package with `plinth-cli theme init author.name --id author.name --name "Name" --scheme light|dark|auto`.
+1. Scaffold the package with `cargo xtask theme init author.name --id author.name --name "Name" --scheme light|dark|auto`.
    Choose one scheme and keep the ID and directory name identical.
 2. Set the five core colors before adding overrides. Keep frame, reading surface, and popup distinct.
    Avoid pure white or black reading surfaces and aim for body contrast of at least 7:1. Use
@@ -21,11 +21,11 @@ Read the [theme contract](../../docs/specs/theme-spec.md) and use the
    per platform. For a serif or Kai emphasis face, set `typography.emphasis_font` and
    `elements.em.style = "font"`. If distributing fonts, include their license and keep paths
    relative to the package.
-4. Run `plinth-cli theme check author.name --json`. Resolve every error and warning, including the
+4. Run `cargo xtask theme check author.name --json`. Resolve every error and warning, including the
    description, cover, and font licenses. Recheck after changing colors, backgrounds, or font assets.
 5. In a source checkout run `cargo xtask theme-preview author.name --out preview.png`. Inspect
    headings, inline emphasis, tables, quotes, syntax colors, and both variants for `auto`. Resize
    the rendered sample into a 5:4 `cover.webp` once the layout is ready.
 6. To install, place the package in the directory opened by
    **Settings → Appearance → Theme directory**. Confirm it appears with
-   `plinth-cli theme list --json` and choose it under the intended light and dark appearances.
+   `cargo xtask theme list --json` and choose it under the intended light and dark appearances.

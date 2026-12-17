@@ -475,26 +475,6 @@ pub enum Setting {
     ExtensionsDirectory,
     /// 「扩展」页：重新扫描扩展目录并刷新能力。
     ExtensionsReload,
-    /// AI 内容归属与侧车记录的开关（`attribution.enabled`）。
-    AttributionEnabled,
-    /// 在编辑器和预览中展示 AI 归属视觉标记（`attribution.showHighlights`）。
-    AttributionShowHighlights,
-    /// 「连接 Agent」页：复制 `npx skills add` 安装命令。
-    AgentInstallSkill,
-    /// 「连接 Agent」页：复制完整的 Agent 安装提示词。
-    AgentSetupPrompt,
-    /// 「连接 Agent」页：打开 `docs/AGENT_INSTALL.md` 说明链接。
-    AgentInstallGuide,
-    /// 「连接 Agent」页：一键安装 `plinth-cli` 到 `~/.local/bin`。
-    AgentInstallCli,
-    /// 「连接 Agent」页：复制常用 `plinth-cli` 示例命令。
-    AgentCliExamples,
-    /// 「连接 Agent」页：复制通过 Schema 查改设置的示例命令。
-    AgentConfigPrompt,
-    /// 「连接 Agent」页：复制 Agent Hook 接入命令。
-    AgentHookCommand,
-    /// 「连接 Agent」页：重新扫描本机 CLI Agent 与 Skill 安装状态。
-    AgentRescan,
     /// 「快捷键」页顶部的搜索框。
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。

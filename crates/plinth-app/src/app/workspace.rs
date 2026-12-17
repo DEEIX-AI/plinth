@@ -31,7 +31,7 @@ pub(crate) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod recent;
-pub(super) mod relocate;
+pub(crate) mod relocate;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;
@@ -197,4 +197,38 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+}
+
+impl App {
+    /// 返回读写工作区 `.plinth/config.json` 所用的根目录（独立设置窗口优先取关联项目）。
+    pub(crate) fn workspace_config_root(&self) -> Option<&Path> {
+        if self.settings.standalone {
+            self.settings.project.0.as_deref()
+        } else {
+            self.editor.root()
+        }
+    }
+
+    /// 重新读取当前工作区 `.plinth/config.json` 中的项目级配置缓存（附件设置）。
+    pub(in crate::app) fn refresh_project_markdown(&mut self) {
+        let Some(root) = self.workspace_config_root() else {
+            self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
+            return;
+        };
+        if let Some((project, _)) = Config::load_project(root) {
+            self.panels.project_image_folder = project.markdown_image_folder;
+            self.panels.project_markdown = crate::app::workspace::ProjectMarkdownOverrides {
+                image_name: project.markdown_image_name,
+                image_insert_action: project.markdown_image_insert_action,
+                image_path_style: project.markdown_image_path_style,
+                escape_image_url: project.markdown_escape_image_url,
+                localize_remote_images: project.markdown_image_localize_remote,
+                drop_file_action: project.markdown_drop_file_action,
+            };
+        } else {
+            self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
+        }
+    }
 }

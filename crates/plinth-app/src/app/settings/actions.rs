@@ -1,9 +1,6 @@
 //! 设置页按钮规格、动作分发（复制/安装/打开面板/弹出菜单）与脱敏诊断信息生成。
 
 use super::*;
-use crate::layout::settings::agent::{
-    AGENT_PROMPT, CLI_EXAMPLES_TEXT, CONFIG_EXAMPLES_TEXT, HOOK_COMMAND, SKILL_COMMAND,
-};
 use crate::ui::widgets::ButtonKind;
 
 /// 按钮类设置项的统一规格：显示文案、是否可用及按钮角色。
@@ -38,16 +35,6 @@ impl App {
                 let enabled = update.is_some() || self.can_check_updates();
                 let label = update.unwrap_or_else(|| t!("settings-check-now"));
                 normal(label, enabled)
-            }
-            Setting::AgentInstallCli => {
-                let installed = crate::shell_command::agent_cli_installed();
-                let bundled = crate::shell_command::bundled_agent_cli().is_some();
-                let label = if installed {
-                    t!("settings-cli-installed")
-                } else {
-                    t!("settings-install-cli")
-                };
-                normal(label, !installed && bundled)
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExtensionsDirectory => normal(t!("settings-extensions-open-dir"), true),
@@ -110,12 +97,7 @@ impl App {
                 t!("settings-clear-recent-btn"),
                 !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
             ),
-            Setting::AgentInstallSkill
-            | Setting::AgentSetupPrompt
-            | Setting::AgentCliExamples
-            | Setting::AgentConfigPrompt
-            | Setting::AgentHookCommand
-            | Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
+            Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
             Setting::ExportPresetsManager => {
                 normal(t!("settings-export-presets-manager-btn"), true)
             }
@@ -137,7 +119,6 @@ impl App {
                 enabled: self.sync_form_can_edit() && self.sync_form_has_saved_profile(),
                 role: ButtonKind::Destructive,
             }),
-            Setting::AgentRescan => normal(t!("settings-agent-rescan-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::OpenLogsDirectory => normal(
                 t!("settings-open-logs-dir-btn"),
@@ -149,12 +130,6 @@ impl App {
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单，或执行按钮/复制/二级页面入口动作。
     pub(in crate::app) fn settings_open_menu(&mut self, setting: Setting) {
-        let copy_and_mark = |app: &mut App, text: &str| {
-            app.settings.selected = setting;
-            app.set_clipboard(text.to_owned(), false);
-            app.settings.copied = Some((setting, Instant::now() + Duration::from_millis(1600)));
-            app.flash_done(t!("settings-copied"));
-        };
         match setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => {
@@ -177,47 +152,6 @@ impl App {
             Setting::ThemeStudio => {
                 self.settings.selected = setting;
                 self.open_theme_studio();
-                return;
-            }
-            Setting::AgentInstallSkill => {
-                copy_and_mark(self, SKILL_COMMAND);
-                return;
-            }
-            Setting::AgentSetupPrompt => {
-                copy_and_mark(self, AGENT_PROMPT);
-                return;
-            }
-            Setting::AgentInstallCli => {
-                self.settings.selected = setting;
-                match crate::shell_command::install_agent_cli() {
-                    Ok(_) => {
-                        self.refresh_agent_probe();
-                        self.flash_done(t!("settings-cli-installed-toast"));
-                    }
-                    Err(e) => self.notify(
-                        NoticeKind::Error,
-                        t!("settings-cli-install-failed", error = e.to_string()),
-                    ),
-                }
-                self.request_redraw();
-                return;
-            }
-            Setting::AgentCliExamples => {
-                copy_and_mark(self, CLI_EXAMPLES_TEXT);
-                return;
-            }
-            Setting::AgentConfigPrompt => {
-                copy_and_mark(self, CONFIG_EXAMPLES_TEXT);
-                return;
-            }
-            Setting::AgentHookCommand => {
-                copy_and_mark(self, HOOK_COMMAND);
-                return;
-            }
-            Setting::AgentRescan => {
-                self.settings.selected = setting;
-                self.refresh_agent_probe();
-                self.flash_done(t!("settings-agent-rescan-done"));
                 return;
             }
             Setting::CopyDiagnostics => {
@@ -458,11 +392,10 @@ impl App {
         let on_off = |on: bool| if on { "on" } else { "off" };
         let modules = if cfg!(feature = "experimental-modules") {
             format!(
-                "terminal={}, extensions={} ({}), attribution={}",
+                "terminal={}, extensions={} ({})",
                 on_off(self.terminal_enabled()),
                 on_off(self.extensions_enabled()),
                 self.extensions.entries.len(),
-                on_off(self.attribution_enabled()),
             )
         } else {
             format!("terminal={}", on_off(self.terminal_enabled()))

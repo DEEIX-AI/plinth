@@ -470,14 +470,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         }
         SettingsPart::StatusBarReset => layout.status_bar_reset.unwrap(),
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
-            if layout.page == SettingsPage::Agent && !layout.searching {
-                app.agent_layout(layout.body)
-                    .parts
-                    .iter()
-                    .find(|(_, p)| *p == part)
-                    .unwrap()
-                    .0
-            } else if layout.page == SettingsPage::Extensions && !layout.searching {
+            if layout.page == SettingsPage::Extensions && !layout.searching {
                 app.extensions_layout(layout.body)
                     .parts
                     .iter()
@@ -489,14 +482,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             }
         }
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
-            if layout.page == SettingsPage::Agent && !layout.searching {
-                app.agent_layout(layout.body)
-                    .parts
-                    .iter()
-                    .find(|(_, p)| *p == part)
-                    .unwrap()
-                    .0
-            } else if layout.page == SettingsPage::Extensions && !layout.searching {
+            if layout.page == SettingsPage::Extensions && !layout.searching {
                 app.extensions_layout(layout.body)
                     .parts
                     .iter()

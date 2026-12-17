@@ -123,8 +123,6 @@ pub struct Hits {
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
-    /// 当前帧「连接 Agent」卡片页中绘制出的按钮、开关、链接和复制卡片区；悬停和点击用这里的。
-    pub(crate) agent_parts: Vec<(Rect, crate::layout::SettingsPart)>,
     /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
     pub(crate) extensions_parts: Vec<(Rect, crate::layout::SettingsPart)>,
 }
@@ -208,7 +206,6 @@ impl Hits {
             pdf_tools,
             install_links,
             keys_parts,
-            agent_parts,
             extensions_parts,
         } = self;
         start.clear();
@@ -256,7 +253,6 @@ impl Hits {
         pdf_tools.clear();
         install_links.clear();
         keys_parts.clear();
-        agent_parts.clear();
         extensions_parts.clear();
     }
 }

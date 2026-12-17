@@ -336,7 +336,6 @@ impl App {
                 self.replace_preview_tab(old_idx, index);
             }
             self.load_active_in_background();
-            self.load_document_attribution(id);
             self.make_room_for_editor();
             self.focus = Focus::Editor;
             self.note_recent_file();
@@ -406,7 +405,6 @@ impl App {
             self.preview_tab = Some(id);
         }
         self.load_active_in_background();
-        self.load_document_attribution(id);
 
         self.make_room_for_editor();
         self.focus = Focus::Editor;
@@ -1388,7 +1386,6 @@ impl App {
 
         match result {
             Ok(()) => {
-                self.save_document_attribution(id, lock.as_ref());
                 self.document_saved(id, &name, quiet, edited);
                 drop(lock);
                 if saved_as {
