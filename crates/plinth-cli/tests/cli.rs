@@ -10,6 +10,22 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_plinth-cli")
 }
 
+fn isolated_cli() -> Command {
+    // 同一用例的多条命令需要共享配置、设备 ID 和锁。
+    thread_local! {
+        static STORAGE: tempfile::TempDir = tempfile::tempdir().unwrap();
+    }
+    let mut command = Command::new(bin());
+    for key in plinth_config::files::STORAGE_OVERRIDES {
+        command.env_remove(key);
+    }
+    command.env_remove("PLINTH_CONFIG_PATH");
+    STORAGE.with(|root| {
+        command.env("PLINTH_DATA_ROOT", root.path());
+    });
+    command
+}
+
 fn temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("plinth-cli-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -30,7 +46,7 @@ fn run_cli(
     stdin_text: Option<&str>,
     envs: &[(&str, &str)],
 ) -> Output {
-    let mut cmd = Command::new(bin());
+    let mut cmd = isolated_cli();
     cmd.arg("--workspace")
         .arg(workspace)
         .args(args)
@@ -369,7 +385,7 @@ fn theme_init_and_check_report_json_and_errors() {
     let root = temp_dir("theme");
     let directory = root.join("reader.test");
     let path = directory.to_str().unwrap();
-    let cli = |args: &[&str]| Command::new(bin()).args(args).output().unwrap();
+    let cli = |args: &[&str]| isolated_cli().args(args).output().unwrap();
 
     let init = [
         "theme",
@@ -711,7 +727,7 @@ fn named_pipes_are_rejected_without_blocking() {
         &["outline", "a.md"][..],
         &["write", "a.md", "--text", "new\n"][..],
     ] {
-        let mut child = Command::new(bin())
+        let mut child = isolated_cli()
             .arg("--workspace")
             .arg(&ws)
             .args(args)
@@ -1068,7 +1084,7 @@ fn attribution_and_history_default_off_writes_nothing() {
 fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     let dir = temp_dir("plugin-home");
     let run = |args: &[&str], ok: bool| {
-        let out = Command::new(bin())
+        let out = isolated_cli()
             .current_dir(&dir)
             .env("HOME", &dir)
             .env("APPDATA", &dir)
@@ -1138,4 +1154,29 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     run(&["enable", id, "--grant", hash], false);
     run(&["remove", id], true);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_uses_the_selected_storage_root_and_honors_explicit_lock_dir() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let ws = root.join("notes");
+    std::fs::create_dir(&ws).unwrap();
+    std::fs::write(ws.join("note.md"), "initial").unwrap();
+    let runtime = root.join("runtime-override");
+    let locks = root.join("explicit-locks");
+    let out = isolated_cli()
+        .env("PLINTH_DATA_ROOT", root)
+        .env("PLINTH_RUNTIME_DIR", &runtime)
+        .env("PLINTH_LOCK_DIR", &locks)
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["write", "note.md", "--text", "updated"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let id = plinth_config::WorkspaceLayout::new(&ws).workspace_id();
+    assert!(locks.join(format!("{id}.lock")).is_file());
+    assert!(!runtime.exists() && !root.join("runtime").exists());
+    assert!(!root.join("state/locks").exists());
 }

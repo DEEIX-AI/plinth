@@ -108,7 +108,8 @@ pub(crate) fn record_snapshot(
     content: &[u8],
     mut now_ms: u64,
 ) -> bool {
-    if content.len() > MAX_SNAPSHOT_BYTES {
+    if content.len() > MAX_SNAPSHOT_BYTES || plinth_config::files::ensure_private_dir(root).is_err()
+    {
         return false;
     }
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
@@ -118,7 +119,7 @@ pub(crate) fn record_snapshot(
     {
         return false;
     }
-    if plinth_backend::fs::create_dir_all(&dir).is_err() {
+    if plinth_config::files::ensure_private_dir(&dir).is_err() {
         return false;
     }
     if let Some((latest, _)) = existing.first() {

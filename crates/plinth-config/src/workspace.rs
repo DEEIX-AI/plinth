@@ -2,16 +2,16 @@
 //!
 //! 规范见 `docs/specs/workspace-spec.md`：`.md` 正文保持纯净，工作区数据按共享配置（`config.json`）、
 //! 按文档分片的伴生归属数据（`attribution/`）和可丢弃本机缓存（`cache/`）三层物理隔离；
-//! 进程间并发写锁保存在本机状态目录的 `locks/` 中，不写入工作区目录。
+//! 进程间并发写锁保存在本机运行时目录的 `locks/` 中，不写入工作区目录。
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::File;
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::hash::fnv;
 
-use crate::files::{canonicalize, state_dir, write_atomic};
+use crate::files::{self, canonicalize};
 
 /// 工作区元数据目录名。
 pub const WORKSPACE_DIR: &str = ".plinth";
@@ -22,11 +22,10 @@ pub const WORKSPACE_SPEC_VERSION: u32 = 1;
 /// 单个 sidecar 元数据文件的最大读取字节数（4 MiB），防止异常或恶意大文件阻塞编辑。
 pub const MAX_SIDECAR_BYTES: usize = 4 * 1024 * 1024;
 
-/// 首次初始化 `.plinth/` 时写入 `.plinth/.gitignore` 的默认内容。
+/// 初始化 `.plinth/` 时写入 `.plinth/.gitignore` 的默认内容。
 ///
-/// 仅在 `.plinth/.gitignore` 不存在时写入一次；用户后续修改或删除均不再覆盖。
-pub const DEFAULT_GITIGNORE: &str =
-    "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
+/// 缺失时补建，保留用户已有的全部规则。
+pub const DEFAULT_GITIGNORE: &str = "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\nattribution/\n*.tmp\n*.bak\n.DS_Store\n";
 
 /// 工作区 `.plinth/` 目录布局与安全路径解析器。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,43 +148,42 @@ impl WorkspaceLayout {
         )
     }
 
-    /// 确保 `.plinth/` 目录已初始化；仅在首次创建 `.plinth/` 时写入默认 `.gitignore` 规则。
+    /// 补齐工作区元数据目录及默认忽略规则，不覆盖已有文件。
     ///
     /// # Errors
     ///
-    /// 创建 `.plinth/` 目录或原子写入 `.plinth/.gitignore` 失败时返回 `std::io::Error`。
+    /// 无法创建目录或写入忽略文件时返回错误。
     pub fn ensure_initialized(&self) -> std::io::Result<()> {
         let dir = self.plinth_dir();
-        let is_new = !plinth_backend::fs::exists(&dir);
         plinth_backend::fs::create_dir_all(&dir)?;
-        let ignore = self.gitignore_path();
-        if is_new && !plinth_backend::fs::exists(&ignore) {
-            write_atomic(&ignore, DEFAULT_GITIGNORE)?;
+        // 已有的 .plinth 可能来自不可信仓库，不能跟随目录链接在外部补写规则。
+        if !plinth_backend::fs::symlink_metadata(&dir)?.is_dir() {
+            return Err(ErrorKind::NotADirectory.into());
         }
-        Ok(())
+        match plinth_backend::fs::create_new(self.gitignore_path(), DEFAULT_GITIGNORE.as_bytes()) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+            result => result,
+        }
     }
 
-    /// 返回本机写锁文件路径（位于用户本机状态目录 `locks/<workspace-id>.lock`）。
+    /// 返回工作区在本机运行时目录中的写锁路径。
     pub fn lock_path(&self) -> Option<PathBuf> {
-        let dir = std::env::var_os("PLINTH_LOCK_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| state_dir().map(|dir| dir.join("locks")))?;
-        Some(dir.join(format!("{}.lock", self.workspace_id())))
+        Some(files::locks_dir()?.join(format!("{}.lock", self.workspace_id())))
+    }
+
+    fn prepare_lock(&self) -> std::io::Result<PathBuf> {
+        let dir = files::locks_dir().ok_or_else(|| Error::from(ErrorKind::NotFound))?;
+        files::prepare_locks_dir(&dir)?;
+        Ok(dir.join(format!("{}.lock", self.workspace_id())))
     }
 
     /// 阻塞获取本机工作区写锁；释放返回的 [`WorkspaceLock`] 即解锁。
     ///
     /// # Errors
     ///
-    /// 无法确定本机状态目录、创建锁文件或加锁失败时返回 `std::io::Error`。
+    /// 无法确定本机运行时目录、创建锁文件或加锁失败时返回 `std::io::Error`。
     pub fn acquire_lock(&self) -> std::io::Result<WorkspaceLock> {
-        let path = self.lock_path().ok_or_else(|| {
-            Error::new(
-                ErrorKind::NotFound,
-                "cannot determine local state directory for workspace lock",
-            )
-        })?;
+        let path = self.prepare_lock()?;
         Self::acquire_lock_at(&path)
     }
 
@@ -193,14 +191,9 @@ impl WorkspaceLayout {
     ///
     /// # Errors
     ///
-    /// 无法确定本机状态目录、创建锁文件或加锁发生非争用错误时返回 `std::io::Error`。
+    /// 无法确定本机运行时目录、创建锁文件或加锁发生非争用错误时返回 `std::io::Error`。
     pub fn try_acquire_lock(&self) -> std::io::Result<Option<WorkspaceLock>> {
-        let path = self.lock_path().ok_or_else(|| {
-            Error::new(
-                ErrorKind::NotFound,
-                "cannot determine local state directory for workspace lock",
-            )
-        })?;
+        let path = self.prepare_lock()?;
         Self::try_acquire_lock_at(&path)
     }
 
@@ -210,19 +203,7 @@ impl WorkspaceLayout {
     ///
     /// 创建锁文件或加锁失败时返回 `std::io::Error`。
     pub fn acquire_lock_at(path: &Path) -> std::io::Result<WorkspaceLock> {
-        #[cfg(target_arch = "wasm32")]
-        return Ok(WorkspaceLock {
-            path: path.to_path_buf(),
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let file = open_lock_file(path)?;
-            file.lock()?;
-            Ok(WorkspaceLock {
-                file,
-                path: path.to_path_buf(),
-            })
-        }
+        Self::lock_at(path, true)?.ok_or_else(|| ErrorKind::WouldBlock.into())
     }
 
     /// 在指定锁文件路径上尝试非阻塞获取独占写锁；已被占用时返回 `Ok(None)`。
@@ -231,22 +212,27 @@ impl WorkspaceLayout {
     ///
     /// 创建锁文件或加锁发生非争用错误时返回 `std::io::Error`。
     pub fn try_acquire_lock_at(path: &Path) -> std::io::Result<Option<WorkspaceLock>> {
+        Self::lock_at(path, false)
+    }
+
+    fn lock_at(path: &Path, blocking: bool) -> std::io::Result<Option<WorkspaceLock>> {
         #[cfg(target_arch = "wasm32")]
-        return Ok(Some(WorkspaceLock {
-            path: path.to_path_buf(),
-        }));
+        let _ = blocking;
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let file = open_lock_file(path)?;
-            match file.try_lock() {
-                Ok(()) => Ok(Some(WorkspaceLock {
-                    file,
-                    path: path.to_path_buf(),
-                })),
-                Err(TryLockError::WouldBlock) => Ok(None),
-                Err(TryLockError::Error(err)) => Err(err),
+        let file = {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
             }
-        }
+            let Some(file) = files::lock_file(path, blocking)? else {
+                return Ok(None);
+            };
+            file
+        };
+        Ok(Some(WorkspaceLock {
+            #[cfg(not(target_arch = "wasm32"))]
+            file,
+            path: path.to_path_buf(),
+        }))
     }
 }
 
@@ -275,20 +261,6 @@ impl Drop for WorkspaceLock {
 /// 计算字节切片的 64 位 `FNV-1a` 小写十六进制摘要（固定 16 字符）。
 fn hex_fnv(bytes: &[u8]) -> String {
     format!("{:016x}", fnv(bytes.iter().copied()))
-}
-
-/// 打开或创建锁文件，不截断原有内容。
-#[cfg(not(target_arch = "wasm32"))]
-fn open_lock_file(path: &Path) -> std::io::Result<File> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
 }
 
 /// 将工作区内的绝对路径转为相对工作区根的路径；在工作区之外时返回 `None`。

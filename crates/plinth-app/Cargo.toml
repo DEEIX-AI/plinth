@@ -120,6 +120,8 @@ arboard = { workspace = true, features = ["image-data"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+plinth-config = { workspace = true, features = ["test-support"] }
+ctor = { version = "0.10", default-features = false }
 plinth-backend = { workspace = true, features = ["test-support"] }
 
 [lints]

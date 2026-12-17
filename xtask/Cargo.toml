@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+tempfile.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 plinth-config.workspace = true
 plinth-theme.workspace = true

@@ -2144,6 +2144,7 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "block2 0.6.2",
+ "ctor",
  "ed25519-dalek",
  "freedesktop-icons",
  "libc",
@@ -2209,6 +2210,7 @@ dependencies = [
  "plinth-preview",
  "plinth-theme",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2221,6 +2223,8 @@ dependencies = [
  "plinth-i18n",
  "plinth-syntax",
  "regex",
+ "rustix 1.1.6",
+ "tempfile",
  "unicode-normalization",
 ]
 
@@ -2328,6 +2332,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -4274,6 +4279,7 @@ dependencies = [
  "plinth-version",
  "png",
  "roxmltree",
+ "tempfile",
 ]
 
 [[package]]

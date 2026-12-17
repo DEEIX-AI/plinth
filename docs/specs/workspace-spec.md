@@ -1,6 +1,8 @@
 # `.plinth/` 工作区规范
 
 > 类型：现行规范（长期维护）
+>
+> 全局应用数据四层目录、全量文件清单、隐私权限、测试隔离与 `.plinth/` v2 瘦身迁出契约见 [`storage-spec.md`](./storage-spec.md)。
 
 本文定义工作区元数据目录 `.plinth/` 的文件布局、边界约定、安全规则、AI 归属 Schema 及外部 Agent 协作协议。
 
@@ -34,7 +36,7 @@
 ├── notes/
 │   └── draft.md                 # 唯一事实来源：100% 纯净 Markdown
 └── .plinth/
-    ├── .gitignore               # 首次初始化一次性生成，保护用户后续自定义修改
+    ├── .gitignore               # 初始化时缺失即补齐，保留已有内容
     ├── config.json              # 工作区配置（JSONC，支持 format、attribution 与局部 markdown）
     ├── attribution/             # [可迁移伴生数据] 按文档分片的 AI 归属记录
     │   └── <doc-id>.json        # doc-id = 归一化 POSIX 相对路径的 64 位 FNV-1a 十六进制（16 字符）
@@ -48,7 +50,7 @@
 
 各文件规则：
 
-- **`.plinth/.gitignore`**：首次在工作区创建 `.plinth/` 时，仅当 `.plinth/.gitignore` 不存在时写入一次默认规则（忽略 `cache/`、`history/`、`*.tmp`、`*.bak`、`.DS_Store`）。此后若用户手动修改或删除该文件，Plinth 不再覆盖或重建，尊重用户的 Git 管理意图。
+- **`.plinth/.gitignore`**：每次调用 `ensure_initialized()` 时，若缺失则以独占新建方式写入默认规则（`cache/`、`history/`、`attribution/`、`*.tmp`、`*.bak`、`.DS_Store`）。已有文件即使为空也保留原样。
 - **`.plinth/config.json`**：项目级 JSONC 配置，当前支持 `format`、`attribution` 与部分 `markdown` 附件设置（以及可选顶层 `$schema`）；非项目级配置键（如 `editor`、`ui`、`terminal`）报告后忽略，防止打开陌生仓库时意外篡改用户全局界面设置。全局用户配置 `config.json` 的完整校验规则与中英文语义说明由 [`docs/schemas/config-v1.schema.json`](../schemas/config-v1.schema.json) 定义。
 - **`.plinth/history/`**：**默认关闭（零写入）**，仅在用户显式开启 `attribution.enabled = true`（全局 `config.json` 或工作区 `.plinth/config.json`）后才创建并写入。开启后记录人类保存（`human`）、Hook/CLI 外部 Agent 编辑（`ai`，含 `agent`/`model`/`batch_id`）及未挂 Hook 的外部直写（`external`）。对象文件不可变，事件按设备分片追加，支持跨设备随工作区迁移且支持 `history revert --batch` 按三方合并整批撤回。
 - **`.plinth/attribution/<doc-id>.json`**：同样遵循 `attribution.enabled` 开关（默认关闭，开启前零写入）。`<doc-id>` 由相对工作区根路径归一化（统一 `/` 分隔、去除 `./`、拒绝 `..` 与工作区外路径）后的 UTF-8 字节计算 64 位 FNV-1a 哈希得到（16 位小写十六进制）。按文档独立成片，互不争抢同一文件。
@@ -57,10 +59,7 @@
 ### 2.2 本机写锁（绝不放入 `.plinth/`）
 
 - 写锁用于同一台机器上 GUI 编辑器与独立 CLI 之间的并发写互斥，**严禁将 `.lock` 文件放在工作区 `.plinth/` 内**，否则会随 iCloud / Git 同步到其他设备造成跨机误锁。
-- 本机写锁统一存放在本机用户状态目录 `locks/<workspace-id>.lock`：
-  - **macOS**：`~/Library/Application Support/plinth/locks/<workspace-id>.lock`
-  - **Linux**：`$XDG_STATE_HOME/plinth/locks/<workspace-id>.lock`（默认 `~/.local/state/plinth/locks/<workspace-id>.lock`）
-  - **Windows**：`%LOCALAPPDATA%\plinth\locks\<workspace-id>.lock`（便携版为 `<exe_dir>/data/locks/<workspace-id>.lock`）
+- 本机写锁位于运行时目录的 `locks/<workspace-id>.lock`，可用 `PLINTH_LOCK_DIR` 单独指定最终锁目录。各平台路径和启动回收协议见[应用存储规范](./storage-spec.md)第 3.1、3.5 节。
 - `<workspace-id>` 为规范化工作区根路径的 64 位 FNV-1a 十六进制哈希（16 字符）。锁只在单次原子写入或事务提交期间短暂持有，释放后不影响其他进程读写。
 
 ---

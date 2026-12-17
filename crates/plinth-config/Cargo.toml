@@ -8,7 +8,17 @@ license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+test-support = ["dep:tempfile"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
 [dependencies]
+tempfile = { workspace = true, optional = true }
 plinth-backend.workspace = true
 plinth-core.workspace = true
 plinth-syntax.workspace = true

@@ -100,6 +100,8 @@ pub fn run() {
     // 便携版首次运行时导入用户目录中的配置和状态，须在读取配置之前；测量时不读写状态，不导入。
     if !bench.silent() {
         plinth_config::files::import_into_portable();
+        #[cfg(not(target_arch = "wasm32"))]
+        plinth_config::files::maintain_storage();
     }
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
@@ -127,11 +129,9 @@ pub fn run() {
         .map(State::load_from)
         .unwrap_or_default();
 
-    // 未保存内容的备份目录位于状态文件所在目录下；测量时不读也不写。
-    let backup_root = state_path
-        .as_deref()
-        .and_then(Path::parent)
-        .map(|dir| dir.join("backups"));
+    let backup_root = (!bench.silent())
+        .then(plinth_config::files::backups_dir)
+        .flatten();
 
     // 已经有 plinth 在运行：交给它打开并切到前台，本进程不再启动。
     // 临时打开（`--wait`、`-`）要等标签关闭或读标准输入，总是自己打开；测量时、指定了

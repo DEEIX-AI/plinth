@@ -109,3 +109,77 @@ fn lock_path_stays_outside_workspace_and_mutex_works() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn initialize_repairs_a_missing_ignore_and_preserves_custom_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    std::fs::create_dir_all(layout.plinth_dir()).unwrap();
+    std::fs::write(layout.config_path(), "{}").unwrap();
+    layout.ensure_initialized().unwrap();
+    let path = layout.gitignore_path();
+    let ignore = std::fs::read_to_string(&path).unwrap();
+    for rule in [
+        "cache/",
+        "history/",
+        "attribution/",
+        "*.tmp",
+        "*.bak",
+        ".DS_Store",
+    ] {
+        assert!(ignore.lines().any(|line| line == rule), "{rule}");
+    }
+    std::fs::write(&path, "custom\n").unwrap();
+    layout.ensure_initialized().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "custom\n");
+    std::fs::remove_file(&path).unwrap();
+    layout.ensure_initialized().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_GITIGNORE);
+    assert_eq!(std::fs::read_to_string(layout.config_path()).unwrap(), "{}");
+}
+
+#[test]
+fn startup_reaps_only_recognized_idle_empty_locks() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    let active = layout.acquire_lock().unwrap();
+    let path = layout.lock_path().unwrap();
+    assert!(path.starts_with(files::runtime_dir().unwrap().join("locks")));
+    let backup = files::backups_dir().unwrap();
+    let slot = backup.join("empty-2.lock");
+    let held = WorkspaceLayout::acquire_lock_at(&slot).unwrap();
+    for dir in [files::locks_dir().unwrap(), backup] {
+        let orphan = dir.join("1234567890abcdef.lock");
+        let empty = dir.join("empty-10.lock");
+        let unrelated = dir.join("user.lock");
+        let populated = dir.join("empty-3.lock");
+        std::fs::write(&orphan, []).unwrap();
+        std::fs::write(&empty, []).unwrap();
+        std::fs::write(&unrelated, []).unwrap();
+        std::fs::write(&populated, "123").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&unrelated, dir.join("empty-9.lock")).unwrap();
+        files::maintain_storage();
+        assert!(!orphan.exists() && !empty.exists());
+        assert!(unrelated.exists());
+        assert_eq!(std::fs::read_to_string(&populated).unwrap(), "123");
+        #[cfg(unix)]
+        assert!(dir.join("empty-9.lock").is_symlink());
+        assert!(path.exists() && slot.exists());
+        assert!(layout.try_acquire_lock().unwrap().is_none());
+    }
+    drop((active, held));
+    files::maintain_storage();
+    assert!(!path.exists() && !slot.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ignore_repair_does_not_follow_a_workspace_metadata_symlink() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    std::os::unix::fs::symlink(outside.path(), layout.plinth_dir()).unwrap();
+    assert!(layout.ensure_initialized().is_err());
+    assert!(!outside.path().join(".gitignore").exists());
+}

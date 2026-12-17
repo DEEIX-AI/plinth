@@ -429,6 +429,13 @@ pub fn test(args: &[String]) -> Result<bool, String> {
     println!("测试：{}", packages.join("、"));
 
     let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    let storage = tempfile::tempdir().map_err(|e| format!("无法创建测试数据目录：{e}"))?;
+    for key in plinth_config::files::STORAGE_OVERRIDES {
+        command.env_remove(key);
+    }
+    command
+        .env_remove("PLINTH_CONFIG_PATH")
+        .env("PLINTH_DATA_ROOT", storage.path());
     command.current_dir(&root).args(["test", "--no-fail-fast"]);
     for p in &packages {
         command.args(["-p", p]);

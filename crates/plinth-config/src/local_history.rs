@@ -69,7 +69,7 @@ pub fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
         return Ok(());
     }
     match fs::metadata(root) {
-        Ok(meta) if meta.is_dir() => {}
+        Ok(meta) if meta.is_dir() => crate::files::ensure_private_dir(root)?,
         Ok(_) => return Err(io::ErrorKind::NotADirectory.into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),

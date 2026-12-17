@@ -101,7 +101,7 @@ impl App {
     fn draft_current(&self, d: &Draft) -> bool {
         self.plugin_stamp() == d.stamp
             && self.plugin_context(&d.entry).is_some()
-            && state_path(&d.entry.dir)
+            && extensions_state_path()
                 .and_then(|p| commands::read_state(&p).ok())
                 .as_ref()
                 == Some(&self.extensions.state)
@@ -142,7 +142,7 @@ impl App {
         values: &Values,
         fields: &[Field],
     ) -> bool {
-        let Some(path) = state_path(&entry.dir) else {
+        let Some(path) = extensions_state_path() else {
             return false;
         };
         let mut next = self.extensions.state.clone();

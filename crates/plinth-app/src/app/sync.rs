@@ -184,9 +184,7 @@ impl App {
                     } else {
                         None
                     };
-                    let Some(state_dir) =
-                        plinth_config::state_path().and_then(|p| p.parent().map(Path::to_path_buf))
-                    else {
+                    let Some(state_dir) = plinth_config::files::state_dir() else {
                         self.notify(NoticeKind::Error, t!("sync-profiles-unavailable"));
                         return;
                     };

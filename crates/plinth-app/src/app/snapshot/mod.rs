@@ -15,6 +15,15 @@ use crate::layout::{
     RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, row_actions,
 };
 
+// 在 libtest 创建工作线程前只设置隔离标志，临时目录在各线程首次解析路径时创建。
+// 覆盖所有 App 构造路径，包括未使用 blank_app 的测试。
+ctor::declarative::ctor! {
+    #[ctor(unsafe)]
+    fn isolate_storage() {
+        plinth_config::files::isolate_test_storage();
+    }
+}
+
 mod animation;
 mod editor;
 mod export;
@@ -215,6 +224,7 @@ pub(crate) fn blank_app(dark: bool) -> App {
         Bench::from_env(),
         Config::default(),
     );
+    app.history.local_history_root = plinth_config::files::local_history_dir();
     app.select_theme(dark);
     // The inherited snapshots still cover the underlying Plinth tools. New notebook tests opt into Minc's chrome.
     app.panels.sidebar.legacy_chrome = true;
@@ -667,4 +677,38 @@ fn crc32(data: &[u8]) -> u32 {
     }
 
     !crc
+}
+
+#[test]
+fn direct_app_tests_isolate_all_storage_layers_and_clean_up() {
+    use plinth_config::files;
+    let root = std::thread::spawn(|| {
+        let config = files::config_dir().unwrap();
+        let root = config.parent().unwrap().to_owned();
+        assert!(root.starts_with(std::env::temp_dir()));
+        assert_eq!(config, root.join("config"));
+        assert_eq!(files::data_dir().unwrap(), root.join("state"));
+        assert_eq!(
+            plinth_config::state_path().unwrap(),
+            root.join("state/state.json")
+        );
+        assert_eq!(
+            plinth_config::workspaces_path().unwrap(),
+            root.join("state/workspaces.json")
+        );
+        assert_eq!(files::cache_dir().unwrap(), root.join("cache"));
+        assert_eq!(files::logs_dir().unwrap(), root.join("logs"));
+        assert_eq!(
+            files::local_history_dir().unwrap(),
+            root.join("state/local-history")
+        );
+        assert_eq!(files::locks_dir().unwrap(), root.join("runtime/locks"));
+        let layout = plinth_config::WorkspaceLayout::new(&root);
+        let lock = layout.acquire_lock().unwrap();
+        assert!(lock.path().starts_with(&root));
+        root
+    })
+    .join()
+    .unwrap();
+    assert!(!root.exists());
 }

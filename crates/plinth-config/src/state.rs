@@ -1294,13 +1294,13 @@ fn remember_recent_path(paths: &mut Vec<PathBuf>, file: &Path) {
 ///
 /// 各平台按自己的约定：
 ///
-/// - macOS：`~/Library/Application Support/plinth/state.json`
+/// - macOS：`~/Library/Application Support/Plinth/state.json`
 /// - Linux：`$XDG_STATE_HOME/plinth/state.json`，未设置时为 `~/.local/state/plinth/state.json`
-/// - Windows：`%LOCALAPPDATA%\plinth\state.json`（不随账户漫游：内容都是本机路径）
+/// - Windows：`%LOCALAPPDATA%\Plinth\state.json`（不随账户漫游：内容都是本机路径）
 ///
 /// 便携版放在便携数据目录中（见 [`crate::files::portable_dir`]）。
 pub fn state_path() -> Option<PathBuf> {
-    let dir = crate::files::portable_dir().or_else(crate::files::user_state_dir)?;
+    let dir = crate::files::state_dir()?;
     Some(dir.join("state.json"))
 }
 

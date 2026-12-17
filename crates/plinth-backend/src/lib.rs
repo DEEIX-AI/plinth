@@ -33,6 +33,12 @@ pub use path::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use target::Target;
 
+/// Web 构建的路径只指向内存文件系统，没有远端主机挂载。
+#[cfg(target_arch = "wasm32")]
+pub fn is_remote(_path: &std::path::Path) -> bool {
+    false
+}
+
 #[cfg(test)]
 pub(crate) fn test_scratch(prefix: &str, name: &str) -> std::path::PathBuf {
     struct ScratchDirs(Vec<(std::path::PathBuf, std::path::PathBuf)>);
@@ -51,7 +57,12 @@ pub(crate) fn test_scratch(prefix: &str, name: &str) -> std::path::PathBuf {
             const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
     }
 
-    let parent = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    // 各线程单独清理，防止某个用例退出时删掉另一用例刚创建的父目录。
+    let parent = std::env::temp_dir().join(format!(
+        "{prefix}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

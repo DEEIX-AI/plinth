@@ -71,3 +71,97 @@ fn concurrent_writes_use_their_own_temporary_files() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn overrides_precede_data_root_and_portable_layout() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().join("plinth.exe");
+    let portable = || portable_dir_beside(&exe);
+    assert!(portable().is_none());
+    let data = temp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    for (layer, key, subdir) in [
+        (Layer::Config, "PLINTH_CONFIG_DIR", "config"),
+        (Layer::State, "PLINTH_STATE_DIR", "state"),
+        (Layer::Data, "PLINTH_STATE_DIR", "state"),
+        (Layer::Cache, "PLINTH_CACHE_DIR", "cache"),
+        (Layer::Logs, "PLINTH_LOGS_DIR", "logs"),
+        (Layer::Runtime, "PLINTH_RUNTIME_DIR", "runtime"),
+    ] {
+        let var = |k: &str| (k == "PLINTH_DATA_ROOT").then(|| temp.path().to_owned());
+        let specific = |k: &str| {
+            if k == key {
+                Some(temp.path().join("specific"))
+            } else {
+                var(k)
+            }
+        };
+        assert_eq!(
+            layer.resolve(specific, portable).unwrap(),
+            temp.path().join("specific")
+        );
+        assert_eq!(
+            layer.resolve(var, portable).unwrap(),
+            temp.path().join(subdir)
+        );
+        let expected = if subdir == "runtime" {
+            data.clone()
+        } else {
+            data.join(subdir)
+        };
+        assert_eq!(layer.resolve(|_| None, portable).unwrap(), expected);
+    }
+
+    let old = data.join("local-history/1234567890abcdef/42.snap");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "existing").unwrap();
+    let state = Layer::State.resolve(|_| None, portable).unwrap();
+    assert_eq!(state, data);
+    assert_eq!(
+        std::fs::read_to_string(state.join("local-history/1234567890abcdef/42.snap")).unwrap(),
+        "existing"
+    );
+}
+
+#[test]
+fn mac_support_uses_canonical_spelling_or_existing_legacy_directory() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = mac_support_dir(base.path());
+    assert_eq!(dir, base.path().join("Plinth"));
+    let legacy = base.path().join("plinth");
+    std::fs::create_dir_all(legacy.join("local-history")).unwrap();
+    let chosen = mac_support_dir(base.path());
+    assert!(chosen.join("local-history").is_dir());
+    assert_eq!(chosen, if dir.exists() { dir } else { legacy });
+    assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn private_directories_are_created_and_repaired_without_following_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mode = |p: &Path| p.metadata().unwrap().permissions().mode() & 0o7777;
+    let dirs = [
+        backups_dir(),
+        discarded_drafts_dir(),
+        local_history_dir(),
+        logs_dir(),
+        locks_dir(),
+    ]
+    .map(Option::unwrap);
+    for dir in &dirs {
+        ensure_private_dir(dir).unwrap();
+        assert_eq!(mode(dir), 0o700);
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    maintain_storage();
+    for dir in &dirs {
+        assert_eq!(mode(dir), 0o700);
+    }
+    let target = tempfile::tempdir().unwrap();
+    let old_mode = mode(target.path());
+    let link = dirs[0].join("link");
+    symlink(target.path(), &link).unwrap();
+    assert!(ensure_private_dir(&link).is_err());
+    assert_eq!(mode(target.path()), old_mode);
+}

@@ -70,25 +70,15 @@ pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
     // 限制取下限：macOS 的套接字路径最多 104 字节（含结尾的 NUL），Linux 为 108 字节，
     // 这里按 104 字节减去结尾 NUL 占用的 1 字节，路径本身不得超过 103 字节。
     const LIMIT: usize = 103;
-    // macOS 的 `$TMPDIR` 每个用户各有一个，其他用户无法进入；Linux 使用 `$XDG_RUNTIME_DIR`。
-    // 两者都可能被环境变量指到其他用户可写的目录，因此同样检查归属与权限，不合格时改用
-    // 状态文件所在的目录。
-    let runtime = if cfg!(target_os = "macos") {
-        Some(std::env::temp_dir())
-    } else {
-        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
-    };
-    let dir = runtime.filter(|dir| private_dir(dir)).or_else(|| {
-        // 状态文件所在的目录在第一次启动时可能不存在，需要先以 0700 权限创建，否则无法
-        // 获取锁文件，也无法创建套接字。
-        let dir = plinth_config::state_path()?.parent()?.to_path_buf();
-        create_private_dir(&dir);
-        Some(dir)
-    })?;
+    let dir = plinth_config::files::runtime_dir()?;
+    create_private_dir(&dir);
+    if !private_dir(&dir) {
+        return None;
+    }
     // 测试使用另一套名字，避免把目标交给本机正在运行的 plinth 并使其切换到前台。
     let prefix = if cfg!(test) { "plinth-test" } else { "plinth" };
     let path = dir.join(format!("{prefix}-{name}.{extension}"));
-    (path.as_os_str().len() <= LIMIT).then_some(path)
+    (!cfg!(unix) || path.as_os_str().len() <= LIMIT).then_some(path)
 }
 
 /// 是否只有当前用户能访问目录 `dir`：属主与主目录相同，且其他用户没有任何权限。
@@ -98,7 +88,8 @@ pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let (Ok(metadata), Some(home)) = (std::fs::metadata(dir), std::env::var_os("HOME")) else {
+    let (Ok(metadata), Some(home)) = (std::fs::symlink_metadata(dir), std::env::var_os("HOME"))
+    else {
         return false;
     };
     let Ok(home) = std::fs::metadata(home) else {

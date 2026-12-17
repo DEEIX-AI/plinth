@@ -8,6 +8,9 @@ license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
 

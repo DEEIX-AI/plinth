@@ -9,6 +9,11 @@ use std::sync::OnceLock;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plinth_backend::local::{create_temporary, replace_file, sync_dir, sync_file};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod locks;
+#[cfg(not(target_arch = "wasm32"))]
+pub use locks::{lock_file, maintain_storage};
+
 /// 便携数据目录的名称，位于 `plinth.exe` 所在的目录中（见 [`portable_dir`]）。
 const PORTABLE_DIR: &str = "data";
 
@@ -43,48 +48,336 @@ pub(crate) fn portable_dir_beside(exe: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-/// 便携版首次运行时导入用户目录中已有的配置和状态，返回是否导入了文件。
-///
-/// 便携数据目录中既没有 `config.json` 也没有 `state.json` 时，从用户目录复制这两个文件（存在哪个
-/// 复制哪个）：由安装版或不使用数据目录的便携版换用时，设置和最近打开的目录不会丢失。只读取
-/// 用户目录，不修改其中的文件。不是便携版时不做处理。
-pub fn import_into_portable() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    return false;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let Some(dir) = portable_dir() else {
-            return false;
+/// 分层覆盖比总根优先。测试子进程必须同时清除继承来的这些变量。
+pub const STORAGE_OVERRIDES: [&str; 6] = [
+    "PLINTH_CONFIG_DIR",
+    "PLINTH_STATE_DIR",
+    "PLINTH_CACHE_DIR",
+    "PLINTH_LOGS_DIR",
+    "PLINTH_RUNTIME_DIR",
+    "PLINTH_LOCK_DIR",
+];
+
+#[cfg(any(test, feature = "test-support"))]
+static ISOLATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(test));
+
+/// 在测试二进制启动时启用隔离。单独开启 Cargo feature 不改变普通程序的存储。
+#[cfg(feature = "test-support")]
+pub fn isolate_test_storage() {
+    ISOLATED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+fn storage_var(name: &str) -> Option<PathBuf> {
+    #[cfg(any(test, feature = "test-support"))]
+    if ISOLATED.load(std::sync::atomic::Ordering::Relaxed) {
+        // libtest 为每个用例启动线程，退出时随线程清理。不修改并行测试的进程环境。
+        thread_local! {
+            static ROOT: tempfile::TempDir = tempfile::tempdir().expect("create test storage");
+        }
+        return (name == "PLINTH_DATA_ROOT").then(|| ROOT.with(|dir| dir.path().to_owned()));
+    }
+    env_dir(name)
+}
+
+#[derive(Clone, Copy)]
+enum Layer {
+    Config,
+    State,
+    Data,
+    Cache,
+    Logs,
+    Runtime,
+}
+
+impl Layer {
+    fn dir(self) -> Option<PathBuf> {
+        self.resolve(storage_var, portable_dir)
+            .or_else(|| self.system())
+    }
+
+    fn resolve(
+        self,
+        var: impl Fn(&str) -> Option<PathBuf>,
+        portable: impl FnOnce() -> Option<PathBuf>,
+    ) -> Option<PathBuf> {
+        let (key, subdir) = match self {
+            Self::Config => ("PLINTH_CONFIG_DIR", "config"),
+            Self::State | Self::Data => ("PLINTH_STATE_DIR", "state"),
+            Self::Cache => ("PLINTH_CACHE_DIR", "cache"),
+            Self::Logs => ("PLINTH_LOGS_DIR", "logs"),
+            Self::Runtime => ("PLINTH_RUNTIME_DIR", "runtime"),
         };
-        let state = user_state_dir();
-        import_missing(
-            &dir,
-            [(user_config_dir(), "config.json"), (state, "state.json")],
-        )
+        if let Some(dir) = var(key) {
+            return Some(dir);
+        }
+        if let Some(root) = var("PLINTH_DATA_ROOT") {
+            return Some(root.join(subdir));
+        }
+        let root = portable()?;
+        // 便携版锁沿用 data/locks。已使用的平铺版继续从原处读写，避免拆散旧快照和配置。
+        match self {
+            Self::Runtime => Some(root),
+            Self::Config | Self::State | Self::Data if flat_portable(&root) => Some(root),
+            _ => Some(root.join(subdir)),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn system(self) -> Option<PathBuf> {
+        Some(PathBuf::from(match self {
+            Self::Config => "/.config/plinth",
+            Self::State | Self::Data => "/.state/plinth",
+            Self::Cache => "/.cache/plinth",
+            Self::Logs => "/.state/plinth/logs",
+            Self::Runtime => "/.runtime/plinth",
+        }))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn system(self) -> Option<PathBuf> {
+        if matches!(self, Self::Runtime) {
+            return Some(temp_runtime(&std::env::temp_dir()));
+        }
+        let library = env_dir("HOME")?.join("Library");
+        Some(match self {
+            Self::Cache => library.join("Caches/io.github.loosand.plinth"),
+            Self::Logs => library.join("Logs/Plinth"),
+            _ => mac_support_dir(&library.join("Application Support")),
+        })
+    }
+
+    #[cfg(windows)]
+    fn system(self) -> Option<PathBuf> {
+        let local = || {
+            env_dir("LOCALAPPDATA")
+                .or_else(|| env_dir("HOME"))
+                .map(|p| p.join("Plinth"))
+        };
+        Some(match self {
+            Self::Config => env_dir("APPDATA")
+                .or_else(|| env_dir("HOME"))?
+                .join("Plinth"),
+            Self::State | Self::Data => local()?,
+            Self::Cache => local()?.join("Cache"),
+            Self::Logs => local()?.join("Logs"),
+            Self::Runtime => env_dir("TEMP")
+                .unwrap_or_else(std::env::temp_dir)
+                .join("Plinth"),
+        })
+    }
+
+    #[cfg(not(any(target_os = "macos", windows, target_arch = "wasm32")))]
+    fn system(self) -> Option<PathBuf> {
+        let xdg = |name, default: &str| {
+            env_dir(name)
+                .filter(|dir| dir.is_absolute())
+                .or_else(|| env_dir("HOME").map(|p| p.join(default)))
+                .map(|p| p.join("plinth"))
+        };
+        match self {
+            Self::Config => xdg("XDG_CONFIG_HOME", ".config"),
+            Self::State => xdg("XDG_STATE_HOME", ".local/state"),
+            Self::Data => xdg("XDG_DATA_HOME", ".local/share"),
+            Self::Cache => xdg("XDG_CACHE_HOME", ".cache"),
+            Self::Logs => Self::State.system().map(|p| p.join("logs")),
+            Self::Runtime => env_dir("XDG_RUNTIME_DIR")
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("plinth"))
+                .or_else(|| Some(temp_runtime(Path::new("/tmp")))),
+        }
     }
 }
 
-/// 目录 `into` 中没有 `sources` 列出的任何文件时，把各来源目录中存在的同名文件复制进来，返回
-/// 是否复制了文件；`into` 中已有其中任意一个时不做处理。
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn import_missing(into: &Path, sources: [(Option<PathBuf>, &str); 2]) -> bool {
-    if sources.iter().any(|(_, name)| into.join(name).exists()) {
+#[cfg(unix)]
+fn temp_runtime(base: &Path) -> PathBuf {
+    base.join(format!("plinth-{}", rustix::process::geteuid().as_raw()))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_support_dir(base: &Path) -> PathBuf {
+    let canonical = base.join("Plinth");
+    let legacy = base.join("plinth");
+    // 在大小写不敏感的卷上两个名字都存在，始终使用规范拼写。
+    if !canonical.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        canonical
+    }
+}
+
+fn flat_portable(root: &Path) -> bool {
+    // 按首次检测的布局运行，避免移动某个配置文件时改变同一进程后续写入的位置。
+    #[cfg(all(windows, not(test)))]
+    {
+        static FLAT: OnceLock<bool> = OnceLock::new();
+        *FLAT.get_or_init(|| has_legacy_files(root))
+    }
+    #[cfg(any(not(windows), test))]
+    has_legacy_files(root)
+}
+
+fn has_legacy_files(root: &Path) -> bool {
+    [
+        "config.json",
+        "config.json.bak",
+        "state.json",
+        "workspaces.json",
+        "workspaces",
+        "local-history",
+        "backups",
+        "discarded-drafts",
+        "device-id",
+        "fonts",
+        "themes",
+        "extensions",
+        "extensions-state.json",
+        "sync-profiles.json",
+        "export-presets.json",
+        "shell",
+    ]
+    .iter()
+    .any(|name| root.join(name).exists())
+}
+
+/// 便携版首次启动时从安装版导入配置和状态。显式隔离时不访问用户目录。
+pub fn import_into_portable() -> bool {
+    if ["PLINTH_DATA_ROOT", "PLINTH_CONFIG_DIR", "PLINTH_STATE_DIR"]
+        .iter()
+        .any(|key| storage_var(key).is_some())
+        || portable_dir().is_none()
+    {
+        return false;
+    }
+    let (Some(config), Some(state)) = (config_dir(), state_dir()) else {
+        return false;
+    };
+    if config.join("config.json").exists() || state.join("state.json").exists() {
         return false;
     }
     let mut copied = false;
-    for (dir, name) in sources {
-        let Some(from) = dir.map(|dir| dir.join(name)).filter(|from| from.is_file()) else {
-            continue;
-        };
-        copied |= std::fs::copy(&from, into.join(name)).is_ok();
+    for (layer, dest, name) in [
+        (Layer::Config, config, "config.json"),
+        (Layer::State, state, "state.json"),
+    ] {
+        if let Some(source) = layer.system()
+            && let Ok(bytes) = std::fs::read(source.join(name))
+            && std::fs::create_dir_all(&dest).is_ok()
+            && plinth_backend::fs::create_new(dest.join(name), &bytes).is_ok()
+        {
+            copied = true;
+        }
     }
     copied
 }
 
-/// 返回 plinth 的配置目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的配置
-/// 目录，规则与 [`config_path`](crate::config_path) 相同；无法确定用户目录时返回 `None`。
-pub(crate) fn config_dir() -> Option<PathBuf> {
-    portable_dir().or_else(user_config_dir)
+/// 返回配置、主题、扩展与 shell 脚本的根目录。
+pub fn config_dir() -> Option<PathBuf> {
+    Layer::Config.dir()
+}
+
+/// 返回本机状态与恢复数据的根目录。
+pub fn state_dir() -> Option<PathBuf> {
+    Layer::State.dir()
+}
+
+/// 返回字体等持久资产的根目录。Linux 安装版遵循 XDG 数据目录。
+pub fn data_dir() -> Option<PathBuf> {
+    Layer::Data.dir()
+}
+
+/// 返回可重建缓存的根目录。
+pub fn cache_dir() -> Option<PathBuf> {
+    Layer::Cache.dir()
+}
+
+/// 返回运行日志与崩溃记录的根目录。
+pub fn logs_dir() -> Option<PathBuf> {
+    Layer::Logs.dir()
+}
+
+/// 返回本机临时运行目录。
+pub fn runtime_dir() -> Option<PathBuf> {
+    Layer::Runtime.dir()
+}
+
+/// 返回工作区锁目录。旧变量直接指定最终目录，不再追加 locks。
+pub fn locks_dir() -> Option<PathBuf> {
+    storage_var("PLINTH_LOCK_DIR").or_else(|| runtime_dir().map(|dir| dir.join("locks")))
+}
+
+pub(crate) fn prepare_locks_dir(dir: &Path) -> std::io::Result<()> {
+    // 在共享 /tmp 下先验证整个 plinth-<uid>，防止他人事先放入同名目录或链接。
+    #[cfg(unix)]
+    if storage_var("PLINTH_LOCK_DIR").is_none()
+        && storage_var("PLINTH_RUNTIME_DIR").is_none()
+        && let Some(runtime) = runtime_dir()
+    {
+        ensure_private_dir(&runtime)?;
+    }
+    ensure_private_dir(dir)
+}
+
+/// 返回热退出备份目录。
+pub fn backups_dir() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("backups"))
+}
+
+/// 返回放弃草稿的恢复目录。
+pub fn discarded_drafts_dir() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("discarded-drafts"))
+}
+
+/// 创建本机私有目录，并收紧已存在的目录。只对应用专用目录调用。
+///
+/// # Errors
+///
+/// 创建失败、Unix 目录归属不符或无法安全设置权限时返回错误。
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        // 通过目录句柄检查所有者并修改权限，避免跟随临时目录中预置的符号链接。
+        let handle = std::fs::File::from(open(
+            dir,
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let meta = handle.metadata()?;
+        if meta.uid() != rustix::process::geteuid().as_raw() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        if meta.mode() & 0o7777 != 0o700 {
+            handle.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    plinth_backend::fs::create_dir_all(dir)
+}
+
+/// 创建或收紧本地日志目录。
+///
+/// # Errors
+///
+/// 无法创建或保护目录时返回错误。
+pub fn ensure_logs_dir() -> std::io::Result<Option<PathBuf>> {
+    let dir = logs_dir();
+    if let Some(path) = &dir {
+        ensure_private_dir(path)?;
+    }
+    Ok(dir)
 }
 
 /// 返回用户可安装主题的目录。
@@ -105,85 +398,6 @@ pub fn extensions_state_path() -> Option<PathBuf> {
 /// 返回单文档本地版本历史快照的存放目录。
 pub fn local_history_dir() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("local-history"))
-}
-
-/// 返回应用运行与排障日志的存放目录。
-pub fn logs_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("logs"))
-}
-
-/// 确保本地日志目录存在后返回其路径；无法确定状态目录时返回 `Ok(None)`。
-///
-/// # Errors
-///
-/// 无法创建目录时返回对应的 `std::io::Error`。
-pub fn ensure_logs_dir() -> std::io::Result<Option<PathBuf>> {
-    let Some(dir) = logs_dir() else {
-        return Ok(None);
-    };
-    #[cfg(target_arch = "wasm32")]
-    plinth_backend::fs::create_dir_all(&dir)?;
-    #[cfg(not(target_arch = "wasm32"))]
-    std::fs::create_dir_all(&dir)?;
-    Ok(Some(dir))
-}
-
-/// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 `portable_dir`），否则为用户目录中的状态
-/// 目录（`user_state_dir`）；无法确定用户目录时返回 `None`。
-pub fn state_dir() -> Option<PathBuf> {
-    portable_dir().or_else(user_state_dir)
-}
-
-/// 返回用户目录中 plinth 的配置目录，不考虑便携版；无法确定用户目录时返回 `None`。
-pub(crate) fn user_config_dir() -> Option<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    return Some(PathBuf::from("/.config/plinth"));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let home = || std::env::var_os("HOME").map(PathBuf::from);
-
-        if cfg!(target_os = "macos") {
-            home().map(|home| {
-                home.join("Library")
-                    .join("Application Support")
-                    .join("plinth")
-            })
-        } else if cfg!(target_os = "windows") {
-            std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .or_else(home)
-                .map(|dir| dir.join("plinth"))
-        } else {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| home().map(|home| home.join(".config")))
-                .map(|dir| dir.join("plinth"))
-        }
-    }
-}
-
-/// 返回用户目录中存放状态文件的目录，不考虑便携版；无法确定用户目录时返回 `None`。
-pub(crate) fn user_state_dir() -> Option<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    return Some(PathBuf::from("/.state/plinth"));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let home = || std::env::var_os("HOME").map(PathBuf::from);
-
-        if cfg!(target_os = "macos") {
-            user_config_dir()
-        } else if cfg!(target_os = "windows") {
-            std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .or_else(home)
-                .map(|dir| dir.join("plinth"))
-        } else {
-            std::env::var_os("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .or_else(|| home().map(|home| home.join(".local").join("state")))
-                .map(|dir| dir.join("plinth"))
-        }
-    }
 }
 
 /// 规范化路径：解开符号链接、`.` 和 `..`，规则同 [`std::fs::canonicalize`]。

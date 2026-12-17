@@ -48,7 +48,7 @@ pub struct Backups {
 #[derive(Debug)]
 pub struct Lock {
     /// 持有锁的文件句柄；关闭它即释放锁。
-    _file: fs::File,
+    file: fs::File,
     /// 锁文件的路径，记在 [`HELD`] 中。
     path: PathBuf,
 }
@@ -58,6 +58,9 @@ impl Drop for Lock {
         if let Ok(mut held) = HELD.lock() {
             held.retain(|path| *path != self.path);
         }
+        // 在独占期间清除进程号，供下次启动回收。显式解锁也释放 fork 继承的 flock。
+        let _ = self.file.set_len(0);
+        let _ = self.file.unlock();
     }
 }
 
@@ -150,31 +153,21 @@ impl Backups {
     ///
     /// 后启动的实例也读取、删除备份时，会把先启动的实例仍在使用的备份当作上次遗留的内容恢复、保存后
     /// 又删除，先启动的实例之后再异常中止时内容就无法找回，因此同一时刻只允许一个实例处理同一目录。
-    /// 加锁对象是目录旁边的 `<目录>.lock` 文件，使用建议锁且不删除该文件：删除后再创建时，两个进程
-    /// 可能各锁一个文件。文件系统不支持建议锁时视为加锁成功。取到锁后把本进程的编号写入锁文件，
-    /// 供 [`Self::lock_within`] 分辨占用者；写入失败不影响加锁。
+    /// 在目录旁的锁文件上使用与工作区相同的回收协议。持锁期间记录本进程编号，
+    /// 供 [`Self::lock_within`] 分辨占用者。
     pub fn lock(&self) -> Option<Lock> {
         let path = self.lock_path();
-        if let Some(root) = path.parent() {
-            fs::create_dir_all(root).ok()?;
+        plinth_config::files::ensure_private_dir(path.parent()?).ok()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut file = plinth_config::files::lock_file(&path, false).ok()??;
+        #[cfg(target_arch = "wasm32")]
+        let mut file = fs::File::create(&path).ok()?;
+        let _ = file.set_len(0);
+        let _ = file.write_all(crate::process_id().to_string().as_bytes());
+        if let Ok(mut held) = HELD.lock() {
+            held.push(path.clone());
         }
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .ok()?;
-        match file.try_lock() {
-            Err(fs::TryLockError::WouldBlock) => None,
-            Ok(()) | Err(fs::TryLockError::Error(_)) => {
-                let _ = file.set_len(0);
-                let _ = file.write_all(crate::process_id().to_string().as_bytes());
-                if let Ok(mut held) = HELD.lock() {
-                    held.push(path.clone());
-                }
-                Some(Lock { _file: file, path })
-            }
-        }
+        Some(Lock { file, path })
     }
 
     /// 同 [`Self::lock`]，占用者是本进程启动的外部程序时每隔 5 ms 重试，最多等待 `wait`。
@@ -396,17 +389,17 @@ impl Snapshot {
             static NEXT: AtomicU64 = AtomicU64::new(0);
 
             let dir = self.file.parent().unwrap_or(Path::new("."));
-            fs::create_dir_all(dir)?;
+            plinth_config::files::ensure_private_dir(dir)?;
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let tmp = self
                 .file
                 .with_extension(format!("{:x}-{n:x}.tmp", crate::process_id()));
 
             let result = (|| {
-                let file = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp)?;
+                let mut options = fs::OpenOptions::new();
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                let file = options.write(true).create_new(true).open(&tmp)?;
                 let mut out = io::BufWriter::with_capacity(1 << 20, file);
                 out.write_all(MAGIC.as_bytes())?;
                 out.write_all(header.as_bytes())?;

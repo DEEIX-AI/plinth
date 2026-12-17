@@ -751,9 +751,9 @@ pub struct Saved {
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。
 ///
-/// - macOS：`~/Library/Application Support/plinth/config.json`
+/// - macOS：`~/Library/Application Support/Plinth/config.json`
 /// - Linux：`$XDG_CONFIG_HOME/plinth/config.json`，未设置时为 `~/.config/plinth/config.json`
-/// - Windows：`%APPDATA%\plinth\config.json`，未设置时使用 `HOME` 环境变量指向的目录；便携版放在
+/// - Windows：`%APPDATA%\Plinth\config.json`，未设置时使用 `HOME` 环境变量指向的目录；便携版放在
 ///   便携数据目录中（见 [`crate::files::portable_dir`]）
 ///
 /// 不读取系统级配置（如 `/etc/plinth/config.json`）：只支持用户级配置。

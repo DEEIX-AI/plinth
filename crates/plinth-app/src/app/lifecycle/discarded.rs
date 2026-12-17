@@ -14,19 +14,9 @@ use super::*;
 pub(crate) const DISCARDED_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 impl App {
-    /// 返回放弃草稿的临时恢复目录；测试中仅在显式配置 `backup.root` 时启用，避免污染本机目录。
+    /// 返回状态目录中的草稿恢复目录。
     pub(crate) fn discarded_drafts_dir(&self) -> Option<PathBuf> {
-        if let Some(root) = &self.backup.root {
-            return Some(root.with_file_name("discarded-drafts"));
-        }
-        #[cfg(not(test))]
-        {
-            plinth_config::files::state_dir().map(|dir| dir.join("discarded-drafts"))
-        }
-        #[cfg(test)]
-        {
-            None
-        }
+        plinth_config::files::discarded_drafts_dir()
     }
 
     /// 将 `ids` 中含非空修改内容的文档写入临时草稿恢复目录，并清理超过 30 天的旧快照。
@@ -54,7 +44,7 @@ impl App {
         if candidates.is_empty() {
             return;
         }
-        if plinth_backend::fs::create_dir_all(&dir).is_err() {
+        if plinth_config::files::ensure_private_dir(&dir).is_err() {
             return;
         }
         prune_discarded_drafts(&dir, SystemTime::now(), DISCARDED_RETENTION);
@@ -72,17 +62,14 @@ impl App {
     /// 在系统文件管理器中打开「未保存草稿恢复目录」（不存在时先创建并顺带清理过期文件）。
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn open_discarded_drafts_dir(&mut self) {
-        let dir = self
-            .discarded_drafts_dir()
-            .or_else(|| plinth_config::files::state_dir().map(|d| d.join("discarded-drafts")));
-        let Some(dir) = dir else {
+        let Some(dir) = self.discarded_drafts_dir() else {
             self.flash(plinth_i18n::t!(
                 "settings-link-open-failed",
                 error = "missing state directory"
             ));
             return;
         };
-        if let Err(error) = plinth_backend::fs::create_dir_all(&dir) {
+        if let Err(error) = plinth_config::files::ensure_private_dir(&dir) {
             self.flash(plinth_i18n::t!(
                 "settings-link-open-failed",
                 error = error.to_string()

@@ -40,11 +40,11 @@ fn setup(name: &str, source: &str) -> (App, PathBuf) {
             .contains("test.words")
     );
     app.alert_key(&Key::Named(NamedKey::Escape), false);
-    assert!(!state_path(&pack).unwrap().exists());
+    assert!(!extensions_state_path().unwrap().exists());
     app.review_plugin("test.words", true);
     approve(&mut app);
     // 设置窗口保存后，模拟主窗口经目录监听重新加载。
-    app.extensions.state = commands::read_state(&state_path(&pack).unwrap()).unwrap();
+    app.extensions.state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     app.extensions.scan_dir(&root);
     assert!(app.extensions.entries[0].enabled);
     app.select(4, 7);
@@ -153,7 +153,7 @@ fn changed_package_and_revoked_permission_invalidate_pending_results() {
     fs::remove_file(pack.join("extra.txt")).unwrap();
     choose(&mut app);
     approve(&mut app);
-    fs::remove_file(state_path(&pack).unwrap()).unwrap();
+    fs::remove_file(extensions_state_path().unwrap()).unwrap();
     finish(&mut app);
     assert_eq!(text(&app), "one two 三");
 }
@@ -258,7 +258,7 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
     submit(&mut app, "B-Z");
     assert!(app.overlays.alert.as_ref().unwrap().detail.contains("B-Z"));
     app.alert_key(&Key::Named(NamedKey::Escape), false);
-    let saved = || commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let saved = || commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert!(!saved().config.contains_key("test.words"));
     let (stroke, _) = crate::keymap::parse_spec("ctrl+alt+shift+u").unwrap();
     assert!(app.on_shortcut(stroke));
@@ -290,7 +290,7 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
 #[test]
 fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
     use crate::app::workspace::doc_chrome::DocActionButton;
-    let (mut app, dir) = setup("plugin-toolbar", &mapping());
+    let (mut app, _) = setup("plugin-toolbar", &mapping());
     app.relayout();
     paint(&mut app);
     let (rect, _) = app
@@ -306,7 +306,7 @@ fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
     approve(&mut app);
     finish(&mut app);
     assert_eq!(text(&app), "one TWo 三");
-    let state = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert_eq!(state.config["test.words"]["source"], "tw");
     assert_eq!(state.config["test.words"].len(), 1);
     app.run(Command::Undo);
@@ -316,7 +316,7 @@ fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
 #[test]
 fn plugin_preferences_apply_cancel_and_revocation() {
     use plinth_plugin::interface::Target;
-    let (mut app, dir) = setup("plugin-preferences", &mapping());
+    let (mut app, _) = setup("plugin-preferences", &mapping());
     let i = app
         .extensions
         .items
@@ -329,7 +329,7 @@ fn plugin_preferences_apply_cancel_and_revocation() {
     app.invoke_plugin_item(i, None);
     submit(&mut app, "a-f");
     approve(&mut app);
-    let path = dir.join("extensions-state.json");
+    let path = extensions_state_path().unwrap();
     assert_eq!(
         commands::read_state(&path).unwrap().config["test.words"]["source"],
         "a-f"
@@ -403,7 +403,7 @@ fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
         "dialogs":[{"id":"settings","title":"Options","fields":["enabled",{"key":"mode","when":{"values":{"enabled":true}}}],
           "footer":{"right":[{"action":"apply"}]}}]
       }}"#;
-    let (mut app, dir) = setup("plugin-conditional", src);
+    let (mut app, _) = setup("plugin-conditional", src);
     let i = app
         .extensions
         .items
@@ -427,7 +427,7 @@ fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
     press_first_action(&mut app);
     press_first_action(&mut app);
     approve(&mut app);
-    let saved = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let saved = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert_eq!(saved.config["test.words"]["enabled"], true);
     assert_eq!(saved.config["test.words"]["mode"], "a");
 }

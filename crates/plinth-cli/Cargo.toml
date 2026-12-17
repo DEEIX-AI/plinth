@@ -23,5 +23,8 @@ plinth-config.workspace = true
 plinth-core.workspace = true
 plinth-preview.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

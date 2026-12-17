@@ -187,7 +187,9 @@ pub(crate) fn restore_tabs_with(
     {
         for slot in 1..backup::FOLDERLESS_SLOTS {
             let orphan = Backups::folderless(root, slot);
-            if let Some(held) = orphan.lock() {
+            if plinth_backend::fs::is_dir(orphan.dir())
+                && let Some(held) = orphan.lock()
+            {
                 orphan_locks.push(held);
                 saved.extend(orphan.read_all());
             }
