@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn directory() -> Option<PathBuf> {
-    plinth_config::files::data_dir().map(|dir| dir.join("fonts"))
+    plinth_config::files::fonts_dir()
 }
 
 use super::advice::TagEdits;

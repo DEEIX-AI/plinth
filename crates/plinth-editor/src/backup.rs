@@ -156,21 +156,30 @@ impl Backups {
     /// 在目录旁的锁文件上使用与工作区相同的回收协议。持锁期间记录本进程编号，
     /// 供 [`Self::lock_within`] 分辨占用者。
     pub fn lock(&self) -> Option<Lock> {
+        self.try_lock().ok().flatten()
+    }
+
+    // 只有锁争用可以重试。目录权限或打开文件失败时直接返回错误。
+    fn try_lock(&self) -> io::Result<Option<Lock>> {
         let path = self.lock_path();
-        plinth_config::files::ensure_private_dir(path.parent()?).ok()?;
+        plinth_config::files::ensure_private_dir(
+            path.parent().ok_or(io::ErrorKind::InvalidInput)?,
+        )?;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut file = plinth_config::files::lock_file(&path, false).ok()??;
+        let Some(mut file) = plinth_config::files::lock_file(&path, false)? else {
+            return Ok(None);
+        };
         #[cfg(target_arch = "wasm32")]
-        let mut file = fs::File::create(&path).ok()?;
+        let mut file = fs::File::create(&path)?;
         let _ = file.set_len(0);
         let _ = file.write_all(crate::process_id().to_string().as_bytes());
         if let Ok(mut held) = HELD.lock() {
             held.push(path.clone());
         }
-        Some(Lock { file, path })
+        Ok(Some(Lock { file, path }))
     }
 
-    /// 同 [`Self::lock`]，占用者是本进程启动的外部程序时每隔 5 ms 重试，最多等待 `wait`。
+    /// 同 [`Self::lock`]，遇到短暂的锁回收或子进程占用时每隔 5 ms 重试，最多等待 `wait`。
     ///
     /// 本进程启动外部程序时，子进程在 fork 之后、exec 之前继承锁文件的描述符；本进程此时放开
     /// 锁，建议锁仍由子进程占用到 exec 为止。这一占用很快结束，重试到取到锁；占用者是另一个
@@ -178,10 +187,10 @@ impl Backups {
     pub fn lock_within(&self, wait: std::time::Duration) -> Option<Lock> {
         let deadline = web_time::Instant::now() + wait;
         loop {
-            if let Some(lock) = self.lock() {
+            if let Some(lock) = self.try_lock().ok()? {
                 return Some(lock);
             }
-            if !self.held_by_own_child() || web_time::Instant::now() >= deadline {
+            if web_time::Instant::now() >= deadline || !self.transient_lock() {
                 return None;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -193,14 +202,18 @@ impl Backups {
         self.dir.with_extension("lock")
     }
 
-    /// 锁的占用者是否为本进程启动的外部程序：锁文件中记着本进程的编号，而本进程没有持有它。
-    ///
-    /// 只有 Unix 上子进程会继承建议锁，其他平台总是返回 `false`。
-    fn held_by_own_child(&self) -> bool {
+    fn transient_lock(&self) -> bool {
+        let path = self.lock_path();
+        // 回收者不写 PID，并可能在 try_lock 返回后已经删除了路径。
+        match fs::symlink_metadata(&path) {
+            Err(e) => return e.kind() == io::ErrorKind::NotFound,
+            Ok(meta) if meta.is_file() && meta.len() == 0 => return true,
+            _ => {}
+        }
+        // 只有 Unix 上子进程会继承建议锁。
         if !cfg!(unix) {
             return false;
         }
-        let path = self.lock_path();
         let ours = fs::read_to_string(&path)
             .is_ok_and(|pid| pid.trim().parse() == Ok(crate::process_id()));
         ours && HELD.lock().is_ok_and(|held| !held.contains(&path))

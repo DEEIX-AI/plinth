@@ -28,7 +28,7 @@
 | Config | `config.json`、`config.json.bak`、`export-presets.json`、`sync-profiles.json`、`themes/`、`extensions/`、`extensions-state.json`、`shell/` | `config_dir()`。插件授权状态由 `extensions_state_path()` 定位。 |
 | State | `state.json`、`state.lock`、`workspaces.json`、`workspaces/`、`device-id` | `state_dir()`。状态文件锁仍在状态文件旁。 |
 | State | `backups/`、`discarded-drafts/`、`local-history/<16-hex>/<ts>.snap` | `backups_dir()`、`discarded_drafts_dir()`、`local_history_dir()`。保留原有快照散列及读写格式。 |
-| Data | `fonts/` | `data_dir()`。Linux 安装版使用 XDG 数据目录。 |
+| Data | `fonts/` | `fonts_dir()`。Linux 新安装使用 XDG 数据目录，旧库兼容见 §4。 |
 | Cache | `plinth-markdown-images/` | `cache_dir()`。图片缓存可重建。 |
 | Logs | `crash.log`、`crash.log.old` | `logs_dir()`。旧日志留在原处。 |
 | Runtime | `locks/<workspace-id>.lock`、单实例锁和本机套接字 | `locks_dir()`、`runtime_dir()`。备份槽位锁仍在 `backups/` 内。 |
@@ -69,7 +69,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 | `history/`（含 `objects/` 与 `workspaces/<ws-id>/`） | Data / State | **`0700` / `0600`** | GUI 历史与审阅引擎 | 仅本机 | 仅在放弃历史与审阅时删 | 全局配额 + 对象引用计数 GC（见 3.4） |
 | `backups/` | Data / State | **`0700` / `0600`** | 热退出后台线程 | 仅本机 | 否（未保存草稿恢复前） | 会话正常关闭且已存盘后清理对应备份；启动回收陈旧 `.lock` |
 | `discarded-drafts/` | Data / State | **`0700` / `0600`** | 关闭文档选「不保存」 | 仅本机 | 是 | 默认保留 30 天后自动清理 |
-| `fonts/` | Data | `0755` | 字体库下载/导入 | 是 | 是（可重新下载） | 永久 |
+| `fonts/` | Data | `0755` | 字体库下载/导入 | 是 | 否（含用户导入字体和标签） | 永久 |
 | `plinth-markdown-images/` 等渲染与索引缓存 | Cache | `0755` | 预览/搜索/渲染层 | **否** | **随时可删** | 按 LRU / 体积上限自动淘汰 |
 | `crash.log`、`crash.log.old` | Logs | `0700` / `0600` | 日志/崩溃处理 | 否 | **随时可删** | 单文件超限轮转（`.old`），保留近期日志 |
 | `locks/<workspace-id>.lock` | Runtime | `0700` / `0600` | GUI 保存 / CLI | 否 | **仅当未持有锁时可删** | 启动期非阻塞 `try_lock` 探测回收 |
@@ -113,7 +113,9 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 
 - 写锁仅用于同机 GUI 与外部 CLI 并发写入保护，禁止放入工作区 `.plinth/`，并从持久 `Application Support` 移至操作系统运行时临时目录（`Runtime/locks/`）。
 - 桌面应用启动时扫描当前 `locks/` 和 `backups/` 第一层。只处理 16 位十六进制哈希、`empty` 或 `empty-<数字>` 命名的普通 `.lock` 文件。无法立即取得独占锁、非空、符号链接及其他名称一律跳过。正常释放备份锁时清空进程号，异常退出残留的非空文件留待下次使用该槽位。
+- 回收备份锁前和取得锁后都检查对应目录。目录有内容、不可读或为符号链接时，保留锁。若任一编号槽位仍有草稿，同时保留恢复所有无目录窗口所需的 `empty.lock`。恢复时遇到回收中的空锁或已删除的锁路径会重试，所有槽位共用 5 秒等待上限。已由其他 Plinth 实例持有并写入进程号的槽位直接跳过。
 - 回收者持锁核实路径和长度，仍持锁时删除。Unix 上所有等待者获得锁后比对文件描述符与当前路径的设备号、inode，不匹配时重新打开。Windows 上持有者打开文件时禁止共享删除。实现见 [锁协议](../../crates/plinth-config/src/files/locks.rs)。
+- Windows 单实例锁和命名管道共同使用解析后的 Runtime 目录。管道名包含该目录规范路径的散列，无法确定路径时不转交文件。显式共用同一 `PLINTH_RUNTIME_DIR` 的进程也会共用实例通道。
 
 ---
 
@@ -123,6 +125,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 2. **旧历史**：保留 `local-history/` 及已有 `.plinth/history/`。本轮不导入新对象库，不删除旧桶。
 3. **缓存、日志和锁**：新写入按 §3.1 分层。旧位置的图片缓存、日志及状态目录下的旧工作区锁原样保留。升级时请同时更新 GUI 与 CLI，以便二者使用相同的锁目录。
 4. **不可变平台标识**：迁移不得改变已发布的 `io.github.loosand.plinth`（macOS Bundle ID / Sparkle key account）、`iCloud.io.github.loosand.plinth`、Windows MSI `UpgradeCode` 或 `PLINTH_UPDATE_PRIVATE_KEY`。
+5. **Linux 字体库**：若 `$XDG_DATA_HOME/plinth/fonts/` 尚不存在且旧的 `$XDG_STATE_HOME/plinth/fonts/` 已存在，下载字体、导入字体和 `font-tags.json` 均沿用旧库读写。两个目录并存时只使用新库，保留旧库原样。显式指定总根或 State 时只使用该覆盖路径内的字体库。
 
 ---
 

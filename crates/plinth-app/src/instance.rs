@@ -70,15 +70,17 @@ pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
     // 限制取下限：macOS 的套接字路径最多 104 字节（含结尾的 NUL），Linux 为 108 字节，
     // 这里按 104 字节减去结尾 NUL 占用的 1 字节，路径本身不得超过 103 字节。
     const LIMIT: usize = 103;
-    let dir = plinth_config::files::runtime_dir()?;
-    create_private_dir(&dir);
-    if !private_dir(&dir) {
-        return None;
-    }
+    let dir = private_runtime_dir()?;
     // 测试使用另一套名字，避免把目标交给本机正在运行的 plinth 并使其切换到前台。
     let prefix = if cfg!(test) { "plinth-test" } else { "plinth" };
     let path = dir.join(format!("{prefix}-{name}.{extension}"));
     (!cfg!(unix) || path.as_os_str().len() <= LIMIT).then_some(path)
+}
+
+fn private_runtime_dir() -> Option<PathBuf> {
+    let dir = plinth_config::files::runtime_dir()?;
+    create_private_dir(&dir);
+    private_dir(&dir).then_some(dir)
 }
 
 /// 是否只有当前用户能访问目录 `dir`：属主与主目录相同，且其他用户没有任何权限。
@@ -348,30 +350,25 @@ mod imp {
     }
 }
 
-/// 返回整个应用的命名管道名，格式为 `\\.\pipe\plinth-<用户名>-app`。
-///
-/// 便携版的管道名中另有便携数据目录的散列（见 [`path_tag`]）：便携版与安装版、不同位置的便携版
-/// 各自是独立的应用，不互相转交目标。
-#[cfg(windows)]
-pub fn app_pipe_name() -> PathBuf {
+/// 命名管道与单实例锁共用同一运行目录。无法确定实例身份时不转交目标。
+#[cfg(any(windows, test))]
+fn app_pipe_name() -> Option<PathBuf> {
+    let runtime = plinth_config::files::canonicalize(private_runtime_dir()?).ok()?;
     let user = std::env::var("USERNAME").unwrap_or_default();
     // 测试使用另一套名字，避免把目标交给本机正在运行的 plinth 并使其切换到前台。
     let prefix = if cfg!(test) { "plinth-test" } else { "plinth" };
-    let tag = (plinth_config::files::portable_dir())
-        .map(|dir| format!("-{:016x}", path_tag(&dir)))
-        .unwrap_or_default();
-    PathBuf::from(format!(r"\\.\pipe\{prefix}-{user}{tag}-app"))
+    let tag = path_tag(&runtime);
+    Some(PathBuf::from(format!(
+        r"\\.\pipe\{prefix}-{user}-{tag:016x}-app"
+    )))
 }
 
 /// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
 ///
 /// 用于命名管道名；同一目录在各次运行中得到相同的值。
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn path_tag(dir: &Path) -> u64 {
-    let text = dir.to_string_lossy().to_lowercase();
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
+    plinth_core::hash::fnv(dir.to_string_lossy().to_lowercase().bytes())
 }
 
 #[cfg(windows)]
@@ -691,7 +688,7 @@ mod imp {
     ///
     /// 目标投递到 [`app_pipe_name`] 对应的命名管道。
     pub fn forward_to_app(targets: &[Target], token: Option<&str>) -> bool {
-        forward_to(&app_pipe_name(), targets, token)
+        app_pipe_name().is_some_and(|pipe| forward_to(&pipe, targets, token))
     }
 
     /// 把 `targets` 和激活令牌 `token` 交给 `pipe` 上的 plinth，返回对方是否已收下。
@@ -820,7 +817,7 @@ mod imp {
         /// 发送 `true`，不收时发送 `false` 或直接丢弃通道。无法创建管道时返回 `None`，其他 plinth
         /// 仍然自行打开目标。
         pub fn bind_app(open: impl Fn(Launch, Sender<bool>) + Send + 'static) -> Option<Listener> {
-            Self::bind_at(app_pipe_name(), open)
+            Self::bind_at(app_pipe_name()?, open)
         }
 
         /// 在命名管道 `pipe` 上等待交给整个应用的目标，`open` 的约定同 [`Listener::bind_app`]。

@@ -22,6 +22,8 @@ Plinth 直接打开现有目录，笔记以普通 Markdown 文件保存在磁盘
 
 Linux 默认使用 `~/.local/state` 和 `~/.cache`。Windows 便携 ZIP 将这些文件放在可执行文件旁的 `data` 下。新便携版配置保存在 `data\config`，原先平铺安装的版本继续在 `data` 下直接保存配置和恢复副本。
 
+Linux 的下载字体、导入字体和自定义标签保存在 `$XDG_DATA_HOME/plinth/fonts`，默认为 `~/.local/share/plinth/fonts`。若只有旧目录 `$XDG_STATE_HOME/plinth/fonts`，Plinth 会继续使用它。
+
 恢复副本、放弃的草稿和本地历史可能含笔记正文。工作区锁默认放在系统运行时目录或临时目录。升级时保留旧位置的文件。自定义路径见[应用存储规范](specs/storage-spec.md)。
 
 ## 怎样安全地反馈

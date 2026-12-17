@@ -171,9 +171,12 @@ pub(crate) fn restore_tabs_with(
     restore_saved_files: bool,
 ) -> Restored {
     let backups = root.map(|root| Backups::new(root, editor.root()));
+    // 各槽位共用一个重试期限，避免单个窗口的等待随槽位数累加。
+    let deadline = Instant::now() + RESTORE_LOCK_WAIT;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
     let lock = backups
         .as_ref()
-        .map(|b| (b.dir().to_owned(), b.lock_within(RESTORE_LOCK_WAIT)));
+        .map(|b| (b.dir().to_owned(), b.lock_within(remaining())));
     // 目录被另一个 plinth 进程打开时，那里的备份仍由该进程使用，不恢复。
     let mut saved = match (&backups, &lock) {
         (Some(backups), Some((_, Some(_)))) => backups.read_all(),
@@ -188,7 +191,7 @@ pub(crate) fn restore_tabs_with(
         for slot in 1..backup::FOLDERLESS_SLOTS {
             let orphan = Backups::folderless(root, slot);
             if plinth_backend::fs::is_dir(orphan.dir())
-                && let Some(held) = orphan.lock()
+                && let Some(held) = orphan.lock_within(remaining())
             {
                 orphan_locks.push(held);
                 saved.extend(orphan.read_all());
@@ -347,7 +350,7 @@ pub(crate) fn restore_at_launch_with(
 
 /// 恢复标签时等待备份锁的最长时间。
 ///
-/// 只在占用者是本进程启动的外部程序时等待（见 `Backups::lock_within`）：子进程在 fork 之后、
+/// 只在遇到回收中的空锁或本进程启动的外部程序时等待（见 `Backups::lock_within`）。子进程在 fork 之后、
 /// exec 之前持有锁文件的描述符，通常不到 1 毫秒，系统负载很高时测得超过 200 毫秒。取 5 秒
 /// 作为上限，远高于测得的最长占用；目录由另一个 plinth 进程使用时不等待。
 const RESTORE_LOCK_WAIT: Duration = Duration::from_secs(5);

@@ -291,6 +291,31 @@ pub fn data_dir() -> Option<PathBuf> {
     Layer::Data.dir()
 }
 
+/// 私有字体库的唯一读写位置。Linux 旧版把下载、导入字体和标签一起放在状态目录。
+pub fn fonts_dir() -> Option<PathBuf> {
+    let data = data_dir()?.join("fonts");
+    #[cfg(target_os = "linux")]
+    if let Some(state) = state_dir() {
+        return Some(choose_fonts_dir(data, state.join("fonts")));
+    }
+    Some(data)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn choose_fonts_dir(data: PathBuf, legacy: PathBuf) -> PathBuf {
+    // 只在新库确实不存在时回退。两个目录共存时不混用，避免删除新字体后旧副本复现。
+    if data != legacy
+        && data
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && legacy.is_dir()
+    {
+        legacy
+    } else {
+        data
+    }
+}
+
 /// 返回可重建缓存的根目录。
 pub fn cache_dir() -> Option<PathBuf> {
     Layer::Cache.dir()

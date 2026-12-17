@@ -124,6 +124,35 @@ fn overrides_precede_data_root_and_portable_layout() {
 }
 
 #[test]
+fn linux_fonts_keep_the_legacy_library_until_a_data_library_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("share/plinth/fonts");
+    let legacy = dir.path().join("state/plinth/fonts");
+    let library = || choose_fonts_dir(data.clone(), legacy.clone());
+    assert_eq!(library(), data);
+    std::fs::create_dir_all(legacy.join("imports")).unwrap();
+    std::fs::write(legacy.join("imports/local.ttf"), "import").unwrap();
+    std::fs::write(legacy.join("font-tags.json"), "{}").unwrap();
+    assert_eq!(library(), legacy);
+    assert_eq!(
+        std::fs::read(library().join("imports/local.ttf")).unwrap(),
+        b"import"
+    );
+    assert!(!data.exists());
+
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("font-tags.json"), "new").unwrap();
+    assert_eq!(library(), data);
+    assert_eq!(
+        std::fs::read(library().join("font-tags.json")).unwrap(),
+        b"new"
+    );
+    assert_eq!(std::fs::read(legacy.join("font-tags.json")).unwrap(), b"{}");
+    assert!(legacy.join("imports/local.ttf").is_file());
+    assert_eq!(fonts_dir().unwrap(), state_dir().unwrap().join("fonts"));
+}
+
+#[test]
 fn mac_support_uses_canonical_spelling_or_existing_legacy_directory() {
     let base = tempfile::tempdir().unwrap();
     let dir = mac_support_dir(base.path());
