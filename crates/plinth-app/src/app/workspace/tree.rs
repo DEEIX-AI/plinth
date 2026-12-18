@@ -381,6 +381,7 @@ impl App {
         if !self.panels.sidebar.peek {
             return;
         }
+        self.finish_name_input();
         self.panels.sidebar.peek = false;
         if matches!(
             self.focus,
@@ -1011,16 +1012,16 @@ impl App {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             return;
         }
-        // 确保内联命名行可见：侧栏收起、停在搜索视图或平铺列表模式时先切回文件树。
-        if !self.panels.sidebar.visible {
-            self.set_sidebar(true);
-        }
+        // 确保内联命名行可见：切回文件树视图、展开笔记本「文档」分组，再按窗宽展开侧栏或浮动 Sheet。
         if self.panels.sidebar.view != crate::layout::SidebarView::Files {
             self.panels.sidebar.view = crate::layout::SidebarView::Files;
         }
         if self.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList {
             self.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
         }
+        self.panels.sidebar.collapsed_sections[super::notebook::SidebarSection::Docs.index()] =
+            false;
+        self.ensure_sidebar_open();
         let notebook = self.notebook_sidebar();
         let default_ext = self.default_file_extension().dot_ext();
         let Some(ws) = self.editor.workspace.as_mut() else {
@@ -1074,8 +1075,9 @@ impl App {
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();
-        self.scroll_tree_to_slot(index, depth, false);
+        // 先重排以拿到切回文件树/展开侧栏后的真实 `layout.tree.h`，再滚动到新插入行。
         self.relayout();
+        self.scroll_tree_to_slot(index, depth, false);
         self.reset_blink();
         self.request_redraw();
     }
@@ -1112,6 +1114,20 @@ impl App {
         }
         if self.panels.name_input.is_some() {
             self.close_name_input();
+        }
+    }
+
+    /// 点击内联输入框外部时：已处于错误提示态则直接放弃关闭，否则尝试提交。
+    pub(in crate::app) fn dismiss_or_submit_name_input(&mut self) {
+        if self
+            .panels
+            .name_input
+            .as_ref()
+            .is_some_and(|e| e.error.is_some())
+        {
+            self.close_name_input();
+        } else {
+            self.submit_name_input();
         }
     }
 

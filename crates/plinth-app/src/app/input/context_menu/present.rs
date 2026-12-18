@@ -118,11 +118,11 @@ impl App {
             return;
         }
 
-        // 正在输入名字时点击了右键：先提交名字，与点击其他位置时相同。
+        // 正在输入名字时点击了右键：已报错时直接放弃关闭，否则先尝试提交，与左键一致。
         if self.panels.name_input.is_some()
             && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
         {
-            self.submit_name_input();
+            self.dismiss_or_submit_name_input();
         }
 
         let sidebar_shown = self.panels.sidebar.visible

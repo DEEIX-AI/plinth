@@ -995,9 +995,13 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
+        let docs_collapsed = self.notebook_sidebar()
+            && self.panels.sidebar.collapsed_sections
+                [crate::app::workspace::notebook::SidebarSection::Docs.index()];
         if self.panels.sidebar.visible
             && self.panels.sidebar.view == crate::layout::SidebarView::Files
             && !self.sidebar_flat_list()
+            && !docs_collapsed
             && let Some((index, depth)) = row_index.and_then(|i| {
                 self.editor
                     .workspace

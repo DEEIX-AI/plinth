@@ -1170,3 +1170,92 @@ fn notebook_new_file_respects_default_file_extension() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inline_naming_handles_collapsed_docs_search_scroll_sheet_and_right_click() {
+    use crate::app::workspace::notebook::SidebarSection;
+    use crate::layout::SidebarView;
+
+    let dir = sample_folder("inline-naming-review");
+    std::fs::write(dir.join("alpha.md"), "# Alpha\n").unwrap();
+    std::fs::write(dir.join("beta.md"), "# Beta\n").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&dir.join("alpha.md"));
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    paint(&mut app);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let alpha = root.join("alpha.md");
+
+    // 1. 「文档」分组折叠时发起重命名：回退到重命名对话框，避免打开不可见的内联输入框。
+    app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()] = true;
+    app.relayout();
+    paint(&mut app);
+    app.start_rename(&alpha);
+    assert!(app.panels.name_input.is_none());
+    assert!(app.overlays.form_dialog.is_some());
+    assert_eq!(app.focus, Focus::Dialog);
+    app.close_form_dialog();
+
+    // 2. 停留在搜索视图且「文档」分组折叠时新建文件：自动切回文件树、展开分组、先重排再滚动，输入行落在可视区域内。
+    app.panels.sidebar.view = SidebarView::Search;
+    app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()] = true;
+    app.relayout();
+    assert_eq!(app.layout.tree.h, 0.0);
+    app.start_new_entry(false);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
+    assert!(!app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()]);
+    assert!(app.layout.tree.h > 0.0);
+    assert!(
+        app.name_input_rect().is_some(),
+        "new entry input row should remain visible after switching from Search"
+    );
+
+    // 3. 报错态下右键点击输入框外部：与左键一致直接放弃关闭，不残留报错输入行。
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("beta.md")
+    });
+    app.submit_name_input();
+    assert!(app.panels.name_input.as_ref().unwrap().error.is_some());
+    paint(&mut app);
+    let outside = (app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
+    right_click(&mut app, outside);
+    assert!(app.panels.name_input.is_none());
+    app.overlays.context_menu = None;
+
+    // 4. 窄窗写作模式下新建文件打开浮动 Sheet；报错后点 Sheet 外部同时收口 Sheet 与输入行，不残留孤儿 Prompt。
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(680.0, 600.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.panels.sidebar.visible = false;
+    app.panels.sidebar.peek = false;
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+    assert!(app.sidebar_uses_sheet());
+    app.start_new_entry(false);
+    assert!(!app.panels.sidebar.visible);
+    assert!(app.panels.sidebar.peek);
+    assert!(app.panels.name_input.is_some());
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("beta.md")
+    });
+    app.submit_name_input();
+    assert!(app.panels.name_input.as_ref().unwrap().error.is_some());
+    paint(&mut app);
+    let outside_sheet = (
+        app.layout.sidebar.right() + 60.0,
+        app.layout.sidebar.y + 40.0,
+    );
+    click(&mut app, outside_sheet);
+    assert!(!app.panels.sidebar.peek);
+    assert!(app.panels.name_input.is_none());
+    assert_ne!(app.focus, Focus::Prompt);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
