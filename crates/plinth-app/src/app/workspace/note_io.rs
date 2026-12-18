@@ -43,8 +43,16 @@ impl NoteReadError {
     pub(crate) fn into_io_error(self) -> io::Error {
         match self {
             Self::Io(err) => err,
-            Self::NotFile | Self::CloudPlaceholder | Self::TooLarge | Self::Binary => {
-                io::Error::from(io::ErrorKind::InvalidData)
+            Self::NotFile => io::Error::new(io::ErrorKind::InvalidData, "not a regular note file"),
+            Self::CloudPlaceholder => io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cloud placeholder note is not downloaded locally",
+            ),
+            Self::TooLarge => {
+                io::Error::new(io::ErrorKind::InvalidData, "note exceeds scan size limit")
+            }
+            Self::Binary => {
+                io::Error::new(io::ErrorKind::InvalidData, "note file appears to be binary")
             }
         }
     }

@@ -103,3 +103,54 @@ fn fetch_public_blocks_initial_and_redirected_loopback_targets() {
     assert!(!secret_reached.load(Ordering::SeqCst));
     assert!(!dest.exists());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fetch_public_aborts_chunked_stream_exceeding_max_bytes() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+        return;
+    };
+    let port = listener.local_addr().unwrap().port();
+    let dest = std::env::temp_dir().join(format!("plinth-chunked-cap-{}.bin", std::process::id()));
+    let _ = std::fs::remove_file(&dest);
+
+    let handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req = [0u8; 512];
+            let _ = stream.read(&mut req);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: image/png\r\n\r\n",
+            );
+            let chunk_body = vec![b'A'; 4096];
+            let header = format!("{:x}\r\n", chunk_body.len());
+            for _ in 0..200 {
+                if stream.write_all(header.as_bytes()).is_err()
+                    || stream.write_all(&chunk_body).is_err()
+                    || stream.write_all(b"\r\n").is_err()
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+        }
+    });
+
+    let started = Instant::now();
+    let url = format!("http://127.0.0.1:{port}/stream");
+    let err = fetch_public_to_file_with(&url, &dest, 1024, Duration::from_secs(10), |_, _| Ok(()))
+        .unwrap_err();
+    let elapsed = started.elapsed();
+    let _ = handle.join();
+
+    assert!(err.contains("size limit"), "{err}");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "chunked stream should be killed mid-flight, took {elapsed:?}"
+    );
+    assert!(!dest.exists());
+}

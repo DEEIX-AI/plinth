@@ -270,8 +270,28 @@ fn app_modules_do_not_pass_curl_auto_redirect() {
             }
         }
     }
+    fn has_short_redirect_flag(code: &str) -> bool {
+        let mut rest = code;
+        while let Some(start) = rest.find("\"-") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find('"') else {
+                break;
+            };
+            let flags = &after[..end];
+            if !flags.starts_with('-')
+                && !flags.is_empty()
+                && flags.bytes().all(|b| b.is_ascii_alphabetic())
+                && flags.contains('L')
+            {
+                return true;
+            }
+            rest = &after[end + 1..];
+        }
+        false
+    }
     fn scan_file(path: &Path, found: &mut Vec<String>) {
         let text = std::fs::read_to_string(path).unwrap();
+        let uses_curl = text.contains("curl");
         for (number, line) in text.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed == "#[cfg(test)]" {
@@ -280,7 +300,7 @@ fn app_modules_do_not_pass_curl_auto_redirect() {
             let code = line.split("//").next().unwrap_or(line);
             if code.contains("\"--location\"")
                 || code.contains("\"-fsSL\"")
-                || code.contains("\"-L\"")
+                || (uses_curl && has_short_redirect_flag(code))
             {
                 found.push(format!("{}:{}", path.display(), number + 1));
             }
@@ -302,15 +322,18 @@ fn updater_security_invariants_hold() {
     let env_pos = ps1
         .find("PLINTH_UPDATE_SHA256")
         .expect("update.ps1 must read PLINTH_UPDATE_SHA256");
+    let lock_pos = ps1.find("[System.IO.FileShare]::Read").expect(
+        "update.ps1 must hold a read-only FileShare::Read handle across verification and launch",
+    );
     let hash_pos = ps1
-        .find("Get-FileHash")
-        .expect("update.ps1 must verify installer hash with Get-FileHash");
+        .find("ComputeHash(")
+        .expect("update.ps1 must verify installer hash over the locked FileStream");
     let launch_pos = ps1
         .find("Start-Process")
         .expect("update.ps1 must launch installer with Start-Process");
     assert!(
-        env_pos < hash_pos && hash_pos < launch_pos,
-        "update.ps1 must capture PLINTH_UPDATE_SHA256 and run Get-FileHash before Start-Process"
+        env_pos < lock_pos && lock_pos < hash_pos && hash_pos < launch_pos,
+        "update.ps1 must capture PLINTH_UPDATE_SHA256, lock $Setup read-only, and verify SHA-256 before Start-Process"
     );
 
     let installer = std::fs::read_to_string(updates.join("installer.rs")).unwrap();

@@ -256,9 +256,13 @@ fn scan_unused_images(
             && seen.insert(canonical_or_lexical(path))
             && optional_metadata(path)?.is_some_and(|meta| meta.is_file())
         {
-            md_files.push(path.to_path_buf());
+            let is_symlink =
+                plinth_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+            if !is_symlink || doc.text.is_none() {
+                md_files.push(path.to_path_buf());
+            }
         }
-        // Untitled notes can already contain absolute paths inserted by the file picker.
+        // Untitled notes and open symlinked notes are already scanned from their in-memory text.
         if let Some(rope) = &doc.text {
             mark_note(
                 path.and_then(Path::parent).unwrap_or(scope_root),

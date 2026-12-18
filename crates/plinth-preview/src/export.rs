@@ -114,7 +114,8 @@ pub(crate) fn resolve_local_asset(
         return None;
     }
     let meta = plinth_backend::fs::metadata(&candidate_canon).ok()?;
-    (meta.is_file() && !meta.cloud_placeholder).then_some(candidate_canon)
+    (meta.is_file() && !meta.cloud_placeholder && meta.len <= MAX_EXPORT_ASSET_BYTES)
+        .then_some(candidate_canon)
 }
 
 pub(crate) use plinth_core::percent::decode as percent_decode;
@@ -139,6 +140,49 @@ fn escape_html(text: &str, escape_quotes: bool) -> String {
         }
     }
     out
+}
+
+pub(crate) fn sanitize_image_url(url: &str) -> bool {
+    if url.contains(|c: char| c.is_control()) {
+        return false;
+    }
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("//") {
+        return false;
+    }
+    if let Some((scheme, rest)) = trimmed.split_once(':') {
+        let valid_scheme = scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if valid_scheme && !scheme.is_empty() {
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+                return true;
+            }
+            if scheme.eq_ignore_ascii_case("data") {
+                return rest
+                    .trim_start()
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"));
+            }
+            return false;
+        }
+    }
+    let without_fragment = trimmed.split(['?', '#']).next().unwrap_or(trimmed).trim();
+    let decoded = percent_decode(without_fragment);
+    if has_url_scheme(decoded.as_ref()) {
+        return false;
+    }
+    let rel = Path::new(decoded.as_ref());
+    !rel.is_absolute()
+        && !rel.components().any(|c| {
+            matches!(
+                c,
+                Component::RootDir | Component::Prefix(_) | Component::ParentDir
+            )
+        })
 }
 
 pub(crate) fn sanitize_link_url(url: &str) -> bool {

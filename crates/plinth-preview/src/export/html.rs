@@ -8,8 +8,8 @@ use pulldown_cmark::{Event, Tag, html};
 
 use super::{
     MAX_EXPORT_ASSET_BYTES, MAX_INLINE_ASSET_BYTES, escape_html_attr, resolve_local_asset,
-    sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size, sanitize_link_url,
-    split_front_matter,
+    sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url,
+    sanitize_link_url, split_front_matter,
 };
 
 /// HTML 导出沿用的主题配色与排版指标。
@@ -111,6 +111,8 @@ pub fn render_html(
                         if let Some(data_uri) = inline_data_uri(&asset_path) {
                             *dest_url = data_uri.into();
                             inlined_images += 1;
+                        } else if !sanitize_image_url(dest_url) {
+                            *dest_url = "".into();
                         }
                     } else {
                         let name = unique_asset_name(&asset_path, &mut used_names);
@@ -118,6 +120,8 @@ pub fn render_html(
                         assets.push((rel.clone(), asset_path));
                         *dest_url = format!("./{rel}").into();
                     }
+                } else if !sanitize_image_url(dest_url) {
+                    *dest_url = "".into();
                 }
             }
             Event::SoftBreak if preserve_line_breaks => {
@@ -302,6 +306,7 @@ pub fn write_html_export(
     }
     plinth_backend::fs::write(out_path, rendered.html.as_bytes())?;
     let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
+    let mut copied = 0usize;
     for (rel, src) in &rendered.assets {
         let meta = plinth_backend::fs::metadata(src)?;
         if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
@@ -316,8 +321,9 @@ pub fn write_html_export(
             continue;
         }
         plinth_backend::fs::write(&dest, &bytes)?;
+        copied += 1;
     }
-    Ok(rendered.inlined_images + rendered.assets.len())
+    Ok(rendered.inlined_images + copied)
 }
 
 fn sanitize_stem(stem: &str) -> String {

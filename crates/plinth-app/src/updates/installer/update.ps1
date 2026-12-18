@@ -9,14 +9,27 @@ $Installer = $env:PLINTH_UPDATE_KIND
 $Relaunch = $env:PLINTH_UPDATE_RELAUNCH
 # Kept for the catch block: the environment variables are removed before the installer runs.
 $Log = if ($Setup) { Join-Path (Split-Path -Parent $Setup) 'install-error.log' }
+$setupLock = $null
 try {
     # The installer and the relaunched application inherit this environment.
     Remove-Item -Path Env:PLINTH_UPDATE_*
     $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
     if ($parent) { $parent.WaitForExit() }
-    # Re-verify the staged installer hash immediately before elevation or execution (anti-TOCTOU).
+    # Hold a read-only shared handle while verifying SHA-256 and running the installer so
+    # other processes cannot overwrite or rename $Setup during UAC elevation (anti-TOCTOU).
     if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) { throw 'missing expected installer hash' }
-    $actualHash = (Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash.ToLowerInvariant()
+    $setupLock = [System.IO.File]::Open(
+        $Setup,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::Read
+    )
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $actualHash = ([System.BitConverter]::ToString($sha.ComputeHash($setupLock)) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
     if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
         throw "installer hash mismatch: expected $ExpectedSha256, got $actualHash"
     }
@@ -46,4 +59,6 @@ try {
         catch { Write-Error "could not write $Log" -ErrorAction Continue }
     }
     exit 1
+} finally {
+    if ($setupLock) { $setupLock.Dispose() }
 }

@@ -350,8 +350,9 @@ fn fetch_public_to_file_with<F>(
 where
     F: FnMut(&str, usize) -> Result<(), String>,
 {
+    use std::io::Read;
     use std::process::Stdio;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     let deadline = Instant::now() + total_timeout;
     let max_bytes_arg = max_bytes.to_string();
@@ -366,13 +367,25 @@ where
         }
         let max_time_arg = remaining.as_secs().max(1).to_string();
         let _ = std::fs::remove_file(dest);
+        // 独占预建 0600 文件，避免跟随预置符号链接并确保临时文件仅属主可读（SI-4）。
+        {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(dest)
+                .map_err(|e| format!("Failed to create download file: {e}"))?;
+        }
 
         let mut cmd = curl();
         #[cfg(test)]
         if current.starts_with("http://127.0.0.1:") {
             cmd.args(["--noproxy", "127.0.0.1"]);
         }
-        let output = cmd
+        let mut child = cmd
             .args([
                 "--silent",
                 "--show-error",
@@ -390,12 +403,63 @@ where
             .arg(dest)
             .args(["--", &current])
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("Failed to invoke curl: {e}"))?;
 
-        if !output.status.success() {
+        let stdout_thread = child.stdout.take().map(|out| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = out.take(16 * 1024).read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_thread = child.stderr.take().map(|err| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err.take(64 * 1024).read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        // 轮询监控写入字节数与总墙钟截止时间：即使服务端走 chunked 不返回 Content-Length 也能实时熔断。
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if std::fs::metadata(dest).is_ok_and(|m| m.len() > max_bytes) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.map(std::thread::JoinHandle::join);
+                let _ = stderr_thread.map(std::thread::JoinHandle::join);
+                let _ = std::fs::remove_file(dest);
+                return Err("Remote resource exceeds size limit".to_owned());
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.map(std::thread::JoinHandle::join);
+                let _ = stderr_thread.map(std::thread::JoinHandle::join);
+                let _ = std::fs::remove_file(dest);
+                return Err("Remote download timed out".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+
+        let stdout = stdout_thread
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_thread
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
+        if !status.success() {
             let _ = std::fs::remove_file(dest);
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            if status.code() == Some(63) {
+                return Err("Remote resource exceeds size limit".to_owned());
+            }
+            let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
             return Err(if stderr.is_empty() {
                 "Remote download failed".to_owned()
             } else {
@@ -403,7 +467,7 @@ where
             });
         }
 
-        let meta_out = String::from_utf8_lossy(&output.stdout);
+        let meta_out = String::from_utf8_lossy(&stdout);
         let mut lines = meta_out.lines();
         let status_code: u16 = lines
             .next()

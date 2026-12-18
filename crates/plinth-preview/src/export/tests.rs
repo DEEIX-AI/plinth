@@ -390,10 +390,10 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
 
     let outside_abs = outside.to_string_lossy().replace('\\', "/");
     let source = format!(
-        "![Abs]({outside_abs})\n![File](file://{outside_abs})\n![Up](../../outside.png)\n![Link](escape-link.png)\n![Ok](../assets/ok.png)\n"
+        "![Abs]({outside_abs})\n![File](file://{outside_abs})\n![Up](../../outside.png)\n![Js](javascript:alert(1))\n![Link](escape-link.png)\n![Ok](../assets/ok.png)\n![Remote](https://example.com/a.png)\n"
     );
 
-    // 1. With workspace_root = Some(&ws): sibling ../assets/ok.png is allowed; absolute / traversal / escaping symlink are blocked.
+    // 1. With workspace_root = Some(&ws): sibling ../assets/ok.png is allowed; absolute / traversal / escaping symlink / unsafe schemes are blocked and stripped from HTML.
     let html_inline = render_html(
         &source,
         "sec",
@@ -409,6 +409,22 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
     );
     assert_eq!(html_inline.inlined_images, 1);
     assert!(html_inline.assets.is_empty());
+    assert!(
+        !html_inline.html.contains("outside.png"),
+        "{}",
+        html_inline.html
+    );
+    assert!(
+        !html_inline.html.contains("file://"),
+        "{}",
+        html_inline.html
+    );
+    assert!(
+        !html_inline.html.contains("javascript:"),
+        "{}",
+        html_inline.html
+    );
+    assert!(html_inline.html.contains("https://example.com/a.png"));
 
     let html_ext = render_html(
         &source,
@@ -425,6 +441,9 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
     );
     assert_eq!(html_ext.assets.len(), 1);
     assert!(html_ext.assets[0].0.ends_with("ok.png"));
+    assert!(!html_ext.html.contains("outside.png"), "{}", html_ext.html);
+    assert!(!html_ext.html.contains("file://"), "{}", html_ext.html);
+    assert!(!html_ext.html.contains("javascript:"), "{}", html_ext.html);
 
     let md_bundle = bundle_markdown(
         &source,

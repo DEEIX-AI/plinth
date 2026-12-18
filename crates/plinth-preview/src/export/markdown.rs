@@ -80,7 +80,7 @@ pub fn write_markdown_bundle(
     out_path: &Path,
     options: &MarkdownExportOptions<'_>,
 ) -> std::io::Result<MarkdownBundleResult> {
-    let result = bundle_markdown(source, options);
+    let mut result = bundle_markdown(source, options);
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -88,21 +88,24 @@ pub fn write_markdown_bundle(
     }
     plinth_backend::fs::write(out_path, result.markdown.as_bytes())?;
     let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
-    for (rel, src) in &result.copied_assets {
-        let meta = plinth_backend::fs::metadata(src)?;
+    let mut written_assets = Vec::with_capacity(result.copied_assets.len());
+    for (rel, src) in result.copied_assets {
+        let meta = plinth_backend::fs::metadata(&src)?;
         if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
             continue;
         }
-        let dest = parent.join(rel);
+        let dest = parent.join(&rel);
         if let Some(dir) = dest.parent() {
             plinth_backend::fs::create_dir_all(dir)?;
         }
-        let bytes = plinth_backend::fs::read(src)?;
+        let bytes = plinth_backend::fs::read(&src)?;
         if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
             continue;
         }
         plinth_backend::fs::write(&dest, &bytes)?;
+        written_assets.push((rel, src));
     }
+    result.copied_assets = written_assets;
     Ok(result)
 }
 
