@@ -265,3 +265,83 @@ fn narrow_edge_only_outline_trigger_matches_card_y_and_hides_pin() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn narrow_split_pane_source_mode_and_base_view_never_overlap_content_with_outline() {
+    let dir = sample_folder("outline-no-overlap");
+    let md = dir.join("01-安装与平台支持.md");
+    std::fs::write(
+        &md,
+        "# 安装与平台支持\n\n## Windows\n\n正文内容。\n\n## macOS\n\n更多说明。\n",
+    )
+    .unwrap();
+    let base = dir.join("tasks.base");
+    std::fs::write(
+        &base,
+        "views:\n  - type: table\n    name: 值班表\n    order:\n      - file.name\n",
+    )
+    .unwrap();
+
+    // 1. 约 1060 点宽窗口 + 侧栏展开 + 左右平分：两侧窗格均降级为 EdgeOnly（不绘制刻度或按钮），不压标题首字。
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&md);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.frame.renderer =
+        Some(Renderer::offscreen(1060.0, 720.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.run_action(Action::SplitRight);
+    app.relayout();
+    settle(&mut app);
+    assert_eq!(app.panes.rects.len(), 2);
+    for pane in app.panes.rects.clone() {
+        app.focus_pane(pane.id);
+        app.relayout();
+        settle(&mut app);
+        assert_eq!(
+            app.panels.outline.display,
+            OutlineDisplay::EdgeOnly,
+            "narrow split pane should not render visible outline controls over heading"
+        );
+        assert_eq!(app.panels.outline.visual_rect.w, 0.0);
+    }
+
+    // 2. 取消分屏并切到宽屏：显示刻度线时，最右侧刻度与正文列左缘之间至少保留 16 px 留白。
+    app.run_action(Action::Unsplit);
+    app.frame.renderer =
+        Some(Renderer::offscreen(1200.0, 720.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.relayout();
+    settle(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    let col = app.markdown_column(app.layout.editor);
+    let tick_right = app.layout.outline_rail.x + 16.0 + 16.0;
+    assert!(
+        tick_right <= col.left - 16.0,
+        "outline ticks right={tick_right} should stay well clear of heading left={}",
+        col.left
+    );
+
+    // 3. 源码模式下大纲默认隐藏，绝不压住左侧行号区。
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    app.relayout();
+    settle(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+    assert_eq!(app.layout.outline_rail.w, 0.0);
+
+    // 4. 独立打开 `.base` 视图（侧栏展开与收起两种状态）：大纲完全隐藏，绝不压住「值班表」视图名。
+    app.open_path(&base);
+    for sidebar_open in [true, false] {
+        app.set_sidebar(sidebar_open);
+        app.panels.sidebar.motion = None;
+        app.panels.outline.pinned = false;
+        app.relayout();
+        paint(&mut app);
+        assert!(!app.markdown_outline_eligible());
+        assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
+        assert_eq!(app.layout.outline, Rect::default());
+        assert_eq!(app.layout.outline_rail, Rect::default());
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

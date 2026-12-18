@@ -245,6 +245,7 @@ impl Cx<'_, '_> {
                 let tex = &inline.text[range.clone()];
                 let b = crate::math::layout(self.frame, self.dark, tex, st.size, false, st.color);
                 let width = b.w;
+                let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                 atoms.push(Atom {
                     kind: AtomKind::Math {
                         b: Arc::new(b),
@@ -254,7 +255,7 @@ impl Cx<'_, '_> {
                     trailing_gap: 0.0,
                     lead_shift: 0.0,
                     run,
-                    brk: true,
+                    brk,
                     attached: false,
                     space: false,
                     source: source_of(inline, range.start),
@@ -264,13 +265,14 @@ impl Cx<'_, '_> {
             let code = style.has(Style::CODE);
             let pad = st.size * 0.4;
             if code {
+                let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                 atoms.push(Atom {
                     kind: AtomKind::Pad,
                     width: pad,
                     trailing_gap: 0.0,
                     lead_shift: 0.0,
                     run,
-                    brk: true,
+                    brk,
                     attached: false,
                     space: false,
                     source: None,
@@ -285,17 +287,20 @@ impl Cx<'_, '_> {
                     let source = source.or_else(|| source_of(inline, start + i));
                     let Some(image) = images.next() else { continue };
                     match self.image(image, room) {
-                        Some((path, w, h)) => atoms.push(Atom {
-                            kind: AtomKind::Image { path, h },
-                            width: w,
-                            trailing_gap: 0.0,
-                            lead_shift: 0.0,
-                            run,
-                            brk: true,
-                            attached: false,
-                            space: false,
-                            source,
-                        }),
+                        Some((path, w, h)) => {
+                            let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
+                            atoms.push(Atom {
+                                kind: AtomKind::Image { path, h },
+                                width: w,
+                                trailing_gap: 0.0,
+                                lead_shift: 0.0,
+                                run,
+                                brk,
+                                attached: false,
+                                space: false,
+                                source,
+                            });
+                        }
                         // 无法显示时以淡色胶囊占位展示替代文字，并与原文位置保持对齐。
                         None => {
                             let broken_st = RunStyle {
@@ -311,13 +316,14 @@ impl Cx<'_, '_> {
                             let broken_run = runs.len();
                             runs.push(broken_st);
                             let pad = (broken_st.size * 0.3).round();
+                            let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                             atoms.push(Atom {
                                 kind: AtomKind::Pad,
                                 width: pad,
                                 trailing_gap: 0.0,
                                 lead_shift: 0.0,
                                 run: broken_run,
-                                brk: true,
+                                brk,
                                 attached: false,
                                 space: false,
                                 source: None,
@@ -343,7 +349,7 @@ impl Cx<'_, '_> {
                                 lead_shift: 0.0,
                                 run: broken_run,
                                 brk: false,
-                                attached: false,
+                                attached: true,
                                 space: false,
                                 source: None,
                             });
@@ -375,7 +381,7 @@ impl Cx<'_, '_> {
                     lead_shift: 0.0,
                     run,
                     brk: false,
-                    attached: false,
+                    attached: true,
                     space: false,
                     source: None,
                 });
@@ -384,9 +390,16 @@ impl Cx<'_, '_> {
         if self.style.external_icon {
             end_web_link(&mut atoms, &mut runs, inline, 0);
         }
-        // 图片后面可以换行，但外链图标应跟随链接。
+        // 图片与公式后面可以换行，但外链图标与禁则行首标点应跟随前文。
         for i in 1..atoms.len() {
-            if !matches!(atoms[i].kind, AtomKind::ExternalLink)
+            let allows = match atoms[i].kind {
+                AtomKind::ExternalLink => false,
+                AtomKind::Char(c) => {
+                    !no_break_before(c) && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+                }
+                _ => true,
+            };
+            if allows
                 && matches!(
                     atoms[i - 1].kind,
                     AtomKind::Image { .. } | AtomKind::Math { .. }
@@ -623,9 +636,22 @@ impl Cx<'_, '_> {
             return;
         }
         let width = self.frame.advance_faux(st.font, st.faux, st.size, c);
-        let brk = match prev {
-            Some(p) => can_break(p, c),
-            None => !atoms.is_empty(),
+        let (brk, attached) = match atoms.last() {
+            None => (false, false),
+            Some(last) => match last.kind {
+                AtomKind::Char(p) => (can_break(p, c), false),
+                // 行内代码 / 占位胶囊的左侧留白必须紧贴首字，不能单独留在上一行形成孤立灰条。
+                AtomKind::Pad if last.run == run => (false, true),
+                AtomKind::Newline => (false, false),
+                // 行内代码尾部留白、公式、图片或外链图标后的字符仍须遵守行首禁则（如 `、`、`。`、`）`）。
+                AtomKind::Pad
+                | AtomKind::Image { .. }
+                | AtomKind::Math { .. }
+                | AtomKind::ExternalLink => (
+                    !no_break_before(c) && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}'),
+                    false,
+                ),
+            },
         };
         atoms.push(Atom {
             kind: AtomKind::Char(c),
@@ -634,7 +660,7 @@ impl Cx<'_, '_> {
             lead_shift: 0.0,
             run,
             brk,
-            attached: false,
+            attached,
             space: is_space(c),
             source,
         });
@@ -932,18 +958,20 @@ impl Cx<'_, '_> {
             }
             flush_text(out, &mut text, at, st, keep_spaces);
             // 末尾的空格不算进底色、删除线和链接的范围。
-            let trailing: f32 = atoms[i..j]
+            let trimmed_end = atoms[i..j]
                 .iter()
-                .rev()
-                .take_while(|a| a.space)
-                .map(|a| a.width)
-                .sum();
+                .rposition(|a| !a.space)
+                .map_or(i, |k| i + k + 1);
+            let trailing: f32 = atoms[trimmed_end..j].iter().map(|a| a.width).sum();
+            let has_visible = atoms[i..trimmed_end]
+                .iter()
+                .any(|a| !matches!(a.kind, AtomKind::Pad | AtomKind::Newline));
             let (start, end) = if rtl {
                 (*pen + trailing, start)
             } else {
                 (start, *pen - trailing)
             };
-            if st.broken && end > start {
+            if st.broken && has_visible && end > start {
                 let m = self.frame.metrics(st.font, st.size);
                 let pad_y = (st.size * 0.15).round();
                 let rect = Rect::new(
@@ -965,7 +993,7 @@ impl Cx<'_, '_> {
                     Item::path(super::rounded_frame(rect, 4.0), 1.0, self.colors.border),
                 );
             }
-            if st.flags & Style::CODE != 0 && end > start {
+            if st.flags & Style::CODE != 0 && has_visible && end > start {
                 let m = self.frame.metrics(st.font, st.size);
                 let pad = st.size * 0.2;
                 let rect = Rect::new(
@@ -1251,7 +1279,7 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
         lead_shift: 0.0,
         run,
         brk: false,
-        attached: false,
+        attached: true,
         space: false,
         source: None,
     });
@@ -1336,34 +1364,46 @@ fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::R
         }
         // 保留 0.01 逻辑像素的余量：测得的宽度加上边距再减去（表格的列宽）会产生浮点误差，
         // 恰好放得下的最后一个字符不应折到下一行；行末折行处不计入因后一原子附加的 `trailing_gap`。
-        if x + (atom.width - atom.trailing_gap) > width + 0.01
-            && i > start
-            && !atom.space
-            && !atom.attached
-        {
-            // 没有可断处、只能在字与字之间强制断行时，若下一行将以不能出现在行首的标点开头，
-            // 断点向前移一个字，使该标点与前一个字一起换行。
-            let forced = |mut at: usize| {
-                while at > start + 1
+        if x + (atom.width - atom.trailing_gap) > width + 0.01 && i > start && !atom.space {
+            // 没有可断处、只能在字与字之间强制断行时，若下一行将以不可拆分的附属原子
+            // （如字素簇、行内代码留白、外链图标）或行首禁则标点开头，或上一行将以行尾禁则
+            // 开括号结尾，断点向前退至合法位置。
+            let forced = |mut at: usize| -> Option<usize> {
+                while at > start
                     && (atoms[at].attached
-                        || matches!(atoms[at].kind, AtomKind::Char(c) if no_break_before(c)))
+                        || matches!(atoms[at].kind, AtomKind::Char(c) if no_break_before(c))
+                        || matches!(atoms[at - 1].kind, AtomKind::Char(p) if no_break_after(p)))
                 {
                     at -= 1;
                 }
-                if atoms[at].attached { i } else { at }
+                if at > start {
+                    Some(at)
+                } else if !atoms[i].attached
+                    && ((matches!(atoms[i].kind, AtomKind::Char(c) if no_break_before(c))
+                        && atoms[start..i]
+                            .iter()
+                            .all(|a| matches!(a.kind, AtomKind::Char(c) if no_break_before(c))))
+                        || (matches!(atoms[i].kind, AtomKind::Char(c) if no_break_after(c))
+                            && atoms[start..i]
+                                .iter()
+                                .all(|a| matches!(a.kind, AtomKind::Char(c) if no_break_after(c)))))
+                {
+                    Some(i)
+                } else {
+                    None
+                }
             };
-            let at = last_break
-                .filter(|&b| b > start)
-                .unwrap_or_else(|| forced(i));
-            lines.push(start..at);
-            start = at;
-            while start < atoms.len() && atoms[start].space {
-                start += 1;
+            if let Some(at) = last_break.filter(|&b| b > start).or_else(|| forced(i)) {
+                lines.push(start..at);
+                start = at;
+                while start < atoms.len() && atoms[start].space {
+                    start += 1;
+                }
+                i = start;
+                x = 0.0;
+                last_break = None;
+                continue;
             }
-            i = start;
-            x = 0.0;
-            last_break = None;
-            continue;
         }
         x += atom.width;
         i += 1;
@@ -1439,6 +1479,15 @@ fn no_break_before(c: char) -> bool {
 /// 标点 `c` 是否不能出现在行尾。
 fn no_break_after(c: char) -> bool {
     "（〔［｛「『【《〈〖〘〝“‘«‹([{".contains(c)
+}
+
+/// 前一个原子是否禁止在其后换行（如行尾禁则开括号或不可断空格）。
+fn prev_forbids_break_after(atoms: &[Atom]) -> bool {
+    matches!(
+        atoms.last().map(|a| &a.kind),
+        Some(AtomKind::Char(p))
+            if no_break_after(*p) || matches!(*p, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+    )
 }
 
 fn para_font(left: FontKind, right: FontKind) -> FontKind {
