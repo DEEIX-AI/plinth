@@ -120,11 +120,16 @@ impl SettingsPage {
         let mut sections = self.sections();
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
-                if modules.icon_packs
-                    && let Some(setting) =
+                if modules.icon_packs {
+                    if let Some(setting) =
                         section.items.iter_mut().find(|s| **s == Setting::FileIcons)
-                {
-                    *setting = Setting::FileIconThemes;
+                    {
+                        *setting = Setting::FileIconThemes;
+                    } else if cfg!(not(target_arch = "wasm32"))
+                        && section.items.contains(&Setting::IconStyle)
+                    {
+                        section.items.push(Setting::FileIconThemes);
+                    }
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
@@ -253,18 +258,16 @@ impl SettingsPage {
                 } else {
                     window.push(Setting::AppMenuButton);
                 }
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut tabs_icons =
+                    vec![Setting::TabBarMode, Setting::TabStyle, Setting::IconStyle];
+                #[cfg(not(target_arch = "wasm32"))]
+                if macos {
+                    tabs_icons.push(Setting::FileIcons);
+                }
                 vec![
                     group(t!("settings-section-interface"), window),
-                    group(
-                        t!("settings-section-tabs-icons"),
-                        vec![
-                            Setting::TabBarMode,
-                            Setting::TabStyle,
-                            Setting::IconStyle,
-                            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-                            Setting::FileIcons,
-                        ],
-                    ),
+                    group(t!("settings-section-tabs-icons"), tabs_icons),
                     group(
                         t!("settings-section-status-bar"),
                         vec![
@@ -757,5 +760,24 @@ mod tests {
         }
         assert_eq!(Setting::SyncProfileForm.page(), None);
         assert_eq!(Setting::SyncFormEnabled.page(), None);
+    }
+
+    #[test]
+    fn file_icons_setting_is_only_shown_on_macos() {
+        let macos_items: Vec<Setting> = SettingsPage::Interface
+            .sections_for_platform(true)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        let other_items: Vec<Setting> = SettingsPage::Interface
+            .sections_for_platform(false)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert_eq!(
+            macos_items.contains(&Setting::FileIcons),
+            cfg!(not(target_arch = "wasm32"))
+        );
+        assert!(!other_items.contains(&Setting::FileIcons));
     }
 }

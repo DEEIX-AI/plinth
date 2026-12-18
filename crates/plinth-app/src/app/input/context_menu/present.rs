@@ -460,7 +460,7 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FileIconThemes => (0..plinth_config::FileIcons::ALL.len()
+            MenuTarget::FileIconThemes => (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
                 + self.icon_pack_count())
                 .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
                 .collect(),

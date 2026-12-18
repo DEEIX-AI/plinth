@@ -106,6 +106,19 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn settings_file_icons_are_hidden_and_ignored_outside_macos() {
+    use plinth_config::FileIcons;
+    let mut settings = blank_app(false);
+    settings.settings_show_page(SettingsPage::Interface);
+    settings.measure_fonts();
+    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+    assert!(settings.settings_layout().row(Setting::FileIcons).is_none());
+    settings.config.ui_file_icons = Some(FileIcons::System);
+    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
@@ -1924,7 +1937,7 @@ templates = "templates"
     settings.settings_scroll_setting_into_view(item);
     paint_once(settings);
     settings.settings_open_menu(item);
-    let index = plinth_config::FileIcons::ALL.len();
+    let index = crate::app::file_icons::BUILTIN_FILE_ICONS.len();
     assert!(menu_commands(settings).contains(&(MenuCommand::FileIconTheme(index), true)));
     settings.run_menu_command(MenuCommand::FileIconTheme(index));
     assert_eq!(settings.settings_popup_label(item), "Ink");

@@ -102,7 +102,8 @@ pub(crate) enum BackdropLayer {
 
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {
-    /// 本窗口按类型缓存的文件和目录图标。
+    /// 本窗口按类型缓存的 macOS 系统文件和目录图标。
+    #[cfg(target_os = "macos")]
     pub(in crate::app) system_icons: super::file_icons::SystemIcons,
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<Renderer>,

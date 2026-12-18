@@ -358,9 +358,9 @@ impl App {
         })
     }
 
-    /// 仅在提供系统图标的桌面平台采用用户的文件图标选择。
+    /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。
     pub(crate) fn effective_file_icons(&self) -> plinth_config::FileIcons {
-        if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+        if cfg!(target_os = "macos") {
             self.config.ui_file_icons.unwrap_or_default()
         } else {
             plinth_config::FileIcons::Plinth

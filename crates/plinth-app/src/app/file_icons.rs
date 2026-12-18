@@ -12,12 +12,19 @@ use super::App;
 use crate::icons::FileGlyph;
 use crate::theme::Palette;
 
-#[cfg(target_os = "linux")]
-mod linux;
+#[cfg(any(target_os = "macos", test))]
 mod system;
+#[cfg(target_os = "macos")]
 pub(super) use system::SystemIcons;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 pub(crate) use system::unpremultiply;
+
+/// 当前平台可选的内置文件图标来源（仅 macOS 开放系统图标）。
+pub(crate) const BUILTIN_FILE_ICONS: &[FileIcons] = if cfg!(target_os = "macos") {
+    &FileIcons::ALL
+} else {
+    &[FileIcons::Plinth]
+};
 
 /// 原始文件名保留大小写与扩展名，不受侧栏隐藏 Markdown 后缀影响。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +84,10 @@ impl App {
         }
         let provider: Option<&dyn Provider> = match self.effective_file_icons() {
             FileIcons::Plinth => None,
+            #[cfg(target_os = "macos")]
             FileIcons::System => Some(&self.frame.system_icons),
+            #[cfg(not(target_os = "macos"))]
+            FileIcons::System => None,
         };
         Resolver {
             palette: &self.palette,
@@ -143,9 +153,9 @@ impl App {
                 .iter()
                 .position(|p| &p.key == key)
         {
-            return FileIcons::ALL.len() + index;
+            return BUILTIN_FILE_ICONS.len() + index;
         }
-        FileIcons::ALL
+        BUILTIN_FILE_ICONS
             .iter()
             .position(|v| *v == self.effective_file_icons())
             .unwrap_or_default()
@@ -153,14 +163,14 @@ impl App {
 
     pub(crate) fn file_icon_label(&self, index: usize) -> &str {
         use plinth_i18n::t;
-        match FileIcons::ALL.get(index) {
+        match BUILTIN_FILE_ICONS.get(index) {
             Some(FileIcons::Plinth) => t!("settings-file-icons-plinth"),
             Some(FileIcons::System) => t!("settings-file-icons-system"),
             #[cfg(not(target_arch = "wasm32"))]
             None => self
                 .extensions
                 .icon_packs
-                .get(index - FileIcons::ALL.len())
+                .get(index - BUILTIN_FILE_ICONS.len())
                 .map_or("", |p| p.label.as_str()),
             #[cfg(target_arch = "wasm32")]
             None => "",
@@ -168,7 +178,7 @@ impl App {
     }
 
     pub(crate) fn choose_file_icons(&mut self, index: usize) {
-        if let Some(&builtin) = FileIcons::ALL.get(index) {
+        if let Some(&builtin) = BUILTIN_FILE_ICONS.get(index) {
             self.config.ui_file_icons = Some(builtin);
             self.config.ui_file_icon_theme = None;
         } else {
@@ -177,7 +187,10 @@ impl App {
                 if !self.extensions_enabled() {
                     return;
                 }
-                let Some(pack) = self.extensions.icon_packs.get(index - FileIcons::ALL.len())
+                let Some(pack) = self
+                    .extensions
+                    .icon_packs
+                    .get(index - BUILTIN_FILE_ICONS.len())
                 else {
                     return;
                 };

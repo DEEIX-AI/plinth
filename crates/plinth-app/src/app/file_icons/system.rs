@@ -1,6 +1,7 @@
-//! 按类型缓存文件图标。远端路径、未保存文稿和本地文件使用同一个查询，系统只收到扩展名。
+//! 按类型缓存 macOS 系统文件图标。远端路径、未保存文稿和本地文件使用同一个查询，系统只收到扩展名。
 
 use std::borrow::Cow;
+#[cfg(target_os = "macos")]
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -8,12 +9,14 @@ use std::rc::Rc;
 
 use plinth_preview::image::Pixels;
 
+#[cfg(target_os = "macos")]
 use super::{IconTarget, Provider};
 
 /// 目录使用扩展名中不可能出现的键；空串代表没有扩展名的普通文件。
 const FOLDER: &str = "/";
 const CAPACITY: usize = 128;
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn key(name: Option<&str>) -> Cow<'_, str> {
     let Some(name) = name else {
         return Cow::Borrowed(FOLDER);
@@ -53,26 +56,21 @@ impl Entries {
 }
 
 /// 窗口关闭时释放位图。找不到图标时同样记住结果，避免每一帧都重新查询。
+#[cfg(target_os = "macos")]
 pub(in crate::app) struct SystemIcons {
-    #[cfg(any(windows, target_os = "linux"))]
-    proxy: Option<crate::plinth::WindowProxy>,
     entries: RefCell<Entries>,
-    #[cfg(any(windows, target_os = "linux"))]
-    worker: std::cell::OnceCell<Option<std::sync::mpsc::SyncSender<String>>>,
 }
 
+#[cfg(target_os = "macos")]
 impl SystemIcons {
-    pub(in crate::app) fn new(_proxy: Option<&crate::plinth::WindowProxy>) -> Self {
+    pub(in crate::app) fn new() -> Self {
         Self {
-            #[cfg(any(windows, target_os = "linux"))]
-            proxy: _proxy.cloned(),
             entries: RefCell::default(),
-            #[cfg(any(windows, target_os = "linux"))]
-            worker: std::cell::OnceCell::new(),
         }
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Provider for SystemIcons {
     fn lookup(&self, target: IconTarget<'_>, _dark: bool) -> Option<Rc<Pixels>> {
         let key = key(match target {
@@ -82,17 +80,9 @@ impl Provider for SystemIcons {
         if let Some(icon) = self.entries.borrow().icons.get(key.as_ref()) {
             return icon.clone();
         }
-        #[cfg(target_os = "macos")]
         let icon = objc2::MainThreadMarker::new()
             .and_then(|_| crate::macos::file_icon((key != FOLDER).then_some(&key)))
             .map(Rc::new);
-        #[cfg(not(target_os = "macos"))]
-        let icon = None;
-        #[cfg(any(windows, target_os = "linux"))]
-        if let Some(sender) = self.worker.get_or_init(|| Self::start(self.proxy.clone()?)) {
-            // 已入队的类型先缓存为空，下一帧不重复排队。队列满时稍后再试。
-            sender.try_send(key.to_string()).ok()?;
-        }
         self.entries
             .borrow_mut()
             .insert(key.into_owned(), icon.clone());
@@ -100,44 +90,8 @@ impl Provider for SystemIcons {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
-impl SystemIcons {
-    /// Shell 查询和 Linux 主题资源的查找、解码都在后台串行进行。
-    fn start(proxy: crate::plinth::WindowProxy) -> Option<std::sync::mpsc::SyncSender<String>> {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<String>(CAPACITY);
-        std::thread::Builder::new()
-            .name("file-icons".into())
-            .spawn(move || {
-                for key in rx {
-                    let ext = (key != FOLDER).then_some(key.as_str());
-                    #[cfg(windows)]
-                    let icon = crate::windows::file_icon(ext);
-                    #[cfg(target_os = "linux")]
-                    let icon = linux::file_icon(ext);
-                    if proxy
-                        .send_event(crate::app::UserEvent::FileIconReady(key, icon))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .ok()?;
-        Some(tx)
-    }
-
-    pub(in crate::app) fn finish(&self, key: String, icon: Option<Pixels>) {
-        if let Some(slot) = self.entries.borrow_mut().icons.get_mut(&key) {
-            *slot = icon.map(Rc::new);
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-use super::linux;
-
 /// 系统位图使用预乘 alpha，渲染器使用非预乘的 RGBA8。
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn unpremultiply(rgba: &mut [u8]) {
     for pixel in rgba.as_chunks_mut::<4>().0 {
         let a = u16::from(pixel[3]);

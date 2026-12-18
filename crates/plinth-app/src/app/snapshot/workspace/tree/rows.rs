@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+#[cfg(target_os = "macos")]
 #[test]
 fn system_file_icons_align_with_rename_and_keep_disclosure_targets() {
     use plinth_config::FileIcons;
