@@ -5,6 +5,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::path::Path;
+#[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
