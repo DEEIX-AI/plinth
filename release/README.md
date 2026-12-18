@@ -87,7 +87,7 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 | `.github/workflows/ci.yml` | Manual (`workflow_dispatch`) multi-platform CI check suite |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, Apple signing setup |
-| `release/linux/` | `package.sh` (AppImage, deb, rpm), desktop entry, AppRun |
+| `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates, `scoop.mjs` |
 | `release/common/` | Shared scripts: `version.mjs`, `config.mjs`, `check-release.mjs`, `update-signing.mjs`, `collect-assets.mjs`, `publish.mjs` |
 
@@ -118,7 +118,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 ## Artifacts & Failure Recovery
 
-- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.AppImage`, `linux-x64.deb`, `linux-x64.rpm`, `windows-x64-setup.exe`, `windows-x64.msi`, `windows-x64-portable.zip`, plus four `appcast-*.xml` files and `SHA256SUMS`.
+- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`.
 - **Transient runner/upload failure**: `gh run rerun <run-id> -R Loosand/plinth --failed`.
 - **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R Loosand/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and push a fresh tag rather than moving an already-built tag.

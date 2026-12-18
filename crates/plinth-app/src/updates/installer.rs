@@ -19,8 +19,12 @@ use super::{Item, Prepared, download, verify};
 
 /// appcast 中本平台更新包的系统名称。
 pub const OS: &str = "windows";
-/// Windows 的更新清单；每种安装包各有一项。
-pub const FEED_FILE: &str = "appcast-windows.xml";
+/// Windows 的更新清单；每种安装包各有一项。x86_64 沿用 `appcast-windows.xml`，不中断旧版自动更新。
+pub const FEED_FILE: &str = if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    "appcast-windows-arm64.xml"
+} else {
+    "appcast-windows.xml"
+};
 
 /// 安装包在主程序旁写入的安装类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

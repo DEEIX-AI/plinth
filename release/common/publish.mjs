@@ -1,4 +1,4 @@
-// Assemble all four verified targets, write SHA256SUMS, upload once into a draft release, and
+// Assemble all six verified targets, write SHA256SUMS, upload once into a draft release, and
 // publish it unless `--draft` is requested.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -135,7 +135,7 @@ export function syncBetaChannel({ gh, repository, directory, version, betaBranch
     .filter((asset) => asset.feed)
     .map((asset) => ({ name: asset.name, path: join(directory, asset.name) }));
 
-  // Commit the four active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
+  // Commit the active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
   const entries = feeds.map(({ name, path }) => {
     const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
       content: readFileSync(path).toString("base64"),
@@ -285,7 +285,9 @@ export function releaseNotes(version, {
   const arm = links("macos-arm64");
   const intel = links("macos-x64");
   const linux = links("linux-x64");
+  const linuxArm = links("linux-arm64");
   const windows = links("windows-x64");
+  const windowsArm = links("windows-arm64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
   let licenseSection = "";
@@ -304,9 +306,13 @@ export function releaseNotes(version, {
 | macOS · Apple silicon | ${arm.dmg} |
 | macOS · Intel | ${intel.dmg} |
 | Linux · x86_64 | ${linux.appimage}, ${linux.deb}, ${linux.rpm} |
-${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}| Windows · x86_64 | ${windows.nsis} |
+| Linux · ARM64 | ${linuxArm.appimage}, ${linuxArm.deb}, ${linuxArm.rpm} |
+${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}${linuxArm.arch ? `| Arch Linux · ARM64 | ${linuxArm.arch} |\n` : ""}| Windows · x86_64 | ${windows.nsis} |
 | Windows · x86_64 · MSI | ${windows.msi} |
 | Windows · x86_64 · Portable | ${windows.portable} |
+| Windows · ARM64 | ${windowsArm.nsis} |
+| Windows · ARM64 · MSI | ${windowsArm.msi} |
+| Windows · ARM64 · Portable | ${windowsArm.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
 ${licenseSection}

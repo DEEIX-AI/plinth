@@ -28,7 +28,7 @@
   <!-- UUIDv5(DNS, io.github.loosand.plinth); keep this product family stable across releases. -->
   <Product Id="*" Name="Plinth" Language="1033" Version="$(var.Version)" Manufacturer="Plinth"
            UpgradeCode="613AD7CC-CBDD-5750-8C4F-4BEA3E98D506">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize"/>
     <!-- The old family also belongs to Winc (#312). Never remove it or inherit its features
          wholesale. MSI compares only the first three version fields, including for betas. -->

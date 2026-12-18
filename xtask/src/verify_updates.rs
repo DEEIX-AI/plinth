@@ -9,44 +9,56 @@ const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     LinuxX64,
+    LinuxArm64,
     WindowsX64,
+    WindowsArm64,
 }
 
 impl Platform {
     fn parse(s: &str) -> Result<Self, String> {
         match s {
             "linux-x64" => Ok(Self::LinuxX64),
+            "linux-arm64" => Ok(Self::LinuxArm64),
             "windows-x64" => Ok(Self::WindowsX64),
+            "windows-arm64" => Ok(Self::WindowsArm64),
             other => Err(format!("不支持的更新校验平台：{other}")),
         }
     }
 
     fn os(self) -> &'static str {
         match self {
-            Self::LinuxX64 => "linux",
-            Self::WindowsX64 => "windows",
+            Self::LinuxX64 | Self::LinuxArm64 => "linux",
+            Self::WindowsX64 | Self::WindowsArm64 => "windows",
         }
     }
 
     fn feed_file(self) -> &'static str {
         match self {
             Self::LinuxX64 => "appcast-linux.xml",
+            Self::LinuxArm64 => "appcast-linux-arm64.xml",
             Self::WindowsX64 => "appcast-windows.xml",
+            Self::WindowsArm64 => "appcast-windows-arm64.xml",
         }
     }
 
     fn arch(self) -> &'static str {
         match self {
             Self::LinuxX64 | Self::WindowsX64 => "x86_64",
+            Self::LinuxArm64 | Self::WindowsArm64 => "aarch64",
         }
     }
 
     fn packages(self) -> &'static [(Option<&'static str>, &'static str, &'static str)] {
         match self {
             Self::LinuxX64 => &[(None, "appimage", "linux-x64.AppImage")],
+            Self::LinuxArm64 => &[(None, "appimage", "linux-arm64.AppImage")],
             Self::WindowsX64 => &[
                 (Some("nsis"), "nsis", "windows-x64-setup.exe"),
                 (Some("msi"), "msi", "windows-x64.msi"),
+            ],
+            Self::WindowsArm64 => &[
+                (Some("nsis"), "nsis", "windows-arm64-setup.exe"),
+                (Some("msi"), "msi", "windows-arm64.msi"),
             ],
         }
     }
@@ -74,7 +86,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             other => return Err(format!("verify-updates 不认识参数 {other}")),
         }
     }
-    let platform = platform.ok_or("verify-updates 需要 --platform <linux-x64|windows-x64>")?;
+    let platform = platform.ok_or(
+        "verify-updates 需要 --platform <linux-x64|linux-arm64|windows-x64|windows-arm64>",
+    )?;
     let bundle = bundle.ok_or("verify-updates 需要 --bundle <目录>")?;
     let encoded = std::env::var("PLINTH_UPDATE_PUBLIC_KEY")
         .map_err(|_| "未设置环境变量 PLINTH_UPDATE_PUBLIC_KEY".to_owned())?;
@@ -331,6 +345,67 @@ mod tests {
         )
         .unwrap();
         verify_bundle(Platform::WindowsX64, &dir, &pub_b64, ver).unwrap();
+
+        let arm_appimage = b"fake-arm64-appimage";
+        std::fs::write(
+            dir.join(format!("appimage/Plinth-{ver}-linux-arm64.AppImage")),
+            arm_appimage,
+        )
+        .unwrap();
+        let linux_arm_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+             <rss version=\"2.0\" xmlns:sparkle=\"{SPARKLE}\"><channel><title>plinth</title>\
+             <item><title>{ver}</title><sparkle:version>{ver}</sparkle:version>\
+             <sparkle:shortVersionString>{ver}</sparkle:shortVersionString>\
+             <enclosure url=\"https://example.com/la\" length=\"{}\" \
+             type=\"application/octet-stream\" sparkle:os=\"linux\" arch=\"aarch64\" \
+             sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
+            arm_appimage.len(),
+            encode_base64(&key.sign(arm_appimage).to_bytes())
+        );
+        std::fs::write(
+            dir.join("updates/appcast-linux-arm64.xml"),
+            sign_feed(&linux_arm_xml, &key),
+        )
+        .unwrap();
+        verify_bundle(Platform::LinuxArm64, &dir, &pub_b64, ver).unwrap();
+
+        let arm_nsis = b"fake-arm64-nsis";
+        let arm_msi = b"fake-arm64-msi";
+        std::fs::write(
+            dir.join(format!("nsis/Plinth-{ver}-windows-arm64-setup.exe")),
+            arm_nsis,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("msi/Plinth-{ver}-windows-arm64.msi")),
+            arm_msi,
+        )
+        .unwrap();
+        let win_arm_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+             <rss version=\"2.0\" xmlns:sparkle=\"{SPARKLE}\"><channel><title>plinth</title>\
+             <item><title>{ver}</title><sparkle:version>{ver}</sparkle:version>\
+             <sparkle:shortVersionString>{ver}</sparkle:shortVersionString>\
+             <enclosure url=\"https://example.com/wn\" length=\"{}\" \
+             type=\"application/octet-stream\" sparkle:os=\"windows\" arch=\"aarch64\" \
+             installer=\"nsis\" sparkle:edSignature=\"{}\"/></item>\
+             <item><title>{ver}</title><sparkle:version>{ver}</sparkle:version>\
+             <sparkle:shortVersionString>{ver}</sparkle:shortVersionString>\
+             <enclosure url=\"https://example.com/wm\" length=\"{}\" \
+             type=\"application/octet-stream\" sparkle:os=\"windows\" arch=\"aarch64\" \
+             installer=\"msi\" sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
+            arm_nsis.len(),
+            encode_base64(&key.sign(arm_nsis).to_bytes()),
+            arm_msi.len(),
+            encode_base64(&key.sign(arm_msi).to_bytes()),
+        );
+        std::fs::write(
+            dir.join("updates/appcast-windows-arm64.xml"),
+            sign_feed(&win_arm_xml, &key),
+        )
+        .unwrap();
+        verify_bundle(Platform::WindowsArm64, &dir, &pub_b64, ver).unwrap();
 
         // 篡改载荷后校验必须失败。
         std::fs::write(

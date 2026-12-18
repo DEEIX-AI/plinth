@@ -3,7 +3,12 @@ param(
     [string]$Target = 'x86_64-pc-windows-msvc'
 )
 $ErrorActionPreference = 'Stop'
-if ($Target -ne 'x86_64-pc-windows-msvc') { throw "unsupported Windows target: $Target" }
+$targets = @{
+    'x86_64-pc-windows-msvc'  = @{ Platform = 'windows-x64'; WixArch = 'x64' }
+    'aarch64-pc-windows-msvc' = @{ Platform = 'windows-arm64'; WixArch = 'arm64' }
+}
+$targetInfo = $targets[$Target]
+if (-not $targetInfo) { throw "unsupported Windows target: $Target" }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -12,7 +17,7 @@ if ($config.version -ne $version) { throw 'build configuration does not match th
 $release = "$root/target/$Target/release"
 $bundle = "$release/bundle"
 $stage = "$bundle/stage"
-$stem = "Plinth-$version-windows-x64"
+$stem = "Plinth-$version-$($targetInfo.Platform)"
 New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($name in @('plinth.exe')) {
     if (-not (Test-Path "$release/$name")) { throw "missing $name" }
@@ -57,7 +62,7 @@ if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
 $license = (Get-Content "$root/LICENSE" -Raw).Replace('\', '\\').Replace('{', '\{').Replace('}', '\}').Replace("`r", '').Replace("`n", '\par ')
 [IO.File]::WriteAllText("$stage/license.rtf", "{\rtf1\ansi $license}")
 $msi = "$bundle/msi/$stem.msi"
-& "$wix/candle.exe" -nologo -arch x64 "-dVersion=$($config.msiVersion)" "-dSource=$stage" -out "$stage/installer.wixobj" "$root/release/windows/installer.wxs"
+& "$wix/candle.exe" -nologo -arch $targetInfo.WixArch "-dVersion=$($config.msiVersion)" "-dSource=$stage" -out "$stage/installer.wixobj" "$root/release/windows/installer.wxs"
 if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
 & "$wix/light.exe" -nologo -ext WixUIExtension -out $msi "$stage/installer.wixobj"
 if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }

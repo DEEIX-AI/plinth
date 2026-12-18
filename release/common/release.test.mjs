@@ -186,6 +186,11 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   const body = releaseNotes("0.2.0", { changelog: sample });
   assert.ok(body.indexOf("### ✨ Feature") < body.indexOf("### ⏬ Download"));
   assert.match(body, /Plinth-0\.2\.0-macos-arm64\.dmg/);
+  assert.match(body, /Plinth-0\.2\.0-linux-arm64\.AppImage/);
+  assert.match(body, /plinth-0\.2\.0-1-aarch64\.pkg\.tar\.zst/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64-setup\.exe/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64\.msi/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64-portable\.zip/);
   assert.match(body, /SHA256SUMS/);
   assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 
@@ -252,11 +257,14 @@ test("checked-in Scoop manifest passes validation", () => {
 
 test("parsePortableChecksum and updateScoopManifest validate and update version and digest", () => {
   const digest = "a".repeat(64);
+  const armDigest = "c".repeat(64);
   const checksums = [
     `${"b".repeat(64)}  Plinth-0.1.0-windows-x64.msi`,
     `${digest}  Plinth-0.1.0-windows-x64-portable.zip`,
+    `${armDigest}  Plinth-0.1.0-windows-arm64-portable.zip`,
   ].join("\n");
   assert.equal(parsePortableChecksum(checksums, "0.1.0"), digest);
+  assert.equal(parsePortableChecksum(checksums, "0.1.0", "arm64"), armDigest);
   assert.throws(() => parsePortableChecksum(checksums, "0.2.0"), /missing Plinth-0\.2\.0-windows-x64-portable\.zip/);
   assert.throws(() => parsePortableChecksum("not-a-hash  file.zip", "0.1.0"), /Invalid SHA256SUMS line/);
 
@@ -264,7 +272,7 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
   try {
     const manifestPath = join(dir, "plinth.json");
     writeFileSync(manifestPath, readFileSync(join(root, "bucket", "plinth.json"), "utf8"));
-    const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, manifestPath });
+    const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, arm64Sha256: armDigest, manifestPath });
     assert.equal(updated.version, "0.1.0");
     assert.equal(updated.license, "Proprietary");
     assert.equal(
@@ -272,6 +280,15 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
       "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-x64-portable.zip",
     );
     assert.equal(updated.architecture["64bit"].hash, digest);
+    assert.equal(
+      updated.architecture.arm64.url,
+      "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-arm64-portable.zip",
+    );
+    assert.equal(updated.architecture.arm64.hash, armDigest);
+    assert.equal(
+      updated.autoupdate.architecture.arm64.url,
+      "https://github.com/DEEIX-AI/plinth/releases/download/v$version/Plinth-$version-windows-arm64-portable.zip",
+    );
     validateScoopManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
 
     const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
@@ -300,28 +317,38 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
   assert.throws(() => wasmBindgenVersion('[[package]]\nname = "other"\nversion = "1.0.0"\n'), /wasm-bindgen/);
 
   const assets = [
-    { name: "Plinth-0.0.7-macos-arm64.dmg", size: 9500001 },
-    { name: "Plinth-0.0.7-macos-x64.dmg", size: 10500002 },
-    { name: "Plinth-0.0.7-linux-x64.AppImage", size: 9400003 },
-    { name: "Plinth-0.0.7-linux-x64.deb", size: 7000004 },
-    { name: "Plinth-0.0.7-linux-x64.rpm", size: 7000005 },
-    { name: "plinth-0.0.7-1-x86_64.pkg.tar.zst", size: 8900006 },
-    { name: "Plinth-0.0.7-windows-x64-setup.exe", size: 6300007 },
-    { name: "Plinth-0.0.7-windows-x64.msi", size: 8900008 },
-    { name: "Plinth-0.0.7-windows-x64-portable.zip", size: 8400009 },
-    { name: "SHA256SUMS", size: 1223 },
+    { name: "Plinth-0.1.0-macos-arm64.dmg", size: 9500001 },
+    { name: "Plinth-0.1.0-macos-x64.dmg", size: 10500002 },
+    { name: "Plinth-0.1.0-linux-x64.AppImage", size: 9400003 },
+    { name: "Plinth-0.1.0-linux-x64.deb", size: 7000004 },
+    { name: "Plinth-0.1.0-linux-x64.rpm", size: 7000005 },
+    { name: "plinth-0.1.0-1-x86_64.pkg.tar.zst", size: 8900006 },
+    { name: "Plinth-0.1.0-linux-arm64.AppImage", size: 9100003 },
+    { name: "Plinth-0.1.0-linux-arm64.deb", size: 6800004 },
+    { name: "Plinth-0.1.0-linux-arm64.rpm", size: 6800005 },
+    { name: "plinth-0.1.0-1-aarch64.pkg.tar.zst", size: 8600006 },
+    { name: "Plinth-0.1.0-windows-x64-setup.exe", size: 6300007 },
+    { name: "Plinth-0.1.0-windows-x64.msi", size: 8900008 },
+    { name: "Plinth-0.1.0-windows-x64-portable.zip", size: 8400009 },
+    { name: "Plinth-0.1.0-windows-arm64-setup.exe", size: 6100007 },
+    { name: "Plinth-0.1.0-windows-arm64.msi", size: 8700008 },
+    { name: "Plinth-0.1.0-windows-arm64-portable.zip", size: 8200009 },
+    { name: "SHA256SUMS", size: 2048 },
   ];
   const sizes = extractAssetSizes(assets);
   assert.equal(sizes["macos-arm64"], 9500001);
-  assert.equal(sizes.sha256, 1223);
-  assert.throws(() => extractAssetSizes(assets.slice(0, 9)), /Missing required release asset/);
+  assert.equal(sizes["linux-arch"], 8900006);
+  assert.equal(sizes["linux-arm64-arch"], 8600006);
+  assert.equal(sizes["windows-arm64-zip"], 8200009);
+  assert.equal(sizes.sha256, 2048);
+  assert.throws(() => extractAssetSizes(assets.slice(0, 16)), /Missing required release asset/);
 
   const sampleReleasesTs = [
     'const GITHUB_RAW_BASE = "https://example.invalid";',
-    'const FALLBACK_VERSION = "0.0.6";',
-    'const FALLBACK_PUBLISHED_AT = "2026-12-08T15:32:49Z";',
+    'const FALLBACK_VERSION = "0.0.8";',
+    'const FALLBACK_PUBLISHED_AT = "2026-12-12T16:19:39Z";',
     "",
-    "const FALLBACK_SIZES: Record<AssetKey, number> = {",
+    "const FALLBACK_SIZES: Partial<Record<AssetKey, number>> = {",
     '  "macos-arm64": 1,',
     "  sha256: 2,",
     "};",
@@ -330,17 +357,19 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
   ].join("\n");
 
   const updated = updateReleasesTs(sampleReleasesTs, {
-    version: "0.0.7",
-    publishedAt: "2026-12-10T01:02:03Z",
+    version: "0.1.0",
+    publishedAt: "2026-12-20T01:02:03Z",
     sizes,
   });
-  assert.match(updated, /const FALLBACK_VERSION = "0\.0\.7";/);
-  assert.match(updated, /const FALLBACK_PUBLISHED_AT = "2026-12-10T01:02:03Z";/);
+  assert.match(updated, /const FALLBACK_VERSION = "0\.1\.0";/);
+  assert.match(updated, /const FALLBACK_PUBLISHED_AT = "2026-12-20T01:02:03Z";/);
+  assert.match(updated, /"linux-arm64-appimage": 9100003,/);
   assert.match(updated, /"windows-zip": 8400009,/);
-  assert.match(updated, /sha256: 1223,/);
+  assert.match(updated, /"windows-arm64-zip": 8200009,/);
+  assert.match(updated, /sha256: 2048,/);
   assert.match(updated, /export function keepFooter\(\) \{\}/);
   assert.throws(
-    () => updateReleasesTs("export const empty = true;", { version: "0.0.7", publishedAt: "2026-12-10T00:00:00Z", sizes }),
+    () => updateReleasesTs("export const empty = true;", { version: "0.1.0", publishedAt: "2026-12-20T00:00:00Z", sizes }),
     /FALLBACK_VERSION/,
   );
 });
@@ -376,6 +405,28 @@ test("Plinth keeps an independent MSI family and only detects the shared legacy 
   assert.match(rows[0], /\bOnlyDetect="yes"/);
   assert.match(rows[0], /\bMigrateFeatures="no"/);
   assert.doesNotMatch(rows[0], /\bProperty="WIX_UPGRADE_DETECTED"/);
+  assert.doesNotMatch(
+    source,
+    /<Package\b[^>]*\bPlatform="x64"/,
+    "installer.wxs must not hardcode Platform=x64 so candle -arch controls x64 vs arm64",
+  );
+});
+
+test("Linux glibc baseline is pinned to 2.28 for x86_64 and aarch64", () => {
+  const env = readFileSync(join(root, "release/linux/baseline.env"), "utf8");
+  assert.match(env, /^GLIBC_FLOOR=2\.28$/m);
+  assert.match(env, /^BASELINE_IMAGE_x86_64=quay\.io\/pypa\/manylinux_2_28_x86_64@sha256:[0-9a-f]{64}$/m);
+  assert.match(env, /^BASELINE_IMAGE_aarch64=quay\.io\/pypa\/manylinux_2_28_aarch64@sha256:[0-9a-f]{64}$/m);
+
+  const pkgbuild = readFileSync(join(root, "release/linux/arch/PKGBUILD"), "utf8");
+  assert.match(pkgbuild, /^arch=\('x86_64' 'aarch64'\)$/m);
+  assert.match(pkgbuild, /glibc>=2\.28/);
+
+  const spec = readFileSync(join(root, "release/linux/rpm/plinth.spec"), "utf8");
+  assert.match(spec, /^ExclusiveArch:\s+x86_64 aarch64$/m);
+
+  const debScript = readFileSync(join(root, "release/linux/package.sh"), "utf8");
+  assert.match(debScript, /libc6 \(>= \$GLIBC_FLOOR\)/);
 });
 
 test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
@@ -456,7 +507,8 @@ test("sync only writes the current beta branch and leaves the legacy beta releas
     calls.push(args[3]);
     if (args[3].endsWith("/trees")) {
       const entries = JSON.parse(input).tree;
-      assert.equal(entries.length, 4);
+      assert.equal(entries.length, releasePlatforms.length);
+      assert.equal(entries.length, 6);
       assert.ok(entries.every(item => item.path.startsWith("beta/appcast-")));
     }
     return JSON.stringify({ sha: "test-sha" });
@@ -494,6 +546,8 @@ test("publication rejects unsigned bytes, wrong keys, substituted feeds and dama
       copyFileSync(join(directory, spec.directory, spec.name), join(directory, spec.name));
     }
     const feed = signUpdates({ platform, version, bundle: directory, key: privateKey });
+    const expectedArch = { "macos-arm64": "arm64", "linux-arm64": "aarch64", "windows-arm64": "aarch64" }[platform] ?? "x86_64";
+    assert.match(feed, new RegExp(`arch="${expectedArch}"`), `${platform} appcast must declare arch=${expectedArch}`);
     const path = join(directory, specs.find(spec => spec.feed).name);
     const verify = () => verifyStagedUpdates({ platform, version, key, directory });
     writeFileSync(path, feed);

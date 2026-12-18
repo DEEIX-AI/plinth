@@ -14,10 +14,17 @@ const ASSET_MATCHERS = [
   ["linux-appimage", (name) => name.endsWith("-linux-x64.AppImage")],
   ["linux-deb", (name) => name.endsWith("-linux-x64.deb")],
   ["linux-rpm", (name) => name.endsWith("-linux-x64.rpm")],
-  ["linux-arch", (name) => name.endsWith(".pkg.tar.zst")],
+  ["linux-arch", (name) => name.endsWith("-x86_64.pkg.tar.zst")],
+  ["linux-arm64-appimage", (name) => name.endsWith("-linux-arm64.AppImage")],
+  ["linux-arm64-deb", (name) => name.endsWith("-linux-arm64.deb")],
+  ["linux-arm64-rpm", (name) => name.endsWith("-linux-arm64.rpm")],
+  ["linux-arm64-arch", (name) => name.endsWith("-aarch64.pkg.tar.zst")],
   ["windows-exe", (name) => name.endsWith("-windows-x64-setup.exe")],
   ["windows-msi", (name) => name.endsWith("-windows-x64.msi")],
   ["windows-zip", (name) => name.endsWith("-windows-x64-portable.zip")],
+  ["windows-arm64-exe", (name) => name.endsWith("-windows-arm64-setup.exe")],
+  ["windows-arm64-msi", (name) => name.endsWith("-windows-arm64.msi")],
+  ["windows-arm64-zip", (name) => name.endsWith("-windows-arm64-portable.zip")],
   ["sha256", (name) => name === "SHA256SUMS"],
 ];
 
@@ -67,7 +74,7 @@ function formatFallbackSizes(sizes) {
     const prop = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? key : `"${key}"`;
     return `  ${prop}: ${sizes[key]},`;
   });
-  return `const FALLBACK_SIZES: Record<AssetKey, number> = {\n${lines.join("\n")}\n};`;
+  return `const FALLBACK_SIZES: Partial<Record<AssetKey, number>> = {\n${lines.join("\n")}\n};`;
 }
 
 export function updateReleasesTs(source, { version, publishedAt, sizes }) {
@@ -92,7 +99,7 @@ export function updateReleasesTs(source, { version, publishedAt, sizes }) {
   );
   updated = replaceSingle(
     updated,
-    /^const FALLBACK_SIZES: Record<AssetKey, number> = \{[\s\S]*?\n\};$/m,
+    /^const FALLBACK_SIZES: (?:Partial<Record<AssetKey, number>>|Record<AssetKey, number>) = \{[\s\S]*?\n\};$/m,
     formatFallbackSizes(sizes),
     "FALLBACK_SIZES",
   );

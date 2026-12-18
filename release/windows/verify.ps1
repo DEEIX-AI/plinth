@@ -1,5 +1,10 @@
 param([string]$Target = 'x86_64-pc-windows-msvc')
 $ErrorActionPreference = 'Stop'
+$platform = switch ($Target) {
+    'x86_64-pc-windows-msvc'  { 'windows-x64' }
+    'aarch64-pc-windows-msvc' { 'windows-arm64' }
+    default { throw "unsupported Windows target: $Target" }
+}
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -19,7 +24,7 @@ foreach ($kind in @('nsis', 'msi')) {
     $directory = Join-Path $work "$kind installation with spaces"
     $suffix = if ($kind -eq 'nsis') { '-setup.exe' } else { '.msi' }
     # msiexec cannot open a package path written with forward slashes (error 1619).
-    $setup = (Resolve-Path "$bundle/$kind/Plinth-$version-windows-x64$suffix").Path
+    $setup = (Resolve-Path "$bundle/$kind/Plinth-$version-$platform$suffix").Path
     $classes = if ($kind -eq 'nsis') { 'HKCU:\Software\Classes' } else { 'HKLM:\Software\Classes' }
     # An earlier NSIS version listed plinth in each type's OpenWithProgids; installing must remove it.
     # `New-Item -Force` also creates missing parent keys, but it would recreate an existing key and
@@ -171,9 +176,9 @@ foreach ($kind in @('nsis', 'msi')) {
     }
     if (Test-Path -LiteralPath "$classes\plinth") { throw "${kind}: uninstall left the URL scheme behind" }
     if (Test-Path -LiteralPath (Join-Path $menu 'Plinth.lnk')) { throw "${kind}: uninstall left the Start menu shortcut behind" }
-    if ($kind -eq 'msi') {
+    if ($kind -eq 'msi' -and $Target -eq 'x86_64-pc-windows-msvc') {
         & "$PSScriptRoot/verify-msi-migration.ps1" -Setup $setup -Work $work -Directory $directory
     }
 }
-Expand-Archive "$bundle/portable/Plinth-$version-windows-x64-portable.zip" "$work/portable" -Force
+Expand-Archive "$bundle/portable/Plinth-$version-$platform-portable.zip" "$work/portable" -Force
 if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }

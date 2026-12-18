@@ -14,7 +14,7 @@ function appcastXml(platform, version, packages, payload) {
   for (const spec of packages) {
     const { signature, length } = payload(spec);
     const os = platform.startsWith("macos") ? "macos" : platform.split("-")[0];
-    const arch = platform === "macos-arm64" ? "arm64" : "x86_64";
+    const arch = { "macos-arm64": "arm64", "linux-arm64": "aarch64", "windows-arm64": "aarch64" }[platform] ?? "x86_64";
     const installer = os === "windows" ? ` installer="${spec.directory}"` : "";
     const url = releaseAssetUrl(version, spec.name);
     items.push(`    <item>\n      <title>${escape(version)}</title>\n      <sparkle:version>${escape(version)}</sparkle:version>\n      <sparkle:shortVersionString>${escape(version)}</sparkle:shortVersionString>\n${os === "macos" ? "      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>\n" : ""}      <enclosure url="${escape(url)}" length="${length}" type="application/octet-stream" sparkle:os="${os}" arch="${arch}"${installer} sparkle:edSignature="${signature}"/>\n    </item>\n`);
