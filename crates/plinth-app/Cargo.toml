@@ -38,6 +38,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sha2.workspace = true
+ed25519-dalek.workspace = true
 plinth-plugin.workspace = true
 plinth-lsp.workspace = true
 arboard.workspace = true
@@ -116,11 +117,8 @@ windows-sys = { workspace = true, features = [
 
 # 其他平台上读剪贴板中的图片：arboard 把图片解码成 RGBA 像素，再由 plinth-editor 编码为 PNG。
 # macOS 上直接取系统剪贴板中的 PNG（TIFF 由系统转换），不开该项，不带进图片编解码库。
-# 应用内更新（以 AppImage 运行或由安装包安装时，见 updates.rs）：核对更新包的 Ed25519 签名（与
-# macOS 的 Sparkle 同一把密钥），读 appcast。网络请求交给系统的 curl、wget，不带 TLS 实现。
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 arboard = { workspace = true, features = ["image-data"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 plinth-config = { workspace = true, features = ["test-support"] }
