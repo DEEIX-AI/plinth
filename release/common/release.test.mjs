@@ -293,6 +293,40 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
 
     const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
     assert.equal(legacy.license, "Apache-2.0");
+    assert.equal(legacy.architecture.arm64, undefined);
+    assert.equal(legacy.autoupdate.architecture.arm64, undefined);
+
+    // CLI `--checksums` requires arm64 on >= 0.1.0, allows omitting it on < 0.1.0, and rejects mixing with --arm64-sha256.
+    const scoopCli = join(root, "release", "windows", "scoop.mjs");
+    const checksums010 = join(dir, "SHA256SUMS-0.1.0");
+    writeFileSync(checksums010, `${checksums}\n`);
+    execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010, "--manifest", manifestPath]);
+    const fromChecksums = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.equal(fromChecksums.architecture["64bit"].hash, digest);
+    assert.equal(fromChecksums.architecture.arm64.hash, armDigest);
+
+    const checksums010MissingArm = join(dir, "SHA256SUMS-0.1.0-no-arm");
+    writeFileSync(checksums010MissingArm, `${digest}  Plinth-0.1.0-windows-x64-portable.zip\n`);
+    assert.throws(
+      () => execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010MissingArm, "--manifest", manifestPath], { stdio: "pipe" }),
+      /missing Plinth-0\.1\.0-windows-arm64-portable\.zip/,
+    );
+
+    assert.throws(
+      () => execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010, "--arm64-sha256", armDigest, "--manifest", manifestPath], { stdio: "pipe" }),
+      /Do not combine --arm64-sha256 with --checksums/,
+    );
+
+    const checksums008 = join(dir, "SHA256SUMS-0.0.8");
+    writeFileSync(checksums008, `${digest}  Plinth-0.0.8-windows-x64-portable.zip\n`);
+    execFileSync(process.execPath, [scoopCli, "--version", "0.0.8", "--checksums", checksums008, "--manifest", manifestPath]);
+    const legacyFromChecksums = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.equal(legacyFromChecksums.architecture.arm64, undefined);
+
+    const packagePs1 = readFileSync(join(root, "release", "windows", "package.ps1"), "utf8");
+    const installerNsi = readFileSync(join(root, "release", "windows", "installer.nsi"), "utf8");
+    assert.match(packagePs1, /\/DTARGET=\$Target/);
+    assert.match(installerNsi, /-Target "\$\{TARGET\}" -FilePath "%1"/);
 
     assert.throws(
       () => updateScoopManifest({ version: "0.1.0-beta.1", sha256: digest, manifestPath }),

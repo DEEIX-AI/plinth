@@ -18,7 +18,10 @@ VIAddVersionKey /LANG=1033 "FileDescription" "Plinth installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Plinth Contributors"
 !ifdef SIGN_SCRIPT
-  !uninstfinalize 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${SIGN_SCRIPT}" -FilePath "%1"' = 0
+  !ifndef TARGET
+    !define TARGET "x86_64-pc-windows-msvc"
+  !endif
+  !uninstfinalize 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${SIGN_SCRIPT}" -Target "${TARGET}" -FilePath "%1"' = 0
 !endif
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME

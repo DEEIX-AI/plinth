@@ -17,9 +17,8 @@ export function portableAssetUrl(version, arch = "x64") {
   return `${REPO_URL}/releases/download/v${version}/${portableAssetName(version, arch)}`;
 }
 
-export function parsePortableChecksum(checksumsText, version, arch = "x64") {
-  const target = portableAssetName(version, arch);
-  const matches = [];
+function parseChecksumsMap(checksumsText) {
+  const entries = new Map();
   for (const rawLine of String(checksumsText).split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -27,10 +26,16 @@ export function parsePortableChecksum(checksumsText, version, arch = "x64") {
     if (!match) {
       throw new Error(`Invalid SHA256SUMS line: ${rawLine}`);
     }
-    if (match[2] === target) {
-      matches.push(match[1]);
-    }
+    const existing = entries.get(match[2]) ?? [];
+    existing.push(match[1]);
+    entries.set(match[2], existing);
   }
+  return entries;
+}
+
+export function parsePortableChecksum(checksumsText, version, arch = "x64") {
+  const target = portableAssetName(version, arch);
+  const matches = parseChecksumsMap(checksumsText).get(target) ?? [];
   if (matches.length === 0) {
     throw new Error(`SHA256SUMS is missing ${target}`);
   }
@@ -181,12 +186,17 @@ function main() {
   if ((sha256Arg && checksumsPath) || (!sha256Arg && !checksumsPath)) {
     throw new Error("Provide exactly one of --sha256 or --checksums");
   }
+  if (arm64Sha256Arg && checksumsPath) {
+    throw new Error("Do not combine --arm64-sha256 with --checksums");
+  }
   let sha256 = sha256Arg;
   let arm64Sha256 = arm64Sha256Arg;
   if (checksumsPath) {
     const checksumsText = readFileSync(checksumsPath, "utf8");
     sha256 = parsePortableChecksum(checksumsText, version, "x64");
-    if (checksumsText.includes(portableAssetName(version, "arm64"))) {
+    const entries = parseChecksumsMap(checksumsText);
+    const arm64Required = compareSemver(version, "0.1.0") >= 0;
+    if (arm64Required || entries.has(portableAssetName(version, "arm64"))) {
       arm64Sha256 = parsePortableChecksum(checksumsText, version, "arm64");
     }
   }
