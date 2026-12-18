@@ -316,26 +316,41 @@ fn cleanup_skips_images_in_shared_attachment_directories() {
     let base = sample_folder("ws-cleanup-shared-assets");
     let ws_a = base.join("ws-a");
     let ws_b = base.join("ws-b");
+    let ws_c = base.join("ws-c");
     std::fs::create_dir_all(ws_a.join("shared-assets")).unwrap();
+    std::fs::create_dir_all(ws_a.join("prefixed-assets")).unwrap();
     std::fs::create_dir_all(ws_a.join("global-assets")).unwrap();
     std::fs::create_dir_all(ws_a.join("local")).unwrap();
     std::fs::create_dir_all(&ws_b).unwrap();
+    std::fs::create_dir_all(ws_c.join(".plinth")).unwrap();
 
     std::fs::write(ws_a.join("note.md"), "# Workspace A\n").unwrap();
     std::fs::write(ws_a.join("shared-assets/from-b.png"), b"shared").unwrap();
+    std::fs::write(ws_a.join("prefixed-assets/from-c.png"), b"prefixed").unwrap();
     std::fs::write(ws_a.join("global-assets/global.png"), b"global").unwrap();
     std::fs::write(ws_a.join("local/orphan.png"), b"orphan").unwrap();
 
-    // Workspace B points its project attachment directory into Workspace A's shared-assets.
+    // Workspace B points directly into Workspace A's shared-assets; Workspace C uses a mid-component
+    // `${filename}` prefix template AND has no `.plinth/.gitignore` yet (scanning must stay read-only).
     plinth_config::Config::save_project_image_folder(&ws_b, Some("../ws-a/shared-assets")).unwrap();
+    std::fs::write(
+        ws_c.join(".plinth/config.json"),
+        r#"{ "markdown": { "imageFolder": "../ws-a/prefixed-assets/note-${filename}" } }"#,
+    )
+    .unwrap();
 
     let mut app = blank_app(false);
     app.state.recent.push(ws_b.clone());
+    app.state.recent.push(ws_c.clone());
     app.config.markdown_image_folder = Some(ws_a.join("global-assets").to_string_lossy().into());
     app.open_path(&ws_a);
 
     let (scope, unused) = app.find_unused_images().unwrap();
     assert_eq!(unused, [scope.join("local/orphan.png")]);
+    assert!(
+        !ws_c.join(".plinth/.gitignore").exists(),
+        "readonly unused-image scan must not write .gitignore into other workspaces"
+    );
 
     let _ = std::fs::remove_dir_all(&base);
 }

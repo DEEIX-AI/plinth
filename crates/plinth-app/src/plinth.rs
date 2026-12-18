@@ -209,6 +209,15 @@ pub struct WindowBounds {
 }
 
 impl Shared {
+    /// 返回当前所有已打开窗口的工作区根目录列表。
+    pub fn open_folders(&self) -> Vec<PathBuf> {
+        self.roots
+            .borrow()
+            .iter()
+            .map(|(_, path)| path.clone())
+            .collect()
+    }
+
     /// 除 `except` 以外开着目录 `folder`（规范化过的路径）的窗口。
     ///
     /// 窗口记着的是打开时给的路径，比较时也规范化（经过符号链接打开的、macOS 上 `/var` 和

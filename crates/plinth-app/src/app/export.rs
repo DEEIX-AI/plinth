@@ -142,6 +142,12 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) code_font_stack: String,
 }
 
+/// 返回 PDF 导出保存面板或前置确认框使用的光栅渲染提示；其他导出格式返回 `None`。
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn pdf_export_dialog_message(format: ExportFormat) -> Option<&'static str> {
+    (format == ExportFormat::Pdf).then(|| t!("export-pdf-raster-notice"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome {
     let target = snapshot.target.clone();
@@ -342,9 +348,10 @@ impl App {
         // macOS 在 NSSavePanel 内直接展示光栅渲染提示；Windows / Linux 保存面板无说明区，
         // 先弹确认框明确提示后再进入保存对话框，避免静默导出。
         #[cfg(not(target_os = "macos"))]
-        if format == ExportFormat::Pdf && self.window.handle.is_some() {
+        if let Some(detail) = pdf_export_dialog_message(format)
+            && self.window.handle.is_some()
+        {
             let title = t!("export-pdf-raster-title");
-            let detail = t!("export-pdf-raster-notice");
             let button = t!("export-pdf-raster-continue");
             self.show_confirm(title, detail, button, move |ok| {
                 ok.then(|| UserEvent::ConfirmExportPdf(pick.clone()))
@@ -883,4 +890,19 @@ fn rgba_hex(color: Rgba) -> String {
         byte(color.g),
         byte(color.b)
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_export_dialog_message_only_applies_to_pdf() {
+        let msg = pdf_export_dialog_message(ExportFormat::Pdf).expect("PDF should show notice");
+        assert!(!msg.trim().is_empty());
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Html), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Png), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Markdown), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Docx), None);
+    }
 }

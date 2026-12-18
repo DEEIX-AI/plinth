@@ -208,6 +208,8 @@ fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::
 
 /// 将附件目录设置解析为规范化的基础目录（去掉 `${filename}` 等模板后缀）。
 ///
+/// 当 `${...}` 出现在某段路径组件内部（例如 `../ws-a/assets/note-${filename}`）时，
+/// 回退到其上级静态目录（`../ws-a/assets`），保证后续组件级 `Path::starts_with` 匹配准确。
 /// 传 `ws_root = None` 时仅解析绝对路径或 `~/…` 全局路径。
 fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<PathBuf> {
     let trimmed = setting.trim();
@@ -215,14 +217,26 @@ fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<Path
         return None;
     }
     let static_part = if let Some(pos) = trimmed.find("${") {
-        trimmed[..pos].trim_end_matches(['/', '\\'])
+        let before = &trimmed[..pos];
+        if before.ends_with(['/', '\\']) {
+            before.trim_end_matches(['/', '\\'])
+        } else if let Some(sep) = before.rfind(['/', '\\']) {
+            before[..sep].trim_end_matches(['/', '\\'])
+        } else {
+            ""
+        }
     } else {
         trimmed
     };
     if static_part.is_empty() {
         return None;
     }
-    let expanded = if let Some(rel) = static_part
+    let expanded = if static_part == "~" {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+        PathBuf::from(home)
+    } else if let Some(rel) = static_part
         .strip_prefix("~/")
         .or_else(|| static_part.strip_prefix("~\\"))
     {
@@ -239,6 +253,49 @@ fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<Path
         ws_root?.join(expanded)
     };
     Some(canonical_or_lexical(&resolved))
+}
+
+/// 在后台扫描线程中解析与当前范围重叠的共享附件目录（只读，不向其他工作区写入任何文件）。
+fn resolve_shared_attachment_dirs(
+    scope_canon: &Path,
+    other_roots: &[PathBuf],
+    global_image_folder: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut protected = Vec::new();
+    let mut push_if_inside = |dir: PathBuf| {
+        if dir.starts_with(scope_canon) && !protected.contains(&dir) {
+            protected.push(dir);
+        }
+    };
+
+    // 全局配置了绝对路径或 ~/… 附件目录且落入当前扫描范围时，任何工作区或草稿都可能写入其中。
+    if let Some(global) = global_image_folder
+        && let Some(dir) = resolve_attachment_base(None, global)
+    {
+        push_if_inside(dir);
+    }
+
+    // 检查其他已知工作区（最近目录、笔记本工作区、置顶目录、已打开窗口）是否将附件目录指向当前范围内。
+    let mut seen_ws = HashSet::new();
+    for raw_root in other_roots {
+        let other_canon = canonical_or_lexical(raw_root);
+        if other_canon == scope_canon
+            || other_canon.starts_with(scope_canon)
+            || !seen_ws.insert(other_canon.clone())
+            || !plinth_backend::fs::is_dir(&other_canon)
+        {
+            continue;
+        }
+        let project_folder = plinth_config::Config::load_project_readonly(&other_canon)
+            .and_then(|(cfg, _)| cfg.markdown_image_folder);
+        let effective = project_folder.as_deref().or(global_image_folder);
+        if let Some(setting) = effective
+            && let Some(dir) = resolve_attachment_base(Some(&other_canon), setting)
+        {
+            push_if_inside(dir);
+        }
+    }
+    protected
 }
 
 /// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选；
@@ -384,10 +441,17 @@ pub struct CleanupPlan {
 }
 
 impl CleanupPlan {
-    fn scan(root: PathBuf, notes: &[NoteSnapshot], protected_dirs: &[PathBuf]) -> io::Result<Self> {
+    fn scan(
+        root: PathBuf,
+        notes: &[NoteSnapshot],
+        other_roots: &[PathBuf],
+        global_image_folder: Option<&str>,
+    ) -> io::Result<Self> {
         let canonical_root = plinth_config::files::canonicalize(&root)?;
+        let protected_dirs =
+            resolve_shared_attachment_dirs(&canonical_root, other_roots, global_image_folder);
         let (unused, skipped_shared) =
-            scan_unused_images(&root, &canonical_root, notes, protected_dirs)?;
+            scan_unused_images(&root, &canonical_root, notes, &protected_dirs)?;
         let images = unused
             .into_iter()
             .map(|path| ImageVersion::read(&path).map(|version| (path, version)))
@@ -441,59 +505,39 @@ impl App {
         })
     }
 
-    fn shared_attachment_dirs(&self, scope_root: &Path) -> Vec<PathBuf> {
-        let scope_canon = canonical_or_lexical(scope_root);
-        let mut protected = Vec::new();
-        let mut push_if_inside = |dir: PathBuf| {
-            if dir.starts_with(&scope_canon) && !protected.contains(&dir) {
-                protected.push(dir);
-            }
-        };
-
-        // 全局配置了绝对路径或 ~/… 附件目录且落入当前扫描范围时，任何工作区或草稿都可能写入其中。
-        if let Some(global) = self.config.markdown_image_folder.as_deref()
-            && let Some(dir) = resolve_attachment_base(None, global)
-        {
-            push_if_inside(dir);
-        }
-
-        // 检查其他已知工作区（最近目录、笔记本工作区、置顶目录、其他窗口）是否将附件目录指向当前范围内。
-        let mut seen_ws = HashSet::new();
-        let other_roots = self
+    /// 收集内存中已知的其他工作区根目录（不触发磁盘 I/O，交由后台线程只读解析）。
+    fn known_other_workspace_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        let mut seen = HashSet::new();
+        for path in self
             .state
             .recent
             .iter()
             .chain(self.state.notebook_workspaces.iter())
             .chain(self.state.pinned_folders.iter())
-            .chain(self.state.others.iter());
-        for raw_root in other_roots {
-            let other_canon = canonical_or_lexical(raw_root);
-            if other_canon == scope_canon
-                || other_canon.starts_with(&scope_canon)
-                || !seen_ws.insert(other_canon.clone())
-                || !plinth_backend::fs::is_dir(&other_canon)
-            {
-                continue;
-            }
-            let project_folder = plinth_config::Config::load_project(&other_canon)
-                .and_then(|(cfg, _)| cfg.markdown_image_folder);
-            let effective = project_folder
-                .as_deref()
-                .or(self.config.markdown_image_folder.as_deref());
-            if let Some(setting) = effective
-                && let Some(dir) = resolve_attachment_base(Some(&other_canon), setting)
-            {
-                push_if_inside(dir);
+            .chain(self.state.others.iter())
+            .cloned()
+            .chain(self.link.shared.open_folders())
+        {
+            if seen.insert(path.clone()) {
+                roots.push(path);
             }
         }
-        protected
+        roots
     }
 
     #[cfg(test)]
     pub(crate) fn image_cleanup_plan(&self) -> io::Result<Arc<CleanupPlan>> {
         let root = self.cleanup_root().ok_or(io::ErrorKind::NotFound)?;
-        let protected = self.shared_attachment_dirs(&root);
-        CleanupPlan::scan(root, &self.cleanup_notes().collect::<Vec<_>>(), &protected).map(Arc::new)
+        let other_roots = self.known_other_workspace_roots();
+        let global_image_folder = self.config.markdown_image_folder.as_deref();
+        CleanupPlan::scan(
+            root,
+            &self.cleanup_notes().collect::<Vec<_>>(),
+            &other_roots,
+            global_image_folder,
+        )
+        .map(Arc::new)
     }
 
     #[cfg(test)]
@@ -520,10 +564,11 @@ impl App {
             self.notify(NoticeKind::Warning, t!("workspace-unused-images-no-scope"));
             return;
         };
-        let protected = self.shared_attachment_dirs(&root);
+        let other_roots = self.known_other_workspace_roots();
+        let global_image_folder = self.config.markdown_image_folder.clone();
         let notes: Vec<_> = self.cleanup_notes().collect();
         let scan = move || ScanResult {
-            result: CleanupPlan::scan(root, &notes, &protected),
+            result: CleanupPlan::scan(root, &notes, &other_roots, global_image_folder.as_deref()),
             notes: notes.into_iter().map(|doc| doc.key).collect(),
             confirmed,
         };

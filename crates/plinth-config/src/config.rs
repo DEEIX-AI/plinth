@@ -575,6 +575,22 @@ impl Config {
             return None;
         }
         let _ = layout.ensure_gitignore();
+        Self::read_project_config(&layout)
+    }
+
+    /// 只读读取项目配置，不创建或修改 `.plinth/.gitignore`（适用于后台扫描等只读路径）。
+    pub fn load_project_readonly(root: &Path) -> Option<(Config, Vec<String>)> {
+        let layout = crate::WorkspaceLayout::new(root);
+        if !plinth_backend::fs::symlink_metadata(layout.plinth_dir())
+            .ok()?
+            .is_dir()
+        {
+            return None;
+        }
+        Self::read_project_config(&layout)
+    }
+
+    fn read_project_config(layout: &crate::WorkspaceLayout) -> Option<(Config, Vec<String>)> {
         let path = layout.config_path();
         if plinth_backend::fs::symlink_metadata(&path)
             .is_ok_and(|m| !m.is_file() || m.len > 4 << 20)

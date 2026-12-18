@@ -769,13 +769,10 @@ impl App {
         if self.config.update_channel == Some(choice) {
             return;
         }
-        if choice == plinth_config::UpdateChannel::Stable
-            && self.effective_update_channel() == plinth_config::UpdateChannel::Beta
+        if let Some((title, detail, button)) =
+            update_channel_switch_confirmation(self.effective_update_channel(), choice)
             && self.window.handle.is_some()
         {
-            let title = t!("settings-update-channel-stable-confirm");
-            let detail = t!("settings-update-channel-stable-confirm-detail");
-            let button = t!("settings-update-channel-stable-confirm-btn");
             self.show_confirm(title, detail, button, move |ok| {
                 ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
             });
@@ -857,5 +854,65 @@ impl App {
                 self.panels.sidebar.auto_hidden = true;
             }
         }
+    }
+}
+
+/// 仅在从 Beta 切回 Stable 时返回确认框文案（标题、详情、确认按钮），其余切换无需确认。
+fn update_channel_switch_confirmation(
+    current: plinth_config::UpdateChannel,
+    next: plinth_config::UpdateChannel,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    (current == plinth_config::UpdateChannel::Beta && next == plinth_config::UpdateChannel::Stable)
+        .then(|| {
+            (
+                t!("settings-update-channel-stable-confirm"),
+                t!("settings-update-channel-stable-confirm-detail"),
+                t!("settings-update-channel-stable-confirm-btn"),
+            )
+        })
+}
+
+#[cfg(test)]
+mod update_channel_tests {
+    use super::*;
+    use plinth_config::UpdateChannel;
+
+    #[test]
+    fn beta_to_stable_requires_confirmation_copy_while_other_transitions_do_not() {
+        let (title, detail, button) =
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Stable)
+                .expect("Beta -> Stable should require confirmation");
+        assert!(!title.trim().is_empty());
+        assert!(!detail.trim().is_empty());
+        assert!(!button.trim().is_empty());
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Beta),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Stable),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
+            None
+        );
+    }
+
+    #[test]
+    fn headless_set_update_channel_switches_from_beta_to_stable() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.set_update_channel(UpdateChannel::Beta);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);
+
+        app.set_update_channel(UpdateChannel::Stable);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
     }
 }

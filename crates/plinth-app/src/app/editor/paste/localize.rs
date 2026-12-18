@@ -299,17 +299,15 @@ fn rewrite_remote_image_dest(
         (&trimmed[..end], &trimmed[end..])
     };
 
-    if !is_http_url(raw_url) {
-        return None;
-    }
+    let normalized_url = normalize_http_scheme(raw_url)?;
 
-    let saved = if let Some(existing) = cached.get(raw_url) {
+    let saved = if let Some(existing) = cached.get(&normalized_url) {
         existing.clone()
     } else {
-        let bytes = fetch(raw_url).ok()?;
-        let filename = inferred_remote_image_name(raw_url, &bytes);
+        let bytes = fetch(&normalized_url).ok()?;
+        let filename = inferred_remote_image_name(&normalized_url, &bytes);
         let path = paste::save_image(folder, &filename, &bytes).ok()?;
-        cached.insert(raw_url.to_owned(), path.clone());
+        cached.insert(normalized_url, path.clone());
         created.push(path.clone());
         path
     };
@@ -320,12 +318,20 @@ fn rewrite_remote_image_dest(
 
 const MAX_REMOTE_IMAGE_STEM_BYTES: usize = 64;
 
-fn is_http_url(url: &str) -> bool {
-    url.get(..7)
+fn normalize_http_scheme(url: &str) -> Option<String> {
+    if url
+        .get(..7)
         .is_some_and(|head| head.eq_ignore_ascii_case("http://"))
-        || url
-            .get(..8)
-            .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+    {
+        Some(format!("http://{}", &url[7..]))
+    } else if url
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+    {
+        Some(format!("https://{}", &url[8..]))
+    } else {
+        None
+    }
 }
 
 fn fnv1a_32(bytes: &[u8]) -> u32 {
@@ -502,12 +508,21 @@ mod tests {
         std::fs::create_dir_all(&docs).unwrap();
 
         let long_a = format!("HTTPS://cdn.example.com/images/{}a.png", "x".repeat(260));
+        let long_a_lower = format!("https://cdn.example.com/images/{}a.png", "x".repeat(260));
         let long_b = format!("HTTP://cdn.example.com/images/{}b.png", "x".repeat(260));
         let cjk_long = format!("https://cdn.example.com/{}.png", "封面图".repeat(40));
-        let input = format!("![A]({long_a})\n![B]({long_b})\n![C]({cjk_long})\n");
+        let input =
+            format!("![A]({long_a})\n![A2]({long_a_lower})\n![B]({long_b})\n![C]({cjk_long})\n");
 
-        let fetcher =
-            |_url: &str| -> Result<Vec<u8>, String> { Ok(b"\x89PNG\r\n\x1a\npng-data".to_vec()) };
+        let calls = std::cell::Cell::new(0usize);
+        let fetcher = |url: &str| -> Result<Vec<u8>, String> {
+            assert!(
+                url.starts_with("http://") || url.starts_with("https://"),
+                "scheme should be normalized to lowercase: {url}"
+            );
+            calls.set(calls.get() + 1);
+            Ok(b"\x89PNG\r\n\x1a\npng-data".to_vec())
+        };
         let (rewritten, created) = localize_remote_markdown_with_options(
             &input,
             &docs,
@@ -518,6 +533,11 @@ mod tests {
             &fetcher,
         );
 
+        assert_eq!(
+            calls.get(),
+            3,
+            "HTTPS and https variants should deduplicate"
+        );
         assert_eq!(created.len(), 3, "rewritten={rewritten}");
         for path in &created {
             let name = path.file_name().unwrap().to_str().unwrap();
