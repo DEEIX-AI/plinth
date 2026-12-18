@@ -455,3 +455,170 @@ fn switching_tabs_closes_lists_that_belong_to_the_old_file() {
     app.picker_accept();
     assert!(!app.overlays.picker.open);
 }
+
+#[test]
+fn focus_return_resyncs_text_cursor_over_editor_body() {
+    use winit::window::CursorIcon;
+
+    let dir = navigation_folder("focus-cursor");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("main.py"));
+    app.relayout();
+    paint(&mut app);
+
+    let body = (app.layout.text.x + 24.0, app.layout.text.y + 24.0);
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(body.0, body.1);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+    assert!(!app.pointer.cursor_icon_dirty);
+
+    // 模拟切到其他窗口后再切回：即使指针图标值仍是 Text，也必须标脏并重新同步。
+    app.pointer.cursor_icon_dirty = true;
+    app.sync_cursor_on_focus();
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+    assert!(!app.pointer.cursor_icon_dirty);
+
+    // 指针离开窗口时同样标记脏状态，防止再次进入时沿用系统默认箭头。
+    app.cursor_left();
+    assert!(app.pointer.cursor_icon_dirty);
+    assert!(!app.pointer.cursor_inside);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
+    let dir = navigation_folder("workspace-history");
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let img = dir.join("diagram.png");
+    std::fs::write(&a, "# A\n\nalpha\n").unwrap();
+    std::fs::write(&b, "# B\n\nbeta\n").unwrap();
+    // 1x1 透明 PNG，用于验证图片等非文本标签同样进入后退/前进栈。
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&img, png_bytes).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    assert!(app.writing_workspace());
+
+    app.open_file(&a, false);
+    assert!(!app.can_step_workspace_path(false));
+    assert!(!app.can_step_workspace_path(true));
+
+    // 多标签打开第二个文件后，顶栏后退按钮立即可用。
+    app.open_file_with(&b, false, true);
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.can_step_workspace_path(false));
+    assert!(!app.can_step_workspace_path(true));
+
+    // 关闭其中一个标签回到单标签时，历史栈不断裂，后退箭头仍可用且可再前进回来。
+    let a_idx = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.name() == "a.md")
+        .unwrap();
+    app.close_tab(a_idx);
+    app.track_navigation();
+    assert_eq!(app.editor.documents.len(), 1);
+    assert!(app.can_step_workspace_path(false));
+
+    app.step_workspace_path(false);
+    assert_eq!(active_name(&app), "a.md");
+    assert!(app.can_step_workspace_path(true));
+
+    app.step_workspace_path(true);
+    assert_eq!(active_name(&app), "b.md");
+
+    // 打开非文本图片标签后，后退/前进同样正常工作。
+    app.open_file_with(&img, false, true);
+    assert_eq!(active_name(&app), "diagram.png");
+    assert!(app.can_step_workspace_path(false));
+
+    app.step_workspace_path(false);
+    assert_eq!(active_name(&app), "b.md");
+    assert!(app.can_step_workspace_path(true));
+
+    app.step_workspace_path(true);
+    assert_eq!(active_name(&app), "diagram.png");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn back_navigation_into_pending_tab_preserves_forward_history() {
+    let dir = navigation_folder("pending-nav");
+    let a = dir.join("long_a.txt");
+    let b = dir.join("note_b.txt");
+    let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(&a, long).unwrap();
+    std::fs::write(&b, "second file\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&a);
+    app.goto_line("150");
+    app.track_navigation();
+    assert_eq!(where_am_i(&app), ("long_a.txt".to_owned(), 149));
+
+    app.open_path(&b);
+    app.track_navigation();
+    assert_eq!(active_name(&app), "note_b.txt");
+    assert!(app.jumps.navigation.can_go(false));
+
+    // 用未加载的 pending 标签替换 `long_a.txt`，并预先挂起一个未完成的加载 ticket，
+    // 模拟真实应用中磁盘后台线程尚未返回时的中间态。
+    let a_idx = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.name() == "long_a.txt")
+        .unwrap();
+    app.close_tab(a_idx);
+    let pending_idx = app.editor.open_pending(&a);
+    assert!(app.editor.documents[pending_idx].is_pending());
+    let job = app.editor.begin_load(pending_idx).unwrap();
+    let id = job.id();
+    let ticket = app.disk.loads.tickets.issue(id);
+    let b_idx = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.name() == "note_b.txt")
+        .unwrap();
+    app.editor.active = Some(b_idx);
+
+    // 后退到 pending 标签：加载完成前多次 tick/track_navigation 不得抹掉前进栈。
+    app.navigate(false);
+    assert_eq!(active_name(&app), "long_a.txt");
+    assert!(app.editor.active().unwrap().is_pending());
+    app.track_navigation();
+    app.track_navigation();
+    assert!(
+        app.jumps.navigation.can_go(true),
+        "pending load must not wipe forward history"
+    );
+
+    // 模拟异步读取完成并执行 when_loaded 回调：恢复原行号，同时前进栈依然完整。
+    app.disk
+        .loads
+        .results
+        .0
+        .send((id, ticket, job.run()))
+        .unwrap();
+    app.poll_loads();
+    app.track_navigation();
+    assert_eq!(where_am_i(&app), ("long_a.txt".to_owned(), 149));
+    assert!(app.jumps.navigation.can_go(true));
+
+    app.navigate(true);
+    assert_eq!(active_name(&app), "note_b.txt");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1152,6 +1152,17 @@ pub fn plan_backspace(
         line_end(rope, line - 1)
     } else {
         let above = (0..line).rev().find(|&l| !blank(l))?;
+        // 非空行行首且上方存在超过 1 个空行（多余空行）时，退格只收回紧邻上方的一个空行（M-1.11）。
+        if before.is_empty() && line - above > 2 {
+            let delete_from = rope.line_to_char(line - 1);
+            if delete_from < to {
+                return Some(BackspaceAction::Replace {
+                    range: delete_from..to,
+                    insert: String::new(),
+                    caret: Some(delete_from),
+                });
+            }
+        }
         let from = line_end(rope, above);
         let prose = parsed.and_then(|md| {
             SourceBridge::new(rope, md, revision, checked).prose_at(rope.char_to_byte(from))

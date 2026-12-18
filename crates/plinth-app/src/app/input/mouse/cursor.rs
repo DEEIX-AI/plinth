@@ -194,6 +194,35 @@ impl App {
         self.track_tree_segment();
     }
 
+    /// 窗口重新获得焦点时同步指针位置与形态，防止跨窗切回后正文区停留在默认箭头。
+    pub(in crate::app) fn sync_cursor_on_focus(&mut self) {
+        self.pointer.cursor_icon_dirty = true;
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window.handle {
+            if self.under_cursor()
+                && let Some((x, y)) = crate::macos::mouse_location(window)
+                && x >= 0.0
+                && y >= 0.0
+                && x < self.layout.window.w
+                && y < self.layout.window.h
+            {
+                self.pointer.mouse = (x, y);
+                self.pointer.cursor_inside = true;
+            } else {
+                self.cursor_left();
+                return;
+            }
+        }
+        if self.pointer.cursor_inside {
+            let (x, y) = self.pointer.mouse;
+            if !self.settings.open && self.overlays.form_dialog.is_none() {
+                let hover = self.hover_at(x, y);
+                self.set_hover(hover);
+            }
+            self.update_cursor_icon();
+        }
+    }
+
     /// `(x, y)` 是否位于编辑区右上角的卡片（冲突卡片、提示条）上。
     ///
     /// 卡片浮于文字之上，点击、右键和指针样式都不应作用于下方的文字。
@@ -518,8 +547,18 @@ impl App {
     fn set_cursor_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.cursor_icon {
             self.pointer.cursor_icon = icon;
+            self.pointer.cursor_icon_dirty = false;
 
             if let Some(window) = &self.window.handle {
+                window.set_cursor(icon);
+            }
+        } else if self.pointer.cursor_icon_dirty {
+            self.pointer.cursor_icon_dirty = false;
+
+            if let Some(window) = &self.window.handle {
+                #[cfg(target_os = "macos")]
+                crate::macos::invalidate_cursor_rects(window);
+                #[cfg(not(target_os = "macos"))]
                 window.set_cursor(icon);
             }
         }

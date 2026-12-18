@@ -34,7 +34,7 @@
       "description": "Editor typography, viewport behavior, auto-save, and window startup preferences. 编辑器排版、视图、自动保存与窗口启动设置。",
       "properties": {
         "autoSave": {
-          "default": "off",
+          "default": "afterDelay",
           "description": "Auto-save timing: off, onFocusChange, or afterDelay. 自动保存时机：关闭、失焦保存、延时保存。",
           "enum": [
             "off",

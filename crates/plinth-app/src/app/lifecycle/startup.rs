@@ -115,6 +115,7 @@ impl App {
                 close_pressed: None,
                 control_pressed: None,
                 cursor_icon: CursorIcon::Default,
+                cursor_icon_dirty: false,
                 drag_scrolled_at: None,
                 cursor_inside: false,
                 modality: crate::ui::InputModality::Mouse,
@@ -198,7 +199,6 @@ impl App {
             },
             jumps: crate::app::editor::Jumps {
                 navigation: Default::default(),
-                paths: Default::default(),
             },
             overlays: crate::app::input::Overlays {
                 form_dialog: None,

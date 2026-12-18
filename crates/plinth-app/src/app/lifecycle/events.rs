@@ -443,7 +443,9 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(path) = &self.store.state_path {
                         self.state = State::load_from(path);
                     }
+                    self.sync_cursor_on_focus();
                 } else {
+                    self.pointer.cursor_icon_dirty = true;
                     let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
                     self.auto_save(&ids);
                     self.drop_drags();
@@ -506,6 +508,9 @@ impl ApplicationHandler<UserEvent> for App {
                     position.y as f32 / scale,
                     self.under_cursor(),
                 );
+            }
+            WindowEvent::CursorEntered { .. } => {
+                self.pointer.cursor_icon_dirty = true;
             }
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             #[cfg(target_os = "macos")]

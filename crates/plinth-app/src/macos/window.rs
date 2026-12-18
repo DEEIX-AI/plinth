@@ -61,6 +61,22 @@ pub fn under_cursor(window: &Window) -> bool {
     }
 }
 
+/// 通知 `AppKit` 重新计算内容视图的光标矩形，使跨窗切回后指针立即恢复为当前图标。
+pub fn invalidate_cursor_rects(window: &Window) {
+    let Some(ns_window) = ns_window(window) else {
+        return;
+    };
+
+    // SAFETY: `ns_window` 来自仍然存活的 winit 窗口，调用方在主线程调用；
+    // `contentView` 和 `invalidateCursorRectsForView:` 为 NSWindow 的公开方法，先判空再调用。
+    unsafe {
+        let content: *mut AnyObject = msg_send![ns_window, contentView];
+        if !content.is_null() {
+            let () = msg_send![ns_window, invalidateCursorRectsForView: content];
+        }
+    }
+}
+
 /// Keep the traffic lights but let the two settings panes extend to the top edge.
 pub fn hide_titlebar_separator(window: &Window) {
     let Some(ns_window) = ns_window(window) else {

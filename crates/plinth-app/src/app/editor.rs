@@ -58,7 +58,6 @@ pub(crate) struct InputBars {
 pub(crate) struct Jumps {
     /// 「后退」「前进」使用的位置历史。
     pub(in crate::app) navigation: editor::navigation::Navigation,
-    pub(in crate::app) paths: workspace::history::PathHistory,
 }
 
 impl App {

@@ -102,3 +102,84 @@ fn lines_inside_display_math_stay_math() {
     );
     assert!(matches!(&doc.blocks[1], Block::Code { text, .. } if text == "$$\n="));
 }
+
+#[test]
+fn price_before_inline_code_with_dollars_is_not_parsed_as_math() {
+    use crate::{Inline, Style};
+
+    let inline_math_count = |inline: &Inline| {
+        inline
+            .runs
+            .iter()
+            .filter(|r| (r.style.flags & Style::MATH) != 0)
+            .count()
+    };
+    fn inline_codes(inline: &Inline) -> Vec<&str> {
+        let mut start = 0usize;
+        let mut out = Vec::new();
+        for run in &inline.runs {
+            if (run.style.flags & Style::CODE) != 0 {
+                out.push(&inline.text[start..run.end]);
+            }
+            start = run.end;
+        }
+        out
+    }
+
+    // Case 1: 价格后紧跟含 `$` 的行内代码
+    let doc = parse("价格 $25，示例 `$x$`。");
+    let Block::Paragraph(inline) = &doc.blocks[0] else {
+        panic!("expected paragraph: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        inline_math_count(inline),
+        0,
+        "unexpected math in {inline:?}"
+    );
+    assert_eq!(inline_codes(inline), vec!["$x$"]);
+    assert!(
+        inline.text.contains("$25"),
+        "missing $25 in {:?}",
+        inline.text
+    );
+
+    // Case 2: 多个价格 + 含 `$` 的行内代码
+    let doc = parse("价格 $12 和 $25，美金与 `$E=mc^2$` 应按字面显示。");
+    let Block::Paragraph(inline) = &doc.blocks[0] else {
+        panic!("expected paragraph: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        inline_math_count(inline),
+        0,
+        "unexpected math in {inline:?}"
+    );
+    assert_eq!(inline_codes(inline), vec!["$E=mc^2$"]);
+    assert!(inline.text.contains("$12") && inline.text.contains("$25"));
+
+    // Case 3: 对照 — 价格后跟真正行内公式仍只排版最后一个公式
+    let doc = parse("价格 $25，示例 $x^2$。");
+    let Block::Paragraph(inline) = &doc.blocks[0] else {
+        panic!("expected paragraph: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        inline_math_count(inline),
+        1,
+        "expected 1 math in {inline:?}"
+    );
+    assert!(
+        inline.text.contains("$25"),
+        "missing $25 in {:?}",
+        inline.text
+    );
+
+    // Case 4: 对照 — 表格内的价格与含竖线和 `$` 的行内代码
+    let doc = parse("| 价格 $25 | `$a|b$` | 通过 |\n| --- | --- | --- |\n| 1 | 2 | 3 |");
+    let Block::Table(_, rows, _) = &doc.blocks[0] else {
+        panic!("expected table: {:?}", doc.blocks);
+    };
+    assert_eq!(rows[0].len(), 3);
+    assert_eq!(inline_math_count(&rows[0][0]), 0);
+    assert_eq!(inline_math_count(&rows[0][1]), 0);
+    assert_eq!(inline_codes(&rows[0][1]), vec!["$a|b$"]);
+    assert_eq!(rows[0][2].text, "通过");
+}

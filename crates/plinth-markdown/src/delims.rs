@@ -89,6 +89,9 @@ const PROTECTED: [(u8, u8); 11] = [
     (b'1', 0x10),
 ];
 
+/// 行内代码中的 `$` 占位控制字符：防止紧邻其前的普通货币 `$25` 跨反引号配对成行内公式。
+pub(super) const CODE_DOLLAR_SENTINEL: u8 = 0x11;
+
 fn strip_blockquote_prefix(line: &str, max_depth: Option<usize>) -> (usize, usize) {
     let bytes = line.as_bytes();
     let mut at = 0usize;
@@ -195,13 +198,16 @@ pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
     (text, swapped)
 }
 
-/// 将 [`protect`] 替换的控制字符换回原始字符；仅应对含已记录替换位置的事件调用。
+/// 将 [`protect`] 或行内代码 `$` 保护替换的控制字符换回原始字符；仅应对含已记录替换位置的事件调用。
 pub(super) fn unprotect(text: &str) -> Option<String> {
-    let protected = |b: u8| matches!(b, 0x01..=0x08 | 0x0e..=0x10);
+    let protected = |b: u8| matches!(b, 0x01..=0x08 | 0x0e..=0x10) || b == CODE_DOLLAR_SENTINEL;
     if !text.bytes().any(protected) {
         return None;
     }
     let bytes = text.bytes().map(|b| {
+        if b == CODE_DOLLAR_SENTINEL {
+            return b'$';
+        }
         (PROTECTED.iter())
             .find(|&&(_, code)| code == b)
             .map_or(b, |&(from, _)| from)

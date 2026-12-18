@@ -39,6 +39,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) control_pressed: Option<WindowControl>,
     /// 当前的鼠标指针形状。
     pub(in crate::app) cursor_icon: CursorIcon,
+    /// 系统侧光标形态可能已因窗口失焦/切窗被重置，下次同步时强制向窗口重设。
+    pub(in crate::app) cursor_icon_dirty: bool,
     /// 拖选时最近一次因鼠标超出编辑区上下边缘而滚动的时刻，用于按经过的时间计算滚动量
     /// （见 `scroll_while_dragging`）；鼠标不在边缘之外时为 `None`。
     pub(in crate::app) drag_scrolled_at: Option<Instant>,

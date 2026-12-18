@@ -57,6 +57,7 @@ impl App {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
+        self.pointer.cursor_icon_dirty = true;
         if self.settings.open {
             self.settings.hover = None;
             self.preview_colorway(None);

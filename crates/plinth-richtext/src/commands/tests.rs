@@ -184,3 +184,114 @@ fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
     let f2 = plan_select_all(&rope, Some(&f_leaf), f1, body_start);
     assert_eq!(f2.range(), body_start..rope.len_chars());
 }
+
+#[test]
+fn m1_11_repeated_enter_and_backspace_at_paragraph_start_lf_and_crlf() {
+    for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
+        let mut doc = "甲 乙".to_owned();
+        let mut caret = 2usize; // "甲 |乙"
+
+        // Step 1: Enter splits paragraph into two paragraphs separated by 1 blank line.
+        let rope = Rope::from_str(&doc);
+        let parsed = markdown::parse(&doc);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(caret));
+        let enter1 = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret),
+            None,
+            false,
+            ending,
+        )
+        .expect("step 1 enter");
+        let tx1 = enter1.into_transaction(&rope, Selection::point(caret), ending);
+        doc = apply_tx(&rope, &tx1);
+        caret = tx1.after.head;
+        assert_eq!(doc, format!("甲 {eol}{eol}乙"));
+        assert_eq!(
+            caret,
+            Rope::from_str(&doc).byte_to_char(doc.find('乙').unwrap())
+        );
+
+        // Step 2: Enter again at non-empty paragraph start adds only ONE newline.
+        let rope = Rope::from_str(&doc);
+        let parsed = markdown::parse(&doc);
+        let leaf = SourceBridge::new(&rope, &parsed, 2, Some(2)).leaf_at(rope.char_to_byte(caret));
+        let enter2 = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret),
+            None,
+            false,
+            ending,
+        )
+        .expect("step 2 enter");
+        let tx2 = enter2.into_transaction(&rope, Selection::point(caret), ending);
+        doc = apply_tx(&rope, &tx2);
+        caret = tx2.after.head;
+        assert_eq!(doc, format!("甲 {eol}{eol}{eol}乙"));
+        assert_eq!(
+            caret,
+            Rope::from_str(&doc).byte_to_char(doc.find('乙').unwrap())
+        );
+
+        // Step 3: Backspace at paragraph start removes ONLY ONE extra blank line.
+        let rope = Rope::from_str(&doc);
+        let parsed = markdown::parse(&doc);
+        let leaf = SourceBridge::new(&rope, &parsed, 3, Some(3)).leaf_at(rope.char_to_byte(caret));
+        let bs1 = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret, 3, Some(3))
+            .expect("step 3 backspace");
+        match bs1 {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                doc = r.to_string();
+                caret = next_caret.unwrap_or(range.start);
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+        assert_eq!(doc, format!("甲 {eol}{eol}乙"));
+        assert_eq!(
+            caret,
+            Rope::from_str(&doc).byte_to_char(doc.find('乙').unwrap())
+        );
+
+        // Step 4: Backspace with only 1 separator blank line merges the two paragraphs, preserving space.
+        let rope = Rope::from_str(&doc);
+        let parsed = markdown::parse(&doc);
+        let leaf = SourceBridge::new(&rope, &parsed, 4, Some(4)).leaf_at(rope.char_to_byte(caret));
+        let bs2 = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret, 4, Some(4))
+            .expect("step 4 backspace");
+        match bs2 {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                doc = r.to_string();
+                caret = next_caret.unwrap_or(range.start);
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+        assert_eq!(doc, "甲 乙");
+        assert_eq!(caret, 2);
+    }
+}
+
+fn apply_tx(rope: &Rope, tx: &plinth_core::Transaction) -> String {
+    let mut r = rope.clone();
+    for change in tx.changes.iter().rev() {
+        let end = change.start + change.removed.chars().count();
+        r.remove(change.start..end);
+        r.insert(change.start, &change.inserted);
+    }
+    r.to_string()
+}

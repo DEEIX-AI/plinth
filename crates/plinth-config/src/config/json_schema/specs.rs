@@ -143,7 +143,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "autoSave",
-                    Some(AutoSave::Off.name()),
+                    Some(AutoSave::AfterDelay.name()),
                     enum_names(&AutoSave::ALL, AutoSave::name),
                     "Auto-save timing: off, onFocusChange, or afterDelay. 自动保存时机：关闭、失焦保存、延时保存。",
                 ),

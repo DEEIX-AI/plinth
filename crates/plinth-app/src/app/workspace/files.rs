@@ -347,7 +347,7 @@ impl App {
             self.announce_readonly();
             self.ensure_caret_visible();
             self.reset_blink();
-            self.remember_workspace_visit();
+            self.track_navigation();
             self.prepare_previews_after_switch(None);
             self.request_redraw();
             return true;
@@ -417,7 +417,7 @@ impl App {
         self.announce_readonly();
         self.ensure_caret_visible();
         self.reset_blink();
-        self.remember_workspace_visit();
+        self.track_navigation();
         self.prepare_previews_after_switch(None);
         self.request_redraw();
         true
@@ -517,7 +517,6 @@ impl App {
             }
         });
         self.jumps.navigation.relocate(from, to);
-        self.jumps.paths.relocate(from, to);
         self.relocate_workspace_references(from, to);
         if pin_relocated {
             self.sync_workspace_pins();

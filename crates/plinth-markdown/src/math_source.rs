@@ -201,6 +201,42 @@ fn mask_table_pipes(
     (Some(masked), confirmed)
 }
 
+/// 在启用数学公式解析前，把合法 `CommonMark` 行内代码（`` `...` ``）内的 `$` 临时替换为等长控制字符，
+/// 防止前面的价格 `$25` 跨越反引号与代码里的 `$` 误配成行内公式（例如 ``价格 $25，示例 `$x$`。``）。
+fn protect_code_dollars(source: &str, options: Options) -> (Cow<'_, str>, Vec<usize>) {
+    if !source.contains('$') || !source.contains('`') {
+        return (Cow::Borrowed(source), Vec::new());
+    }
+    let sentinel = super::delims::CODE_DOLLAR_SENTINEL;
+    let scan_opts = options - Options::ENABLE_MATH - Options::ENABLE_TABLES;
+    let mut out: Option<Vec<u8>> = None;
+    let mut swapped = Vec::new();
+    for (event, range) in Parser::new_ext(source, scan_opts).into_offset_iter() {
+        if !matches!(event, Event::Code(_)) {
+            continue;
+        }
+        let slice = source.as_bytes()[range.clone()].as_ref();
+        if !slice.contains(&b'$') || slice.contains(&sentinel) {
+            continue;
+        }
+        let buf = out.get_or_insert_with(|| source.as_bytes().to_vec());
+        for (i, &b) in slice.iter().enumerate() {
+            if b == b'$' {
+                let at = range.start + i;
+                buf[at] = sentinel;
+                swapped.push(at);
+            }
+        }
+    }
+    match out {
+        Some(bytes) => (
+            Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| source.to_owned())),
+            swapped,
+        ),
+        None => (Cow::Borrowed(source), swapped),
+    }
+}
+
 // The full parser and the immediate editing path must mask exactly the same
 // delimiters, even when the user disables math or selects strict Markdown.
 fn protected_latex(
@@ -211,19 +247,37 @@ fn protected_latex(
     if !options.contains(Options::ENABLE_MATH) {
         return (Cow::Borrowed(source), false, Vec::new());
     }
-    let masked_delims = if latex_delims {
-        super::delims::mask(source, options)
+    let (code_safe, mut code_swapped) = protect_code_dollars(source, options);
+    let (masked_delims, has_latex_delims) = if latex_delims {
+        match code_safe {
+            Cow::Borrowed(text) => {
+                let masked = super::delims::mask(text, options);
+                let has = matches!(masked, Cow::Owned(_));
+                (masked, has)
+            }
+            Cow::Owned(owned) => match super::delims::mask(&owned, options) {
+                Cow::Borrowed(_) => (Cow::Owned(owned), false),
+                Cow::Owned(masked) => (Cow::Owned(masked), true),
+            },
+        }
     } else {
-        Cow::Borrowed(source)
+        (code_safe, false)
     };
-    let has_latex_delims = matches!(masked_delims, Cow::Owned(_));
-    let (latex, swapped) = match masked_delims {
+    let (latex, mut swapped) = match masked_delims {
         Cow::Borrowed(text) => super::delims::protect(text),
         Cow::Owned(masked) => {
             let (protected, swapped) = super::delims::protect(&masked);
             (Cow::Owned(protected.into_owned()), swapped)
         }
     };
+    if !code_swapped.is_empty() {
+        if swapped.is_empty() {
+            swapped = code_swapped;
+        } else {
+            swapped.append(&mut code_swapped);
+            swapped.sort_unstable();
+        }
+    }
     (latex, has_latex_delims, swapped)
 }
 

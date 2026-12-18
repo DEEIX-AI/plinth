@@ -476,3 +476,81 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn markdown_bundle_encodes_spaces_in_image_links_and_resolves_cross_dir_wikilinks() {
+    let base = std::env::temp_dir().join(format!(
+        "plinth-export-md-spaces-wiki-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let site_dir = base.join("现场");
+    let task_dir = base.join("任务");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::create_dir_all(&task_dir).unwrap();
+    std::fs::write(site_dir.join("南桥 示意图.png"), [137u8, 80, 78, 71]).unwrap();
+    std::fs::write(site_dir.join("同目录.md"), "# 同目录\n").unwrap();
+    std::fs::write(task_dir.join("印刷清单.md"), "# 印刷清单\n").unwrap();
+    std::fs::write(task_dir.join("带 空格.md"), "# 带空格\n").unwrap();
+
+    let source = "\
+![图](南桥%20示意图.png)
+![[南桥 示意图.png|内嵌]]
+参见 [[印刷清单]]、[[任务/印刷清单#准备|准备清单]]、[[带 空格]] 与 [[同目录]]。
+";
+    let out_md = site_dir.join("guide.md");
+    let written = write_markdown_bundle(
+        source,
+        &out_md,
+        &MarkdownExportOptions {
+            source_dir: Some(&site_dir),
+            workspace_root: Some(&base),
+            strip_front_matter: false,
+            rewrite_wikilinks: true,
+            assets_dir_name: "guide.assets",
+        },
+    )
+    .unwrap();
+
+    // 磁盘文件名保留真实空格，Markdown 链接路径编码为 `%20`。
+    assert!(site_dir.join("guide.assets/南桥 示意图.png").is_file());
+    assert!(
+        written
+            .markdown
+            .contains("![图](./guide.assets/南桥%20示意图.png)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written
+            .markdown
+            .contains("![内嵌](./guide.assets/南桥%20示意图.png)"),
+        "{}",
+        written.markdown
+    );
+    // 跨目录双链准确计算相对路径。
+    assert!(
+        written.markdown.contains("[印刷清单](../任务/印刷清单.md)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written
+            .markdown
+            .contains("[准备清单](../任务/印刷清单.md#准备)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written.markdown.contains("[带 空格](../任务/带%20空格.md)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written.markdown.contains("[同目录](./同目录.md)"),
+        "{}",
+        written.markdown
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

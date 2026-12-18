@@ -1,10 +1,13 @@
 //! 洁净标准 Markdown 打包导出器：支持 Front Matter 保留/剥离、`[[WikiLink]]` 转换与本地资源打包。
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+use plinth_core::percent::encode_link_path;
 
 use super::{MAX_EXPORT_ASSET_BYTES, resolve_local_asset};
 use crate::markdown::properties::{self, Header};
+use crate::relocate::{WikiNames, WikiResult};
 
 /// 洁净标准 Markdown 导出选项。
 #[derive(Debug, Clone)]
@@ -34,13 +37,145 @@ pub struct MarkdownBundleResult {
 
 struct BundleState<'a> {
     options: &'a MarkdownExportOptions<'a>,
+    output_dir: Option<&'a Path>,
+    wiki_index: Option<Option<WorkspaceWikiIndex>>,
     used_assets: HashSet<String>,
     copied_assets: Vec<(String, PathBuf)>,
     rewritten_links: usize,
 }
 
+struct WorkspaceWikiIndex {
+    root: PathBuf,
+    source_dir: PathBuf,
+    link_base_dir: PathBuf,
+    names: WikiNames,
+    notes: HashSet<PathBuf>,
+}
+
+impl WorkspaceWikiIndex {
+    fn build(root: &Path, source_dir: &Path, output_dir: Option<&Path>) -> Option<Self> {
+        let root_canon = super::canonicalize_local(root)?;
+        let src_canon = super::canonicalize_local(source_dir)?;
+        if !src_canon.starts_with(&root_canon) {
+            return None;
+        }
+        let link_base_dir = output_dir
+            .and_then(canonicalize_existing_or_parent)
+            .filter(|dir| dir.starts_with(&root_canon))
+            .unwrap_or_else(|| src_canon.clone());
+        let mut names = WikiNames::default();
+        let mut notes = HashSet::new();
+        let mut stack = vec![root_canon.clone()];
+        let mut visited_dirs = HashSet::new();
+        visited_dirs.insert(root_canon.clone());
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = plinth_backend::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name_str = entry.name.to_string_lossy();
+                if name_str.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                let Ok(meta) = plinth_backend::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    if let Some(canon) = super::canonicalize_local(&path)
+                        && canon.starts_with(&root_canon)
+                        && visited_dirs.insert(canon.clone())
+                    {
+                        stack.push(canon);
+                    }
+                } else if meta.is_file() && is_markdown_note(&path) {
+                    let canon = super::canonicalize_local(&path).unwrap_or(path);
+                    if canon.starts_with(&root_canon) && notes.insert(canon.clone()) {
+                        names.insert(&canon);
+                    }
+                }
+            }
+        }
+        Some(Self {
+            root: root_canon,
+            source_dir: src_canon,
+            link_base_dir,
+            names,
+            notes,
+        })
+    }
+
+    fn resolve_relative(&self, note: &str) -> Option<String> {
+        let normalized_input = note.replace('\\', "/");
+        if normalized_input.starts_with('/') || Path::new(&normalized_input).is_absolute() {
+            return None;
+        }
+        let target = if normalized_input.contains('/') {
+            let base = if normalized_input.starts_with("./") || normalized_input.starts_with("../")
+            {
+                &self.source_dir
+            } else {
+                &self.root
+            };
+            let joined = normalize_lexical(&base.join(&normalized_input))?;
+            if !joined.starts_with(&self.root) {
+                return None;
+            }
+            if self.notes.contains(&joined) {
+                joined
+            } else {
+                let with_md = append_md_extension(&joined);
+                if self.notes.contains(&with_md) {
+                    with_md
+                } else if has_file_extension(&joined) {
+                    joined
+                } else {
+                    with_md
+                }
+            }
+        } else {
+            match self.names.resolve(&self.source_dir, &normalized_input) {
+                WikiResult::Found(found) => found.to_path_buf(),
+                WikiResult::Ambiguous(_) | WikiResult::Missing => return None,
+            }
+        };
+        let rel = relative_path(&self.link_base_dir, &target);
+        let rel_str = path_to_posix(&rel);
+        if rel_str.is_empty() {
+            return None;
+        }
+        Some(if rel_str.starts_with("./") || rel_str.starts_with("../") {
+            rel_str
+        } else {
+            format!("./{rel_str}")
+        })
+    }
+}
+
+impl BundleState<'_> {
+    fn resolve_wikilink(&mut self, note: &str) -> Option<String> {
+        let index = self.wiki_index.get_or_insert_with(|| {
+            let root = self.options.workspace_root?;
+            let src = self.options.source_dir?;
+            WorkspaceWikiIndex::build(root, src, self.output_dir)
+        });
+        index.as_ref()?.resolve_relative(note)
+    }
+}
+
 /// 将原始 Markdown 文本转换为可独立分发的标准 Markdown 文本与资源复制清单，绝不修改源文件。
 pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> MarkdownBundleResult {
+    bundle_markdown_with_output(source, options, None)
+}
+
+fn bundle_markdown_with_output(
+    source: &str,
+    options: &MarkdownExportOptions<'_>,
+    output_dir: Option<&Path>,
+) -> MarkdownBundleResult {
     let body = if options.strip_front_matter {
         match properties::header(source) {
             Header::Valid { end, .. } => source.get(end..).unwrap_or(""),
@@ -52,6 +187,8 @@ pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> Mar
 
     let mut state = BundleState {
         options,
+        output_dir,
+        wiki_index: None,
         used_assets: HashSet::new(),
         copied_assets: Vec::new(),
         rewritten_links: 0,
@@ -80,7 +217,7 @@ pub fn write_markdown_bundle(
     out_path: &Path,
     options: &MarkdownExportOptions<'_>,
 ) -> std::io::Result<MarkdownBundleResult> {
-    let mut result = bundle_markdown(source, options);
+    let mut result = bundle_markdown_with_output(source, options, out_path.parent());
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -181,7 +318,8 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                                 &mut state.used_assets,
                                 &mut state.copied_assets,
                             );
-                            out.push_str(&format!("![{alt}](./{rel})"));
+                            let encoded_rel = encode_link_path(&rel);
+                            out.push_str(&format!("![{alt}](./{encoded_rel})"));
                             state.rewritten_links += 1;
                             i = inner_start + rel_end + 2;
                             continue;
@@ -191,7 +329,7 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                             Some((t, a)) => (t.trim(), a.trim()),
                             None => (inner.trim(), inner.trim()),
                         };
-                        let dest = format_wikilink_dest(target);
+                        let dest = format_wikilink_dest(target, state);
                         out.push_str(&format!("[{alias}]({dest})"));
                         state.rewritten_links += 1;
                         i = inner_start + rel_end + 2;
@@ -207,19 +345,26 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
     out
 }
 
-fn format_wikilink_dest(target: &str) -> String {
+fn format_wikilink_dest(target: &str, state: &mut BundleState<'_>) -> String {
     let (note, heading) = match target.split_once('#') {
         Some((n, h)) => (n.trim(), Some(h.trim())),
         None => (target.trim(), None),
     };
-    let mut encoded = String::from("./");
+    let mut encoded = String::new();
     if !note.is_empty() {
-        encoded.push_str(&encode_link_path(note));
-        if !note.contains('.') {
-            encoded.push_str(".md");
+        if let Some(resolved) = state.resolve_wikilink(note) {
+            encoded.push_str(&encode_link_path(&resolved));
+        } else {
+            let normalized = note.replace('\\', "/");
+            if !normalized.starts_with("./") && !normalized.starts_with("../") {
+                encoded.push_str("./");
+            }
+            encoded.push_str(&encode_link_path(&normalized));
+            let file_part = normalized.rsplit('/').next().unwrap_or(&normalized);
+            if !file_part.is_empty() && !file_part.contains('.') {
+                encoded.push_str(".md");
+            }
         }
-    } else {
-        encoded.clear();
     }
     if let Some(h) = heading
         && !h.is_empty()
@@ -263,13 +408,14 @@ fn rewrite_markdown_images(input: &str, state: &mut BundleState<'_>) -> String {
                 &mut state.used_assets,
                 &mut state.copied_assets,
             );
-            if rel != url_part.trim_start_matches("./") {
+            let encoded_rel = encode_link_path(&rel);
+            if encoded_rel != url_part.trim_start_matches("./") {
                 state.rewritten_links += 1;
             }
             if let Some(title) = title_part {
-                out.push_str(&format!("![{alt}](./{rel} {title})"));
+                out.push_str(&format!("![{alt}](./{encoded_rel} {title})"));
             } else {
-                out.push_str(&format!("![{alt}](./{rel})"));
+                out.push_str(&format!("![{alt}](./{encoded_rel})"));
             }
         } else {
             out.push_str("![");
@@ -334,14 +480,87 @@ fn stage_asset(
     rel
 }
 
-fn encode_link_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for ch in path.chars() {
-        if ch == ' ' {
-            out.push_str("%20");
-        } else {
-            out.push(ch);
+fn canonicalize_existing_or_parent(dir: &Path) -> Option<PathBuf> {
+    if let Some(canon) = super::canonicalize_local(dir) {
+        return Some(canon);
+    }
+    let mut suffix = Vec::new();
+    let mut cur = dir;
+    loop {
+        if let Some(canon) = super::canonicalize_local(cur) {
+            let mut full = canon;
+            for part in suffix.into_iter().rev() {
+                full.push(part);
+            }
+            return normalize_lexical(&full);
+        }
+        let name = cur.file_name()?;
+        suffix.push(name.to_os_string());
+        cur = cur.parent()?;
+    }
+}
+
+fn is_markdown_note(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        e.eq_ignore_ascii_case("md")
+            || e.eq_ignore_ascii_case("markdown")
+            || e.eq_ignore_ascii_case("mdown")
+            || e.eq_ignore_ascii_case("mkd")
+            || e.eq_ignore_ascii_case("mkdn")
+    })
+}
+
+fn has_file_extension(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.contains('.'))
+}
+
+fn append_md_extension(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".md");
+    PathBuf::from(os)
+}
+
+fn normalize_lexical(path: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if !normalized.pop() => return None,
+            Component::ParentDir => {}
+            part => normalized.push(part.as_os_str()),
         }
     }
+    Some(normalized)
+}
+
+fn relative_path(from_dir: &Path, to_path: &Path) -> PathBuf {
+    let from_parts: Vec<_> = from_dir.components().collect();
+    let to_parts: Vec<_> = to_path.components().collect();
+    let common = from_parts
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = PathBuf::new();
+    for _ in common..from_parts.len() {
+        out.push("..");
+    }
+    for part in &to_parts[common..] {
+        out.push(part.as_os_str());
+    }
     out
+}
+
+fn path_to_posix(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            Component::CurDir => None,
+            Component::ParentDir => Some("..".to_owned()),
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }

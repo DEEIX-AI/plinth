@@ -520,6 +520,15 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
         committed, generated,
         "docs/schemas/config-v1.schema.json is out of date with Config schema"
     );
+
+    let auto_save_entry = entries
+        .iter()
+        .find(|e| e.section == Some("editor") && e.key == "autoSave")
+        .expect("editor.autoSave schema entry");
+    assert_eq!(
+        auto_save_entry.default_value,
+        Some(Json::String(AutoSave::AfterDelay.name().to_owned()))
+    );
 }
 
 #[test]
