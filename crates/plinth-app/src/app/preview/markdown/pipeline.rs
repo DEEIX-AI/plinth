@@ -313,6 +313,11 @@ impl App {
             self.hits.suggest_token = None;
         } else {
             if md.doc_path != path {
+                if let Some(new_path) = path.as_ref()
+                    && md.property_expanded.contains(&id)
+                {
+                    md.path_property_expanded.insert(new_path.clone());
+                }
                 md.doc_path = path;
             }
             if md.parse_options != opts {

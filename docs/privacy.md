@@ -3,7 +3,9 @@
 [简体中文](privacy.zh-CN.md)
 
 Plinth opens your existing folders. Your notes remain ordinary Markdown files on disk. The app also
-keeps settings, recent files, recovery copies and crash logs locally.
+keeps settings, recent files, recovery copies and crash logs locally. Plinth includes no built-in telemetry,
+usage analytics, or automatic crash reporting; diagnostic details are only shared when you choose to
+include them in a feedback report.
 
 ## When Plinth connects to the network
 

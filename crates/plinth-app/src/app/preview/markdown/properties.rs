@@ -304,7 +304,7 @@ impl App {
         Self::localized_property_panel(
             &fields,
             source,
-            id.is_none_or(|id| !md.property_collapsed.contains(&id)),
+            id.is_none_or(|id| md.property_expanded.contains(&id)),
         )
     }
 
@@ -345,25 +345,34 @@ impl App {
         Some(raw.strip_suffix('\r').unwrap_or(raw).replace("\r\n", "\n"))
     }
 
-    pub(in crate::app) fn toggle_property_panel(&mut self) {
+    pub(in crate::app) fn set_property_panel_open(&mut self, open: bool) {
         let Some((id, path)) = self.editor.active().map(|doc| (doc.id, doc.path.clone())) else {
             return;
         };
         let md = &mut self.preview.markdown;
-        let collapsed = if md.property_collapsed.remove(&id) {
-            false
+        let changed = if open {
+            md.property_expanded.insert(id)
         } else {
-            md.property_collapsed.insert(id);
-            true
+            md.property_expanded.remove(&id)
         };
         if let Some(path) = path {
-            if collapsed {
-                md.path_property_collapsed.insert(path);
+            if open {
+                md.path_property_expanded.insert(path);
             } else {
-                md.path_property_collapsed.remove(&path);
+                md.path_property_expanded.remove(&path);
             }
         }
-        self.invalidate_property_panel();
+        if changed {
+            self.invalidate_property_panel();
+        }
+    }
+
+    pub(in crate::app) fn toggle_property_panel(&mut self) {
+        let Some(id) = self.editor.active().map(|doc| doc.id) else {
+            return;
+        };
+        let open = !self.preview.markdown.property_expanded.contains(&id);
+        self.set_property_panel_open(open);
     }
 
     pub(in crate::app) fn property_shows_source(&self, id: DocumentId) -> bool {
@@ -388,6 +397,7 @@ impl App {
             } else {
                 self.preview.markdown.property_source.remove(&id);
             }
+            self.set_property_panel_open(true);
             self.open_property_source(anchor);
         } else {
             if self
@@ -405,6 +415,7 @@ impl App {
             } else {
                 self.preview.markdown.property_source.remove(&id);
             }
+            self.set_property_panel_open(true);
         }
         self.invalidate_property_panel();
     }
@@ -679,6 +690,7 @@ impl App {
     }
 
     pub(in crate::app) fn start_add_property_kind(&mut self, kind: properties::path::ValueKind) {
+        self.set_property_panel_open(true);
         let anchor = self
             .property_control_rect(&plinth_richtext::overlay::PropertyControl::Add)
             .unwrap_or_else(|| {
@@ -979,6 +991,7 @@ impl App {
         if !self.apply_property_patch(span, replacement) {
             return false;
         }
+        self.set_property_panel_open(true);
         if !scope.is_empty() {
             self.update_state(|state| {
                 let section = state
@@ -1134,6 +1147,7 @@ impl App {
             after,
             EditKind::Other,
         ));
+        self.set_property_panel_open(true);
         self.invalidate_property_panel();
         self.relayout();
         self.request_redraw();
