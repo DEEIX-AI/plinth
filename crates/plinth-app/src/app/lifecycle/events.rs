@@ -601,7 +601,13 @@ impl App {
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
-            UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
+            UserEvent::TerminalClose(id, whole, never_ask) => {
+                if never_ask {
+                    self.config.terminal_confirm_close = Some(false);
+                    self.save_config();
+                }
+                self.confirmed_terminal_close(id, whole);
+            }
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {
                 self.answered_python_environment(venv, load)
@@ -612,14 +618,8 @@ impl App {
                 self.request_redraw();
             }
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalQuit(ok) => {
-                if let Some(request) = self.closing.confirming.take()
-                    && ok
-                {
-                    self.request_close(request);
-                }
-            }
-            UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
+            UserEvent::TerminalQuit(ok, never_ask) => self.terminal_quit_confirmed(ok, never_ask),
+            UserEvent::CloseConfirmed(ok, never_ask) => self.close_confirmed(ok, never_ask),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
             #[cfg(not(target_arch = "wasm32"))]
@@ -699,7 +699,9 @@ impl App {
             }
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
-            UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::Delete(paths, permanent, never_ask) => {
+                self.confirm_delete(&paths, permanent, never_ask);
+            }
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {
                 self.finish_drop_file_choice(&path, insert_link, remember);

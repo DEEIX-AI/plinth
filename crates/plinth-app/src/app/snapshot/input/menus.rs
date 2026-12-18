@@ -862,3 +862,195 @@ fn alert_caches_laid_out_across_hover_and_rebuilds_on_checkbox_toggle() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn confirm_dialogs_support_dont_ask_and_reset_warnings() {
+    use crate::layout::Setting;
+    use plinth_i18n::t;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = search_folder("confirm-dont-ask");
+    let root = dir.join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    let keep = root.join("keep.md");
+    let remove = root.join("remove.md");
+    std::fs::write(&keep, "# Keep\n").unwrap();
+    std::fs::write(&remove, "# Remove\n").unwrap();
+
+    let mut app = app_with(&root, false);
+    app.config.confirm_close = Some(true);
+    app.config.confirm_delete = Some(true);
+    app.config.terminal_confirm_close = Some(true);
+
+    // 1. 关闭窗口确认：显示「不再询问」；勾选后点取消不应修改设置。
+    app.request_close_window();
+    let alert = app
+        .overlays
+        .alert
+        .as_ref()
+        .expect("close confirmation alert shown");
+    assert_eq!(alert.suppression.as_deref(), Some(t!("common-dont-ask")));
+    assert!(!alert.checked);
+    assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
+    assert!(app.overlays.alert.as_ref().unwrap().checked);
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.config.confirm_close, Some(true));
+
+    // 勾选「不再询问」并确认后，持久化关闭该确认。
+    app.request_close_window();
+    assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(app.config.confirm_close, Some(false));
+
+    // 2. 删除确认：可恢复删除带「不再询问」复选框，永久删除不带。
+    assert!(app.show_confirm_optional_remember(
+        "Move to Trash?",
+        "Restorable",
+        "Move to Trash",
+        true,
+        |_, _| None,
+    ));
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().suppression.as_deref(),
+        Some(t!("common-dont-ask"))
+    );
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+
+    assert!(app.show_confirm_optional_remember(
+        "Delete permanently?",
+        "Cannot be undone",
+        "Delete",
+        false,
+        |_, _| None,
+    ));
+    assert_eq!(app.overlays.alert.as_ref().unwrap().suppression, None);
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+
+    // 永久删除事件即使带 never_ask=true 也不关闭 files.confirmDelete。
+    app.handle_event(UserEvent::Delete(vec![remove.clone()], true, true));
+    assert_eq!(app.config.confirm_delete, Some(true));
+
+    // 移入废纸篓且勾选「不再询问」时关闭 files.confirmDelete。
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    app.handle_event(UserEvent::Delete(vec![keep.clone()], false, true));
+    assert_eq!(app.config.confirm_delete, Some(false));
+
+    // 3. 终端关闭/退出确认：取消不改设置，确认且勾选「不再询问」关闭 terminal.confirmClose。
+    app.handle_event(UserEvent::TerminalQuit(false, true));
+    assert_eq!(app.config.terminal_confirm_close, Some(true));
+    app.handle_event(UserEvent::TerminalQuit(true, true));
+    assert_eq!(app.config.terminal_confirm_close, Some(false));
+
+    app.config.terminal_confirm_close = Some(true);
+    app.handle_event(UserEvent::TerminalClose(999, false, true));
+    assert_eq!(app.config.terminal_confirm_close, Some(false));
+
+    // 4. 设置中的「重置所有警告」恢复已抑制的确认提示。
+    app.config.confirm_drag_and_drop = Some(false);
+    app.config.markdown_drop_file_action = Some(plinth_config::DropFileAction::Open);
+    app.settings_open_menu(Setting::ResetWarnings);
+    assert_eq!(app.config.confirm_delete, None);
+    assert_eq!(app.config.terminal_confirm_close, None);
+    assert_eq!(app.config.confirm_drag_and_drop, None);
+    assert_eq!(app.config.markdown_drop_file_action, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn inline_rename_replaces_selected_stem_immediately_including_ime_preedit() {
+    use crate::app::input::keyboard::KeyPress;
+    use winit::event::{ElementState, Ime};
+    use winit::keyboard::{Key, KeyLocation, PhysicalKey};
+
+    let dir = search_folder("rename-ime-replace");
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("very-long-original-file-name.md"), "# Long\n").unwrap();
+    std::fs::write(work.join("旧名.md"), "# Short\n").unwrap();
+
+    let mut app = app_with(&work, false);
+    paint(&mut app);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let long_file = root.join("very-long-original-file-name.md");
+    let short_file = root.join("旧名.md");
+
+    // 1. 重命名长文件名：进入后选中主名，组字时从选区起点视觉替换（不再拼在旧名后面）。
+    app.start_rename(&long_file);
+    assert_eq!(app.focus, Focus::Prompt);
+    {
+        let input = app.panels.name_input.as_ref().unwrap();
+        assert_eq!(input.field.text(), "very-long-original-file-name.md");
+        assert_eq!(input.field.selected_text(), "very-long-original-file-name");
+    }
+    paint(&mut app);
+    let initial_ime_x = app
+        .ime
+        .cursor
+        .expect("focused rename field reports IME rect")
+        .x;
+    let field_left = app.panels.name_input.as_ref().unwrap().field.view.area.x;
+
+    app.on_ime(Ime::Preedit("a".into(), Some((1, 1))));
+    paint(&mut app);
+    let preedit_ime_x = app
+        .ime
+        .cursor
+        .expect("composing rename field reports IME rect")
+        .x;
+    assert!(
+        preedit_ime_x < initial_ime_x - 40.0,
+        "IME preedit should visually replace the selected stem near field start (field_left={field_left}, preedit_x={preedit_ime_x}, initial_x={initial_ime_x})"
+    );
+    assert!(
+        preedit_ime_x >= field_left,
+        "preedit cursor should stay inside field area (field_left={field_left}, preedit_x={preedit_ime_x})"
+    );
+    // 取消组字后，原始主名仍保持选中。
+    app.on_ime(Ime::Preedit(String::new(), None));
+    paint(&mut app);
+    assert_eq!(
+        app.panels
+            .name_input
+            .as_ref()
+            .unwrap()
+            .field
+            .selected_text(),
+        "very-long-original-file-name"
+    );
+
+    // 输入法提交中文：直接替换主名并保留 `.md` 扩展名。
+    app.on_ime(Ime::Preedit("xin".into(), Some((3, 3))));
+    paint(&mut app);
+    app.on_ime(Ime::Commit("新笔记".into()));
+    assert_eq!(
+        app.panels.name_input.as_ref().unwrap().field.text(),
+        "新笔记.md"
+    );
+    assert_eq!(
+        app.panels
+            .name_input
+            .as_ref()
+            .unwrap()
+            .field
+            .selected_text(),
+        ""
+    );
+    app.close_name_input();
+
+    // 2. 直接键入 ASCII 字符：同样立即替换选中的主名并保留 `.md`。
+    app.start_rename(&short_file);
+    let key = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Character("n".into()),
+        physical_key: PhysicalKey::Code(winit::keyboard::KeyCode::KeyN),
+        location: KeyLocation::Standard,
+        text: Some("n".into()),
+        repeat: false,
+    };
+    app.on_key_press(&key, "n", None);
+    assert_eq!(app.panels.name_input.as_ref().unwrap().field.text(), "n.md");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

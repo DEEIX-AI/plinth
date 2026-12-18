@@ -1095,14 +1095,33 @@ impl App {
             permanent || self.trash_destination() == plinth_config::TrashDestination::Permanent;
         if self.window.handle.is_some() && self.confirm_delete_on() {
             let (message, detail, button) = self.delete_prompt(&paths, permanent);
-            self.show_confirm(&message, &detail, &button, move |ok| {
-                ok.then(|| UserEvent::Delete(paths.clone(), permanent))
-            });
+            // 移入废纸篓或工作区 `.trash/` 可恢复，允许勾选「不再询问」；永久删除始终保持确认。
+            self.show_confirm_optional_remember(
+                &message,
+                &detail,
+                &button,
+                !permanent,
+                move |ok, never| ok.then(|| UserEvent::Delete(paths.clone(), permanent, never)),
+            );
             return;
         }
 
         // 没有窗口（测试中）或关闭「删除前确认」时直接执行删除。
         self.delete_entries(&paths, permanent);
+    }
+
+    /// 处理删除确认框的确认结果；移入废纸篓且勾选「不再询问」时关闭删除前确认设置。
+    pub(in crate::app) fn confirm_delete(
+        &mut self,
+        paths: &[PathBuf],
+        permanent: bool,
+        never_ask: bool,
+    ) {
+        if !permanent && never_ask {
+            self.config.confirm_delete = Some(false);
+            self.save_config();
+        }
+        self.delete_entries(paths, permanent);
     }
 
     /// 返回删除 `paths` 前确认框的问题、说明和按钮；`permanent` 时说明无法恢复。

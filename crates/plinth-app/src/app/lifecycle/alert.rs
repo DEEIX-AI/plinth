@@ -239,11 +239,29 @@ impl App {
         action: &str,
         done: impl Fn(bool) -> Option<UserEvent> + 'static,
     ) -> bool {
+        self.show_confirm_optional_remember(message, detail, action, false, move |ok, _| done(ok))
+    }
+
+    /// 弹出确认危险操作的提示框，可选带「不再询问」复选框。
+    ///
+    /// `remember` 为 `true` 时显示「不再询问」勾选框；选择后以 `(是否确认, 是否不再询问)`
+    /// 调用 `done`。返回值同 [`App::show_alert`]。
+    pub(in crate::app) fn show_confirm_optional_remember(
+        &mut self,
+        message: &str,
+        detail: &str,
+        action: &str,
+        remember: bool,
+        done: impl Fn(bool, bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
         let buttons = vec![
             AlertButton::destructive(action),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
+        let suppression = remember.then(|| (t!("common-dont-ask"), false));
+        self.show_alert(message, detail, buttons, suppression, move |i, checked| {
+            done(i == 0, remember && checked)
+        })
     }
 
     /// 选中第 `index` 个按钮：关掉提示框，处理它的事件。

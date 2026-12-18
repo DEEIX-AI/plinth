@@ -299,6 +299,9 @@ impl App {
                 self.config.open_folder_in_new_window = None;
                 self.config.confirm_drag_and_drop = None;
                 self.config.drop_folder = None;
+                self.config.markdown_drop_file_action = None;
+                self.config.confirm_delete = None;
+                self.config.terminal_confirm_close = None;
                 self.save_config();
                 self.flash_done(t!("settings-reset-warnings-toast"));
                 self.request_redraw();

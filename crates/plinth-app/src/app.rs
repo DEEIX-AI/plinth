@@ -214,8 +214,8 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
-    Delete(Vec<PathBuf>, bool),
+    /// 删除确认框中确认了删除，参数是要删除的各个路径、是否不经废纸篓直接删除，以及是否勾选了「不再询问」。
+    Delete(Vec<PathBuf>, bool, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
@@ -274,8 +274,9 @@ pub enum UserEvent {
     Outline,
     /// 终端的辅助进程发来了消息。
     Terminal,
-    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：为真时关掉它所在的整个标签。
-    TerminalClose(u16, bool),
+    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：第二个参数为真时关掉它所在的
+    /// 整个标签；勾选「不再询问」时第三个参数为 `true`。
+    TerminalClose(u16, bool, bool),
     /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
     TerminalRestart(u16),
     /// 提示框中回答了是否为终端加载第一个参数所指的 Python 环境。
@@ -286,10 +287,12 @@ pub enum UserEvent {
     /// 本机可用 shell 的检测已完成。
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     TerminalShells(Vec<terminal::shells::ShellChoice>),
-    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时为真，取消时为假。
-    TerminalQuit(bool),
-    /// 关闭前确认（`confirm_close`）的结果：用户确认时为真，取消时为假。
-    CloseConfirmed(bool),
+    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时第一个参数为真，
+    /// 勾选「不再询问」时第二个参数为真。
+    TerminalQuit(bool, bool),
+    /// 关闭前确认（`confirm_close`）的结果：用户确认时第一个参数为真，勾选「不再询问」时
+    /// 第二个参数为真。
+    CloseConfirmed(bool, bool),
     /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
     #[cfg(not(target_arch = "wasm32"))]
     ReplaceTheme(PathBuf),
