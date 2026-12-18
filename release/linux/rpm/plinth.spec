@@ -35,7 +35,7 @@ A native Rust editor with its own rendering engine, Git integration and terminal
 
 %install
 src=%{plinth_files}
-install -Dm755 "$src/plinth" -t %{buildroot}%{_bindir}
+install -Dm755 "$src/plinth" "$src/plinth-pty" -t %{buildroot}%{_bindir}
 install -Dm644 "$src/plinth.desktop" "$src/plinth-url-handler.desktop" \
   -t %{buildroot}%{_datadir}/applications
 install -Dm644 "$src/plinth.png" %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/plinth.png
@@ -46,6 +46,7 @@ install -Dm644 "$src/LICENSE" "$src/NOTICE" -t %{buildroot}%{_datadir}/licenses/
 
 %files
 %{_bindir}/plinth
+%{_bindir}/plinth-pty
 %{_datadir}/applications/plinth.desktop
 %{_datadir}/applications/plinth-url-handler.desktop
 %{_datadir}/icons/hicolor/256x256/apps/plinth.png

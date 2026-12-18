@@ -18,7 +18,7 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 appdir="$workdir/plinth.AppDir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps"
-install -m755 "$release/plinth" "$appdir/usr/bin/"
+install -m755 "$release/plinth" "$release/plinth-pty" "$appdir/usr/bin/"
 install -m644 "$bundle/icons/plinth.png" "$appdir/usr/share/icons/hicolor/256x256/apps/plinth.png"
 install -m644 release/linux/plinth.desktop "$appdir/usr/share/applications/plinth.desktop"
 desktop-file-validate "$appdir/usr/share/applications/plinth.desktop"
@@ -50,7 +50,7 @@ EOF
 dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
 
 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/linuxdeploy.AppImage" --appimage-extract-and-run \
-  --appdir "$appdir" --executable "$appdir/usr/bin/plinth" \
+  --appdir "$appdir" --executable "$appdir/usr/bin/plinth" --executable "$appdir/usr/bin/plinth-pty" \
   --desktop-file "$appdir/usr/share/applications/plinth.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/256x256/apps/plinth.png" \
   --exclude-library 'libwayland-*' 2>&1 | tee "${LINUXDEPLOY_DEBUG_LOG:-$workdir/linuxdeploy.log}"

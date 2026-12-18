@@ -46,7 +46,7 @@ foreach ($kind in @('nsis', 'msi')) {
             $process = Start-Process msiexec.exe -ArgumentList "/i `"$setup`" /qn /norestart INSTALLFOLDER=`"$directory`"" -Wait -PassThru
         }
         if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "$kind installation failed: $($process.ExitCode)" }
-        foreach ($file in @('plinth.exe', 'plinth-installation', 'bin/plinth', 'bin/plinth.cmd')) {
+        foreach ($file in @('plinth.exe', 'plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe', 'plinth-installation', 'bin/plinth', 'bin/plinth.cmd')) {
             if (-not (Test-Path "$directory/$file")) { throw "${kind}: missing $file" }
         }
         if ((Get-Content "$directory/bin/plinth" -Raw) -match "`r") { throw "${kind}: bin/plinth has CRLF line endings" }
@@ -139,7 +139,7 @@ foreach ($kind in @('nsis', 'msi')) {
         $status = $LASTEXITCODE
         Remove-Item Env:PLINTH_UPDATE_*
         if ($status -ne 0) { throw "$kind updater failed" }
-        foreach ($file in @('plinth.exe')) {
+        foreach ($file in @('plinth.exe', 'plinth-pty.exe')) {
             if ((Get-FileHash "$directory/$file").Hash -ne (Get-FileHash "$root/target/$Target/release/$file").Hash) {
                 throw "$kind update changed $file"
             }
@@ -151,7 +151,7 @@ foreach ($kind in @('nsis', 'msi')) {
             $uninstall = Start-Process msiexec.exe -ArgumentList "/x `"$setup`" /qn /norestart" -Wait -PassThru
         }
     }
-    foreach ($file in @('conpty.dll', 'OpenConsole.exe')) {
+    foreach ($file in @('plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe')) {
         if (Test-Path "$directory/$file") { throw "${kind}: uninstall left $file behind" }
     }
     if ((Get-CommandPath $kind) -contains "$directory\bin") { throw "${kind}: uninstall left bin on the Path" }
@@ -181,4 +181,4 @@ foreach ($kind in @('nsis', 'msi')) {
     }
 }
 Expand-Archive "$bundle/portable/Plinth-$version-$platform-portable.zip" "$work/portable" -Force
-if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }
+if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/plinth-pty.exe") -or -not (Test-Path "$work/portable/conpty.dll") -or -not (Test-Path "$work/portable/OpenConsole.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }

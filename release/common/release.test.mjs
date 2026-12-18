@@ -621,3 +621,50 @@ test("repository license is pure ASCII proprietary terms and NOTICE preserves th
   assert.match(notice, /MIT License/);
   assert.match(notice, /Apache License\s+Version 2\.0, January 2004/);
 });
+
+test("all platform release workflows and packagers bundle plinth-pty helper", () => {
+  const xtaskMain = readFileSync(join(root, "xtask/src/main.rs"), "utf8");
+  const xtaskDmg = readFileSync(join(root, "xtask/src/dmg.rs"), "utf8");
+  assert.match(xtaskMain, /"-p",\s*"plinth",\s*"-p",\s*"plinth-pty"/);
+  assert.match(xtaskDmg, /MacOS\/plinth-pty/);
+  assert.match(xtaskDmg, /\.arg\(&helper\)/);
+
+  const macosWorkflow = readFileSync(join(root, ".github/workflows/release-macos.yml"), "utf8");
+  const macosVerify = readFileSync(join(root, "release/macos/verify.sh"), "utf8");
+  assert.match(macosWorkflow, /cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(macosVerify, /Contents\/MacOS\/plinth-pty/);
+
+  const linuxWorkflow = readFileSync(join(root, ".github/workflows/release-linux.yml"), "utf8");
+  const linuxPackage = readFileSync(join(root, "release/linux/package.sh"), "utf8");
+  const archPkgbuild = readFileSync(join(root, "release/linux/arch/PKGBUILD"), "utf8");
+  const archPackage = readFileSync(join(root, "release/linux/arch/package.sh"), "utf8");
+  const rpmPackage = readFileSync(join(root, "release/linux/rpm/package.sh"), "utf8");
+  const rpmSpec = readFileSync(join(root, "release/linux/rpm/plinth.spec"), "utf8");
+  assert.match(linuxWorkflow, /baseline\.sh cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(linuxWorkflow, /verify-baseline\.sh "target\/\$TARGET\/release\/plinth" "target\/\$TARGET\/release\/plinth-pty"/);
+  assert.match(linuxWorkflow, /grep -q \.\/usr\/bin\/plinth-pty/);
+  assert.match(linuxPackage, /\$release\/plinth-pty/);
+  assert.match(linuxPackage, /--executable "\$appdir\/usr\/bin\/plinth-pty"/);
+  assert.match(archPkgbuild, /\/usr\/bin\/plinth-pty/);
+  assert.match(archPackage, /test -x \/usr\/bin\/plinth-pty/);
+  assert.match(rpmPackage, /test -x \/usr\/bin\/plinth-pty/);
+  assert.match(rpmSpec, /%\{_bindir\}\/plinth-pty/);
+
+  const windowsWorkflow = readFileSync(join(root, ".github/workflows/release-windows.yml"), "utf8");
+  const windowsConpty = readFileSync(join(root, "release/windows/conpty.ps1"), "utf8");
+  const windowsPackage = readFileSync(join(root, "release/windows/package.ps1"), "utf8");
+  const windowsSign = readFileSync(join(root, "release/windows/sign.ps1"), "utf8");
+  const windowsNsi = readFileSync(join(root, "release/windows/installer.nsi"), "utf8");
+  const windowsWxs = readFileSync(join(root, "release/windows/installer.wxs"), "utf8");
+  const windowsVerify = readFileSync(join(root, "release/windows/verify.ps1"), "utf8");
+  assert.match(windowsWorkflow, /cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(windowsWorkflow, /conpty\.ps1 -Destination "target\/\$env:TARGET\/release" -Target \$env:TARGET/);
+  assert.match(windowsConpty, /win-x64\/native\/conpty\.dll/);
+  assert.match(windowsConpty, /win-arm64\/native\/conpty\.dll/);
+  for (const script of [windowsPackage, windowsNsi, windowsWxs, windowsVerify]) {
+    assert.match(script, /plinth-pty\.exe/);
+    assert.match(script, /conpty\.dll/);
+    assert.match(script, /OpenConsole\.exe/);
+  }
+  assert.match(windowsSign, /plinth-pty\.exe/);
+});

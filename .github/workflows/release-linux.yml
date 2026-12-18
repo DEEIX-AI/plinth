@@ -61,10 +61,10 @@ jobs:
       # Compiled against the oldest supported glibc (release/linux/baseline.env), not the runner's.
       - name: Compile
         run: |
-          bash release/linux/baseline.sh cargo build --release --locked --target "$TARGET" -p plinth
+          bash release/linux/baseline.sh cargo build --release --locked --target "$TARGET" -p plinth -p plinth-pty
           bash release/linux/baseline.sh cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Verify glibc baseline
-        run: bash release/linux/verify-baseline.sh "target/$TARGET/release/plinth"
+        run: bash release/linux/verify-baseline.sh "target/$TARGET/release/plinth" "target/$TARGET/release/plinth-pty"
       - name: Bundle and verify Arch package
         run: bash release/linux/arch/package.sh "$TARGET"
       - name: Bundle and verify RPM package
@@ -104,6 +104,7 @@ jobs:
         run: |
           dpkg-deb --info target/"$TARGET"/release/bundle/deb/*.deb
           dpkg-deb --contents target/"$TARGET"/release/bundle/deb/*.deb | tee "$RUNNER_TEMP/deb-contents"
+          grep -q ./usr/bin/plinth-pty "$RUNNER_TEMP/deb-contents"
           grep -q ./usr/bin/plinth "$RUNNER_TEMP/deb-contents"
       - name: Stage release assets
         run: |

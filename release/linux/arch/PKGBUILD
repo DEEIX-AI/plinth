@@ -11,6 +11,7 @@ options=('!strip' '!debug')
 
 package() {
   install -Dm755 "$startdir/plinth" "$pkgdir/usr/bin/plinth"
+  install -Dm755 "$startdir/plinth-pty" "$pkgdir/usr/bin/plinth-pty"
   install -Dm644 "$startdir/plinth.desktop" "$pkgdir/usr/share/applications/plinth.desktop"
   # Opens plinth:// links; hidden from application menus.
   install -Dm644 "$startdir/plinth-url-handler.desktop" "$pkgdir/usr/share/applications/plinth-url-handler.desktop"

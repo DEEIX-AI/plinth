@@ -262,6 +262,25 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Plinth 中打开"
   Pop $0
 !macroend
 
+; These files belong to processes that exit shortly after plinth does, so they can still be open:
+; OpenConsole.exe and conpty.dll with a closing terminal.
+; Waits up to 5 s; a file that stays open keeps the old copy until the next update.
+!macro InstallRetrying NAME
+  !define /redef RETRY ${__COUNTER__}
+  SetOverwrite try
+  StrCpy $1 0
+  retry_install_${RETRY}:
+    ClearErrors
+    File "${SOURCE}\${NAME}"
+    IfErrors 0 retry_installed_${RETRY}
+    IntOp $1 $1 + 1
+    IntCmp $1 20 retry_installed_${RETRY}
+    Sleep 250
+    Goto retry_install_${RETRY}
+  retry_installed_${RETRY}:
+  SetOverwrite on
+!macroend
+
 !macro DeleteRetrying NAME
   !define /redef RETRY ${__COUNTER__}
   StrCpy $1 0
@@ -280,6 +299,9 @@ Section "Plinth" SEC_MAIN
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "${SOURCE}\plinth.exe"
+  File "${SOURCE}\plinth-pty.exe"
+  !insertmacro InstallRetrying "OpenConsole.exe"
+  !insertmacro InstallRetrying "conpty.dll"
   File "${SOURCE}\plinth.ico"
   File "${SOURCE}\LICENSE"
   File "${SOURCE}\NOTICE"

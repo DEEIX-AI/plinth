@@ -80,6 +80,15 @@
           <Component Id="Application" Guid="*" Win64="yes">
             <File Id="PlinthExe" Source="$(var.Source)\plinth.exe" KeyPath="yes"/>
           </Component>
+          <Component Id="TerminalHelper" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\plinth-pty.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="ConptyLibrary" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\conpty.dll" KeyPath="yes"/>
+          </Component>
+          <Component Id="ConsoleHost" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\OpenConsole.exe" KeyPath="yes"/>
+          </Component>
           <Component Id="InstallationKind" Guid="*" Win64="yes">
             <File Source="$(var.Source)\msi\plinth-installation" KeyPath="yes"/>
           </Component>
@@ -250,7 +259,8 @@
       </Directory>
     </Directory>
     <Feature Id="Main" Title="plinth" Level="1">
-      <ComponentRef Id="Application"/><ComponentRef Id="InstallationKind"/>
+      <ComponentRef Id="Application"/><ComponentRef Id="TerminalHelper"/><ComponentRef Id="InstallationKind"/>
+      <ComponentRef Id="ConptyLibrary"/><ComponentRef Id="ConsoleHost"/>
       <ComponentRef Id="FileAssociations"/><ComponentRef Id="ContextMenu"/><ComponentRef Id="UrlScheme"/>
       <ComponentRef Id="CommandLine"/><ComponentRef Id="CommandLineCmd"/>
       <ComponentRef Id="License"/><ComponentRef Id="Notice"/><ComponentRef Id="StartMenu"/>
