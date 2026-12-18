@@ -269,12 +269,17 @@ impl App {
         self.request_redraw();
     }
 
-    /// 将 Markdown 编辑窗口内容宽度设为全宽（100%）并写回配置。
-    pub(in crate::app) fn set_markdown_content_width_full(&mut self) {
+    /// 设置 Markdown 正文宽度档位（窄 / 标准 / 宽 / 全宽），清除像素覆盖并写回配置。
+    pub(in crate::app) fn set_markdown_text_width(&mut self, width: plinth_config::TextWidth) {
         self.config.markdown_content_width = None;
-        self.config.markdown_text_width = Some(plinth_config::TextWidth::Full);
+        self.config.markdown_text_width = Some(width);
         self.save_config();
         self.request_redraw();
+    }
+
+    /// 将 Markdown 编辑窗口内容宽度设为全宽（100%）并写回配置。
+    pub(in crate::app) fn set_markdown_content_width_full(&mut self) {
+        self.set_markdown_text_width(plinth_config::TextWidth::Full);
     }
 
     /// 设置 Markdown 段落间距并写回配置；`None` 表示自动（跟随主题）。

@@ -22,7 +22,12 @@ impl ReadingColumn {
         const MAX_PADDING_RATIO: f32 = 0.12;
         let (padding_x, padding_y) = if let Some(px) = padding {
             let pad = f32::from(px).min((area.w * MAX_PADDING_RATIO).floor().max(0.0));
-            (pad, pad)
+            let pad_x = if area.w < 720.0 {
+                pad.min(horizontal_pad(area.w))
+            } else {
+                pad
+            };
+            (pad_x, pad)
         } else {
             (
                 horizontal_pad(area.w),
@@ -48,10 +53,10 @@ impl ReadingColumn {
 fn reading_column_respects_breakpoints_and_caps_theme_padding() {
     let column = |w, pad| ReadingColumn::compute(Rect::new(50.0, 0.0, w, 800.0), 720.0, pad);
     for (width, x, y) in [
-        (539.0, 36.0, 20.0),
-        (540.0, 56.0, 20.0),
-        (600.0, 56.0, 32.0),
-        (720.0, 72.0, 32.0),
+        (539.0, 24.0, 20.0),
+        (540.0, 36.0, 20.0),
+        (600.0, 36.0, 32.0),
+        (720.0, 48.0, 32.0),
     ] {
         let c = column(width, None);
         assert_eq!((c.padding_x, c.padding_y), (x, y));
@@ -59,7 +64,7 @@ fn reading_column_respects_breakpoints_and_caps_theme_padding() {
     let narrow = column(250.0, Some(96));
     assert_eq!(
         (narrow.left, narrow.width, narrow.padding_y),
-        (80.0, 190.0, 30.0)
+        (74.0, 202.0, 30.0)
     );
     let wide = column(1200.0, Some(96));
     assert_eq!(

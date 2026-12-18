@@ -310,6 +310,8 @@ pub enum MenuCommand {
     LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
+    /// 右上角更多菜单「正文宽度」子菜单项，与设置页「内容宽度」四档一致。
+    TextWidth(plinth_config::TextWidth),
     /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
     ContentWidthFull,
     /// 设置外观页中「内容宽度」菜单的「自定义…」，进入输入框。
@@ -717,6 +719,7 @@ impl MenuCommand {
                 plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
                 plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
             },
+            MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
             MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),

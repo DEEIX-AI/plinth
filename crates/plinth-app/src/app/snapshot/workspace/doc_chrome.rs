@@ -268,3 +268,82 @@ fn reused_standalone_window_honors_hidden_workspace_sidebar() {
     assert!(app.layout.tree.h > 0.0);
     assert!(app.panels.sidebar.navigation.settings.w > 0.0);
 }
+
+#[test]
+fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
+    use crate::app::input::context_menu::{MenuEntry, MenuTarget};
+    use crate::layout::Setting;
+    use plinth_config::TextWidth;
+
+    let mut app = blank_app(false);
+    paint(&mut app);
+
+    let entries = app.doc_more_menu_entries();
+    let submenu = entries
+        .iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Submenu(title, _, children)
+                if title == plinth_i18n::t!("menu-text-width") =>
+            {
+                Some(children.as_slice())
+            }
+            _ => None,
+        })
+        .expect("document more menu should contain text-width submenu");
+
+    let commands: Vec<MenuCommand> = submenu
+        .iter()
+        .map(|entry| match entry {
+            MenuEntry::Item(cmd, enabled) => {
+                assert!(*enabled);
+                *cmd
+            }
+            other => panic!("unexpected text-width submenu entry: {other:?}"),
+        })
+        .collect();
+
+    assert_eq!(
+        commands,
+        [
+            MenuCommand::TextWidth(TextWidth::Narrow),
+            MenuCommand::TextWidth(TextWidth::Standard),
+            MenuCommand::TextWidth(TextWidth::Wide),
+            MenuCommand::TextWidth(TextWidth::Full),
+        ]
+    );
+
+    let setting_labels: Vec<&str> = Setting::ContentWidth
+        .segmented_labels()
+        .expect("ContentWidth should be segmented")
+        .iter()
+        .map(|label| label())
+        .collect();
+    let menu_labels: Vec<&str> = commands.iter().map(|cmd| cmd.label()).collect();
+    assert_eq!(menu_labels, setting_labels);
+
+    // 默认（标准）状态下勾选与设置页分段一致。
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
+
+    // 通过设置页切换到「窄」时，⋯ 菜单勾选同步更新。
+    app.set_segmented_choice(Setting::ContentWidth, 0);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
+
+    // 通过 ⋯ 菜单切换到「宽」时，设置页分段与实际内容宽度同步更新。
+    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
+    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Wide));
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 2);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
+    assert_eq!(app.markdown_content_width(), plinth_richtext::WIDE_WIDTH);
+
+    // 通过 ⋯ 菜单切换到「全宽」时，设置页分段切至第 4 项。
+    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
+    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Full));
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 3);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
+    assert_eq!(app.markdown_content_width(), f32::MAX);
+}

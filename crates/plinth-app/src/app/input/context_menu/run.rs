@@ -53,6 +53,7 @@ impl App {
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
                 MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
+                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
                     if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
@@ -185,6 +186,7 @@ impl App {
                     }
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
+                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
                     if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {

@@ -25,11 +25,11 @@ pub const PAD: f32 = 32.0;
 /// 窄的时候（分栏，区域宽不足 600 逻辑像素）两边的留白（逻辑像素，经验值）。
 pub const PAD_NARROW: f32 = 20.0;
 /// Wide viewport (`>= 720px`) horizontal left/right margin for Markdown documents.
-pub const PAD_X: f32 = 72.0;
+pub const PAD_X: f32 = 48.0;
 /// Medium viewport (`540..720px`) horizontal left/right margin.
-pub const PAD_X_MEDIUM: f32 = 56.0;
+pub const PAD_X_MEDIUM: f32 = 36.0;
 /// Narrow viewport (`< 540px`) horizontal left/right margin.
-pub const PAD_X_NARROW: f32 = 36.0;
+pub const PAD_X_NARROW: f32 = 24.0;
 
 /// Computes the horizontal left/right margin for a Markdown viewport of `area_width`.
 pub fn horizontal_pad(area_width: f32) -> f32 {

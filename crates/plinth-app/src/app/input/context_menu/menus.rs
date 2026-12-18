@@ -407,6 +407,14 @@ pub fn letter_spacing_menu() -> Vec<MenuEntry> {
         .collect()
 }
 
+/// 返回与设置页「外观 › 内容宽度」一致的四档正文宽度菜单项（窄 / 标准 / 宽 / 全宽）。
+pub fn text_width_menu() -> Vec<MenuEntry> {
+    plinth_config::TextWidth::ALL
+        .into_iter()
+        .map(|width| MenuEntry::Item(MenuCommand::TextWidth(width), true))
+        .collect()
+}
+
 /// 返回正文内容宽度的标准档位菜单项（用于 Markdown 右键菜单）。
 pub fn content_width_preset_menu() -> Vec<MenuEntry> {
     std::iter::once(MenuEntry::Item(MenuCommand::ContentWidth(None), true))

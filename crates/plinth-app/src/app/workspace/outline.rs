@@ -30,6 +30,8 @@ const DOCK_MIN_W: f32 = 110.0;
 const DOCK_MAX_W: f32 = 212.0;
 const POPOVER_CARD_W: f32 = 216.0;
 const TICK_X_INSET: f32 = 16.0;
+/// 绘制左侧刻度线所需的最小正文左边距：`TICK_X_INSET(16) + H1刻度(16) + 间距(2) + 块手柄(16) + 光标安全区(6)`。
+const TICKS_MIN_MARGIN: f32 = 56.0;
 
 /// 大纲中可点击的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +185,9 @@ impl App {
     pub(crate) fn outline_left_exclusion_x(&self) -> f32 {
         match self.panels.outline.display {
             OutlineDisplay::Docked => (self.layout.outline.right() + 4.0).max(0.0),
-            OutlineDisplay::Ticks | OutlineDisplay::Popover => {
+            OutlineDisplay::Ticks | OutlineDisplay::Popover
+                if self.panels.outline.ticks_visible =>
+            {
                 if self.layout.outline_rail.w > 0.0 {
                     self.layout.outline_rail.right() + 2.0
                 } else {
@@ -193,7 +197,10 @@ impl App {
                     area_x + 32.0
                 }
             }
-            OutlineDisplay::EdgeOnly | OutlineDisplay::Hidden => 0.0,
+            OutlineDisplay::Ticks
+            | OutlineDisplay::Popover
+            | OutlineDisplay::EdgeOnly
+            | OutlineDisplay::Hidden => 0.0,
         }
     }
 
@@ -254,7 +261,7 @@ impl App {
             OutlineDisplay::Docked
         } else if popover_active {
             OutlineDisplay::Popover
-        } else if !is_source_mode && left_margin >= 48.0 {
+        } else if !is_source_mode && left_margin >= TICKS_MIN_MARGIN {
             OutlineDisplay::Ticks
         } else if !is_source_mode && area.w >= 260.0 {
             OutlineDisplay::EdgeOnly
@@ -302,7 +309,7 @@ impl App {
                 if self.panels.outline.popover_open {
                     self.layout.outline = card_rect;
                 }
-                if !is_source_mode && left_margin >= 48.0 {
+                if !is_source_mode && left_margin >= TICKS_MIN_MARGIN {
                     self.layout.outline_rail = ticks_rect();
                     self.panels.outline.ticks_visible = true;
                 } else if !is_source_mode && area.w >= 260.0 {

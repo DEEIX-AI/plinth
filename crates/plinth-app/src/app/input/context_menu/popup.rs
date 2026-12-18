@@ -1044,6 +1044,11 @@ impl App {
         if let MenuCommand::LayoutPreset(preset) = command {
             return self.effective_layout_preset() == preset;
         }
+        if let MenuCommand::TextWidth(width) = command {
+            return plinth_config::TextWidth::ALL
+                .get(self.segmented_index(crate::layout::Setting::ContentWidth))
+                == Some(&width);
+        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },

@@ -87,7 +87,7 @@ impl App {
     pub(in crate::app) fn doc_more_menu_entries(
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
-        use crate::app::input::context_menu::{MenuCommand, MenuEntry, content_width_preset_menu};
+        use crate::app::input::context_menu::{MenuCommand, MenuEntry, text_width_menu};
         use plinth_config::LayoutPreset;
 
         let doc = self.editor.active();
@@ -129,11 +129,7 @@ impl App {
             items.push(MenuEntry::Separator);
         }
         items.extend([
-            MenuEntry::Submenu(
-                t!("menu-text-width").to_owned(),
-                None,
-                content_width_preset_menu(),
-            ),
+            MenuEntry::Submenu(t!("menu-text-width").to_owned(), None, text_width_menu()),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownSourceMode),
                 self.desktop_menu_state(Action::MarkdownSourceMode).enabled,
