@@ -61,7 +61,7 @@ gh release view "v$version" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelea
 ### 4. Post-release steps (stable releases)
 
 - **Sync website (`Loosand/plinth-site`)**: manually dispatch `.github/workflows/release-sync-website.yml` on `origin` (`gh workflow run release-sync-website.yml -R Loosand/plinth --ref "v$version" -f "release_tag=v$version"`), or run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` locally with the `wasm-bindgen` version pinned in `Cargo.lock`.
-- **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS>`, and push with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
+- **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node <origin-repo>/release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS> --manifest <public-worktree>/bucket/plinth.json` (so it uses the latest script rather than the frozen `v0.0.8` copy on `public/main`), and push from that worktree with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
 
 ## Writing performance
 

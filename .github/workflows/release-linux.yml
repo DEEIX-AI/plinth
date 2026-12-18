@@ -36,6 +36,7 @@ jobs:
       - uses: ./.github/actions/build-setup
         with:
           target: ${{ env.TARGET }}
+          cache-key: ${{ env.TARGET }}-${{ hashFiles('release/linux/baseline.env') }}
           source-sha: ${{ inputs.source-sha }}
       - name: Install system dependencies
         run: |

@@ -461,6 +461,12 @@ test("Linux glibc baseline is pinned to 2.28 for x86_64 and aarch64", () => {
 
   const debScript = readFileSync(join(root, "release/linux/package.sh"), "utf8");
   assert.match(debScript, /libc6 \(>= \$GLIBC_FLOOR\)/);
+
+  const linuxWorkflow = readFileSync(join(root, ".github/workflows/release-linux.yml"), "utf8");
+  assert.match(linuxWorkflow, /cache-key:\s*\$\{\{\s*env\.TARGET\s*\}\}-\$\{\{\s*hashFiles\('release\/linux\/baseline\.env'\)\s*\}\}/);
+
+  const releaseReadme = readFileSync(join(root, "release/README.md"), "utf8");
+  assert.match(releaseReadme, /scoop\.mjs.*--manifest <public-worktree>\/bucket\/plinth\.json/);
 });
 
 test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
