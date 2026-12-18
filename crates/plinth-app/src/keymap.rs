@@ -186,15 +186,74 @@ pub fn us_char(key: PhysicalKey) -> Option<char> {
         K::Equal => '=',
         K::BracketLeft => '[',
         K::BracketRight => ']',
-        K::Backslash => '\\',
+        K::Slash | K::IntlRo => '/',
+        K::Backslash | K::IntlYen => '\\',
         K::Semicolon => ';',
         K::Quote => '\'',
         K::Comma => ',',
         K::Period => '.',
-        K::Slash => '/',
         K::Backquote => '`',
         _ => return None,
     })
+}
+
+/// 是否按下了跨平台快捷键主修饰键：macOS 的 `⌘`，或非 `AltGr` 的 `Ctrl`。
+fn shortcut_modifier(m: ModifiersState) -> bool {
+    m.super_key() || (m.control_key() && !m.alt_key())
+}
+
+/// 当物理键不可用（如虚拟键盘/远端输入）时，将中文/日文输入法常见全角与标点映射回美式键帽字符。
+fn ime_ascii_char(c: char) -> Option<char> {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => Some(char::from((c as u32 - 0xFEE0) as u8).to_ascii_lowercase()),
+        '、' | '・' => Some('/'),
+        '。' | '》' => Some('.'),
+        '《' => Some(','),
+        '【' => Some('['),
+        '】' => Some(']'),
+        '·' => Some('`'),
+        '￥' => Some('\\'),
+        _ => None,
+    }
+}
+
+fn single_printable_char(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    let c = chars.next()?;
+    (chars.next().is_none() && !c.is_control()).then_some(c)
+}
+
+/// 为快捷键匹配归一化基础字符：在非英文 IME 激活并按住 `⌘`/`Ctrl` 时，若 `base` 为空、
+/// 控制字符、多字符标点（如 `……`/`——`）或非 ASCII 标点，依次回退到 `logical_key`、
+/// `physical_key`（美式布局）与常见全角/CJK 标点映射。
+pub(crate) fn shortcut_base(
+    key: &Key,
+    base: &str,
+    physical: PhysicalKey,
+    m: ModifiersState,
+) -> Option<char> {
+    let shortcut = shortcut_modifier(m);
+    if let Some(c) = single_printable_char(base) {
+        if !c.is_ascii() && shortcut {
+            return Some(us_char(physical).or_else(|| ime_ascii_char(c)).unwrap_or(c));
+        }
+        return Some(c.to_ascii_lowercase());
+    }
+    if let Key::Character(s) = key
+        && let Some(c) = single_printable_char(s.as_str())
+    {
+        if c.is_ascii() {
+            return Some(c.to_ascii_lowercase());
+        }
+        if shortcut {
+            return Some(us_char(physical).or_else(|| ime_ascii_char(c)).unwrap_or(c));
+        }
+        return None;
+    }
+    if shortcut || (m.control_key() && matches!(key, Key::Named(NamedKey::Process))) {
+        return us_char(physical);
+    }
+    None
 }
 
 /// 一次按键：一个键加上修饰键。
@@ -238,25 +297,20 @@ impl Stroke {
                 NamedKey::Home => KeyCode::Home,
                 NamedKey::End => KeyCode::End,
                 NamedKey::Insert => KeyCode::Insert,
-                NamedKey::Process if m.control_key() => KeyCode::Char(us_char(physical)?),
+                NamedKey::Process if m.super_key() || m.control_key() => {
+                    KeyCode::Char(us_char(physical)?)
+                }
                 named => {
                     let n = function_key(named)?;
                     KeyCode::F(n)
                 }
             },
             _ => {
-                let mut chars = base.chars();
-                let c = chars.next()?;
-                if chars.next().is_some() {
-                    return None;
-                }
+                let c = shortcut_base(key, base, physical, m)?;
                 match c {
                     ' ' => KeyCode::Space,
                     c if location == KeyLocation::Numpad => KeyCode::Numpad(c),
-                    c if !c.is_ascii() && (m.super_key() || (m.control_key() && !m.alt_key())) => {
-                        KeyCode::Char(us_char(physical).unwrap_or(c))
-                    }
-                    c => KeyCode::Char(c.to_ascii_lowercase()),
+                    c => KeyCode::Char(c),
                 }
             }
         };

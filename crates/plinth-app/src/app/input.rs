@@ -825,6 +825,8 @@ impl App {
             ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
+                self.ime.preedit.clear();
+                self.ime.preedit_cursor = None;
                 let mode = if self
                     .editor
                     .active()
