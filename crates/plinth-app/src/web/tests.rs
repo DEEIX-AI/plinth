@@ -154,3 +154,126 @@ fn fetch_public_aborts_chunked_stream_exceeding_max_bytes() {
     );
     assert!(!dest.exists());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn post_json_roundtrip_preserves_status_and_rejects_oversize() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    // 1. Reject disallowed URL schemes cleanly
+    assert_eq!(
+        post_json("http://example.com/v1/license/activate", b"{}", 5, 4096),
+        Err(Failure::Invalid)
+    );
+
+    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+        return;
+    };
+    let port = listener.local_addr().unwrap().port();
+
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req_bytes = Vec::new();
+            let mut buf = [0u8; 2048];
+            let header_end;
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    header_end = None;
+                    break;
+                }
+                req_bytes.extend_from_slice(&buf[..n]);
+                if let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = Some(pos + 4);
+                    break;
+                }
+            }
+            let Some(hdr_end) = header_end else { continue };
+            let headers = String::from_utf8_lossy(&req_bytes[..hdr_end]).to_string();
+            let content_len = headers
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while req_bytes.len() < hdr_end + content_len {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req_bytes.extend_from_slice(&buf[..n]);
+            }
+            let req_body =
+                String::from_utf8_lossy(&req_bytes[hdr_end..hdr_end + content_len]).to_string();
+
+            if headers.starts_with("POST /ok ") {
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("content-type: application/json")
+                );
+                assert_eq!(req_body, r#"{"key":"PLINTH-TEST"}"#);
+                let body = r#"{"schema_version":1,"ok":true}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else if headers.starts_with("POST /forbidden ") {
+                let body = r#"{"error":{"code":"ACTIVATION_LIMIT_REACHED"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            } else {
+                let body = "x".repeat(256);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        }
+    });
+
+    let ok_res = post_json(
+        &format!("http://127.0.0.1:{port}/ok"),
+        br#"{"key":"PLINTH-TEST"}"#,
+        5,
+        4096,
+    )
+    .expect("200 ok");
+    assert_eq!(ok_res.status, 200);
+    assert_eq!(ok_res.body, br#"{"schema_version":1,"ok":true}"#);
+
+    let err_res = post_json(
+        &format!("http://127.0.0.1:{port}/forbidden"),
+        b"{}",
+        5,
+        4096,
+    )
+    .expect("403 preserves error body");
+    assert_eq!(err_res.status, 403);
+    assert_eq!(
+        err_res.body,
+        br#"{"error":{"code":"ACTIVATION_LIMIT_REACHED"}}"#
+    );
+
+    let big_err = post_json(&format!("http://127.0.0.1:{port}/big"), b"{}", 5, 64)
+        .expect_err("must reject response exceeding max_bytes");
+    assert_eq!(big_err, Failure::Invalid);
+
+    let _ = server.join();
+}
