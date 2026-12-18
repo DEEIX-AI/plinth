@@ -528,7 +528,15 @@ impl App {
                 return;
             }
             let original = doc.text().substring(start, end);
-            if !original.contains("http://") && !original.contains("https://") {
+            if !original
+                .as_bytes()
+                .windows(7)
+                .any(|w| w.eq_ignore_ascii_case(b"http://"))
+                && !original
+                    .as_bytes()
+                    .windows(8)
+                    .any(|w| w.eq_ignore_ascii_case(b"https://"))
+            {
                 return;
             }
             let root = self.editor.root().map(Path::to_path_buf);

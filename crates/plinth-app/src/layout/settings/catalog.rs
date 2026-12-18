@@ -726,10 +726,12 @@ impl Setting {
                     }
                 }
             }
-            for (entry, page) in [
+            let subpages: &[(Setting, SettingsPage)] = &[
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),
-            ] {
+            ];
+            for &(entry, page) in subpages {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {
                         let previous = pages.insert(setting, page);

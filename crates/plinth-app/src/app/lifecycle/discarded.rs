@@ -201,4 +201,20 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn discarded_drafts_dir_stays_isolated_in_tests() {
+        let mut app = crate::app::snapshot::blank_app(false);
+        let dir = app.discarded_drafts_dir().expect("isolated drafts dir");
+        let tmp = plinth_config::files::canonicalize(std::env::temp_dir())
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let canon = plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        assert!(
+            canon.starts_with(&tmp) || dir.starts_with(std::env::temp_dir()),
+            "expected isolated temp dir, got {}",
+            dir.display()
+        );
+        app.open_discarded_drafts_dir();
+        assert!(dir.is_dir());
+    }
 }

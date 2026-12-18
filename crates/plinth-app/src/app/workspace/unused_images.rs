@@ -206,12 +206,49 @@ fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::
     }
 }
 
-/// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选。
+/// 将附件目录设置解析为规范化的基础目录（去掉 `${filename}` 等模板后缀）。
+///
+/// 传 `ws_root = None` 时仅解析绝对路径或 `~/…` 全局路径。
+fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<PathBuf> {
+    let trimmed = setting.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let static_part = if let Some(pos) = trimmed.find("${") {
+        trimmed[..pos].trim_end_matches(['/', '\\'])
+    } else {
+        trimmed
+    };
+    if static_part.is_empty() {
+        return None;
+    }
+    let expanded = if let Some(rel) = static_part
+        .strip_prefix("~/")
+        .or_else(|| static_part.strip_prefix("~\\"))
+    {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+        PathBuf::from(home).join(rel)
+    } else {
+        PathBuf::from(static_part)
+    };
+    let resolved = if expanded.is_absolute() {
+        expanded
+    } else {
+        ws_root?.join(expanded)
+    };
+    Some(canonical_or_lexical(&resolved))
+}
+
+/// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选；
+/// 落入 `protected_dirs`（与其他未扫描工作区共用的附件目录）的图片一律跳过保护，不列入删除清单。
 fn scan_unused_images(
     scope_root: &Path,
     scope_canon: &Path,
     open_docs: &[NoteSnapshot],
-) -> std::io::Result<Vec<PathBuf>> {
+    protected_dirs: &[PathBuf],
+) -> std::io::Result<(Vec<PathBuf>, usize)> {
     // 插入图片的目录可能由多个工作区共用。只在能同时扫描笔记引用的范围内收集候选。
     let mut visited_dirs = HashSet::from([scope_canon.to_path_buf()]);
     let mut md_files = Vec::new();
@@ -236,7 +273,7 @@ fn scan_unused_images(
     }
 
     if unique_images.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
 
     let mut referenced = HashSet::new();
@@ -279,11 +316,19 @@ fn scan_unused_images(
         mark_note(md.parent().unwrap_or(scope_root), &note.text);
     }
 
-    Ok(unique_images
-        .into_iter()
-        .filter(|(canon, _)| !referenced.contains(canon))
-        .map(|(_, path)| path)
-        .collect())
+    let mut removable = Vec::new();
+    let mut skipped_shared = 0usize;
+    for (canon, path) in unique_images {
+        if referenced.contains(&canon) {
+            continue;
+        }
+        if protected_dirs.iter().any(|dir| canon.starts_with(dir)) {
+            skipped_shared += 1;
+            continue;
+        }
+        removable.push(path);
+    }
+    Ok((removable, skipped_shared))
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -335,12 +380,15 @@ pub struct CleanupPlan {
     root: PathBuf,
     canonical_root: PathBuf,
     images: BTreeMap<PathBuf, ImageVersion>,
+    skipped_shared: usize,
 }
 
 impl CleanupPlan {
-    fn scan(root: PathBuf, notes: &[NoteSnapshot]) -> io::Result<Self> {
+    fn scan(root: PathBuf, notes: &[NoteSnapshot], protected_dirs: &[PathBuf]) -> io::Result<Self> {
         let canonical_root = plinth_config::files::canonicalize(&root)?;
-        let images = scan_unused_images(&root, &canonical_root, notes)?
+        let (unused, skipped_shared) =
+            scan_unused_images(&root, &canonical_root, notes, protected_dirs)?;
+        let images = unused
             .into_iter()
             .map(|path| ImageVersion::read(&path).map(|version| (path, version)))
             .collect::<io::Result<_>>()?;
@@ -348,6 +396,7 @@ impl CleanupPlan {
             root,
             canonical_root,
             images,
+            skipped_shared,
         })
     }
 }
@@ -392,10 +441,59 @@ impl App {
         })
     }
 
+    fn shared_attachment_dirs(&self, scope_root: &Path) -> Vec<PathBuf> {
+        let scope_canon = canonical_or_lexical(scope_root);
+        let mut protected = Vec::new();
+        let mut push_if_inside = |dir: PathBuf| {
+            if dir.starts_with(&scope_canon) && !protected.contains(&dir) {
+                protected.push(dir);
+            }
+        };
+
+        // 全局配置了绝对路径或 ~/… 附件目录且落入当前扫描范围时，任何工作区或草稿都可能写入其中。
+        if let Some(global) = self.config.markdown_image_folder.as_deref()
+            && let Some(dir) = resolve_attachment_base(None, global)
+        {
+            push_if_inside(dir);
+        }
+
+        // 检查其他已知工作区（最近目录、笔记本工作区、置顶目录、其他窗口）是否将附件目录指向当前范围内。
+        let mut seen_ws = HashSet::new();
+        let other_roots = self
+            .state
+            .recent
+            .iter()
+            .chain(self.state.notebook_workspaces.iter())
+            .chain(self.state.pinned_folders.iter())
+            .chain(self.state.others.iter());
+        for raw_root in other_roots {
+            let other_canon = canonical_or_lexical(raw_root);
+            if other_canon == scope_canon
+                || other_canon.starts_with(&scope_canon)
+                || !seen_ws.insert(other_canon.clone())
+                || !plinth_backend::fs::is_dir(&other_canon)
+            {
+                continue;
+            }
+            let project_folder = plinth_config::Config::load_project(&other_canon)
+                .and_then(|(cfg, _)| cfg.markdown_image_folder);
+            let effective = project_folder
+                .as_deref()
+                .or(self.config.markdown_image_folder.as_deref());
+            if let Some(setting) = effective
+                && let Some(dir) = resolve_attachment_base(Some(&other_canon), setting)
+            {
+                push_if_inside(dir);
+            }
+        }
+        protected
+    }
+
     #[cfg(test)]
     pub(crate) fn image_cleanup_plan(&self) -> io::Result<Arc<CleanupPlan>> {
         let root = self.cleanup_root().ok_or(io::ErrorKind::NotFound)?;
-        CleanupPlan::scan(root, &self.cleanup_notes().collect::<Vec<_>>()).map(Arc::new)
+        let protected = self.shared_attachment_dirs(&root);
+        CleanupPlan::scan(root, &self.cleanup_notes().collect::<Vec<_>>(), &protected).map(Arc::new)
     }
 
     #[cfg(test)]
@@ -422,9 +520,10 @@ impl App {
             self.notify(NoticeKind::Warning, t!("workspace-unused-images-no-scope"));
             return;
         };
+        let protected = self.shared_attachment_dirs(&root);
         let notes: Vec<_> = self.cleanup_notes().collect();
         let scan = move || ScanResult {
-            result: CleanupPlan::scan(root, &notes),
+            result: CleanupPlan::scan(root, &notes, &protected),
             notes: notes.into_iter().map(|doc| doc.key).collect(),
             confirmed,
         };
@@ -471,7 +570,14 @@ impl App {
             return;
         }
         if plan.images.is_empty() {
-            self.flash_done(t!("workspace-unused-images-none"));
+            if plan.skipped_shared > 0 {
+                self.flash(t!(
+                    "workspace-unused-images-none-skipped-shared",
+                    count = plan.skipped_shared
+                ));
+            } else {
+                self.flash_done(t!("workspace-unused-images-none"));
+            }
             return;
         }
         let plan = Arc::new(plan);
@@ -496,11 +602,18 @@ impl App {
             ));
         }
         let title = t!("workspace-unused-images-confirm", count = unused.len());
-        let detail = t!(
+        let mut detail = t!(
             "workspace-unused-images-detail",
             size = format_bytes(total_bytes),
             list = lines.join("\n")
         );
+        if plan.skipped_shared > 0 {
+            detail.push_str("\n\n");
+            detail.push_str(&t!(
+                "workspace-unused-images-skipped-shared-note",
+                count = plan.skipped_shared
+            ));
+        }
         let button = t!("common-trash-move");
         self.show_confirm(&title, &detail, button, move |ok| {
             ok.then(|| UserEvent::ConfirmUnusedImages(plan.clone()))

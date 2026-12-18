@@ -489,14 +489,11 @@ impl SettingsPage {
                     }
                 }
                 folder_items.push(Setting::WorkspaceConfig);
-                let mut channel_items = Vec::new();
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                {
-                    channel_items.push(Setting::SyncNow);
-                    channel_items.push(Setting::SyncProfilesFile);
-                }
-                channel_items.push(Setting::SyncProfileForm);
-                vec![
+                #[cfg_attr(
+                    not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
+                    allow(unused_mut)
+                )]
+                let mut sections = vec![
                     group(t!("settings-section-sync-folders"), folder_items),
                     group(
                         t!("settings-section-tree-filters"),
@@ -521,8 +518,17 @@ impl SettingsPage {
                         t!("settings-section-sync-policy"),
                         vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
                     ),
-                    group(t!("settings-section-sync-status"), channel_items),
-                ]
+                ];
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
+                sections.push(group(
+                    t!("settings-section-sync-status"),
+                    vec![
+                        Setting::SyncNow,
+                        Setting::SyncProfilesFile,
+                        Setting::SyncProfileForm,
+                    ],
+                ));
+                sections
             }
             SettingsPage::ImportExport => {
                 #[cfg_attr(
@@ -725,4 +731,31 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         }
     }
     found
+}
+
+#[cfg(all(test, not(feature = "experimental-modules")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_profile_form_is_hidden_in_default_builds() {
+        for macos in [true, false] {
+            let sections = SettingsPage::Workspaces.sections_for_platform(macos);
+            assert!(
+                !sections
+                    .iter()
+                    .flat_map(|s| &s.items)
+                    .any(|&s| s == Setting::SyncProfileForm),
+                "SyncProfileForm must be hidden in default builds"
+            );
+            assert!(
+                sections
+                    .iter()
+                    .all(|s| s.title != Some(t!("settings-section-sync-status"))),
+                "Remote Sync section must not appear when empty in default builds"
+            );
+        }
+        assert_eq!(Setting::SyncProfileForm.page(), None);
+        assert_eq!(Setting::SyncFormEnabled.page(), None);
+    }
 }

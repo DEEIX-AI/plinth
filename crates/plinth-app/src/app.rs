@@ -221,6 +221,11 @@ pub enum UserEvent {
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
     UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
+    /// 用户确认切换更新通道（如从测试版切回稳定版）。
+    ConfirmUpdateChannel(plinth_config::UpdateChannel),
+    /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
+    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+    ConfirmExportPdf(workspace::files::Pick),
     /// 重命名确认框中确认了跨笔记内部链接改写计划。
     ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
     /// 「要保存修改吗」提示框中的一个按钮被点击。

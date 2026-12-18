@@ -169,6 +169,12 @@ impl App {
                 Pick::SaveAs(_) | Pick::Export(..) | Pick::ExportPath(..) => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
+                    message: matches!(
+                        kind,
+                        Pick::Export(crate::app::export::ExportFormat::Pdf, _)
+                            | Pick::ExportPath(crate::app::export::ExportFormat::Pdf, _)
+                    )
+                    .then(|| plinth_i18n::t!("export-pdf-raster-notice")),
                 },
             };
 

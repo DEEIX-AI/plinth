@@ -310,3 +310,32 @@ fn insertion_and_cleanup_distinguish_html_entity_filenames() {
     let (scope, unused) = app.find_unused_images().unwrap();
     assert_eq!(unused, [scope.join("AT&T.png")]);
 }
+
+#[test]
+fn cleanup_skips_images_in_shared_attachment_directories() {
+    let base = sample_folder("ws-cleanup-shared-assets");
+    let ws_a = base.join("ws-a");
+    let ws_b = base.join("ws-b");
+    std::fs::create_dir_all(ws_a.join("shared-assets")).unwrap();
+    std::fs::create_dir_all(ws_a.join("global-assets")).unwrap();
+    std::fs::create_dir_all(ws_a.join("local")).unwrap();
+    std::fs::create_dir_all(&ws_b).unwrap();
+
+    std::fs::write(ws_a.join("note.md"), "# Workspace A\n").unwrap();
+    std::fs::write(ws_a.join("shared-assets/from-b.png"), b"shared").unwrap();
+    std::fs::write(ws_a.join("global-assets/global.png"), b"global").unwrap();
+    std::fs::write(ws_a.join("local/orphan.png"), b"orphan").unwrap();
+
+    // Workspace B points its project attachment directory into Workspace A's shared-assets.
+    plinth_config::Config::save_project_image_folder(&ws_b, Some("../ws-a/shared-assets")).unwrap();
+
+    let mut app = blank_app(false);
+    app.state.recent.push(ws_b.clone());
+    app.config.markdown_image_folder = Some(ws_a.join("global-assets").to_string_lossy().into());
+    app.open_path(&ws_a);
+
+    let (scope, unused) = app.find_unused_images().unwrap();
+    assert_eq!(unused, [scope.join("local/orphan.png")]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}

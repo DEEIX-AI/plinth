@@ -214,6 +214,13 @@ fn configuration_is_opt_in_and_missing_ignore_rules_are_repaired() {
         std::fs::read_to_string(layout.gitignore_path()).unwrap(),
         "personal\n"
     );
+    // 旧版默认 .gitignore 在打开已有 .plinth/ 目录时自动升级为新版。
+    std::fs::write(layout.gitignore_path(), V1_GITIGNORE).unwrap();
+    let _ = crate::Config::load_project(&root);
+    assert_eq!(
+        std::fs::read_to_string(layout.gitignore_path()).unwrap(),
+        DEFAULT_GITIGNORE
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }
 

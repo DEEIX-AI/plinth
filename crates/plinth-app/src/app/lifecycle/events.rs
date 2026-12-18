@@ -706,6 +706,9 @@ impl App {
             }
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
+            UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
+            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
             UserEvent::Delete(paths, permanent, never_ask) => {
                 self.confirm_delete(&paths, permanent, never_ask);
             }

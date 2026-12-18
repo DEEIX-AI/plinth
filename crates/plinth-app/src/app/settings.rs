@@ -764,8 +764,28 @@ impl App {
         let _ = channel;
     }
 
-    /// 切换应用内更新通道（稳定版 / 测试版）并写回配置。
+    /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
     pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
+        if self.config.update_channel == Some(choice) {
+            return;
+        }
+        if choice == plinth_config::UpdateChannel::Stable
+            && self.effective_update_channel() == plinth_config::UpdateChannel::Beta
+            && self.window.handle.is_some()
+        {
+            let title = t!("settings-update-channel-stable-confirm");
+            let detail = t!("settings-update-channel-stable-confirm-detail");
+            let button = t!("settings-update-channel-stable-confirm-btn");
+            self.show_confirm(title, detail, button, move |ok| {
+                ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
+            });
+            return;
+        }
+        self.apply_update_channel(choice);
+    }
+
+    /// 实际应用更新通道变更并写回配置。
+    pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
         if self.config.update_channel == Some(choice) {
             return;
         }
