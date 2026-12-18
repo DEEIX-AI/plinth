@@ -1,22 +1,23 @@
 <p align="center">
-  <img src="./crates/plinth-app/assets/icon.svg" alt="Plinth" width="112" />
+  <img src="./.github/assets/icon.svg" alt="Plinth" width="112" />
 </p>
 
 <h1 align="center">Plinth</h1>
 
 <p align="center">
-  <b>本地优先的 Markdown 写作应用，支持 Rust 原生渲染与实时排版。</b><br />
-  自带个人工作区，也支持直接打开本地文件夹，配备统一 <code>⌘P</code> 面板、平滑滑动光标与多格式资料预览。
+  <b>零 WebView、纯 Rust 原生渲染的本地优先 Markdown 写作应用。</b><br />
+  以纯文本 <code>.md</code> 为唯一事实来源：所见即所得与源码同源无缝切换、离线 LaTeX 与 Mermaid、统一 <code>⌘P</code> 检索及多格式参考资料预览。
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> · 简体中文 · <a href="https://plinthwrite.com/zh">官网</a>
+  <a href="./README.md">English</a> · 简体中文
 </p>
 
 <p align="center">
   <a href="https://plinthwrite.com/zh">产品官网</a> ·
   <a href="https://docs.plinthwrite.com/zh/docs">使用文档</a> ·
-  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">全部版本下载</a> ·
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">版本下载</a> ·
+  <a href="https://x.com/Loosand12345">X</a> ·
   <a href="mailto:contact@plinthwrite.com">联系我们</a>
 </p>
 
@@ -25,9 +26,9 @@
 </p>
 
 <p align="center">
-  <a href="./LICENSE"><img alt="v0.0.8 Source: Apache 2.0" src="https://img.shields.io/badge/v0.0.8%20Source-Apache%202.0-2f6feb" /></a>
-  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
+  <a href="./LICENSE"><img alt="v0.0.8 Source: Apache 2.0" src="https://img.shields.io/badge/v0.0.8%20Source-Apache%202.0-415CFE" /></a>
+  <img alt="零 WebView · 纯 Rust" src="https://img.shields.io/badge/%E9%9B%B6%20WebView-%E7%BA%AF%20Rust-b7410e" />
+  <img alt="支持平台" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
 </p>
 
 <p align="center">
@@ -41,76 +42,71 @@
 > [!NOTE]
 > **关于开源归档与后续版本说明**
 >
-> 本仓库公开源码停留在 **`v0.0.8`**（遵循 Apache License 2.0 协议），不再接受新的代码 Pull Request。从 `v0.1.0` 起，Plinth 的后续开发已转为独立闭源维护；最新安装包（含 Beta 与正式版）及应用内自动更新仍会持续发布在本仓库的 [Releases](https://github.com/DEEIX-AI/plinth/releases) 页面。欢迎继续通过 [Issues](https://github.com/DEEIX-AI/plinth/issues) 反馈问题与建议。
+> 本仓库公开源码停留在 **`v0.0.8`**（遵循 Apache License 2.0 协议），不再接受新的代码 Pull Request。从 `v0.1.0` 起，Plinth 的后续开发已转为独立闭源维护；最新安装包（含 Beta 与正式版，体积不到 10 MB）及应用内自动更新仍持续发布在本仓库的 [Releases](https://github.com/DEEIX-AI/plinth/releases) 与 [plinthwrite.com](https://plinthwrite.com/zh)。欢迎继续通过 [Issues](https://github.com/DEEIX-AI/plinth/issues) 反馈问题与建议。
 
 <p align="center">
-  <img src="./.github/assets/zh/readme-home.webp" width="100%" alt="Plinth 主页视图：左侧展示「声音与声学工作台」中文目录树，主区以叠放纸页文件夹与卡片呈现声学、录音史、乐理与 DSP 笔记。" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/zh/readme-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/assets/zh/readme-home.webp" />
+    <img src="./.github/assets/zh/readme-home.webp" width="100%" alt="Plinth 实时排版 Markdown 写作界面：左侧为工作区目录树，右侧展示语义提示块、可勾选任务清单、行内数学公式、脚注与对齐表格。" />
+  </picture>
 </p>
 
 ## 为什么选择 Plinth
 
-**笔记永远只是普通 `.md` 文件。** 首次启动即自动准备好自带中文 `Welcome.md` 的**个人工作区**，也可随时直接打开电脑上的任意文件夹开始写作——不复制文件、不迁移数据、不在你的文件夹里留下隐藏配置。配合 Git、iCloud 云盘或任意同步工具，数据始终由你掌控。
+**纯文本 `.md` 永远是唯一事实来源。** 首次启动即进入内置**个人工作区**，也可随时直接打开电脑上的任意文件夹——不复制文件、不绑定私有 `.xml` 文档格式、也不往你的目录写入隐藏配置。实时排版与纯文本源码（`⌘/`）直接操作同一份文本缓冲区并共用撤销栈，天然兼容 Git、iCloud、Obsidian 以及任何直接读写 `.md` 的 AI 编程工具。
 
-**Rust 原生渲染与跟手微交互。** 自研 CPU 光栅化引擎直接绘制编辑器（macOS 上写入 `IOSurface`），配备指数平滑滑动的硬件级光标、菜单胶囊滑动高亮与窄窗侧栏浮动抽屉切换。
+**零 WebView，纯 Rust 自研 CPU 直接光栅化。** 没有 Chromium 运行时，不依赖重型 GPU 显存，安装包不到 10 MB；结合 `harfrust` 文本塑形与 macOS `IOSurface` 直接呈现，在保持极低内存占用的同时提供 120 Hz 跟手滚动与平滑滑动光标。
 
-**所见即所得的书写体验，保存标准干净的 Markdown。** 标题、提示块、LaTeX 公式、Mermaid 图表、表格与 `[[WikiLink]]` 双链在同一视图内实时排版；同时针对中文 IME 连续录入和网页表格/富文本粘贴做了深度保真适配。
+**所见即所得的书写体验，保存干净的标准 Markdown。** 标题、五类语义提示块、YAML 属性面板、离线 LaTeX 数学公式、16 类原生 Mermaid 图表与 `[[WikiLink]]` 双链在单一视图内实时排版；同时针对中文输入法（IME）、中英文自动间距、标点挤压与富文本粘贴做了深度打磨。
 
-**多格式参考资料都在同一个工作区里。** 在笔记库旁直接预览图片、SVG、PDF、Word（`docx`）、表格（`xlsx`/`csv`）与交互式 JSON 结构图，无需在多个应用间反复切换。
+**多格式参考资料都在同一个安静的工作区里。** 在笔记旁直接查看交互式 JSON 节点图、CSV/XLSX 表格、矢量 SVG、PDF、Word（`docx`）与 `.base` 视图，无需在多个应用间反复切换。
 
 ---
 
 ## 核心功能
 
-### 个人工作区与本地文件夹
+### 纯文本实时排版与源码无缝切换
 
-通过侧栏顶部的下拉菜单在内置**个人工作区**与任意本地文件夹间自由切换，不复制文件、也不往你的目录写入隐藏配置。支持纸页式卡片主页、按工作区隔离的私有置顶笔记、窄窗点击按钮滑出浮动侧栏抽屉、紧凑/舒适双密度排版、正文左侧可收起页内目录，并在**设置 › 工作区**统一管理各目录。
+- **同源无损编辑**：按 `⌘/` 随时在实时排版、专注模式与纯文本源码之间切换，共用同一份文本缓冲区与撤销栈；光标进入当前词时再温和浮现原语法标记，移出即恢复排版。
+- **个人工作区与真实目录**：通过侧栏顶部的下拉菜单在内置**个人工作区**与任意本地文件夹间自由切换；配备正文左侧浮现式大纲与外部修改热重载，其他编辑器或 AI Agent 改动磁盘文件后自动同步。
+- **YAML 属性与双向链接**：正文顶部内置可折叠属性面板，可视化编辑标签、日期、数字与布尔状态并原样写回 Frontmatter；支持 `[[WikiLink]]` 与标准 Markdown 链接跳转、同名消歧与反链索引。
+- **为中文写作而生**：原生适配中文 IME 组字光标定位、中英文自动间距、中文标点挤压、真粗体与网页/富文本表格高保真粘贴。
 
-### 实时排版写作与 YAML 属性面板
-
-<p align="center">
-  <img src="./.github/assets/zh/readme-write.webp" width="100%" alt="Plinth 实时排版写作视图（采样定理、量化噪声与混叠）：顶部为可折叠 YAML 属性面板，下方呈现提示块、LaTeX 数学公式、Mermaid 信号链流程图与 PCM 对比表格。" />
-</p>
-
-在一个安静的单一可编辑排版视图里完成全部写作，无需在源码与预览双栏间反复切屏：
-
-- **丰富 Markdown 表达**：支持标题、五类语义提示块（`NOTE`、`TIP`、`WARNING` 等）、任务列表、代码块、对齐表格、行内与独立 LaTeX 公式以及多种原生 Mermaid 图表（`flowchart`、`timeline`、`xychart-beta`、`radar-beta`、`packet-beta` 等）。
-- **结构化笔记属性**：正文顶部内置可折叠属性面板，支持文本、数字、日期、复选框、单选与多选标签，原样存为标准 YAML Frontmatter。
-- **双链与跳转**：支持 `[[WikiLink]]` 与标准 Markdown 链接跳转，遇到同名笔记时弹出候选消歧，并维护反链索引。
-- **中文写作友好**：原生适配中文输入法（IME）组字光标定位、中英文自动间距、标点挤压、真粗体与网页表格/富文本高保真粘贴。
-
-### 统一 `⌘P` 命令面板与外观体验
+### 离线数学公式与 16 类原生 Mermaid 图表
 
 <p align="center">
-  <img src="./.github/assets/zh/readme-search-dark.webp" width="100%" alt="Plinth 深色主题下的 Cmd+P 统一检索面板。" />
+  <img src="./.github/assets/zh/readme-write.webp" width="100%" alt="Plinth 离线渲染多行对齐 LaTeX 数学公式与原生 Mermaid 时序图，无需浏览器运行时。" />
 </p>
 
-- **单栏居中统一面板（`⌘P`）**：在一个干净的居中列表内同时搜索文件、最近文档、编辑器命令与设置项；支持中文全拼与拼音首字母模糊匹配、快捷键徽章提示、布尔开关项面板内直切，以及危险操作回车二次确认。
-- **自定义主题与精细排版**：内置多套浅色与深色预设配色，支持可视化主题定制、字体筛选与排版参数实时调节及一键重置；支持新笔记默认 `# ` 一级标题起笔、Typora 风格 `⌘1–⌘6` 标题快捷键以及超长块级内容折叠。
+- **离线 LaTeX 排版**：支持 `$...$` 与 `\(...\)` 行内公式（普通金额如 `$100` 保持原文不误判），以及 `equation`、`align*`、`gather` 等多行独立数学环境，纯本地离线渲染。
+- **16 类原生 Mermaid 矢量图**：覆盖 `flowchart`、`sequenceDiagram`、`stateDiagram`、`erDiagram`、`classDiagram`、`gitGraph`、`gantt`、`timeline`、`xychart-beta` 等图表，单击就地编辑源码，失焦即刻渲染。
+
+### 统一检索面板（`⌘P`）与外观主题
+
+<p align="center">
+  <img src="./.github/assets/zh/readme-search.webp" width="100%" alt="Plinth 统一检索面板：在当前工作区快速搜索笔记标题与正文并即时跳转。" />
+</p>
+
+- **统一检索与命令面板（`⌘P`）**：在一个干净的居中面板内同时检索文件、标题、正文、最近文档、编辑器命令与设置项；内置中文全拼与拼音首字母匹配、仅搜索标题筛选与全键盘直达。
+- **多套预设主题与精细排版控制**：内置多套浅色与深色主题配色，支持可视化主题定制、字体筛选、行距字号实时调节与一键重置、专注模式，以及 Typora 风格 `⌘1–⌘6` 标题快捷键。
 
 ### 内置多格式参考资料预览
 
 <p align="center">
-  <img src="./.github/assets/zh/readme-reference.webp" width="100%" alt="Plinth 内置交互式 JSON 结构图预览：studio-rig-routing.json 展示录音棚时钟、话放、合成器与监听路由节点图。" />
+  <img src="./.github/assets/zh/readme-reference.webp" width="100%" alt="Plinth 内置交互式 JSON 结构图预览：以可缩放、可拖拽、可折叠节点图展示 plinth-config.json。" />
 </p>
 
-把调研资料和原始数据直接放在笔记文件夹中，无需频繁切换外部软件：
+把调研资料和原始数据直接放在笔记目录里，无需反复切出外部软件：
 
-- **交互式 JSON 结构图**：以可缩放、可拖拽、可折叠节点的关系图查看配置文件或录音棚信号路由，并支持源码 / 分栏 / 结构图自由切换。
-- **多格式文档与媒体预览**：内置 PNG/JPEG/GIF/WebP 图片、矢量 SVG、PDF（macOS / Windows）、Word（`docx`）与表格（`xlsx` / `csv`）本地预览。
-
-### 可选扩展：无界面 CLI（`plinth-cli`）与实验性 AI 归属
-
-如果需要让外部编程 Agent（Claude Code、Codex、Cursor）配合本地 `.md` 目录协同工作：
-
-- **无 GUI 命令行工具（`plinth-cli`）**：支持 `ls`、`outline`、`read`、`write`（`--expect-rev` 乐观锁、本机写锁、`--dry-run` 差分与 `--json` 输出），可在 **设置 › 连接 Agent** 安装，或参考 [docs/AGENT_INSTALL.md](./docs/AGENT_INSTALL.md)。
-- **通用 Skill（`skills/plinth/`）**：运行 `npx skills add DEEIX-AI/plinth` 即可让 Agent 掌握工作区规范与 CLI 用法。
-- **实验性 AI 内容归属（`.plinth/attribution/`）**：通过可选的工作区 sidecar 与 Hooks 记录外部 AI 改动区间，保持 `.md` 正文零污染。
+- **交互式 JSON 结构图**：以可缩放、可拖拽、可折叠节点的关系图直观浏览配置文件与嵌套 JSON，并支持一键切换源码 / 分栏 / 结构图视角。
+- **文档与媒体预览**：内置 PNG/JPEG/GIF/WebP 图片、矢量 SVG、PDF（macOS / Windows）、Word（`docx`）、表格（`xlsx` / `csv`）与 `.base` 视图本地预览。
 
 ---
 
 ## 性能实测
 
-运行 `cargo xtask bench` 可测量启动、内存和编辑延迟。
+运行 `cargo xtask bench` 可在本地设备上实测启动、内存与编辑延迟。
 
 macOS（Apple Silicon）Release 构建参考实测：
 
@@ -139,13 +135,13 @@ macOS（Apple Silicon）Release 构建参考实测：
 
 ### 安装并打开目录
 
-从[最新发行页](https://github.com/DEEIX-AI/plinth/releases/latest)选择安装包。
+从[最新发行页](https://github.com/DEEIX-AI/plinth/releases/latest)或[官网下载页](https://plinthwrite.com/zh/downloads)获取安装包（免费、无需账号、零遥测）：
 
 - **macOS** — 按 Apple 芯片或 Intel 选择 DMG，将 Plinth 拖入「应用程序」。
 - **Windows** — x64 用户推荐运行 setup 安装程序。发行页也提供 MSI、便携 ZIP，以及 Scoop 安装（`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`，升级运行 `scoop update plinth`）。
 - **Linux** — 可选 x86_64 AppImage，或按发行版选择 deb、RPM、Arch 独立安装包。deb 要求 glibc 2.39 或更新版本。
 
-当前安装包的签名状态见发行说明。启动 Plinth 后选「打开目录」，打开现有 `.md` 或新建笔记。保存后可直接从原目录再次打开。也可以直接打开或复制[中文示例工作区（声音与声学工作台）](./docs/public/example-zh)到任意本地目录，试用声学长文、录音设备史、乐理分析、Rust DSP 代码、SVG 波谱图、JSON 路由图与 31 段房间实测 CSV 表格。
+当前安装包的签名状态见发行说明。启动 Plinth 后可直接在内置**个人工作区**开始写作，或点击**打开目录**打开本地任意 `.md` 文件夹。
 
 联网设置和提交反馈前的脱敏说明见[隐私与反馈](./docs/privacy.zh-CN.md)。
 
@@ -209,4 +205,4 @@ cargo xtask bench                     # 运行启动、内存与滚动性能基�
 
 本仓库中 `v0.0.8` 及之前公开的源码基于 [Apache License, Version 2.0](LICENSE) 发布；从 `v0.1.0` 起发布的闭源安装包适用随应用提供的许可条款。
 
-本项目为独立衍生作品，最初基于 [Winc](https://github.com/DEEIX-AI/Winc)（`Copyright 2026 Chenyme and DEEIX AI`）进行开发与演进。所有原始许可、版权及第三方组件归属声明均完整保留在 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 中。
+本项目为独立衍生作品，最初基于 [Winc](https://winc.si/zh-cn/)（`Copyright 2026 Chenyme and DEEIX AI`，其 CPU 渲染界面范式亦抽象为 [CPUI](https://cpui.io/)）进行开发与演进。所有原始许可、版权及第三方组件归属声明均完整保留在 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 中。

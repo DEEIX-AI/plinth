@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Plinth · 小隙</title>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2=".18" y2="1">
+      <stop stop-color="#FFFDF9"/>
+      <stop offset="1" stop-color="#F5EFE5"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity=".84"/>
+      <stop offset=".48" stop-color="#FFFDF9" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#231639" stop-opacity=".13"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#211635" stop-opacity=".24"/>
+      <stop offset=".5" stop-color="#392437" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#392437" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2=".36" y2=".92">
+      <stop stop-color="#66A4FF"/>
+      <stop offset=".5" stop-color="#415CFE"/>
+      <stop offset="1" stop-color="#432AF6"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2=".2" y2=".92">
+      <stop stop-color="#556FFF"/>
+      <stop offset=".5" stop-color="#3941F4"/>
+      <stop offset="1" stop-color="#3213DF"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2=".6" y2="1">
+      <stop stop-color="#FF9945"/>
+      <stop offset="1" stop-color="#FF6828"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="52" y="52" width="920" height="920" rx="222" fill="url(#paper)"/>
+  <rect x="56" y="56" width="912" height="912" rx="218" fill="none" stroke="url(#edge)" stroke-width="8"/>
+  <ellipse cx="474" cy="804" rx="316" ry="39" fill="url(#shadow)"/>
+
+  <g transform="translate(0 14)">
+    <path fill="#14122E" d="M241 411 739 297Q777 366 778 510L729 629 257 666Z"/>
+    <path fill="url(#top)" d="M175 485C159 387 234 324 370 305C524 283 591 177 724 227C826 265 871 427 726 418C524 396 436 550 256 545Q187 543 175 485Z"/>
+    <g transform="translate(593 482) rotate(-11) scale(1.13)">
+      <g transform="translate(-62 0) rotate(6)">
+        <ellipse rx="57" ry="85" fill="#FFFBEB"/>
+        <ellipse cx="16" cy="-8" rx="32" ry="54" fill="#170E20"/>
+        <circle cx="9" cy="-37" r="10" fill="#FFFDF8"/>
+      </g>
+      <g transform="translate(62 0) rotate(6)">
+        <ellipse rx="57" ry="85" fill="#FFFBEB"/>
+        <ellipse cx="16" cy="-8" rx="32" ry="54" fill="#170E20"/>
+        <circle cx="9" cy="-37" r="10" fill="#FFFDF8"/>
+      </g>
+    </g>
+    <path fill="url(#base)" d="M203 686Q166 551 310 562C567 590 662 424 793 465C882 493 872 638 777 708Q703 763 572 762C456 761 276 843 203 686Z"/>
+    <path fill="url(#spark)" d="M285 251C227 242 224 162 284 158C330 156 374 224 350 244Q342 254 285 251Z"/>
+  </g>
+</svg>

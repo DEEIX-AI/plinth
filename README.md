@@ -1,22 +1,23 @@
 <p align="center">
-  <img src="./crates/plinth-app/assets/icon.svg" alt="Plinth" width="112" />
+  <img src="./.github/assets/icon.svg" alt="Plinth" width="112" />
 </p>
 
 <h1 align="center">Plinth</h1>
 
 <p align="center">
-  <b>Fast, calm, local-first Markdown writing—built on a native Rust foundation.</b><br />
-  A built-in Personal workspace or real folders opened directly, live formatting, unified <code>⌘P</code> palette, gliding caret, and reference previews.
+  <b>Fast, calm, local-first Markdown writing—built in pure Rust with zero WebView.</b><br />
+  Plain <code>.md</code> files as the single source of truth: live WYSIWYG and source mode on one lossless buffer, offline LaTeX &amp; Mermaid, unified <code>⌘P</code> search, and built-in reference previews.
 </p>
 
 <p align="center">
-  English · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://plinthwrite.com">Website</a>
+  English · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
   <a href="https://plinthwrite.com">Website</a> ·
   <a href="https://docs.plinthwrite.com/docs">Docs</a> ·
   <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Releases</a> ·
+  <a href="https://x.com/Loosand12345">X</a> ·
   <a href="mailto:contact@plinthwrite.com">Contact</a>
 </p>
 
@@ -25,8 +26,8 @@
 </p>
 
 <p align="center">
-  <a href="./LICENSE"><img alt="v0.0.8 Source: Apache 2.0" src="https://img.shields.io/badge/v0.0.8%20Source-Apache%202.0-2f6feb" /></a>
-  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-b7410e" />
+  <a href="./LICENSE"><img alt="v0.0.8 Source: Apache 2.0" src="https://img.shields.io/badge/v0.0.8%20Source-Apache%202.0-415CFE" /></a>
+  <img alt="Zero WebView · Pure Rust" src="https://img.shields.io/badge/Zero%20WebView-Pure%20Rust-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
 </p>
 
@@ -41,76 +42,71 @@
 > [!NOTE]
 > **Open-Source Archive & Ongoing Releases**
 >
-> Public source code in this repository stops at **`v0.0.8`** (under the Apache License 2.0) and pull requests are no longer accepted. Starting with `v0.1.0`, active development continues in a private repository. The latest installers (both Stable and Beta) and in-app auto-updates continue to be published in [Releases](https://github.com/DEEIX-AI/plinth/releases). Please keep sharing bug reports and suggestions in [Issues](https://github.com/DEEIX-AI/plinth/issues).
+> Public source code in this repository stops at **`v0.0.8`** (under the Apache License 2.0) and pull requests are no longer accepted. Starting with `v0.1.0`, active development continues in a private repository. The latest installers (both Stable and Beta, under 10 MB) and in-app auto-updates continue to be published in [Releases](https://github.com/DEEIX-AI/plinth/releases) and on [plinthwrite.com](https://plinthwrite.com). Please keep sharing bug reports and suggestions in [Issues](https://github.com/DEEIX-AI/plinth/issues).
 
 <p align="center">
-  <img src="./.github/assets/readme-home.webp" width="100%" alt="Plinth Home view showing the Sound & Acoustics Lab sidebar tree, stacked paper-card folders (Acoustics & Spectrum, Gear & Audio History, Music Theory & Harmony, Synthesis & DSP, Assets), and flagship note cards." />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/readme-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/assets/readme-home.webp" />
+    <img src="./.github/assets/readme-home.webp" width="100%" alt="Plinth live-formatted Markdown editor showing the sidebar file tree, callouts, interactive checklists, inline math, footnotes, and formatted tables." />
+  </picture>
 </p>
 
 ## Why Plinth
 
-**Your notes stay plain `.md` files.** Start writing immediately in a built-in **Personal** workspace with a starter `Welcome.md`, or open any local folder directly without copying files, creating symlinks, or writing hidden metadata into your folders. Every note remains pure text on disk, ready for Git, iCloud Drive, or any sync tool you trust.
+**Plain `.md` is the single source of truth.** Start writing immediately in a built-in **Personal** workspace or open any local folder directly—no file copying, no proprietary `.xml` document lock-in, and no hidden metadata written into your folders. Live preview and plain source (`⌘/`) edit the exact same text buffer with a shared undo stack, so your notes work seamlessly with Git, iCloud Drive, Obsidian, or any AI coding agent reading `.md` files directly.
 
-**Native Rust rendering & gliding motion.** A CPU rasterizer draws directly (presenting to `IOSurface` on macOS) with an exponential gliding hardware caret, smooth menu highlight pills, and collapsible sidebar sheet mode on narrow windows.
+**Zero WebView, direct CPU rendering.** Built in pure Rust with a custom CPU rasterizer (presenting directly to `IOSurface` on macOS) and `harfrust` text shaping—no Chromium runtime, no heavy GPU memory footprint, installers under 10 MB, and crisp 120 Hz scrolling with an exponential gliding caret.
 
-**Write in formatted prose, store clean Markdown.** Headings, callouts, LaTeX math, Mermaid diagrams, tables, and `[[WikiLinks]]` render live in a single editable view—with dependable CJK IME composition and rich HTML/table paste fidelity.
+**Write in formatted prose, store clean Markdown.** CommonMark, GFM tables, callouts, YAML properties, offline LaTeX math, 16 Mermaid diagram types, and `[[WikiLinks]]` render live in a single editable view—with dependable CJK IME composition, punctuation squeeze, and rich paste fidelity.
 
-**All your references in one calm workspace.** Inspect images, SVG, PDF, Word (`docx`), spreadsheets (`xlsx` / `csv`), and interactive JSON graphs right inside your library without leaving your folder.
+**All your references in one calm workspace.** Inspect interactive JSON node graphs, CSV/XLSX spreadsheets, vector SVG, PDF, Word (`docx`), and `.base` views right beside your drafts without leaving your folder.
 
 ---
 
 ## Features
 
-### Personal Workspace & Local Folders
+### Pure Plain-Text Writing & Instant Mode Switching
 
-Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown menu—no file copying and no hidden config files inside your folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar (and toggle a floating sheet on narrow windows), choose compact or comfortable row density, open an in-document collapsible outline beside the prose, and configure per-workspace sync in **Settings › Workspaces**.
+- **Single Lossless Buffer**: Flip between live WYSIWYG formatting, Focus Mode, and plain Markdown source (`⌘/`) at any time with a single shared undo stack—raw syntax reveals gently only when the cursor enters a token.
+- **Personal Workspace & Real Folders**: Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown with zero lock-in, collapsible outline dashes beside the prose, and external hot-reload when another tool edits a file on disk.
+- **Note Properties & WikiLinks**: Collapsible YAML frontmatter panel for tags, dates, numbers, and checkboxes; `[[WikiLinks]]` and standard Markdown links with path disambiguation and backlink indexing.
+- **Built for Bilingual & CJK Writing**: Dependable CJK IME composition, automatic CJK-Latin spacing, punctuation squeeze, and formatting-preserving paste from web pages and rich-text tables.
 
-### Live-Formatted Writing & YAML Properties
+### Offline Math & Native Mermaid Diagrams
 
 <p align="center">
-  <img src="./.github/assets/readme-write.webp" width="100%" alt="Live-formatted Markdown note in Plinth (Sampling, Nyquist & Aliasing) showing YAML frontmatter properties, a note callout, display LaTeX equations, a Mermaid signal-chain flowchart, and a formatted PCM comparison table." />
+  <img src="./.github/assets/readme-write.webp" width="100%" alt="Plinth rendering display LaTeX align equations and a native Mermaid sequence diagram directly inside a Markdown note with zero browser runtime." />
 </p>
 
-Edit directly in a calm, single-view formatted canvas instead of juggling split panes:
+- **Offline LaTeX Math**: Inline `$...$` / `\(...\)` (leaving ordinary currency like `$100` untouched) plus multi-line display environments (`equation`, `align*`, `gather`, and more)—rendered natively offline with zero network fetches.
+- **16 Native Mermaid Diagram Types**: `flowchart`, `sequenceDiagram`, `stateDiagram`, `erDiagram`, `classDiagram`, `gitGraph`, `gantt`, `timeline`, `xychart-beta`, and more—click to edit source inline, blur to render immediately.
 
-- **Rich Markdown**: Headings, callouts (`NOTE`, `TIP`, `WARNING`, etc.), task lists, code blocks, aligned tables, inline and display LaTeX math, and native Mermaid diagrams (`flowchart`, `timeline`, `xychart-beta`, `radar-beta`, `packet-beta`, and more).
-- **Note Properties**: Collapsible frontmatter panel for text, numbers, dates, checkboxes, and single/multi-select tags—saved cleanly as standard YAML.
-- **WikiLinks & Navigation**: Link across notes with `[[WikiLinks]]` or standard Markdown links, complete with path disambiguation and backlink indexing.
-- **Built for Bilingual Writing**: Smooth CJK IME input composition, automatic CJK-Latin spacing, punctuation squeeze, and formatting-preserving paste from web pages and rich-text tables.
-
-### Unified Command Palette (`⌘P`) & Appearance
+### Unified Search (`⌘P`) & Appearance
 
 <p align="center">
-  <img src="./.github/assets/readme-search-dark.webp" width="100%" alt="Plinth dark mode with the Cmd+P quick search overlay matching Harmonic across Acoustics, Tuning, and Theory notes." />
+  <img src="./.github/assets/readme-search.webp" width="100%" alt="Plinth unified search overlay matching notes across the workspace with title-only filtering and instant navigation." />
 </p>
 
-- **Single-Column Unified Palette (`⌘P`)**: Search across files, recent notes, editor commands, and settings from one centered palette—with built-in Chinese Pinyin and initials matching, shortcut keycaps, direct inline switches for boolean settings, and double-Enter safety confirmation for destructive actions.
-- **Custom Themes & Fine-Grained Typography**: Multiple built-in light and dark color presets, visual theme customization, font filtering, live typography controls with one-click reset, optional `⌘1–⌘6` Typora-style heading shortcuts, automatic `# ` H1 on blank Markdown notes, and collapsible tall blocks.
+- **Unified Workspace Search & Command Palette (`⌘P`)**: Search across files, headings, body text, recent notes, commands, and settings from one centered palette—with Chinese Pinyin and initials matching, title-only filtering, and keyboard-first navigation.
+- **Built-In Themes & Fine-Grained Typography**: Curated light and dark presets, visual theme customization, custom font selection, live typography controls with one-click reset, Focus Mode, and Typora-style `⌘1–⌘6` heading shortcuts.
 
-### Built-In Reference Previews
+### Built-In Multi-Format Reference Previews
 
 <p align="center">
-  <img src="./.github/assets/readme-reference.webp" width="100%" alt="Plinth displaying studio-rig-routing.json as an interactive JSON structure graph with zoom, pan, and collapsible nodes." />
+  <img src="./.github/assets/readme-reference.webp" width="100%" alt="Plinth displaying plinth-config.json as an interactive, zoomable JSON node graph beside the workspace tree." />
 </p>
 
 Keep source materials next to your drafts without context-switching to external viewers:
 
-- **Interactive JSON Graph**: Inspect nested configs and studio routing payloads as a zoomable, collapsible node graph—or switch to split source + graph mode on click.
-- **Documents & Media**: Local previews for PNG/JPEG/GIF/WebP images, vector SVG, PDF (macOS / Windows), Word (`docx`), and spreadsheets (`xlsx` / `csv`).
-
-### Optional: Headless CLI (`plinth-cli`) & Experimental Agent Attribution
-
-For workflows that pair local `.md` libraries with external coding agents (Claude Code, Codex, Cursor):
-
-- **Headless CLI (`plinth-cli`)**: List, outline, read, and safely update workspace notes (`--expect-rev` optimistic locking, local write lock, `--dry-run`, `--json`), installable via **Settings › Agent Connector** or [docs/AGENT_INSTALL.md](./docs/AGENT_INSTALL.md).
-- **Agent Skill (`skills/plinth/`)**: Install with `npx skills add DEEIX-AI/plinth` so compatible agents follow the workspace contract.
-- **Experimental AI Attribution (`.plinth/attribution/`)**: Optional sidecars and hooks track AI-contributed spans without adding annotations to `.md` files.
+- **Interactive JSON Graph**: Inspect nested JSON configs and payloads as a zoomable, pannable, collapsible node graph—or switch between source, split, and graph views in one click.
+- **Documents & Data**: Local previews for PNG/JPEG/GIF/WebP images, vector SVG, PDF (macOS / Windows), Word (`docx`), spreadsheets (`xlsx` / `csv`), and `.base` views.
 
 ---
 
 ## Performance
 
-Run `cargo xtask bench` to measure startup, memory, and editing latency.
+Run `cargo xtask bench` to measure startup, memory, and editing latency on your own hardware.
 
 Representative release run on macOS (Apple silicon):
 
@@ -137,15 +133,15 @@ Record the build, sample, and hardware when sharing results.
 
 Primary development and desktop verification currently target macOS.
 
-### Install and open a folder
+### Install and Open a Folder
 
-Choose an installer from the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest).
+Choose an installer from the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest) or the [downloads page](https://plinthwrite.com/downloads) (free, no account required, zero telemetry):
 
 - **macOS** — Choose the DMG for Apple silicon or Intel and drag Plinth to Applications.
-- **Windows** — Choose the x64 setup executable for a per-user installation. The release also offers MSI, portable ZIP, and Scoop (`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`; update with `scoop update plinth`).
+- **Windows** — Choose the x64 setup executable for a per-user installation. Releases also provide MSI, portable ZIP, and Scoop (`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`; update with `scoop update plinth`).
 - **Linux** — Choose the x86_64 AppImage or use the deb, RPM, or standalone Arch package for your distribution. The deb requires glibc 2.39 or later.
 
-See the release notes for the signing status of the current downloads. Open Plinth, choose **Open Folder**, then open an existing `.md` file or create a note. Save it and reopen it from the same folder. You can also copy or open [./docs/public/example](./docs/public/example) (*Sound & Acoustics Lab*) to explore long-form acoustics, audio hardware history, music theory, Rust DSP, SVG diagrams, JSON rig routing, and 31-band CSV room-sweep previews.
+See the release notes for the signing status of current downloads. Open Plinth, start in the built-in **Personal** workspace or choose **Open Folder** to open any existing directory of `.md` files.
 
 See [privacy and feedback](./docs/privacy.md) for network settings and what to share when reporting a problem.
 
@@ -209,4 +205,4 @@ The UI uses `winit` for windowing and a custom CPU rasterizer (presenting direct
 
 The open-source code in this repository through `v0.0.8` is licensed under the [Apache License, Version 2.0](LICENSE). Closed-source builds from `v0.1.0` onward are governed by the license terms distributed with the application.
 
-This project is an independent derivative work originally based on [Winc](https://github.com/DEEIX-AI/Winc) (`Copyright 2026 Chenyme and DEEIX AI`). All original license, copyright, and third-party attribution notices are preserved in [LICENSE](LICENSE) and [NOTICE](NOTICE).
+This project is an independent derivative work originally based on [Winc](https://winc.si/) (`Copyright 2026 Chenyme and DEEIX AI`, whose CPU-rendered UI paradigm is also published as [CPUI](https://cpui.io/)). All original license, copyright, and third-party attribution notices are preserved in [LICENSE](LICENSE) and [NOTICE](NOTICE).
