@@ -304,6 +304,10 @@ pub enum UserEvent {
     TerminalPaste(u16, String),
     /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。
     FolderDropAsk(PathBuf, Option<PathBuf>),
+    /// 外部拖放按住移动修饰键松手后，在系统拖放回调结束时合并弹出单次移动确认框。
+    ExternalMoveAsk,
+    /// 移动确认框被取消：收起拖拽期间临时展开的目录并恢复原选中与滚动位置。
+    MoveCanceled(workspace::tree_drag::MoveCancelRestore),
     /// 对拖入目录的询问的答复：目录、文件树上的目标目录、是否加为附加目录（否则按落点处理）、
     /// 是否记住这个选择。
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),

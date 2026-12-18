@@ -103,6 +103,14 @@ pub(in crate::app) struct FileHoverState {
     pub(in crate::app) last_point: Option<(f32, f32)>,
 }
 
+/// 外部按住移动修饰键向文件树松手时暂存的批次：等本轮 `DroppedFile` 事件派发完毕后
+/// 在主循环事件中合并弹出一次确认框，避免在 macOS `performDragOperation:` 回调内同步模态。
+pub(in crate::app) struct PendingExternalMove {
+    pub(in crate::app) paths: Vec<PathBuf>,
+    pub(in crate::app) dir: PathBuf,
+    pub(in crate::app) restore: super::tree_drag::MoveCancelRestore,
+}
+
 /// 拖入窗口的文件或目录此刻松手时的落点。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropZone {
@@ -197,7 +205,12 @@ impl App {
     }
 
     /// 根据待拖入的路径集合与窗口坐标 (`x`, `y`) 判定精确落点与动作语义。
-    fn path_drop_zone_for_paths(&self, paths: &[PathBuf], x: f32, y: f32) -> DropZone {
+    pub(in crate::app) fn path_drop_zone_for_paths(
+        &self,
+        paths: &[PathBuf],
+        x: f32,
+        y: f32,
+    ) -> DropZone {
         if self.terminal_takes_drop(x, y) {
             return DropZone::Terminal;
         }
@@ -234,22 +247,21 @@ impl App {
                 if canon_paths.contains(&ws_root) {
                     return DropZone::Locate(ws.root.clone());
                 }
+                let on_blank = self.tree_row_at(y).is_none();
+                let all_in_ws = canon_paths.iter().all(|p| p.starts_with(&ws_root));
+                let all_already_in_dir = all_in_ws
+                    && canon_paths
+                        .iter()
+                        .all(|p| *p == canon_dir || p.parent() == Some(canon_dir.as_path()));
                 for (raw, canon) in paths.iter().zip(&canon_paths) {
                     if plinth_backend::fs::is_dir(raw)
                         && canon_dir.starts_with(canon)
-                        && canon_dir != *canon
+                        && (canon_dir != *canon || !all_already_in_dir)
                     {
                         return DropZone::Forbidden(DropForbidden::IntoSelfOrDescendant);
                     }
                 }
-                let on_blank = self.tree_row_at(y).is_none();
-                let all_in_ws = canon_paths.iter().all(|p| p.starts_with(&ws_root));
-                if all_in_ws
-                    && (on_blank
-                        || canon_paths
-                            .iter()
-                            .all(|p| *p == canon_dir || p.parent() == Some(canon_dir.as_path())))
-                {
+                if all_in_ws && (on_blank || all_already_in_dir) {
                     return DropZone::Locate(canon_paths[0].clone());
                 }
             }
@@ -568,9 +580,67 @@ impl App {
         }
     }
 
+    /// 将单条外部移动请求并入当前批次，并在本批次首次入队时通过 `EventLoopProxy`
+    /// 延后到事件循环下一拍弹出合并确认框。
+    pub(in crate::app) fn queue_external_move(
+        &mut self,
+        path: PathBuf,
+        dir: PathBuf,
+        restore: super::tree_drag::MoveCancelRestore,
+    ) {
+        if let Some(pending) = self.panels.pending_external_move.as_mut() {
+            if pending.dir == dir {
+                if !pending.paths.contains(&path) {
+                    pending.paths.push(path);
+                }
+                for expanded in restore.temp_expanded {
+                    if !pending.restore.temp_expanded.contains(&expanded) {
+                        pending.restore.temp_expanded.push(expanded);
+                    }
+                }
+                return;
+            }
+            self.flush_pending_external_move();
+        }
+        self.panels.pending_external_move = Some(PendingExternalMove {
+            paths: vec![path],
+            dir,
+            restore,
+        });
+        if let Some(proxy) = &self.link.proxy {
+            let _ = proxy.send_event(UserEvent::ExternalMoveAsk);
+        }
+    }
+
+    /// 派发并清空暂存的外部移动确认批次。
+    pub(in crate::app) fn flush_pending_external_move(&mut self) {
+        let Some(pending) = self.panels.pending_external_move.take() else {
+            return;
+        };
+        self.ask_move_with_restore(pending.paths, pending.dir, pending.restore);
+    }
+
     /// 处理在 (`x`, `y`) 处放下的外部文件或目录 `path`，按 [`Self::path_drop_zone_for_paths`] 执行对应动作。
     pub(in crate::app) fn drop_file_at(&mut self, path: &Path, x: f32, y: f32) {
         self.clear_markdown_trigger();
+        let saved_selection: Vec<PathBuf> = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(|ws| {
+                ws.rows()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| ws.is_selected(*i))
+                    .map(|(_, e)| e.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let move_restore = super::tree_drag::MoveCancelRestore {
+            temp_expanded: self.panels.file_hover_state.temp_expanded.clone(),
+            saved_selection,
+            saved_scroll: self.panels.file_hover_state.saved_scroll,
+        };
         self.end_file_hover();
         let is_dir = plinth_backend::fs::is_dir(path);
         let is_image = !is_dir
@@ -597,7 +667,11 @@ impl App {
             DropZone::Tree(dir, TreeDropOp::Move) => {
                 let canon =
                     plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                self.ask_move(vec![canon], dir);
+                if self.window.handle.is_some() && self.link.proxy.is_some() {
+                    self.queue_external_move(canon, dir, move_restore);
+                } else {
+                    self.ask_move_with_restore(vec![canon], dir, move_restore);
+                }
                 return;
             }
             DropZone::Tree(dir, TreeDropOp::Copy) => {

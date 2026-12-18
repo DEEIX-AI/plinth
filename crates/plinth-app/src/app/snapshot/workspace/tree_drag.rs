@@ -429,3 +429,122 @@ fn external_drag_into_writing_workspace_sidebar_follows_drop_spec() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn move_cancel_restore_collapses_temp_expanded_and_restores_selection_and_scroll() {
+    let (base, root, mut app) = writing_drag_app("move-cancel-restore");
+    for i in 0..30 {
+        std::fs::write(root.join(format!("item-{i:02}.md")), "# item\n").unwrap();
+    }
+    app.editor.workspace.as_mut().unwrap().refresh();
+    paint(&mut app);
+
+    let active_idx = row_of(&app, "active.md");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .select(Some(active_idx));
+    app.panels.tree.scroll = 12.0;
+    paint(&mut app);
+    assert!((app.panels.tree.scroll - 12.0).abs() < 0.01);
+
+    let research_idx = row_of(&app, "竞品调研");
+    app.set_dir_expanded(research_idx, Some(true));
+    paint(&mut app);
+    let resomark_idx = row_of(&app, "Resomark");
+    app.set_dir_expanded(resomark_idx, Some(true));
+    paint(&mut app);
+    let note_idx = row_of(&app, "note.md");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .select(Some(note_idx));
+    app.panels.tree.scroll = 48.0;
+    paint(&mut app);
+    assert!((app.panels.tree.scroll - 48.0).abs() < 0.01);
+
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "竞品调研")].expanded);
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "Resomark")].expanded);
+
+    app.cancel_move_restore(crate::app::workspace::tree_drag::MoveCancelRestore {
+        temp_expanded: vec![root.join("竞品调研"), root.join("竞品调研/Resomark")],
+        saved_selection: vec![root.join("active.md")],
+        saved_scroll: Some(12.0),
+    });
+    paint(&mut app);
+
+    let ws = app.editor.workspace.as_ref().unwrap();
+    let research_row = row_of(&app, "竞品调研");
+    assert!(!ws.rows()[research_row].expanded);
+    assert_eq!(ws.selected, Some(row_of(&app, "active.md")));
+    assert!((app.panels.tree.scroll - 12.0).abs() < 0.01);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn queued_external_move_batches_multiple_files_into_single_move() {
+    let (base, root, mut app) = writing_drag_app("batched-external-move");
+    let ext_dir = base.join("ext");
+    std::fs::create_dir_all(&ext_dir).unwrap();
+    let ext_a = ext_dir.join("a.md");
+    let ext_b = ext_dir.join("b.md");
+    std::fs::write(&ext_a, "# a\n").unwrap();
+    std::fs::write(&ext_b, "# b\n").unwrap();
+
+    let target = root.join("Typora");
+    let canon_a = plinth_config::files::canonicalize(&ext_a).unwrap();
+    let canon_b = plinth_config::files::canonicalize(&ext_b).unwrap();
+
+    app.queue_external_move(
+        canon_a.clone(),
+        target.clone(),
+        crate::app::workspace::tree_drag::MoveCancelRestore::default(),
+    );
+    app.queue_external_move(
+        canon_b.clone(),
+        target.clone(),
+        crate::app::workspace::tree_drag::MoveCancelRestore::default(),
+    );
+    let pending = app.panels.pending_external_move.as_ref().unwrap();
+    assert_eq!(pending.paths, vec![canon_a, canon_b]);
+    assert!(ext_a.is_file() && ext_b.is_file());
+
+    app.flush_pending_external_move();
+    assert!(app.panels.pending_external_move.is_none());
+    assert!(target.join("a.md").is_file());
+    assert!(target.join("b.md").is_file());
+    assert!(!ext_a.exists() && !ext_b.exists());
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn mixed_external_and_workspace_dir_hover_onto_self_is_forbidden() {
+    let (base, root, app) = writing_drag_app("mixed-dir-self-hover");
+    let ext_dir = base.join("ext");
+    std::fs::create_dir_all(&ext_dir).unwrap();
+    let ext_file = ext_dir.join("outside.md");
+    std::fs::write(&ext_file, "# outside\n").unwrap();
+
+    let sub_idx = row_of(&app, "Typora");
+    let (sx, sy) = tree_row_center(&app, sub_idx);
+
+    assert_eq!(
+        app.path_drop_zone_for_paths(&[root.join("Typora")], sx, sy),
+        crate::app::DropZone::Locate(root.join("Typora"))
+    );
+    assert_eq!(
+        app.path_drop_zone_for_paths(&[ext_file.clone(), root.join("Typora")], sx, sy),
+        crate::app::DropZone::Forbidden(crate::app::DropForbidden::IntoSelfOrDescendant)
+    );
+    assert_eq!(
+        app.path_drop_zone_for_paths(&[root.join("active.md"), root.join("Typora")], sx, sy),
+        crate::app::DropZone::Forbidden(crate::app::DropForbidden::IntoSelfOrDescendant)
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

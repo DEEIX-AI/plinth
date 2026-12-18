@@ -11,7 +11,6 @@ use plinth_i18n::t;
 
 use super::file_drop::{DropForbidden, protected_dir_name};
 use super::*;
-use crate::app::animation::spring::Spring;
 
 /// 判定为拖动的鼠标移动距离（逻辑像素，经验值）：按下后移动不足此距离时，松开按单击处理。
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -45,6 +44,14 @@ struct TreeDragAim {
     forbidden: Option<DropForbidden>,
 }
 
+/// 移动确认框被用户取消时需要还原的侧栏状态（临时展开的目录、原选中项与滚动位置）。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MoveCancelRestore {
+    pub(in crate::app) temp_expanded: Vec<PathBuf>,
+    pub(in crate::app) saved_selection: Vec<PathBuf>,
+    pub(in crate::app) saved_scroll: Option<f32>,
+}
+
 /// 文件树中被按住的项。
 pub struct TreeDrag {
     /// 被按住的项的路径。
@@ -61,7 +68,6 @@ pub struct TreeDrag {
     /// 按下时所在树行初始矩形。
     pub start_row: Option<Rect>,
     pub grab_y: f32,
-    pub(crate) card_pos: Spring<2>,
     /// 是否已形成拖动：鼠标移动超过 `DRAG_THRESHOLD` 之后才是拖动，之前松开按单击处理。
     pub active: bool,
     /// 按在固定于顶部的目录上时，该目录的层级（从 0 起）。
@@ -89,7 +95,6 @@ pub struct TreeDrag {
     pub(in crate::app) temp_expanded: Vec<PathBuf>,
     /// 鼠标停留的收起目录，以及开始停留的时刻。
     resting: Option<(PathBuf, Instant)>,
-    last: Option<Instant>,
 }
 
 impl TreeDrag {
@@ -114,7 +119,6 @@ impl TreeDrag {
             origin,
             start_row: None,
             grab_y: 16.0,
-            card_pos: Spring::new([origin.0, origin.1 - 16.0]),
             active: false,
             sticky: None,
             keep: false,
@@ -127,14 +131,12 @@ impl TreeDrag {
             saved_scroll: 0.0,
             temp_expanded: Vec::new(),
             resting: None,
-            last: None,
         }
     }
 
     pub(in crate::app) fn arm_row(&mut self, row: Rect, y: f32) {
         self.start_row = Some(row);
         self.grab_y = (y - row.y).clamp(0.0, row.h.max(1.0));
-        self.card_pos = Spring::new([row.x + 8.0, row.y + 1.0]);
     }
 }
 
@@ -151,16 +153,6 @@ impl App {
             .drag
             .as_ref()
             .is_some_and(|d| !d.active && d.kind == EntryKind::File)
-    }
-
-    /// 更新拖拽浮卡的坐标（直接贴合指针抓握点，不做滞后弹簧）；无 `TreeDrag` 时为空操作。
-    pub(crate) fn track_tree_motion(&mut self) {
-        if let Some(drag) = self.panels.tree.drag.as_mut().filter(|d| d.active) {
-            let pos = [self.pointer.mouse.0, self.pointer.mouse.1 - drag.grab_y];
-            drag.card_pos.target = pos;
-            drag.card_pos.snap();
-            drag.last = Some(Instant::now());
-        }
     }
 
     /// 处理按住文件树项时的鼠标移动，(`x`, `y`) 为鼠标的窗口坐标（逻辑像素）。
@@ -536,7 +528,12 @@ impl App {
             let immediate_move =
                 self.config.confirm_drag_and_drop == Some(false) || self.window.handle.is_none();
             let dest_path = drag.from.file_name().map(|n| dir.join(n));
-            self.ask_move(drag.paths, dir.clone());
+            let restore = MoveCancelRestore {
+                temp_expanded: drag.temp_expanded,
+                saved_selection: drag.saved_selection,
+                saved_scroll: Some(drag.saved_scroll),
+            };
+            self.ask_move_with_restore(drag.paths, dir.clone(), restore);
             let (glide_path, fallback) = if immediate_move {
                 (dest_path.unwrap_or_else(|| drag.from.clone()), Some(dir))
             } else {
@@ -923,10 +920,14 @@ impl App {
 
     /// 确认后把 `paths` 里的各项移入 `dir`（同时支持工作区内部移动与外部拖入移动）。
     ///
-    /// 先弹出提示框，用户确认后才移动。移动没有撤销，确认可以避免误拖。
-    /// 配置项 `tree.confirmDragAndDrop` 为 `false`（提示框上勾选过「不再询问」）时不询问，
-    /// 直接移动。
-    pub(in crate::app) fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
+    /// 先弹出提示框，用户确认后才移动；若用户点取消，则按 `restore` 收起临时展开的目录并恢复
+    /// 原选中与滚动位置。配置项 `tree.confirmDragAndDrop` 为 `false` 时不询问直接移动。
+    pub(in crate::app) fn ask_move_with_restore(
+        &mut self,
+        paths: Vec<PathBuf>,
+        dir: PathBuf,
+        restore: MoveCancelRestore,
+    ) {
         if self.config.confirm_drag_and_drop != Some(false) && self.window.handle.is_some() {
             use crate::app::AlertButton;
 
@@ -949,7 +950,11 @@ impl App {
             ];
             let asked = Some((t!("workspace-tree-dont-ask"), false));
             self.show_alert(&message, "", buttons, asked, move |index, never| {
-                (index == 0).then(|| UserEvent::Move(paths.clone(), dir.clone(), never))
+                if index == 0 {
+                    Some(UserEvent::Move(paths.clone(), dir.clone(), never))
+                } else {
+                    Some(UserEvent::MoveCanceled(restore.clone()))
+                }
             });
             return;
         }
@@ -959,6 +964,26 @@ impl App {
         self.move_paths_to_dir(paths, dir);
         #[cfg(target_arch = "wasm32")]
         self.move_entries(&paths, &dir);
+    }
+
+    /// 处理移动确认弹窗中的「取消」：收起拖拽期间临时展开的目录，恢复原选中与滚动位置。
+    pub(in crate::app) fn cancel_move_restore(&mut self, restore: MoveCancelRestore) {
+        let collapsed = self.restore_temp_expanded(&restore.temp_expanded);
+        if !restore.saved_selection.is_empty()
+            && let Some(ws) = self.editor.workspace.as_mut()
+        {
+            ws.select_paths(&restore.saved_selection);
+        }
+        let mut scroll_changed = false;
+        if let Some(scroll) = restore.saved_scroll {
+            scroll_changed = (self.panels.tree.scroll - scroll).abs() > 0.5;
+            self.panels.tree.scroll = scroll;
+        }
+        if collapsed || scroll_changed {
+            self.relayout();
+        }
+        self.refresh_pointer_hover();
+        self.request_redraw();
     }
 
     /// 处理提示框上的「移动」按钮。

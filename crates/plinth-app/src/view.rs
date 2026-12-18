@@ -396,7 +396,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.begin_scrollbars();
 
-    app.track_tree_motion();
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
         if let Some((side, radius)) = app.sidebar_card() {
             frame.rect(layout.sidebar, app.palette.editor_bg);
@@ -1236,7 +1235,7 @@ fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         name
     };
-    let display_text: Cow<'_, str> = if copy {
+    let display_text: Cow<'_, str> = if copy && !row_mode {
         Cow::Owned(t!("workspace-tree-drag-copy", name = display_base.as_str()))
     } else {
         Cow::Owned(display_base)

@@ -630,6 +630,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::RemoveTheme(index, expected) => self.remove_custom_theme(index, &expected),
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
+            UserEvent::ExternalMoveAsk => self.flush_pending_external_move(),
+            UserEvent::MoveCanceled(restore) => self.cancel_move_restore(restore),
             UserEvent::FolderDropped(path, into, add, remember) => {
                 self.folder_drop_chosen(&path, into, add, remember);
             }
