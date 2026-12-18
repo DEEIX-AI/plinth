@@ -452,6 +452,17 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     }
 }
 
+/// 返回文件或目录在本机文件系统上的实例标识（Unix 为 `dev:ino`，Windows 为卷序列号与文件索引）。
+///
+/// 同一卷内改名保持不变；重新创建同名目录或替换文件后会改变。不支持的平台或文件系统返回 `Ok(None)`。
+///
+/// # Errors
+///
+/// 路径不存在或无法读取元数据时返回对应的 `std::io::Error`。
+pub fn instance_id(path: &Path) -> std::io::Result<Option<String>> {
+    plinth_backend::local::instance_id(path)
+}
+
 /// 去掉 Windows 路径中不必要的 `\\?\` 前缀，见 [`canonicalize`]；去掉后含义可能改变时原样返回。
 ///
 /// 网络路径换回 `\\服务器\共享`，盘符开头的路径去掉前缀；去掉后的路径不超过 `MAX_PATH`、各段不

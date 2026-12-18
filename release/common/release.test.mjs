@@ -668,3 +668,14 @@ test("all platform release workflows and packagers bundle plinth-pty helper", ()
   }
   assert.match(windowsSign, /plinth-pty\.exe/);
 });
+
+test("Windows installer verification passes and checks PLINTH_UPDATE_SHA256", () => {
+  const updateScript = readFileSync(
+    join(root, "crates/plinth-app/src/updates/installer/update.ps1"),
+    "utf8",
+  );
+  const windowsVerify = readFileSync(join(root, "release/windows/verify.ps1"), "utf8");
+  assert.match(updateScript, /PLINTH_UPDATE_SHA256/);
+  assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*\(Get-FileHash/);
+  assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*'0'\s*\*\s*64/);
+});

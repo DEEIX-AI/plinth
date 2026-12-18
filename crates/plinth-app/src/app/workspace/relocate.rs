@@ -214,7 +214,7 @@ fn delayed_link_rewrites_skip_changed_notes_and_still_update_unchanged_ones() {
     use std::fs;
     let dir = std::env::temp_dir().join(format!("plinth-delayed-links-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let dir = fs::canonicalize(dir).unwrap();
+    let dir = plinth_config::files::canonicalize(dir).unwrap();
     let old = dir.join("Old.md");
     let new = dir.join("New.md");
     let open = dir.join("open.md");

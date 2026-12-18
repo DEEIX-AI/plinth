@@ -124,6 +124,20 @@ foreach ($kind in @('nsis', 'msi')) {
             $process = Start-Process -FilePath $setup -ArgumentList "/S /MARKDOWN=1 /D=$directory" -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "nsis installation restoring Markdown failed: $($process.ExitCode)" }
         }
+        # Tampered or mismatched SHA-256 must be rejected before running the installer (anti-TOCTOU).
+        $tampered = Join-Path $work "tampered-$kind$suffix"
+        Copy-Item -LiteralPath $setup -Destination $tampered -Force
+        $env:PLINTH_UPDATE_PARENT = '0'
+        $env:PLINTH_UPDATE_SETUP = $tampered
+        $env:PLINTH_UPDATE_SHA256 = '0' * 64
+        $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
+        $env:PLINTH_UPDATE_KIND = $kind
+        $env:PLINTH_UPDATE_RELAUNCH = '0'
+        & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
+        $tamperedStatus = $LASTEXITCODE
+        Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tampered, (Join-Path $work 'install-error.log') -Force -ErrorAction SilentlyContinue
+        if ($tamperedStatus -eq 0) { throw "$kind updater accepted mismatched SHA-256" }
         # A short-lived parent exercises the updater's wait before reinstalling.
         $parent = Start-Process powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 2"' -PassThru -WindowStyle Hidden
         # The updater is started the way the application starts it: `-Command` with the script
@@ -132,13 +146,18 @@ foreach ($kind in @('nsis', 'msi')) {
         # parameter empty.
         $env:PLINTH_UPDATE_PARENT = "$($parent.Id)"
         $env:PLINTH_UPDATE_SETUP = $setup
+        $env:PLINTH_UPDATE_SHA256 = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
         $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
         $env:PLINTH_UPDATE_KIND = $kind
         $env:PLINTH_UPDATE_RELAUNCH = '0'
         & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
         $status = $LASTEXITCODE
-        Remove-Item Env:PLINTH_UPDATE_*
-        if ($status -ne 0) { throw "$kind updater failed" }
+        Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
+        if ($status -ne 0) {
+            $errLog = Join-Path (Split-Path -Parent $setup) 'install-error.log'
+            $detail = if (Test-Path -LiteralPath $errLog) { (Get-Content -LiteralPath $errLog -Raw).Trim() } else { "exit $status" }
+            throw "$kind updater failed: $detail"
+        }
         foreach ($file in @('plinth.exe', 'plinth-pty.exe')) {
             if ((Get-FileHash "$directory/$file").Hash -ne (Get-FileHash "$root/target/$Target/release/$file").Hash) {
                 throw "$kind update changed $file"

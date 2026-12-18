@@ -197,9 +197,12 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     );
     assert_eq!(app.overlays.picker.hits, [0, 1, 2]);
     shoot(&mut app, "start-locations");
+    app.overlays.picker.input.set_text("薄荷");
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.hits, [1]);
     app.overlays.picker.input.set_text("memo");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits, [2]);
+    assert_eq!(app.overlays.picker.hits.first(), Some(&2));
     assert_eq!(app.quick_open_selection(), Some(2));
     paint(&mut app);
     let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());

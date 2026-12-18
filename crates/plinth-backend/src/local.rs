@@ -244,3 +244,52 @@ pub fn sync_dir(dir: &Path) {
     #[cfg(any(not(unix), target_vendor = "apple"))]
     let _ = dir;
 }
+
+/// 返回文件或目录在本机文件系统上的实例标识（Unix 为 `dev:ino`，Windows 为卷序列号与文件索引）。
+///
+/// 同一卷内改名保持不变；重新创建同名目录或替换文件后会改变。不支持的平台或文件系统返回 `Ok(None)`。
+///
+/// # Errors
+///
+/// 路径不存在或无法读取元数据时返回对应的 `std::io::Error`。
+pub fn instance_id(path: &std::path::Path) -> std::io::Result<Option<String>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok(Some(format!("{}:{}", meta.dev(), meta.ino())))
+    }
+    #[cfg(windows)]
+    {
+        #[allow(unsafe_code)]
+        fn windows_id(path: &std::path::Path) -> std::io::Result<Option<String>> {
+            use std::os::windows::fs::OpenOptionsExt;
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+            };
+            let file = std::fs::OpenOptions::new()
+                .access_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            // SAFETY: 全零是 `BY_HANDLE_FILE_INFORMATION` 的合法初始值。
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: `file` 持有有效句柄并在调用期间保持借用；`info` 为本栈帧可写结构指针。
+            let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+            if index == 0 {
+                return Ok(None);
+            }
+            Ok(Some(format!("{}:{index}", info.dwVolumeSerialNumber)))
+        }
+        windows_id(path)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}

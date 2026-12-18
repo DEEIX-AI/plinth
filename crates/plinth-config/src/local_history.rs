@@ -18,8 +18,9 @@ fn bucket(path: &Path) -> String {
 
 /// 当前文件的本机版本历史目录。
 pub fn snapshot_dir(root: &Path, file: &Path) -> PathBuf {
-    let path = crate::files::canonicalize(file);
-    root.join(bucket(path.as_deref().unwrap_or(file)))
+    let normalized: PathBuf =
+        crate::files::canonicalize(file).unwrap_or_else(|_| file.components().collect());
+    root.join(bucket(&normalized))
 }
 
 fn present(path: &Path) -> io::Result<bool> {
@@ -112,4 +113,19 @@ pub fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     failure.map_or(Ok(()), Err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_dir_normalizes_separators_when_file_is_absent() {
+        let root = Path::new("history-root");
+        let joined = Path::new("missing").join("nested").join("note.md");
+        assert_eq!(
+            snapshot_dir(root, &joined),
+            snapshot_dir(root, Path::new("missing/./nested/note.md"))
+        );
+    }
 }

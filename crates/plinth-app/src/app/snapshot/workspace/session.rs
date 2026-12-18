@@ -668,7 +668,7 @@ fn folderless_draft(root: &Path, file: &Path, marker: &str) -> App {
 
 #[test]
 fn explicit_file_stays_active_when_restoring_other_folderless_drafts() {
-    let dir = sample_folder("explicit-folderless").canonicalize().unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("explicit-folderless")).unwrap();
     let backup = dir.join("backups");
     let weekly = dir.join("Weekly.md");
     let notes = dir.join("Notes.md");
@@ -730,9 +730,7 @@ fn folderless_draft_survives_lock_cleanup_during_restore() {
 fn folderless_drafts_for_the_same_file_survive_two_restarts() {
     use plinth_editor::backup::Backups;
 
-    let dir = sample_folder("two-folderless-drafts")
-        .canonicalize()
-        .unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("two-folderless-drafts")).unwrap();
     let backup = dir.join("backups");
     let file = dir.join("Notes.md");
     std::fs::write(&file, "# Notes").unwrap();

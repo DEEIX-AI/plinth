@@ -106,10 +106,12 @@ fn diagnostics_and_registry_do_not_create_state() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     assert_eq!(
-        String::from_utf8(run(root, &["config", "path"], true).stdout)
-            .unwrap()
-            .trim(),
-        root.join(".data/config/config.json").to_str().unwrap()
+        Path::new(
+            String::from_utf8(run(root, &["config", "path"], true).stdout)
+                .unwrap()
+                .trim()
+        ),
+        root.join(".data").join("config").join("config.json")
     );
     let version = run(root, &["version"], true);
     assert_eq!(version.stdout, run(root, &["--version"], true).stdout);

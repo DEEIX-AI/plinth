@@ -398,7 +398,7 @@ mod tests {
         let dir = root.join("ws");
         let history = root.join("history");
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = plinth_config::files::canonicalize(&dir).unwrap();
         let old_note = dir.join("Old.md");
         let new_note = dir.join("New.md");
         let gbk_note = dir.join("gbk.md");
