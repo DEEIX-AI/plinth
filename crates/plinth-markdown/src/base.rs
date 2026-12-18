@@ -309,7 +309,7 @@ impl CellValue {
         }
 
         let ord = match (self, other) {
-            (Self::Number(a), Self::Number(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
             (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
             _ => cmp_natural(&self.display_text(), &other.display_text()),
         };

@@ -143,25 +143,19 @@ fn scan(root: &Path, notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, start: &
     }
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the local note index must not download iCloud placeholders"
-)]
 fn read_note(notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, path: PathBuf) {
-    #[cfg(target_os = "macos")]
-    if path
-        .symlink_metadata()
-        .is_ok_and(|metadata| crate::system::is_dataless(&metadata))
-    {
-        // Keep the note discoverable by its name so opening a link can download it.
-        notes.insert(path, Arc::default());
-        return;
-    }
-    if let Ok(bytes) = plinth_backend::fs::read(&path) {
-        let (text, encoding) = plinth_editor::encoding::decode_unknown(&bytes);
-        if encoding != plinth_editor::Encoding::Binary {
-            notes.insert(path, Arc::new(citations(&text).collect()));
+    match super::note_io::read_note_file(&path, super::note_io::MAX_NOTE_SCAN_BYTES) {
+        Ok(note) => {
+            notes.insert(path, Arc::new(citations(&note.text).collect()));
         }
+        Err(
+            super::note_io::NoteReadError::CloudPlaceholder
+            | super::note_io::NoteReadError::TooLarge,
+        ) => {
+            // Keep the note discoverable by its name so opening a link can download or open it.
+            notes.insert(path, Arc::default());
+        }
+        Err(_) => {}
     }
 }
 

@@ -21,3 +21,17 @@ fn only_web_and_mail_links_go_to_the_system() {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{url}");
     }
 }
+
+#[test]
+fn local_datetime_formatters_match_local_time_components() {
+    let secs = 1_700_000_000_i64;
+    let (y, mo, d, h, mi, s) = local_time_from_secs(secs);
+    assert_eq!(
+        format_local_datetime_secs(secs),
+        format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+    );
+    assert_eq!(
+        format_local_datetime_minutes(secs),
+        format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}")
+    );
+}

@@ -290,3 +290,32 @@ fn visual_filters_and_patch_base_yaml_round_trip() {
     assert_eq!(final_spec.views[1].name, "画廊");
     assert_eq!(final_spec.views[1].kind, ViewKind::Cards);
 }
+
+#[test]
+fn cell_value_cmp_sort_is_total_with_nan_and_infinities() {
+    let mut cells: Vec<CellValue> = (0..32)
+        .map(|i| match i % 7 {
+            0 => CellValue::Number(f64::NAN),
+            1 => CellValue::Number(f64::INFINITY),
+            2 => CellValue::Number(f64::NEG_INFINITY),
+            3 => CellValue::Number(-0.0),
+            4 => CellValue::Number(0.0),
+            5 => CellValue::Number(i as f64),
+            _ => CellValue::Null,
+        })
+        .collect();
+    cells.sort_by(|a, b| a.cmp_sort(b, SortDir::Asc));
+    assert!(matches!(cells.last(), Some(CellValue::Null)));
+    cells.sort_by(|a, b| a.cmp_sort(b, SortDir::Desc));
+    assert!(matches!(cells.last(), Some(CellValue::Null)));
+
+    let vals = [
+        CellValue::Number(f64::NAN),
+        CellValue::Number(3.0),
+        CellValue::Number(1.0),
+        CellValue::Number(2.0),
+    ];
+    let refs: Vec<&CellValue> = vals.iter().collect();
+    let summary = format_summary_value(SummaryOp::Median, &refs);
+    assert_eq!(summary, "2");
+}

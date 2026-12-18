@@ -23,6 +23,7 @@ pub(super) mod history;
 pub(in crate::app) mod link_rewrite;
 pub(super) mod loading;
 pub(crate) mod local_history;
+pub(crate) mod note_io;
 pub(crate) mod note_links;
 pub(crate) mod note_search;
 pub(crate) mod notebook;

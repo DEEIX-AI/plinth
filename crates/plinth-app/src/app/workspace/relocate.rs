@@ -6,9 +6,8 @@ use plinth_i18n::t;
 use plinth_preview::relocate::Relocation;
 
 use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
+use super::note_io::{LoadedNote, MAX_NOTE_SCAN_BYTES, read_note_file};
 use super::*;
-
-const MAX_LINK_REWRITE_BYTES: u64 = 4 << 20;
 
 impl App {
     /// 本机快照按绝对路径存放。
@@ -95,7 +94,7 @@ impl App {
         dir_move: bool,
     ) -> LinkRewritePlan {
         let edits = plan_links(root_canon, from_canon, to_canon, dir_move, |path| {
-            self.note_text_for_relocate(path)
+            self.note_for_relocate(path)
         });
         LinkRewritePlan {
             old_path: from.to_path_buf(),
@@ -104,25 +103,30 @@ impl App {
         }
     }
 
-    fn note_text_for_relocate(&self, note_path: &Path) -> Option<String> {
+    fn note_for_relocate(&self, note_path: &Path) -> Option<LoadedNote> {
         if let Some(doc) = self.editor.documents.iter().find(|doc| {
             doc.holds_file_text()
                 && doc.path.as_deref().is_some_and(|p| {
                     p == note_path || plinth_editor::canonical_path(p) == note_path
                 })
         }) {
-            return doc.text().rope().map(ToString::to_string);
+            let text = doc.text().rope()?.to_string();
+            let revision = plinth_editor::encoding::encode(&text, doc.encoding)
+                .map(|bytes| plinth_editor::FileRevision::of(&bytes))
+                .unwrap_or_else(|_| plinth_editor::FileRevision::of(text.as_bytes()));
+            return Some(LoadedNote {
+                text,
+                encoding: doc.encoding,
+                revision,
+            });
         }
         disk_note(note_path)
     }
 }
 
-pub(crate) fn disk_note(path: &Path) -> Option<String> {
-    let meta = plinth_backend::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len > MAX_LINK_REWRITE_BYTES || meta.cloud_placeholder {
-        return None;
-    }
-    plinth_backend::fs::read_to_string(path).ok()
+pub(crate) fn disk_note(path: &Path) -> Option<LoadedNote> {
+    let note = read_note_file(path, MAX_NOTE_SCAN_BYTES).ok()?;
+    (!note.is_lossy()).then_some(note)
 }
 
 /// GUI 在移动后扫描，命令行在移动前扫描。相对链接都按移动后的位置计算。
@@ -131,7 +135,7 @@ pub(crate) fn plan_links(
     from: &Path,
     to: &Path,
     dir_move: bool,
-    mut read: impl FnMut(&Path) -> Option<String>,
+    mut read: impl FnMut(&Path) -> Option<LoadedNote>,
 ) -> Vec<LinkRewriteFile> {
     let moving_markdown = !dir_move && is_markdown_file(to);
     let paths = collect_markdown_notes(root);
@@ -141,12 +145,14 @@ pub(crate) fn plan_links(
     }
     let mut edits = Vec::new();
     for path in paths {
-        let Some(text) = read(&path) else { continue };
+        let Some(note) = read(&path) else { continue };
         let dest = if path == from { to } else { &path };
-        if let Some((next_text, replacements)) = relocation.rewrite(&text, dest) {
+        if let Some((next_text, replacements)) = relocation.rewrite(&note.text, dest) {
             edits.push(LinkRewriteFile {
                 path: dest.to_owned(),
-                original: plinth_editor::FileRevision::of(text.as_bytes()),
+                original: note.revision,
+                original_text: note.text,
+                encoding: note.encoding,
                 next_text,
                 replacements,
             });

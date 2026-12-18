@@ -216,3 +216,38 @@ fn scroll_line_is_written_only_by_the_scroll_module() {
     scan(&src, &src.join("app/scroll"), &mut found);
     assert_eq!(found, Vec::<String>::new());
 }
+
+/// 浮点排序不得使用 `partial_cmp(...).unwrap_or(...)`，否则遇到 `NaN` 时违反全序约定并在 `sort_by` 中 panic。
+#[test]
+fn crates_do_not_fallback_partial_cmp_with_unwrap_or() {
+    fn scan(dir: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if name != "snapshot" && name != "tests" {
+                    scan(&path, found);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                scan_file(&path, found);
+            }
+        }
+    }
+    fn scan_file(path: &Path, found: &mut Vec<String>) {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed == "#[cfg(test)]" {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or(line);
+            if code.contains("partial_cmp(") && code.contains(".unwrap_or(") {
+                found.push(format!("{}:{}", path.display(), number + 1));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    scan(&root().join("crates"), &mut found);
+    assert_eq!(found, Vec::<String>::new());
+}

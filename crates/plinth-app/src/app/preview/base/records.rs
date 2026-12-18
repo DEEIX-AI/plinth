@@ -9,6 +9,7 @@ use plinth_core::Lines as _;
 use plinth_preview::base::{EvaluatedView, NoteRecord};
 
 use super::{COVER_EDGE, COVER_MAX_BYTES, MAX_SCANNED_NOTES, resolve_cover_path};
+use crate::app::workspace::note_io::{MAX_NOTE_SCAN_BYTES, read_note_file};
 use crate::app::{App, UserEvent};
 use plinth_preview::image::{self, Pixels};
 use plinth_preview::svg;
@@ -194,7 +195,7 @@ fn scan_workspace_records(
                     .into_owned()
             });
 
-        let meta = fs::metadata(&path).ok();
+        let meta = fs::symlink_metadata(&path).ok();
         let len = meta.map_or(0, |m| m.len);
         let stamp = meta.and_then(|m| m.modified);
         let mtime_secs = stamp.map_or(0, |s| s.secs);
@@ -208,7 +209,9 @@ fn scan_workspace_records(
             continue;
         }
 
-        if meta.is_some_and(|m| m.cloud_placeholder) {
+        if meta.is_some_and(|m| {
+            m.is_symlink() || !m.is_file() || m.cloud_placeholder || m.len > MAX_NOTE_SCAN_BYTES
+        }) {
             continue;
         }
 
@@ -225,8 +228,8 @@ fn scan_workspace_records(
             continue;
         }
 
-        if let Ok(text) = fs::read_to_string(&path) {
-            let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &text);
+        if let Ok(note) = read_note_file(&path, MAX_NOTE_SCAN_BYTES) {
+            let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &note.text);
             next_cache.insert(path.clone(), (stamp, len, rec.clone()));
             records.push(rec);
             record_paths.push(path);
@@ -294,20 +297,54 @@ fn format_stamp(stamp: Stamp) -> String {
     if secs <= 0 {
         return String::new();
     }
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3_600;
-    let min = (rem % 3_600) / 60;
-    // Civil date from Unix days (Howard Hinnant).
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let y = y + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}")
+    crate::system::format_local_datetime_minutes(secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_workspace_records_decodes_gbk_and_utf16_and_formats_local_time() {
+        let dir = std::env::temp_dir().join(format!("plinth-base-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canon = plinth_config::files::canonicalize(&dir).unwrap();
+
+        let gbk = plinth_editor::encoding::CHOICES[5].0;
+        let gbk_text = "---\ntitle: 中文笔记\n---\n这里有足够多的中文正文以准确识别 GBK 编码\n";
+        let gbk_bytes = plinth_editor::encoding::encode(gbk_text, gbk).unwrap();
+        std::fs::write(dir.join("gbk.md"), gbk_bytes).unwrap();
+
+        let utf16_text = "---\ntitle: UTF16 Note\n---\nHello world\n";
+        let utf16_bytes =
+            plinth_editor::encoding::encode(utf16_text, plinth_editor::Encoding::Utf16Le).unwrap();
+        std::fs::write(dir.join("utf16.md"), utf16_bytes).unwrap();
+
+        let result = scan_workspace_records(1, dir.clone(), canon, HashMap::new(), HashMap::new());
+        assert_eq!(result.records.len(), 2);
+        let titles: Vec<String> = result
+            .records
+            .iter()
+            .filter_map(|rec| {
+                rec.fields
+                    .iter()
+                    .find(|f| f.name == "title")
+                    .map(|f| f.display.clone())
+            })
+            .collect();
+        assert!(titles.contains(&"中文笔记".to_owned()), "{titles:?}");
+        assert!(titles.contains(&"UTF16 Note".to_owned()), "{titles:?}");
+
+        let stamp = Stamp {
+            secs: 1_700_000_000,
+            nanos: 0,
+        };
+        assert_eq!(
+            format_stamp(stamp),
+            crate::system::format_local_datetime_minutes(1_700_000_000)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

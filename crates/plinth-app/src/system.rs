@@ -536,6 +536,18 @@ pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     civil_from_unix_secs(secs)
 }
 
+/// 将 Unix 秒时间戳格式化为本地日期时间字符串（`YYYY-MM-DD HH:MM:SS`）。
+pub fn format_local_datetime_secs(secs: i64) -> String {
+    let (year, month, day, hour, minute, second) = local_time_from_secs(secs);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+}
+
+/// 将 Unix 秒时间戳格式化为本地日期时间字符串（`YYYY-MM-DD HH:MM`）。
+pub fn format_local_datetime_minutes(secs: i64) -> String {
+    let (year, month, day, hour, minute, _) = local_time_from_secs(secs);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
 #[allow(dead_code)]
 fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);

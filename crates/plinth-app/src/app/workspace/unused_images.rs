@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use plinth_editor::{DocumentId, Encoding, FileRevision, encoding::decode_unknown};
+use plinth_editor::{DocumentId, FileRevision};
 use plinth_i18n::t;
 use plinth_preview::note_links::extract_raw_targets;
 
@@ -75,7 +75,8 @@ fn collect_dir(
         } else if metadata.is_file() {
             if is_markdown_file(&path) {
                 md_files.push(path);
-            } else if plinth_editor::paste::is_markdown_image(&path) {
+            } else if !metadata.cloud_placeholder && plinth_editor::paste::is_markdown_image(&path)
+            {
                 images.push(path);
             }
         }
@@ -266,12 +267,12 @@ fn scan_unused_images(
         }
     }
     for md in md_files {
-        let bytes = plinth_backend::fs::read(&md)?;
-        let (text, encoding) = decode_unknown(&bytes);
-        if matches!(encoding, Encoding::Binary | Encoding::Lossy) {
+        let note = super::note_io::read_note_file(&md, super::note_io::MAX_NOTE_SCAN_BYTES)
+            .map_err(super::note_io::NoteReadError::into_io_error)?;
+        if note.is_lossy() {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        mark_note(md.parent().unwrap_or(scope_root), &text);
+        mark_note(md.parent().unwrap_or(scope_root), &note.text);
     }
 
     Ok(unique_images

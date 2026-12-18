@@ -238,8 +238,9 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     fs::rename(&from, &to)?;
 
-    if let Some(root) = plinth_config::files::local_history_dir()
-        && let Err(error) = plinth_config::local_history::relocate(&root, &from, &to)
+    let history_root = plinth_config::files::local_history_dir();
+    if let Some(root) = history_root.as_deref()
+        && let Err(error) = plinth_config::local_history::relocate(root, &from, &to)
     {
         eprintln!(
             "{}",
@@ -251,7 +252,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     }
     let mut failed = false;
     for edit in edits {
-        if let Err(error) = edit.write_if_unchanged(recheck) {
+        if let Err(error) = edit.write_if_unchanged(history_root.as_deref(), recheck) {
             eprintln!("{}: {error}", edit.path.display());
             failed = true;
         }

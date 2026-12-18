@@ -167,13 +167,34 @@ impl App {
             return;
         }
 
+        let workspace_root = self.editor.root().map(Path::to_path_buf);
+        let history_root = self.local_history_root();
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
         self.spawn_then(UserEvent::Replaced, move || {
+            let lock = match crate::app::workspace::note_io::acquire_workspace_write_lock(
+                workspace_root.as_deref(),
+            ) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    for file in &closed {
+                        tally.add(&file.path, Err(error.clone()), false);
+                    }
+                    let _ = sender.send(tally);
+                    return;
+                }
+            };
             for file in &closed {
-                let result = replace_in_file(&file.path, &query, &replacement, &file.matches);
+                let result = crate::app::workspace::note_io::replace_in_closed_file(
+                    &file.path,
+                    history_root.as_deref(),
+                    &query,
+                    &replacement,
+                    &file.matches,
+                );
                 tally.add(&file.path, result, false);
             }
+            drop(lock);
             let _ = sender.send(tally);
         });
     }
@@ -256,7 +277,19 @@ impl App {
             Some(doc) => replace_in_document(doc, query, replacement, matches)
                 .map(|n| (n, true))
                 .map_err(str::to_owned),
-            None => replace_in_file(path, query, replacement, matches).map(|n| (n, false)),
+            None => {
+                let workspace_root = self.editor.root().map(Path::to_path_buf);
+                let history_root = self.local_history_root();
+                crate::app::workspace::note_io::replace_in_closed_file_locked(
+                    path,
+                    workspace_root.as_deref(),
+                    history_root.as_deref(),
+                    query,
+                    replacement,
+                    matches,
+                )
+                .map(|n| (n, false))
+            }
         }
     }
 
@@ -322,10 +355,19 @@ impl App {
                 ResultRow::More(..) => return,
             }
             self.after_results_changed(index);
+            let workspace_root = self.editor.root().map(Path::to_path_buf);
+            let history_root = self.local_history_root();
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
             self.spawn_then(UserEvent::Replaced, move || {
-                let result = replace_in_file(&path, &query, &replacement, &matches);
+                let result = crate::app::workspace::note_io::replace_in_closed_file_locked(
+                    &path,
+                    workspace_root.as_deref(),
+                    history_root.as_deref(),
+                    &query,
+                    &replacement,
+                    &matches,
+                );
                 let _ = sender.send((path, result));
             });
             return;
