@@ -199,15 +199,18 @@ impl App {
         self.pointer.cursor_icon_dirty = true;
         #[cfg(target_os = "macos")]
         if let Some(window) = &self.window.handle {
+            let zoom = self.zoom();
             if self.under_cursor()
-                && let Some((x, y)) = crate::macos::mouse_location(window)
-                && x >= 0.0
-                && y >= 0.0
-                && x < self.layout.window.w
-                && y < self.layout.window.h
+                && let Some((raw_x, raw_y)) = crate::macos::mouse_location(window)
             {
-                self.pointer.mouse = (x, y);
-                self.pointer.cursor_inside = true;
+                let (x, y) = (raw_x / zoom, raw_y / zoom);
+                if x >= 0.0 && y >= 0.0 && x < self.layout.window.w && y < self.layout.window.h {
+                    self.pointer.mouse = (x, y);
+                    self.pointer.cursor_inside = true;
+                } else {
+                    self.cursor_left();
+                    return;
+                }
             } else {
                 self.cursor_left();
                 return;

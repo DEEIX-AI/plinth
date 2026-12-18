@@ -201,10 +201,68 @@ fn mask_table_pipes(
     (Some(masked), confirmed)
 }
 
+/// O(n) 字节级预筛：判断非顶层围栏区域内是否存在同一段落里被反引号对夹住的 `$`。
+/// 仅在存在候选时才运行 `Parser` 精确提取 `Event::Code`，避免含 `$` 和代码块的长文重复解析。
+pub(super) fn has_code_dollar_candidate(source: &str) -> bool {
+    let mut fence: Option<(u8, usize)> = None;
+    let mut seen_tick = false;
+    let mut seen_dollar_after_tick = false;
+
+    for raw_line in source.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let bytes = line.as_bytes();
+        let lead = bytes.iter().take_while(|&&b| b == b' ').count();
+
+        if let Some((ch, len)) = fence {
+            if lead <= 3 {
+                let run = bytes[lead..].iter().take_while(|&&b| b == ch).count();
+                if run >= len
+                    && bytes[lead + run..]
+                        .iter()
+                        .all(|&b| matches!(b, b' ' | b'\t'))
+                {
+                    fence = None;
+                }
+            }
+            continue;
+        }
+
+        if lead <= 3
+            && let Some(&ch @ (b'`' | b'~')) = bytes.get(lead)
+        {
+            let run = bytes[lead..].iter().take_while(|&&b| b == ch).count();
+            if run >= 3 && (ch == b'~' || !bytes[lead + run..].contains(&b'`')) {
+                fence = Some((ch, run));
+                seen_tick = false;
+                seen_dollar_after_tick = false;
+                continue;
+            }
+        }
+
+        if bytes.iter().all(|&b| matches!(b, b' ' | b'\t')) {
+            seen_tick = false;
+            seen_dollar_after_tick = false;
+            continue;
+        }
+
+        for &b in bytes {
+            if b == b'`' {
+                if seen_dollar_after_tick {
+                    return true;
+                }
+                seen_tick = true;
+            } else if b == b'$' && seen_tick {
+                seen_dollar_after_tick = true;
+            }
+        }
+    }
+    false
+}
+
 /// 在启用数学公式解析前，把合法 `CommonMark` 行内代码（`` `...` ``）内的 `$` 临时替换为等长控制字符，
 /// 防止前面的价格 `$25` 跨越反引号与代码里的 `$` 误配成行内公式（例如 ``价格 $25，示例 `$x$`。``）。
 fn protect_code_dollars(source: &str, options: Options) -> (Cow<'_, str>, Vec<usize>) {
-    if !source.contains('$') || !source.contains('`') {
+    if !source.contains('$') || !source.contains('`') || !has_code_dollar_candidate(source) {
         return (Cow::Borrowed(source), Vec::new());
     }
     let sentinel = super::delims::CODE_DOLLAR_SENTINEL;

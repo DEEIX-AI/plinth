@@ -622,3 +622,49 @@ fn back_navigation_into_pending_tab_preserves_forward_history() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn back_navigation_into_shrunk_file_syncs_clamped_line_and_keeps_forward_history() {
+    let dir = navigation_folder("shrunk-nav");
+    let a = dir.join("shrunk_a.txt");
+    let b = dir.join("note_b.txt");
+    let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(&a, long).unwrap();
+    std::fs::write(&b, "second file\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&a);
+    app.goto_line("150");
+    app.track_navigation();
+    assert_eq!(where_am_i(&app), ("shrunk_a.txt".to_owned(), 149));
+
+    app.open_path(&b);
+    app.track_navigation();
+
+    // 关闭 `shrunk_a.txt` 并将其在磁盘上截短为 5 行，然后后退重开。
+    let a_idx = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.name() == "shrunk_a.txt")
+        .unwrap();
+    app.close_tab(a_idx);
+    std::fs::write(&a, "l0\nl1\nl2\nl3\nl4\n").unwrap();
+
+    app.navigate(false);
+    assert_eq!(active_name(&app), "shrunk_a.txt");
+    assert!(app.jumps.navigation.can_go(true));
+
+    // 光标已钳位到文末附近；再小幅移动 1 行不得因旧行号差值 > FAR 而清空前进栈。
+    app.goto_line("4");
+    app.track_navigation();
+    assert!(
+        app.jumps.navigation.can_go(true),
+        "small move after clamped restore must not truncate forward history"
+    );
+
+    app.navigate(true);
+    assert_eq!(active_name(&app), "note_b.txt");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

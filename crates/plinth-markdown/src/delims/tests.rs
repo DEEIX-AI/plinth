@@ -183,3 +183,19 @@ fn price_before_inline_code_with_dollars_is_not_parsed_as_math() {
     assert_eq!(inline_codes(&rows[0][1]), vec!["$a|b$"]);
     assert_eq!(rows[0][2].text, "通过");
 }
+
+#[test]
+fn code_dollar_candidate_fast_path_skips_fenced_blocks_and_catches_inline_code() {
+    use crate::math_source::has_code_dollar_candidate;
+
+    // 只有正文美元符与围栏代码块（含 `$`）：快路径返回 false，跳过额外 Parser 遍。
+    assert!(!has_code_dollar_candidate(
+        "价格 $100。\n\n```sh\necho $HOME\n```\n"
+    ));
+    // 正文有 `$` 且行内代码不含 `$`：快路径返回 false。
+    assert!(!has_code_dollar_candidate("价格 $100，命令 `ls -la`。\n"));
+    // 正常含 `$` 的行内代码、跨软换行行内代码、三反引号行内代码均命中。
+    assert!(has_code_dollar_candidate("价格 $25，示例 `$x$`。"));
+    assert!(has_code_dollar_candidate("示例 `$a\n+ b$`。"));
+    assert!(has_code_dollar_candidate("```$x$```"));
+}

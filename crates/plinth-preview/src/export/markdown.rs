@@ -41,6 +41,8 @@ struct BundleState<'a> {
     wiki_index: Option<Option<WorkspaceWikiIndex>>,
     used_assets: HashSet<String>,
     copied_assets: Vec<(String, PathBuf)>,
+    /// 第 1 步由 `![[WikiEmbed]]` 改写生成的编码后相对路径，供第 2 步跳过避免二次重复打包。
+    staged_wiki_links: HashSet<String>,
     rewritten_links: usize,
 }
 
@@ -191,6 +193,7 @@ fn bundle_markdown_with_output(
         wiki_index: None,
         used_assets: HashSet::new(),
         copied_assets: Vec::new(),
+        staged_wiki_links: HashSet::new(),
         rewritten_links: 0,
     };
 
@@ -319,6 +322,7 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                                 &mut state.copied_assets,
                             );
                             let encoded_rel = encode_link_path(&rel);
+                            state.staged_wiki_links.insert(encoded_rel.clone());
                             out.push_str(&format!("![{alt}](./{encoded_rel})"));
                             state.rewritten_links += 1;
                             i = inner_start + rel_end + 2;
@@ -380,53 +384,92 @@ fn rewrite_markdown_images(input: &str, state: &mut BundleState<'_>) -> String {
         return input.to_owned();
     };
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(pos) = rest.find("![") {
-        out.push_str(&rest[..pos]);
-        let after_bang = &rest[pos + 2..];
-        let Some(bracket_end) = after_bang.find("](") else {
-            out.push_str("![");
-            rest = after_bang;
-            continue;
-        };
-        let alt = &after_bang[..bracket_end];
-        let after_paren = &after_bang[bracket_end + 2..];
-        let Some(paren_end) = after_paren.find(')') else {
-            out.push_str("![");
-            rest = after_bang;
-            continue;
-        };
-        let raw_dest = &after_paren[..paren_end];
-        // 支持 `![alt](path "title")` 末尾可选标题。
-        let (url_part, title_part) = split_url_and_title(raw_dest);
-        if let Some(asset) =
-            resolve_local_asset(Some(base_dir), state.options.workspace_root, url_part)
+    let mut in_fence = false;
+    let mut fence_char = '`';
+
+    for segment in input.split_inclusive('\n') {
+        let trimmed = segment.trim_start();
+        if let Some(first) = trimmed.chars().next()
+            && matches!(first, '`' | '~')
+            && trimmed.chars().take_while(|&c| c == first).count() >= 3
         {
-            let rel = stage_asset(
-                &asset,
-                state.options.assets_dir_name,
-                &mut state.used_assets,
-                &mut state.copied_assets,
-            );
-            let encoded_rel = encode_link_path(&rel);
-            if encoded_rel != url_part.trim_start_matches("./") {
-                state.rewritten_links += 1;
+            if !in_fence {
+                in_fence = true;
+                fence_char = first;
+            } else if first == fence_char {
+                in_fence = false;
             }
-            if let Some(title) = title_part {
-                out.push_str(&format!("![{alt}](./{encoded_rel} {title})"));
-            } else {
-                out.push_str(&format!("![{alt}](./{encoded_rel})"));
-            }
-        } else {
-            out.push_str("![");
-            out.push_str(alt);
-            out.push_str("](");
-            out.push_str(raw_dest);
-            out.push(')');
+            out.push_str(segment);
+            continue;
         }
-        rest = &after_paren[paren_end + 1..];
+        if in_fence {
+            out.push_str(segment);
+            continue;
+        }
+        out.push_str(&rewrite_line_markdown_images(segment, base_dir, state));
     }
-    out.push_str(rest);
+    out
+}
+
+fn rewrite_line_markdown_images(
+    line: &str,
+    base_dir: &Path,
+    state: &mut BundleState<'_>,
+) -> String {
+    let mut out = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut in_code = false;
+
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            in_code = !in_code;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        if !in_code && bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[') {
+            let after_bang = &line[i + 2..];
+            if let Some(bracket_end) = after_bang.find("](") {
+                let alt = &after_bang[..bracket_end];
+                let after_paren = &after_bang[bracket_end + 2..];
+                if let Some(paren_end) = after_paren.find(')') {
+                    let raw_dest = &after_paren[..paren_end];
+                    // 支持 `![alt](path "title")` 末尾可选标题。
+                    let (url_part, title_part) = split_url_and_title(raw_dest);
+                    let trimmed_url = url_part.trim_start_matches("./");
+                    if state.staged_wiki_links.contains(trimmed_url) {
+                        out.push_str(&line[i..i + 2 + bracket_end + 2 + paren_end + 1]);
+                    } else if let Some(asset) =
+                        resolve_local_asset(Some(base_dir), state.options.workspace_root, url_part)
+                    {
+                        let rel = stage_asset(
+                            &asset,
+                            state.options.assets_dir_name,
+                            &mut state.used_assets,
+                            &mut state.copied_assets,
+                        );
+                        let encoded_rel = encode_link_path(&rel);
+                        if encoded_rel != trimmed_url {
+                            state.rewritten_links += 1;
+                        }
+                        if let Some(title) = title_part {
+                            out.push_str(&format!("![{alt}](./{encoded_rel} {title})"));
+                        } else {
+                            out.push_str(&format!("![{alt}](./{encoded_rel})"));
+                        }
+                    } else {
+                        out.push_str(&line[i..i + 2 + bracket_end + 2 + paren_end + 1]);
+                    }
+                    i += 2 + bracket_end + 2 + paren_end + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = line[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
     out
 }
 

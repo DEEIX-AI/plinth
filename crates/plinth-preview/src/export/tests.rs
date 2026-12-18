@@ -496,21 +496,21 @@ fn markdown_bundle_encodes_spaces_in_image_links_and_resolves_cross_dir_wikilink
     let source = "\
 ![图](南桥%20示意图.png)
 ![[南桥 示意图.png|内嵌]]
+行内代码 `![不要改](南桥 示意图.png)`。
+```markdown
+![围栏内不要改](南桥 示意图.png)
+```
 参见 [[印刷清单]]、[[任务/印刷清单#准备|准备清单]]、[[带 空格]] 与 [[同目录]]。
 ";
     let out_md = site_dir.join("guide.md");
-    let written = write_markdown_bundle(
-        source,
-        &out_md,
-        &MarkdownExportOptions {
-            source_dir: Some(&site_dir),
-            workspace_root: Some(&base),
-            strip_front_matter: false,
-            rewrite_wikilinks: true,
-            assets_dir_name: "guide.assets",
-        },
-    )
-    .unwrap();
+    let opts = MarkdownExportOptions {
+        source_dir: Some(&site_dir),
+        workspace_root: Some(&base),
+        strip_front_matter: false,
+        rewrite_wikilinks: true,
+        assets_dir_name: "guide.assets",
+    };
+    let written = write_markdown_bundle(source, &out_md, &opts).unwrap();
 
     // 磁盘文件名保留真实空格，Markdown 链接路径编码为 `%20`。
     assert!(site_dir.join("guide.assets/南桥 示意图.png").is_file());
@@ -528,6 +528,17 @@ fn markdown_bundle_encodes_spaces_in_image_links_and_resolves_cross_dir_wikilink
         "{}",
         written.markdown
     );
+    // 行内代码与围栏代码块中的图片语法不被改写。
+    assert!(written.markdown.contains("`![不要改](南桥 示意图.png)`"));
+    assert!(
+        written
+            .markdown
+            .contains("```markdown\n![围栏内不要改](南桥 示意图.png)\n```")
+    );
+    // 同目录二次覆盖导出不得把第 1 步生成的 `./guide.assets/...` 重复打包成 `-2.png`。
+    let second = write_markdown_bundle(source, &out_md, &opts).unwrap();
+    assert!(!site_dir.join("guide.assets/南桥 示意图-2.png").exists());
+    assert_eq!(second.markdown, written.markdown);
     // 跨目录双链准确计算相对路径。
     assert!(
         written.markdown.contains("[印刷清单](../任务/印刷清单.md)"),

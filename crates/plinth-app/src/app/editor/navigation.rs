@@ -188,13 +188,24 @@ impl App {
         if doc.id != expected_id {
             return;
         }
-        let head = if doc.edits_text() {
-            doc.selection.head
+        let (head, line, col) = if doc.edits_text() {
+            let head = doc.selection.head;
+            let (line, col) = doc.text().pos_to_line_col(head);
+            (head, line, col)
         } else {
-            0
+            (0, 0, 0)
         };
-        self.jumps.navigation.seen = Some((doc.id, doc.revision));
-        self.jumps.navigation.last = Some((doc.id, head, doc.revision));
+        let id = doc.id;
+        let revision = doc.revision;
+        let current = self.jumps.navigation.current;
+        if let Some(spot) = self.jumps.navigation.spots.get_mut(current)
+            && spot.id == id
+        {
+            spot.line = line;
+            spot.col = col;
+        }
+        self.jumps.navigation.seen = Some((id, revision));
+        self.jumps.navigation.last = Some((id, head, revision));
         if self.jumps.navigation.replaying == Some(expected_id) {
             self.jumps.navigation.replaying = None;
         }
@@ -238,10 +249,12 @@ impl App {
             self.jumps.navigation.forced = false;
             if let Some(doc) = self.editor.active() {
                 let id = doc.id;
-                let head = if doc.edits_text() {
-                    doc.selection.head
+                let (head, line, col) = if doc.edits_text() {
+                    let head = doc.selection.head;
+                    let (line, col) = doc.text().pos_to_line_col(head);
+                    (head, line, col)
                 } else {
-                    0
+                    (0, 0, 0)
                 };
                 let revision = doc.revision;
                 let pending = doc.is_pending();
@@ -250,6 +263,8 @@ impl App {
                 if pending {
                     self.jumps.navigation.replaying = Some(id);
                 } else {
+                    self.jumps.navigation.spots[target].line = line;
+                    self.jumps.navigation.spots[target].col = col;
                     self.jumps.navigation.last = Some((id, head, revision));
                     self.jumps.navigation.replaying = None;
                 }
