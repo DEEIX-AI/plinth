@@ -953,9 +953,12 @@ fn draw_name_input(
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
         frame.rect_corners(pill.inset(-1.0, -1.0), p.error, ring, row_clip);
+    } else if focused {
+        let ring = radii.map(|r| r + 1.0);
+        frame.rect_corners(pill.inset(-1.0, -1.0), p.accent.alpha(0.55), ring, row_clip);
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
-    // 先和侧栏底色混合成不透明的颜色，盖住底下的红线。
+    // 先和侧栏底色混合成不透明的颜色，盖住底下的描边环。
     let fill = over(crate::view::workspace_sidebar_bg(app), p.hover_fill());
     frame.rect_corners(pill, fill, radii, row_clip);
 
@@ -975,11 +978,24 @@ fn draw_name_input(
         draw_tree_icon(frame, app, (x, cy), target, row_clip);
     }
 
-    // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。
-    let error_room = error.as_ref().map_or(0.0, |e| {
-        frame.measure(FontKind::Ui, app.fonts.ui_small, e) + 16.0
+    // 出错时在右侧留出显示原因的位置，但至少保留输入框基础宽度并对超长错误做省略，
+    // 防止窄侧栏下错误文字反向覆盖左侧图标或把输入框挤成 0 宽。
+    let total_avail = (pill.right() - 4.0 - text_x).max(0.0);
+    let min_field = 56.0_f32.min(total_avail);
+    let max_error_w = (total_avail - min_field - 12.0).max(0.0);
+    let error_display = error.as_deref().and_then(|e| {
+        if max_error_w <= 12.0 {
+            None
+        } else {
+            let shown = ellipsize(frame, e, app.fonts.ui_small, max_error_w);
+            let measured = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, &shown)
+                .min(max_error_w);
+            Some((shown, measured))
+        }
     });
-    let width = (pill.right() - 4.0 - error_room - text_x).max(0.0);
+    let error_room = error_display.as_ref().map_or(0.0, |(_, w)| *w + 12.0);
+    let width = (total_avail - error_room).max(0.0);
     let area = Rect::new(text_x, row.y, width, row.h);
     let placeholder = if entry.renaming.is_some() {
         t!("workspace-tree-rename-placeholder")
@@ -988,9 +1004,9 @@ fn draw_name_input(
     };
     let caret = draw_bar_field(app, frame, area, &mut entry.field, placeholder, focused);
 
-    if let Some(error) = &error {
-        let x = pill.right() - 8.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, error);
-        ui_text_small(frame, app, x, row, error, p.error, row_clip);
+    if let Some((shown, measured)) = &error_display {
+        let x = (pill.right() - 8.0 - measured).max(area.right() + 4.0);
+        ui_text_small(frame, app, x, row, shown, p.error, row_clip);
     }
 
     *ime = caret;

@@ -116,6 +116,7 @@ impl App {
             };
             let auto_hide = self.closed_header_tools_auto_hide();
             let share = self.closed_header_tools_share();
+            let tabs_inset = if self.tab_strip_shown() { 0.0 } else { 8.0 };
             let l = &mut self.layout;
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
             // 侧栏开关永久固定在红绿灯右侧，无论是展开、收起还是悬停预览都不横向跳动；
@@ -131,7 +132,7 @@ impl App {
             l.tabs.x = if auto_hide {
                 fixed_x + l.sidebar_button.w + gap
             } else {
-                (l.top_bar.x + 8.0).max(l.sidebar_button.right() + gap)
+                (l.top_bar.x + tabs_inset).max(l.sidebar_button.right() + gap)
             };
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
@@ -329,6 +330,11 @@ impl App {
     fn place_app_menu_button(&mut self) {
         let show = self.window.app_menu && self.app_menu_button_shown();
         let show_sidebar = self.sidebar_button_shown();
+        let tabs_inset = if self.tab_strip_shown() {
+            0.0
+        } else {
+            TAB_INSET
+        };
         let l = &mut self.layout;
         l.app_menu_button = Rect::default();
         if !show {
@@ -343,7 +349,7 @@ impl App {
             l.app_menu_button.right() + TAB_GAP
         };
         let right = l.tabs.right();
-        l.tabs.x = (l.top_bar.x + TAB_INSET).max(left_clear);
+        l.tabs.x = (l.top_bar.x + tabs_inset).max(left_clear);
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 

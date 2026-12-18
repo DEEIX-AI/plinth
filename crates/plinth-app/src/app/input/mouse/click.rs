@@ -330,7 +330,18 @@ impl App {
                 self.focus = Focus::Prompt;
                 self.click_field(x, y);
             }
-            _ if self.panels.name_input.is_some() => self.submit_name_input(),
+            _ if self.panels.name_input.is_some() => {
+                if self
+                    .panels
+                    .name_input
+                    .as_ref()
+                    .is_some_and(|e| e.error.is_some())
+                {
+                    self.close_name_input();
+                } else {
+                    self.submit_name_input();
+                }
+            }
             Target::Search => self.click_search(x, y),
             // 双击分隔条恢复默认宽度。
             Target::Splitter if self.click_count(x, y) == 2 => {

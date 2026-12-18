@@ -952,7 +952,11 @@ fn draw_tab(
     let style = strip.style;
     let joined = style == plinth_config::TabStyle::Joined;
     let soft = if joined {
-        let flush_left = app.layout.card.w > 0.0 && (tab.x - app.layout.card.x).abs() <= 1.0;
+        let flush_left = if app.layout.card.w > 0.0 {
+            (tab.x - app.layout.card.x).abs() <= 1.0
+        } else {
+            (tab.x - app.layout.top_bar.x).abs() <= 1.0
+        };
         let x_inset = if flush_left { 2.0 } else { 0.0 };
         Rect::new(
             tab.x + x_inset,
@@ -1160,8 +1164,8 @@ pub(in crate::view) fn draw_connected_tab_fill(
 ) {
     frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
     let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
+    let flush_left = tab.x - flare_clip.x < 1.0;
     if r > 0.5 {
-        let flush_left = tab.x - flare_clip.x < 1.0;
         let left_clip = if flush_left {
             Rect::default()
         } else {
@@ -1217,7 +1221,12 @@ pub(in crate::view) fn draw_connected_tab_fill(
     }
 
     let top_r = TAB_TOP_RADIUS.min(tab.w * 0.5).min(tab.h * 0.5);
-    let side_bottom = (tab.bottom() - r).max(tab.y + top_r);
+    let right_side_bottom = (tab.bottom() - r).max(tab.y + top_r);
+    let left_side_bottom = if flush_left {
+        tab.bottom()
+    } else {
+        right_side_bottom
+    };
     if tab.w > 2.0 * top_r && top_r > 0.5 {
         let outline_clip = Rect::new(
             (clip.x - 1.0).max(0.0),
@@ -1226,7 +1235,7 @@ pub(in crate::view) fn draw_connected_tab_fill(
             clip.h + 1.0,
         );
         let shapes = [
-            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + top_r),
+            Stroke::Line(tab.x - 0.5, left_side_bottom, tab.x - 0.5, tab.y + top_r),
             Stroke::Arc(tab.x + top_r, tab.y + top_r, top_r + 0.5, -PI, -FRAC_PI_2),
             Stroke::Line(tab.x + top_r, tab.y - 0.5, tab.right() - top_r, tab.y - 0.5),
             Stroke::Arc(
@@ -1240,7 +1249,7 @@ pub(in crate::view) fn draw_connected_tab_fill(
                 tab.right() + 0.5,
                 tab.y + top_r,
                 tab.right() + 0.5,
-                side_bottom,
+                right_side_bottom,
             ),
         ];
         frame.stroke(&shapes, 1.0, border, outline_clip);

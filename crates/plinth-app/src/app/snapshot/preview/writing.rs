@@ -283,8 +283,11 @@ fn empty_markdown_does_not_steal_focus_from_the_new_file_name_input() {
     assert_eq!(app.panels.name_input.as_ref().unwrap().field.text(), "bug");
     assert_eq!(doc_text(&app), "");
 
-    // 焦点移到文件树本身同样保持。
+    // 取消新建回到触发前的编辑区焦点；主动将焦点移到文件树本身时，空白笔记同样不会抢焦点。
     app.close_name_input();
+    frame(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    app.focus = Focus::Tree;
     frame(&mut app);
     assert_eq!(app.focus, Focus::Tree);
 

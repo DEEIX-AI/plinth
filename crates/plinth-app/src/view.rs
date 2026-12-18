@@ -920,12 +920,7 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
     if let Some(sheet) = app.panes.card {
         if sheet.x >= 1.0 {
             frame.rect(
-                Rect::new(
-                    sheet.x - 1.0,
-                    sheet.y,
-                    1.0,
-                    (l.window.bottom() - sheet.y).max(0.0),
-                ),
+                Rect::new(sheet.x - 1.0, 0.0, 1.0, l.window.bottom().max(0.0)),
                 border,
             );
         }

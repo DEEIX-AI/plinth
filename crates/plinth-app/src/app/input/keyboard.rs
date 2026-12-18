@@ -608,14 +608,13 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if name_input {
                     self.close_name_input();
-                    self.focus = Focus::Tree;
                 } else {
                     self.close_prompt();
                     self.focus = Focus::Editor;
                 }
             }
             Key::Named(NamedKey::Enter) => self.submit_prompt(),
-            Key::Named(NamedKey::Tab) if name_input => self.focus = Focus::Tree,
+            Key::Named(NamedKey::Tab) if name_input => self.finish_name_input(),
             _ => self.on_key_field(event, base, cmd),
         }
     }

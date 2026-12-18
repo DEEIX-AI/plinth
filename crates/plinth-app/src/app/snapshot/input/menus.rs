@@ -1054,3 +1054,119 @@ fn inline_rename_replaces_selected_stem_immediately_including_ime_preedit() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inline_rename_and_new_file_focus_tab_and_error_recovery() {
+    use crate::app::input::keyboard::KeyPress;
+    use crate::app::workspace::SidebarFileMode;
+    use crate::layout::SidebarView;
+    use winit::event::ElementState;
+    use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+
+    let dir = search_folder("inline-naming-polish");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    paint(&mut app);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let main_path = root.join("src/main.rs");
+
+    let named_key = |logical: NamedKey, physical: KeyCode| KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Named(logical),
+        physical_key: PhysicalKey::Code(physical),
+        location: KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+
+    // 1. 从编辑区发起内联重命名后按 Esc 取消：焦点回到编辑区。
+    app.focus = Focus::Editor;
+    app.start_rename(&main_path);
+    assert_eq!(app.focus, Focus::Prompt);
+    assert!(app.panels.name_input.is_some());
+    app.on_key_press(&named_key(NamedKey::Escape, KeyCode::Escape), "", None);
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 2. 从编辑区发起内联重命名并回车确认：改名成功且焦点回到编辑区。
+    app.focus = Focus::Editor;
+    app.start_rename(&main_path);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("core.rs")
+    });
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+    let core_path = root.join("src/core.rs");
+    assert!(core_path.is_file());
+
+    // 3. 在内联输入中按 Tab：直接提交并关闭输入框，不留下失焦幽灵输入行。
+    app.focus = Focus::Tree;
+    app.start_rename(&core_path);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("renamed.rs")
+    });
+    app.on_key_press(&named_key(NamedKey::Tab, KeyCode::Tab), "\t", None);
+    assert!(app.panels.name_input.is_none());
+    let renamed_path = root.join("src/renamed.rs");
+    assert!(renamed_path.is_file());
+
+    // 4. 输入重名触发错误后点击输入框外部：退出内联输入，不再卡死用户。
+    app.start_rename(&renamed_path);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("config.rs")
+    });
+    app.submit_name_input();
+    assert!(app.panels.name_input.as_ref().unwrap().error.is_some());
+    paint(&mut app);
+    let outside = (app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
+    click(&mut app, outside);
+    assert!(app.panels.name_input.is_none());
+    assert!(renamed_path.is_file());
+
+    // 5. 侧栏隐藏或停留在搜索/平铺模式时新建文件：自动展开侧栏并切回文件树视图。
+    app.focus = Focus::Editor;
+    app.panels.sidebar.visible = false;
+    app.panels.sidebar.view = SidebarView::Search;
+    app.panels.sidebar.file_mode = SidebarFileMode::FlatList;
+    app.start_new_entry(false);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
+    assert_eq!(app.panels.sidebar.file_mode, SidebarFileMode::Tree);
+    assert!(app.panels.name_input.is_some());
+    // 按 Esc 取消新建：同样恢复到触发前的编辑区焦点。
+    app.on_key_press(&named_key(NamedKey::Escape, KeyCode::Escape), "", None);
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn notebook_new_file_respects_default_file_extension() {
+    let dir = sample_folder("notebook-default-ext");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.default_file_extension = Some(plinth_config::DefaultNoteExt::Markdown);
+    app.open_path(&dir);
+    paint(&mut app);
+
+    app.start_new_entry(false);
+    let input = app.panels.name_input.as_ref().unwrap();
+    assert_eq!(input.field.text(), "Untitled.markdown");
+    assert_eq!(input.field.selected_text(), "Untitled");
+
+    // 输入无扩展名的自定义名称：提交时按配置的默认扩展名补齐。
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("journal")
+    });
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
+    assert!(dir.join("journal.markdown").is_file());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -948,6 +948,14 @@ impl App {
 
     /// 打开改名对话框：填入原来的名字，文件默认选中扩展名之前的部分；`↩` 确认，`Esc` 放弃。
     pub(in crate::app) fn start_rename(&mut self, path: &Path) {
+        if self.panels.name_input.is_some() {
+            self.finish_name_input();
+        }
+        let return_focus = if self.focus == Focus::Editor {
+            Focus::Editor
+        } else {
+            Focus::Tree
+        };
         self.bars.goto_input = None;
         let Some(ws) = &mut self.editor.workspace else {
             return;
@@ -1010,6 +1018,7 @@ impl App {
                 error: None,
                 contents: None,
                 renaming: Some(path.to_path_buf()),
+                return_focus,
             });
             self.focus = Focus::Prompt;
             self.ime.field_preedit.clear();
