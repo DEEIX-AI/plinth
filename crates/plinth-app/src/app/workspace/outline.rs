@@ -90,6 +90,8 @@ pub struct OutlineState {
     revealed: Option<usize>,
     /// 当前编辑区左侧留白是否足够容纳无边框停靠大纲。
     pub can_dock: bool,
+    /// 当前布局下是否允许绘制左侧极简刻度线（窄窗 `EdgeOnly` 浮层动画期间保持为 `false`）。
+    pub ticks_visible: bool,
     /// 当前显示形态。
     pub display: OutlineDisplay,
     /// 当前可见大纲在画布中的边界（供重绘与避让使用）。
@@ -124,6 +126,7 @@ impl Default for OutlineState {
             selected: None,
             revealed: None,
             can_dock: false,
+            ticks_visible: false,
             display: OutlineDisplay::Hidden,
             visual_rect: Rect::default(),
             min_heading: 1,
@@ -208,6 +211,7 @@ impl App {
         self.layout.outline = Rect::default();
         self.layout.outline_rail = Rect::default();
         self.panels.outline.can_dock = false;
+        self.panels.outline.ticks_visible = false;
         self.panels.outline.display = OutlineDisplay::Hidden;
         self.panels.outline.visual_rect = Rect::default();
 
@@ -300,6 +304,7 @@ impl App {
                 }
                 if !is_source_mode && left_margin >= 48.0 {
                     self.layout.outline_rail = ticks_rect();
+                    self.panels.outline.ticks_visible = true;
                 } else if !is_source_mode && area.w >= 260.0 {
                     self.layout.outline_rail = edge_rail();
                 }
@@ -308,6 +313,7 @@ impl App {
             OutlineDisplay::Ticks => {
                 let rail = ticks_rect();
                 self.layout.outline_rail = rail;
+                self.panels.outline.ticks_visible = true;
                 self.panels.outline.visual_rect =
                     Rect::new(area.x + TICK_X_INSET - 2.0, rail.y, 20.0, rail.h);
             }

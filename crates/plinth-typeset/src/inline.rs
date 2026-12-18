@@ -390,8 +390,11 @@ impl Cx<'_, '_> {
         if self.style.external_icon {
             end_web_link(&mut atoms, &mut runs, inline, 0);
         }
-        // 图片与公式后面可以换行，但外链图标与禁则行首标点应跟随前文。
+        // 图片与公式后面可以换行，但附属原子、外链图标与禁则行首标点应跟随前文。
         for i in 1..atoms.len() {
+            if atoms[i].attached {
+                continue;
+            }
             let allows = match atoms[i].kind {
                 AtomKind::ExternalLink => false,
                 AtomKind::Char(c) => {
@@ -639,6 +642,10 @@ impl Cx<'_, '_> {
         let (brk, attached) = match atoms.last() {
             None => (false, false),
             Some(last) => match last.kind {
+                // 行内代码 / 占位胶囊前导留白后的连续空格继续与首个可见字符绑定，避免折行时切出空白行。
+                AtomKind::Char(p) if is_space(p) && last.attached && last.run == run => {
+                    (false, true)
+                }
                 AtomKind::Char(p) => (can_break(p, c), false),
                 // 行内代码 / 占位胶囊的左侧留白必须紧贴首字，不能单独留在上一行形成孤立灰条。
                 AtomKind::Pad if last.run == run => (false, true),

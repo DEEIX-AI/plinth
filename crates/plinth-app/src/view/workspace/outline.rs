@@ -43,7 +43,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         }
         OutlineDisplay::Popover => {
             let t = app.outline_popover_progress().clamp(0.0, 1.0);
-            if t < 0.999 && app.layout.outline_rail.w > 0.0 {
+            if t < 0.999 && app.panels.outline.ticks_visible && app.layout.outline_rail.w > 0.0 {
                 frame.within(clip, |frame| {
                     frame.with_opacity(1.0 - t, |frame| {
                         draw_ticks(app, frame, active);

@@ -554,6 +554,7 @@ fn table_inline_code_wrap_does_not_leave_orphan_background_strip() {
 | :--- | :--- | :--- |
 | 折叠块（Details） | `<details><summary>点击展开</summary>内容</details>` | 支持折叠详情 |
 | 行前带字 | 示例 `<details><summary>折叠块标题</summary></details>` | 不留孤立灰条 |
+| 前导空格 | 示例 `  <details><summary>前导空格折行</summary></details>` | 不切出空白行 |
 ";
     let code_bg = Colors::new(TEXT, Color::hex(0x808080), Color::hex(0x3574f0), false).code_inline;
 
@@ -595,7 +596,7 @@ fn table_inline_code_wrap_does_not_leave_orphan_background_strip() {
         for fill in code_fills {
             let has_code_text = text_items.iter().any(|&(tx, baseline, size, _)| {
                 let vertically_inside = baseline >= fill.y && baseline - size <= fill.bottom();
-                let horizontally_inside = tx >= fill.x - 1.0 && tx <= fill.right() + 1.0;
+                let horizontally_inside = tx >= fill.x - 1.0 && tx < fill.right() - 1.0;
                 vertically_inside && horizontally_inside
             });
             assert!(
@@ -604,18 +605,50 @@ fn table_inline_code_wrap_does_not_leave_orphan_background_strip() {
             );
         }
     }
+
+    // 带前导空格的行内代码在窄容器折行时，不应在正文与代码之间切出一条空白行。
+    let blocks = lay("示例 `  super_long_identifier_without_spaces`", 140.0);
+    let mut baselines: Vec<f32> = blocks[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { baseline, text, .. } if !text.trim().is_empty() => Some(*baseline),
+            _ => None,
+        })
+        .collect();
+    baselines.sort_by(f32::total_cmp);
+    baselines.dedup_by(|a, b| (*a - *b).abs() <= 1.0);
+    assert!(
+        baselines.len() >= 2,
+        "expected wrapped lines for narrow leading-space code"
+    );
+    let step = baselines[1] - baselines[0];
+    for pair in baselines.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(
+            gap <= step * 1.5,
+            "unexpected blank line gap={gap} (step={step}) in baselines={baselines:?}"
+        );
+    }
 }
 
 #[test]
 fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
     let samples = [
-        "Windows 安装包支持 `.msi`、便携版（`.zip`）。另外支持 $x$、以及参考（`.msi`）说明。",
-        "| 平台 | 产物 |\n| :--- | :--- |\n| Windows | `.msi`、便携版（`.zip`）。 |\n",
+        (
+            "Windows 安装包支持 `.msi`、便携版（`.zip`）。另外支持 $x$、以及 $\\alpha + \\beta + \\gamma$、和参考（`.msi`）说明。",
+            false,
+        ),
+        (
+            "| 平台 | 产物 |\n| :--- | :--- |\n| Windows | `.msi`、便携版（`.zip`）。 |\n",
+            true,
+        ),
     ];
     let forbidden_start = ['、', '。', '，', '）', '」', '；', '：', '！', '？'];
     let forbidden_end = ['（', '「', '【', '《'];
 
-    for md in samples {
+    for (md, is_table) in samples {
         for width in (96..=440).step_by(8) {
             let blocks = lay(md, width as f32);
             let out = &blocks[0].0;
@@ -646,11 +679,13 @@ fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
             }
             for (_, mut spans) in by_line {
                 spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-                // In tables, cells on the same visual row are separated by cell padding (> 20 px).
                 let mut chunks: Vec<String> = Vec::new();
                 let mut prev_right: Option<f32> = None;
                 for (x, right, s) in spans {
-                    if prev_right.is_some_and(|pr| x - pr > 20.0) || chunks.is_empty() {
+                    // 仅表格按单元格间距拆分同行多列；段落整行拼为一条，避免宽公式无 span 宽度时误拆。
+                    let new_chunk = chunks.is_empty()
+                        || (is_table && prev_right.is_some_and(|pr| x - pr > 20.0));
+                    if new_chunk {
                         chunks.push(s.to_owned());
                     } else if let Some(last) = chunks.last_mut() {
                         last.push_str(s);

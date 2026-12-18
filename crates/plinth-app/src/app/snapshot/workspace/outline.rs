@@ -304,8 +304,21 @@ fn narrow_split_pane_source_mode_and_base_view_never_overlap_content_with_outlin
             OutlineDisplay::EdgeOnly,
             "narrow split pane should not render visible outline controls over heading"
         );
+        assert!(!app.panels.outline.ticks_visible);
         assert_eq!(app.panels.outline.visual_rect.w, 0.0);
     }
+
+    // 窄分屏悬停边缘唤出大纲浮层动画期间也不得闪绘刻度线。
+    let rail = app.layout.outline_rail;
+    app.on_mouse_move(rail.x + 4.0, rail.y + 16.0);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
+    assert!(
+        !app.panels.outline.ticks_visible,
+        "EdgeOnly popover transition must not draw ticks in narrow split pane"
+    );
+    app.panels.outline.popover_open = false;
+    app.panels.outline.popover_motion = None;
 
     // 2. 取消分屏并切到宽屏：显示刻度线时，最右侧刻度与正文列左缘之间至少保留 16 px 留白。
     app.run_action(Action::Unsplit);
@@ -314,6 +327,7 @@ fn narrow_split_pane_source_mode_and_base_view_never_overlap_content_with_outlin
     app.relayout();
     settle(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
+    assert!(app.panels.outline.ticks_visible);
     let col = app.markdown_column(app.layout.editor);
     let tick_right = app.layout.outline_rail.x + 16.0 + 16.0;
     assert!(
