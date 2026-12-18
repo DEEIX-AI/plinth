@@ -125,3 +125,307 @@ fn a_folder_cannot_go_into_itself_and_escape_cancels() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 创建一个真实写作工作区（`writing_workspace() == true`）供侧栏拖放测试使用。
+fn writing_drag_app(name: &str) -> (PathBuf, PathBuf, App) {
+    let base = search_folder(name);
+    let root = base.join("vault");
+    std::fs::create_dir_all(root.join("竞品调研/Resomark")).unwrap();
+    std::fs::write(root.join("竞品调研/index.md"), "# 竞品调研\n").unwrap();
+    std::fs::write(root.join("竞品调研/Resomark/note.md"), "# Resomark\n").unwrap();
+    std::fs::create_dir_all(root.join("Typora")).unwrap();
+    std::fs::write(root.join("Typora/old.md"), "# Old\n").unwrap();
+    std::fs::write(root.join("Typora 2.0.md"), "# Typora 2.0\n").unwrap();
+    std::fs::write(root.join("active.md"), "# Active\n").unwrap();
+    std::fs::write(root.join("z-last.md"), "# Last\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&root);
+    app.open_path(&root.join("active.md"));
+    paint(&mut app);
+    assert!(app.writing_workspace());
+    assert!(app.notebook_sidebar());
+    let canon_root = app.editor.workspace.as_ref().unwrap().root.clone();
+    (base, canon_root, app)
+}
+
+#[test]
+fn drag_card_tracks_pointer_without_lag_on_fast_reverse_and_keeps_origin_placeholder() {
+    let (base, root, mut app) = writing_drag_app("drag-pointer-lock");
+    let item_idx = row_of(&app, "Typora 2.0.md");
+    let folder_idx = row_of(&app, "Typora");
+    let (x, start_y) = tree_row_center(&app, item_idx);
+
+    app.on_mouse_move(x, start_y);
+    app.on_mouse_down(MouseButton::Left);
+    let grab_y = app.panels.tree.drag.as_ref().unwrap().grab_y;
+
+    // 向下快速拖过目录中部再快速反向拖回目录上方与原位：浮卡纵坐标始终 1:1 锁死在 my - grab_y + 1。
+    let (_, folder_y) = tree_row_center(&app, folder_idx);
+    for my in [
+        start_y + 24.0,
+        start_y + 72.0,
+        folder_y,
+        start_y - 12.0,
+        start_y,
+    ] {
+        app.on_mouse_move(x + 6.0, my);
+        paint(&mut app);
+        let card = app.panels.tree.drag_fx.last_card_rect.unwrap();
+        let expected_y = (my - grab_y).clamp(
+            app.layout.window.y + 4.0,
+            (app.layout.window.bottom() - app.tree_row_height() - 4.0)
+                .max(app.layout.window.y + 4.0),
+        ) + 1.0;
+        assert!(
+            (card.y - expected_y).abs() < 0.5,
+            "card.y={} lagged behind expected_y={} at pointer my={}",
+            card.y,
+            expected_y,
+            my
+        );
+        // 原位占位行始终保持可见（不隐藏）。
+        assert!(
+            !app.panels
+                .tree
+                .drag_fx
+                .row_hidden(&root.join("Typora 2.0.md"))
+        );
+    }
+
+    app.cancel_tree_drag();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn dragging_back_to_origin_cancels_even_with_alt_and_restores_temp_expanded_dirs() {
+    let (base, root, mut app) = writing_drag_app("drag-origin-cancel");
+    let item_idx = row_of(&app, "Typora 2.0.md");
+    let folder_idx = row_of(&app, "竞品调研");
+    assert!(!app.editor.workspace.as_ref().unwrap().rows()[folder_idx].expanded);
+
+    let (x, origin_y) = tree_row_center(&app, item_idx);
+    let (_, folder_y) = tree_row_center(&app, folder_idx);
+    app.on_mouse_move(x, origin_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 8.0, folder_y);
+    assert_eq!(
+        app.tree_dragging().unwrap().target.as_deref(),
+        Some(root.join("竞品调研").as_path())
+    );
+
+    // 悬停超过 450ms 自动展开「竞品调研」。
+    let later = web_time::Instant::now() + web_time::Duration::from_millis(500);
+    app.tree_drag_tick(later);
+    paint(&mut app);
+    let expanded_idx = row_of(&app, "竞品调研");
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[expanded_idx].expanded);
+
+    // 拖回原位占位行，即使按住 Alt（复制修饰键）也必须判为原位取消。
+    let new_item_idx = row_of(&app, "Typora 2.0.md");
+    let (_, new_origin_y) = tree_row_center(&app, new_item_idx);
+    app.pointer.modifiers = ModifiersState::ALT;
+    app.on_mouse_move(x, new_origin_y);
+    let drag = app.tree_dragging().unwrap();
+    assert!(drag.on_origin);
+    assert_eq!(drag.target, None);
+    assert_eq!(drag.reorder, None);
+
+    // 松手后不复制也不移动，且临时展开的「竞品调研」自动收起。
+    app.on_mouse_up(MouseButton::Left);
+    app.pointer.modifiers = ModifiersState::empty();
+    assert!(root.join("Typora 2.0.md").is_file());
+    assert!(!root.join("竞品调研/Typora 2.0.md").exists());
+    let restored_idx = row_of(&app, "竞品调研");
+    assert!(!app.editor.workspace.as_ref().unwrap().rows()[restored_idx].expanded);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn internal_drag_modifier_toggles_copy_and_blocks_protected_or_descendant_dirs() {
+    let (base, root, mut app) = writing_drag_app("drag-internal-rules");
+    std::fs::create_dir_all(root.join(".plinth")).unwrap();
+    std::fs::write(root.join(".plinth/config.json"), "{}\n").unwrap();
+    app.config.files_show_hidden = Some(true);
+    app.config.files_visibility = Some(plinth_config::FileTreeVisibility::All);
+    app.refresh_sidebar_entries();
+    app.editor.workspace.as_mut().unwrap().refresh();
+    paint(&mut app);
+
+    // 拖起 active.md 到 z-last.md 下缘：默认同目录排序（reorder = Some）。
+    let active_idx = row_of(&app, "active.md");
+    let other_idx = row_of(&app, "z-last.md");
+    let (x, start_y) = tree_row_center(&app, active_idx);
+    let other_rect = app.tree_row_geometry(other_idx).0;
+    let reorder_y = other_rect.bottom() - 2.0;
+    app.on_mouse_move(x, start_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 8.0, reorder_y);
+    assert!(app.tree_dragging().unwrap().reorder.is_some());
+
+    // 按住 Alt 实时切为复制：隐藏排序插入线，指向明确目录。
+    app.pointer.modifiers = ModifiersState::ALT;
+    app.drag_tree_item(x + 8.0, reorder_y);
+    assert!(app.tree_dragging().unwrap().reorder.is_none());
+    assert_eq!(
+        app.tree_dragging().unwrap().target.as_deref(),
+        Some(root.as_path())
+    );
+    app.pointer.modifiers = ModifiersState::empty();
+
+    // 拖到受保护的 .plinth 目录上：禁放并给出原因，松手不移动。
+    let plinth_idx = row_of(&app, ".plinth");
+    let (_, plinth_y) = tree_row_center(&app, plinth_idx);
+    app.on_mouse_move(x + 8.0, plinth_y);
+    assert_eq!(
+        app.tree_dragging().unwrap().forbidden,
+        Some(crate::app::DropForbidden::ProtectedDir(".plinth".into()))
+    );
+    app.on_mouse_up(MouseButton::Left);
+    assert!(root.join("active.md").is_file());
+    assert!(!root.join(".plinth/active.md").exists());
+
+    // 拖目录到自身子目录：明确标记 IntoSelfOrDescendant 禁放。
+    let research_idx = row_of(&app, "竞品调研");
+    app.editor.workspace.as_mut().unwrap().toggle(research_idx);
+    paint(&mut app);
+    let resomark_idx = row_of(&app, "Resomark");
+    drag_row(&mut app, research_idx, resomark_idx);
+    assert_eq!(
+        app.tree_dragging().unwrap().forbidden,
+        Some(crate::app::DropForbidden::IntoSelfOrDescendant)
+    );
+    app.on_mouse_up(MouseButton::Left);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn external_drag_into_writing_workspace_sidebar_follows_drop_spec() {
+    let (base, root, mut app) = writing_drag_app("drag-external-spec");
+    let outside = base.join("outside");
+    let copy_src = outside.join("ExtCopy");
+    let move_src = outside.join("ExtMove");
+    let other_vault = outside.join("OtherVault");
+    std::fs::create_dir_all(&copy_src).unwrap();
+    std::fs::write(copy_src.join("doc.md"), "# ExtCopy\n").unwrap();
+    std::fs::create_dir_all(&move_src).unwrap();
+    std::fs::write(move_src.join("moved.md"), "# ExtMove\n").unwrap();
+    std::fs::create_dir_all(&other_vault).unwrap();
+    std::fs::write(other_vault.join("hello.md"), "# Other\n").unwrap();
+
+    // 1. 外部文件夹悬停在收起的「竞品调研」上：默认复制（绝不整栏变蓝切工作区），450ms 自动展开，取消时收起。
+    let research_idx = row_of(&app, "竞品调研");
+    let (rx, ry) = tree_row_center(&app, research_idx);
+    app.on_mouse_move(rx, ry);
+    app.hover_file(&copy_src);
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Tree(
+            root.join("竞品调研"),
+            crate::app::TreeDropOp::Copy
+        ))
+    );
+    let later = web_time::Instant::now() + web_time::Duration::from_millis(500);
+    app.file_hover_tick(later);
+    paint(&mut app);
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "竞品调研")].expanded);
+    app.cancel_file_hover();
+    paint(&mut app);
+    assert!(!app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "竞品调研")].expanded);
+
+    // 2. 展开「竞品调研」，将外部文件夹落到「Resomark」：默认复制进 Resomark，保持当前工作区与文稿打开。
+    let research_idx = row_of(&app, "竞品调研");
+    app.editor.workspace.as_mut().unwrap().toggle(research_idx);
+    paint(&mut app);
+    let resomark_idx = row_of(&app, "Resomark");
+    let (mx, my) = tree_row_center(&app, resomark_idx);
+    app.drop_file_at(&copy_src, mx, my);
+    assert!(root.join("竞品调研/Resomark/ExtCopy/doc.md").is_file());
+    assert!(copy_src.join("doc.md").is_file());
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(root.join("active.md").as_path())
+    );
+
+    // 3. 按住平台移动修饰键（macOS ⌘ / Win&Linux Shift）：悬停实时切为 Move，松开切回 Copy；松手执行移动。
+    let move_mod = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::SHIFT
+    };
+    app.on_mouse_move(mx, my);
+    app.pointer.modifiers = move_mod;
+    app.hover_file(&move_src);
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Tree(
+            root.join("竞品调研/Resomark"),
+            crate::app::TreeDropOp::Move
+        ))
+    );
+    app.pointer.modifiers = ModifiersState::empty();
+    app.update_file_hover();
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Tree(
+            root.join("竞品调研/Resomark"),
+            crate::app::TreeDropOp::Copy
+        ))
+    );
+    app.pointer.modifiers = move_mod;
+    app.drop_file_at(&move_src, mx, my);
+    app.pointer.modifiers = ModifiersState::empty();
+    assert!(root.join("竞品调研/Resomark/ExtMove/moved.md").is_file());
+    assert!(!move_src.exists());
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+
+    // 4. 当前工作区项落到原父目录/空白处仅定位不复制；拖入自身子目录禁放（不切工作区）。
+    let tree = app.layout.tree;
+    let blank = (tree.x + 24.0, tree.bottom() - 8.0);
+    app.on_mouse_move(blank.0, blank.1);
+    app.hover_file(&root.join("active.md"));
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Locate(root.join("active.md")))
+    );
+    app.drop_file_at(&root.join("active.md"), blank.0, blank.1);
+    assert!(!root.join("active 2.md").exists());
+
+    app.on_mouse_move(mx, my);
+    app.hover_file(&root.join("竞品调研"));
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Forbidden(
+            crate::app::DropForbidden::IntoSelfOrDescendant
+        ))
+    );
+    app.drop_file_at(&root.join("竞品调研"), mx, my);
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+
+    // 5. 拖到主区：当前工作区子目录仅定位（避免嵌套工作区）；外部文件夹切换工作区。
+    let editor = app.layout.editor;
+    let center = (editor.x + editor.w / 2.0, editor.y + editor.h / 2.0);
+    app.on_mouse_move(center.0, center.1);
+    app.hover_file(&root.join("竞品调研"));
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::Locate(root.join("竞品调研")))
+    );
+    app.drop_file_at(&root.join("竞品调研"), center.0, center.1);
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+
+    app.hover_file(&other_vault);
+    assert_eq!(
+        app.file_hover(),
+        Some(&crate::app::DropZone::NotebookSwitch)
+    );
+    app.drop_file_at(&other_vault, center.0, center.1);
+    let canon_other = plinth_config::files::canonicalize(&other_vault).unwrap();
+    assert_eq!(app.editor.root(), Some(canon_other.as_path()));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

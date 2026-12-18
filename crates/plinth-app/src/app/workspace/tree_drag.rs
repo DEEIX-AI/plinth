@@ -9,6 +9,7 @@ use web_time::{Duration, Instant};
 use plinth_editor::{EntryKind, Workspace};
 use plinth_i18n::t;
 
+use super::file_drop::{DropForbidden, protected_dir_name};
 use super::*;
 use crate::app::animation::spring::Spring;
 
@@ -34,6 +35,14 @@ pub struct TreeReorder {
     pub before: Option<PathBuf>,
     /// 当前指针命中的树行索引。
     pub row_index: usize,
+}
+
+#[derive(Default)]
+struct TreeDragAim {
+    target: Option<PathBuf>,
+    reorder: Option<TreeReorder>,
+    on_origin: bool,
+    forbidden: Option<DropForbidden>,
 }
 
 /// 文件树中被按住的项。
@@ -68,6 +77,16 @@ pub struct TreeDrag {
     pub reorder: Option<TreeReorder>,
     /// 拖到编辑区上时的落点（替换当前笔记或按四条边拆分窗格）。
     pub editor_drop: Option<(crate::app::workspace::file_drop::PaneDrop, Rect)>,
+    /// 指针正悬停在被拖项自身的原位占位行上：此时松手一律取消，不触发排序、移动或复制。
+    pub on_origin: bool,
+    /// 当前目标无效时的禁放原因（例如自身子目录或 `.plinth`/`.git` 受保护目录）。
+    pub forbidden: Option<DropForbidden>,
+    /// 按下时保存的原选中路径，取消拖动时恢复。
+    pub(in crate::app) saved_selection: Vec<PathBuf>,
+    /// 按下时保存的树滚动位置，取消拖动时恢复。
+    pub(in crate::app) saved_scroll: f32,
+    /// 拖动停留 450ms 期间临时展开的目录，取消拖动时按逆序收起。
+    pub(in crate::app) temp_expanded: Vec<PathBuf>,
     /// 鼠标停留的收起目录，以及开始停留的时刻。
     resting: Option<(PathBuf, Instant)>,
     last: Option<Instant>,
@@ -102,6 +121,11 @@ impl TreeDrag {
             target: None,
             reorder: None,
             editor_drop: None,
+            on_origin: false,
+            forbidden: None,
+            saved_selection: Vec::new(),
+            saved_scroll: 0.0,
+            temp_expanded: Vec::new(),
             resting: None,
             last: None,
         }
@@ -129,23 +153,13 @@ impl App {
             .is_some_and(|d| !d.active && d.kind == EntryKind::File)
     }
 
-    /// 更新拖拽浮卡的坐标；无 `TreeDrag` 时为空操作。
+    /// 更新拖拽浮卡的坐标（直接贴合指针抓握点，不做滞后弹簧）；无 `TreeDrag` 时为空操作。
     pub(crate) fn track_tree_motion(&mut self) {
-        let now = Instant::now();
-        let mouse = [self.pointer.mouse.0, self.pointer.mouse.1];
-        let animate = self.motion_on(plinth_config::Motion::Reorder);
         if let Some(drag) = self.panels.tree.drag.as_mut().filter(|d| d.active) {
-            let dt = drag
-                .last
-                .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
-                .min(crate::app::animation::drag_spring::DRAG_MAX_DT);
-            drag.last = Some(now);
-            drag.card_pos.target = mouse;
-            if animate {
-                drag.card_pos.step(dt);
-            } else {
-                drag.card_pos.snap();
-            }
+            let pos = [self.pointer.mouse.0, self.pointer.mouse.1 - drag.grab_y];
+            drag.card_pos.target = pos;
+            drag.card_pos.snap();
+            drag.last = Some(Instant::now());
         }
     }
 
@@ -188,6 +202,8 @@ impl App {
             {
                 drag.target = None;
                 drag.reorder = None;
+                drag.on_origin = false;
+                drag.forbidden = None;
                 drag.resting = None;
                 drag.editor_drop = Some((
                     crate::app::workspace::file_drop::PaneDrop {
@@ -201,38 +217,60 @@ impl App {
             }
         }
 
-        let (target, reorder) = self.tree_drag_aim(&paths, x, y);
+        let aim = self.tree_drag_aim(&paths, x, y, self.pointer.modifiers.alt_key());
         // 只有鼠标所在行是收起的目录、且该目录正是当前放置目标时才计时；停留的目录改变时重新计时。
         let collapsed = self
             .tree_row_at(y)
             .and_then(|i| self.editor.workspace.as_ref()?.rows().get(i))
             .filter(|e| e.kind == EntryKind::Dir && !e.expanded)
             .map(|e| e.path.clone())
-            .filter(|path| target.as_ref() == Some(path));
+            .filter(|path| aim.target.as_ref() == Some(path));
 
         let Some(drag) = &mut self.panels.tree.drag else {
             return;
         };
         drag.editor_drop = None;
-        drag.target = target;
-        drag.reorder = reorder;
+        drag.target = aim.target;
+        drag.reorder = aim.reorder;
+        drag.on_origin = aim.on_origin;
+        drag.forbidden = aim.forbidden;
         if collapsed.as_ref() != drag.resting.as_ref().map(|(path, _)| path) {
             drag.resting = collapsed.map(|path| (path, Instant::now()));
         }
         self.request_redraw();
     }
 
-    fn tree_drag_aim(
-        &self,
-        paths: &[PathBuf],
-        x: f32,
-        y: f32,
-    ) -> (Option<PathBuf>, Option<TreeReorder>) {
-        let copy = self.pointer.modifiers.alt_key();
+    fn tree_drag_aim(&self, paths: &[PathBuf], x: f32, y: f32, copy: bool) -> TreeDragAim {
         let ws = match self.editor.workspace.as_ref() {
             Some(ws) => ws,
-            None => return (None, None),
+            None => return TreeDragAim::default(),
         };
+        if !self.layout.tree.contains(x, y) && !self.in_tree_overflow(x, y) {
+            return TreeDragAim::default();
+        }
+
+        let rows = ws.rows();
+        if let Some(index) = self.tree_row_at(y) {
+            let entry = &rows[index];
+            // 拖回自身原位占位行：一律视为取消，即使按住复制修饰键也不触发复制或排序。
+            if paths.iter().any(|p| entry.path == *p) {
+                return TreeDragAim {
+                    on_origin: true,
+                    ..Default::default()
+                };
+            }
+            // 拖入自身子目录：明确标记禁放。
+            if paths
+                .iter()
+                .any(|p| entry.path.starts_with(p) && entry.path != *p)
+            {
+                return TreeDragAim {
+                    forbidden: Some(DropForbidden::IntoSelfOrDescendant),
+                    ..Default::default()
+                };
+            }
+        }
+
         let can_reorder = self.notebook_sidebar()
             && paths.len() == 1
             && !copy
@@ -240,65 +278,75 @@ impl App {
             && self.tree_sticky_at(y).is_none();
 
         if !can_reorder {
-            return (self.drop_target(paths, x, y, copy), None);
+            return self.drop_target_aim(paths, x, y, copy);
         }
 
-        if !self.layout.tree.contains(x, y) && !self.in_tree_overflow(x, y) {
-            return (None, None);
-        }
-
-        let rows = ws.rows();
         let Some(index) = self.tree_row_at(y) else {
-            // Blank space below tree rows: move to root or reorder to end of root.
+            // 文件树下方空白处：跨目录时移到根目录，已在根目录时排到末尾（若已在末尾则无操作）。
             let dragged = &paths[0];
             let in_root = dragged.parent() == Some(ws.root.as_path());
-            let reorder = Some(TreeReorder {
-                parent_dir: ws.root.clone(),
-                before: None,
-                row_index: rows.len(),
-            });
-            let target = (!in_root).then(|| ws.root.clone());
-            return (target, reorder);
+            if !in_root {
+                return TreeDragAim {
+                    target: Some(ws.root.clone()),
+                    ..Default::default()
+                };
+            }
+            let last_root = rows
+                .iter()
+                .rev()
+                .find(|e| e.path.parent() == Some(ws.root.as_path()))
+                .map(|e| &e.path);
+            if last_root == Some(dragged) {
+                return TreeDragAim::default();
+            }
+            return TreeDragAim {
+                reorder: Some(TreeReorder {
+                    parent_dir: ws.root.clone(),
+                    before: None,
+                    row_index: rows.len(),
+                }),
+                ..Default::default()
+            };
         };
 
         let entry = &rows[index];
         let dragged = &paths[0];
         if !entry.chain().is_empty() {
-            return (self.drop_target(paths, x, y, copy), None);
+            return self.drop_target_aim(paths, x, y, copy);
         }
 
         let row_rect = self.tree_row_geometry(index).0;
         let frac = ((y - row_rect.y) / row_rect.h.max(1.0)).clamp(0.0, 1.0);
 
-        // Middle 50% of a folder drops directly into that folder.
-        if entry.kind == EntryKind::Dir
-            && (0.25..=0.75).contains(&frac)
-            && !entry.path.starts_with(dragged)
-        {
+        // 目录行中部 50%：直接放入该目录。
+        if entry.kind == EntryKind::Dir && (0.25..=0.75).contains(&frac) {
+            if let Some(name) = protected_dir_name(&entry.path, &ws.root) {
+                return TreeDragAim {
+                    forbidden: Some(DropForbidden::ProtectedDir(name.to_owned())),
+                    ..Default::default()
+                };
+            }
             let target = if dragged.parent() == Some(entry.path.as_path()) {
                 None
             } else {
                 Some(entry.path.clone())
             };
-            return (target, None);
+            return TreeDragAim {
+                target,
+                ..Default::default()
+            };
         }
 
-        // Cannot drop a folder into itself or inside its own subtree.
-        if entry.path.starts_with(dragged) && entry.path != *dragged {
-            return (None, None);
-        }
-
-        // Determine parent directory and `before` sibling path for insertion.
+        // 计算插缝对应的父目录与同级位置。
         let (parent_dir, before) = if entry.kind == EntryKind::Dir && entry.expanded && frac > 0.75
         {
-            // Bottom edge of an expanded folder aims at the very start inside that folder.
             let first_child = rows.get(index + 1).and_then(|next| {
                 (next.path.parent() == Some(entry.path.as_path())).then(|| next.path.clone())
             });
             (entry.path.clone(), first_child)
         } else {
             let Some(parent_dir) = entry.path.parent().map(Path::to_path_buf) else {
-                return (None, None);
+                return TreeDragAim::default();
             };
             let siblings: Vec<&PathBuf> = rows
                 .iter()
@@ -324,37 +372,47 @@ impl App {
             (parent_dir, before)
         };
 
+        if let Some(name) = protected_dir_name(&parent_dir, &ws.root) {
+            return TreeDragAim {
+                forbidden: Some(DropForbidden::ProtectedDir(name.to_owned())),
+                ..Default::default()
+            };
+        }
         if parent_dir.starts_with(dragged) {
-            return (None, None);
+            return TreeDragAim {
+                forbidden: Some(DropForbidden::IntoSelfOrDescendant),
+                ..Default::default()
+            };
         }
 
-        let target = if dragged.parent() == Some(parent_dir.as_path()) {
-            None
-        } else {
-            Some(parent_dir.clone())
-        };
-        if target.is_none() {
-            let siblings: Vec<&PathBuf> = rows
-                .iter()
-                .filter(|e| e.path.parent() == Some(parent_dir.as_path()))
-                .map(|e| &e.path)
-                .collect();
-            let drag_pos = siblings.iter().position(|p| **p == *dragged);
-            let next_after = drag_pos.and_then(|i| siblings.get(i + 1).copied());
-            let no_op = before.as_ref() == Some(dragged)
-                || (drag_pos.is_some() && before.as_ref() == next_after);
-            if no_op {
-                return (None, None);
-            }
+        if dragged.parent() != Some(parent_dir.as_path()) {
+            // 跨目录落点：直接标为移入目标父目录，高亮与松手行为一致。
+            return TreeDragAim {
+                target: Some(parent_dir),
+                ..Default::default()
+            };
         }
-        (
-            target,
-            Some(TreeReorder {
+
+        let siblings: Vec<&PathBuf> = rows
+            .iter()
+            .filter(|e| e.path.parent() == Some(parent_dir.as_path()))
+            .map(|e| &e.path)
+            .collect();
+        let drag_pos = siblings.iter().position(|p| **p == *dragged);
+        let next_after = drag_pos.and_then(|i| siblings.get(i + 1).copied());
+        let no_op = before.as_ref() == Some(dragged)
+            || (drag_pos.is_some() && before.as_ref() == next_after);
+        if no_op {
+            return TreeDragAim::default();
+        }
+        TreeDragAim {
+            reorder: Some(TreeReorder {
                 parent_dir,
                 before,
                 row_index: index,
             }),
-        )
+            ..Default::default()
+        }
     }
 
     /// 处理鼠标松开。
@@ -393,11 +451,22 @@ impl App {
             || drag.reorder.is_some()
             || drag.target.is_some();
 
+        if drag.on_origin {
+            self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+            return;
+        }
+        if let Some(reason) = drag.forbidden.clone() {
+            self.flash(reason.message());
+            self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+            return;
+        }
+
         if self
             .layout
             .terminal
             .contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
+            self.restore_temp_expanded(&drag.temp_expanded);
             self.panels.tree.drag_fx.clear_active();
             // 拖进终端：插入路径，不移动文件。
             if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
@@ -406,6 +475,7 @@ impl App {
                 }
             }
         } else if let Some((drop, _)) = drag.editor_drop {
+            self.restore_temp_expanded(&drag.temp_expanded);
             self.panels.tree.drag_fx.clear_active();
             let files: Vec<PathBuf> = drag
                 .paths
@@ -427,7 +497,17 @@ impl App {
         } else if self.pointer.modifiers.alt_key() {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。
             let (x, y) = self.pointer.mouse;
-            if let Some(dir) = self.drop_target(&drag.paths, x, y, true) {
+            let aim = self.tree_drag_aim(&drag.paths, x, y, true);
+            if aim.on_origin {
+                self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+                return;
+            }
+            if let Some(reason) = aim.forbidden {
+                self.flash(reason.message());
+                self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+                return;
+            }
+            if let Some(dir) = aim.target {
                 let copy_path = drag.from.file_name().map(|n| dir.join(n));
                 self.copy_entries_into(drag.paths, dir.clone());
                 self.panels.tree.drag_fx.start_drop_glide(
@@ -437,12 +517,8 @@ impl App {
                     animate && in_sidebar,
                 );
             } else {
-                self.panels.tree.drag_fx.start_drop_glide(
-                    drag.from,
-                    None,
-                    from_card,
-                    animate && in_sidebar,
-                );
+                self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+                return;
             }
         } else if let Some(reorder) = drag.reorder.as_ref().filter(|_| drag.target.is_none()) {
             // Same-directory manual reorder.
@@ -473,12 +549,8 @@ impl App {
                 animate && in_sidebar,
             );
         } else {
-            self.panels.tree.drag_fx.start_drop_glide(
-                drag.from,
-                None,
-                from_card,
-                animate && in_sidebar,
-            );
+            self.restore_cancelled_drag(drag, from_card, animate && in_sidebar);
+            return;
         }
         self.refresh_pointer_hover();
         self.request_redraw();
@@ -559,18 +631,57 @@ impl App {
         self.window.handle.as_ref().is_some_and(|w| start(w, paths))
     }
 
-    /// 取消拖动（按下 Esc 或窗口失去焦点），不移动任何文件。
+    /// 按逆序收起拖动悬停期间临时展开的目录，返回是否实际收起了至少一个目录。
+    pub(in crate::app) fn restore_temp_expanded(&mut self, dirs: &[PathBuf]) -> bool {
+        if dirs.is_empty() {
+            return false;
+        }
+        let Some(ws) = self.editor.workspace.as_mut() else {
+            return false;
+        };
+        let mut collapsed = false;
+        for dir in dirs.iter().rev() {
+            if let Some(index) = ws.row_of(dir)
+                && ws.rows()[index].kind == EntryKind::Dir
+                && ws.rows()[index].expanded
+            {
+                ws.toggle(index);
+                collapsed = true;
+            }
+        }
+        if collapsed {
+            self.panels.tree.motion = None;
+        }
+        collapsed
+    }
+
+    fn restore_cancelled_drag(&mut self, drag: TreeDrag, from_card: Option<Rect>, animate: bool) {
+        let collapsed = self.restore_temp_expanded(&drag.temp_expanded);
+        if !drag.saved_selection.is_empty()
+            && let Some(ws) = self.editor.workspace.as_mut()
+        {
+            ws.select_paths(&drag.saved_selection);
+        }
+        let scroll_changed = (self.panels.tree.scroll - drag.saved_scroll).abs() > 0.5;
+        self.panels.tree.scroll = drag.saved_scroll;
+        if collapsed || scroll_changed {
+            self.relayout();
+        }
+        self.panels
+            .tree
+            .drag_fx
+            .start_drop_glide(drag.from, None, from_card, animate);
+        self.refresh_pointer_hover();
+        self.request_redraw();
+    }
+
+    /// 取消拖动（按下 Esc、拖回原位或窗口失去焦点），不移动任何文件，并恢复原选中、滚动与临时展开的目录。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
         let from_card = self.panels.tree.drag_fx.last_card_rect;
         let animate = self.motion_on(plinth_config::Motion::Reorder);
         if let Some(drag) = self.panels.tree.drag.take() {
             if drag.active {
-                self.panels
-                    .tree
-                    .drag_fx
-                    .start_drop_glide(drag.from, None, from_card, animate);
-                self.refresh_pointer_hover();
-                self.request_redraw();
+                self.restore_cancelled_drag(drag, from_card, animate);
             } else {
                 self.panels.tree.drag_fx.clear_active();
             }
@@ -645,11 +756,28 @@ impl App {
                     .workspace
                     .as_ref()
                     .and_then(|ws| ws.rows().iter().position(|e| e.path == dir));
+                let mut expanded_now = false;
                 if let Some(index) = index {
-                    self.set_dir_expanded(index, Some(true));
+                    let was_collapsed = self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .and_then(|ws| ws.rows().get(index))
+                        .is_some_and(|e| e.kind == EntryKind::Dir && !e.expanded);
+                    if was_collapsed {
+                        self.set_dir_expanded(index, Some(true));
+                        expanded_now = true;
+                    }
                 }
                 if let Some(drag) = &mut self.panels.tree.drag {
                     drag.resting = None;
+                    if expanded_now && !drag.temp_expanded.contains(&dir) {
+                        drag.temp_expanded.push(dir);
+                    }
+                }
+                if expanded_now {
+                    let (x, y) = self.pointer.mouse;
+                    self.drag_tree_item(x, y);
                 }
             }
         }
@@ -706,16 +834,36 @@ impl App {
         })
     }
 
-    /// 返回在 (`x`, `y`) 处松开时 `paths` 的目标目录（见 [`Self::tree_dir_at`]）；放置没有效果时
-    /// 返回 `None`：鼠标在文件树之外、目标是某一项自身或其子目录，以及移动（`copy` 为 `false`）
-    /// 时各项都已在目标目录中（放下后位置不变；复制时在原处复制出副本）。
-    fn drop_target(&self, paths: &[PathBuf], x: f32, y: f32, copy: bool) -> Option<PathBuf> {
-        let dir = self.tree_dir_at(x, y)?;
-        let inside = paths.iter().any(|from| dir.starts_with(from));
+    /// 计算非排序模式（复制、多选、合并路径、非笔记侧栏）下的目标目录与禁放状态。
+    fn drop_target_aim(&self, paths: &[PathBuf], x: f32, y: f32, copy: bool) -> TreeDragAim {
+        let Some(ws) = self.editor.workspace.as_ref() else {
+            return TreeDragAim::default();
+        };
+        let Some(dir) = self.tree_dir_at(x, y) else {
+            return TreeDragAim::default();
+        };
+        if let Some(name) = protected_dir_name(&dir, &ws.root) {
+            return TreeDragAim {
+                forbidden: Some(DropForbidden::ProtectedDir(name.to_owned())),
+                ..Default::default()
+            };
+        }
+        if paths.iter().any(|from| dir.starts_with(from)) {
+            return TreeDragAim {
+                forbidden: Some(DropForbidden::IntoSelfOrDescendant),
+                ..Default::default()
+            };
+        }
         let stays = paths
             .iter()
             .all(|from| from.parent() == Some(dir.as_path()));
-        (!inside && (copy || !stays)).then_some(dir)
+        if !copy && stays {
+            return TreeDragAim::default();
+        }
+        TreeDragAim {
+            target: Some(dir),
+            ..Default::default()
+        }
     }
 
     /// 在后台把 `paths` 中的各项复制进目录 `dir`，完成后选中各个副本（[`App::copied_into_tree`]）。
@@ -773,12 +921,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 确认后把 `paths` 里的各项移入 `dir`。
+    /// 确认后把 `paths` 里的各项移入 `dir`（同时支持工作区内部移动与外部拖入移动）。
     ///
     /// 先弹出提示框，用户确认后才移动。移动没有撤销，确认可以避免误拖。
     /// 配置项 `tree.confirmDragAndDrop` 为 `false`（提示框上勾选过「不再询问」）时不询问，
     /// 直接移动。
-    fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
+    pub(in crate::app) fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
         if self.config.confirm_drag_and_drop != Some(false) && self.window.handle.is_some() {
             use crate::app::AlertButton;
 
@@ -807,6 +955,9 @@ impl App {
         }
 
         // 不需要询问、没有窗口（测试中）时直接移动。
+        #[cfg(not(target_arch = "wasm32"))]
+        self.move_paths_to_dir(paths, dir);
+        #[cfg(target_arch = "wasm32")]
         self.move_entries(&paths, &dir);
     }
 
@@ -818,6 +969,9 @@ impl App {
             self.config.confirm_drag_and_drop = Some(false);
             self.save_config();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.move_paths_to_dir(paths.to_vec(), dir.to_path_buf());
+        #[cfg(target_arch = "wasm32")]
         self.move_entries(paths, dir);
     }
 
@@ -1064,15 +1218,22 @@ impl App {
                         &copying,
                     )
                     .map_err(|copy_err| copy_err.error)?;
+                    let Some(actual) = copied.into_iter().next() else {
+                        return Err(std::io::Error::other("copy produced no destination"));
+                    };
+                    if !plinth_backend::fs::exists(&actual) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "copied destination missing before source removal",
+                        ));
+                    }
+                    if actual != to {
+                        plinth_backend::fs::rename(&actual, &to)?;
+                    }
                     if plinth_backend::fs::is_dir(&from) {
                         plinth_backend::fs::remove_all(&from)?;
                     } else {
                         plinth_backend::fs::remove_file(&from)?;
-                    }
-                    if let Some(actual) = copied.into_iter().next()
-                        && actual != to
-                    {
-                        let _ = plinth_backend::fs::rename(&actual, &to);
                     }
                     Ok(())
                 } else {
@@ -1100,7 +1261,15 @@ impl App {
             && let Some(ws) = &mut self.editor.workspace
         {
             ws.refresh();
+            for path in &moved {
+                ws.reveal(path);
+            }
             ws.select_paths(&moved);
+            self.panels.tree.motion = None;
+            self.focus = Focus::Tree;
+            if let Some(index) = ws.selected {
+                self.scroll_tree_to(index, false);
+            }
         }
         self.relayout();
         self.request_redraw();

@@ -50,6 +50,15 @@ workspace-tree-dont-ask = 不再询问
 workspace-tree-move-failed = 无法移动「{ $name }」：{ $error }
 workspace-tree-drag-items = { $count } 项
 workspace-tree-drag-copy = 复制 { $name }
+workspace-tree-drag-move-to = 移动到 { $target }
+workspace-tree-drag-move-many-to = 移动 { $count } 项到 { $target }
+workspace-tree-drag-copy-to = + 复制到 { $target }
+workspace-tree-drag-copy-many-to = + 复制 { $count } 项到 { $target }
+workspace-tree-drag-locate = 在侧栏定位
+workspace-tree-drag-cancel = 松手取消
+workspace-tree-drag-open-workspace = 打开工作区
+workspace-tree-drag-forbidden-self = 无法放入自身子目录
+workspace-tree-drag-forbidden-protected = 不可放入 { $name } 目录
 
 ## 打开目录
 

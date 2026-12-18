@@ -432,12 +432,25 @@ impl App {
         ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
-            // 鼠标在文件树内但既不是跨目录目标也不是同目录排序时显示禁止图标；
-            // 在文件树之外松开则不移动，显示普通箭头。
-            if drag.target.is_none() && drag.reorder.is_none() && self.layout.tree.contains(x, y) {
+            if drag.forbidden.is_some() {
+                CursorIcon::NotAllowed
+            } else if drag.on_origin {
+                CursorIcon::Default
+            } else if self.pointer.modifiers.alt_key() && drag.target.is_some() {
+                CursorIcon::Copy
+            } else if drag.target.is_none()
+                && drag.reorder.is_none()
+                && self.layout.tree.contains(x, y)
+            {
                 CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
+            }
+        } else if let Some(hover) = self.file_hover() {
+            match hover {
+                crate::app::DropZone::Forbidden(_) => CursorIcon::NotAllowed,
+                crate::app::DropZone::Tree(_, crate::app::TreeDropOp::Copy) => CursorIcon::Copy,
+                _ => CursorIcon::Default,
             }
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {

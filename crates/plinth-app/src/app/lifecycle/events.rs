@@ -473,10 +473,13 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.terminal.open {
                     self.update_terminal_link();
                 }
-                // 拖动文件树项时按下、松开 `⌥` 在移动与复制之间切换，放置目标和拖动卡片随之更新。
+                // 拖动文件树项或外部文件拖入窗口时，修饰键变化立即更新落点、动作与提示。
                 if self.tree_dragging().is_some() {
                     let (x, y) = self.pointer.mouse;
                     self.drag_tree_item(x, y);
+                }
+                if self.file_hover().is_some() {
+                    self.update_file_hover();
                 }
             }
             WindowEvent::KeyboardInput {
@@ -541,7 +544,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::HoveredFile(path) if !self.settings.standalone => self.hover_file(&path),
-            WindowEvent::HoveredFileCancelled if !self.settings.standalone => self.end_file_hover(),
+            WindowEvent::HoveredFileCancelled if !self.settings.standalone => {
+                self.cancel_file_hover();
+            }
             WindowEvent::DroppedFile(path) if !self.settings.standalone => self.drop_file(&path),
             _ => {}
         }

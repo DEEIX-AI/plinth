@@ -268,7 +268,7 @@ impl App {
     }
 
     /// 坐标 `(x, y)` 是否落在文件树溢出全名的矩形内。
-    pub(in crate::app) fn in_tree_overflow(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn in_tree_overflow(&self, x: f32, y: f32) -> bool {
         self.panels
             .tree
             .overflow

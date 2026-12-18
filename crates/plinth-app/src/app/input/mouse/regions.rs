@@ -599,11 +599,21 @@ impl App {
             ws.select_range(index);
             return;
         }
+        let prev_selection: Vec<std::path::PathBuf> = ws
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| ws.is_selected(*i))
+            .map(|(_, e)| e.path.clone())
+            .collect();
+        let prev_scroll = self.panels.tree.scroll;
         if !(ws.multi_selected() && ws.is_selected(index)) {
             ws.select_segment(index, segment.as_deref());
         }
         let mut drag = TreeDrag::new(ws, index, (x, y));
         drag.arm_row(row_rect, y);
+        drag.saved_selection = prev_selection;
+        drag.saved_scroll = prev_scroll;
         drag.sticky = sticky;
         drag.keep = count == 2;
         self.panels.tree.drag = Some(drag);

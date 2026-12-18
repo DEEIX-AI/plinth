@@ -91,43 +91,18 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         TreeSlot::Inserted | TreeSlot::Empty => None,
     };
 
-    // 拖动时（也包括从系统文件管理器拖着文件经过），作为放置目标的目录连同其已展开的子行铺一层
-    // 底色；目标是根目录时覆盖整棵树。拖动期间的展开只会是停在目录上触发的自动展开，不存在正在
-    // 收起的子行，因此 `removed` 总是空的。
+    // 拖动时（也包括从系统文件管理器拖着文件经过），仅高亮目标目录单行（浅色底 + 边框）；
+    // 目标是根目录空白处时仅在文件树内容区显示轻边框，不涂满整块侧栏。
     let target = match app.file_hover() {
-        Some(DropZone::Tree(dir)) => Some(dir),
+        Some(DropZone::Tree(dir, _)) => Some(dir),
         _ => app
             .tree_dragging()
-            .filter(|d| d.reorder.is_none())
+            .filter(|d| d.target.is_some())
             .and_then(|d| d.target.as_ref()),
     };
     if let Some(dir) = target.filter(|_| removed.is_empty()) {
-        let area = if *dir == ws.root {
-            Some(tree.inset(8.0, 2.0))
-        } else {
-            // 合并显示的一行上，放进哪一级就高亮哪一级（见 `draw_chain`），这里只铺最后一级的子项。
-            ws.row_of(dir)
-                .filter(|&start| rows[start].path == *dir)
-                .and_then(|start| {
-                    let count = rows[start].end - start - 1;
-                    let merged = !rows[start].chain().is_empty();
-                    if merged && count == 0 {
-                        return None;
-                    }
-                    let first = start + usize::from(merged);
-                    let (top, _) = layout.row(first);
-                    let (last, clip) = layout.row(start + count);
-                    let bottom = last.bottom().min(clip.bottom());
-                    Some(Rect::new(
-                        tree.x + 8.0,
-                        top.y + 1.0,
-                        tree.w - 16.0,
-                        bottom - top.y - 2.0,
-                    ))
-                })
-        };
-        if let Some(area) = area {
-            frame.rect_clipped(area, p.drop_target, RADIUS_ROW, tree);
+        if *dir == ws.root {
+            let area = tree.inset(6.0, 2.0);
             let outline = icons::rounded_outline(
                 area.x + 0.75,
                 area.y + 0.75,
@@ -135,7 +110,50 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 (area.h - 1.5).max(0.0),
                 (RADIUS_ROW - 0.75).max(1.0),
             );
-            frame.stroke(&outline, 1.5, p.accent.alpha(0.55), tree);
+            frame.stroke(&outline, 1.5, p.accent.alpha(0.45), tree);
+        } else if let Some(start) = ws
+            .row_of(dir)
+            .filter(|&start| rows[start].path == *dir && rows[start].chain().is_empty())
+        {
+            let (top, clip) = layout.row(start);
+            let area = Rect::new(
+                tree.x + 8.0,
+                top.y + 1.0,
+                (tree.w - 16.0).max(0.0),
+                (top.bottom().min(clip.bottom()) - top.y - 2.0).max(0.0),
+            );
+            if area.w > 0.0 && area.h > 0.0 {
+                frame.rect_clipped(area, p.drop_target, RADIUS_ROW, tree);
+                let outline = icons::rounded_outline(
+                    area.x + 0.75,
+                    area.y + 0.75,
+                    (area.w - 1.5).max(0.0),
+                    (area.h - 1.5).max(0.0),
+                    (RADIUS_ROW - 0.75).max(1.0),
+                );
+                frame.stroke(&outline, 1.5, p.accent.alpha(0.65), tree);
+            }
+        }
+    } else if let Some(DropZone::Locate(path)) = app.file_hover()
+        && removed.is_empty()
+        && let Some(start) = ws.row_of(path)
+    {
+        let (top, clip) = layout.row(start);
+        let area = Rect::new(
+            tree.x + 8.0,
+            top.y + 1.0,
+            (tree.w - 16.0).max(0.0),
+            (top.bottom().min(clip.bottom()) - top.y - 2.0).max(0.0),
+        );
+        if area.w > 0.0 && area.h > 0.0 {
+            let outline = icons::rounded_outline(
+                area.x + 0.75,
+                area.y + 0.75,
+                (area.w - 1.5).max(0.0),
+                (area.h - 1.5).max(0.0),
+                (RADIUS_ROW - 0.75).max(1.0),
+            );
+            frame.stroke(&outline, 1.25, p.accent.alpha(0.5), tree);
         }
     }
 
@@ -251,6 +269,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             continue;
         }
 
+        let is_dragged_origin = app
+            .tree_dragging()
+            .is_some_and(|d| d.paths.iter().any(|p| entry.path == *p));
         let is_dragged_row = app.tree_dragging().is_some_and(|d| {
             d.paths
                 .iter()
@@ -259,7 +280,38 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
 
         let parts = (row, row_clip, open);
         if is_dragged_row {
-            frame.with_opacity(0.35, |frame| {
+            // 原位置保留等高、同缩进、弱化显示的占位行，保留原名称作为拖回取消的锚点。
+            if is_dragged_origin {
+                let placeholder = Rect::new(
+                    tree.x + 8.0,
+                    row.y + 1.0,
+                    (tree.w - 16.0).max(0.0),
+                    (row.h - 2.0).max(0.0),
+                );
+                let radius = if notebook { 5.0 } else { RADIUS_ROW };
+                let on_origin = app.tree_dragging().is_some_and(|d| d.on_origin);
+                let fill = crate::view::drag_slot_fill(p);
+                frame.rect_clipped(
+                    placeholder,
+                    fill.alpha(fill.a * if on_origin { 0.85 } else { 0.55 }),
+                    radius,
+                    row_clip,
+                );
+                let border = if on_origin {
+                    p.text_muted.alpha(0.45)
+                } else {
+                    p.border.alpha(0.55)
+                };
+                let outline = icons::rounded_outline(
+                    placeholder.x + 0.5,
+                    placeholder.y + 0.5,
+                    (placeholder.w - 1.0).max(0.0),
+                    (placeholder.h - 1.0).max(0.0),
+                    (radius - 0.5).max(1.0),
+                );
+                frame.stroke(&outline, 1.0, border, row_clip);
+            }
+            frame.with_opacity(0.38, |frame| {
                 draw_tree_entry(
                     app,
                     frame,
@@ -291,7 +343,10 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     if app.panels.tree.drag_fx.slot_rect().is_none()
-        && let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref())
+        && let Some(reorder) = app
+            .tree_dragging()
+            .filter(|d| d.target.is_none())
+            .and_then(|d| d.reorder.as_ref())
     {
         let insert_row_idx =
             crate::app::workspace::tree_drag_fx::reorder_insert_row_index(ws, reorder);
@@ -559,12 +614,8 @@ fn draw_tree_entry(
     }
 
     if notebook {
-        let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))
-            || app
-                .tree_dragging()
-                .filter(|d| d.reorder.is_none())
-                .and_then(|d| d.target.as_ref())
-                == Some(&entry.path);
+        let is_drop_target = matches!(app.file_hover(), Some(DropZone::Tree(dir, _)) if *dir == entry.path)
+            || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
         if entry.kind == EntryKind::Dir {
             let chevron_color = if is_drop_target {
                 p.accent

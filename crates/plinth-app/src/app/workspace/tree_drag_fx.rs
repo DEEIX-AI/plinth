@@ -10,7 +10,6 @@ use web_time::Instant;
 use super::tree_drag::{TreeDrag, TreeReorder};
 use crate::app::animation::DragSpring;
 use crate::app::animation::drag_spring::{DRAG_MAX_DT, step_slot_axis};
-use crate::theme::TREE_INDENT;
 
 /// 按 `TreeReorder` 计算当前文件树中对应的插入行索引。
 pub(crate) fn reorder_insert_row_index(ws: &Workspace, reorder: &TreeReorder) -> usize {
@@ -92,7 +91,6 @@ impl TreeDragFx {
         self.card_y = None;
         self.card_w = None;
         self.prev_in_sidebar = None;
-        self.prev_in_sidebar = None;
         self.hidden_paths.clear();
         self.last_card_rect = None;
         self.last_tick = None;
@@ -122,7 +120,8 @@ impl TreeDragFx {
         (self.slot_h > 0.0).then_some(Rect::new(x.pos, y.pos, w.pos, self.slot_h))
     }
 
-    /// 推进浮卡矩形（切换区域时三轴弹簧平滑过渡；同区域跟手时 `y` 零延迟贴合指针）。
+    /// 推进浮卡矩形：纵轴始终 1:1 零延迟锁死到指针抓握点（快速折返不滞后），
+    /// 同区域内横轴也直接跟手；仅在侧栏行卡与侧栏外药丸之间切换时平滑过渡宽度与横坐标。
     pub(crate) fn step_card_rect(&mut self, target: Rect, in_sidebar: bool, animate: bool) -> Rect {
         let now = Instant::now();
         let dt = self
@@ -131,17 +130,20 @@ impl TreeDragFx {
             .min(DRAG_MAX_DT);
         let zone_changed = self.prev_in_sidebar.is_some_and(|prev| prev != in_sidebar);
         self.prev_in_sidebar = Some(in_sidebar);
-        step_slot_axis(&mut self.card_x, target.x, target.x, dt, animate);
-        step_slot_axis(&mut self.card_w, target.w, target.w, dt, animate);
-        if zone_changed || self.card_y.is_some_and(DragSpring::moving) {
-            step_slot_axis(&mut self.card_y, target.y, target.y, dt, animate);
+        let animate_x = animate && (zone_changed || self.card_w.is_some_and(DragSpring::moving));
+        if animate_x {
+            step_slot_axis(&mut self.card_x, target.x, target.x, dt, true);
+            step_slot_axis(&mut self.card_w, target.w, target.w, dt, true);
         } else {
-            self.card_y = Some(DragSpring::new(target.y));
+            self.card_x = Some(DragSpring::new(target.x));
+            self.card_w = Some(DragSpring::new(target.w));
         }
+        // 纵轴永远不走滞后弹簧，确保指针始终对准按下时抓住的位置。
+        self.card_y = Some(DragSpring::new(target.y));
         self.card_tick = Some(now);
         let rect = Rect::new(
             self.card_x.map_or(target.x, |s| s.pos),
-            self.card_y.map_or(target.y, |s| s.pos),
+            target.y,
             self.card_w.map_or(target.w, |s| s.pos),
             target.h,
         );
@@ -229,7 +231,6 @@ impl TreeDragFx {
         self.card_y = None;
         self.card_w = None;
         self.prev_in_sidebar = None;
-        self.prev_in_sidebar = None;
         self.card_tick = None;
         self.last_card_rect = None;
 
@@ -277,121 +278,28 @@ impl TreeDragFx {
     #[allow(clippy::too_many_arguments)]
     fn step_active_drag(
         &mut self,
-        drag: &TreeDrag,
+        _drag: &TreeDrag,
         ws: &Workspace,
-        tree: Rect,
-        scroll: f32,
-        row_height: f32,
+        _tree: Rect,
+        _scroll: f32,
+        _row_height: f32,
         dt: f32,
         animate: bool,
     ) {
-        let rows = ws.rows();
+        // 拖起后原位置保留等高、同缩进、弱化显示的占位行，不隐藏原行也不推动邻行让位，
+        // 避免拖回原位或快速反向时行序跳动；同目录排序由清晰的插入线标示落点。
         self.hidden_paths.clear();
+        self.slot_x = None;
+        self.slot_y = None;
+        self.slot_w = None;
+        self.slot_h = 0.0;
 
-        if let Some(reorder) = &drag.reorder {
-            let drag_start = ws.row_of(&drag.from);
-            let drag_end = drag_start.map(|s| rows[s].end);
-            let single_row_drag = drag.paths.len() == 1
-                && drag_start
-                    .zip(drag_end)
-                    .is_some_and(|(s, e)| e == s.saturating_add(1));
-            let insert_row_idx = reorder_insert_row_index(ws, reorder).min(rows.len());
-
-            let slot_idx = if single_row_drag {
-                let ds = drag_start.expect("single_row_drag implies drag_start");
-                self.hidden_paths.insert(rows[ds].path.clone());
-                for (i, entry) in rows.iter().enumerate() {
-                    if i == ds {
-                        continue;
-                    }
-                    let target_dy = if insert_row_idx > ds + 1 && i > ds && i < insert_row_idx {
-                        -row_height
-                    } else if insert_row_idx < ds && i >= insert_row_idx && i < ds {
-                        row_height
-                    } else {
-                        0.0
-                    };
-                    let spring = self
-                        .shifts
-                        .entry(entry.path.clone())
-                        .or_insert_with(|| DragSpring::new(0.0));
-                    spring.target = target_dy;
-                }
-                if insert_row_idx > ds + 1 {
-                    insert_row_idx - 1
-                } else {
-                    insert_row_idx
-                }
-            } else {
-                for (i, entry) in rows.iter().enumerate() {
-                    let target_dy = if i >= insert_row_idx { row_height } else { 0.0 };
-                    let spring = self
-                        .shifts
-                        .entry(entry.path.clone())
-                        .or_insert_with(|| DragSpring::new(0.0));
-                    spring.target = target_dy;
-                }
-                insert_row_idx
-            };
-
-            let depth = if reorder.parent_dir == ws.root {
-                0
-            } else {
-                ws.row_of(&reorder.parent_dir)
-                    .map_or(0, |d| rows[d].depth + 1)
-            };
-            let indent_hint = (depth as f32 * TREE_INDENT).min(tree.w * 0.35);
-            let target_slot_x = tree.x + 8.0 + indent_hint;
-            let target_slot_w = (tree.right() - 8.0 - target_slot_x).max(24.0);
-            let target_slot_y = tree.y + slot_idx as f32 * row_height - scroll + 1.0;
-            let initial_x = drag
-                .start_row
-                .map_or(target_slot_x, |r| r.x + 8.0 + indent_hint);
-            let initial_y = drag_start.map_or(target_slot_y, |ds| {
-                tree.y + ds as f32 * row_height - scroll + 1.0
-            });
-            let initial_w = (tree.right() - 8.0 - initial_x).max(24.0);
-
-            self.slot_h = (row_height - 2.0).max(16.0);
-            step_slot_axis(&mut self.slot_x, initial_x, target_slot_x, dt, animate);
-            step_slot_axis(&mut self.slot_y, initial_y, target_slot_y, dt, animate);
-            step_slot_axis(&mut self.slot_w, initial_w, target_slot_w, dt, animate);
-        } else {
-            // 移入文件夹、拖往编辑区或终端：邻居全部收回原位；单行拖动时原行仍保持「被拿起」，
-            // 在原位留下灰槽，避免原行在悬停目标切换时忽隐忽现。
-            for entry in rows {
-                if let Some(spring) = self.shifts.get_mut(&entry.path) {
-                    spring.target = 0.0;
-                }
-            }
-            let drag_start = ws.row_of(&drag.from);
-            let single_row_drag = drag.paths.len() == 1
-                && drag_start.is_some_and(|s| rows[s].end == s.saturating_add(1));
-            if let Some(ds) = drag_start.filter(|_| single_row_drag) {
-                self.hidden_paths.insert(rows[ds].path.clone());
-                let x = tree.x + 8.0;
-                let y = tree.y + ds as f32 * row_height - scroll + 1.0;
-                let w = (tree.w - 16.0).max(24.0);
-                self.slot_h = (row_height - 2.0).max(16.0);
-                step_slot_axis(&mut self.slot_x, x, x, dt, animate);
-                step_slot_axis(&mut self.slot_y, y, y, dt, animate);
-                step_slot_axis(&mut self.slot_w, w, w, dt, animate);
-            } else {
-                self.slot_x = None;
-                self.slot_y = None;
-                self.slot_w = None;
-                self.slot_h = 0.0;
-            }
-        }
-
-        self.shifts.retain(|path, spring| {
-            !self.hidden_paths.contains(path)
-                && (spring.target.abs() > 0.1 || spring.moving())
-                && ws.row_of(path).is_some()
-        });
         for spring in self.shifts.values_mut() {
+            spring.target = 0.0;
             spring.step(dt, animate);
         }
+        self.shifts
+            .retain(|path, spring| spring.moving() && ws.row_of(path).is_some());
     }
 }
 
@@ -439,12 +347,11 @@ mod tests {
     }
 
     #[test]
-    fn single_row_reorder_parts_neighbors_and_opens_slot() {
+    fn active_drag_keeps_origin_placeholder_visible_without_shifting_neighbors() {
         let (_dir, ws) = temp_workspace(&["a.md", "b.md", "c.md", "d.md"]);
         let rows = ws.rows();
         let mut drag = TreeDrag::new(&ws, 0, (20.0, 20.0));
         drag.active = true;
-        // Move a.md (row 0) down before d.md (row 3) -> settles at slot index 2.
         drag.reorder = Some(TreeReorder {
             parent_dir: ws.root.clone(),
             before: Some(rows[3].path.clone()),
@@ -453,62 +360,28 @@ mod tests {
 
         let mut fx = TreeDragFx::default();
         let tree = Rect::new(0.0, 40.0, 220.0, 400.0);
-        for _ in 0..35 {
+        for _ in 0..10 {
             fx.step_dt(Some(&drag), &ws, tree, 0.0, 28.0, 1.0 / 60.0, true);
         }
 
-        assert!(fx.row_hidden(&rows[0].path));
-        assert!((fx.row_shift(&rows[1].path) + 28.0).abs() < 0.5);
-        assert!((fx.row_shift(&rows[2].path) + 28.0).abs() < 0.5);
-        assert!((fx.row_shift(&rows[3].path) - 0.0).abs() < 0.5);
-        let slot = fx.slot_rect().unwrap();
-        assert!((slot.y - (40.0 + 2.0 * 28.0 + 1.0)).abs() < 0.5);
-    }
-
-    #[test]
-    fn expanded_folder_drag_opens_single_slot_without_collapsing_children() {
-        let (_dir, mut ws) = temp_workspace(&["folder/a.md", "folder/b.md", "tail.md"]);
-        ws.expand_all();
-        let rows = ws.rows();
-        let mut drag = TreeDrag::new(&ws, 0, (20.0, 45.0));
-        drag.active = true;
-        // Move expanded `folder` after `tail.md`.
-        drag.reorder = Some(TreeReorder {
-            parent_dir: ws.root.clone(),
-            before: None,
-            row_index: rows.len() - 1,
-        });
-        let mut fx = TreeDragFx::default();
-        let tree = Rect::new(0.0, 40.0, 220.0, 400.0);
-        fx.step_dt(Some(&drag), &ws, tree, 0.0, 28.0, 1.0 / 60.0, false);
         assert!(!fx.row_hidden(&rows[0].path));
-        assert!(fx.slot_rect().is_some());
+        assert_eq!(fx.row_shift(&rows[1].path), 0.0);
+        assert_eq!(fx.row_shift(&rows[2].path), 0.0);
+        assert_eq!(fx.slot_rect(), None);
     }
 
     #[test]
-    fn hover_folder_middle_returns_slot_to_origin_and_resets_shifts() {
-        let (_dir, ws) = temp_workspace(&["folder/sub.md", "a.md", "b.md"]);
-        let rows = ws.rows();
-        let mut drag = TreeDrag::new(&ws, 1, (20.0, 50.0));
-        drag.active = true;
-        drag.reorder = Some(TreeReorder {
-            parent_dir: ws.root.clone(),
-            before: None,
-            row_index: 2,
-        });
+    fn card_y_stays_locked_to_pointer_on_fast_reverse_and_zone_switch() {
         let mut fx = TreeDragFx::default();
-        let tree = Rect::new(0.0, 40.0, 220.0, 400.0);
-        fx.step(Some(&drag), Some(&ws), tree, 0.0, 28.0, false);
-        assert!(fx.slot_rect().is_some());
-
-        // Drop-into-folder (`reorder = None`): neighbors settle back, origin stays lifted with its slot.
-        drag.reorder = None;
-        drag.target = Some(rows[0].path.clone());
-        fx.step(Some(&drag), Some(&ws), tree, 0.0, 28.0, false);
-        let slot = fx.slot_rect().unwrap();
-        assert!((slot.y - (40.0 + 28.0 + 1.0)).abs() < 0.5);
-        assert!(fx.row_hidden(&rows[1].path));
-        assert_eq!(fx.row_shift(&rows[2].path), 0.0);
+        let r1 = fx.step_card_rect(Rect::new(8.0, 100.0, 204.0, 26.0), true, true);
+        assert_eq!(r1.y, 100.0);
+        // Simulate dragging down fast, crossing out of sidebar zone, then reversing rapidly upward.
+        let r2 = fx.step_card_rect(Rect::new(140.0, 220.0, 110.0, 28.0), false, true);
+        assert_eq!(r2.y, 220.0);
+        let r3 = fx.step_card_rect(Rect::new(8.0, 190.0, 204.0, 26.0), true, true);
+        assert_eq!(r3.y, 190.0);
+        let r4 = fx.step_card_rect(Rect::new(8.0, 104.0, 204.0, 26.0), true, true);
+        assert_eq!(r4.y, 104.0);
     }
 
     #[test]

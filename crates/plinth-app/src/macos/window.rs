@@ -32,6 +32,26 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
     }
 }
 
+/// 查询当前全局修饰键状态（用于外部拖入窗口时即时响应 `⌘` / `⌥` / `Shift` 切换）。
+pub fn modifier_flags() -> winit::keyboard::ModifiersState {
+    // SAFETY: `+[NSEvent modifierFlags]` is a public read-only class method returning a bitmask.
+    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+    let mut state = winit::keyboard::ModifiersState::empty();
+    if flags & (1 << 17) != 0 {
+        state |= winit::keyboard::ModifiersState::SHIFT;
+    }
+    if flags & (1 << 18) != 0 {
+        state |= winit::keyboard::ModifiersState::CONTROL;
+    }
+    if flags & (1 << 19) != 0 {
+        state |= winit::keyboard::ModifiersState::ALT;
+    }
+    if flags & (1 << 20) != 0 {
+        state |= winit::keyboard::ModifiersState::SUPER;
+    }
+    state
+}
+
 /// 是否为光标所在位置最上层的窗口；按住鼠标按键期间、取不到窗口时为是。
 ///
 /// 鼠标移动事件不保证只发给光标下最上层的窗口：窗口在被其他窗口遮挡的位置仍可能收到。

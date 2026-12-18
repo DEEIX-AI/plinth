@@ -355,8 +355,8 @@ impl App {
     pub(in crate::app) fn drop_folder(&mut self, path: &Path, into: Option<PathBuf>) {
         use plinth_config::FolderDrop;
 
-        if self.writing_workspace() && plinth_backend::fs::is_dir(path) {
-            // 写作窗口不支持附加目录：拖入的目录按「打开目录」的设置在此窗口或新窗口打开。
+        if self.writing_workspace() && into.is_none() && plinth_backend::fs::is_dir(path) {
+            // 写作窗口不支持附加目录：拖到主区的外部目录按「打开目录」的设置在此窗口或新窗口打开。
             self.open_folder(path);
             return;
         }

@@ -188,8 +188,7 @@ pub(crate) struct Panels {
     pub name_input: Option<NameInput>,
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
-    pub(in crate::app) file_hover_directory: bool,
-    pub(in crate::app) file_hover_image: bool,
+    pub(in crate::app) file_hover_state: workspace::file_drop::FileHoverState,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。

@@ -75,8 +75,8 @@ pub(crate) use window::WindowObserver;
 pub use window::hide_titlebar_separator;
 pub use window::{
     TrafficLights, has_sheet, invalidate_cursor_rects, keep_title_bar_drags, make_invisible,
-    mouse_location, preferred_language, reduce_motion, reduce_transparency, show_without_focus,
-    title_bar_double_click, under_cursor,
+    modifier_flags, mouse_location, preferred_language, reduce_motion, reduce_transparency,
+    show_without_focus, title_bar_double_click, under_cursor,
 };
 pub use window_menu::add_window_menus;
 

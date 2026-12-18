@@ -177,8 +177,7 @@ impl App {
                     ..Default::default()
                 },
                 file_hover: None,
-                file_hover_directory: false,
-                file_hover_image: false,
+                file_hover_state: Default::default(),
                 project_image_folder: None,
                 project_markdown: Default::default(),
                 name_input: None,
