@@ -180,3 +180,23 @@ fn probed_image_with_corrupt_body_transitions_to_failed_on_draw() {
     let (_, loaded) = pool.begin_layout(t0, false);
     assert_eq!(loaded, vec![p]);
 }
+
+#[test]
+fn svg_sniffer_handles_case_bom_whitespace_and_rejects_binary_headers() {
+    assert!(images::looks_like_svg(b"<svg width=\"10\"></svg>"));
+    assert!(images::looks_like_svg(b"<SVG></SVG>"));
+    assert!(images::looks_like_svg(b"<svg/>"));
+    assert!(images::looks_like_svg(
+        b"\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- comment -->\n<Svg\n viewBox=\"0 0 1 1\"/>"
+    ));
+
+    assert!(!images::looks_like_svg(b""));
+    assert!(!images::looks_like_svg(b"<svgfoo></svgfoo>"));
+    assert!(!images::looks_like_svg(b"<svg\0></svg>"));
+    assert!(!images::looks_like_svg(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR<svg ></svg>"
+    ));
+    assert!(!images::looks_like_svg(b"\xFF\xD8\xFF\xE0<svg ></svg>"));
+    assert!(!images::looks_like_svg(b"GIF89a<svg ></svg>"));
+    assert!(!images::looks_like_svg(b"RIFF\x12\x34\x56\x78WEBP<svg />"));
+}

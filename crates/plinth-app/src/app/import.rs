@@ -215,30 +215,5 @@ fn resolve_import_assets_dir(configured: Option<&str>) -> String {
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(in crate::app) fn curl_fetch_image(url: &str) -> Result<Vec<u8>, String> {
-    plinth_preview::import::validate_remote_image_url_with_dns(url)?;
-    let output = crate::web::curl()
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-redirs",
-            "5",
-            "--max-time",
-            "15",
-            "--max-filesize",
-            "20971520",
-            "--proto",
-            "=http,https",
-            "--proto-redir",
-            "=http,https",
-            "--",
-            url,
-        ])
-        .output()
-        .map_err(|e| format!("Failed to invoke curl: {e}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    Ok(output.stdout)
+    crate::web::fetch_public_bytes(url, 20_971_520, std::time::Duration::from_secs(15))
 }

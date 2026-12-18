@@ -186,10 +186,15 @@ fn a_verified_download_replaces_the_appimage() {
                     .unwrap()
                     .file_name()
                     .to_string_lossy()
-                    .ends_with(".update")
+                    .contains(".update-")
             })
             .count()
     };
+    // 在旧固定临时路径放置符号链接，验证不会被跟随或覆盖目标文件。
+    let decoy = dir.join("decoy.txt");
+    std::fs::write(&decoy, b"untouched").unwrap();
+    let legacy_part = dir.join(".plinth.AppImage.update");
+    std::os::unix::fs::symlink(&decoy, &legacy_part).unwrap();
 
     // 别的密钥签的、长度不对的：报错，原文件不动。
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
@@ -215,10 +220,12 @@ fn a_verified_download_replaces_the_appimage() {
     let reported = reported.into_inner();
     assert!(reported.windows(2).all(|w| w[0] <= w[1]), "{reported:?}");
     assert!(reported.iter().all(|&p| p <= 100), "{reported:?}");
-    assert_eq!(program, appimage);
+    assert_eq!(program.path, appimage);
+    assert_eq!(program.sha256, plinth_config::sha256_hex(&bytes));
     assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
+    assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
     let mode = std::fs::metadata(&appimage).unwrap().permissions().mode();
-    assert_eq!(mode & 0o755, 0o755, "{mode:o}");
+    assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     assert_eq!(leftovers(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

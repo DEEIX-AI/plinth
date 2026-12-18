@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::resolve_local_asset;
+use super::{MAX_EXPORT_ASSET_BYTES, resolve_local_asset};
 use crate::markdown::properties::{self, Header};
 
 /// 洁净标准 Markdown 导出选项。
@@ -11,6 +11,8 @@ use crate::markdown::properties::{self, Header};
 pub struct MarkdownExportOptions<'a> {
     /// 源文档所在目录，用于定位并复制被引用的本地图片。
     pub source_dir: Option<&'a Path>,
+    /// 工作区根目录边界；提供且包含 `source_dir` 时允许同工作区内相对路径，否则限制在 `source_dir` 内。
+    pub workspace_root: Option<&'a Path>,
     /// 为 `true` 时移除文档开头的 YAML Front Matter。
     pub strip_front_matter: bool,
     /// 为 `true` 时将 `[[Target|Alias]]` 与 `[[Target]]` 改写为标准相对 Markdown 链接。
@@ -30,6 +32,13 @@ pub struct MarkdownBundleResult {
     pub rewritten_links: usize,
 }
 
+struct BundleState<'a> {
+    options: &'a MarkdownExportOptions<'a>,
+    used_assets: HashSet<String>,
+    copied_assets: Vec<(String, PathBuf)>,
+    rewritten_links: usize,
+}
+
 /// 将原始 Markdown 文本转换为可独立分发的标准 Markdown 文本与资源复制清单，绝不修改源文件。
 pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> MarkdownBundleResult {
     let body = if options.strip_front_matter {
@@ -41,35 +50,23 @@ pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> Mar
         source
     };
 
-    let mut used_assets = HashSet::new();
-    let mut copied_assets = Vec::new();
-    let mut rewritten_links = 0usize;
+    let mut state = BundleState {
+        options,
+        used_assets: HashSet::new(),
+        copied_assets: Vec::new(),
+        rewritten_links: 0,
+    };
 
     // 1. 改写 `[[WikiLink]]` 与 `![[WikiEmbed]]`（忽略围栏代码块和行内反引号片段）。
-    let after_wiki = rewrite_wikilinks_and_embeds(
-        body,
-        options.rewrite_wikilinks,
-        options.source_dir,
-        options.assets_dir_name,
-        &mut used_assets,
-        &mut copied_assets,
-        &mut rewritten_links,
-    );
+    let after_wiki = rewrite_wikilinks_and_embeds(body, &mut state);
 
     // 2. 收集并重写标准 Markdown 相对图片引用 `![alt](path)`。
-    let final_md = rewrite_markdown_images(
-        &after_wiki,
-        options.source_dir,
-        options.assets_dir_name,
-        &mut used_assets,
-        &mut copied_assets,
-        &mut rewritten_links,
-    );
+    let final_md = rewrite_markdown_images(&after_wiki, &mut state);
 
     MarkdownBundleResult {
         markdown: final_md,
-        copied_assets,
-        rewritten_links,
+        copied_assets: state.copied_assets,
+        rewritten_links: state.rewritten_links,
     }
 }
 
@@ -92,25 +89,24 @@ pub fn write_markdown_bundle(
     plinth_backend::fs::write(out_path, result.markdown.as_bytes())?;
     let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
     for (rel, src) in &result.copied_assets {
+        let meta = plinth_backend::fs::metadata(src)?;
+        if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
+            continue;
+        }
         let dest = parent.join(rel);
         if let Some(dir) = dest.parent() {
             plinth_backend::fs::create_dir_all(dir)?;
         }
         let bytes = plinth_backend::fs::read(src)?;
+        if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
+            continue;
+        }
         plinth_backend::fs::write(&dest, &bytes)?;
     }
     Ok(result)
 }
 
-fn rewrite_wikilinks_and_embeds(
-    input: &str,
-    rewrite_links: bool,
-    source_dir: Option<&Path>,
-    assets_dir: &str,
-    used_assets: &mut HashSet<String>,
-    copied_assets: &mut Vec<(String, PathBuf)>,
-    rewritten: &mut usize,
-) -> String {
+fn rewrite_wikilinks_and_embeds(input: &str, state: &mut BundleState<'_>) -> String {
     let mut out = String::with_capacity(input.len());
     let mut in_fence = false;
     let mut fence_char = '`';
@@ -134,28 +130,12 @@ fn rewrite_wikilinks_and_embeds(
             out.push_str(segment);
             continue;
         }
-        out.push_str(&rewrite_line_wikilinks(
-            segment,
-            rewrite_links,
-            source_dir,
-            assets_dir,
-            used_assets,
-            copied_assets,
-            rewritten,
-        ));
+        out.push_str(&rewrite_line_wikilinks(segment, state));
     }
     out
 }
 
-fn rewrite_line_wikilinks(
-    line: &str,
-    rewrite_links: bool,
-    source_dir: Option<&Path>,
-    assets_dir: &str,
-    used_assets: &mut HashSet<String>,
-    copied_assets: &mut Vec<(String, PathBuf)>,
-    rewritten: &mut usize,
-) -> String {
+fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
     let mut out = String::with_capacity(line.len());
     let bytes = line.as_bytes();
     let mut i = 0usize;
@@ -187,21 +167,30 @@ fn rewrite_line_wikilinks(
                             Some((t, a)) => (t.trim(), a.trim()),
                             None => (inner.trim(), ""),
                         };
-                        if let Some(asset) = resolve_local_asset(source_dir, target) {
-                            let rel = stage_asset(&asset, assets_dir, used_assets, copied_assets);
+                        if let Some(asset) = resolve_local_asset(
+                            state.options.source_dir,
+                            state.options.workspace_root,
+                            target,
+                        ) {
+                            let rel = stage_asset(
+                                &asset,
+                                state.options.assets_dir_name,
+                                &mut state.used_assets,
+                                &mut state.copied_assets,
+                            );
                             out.push_str(&format!("![{alt}](./{rel})"));
-                            *rewritten += 1;
+                            state.rewritten_links += 1;
                             i = inner_start + rel_end + 2;
                             continue;
                         }
-                    } else if rewrite_links {
+                    } else if state.options.rewrite_wikilinks {
                         let (target, alias) = match inner.split_once('|') {
                             Some((t, a)) => (t.trim(), a.trim()),
                             None => (inner.trim(), inner.trim()),
                         };
                         let dest = format_wikilink_dest(target);
                         out.push_str(&format!("[{alias}]({dest})"));
-                        *rewritten += 1;
+                        state.rewritten_links += 1;
                         i = inner_start + rel_end + 2;
                         continue;
                     }
@@ -238,15 +227,8 @@ fn format_wikilink_dest(target: &str) -> String {
     encoded
 }
 
-fn rewrite_markdown_images(
-    input: &str,
-    source_dir: Option<&Path>,
-    assets_dir: &str,
-    used_assets: &mut HashSet<String>,
-    copied_assets: &mut Vec<(String, PathBuf)>,
-    rewritten: &mut usize,
-) -> String {
-    let Some(base_dir) = source_dir else {
+fn rewrite_markdown_images(input: &str, state: &mut BundleState<'_>) -> String {
+    let Some(base_dir) = state.options.source_dir else {
         return input.to_owned();
     };
     let mut out = String::with_capacity(input.len());
@@ -269,10 +251,17 @@ fn rewrite_markdown_images(
         let raw_dest = &after_paren[..paren_end];
         // 支持 `![alt](path "title")` 末尾可选标题。
         let (url_part, title_part) = split_url_and_title(raw_dest);
-        if let Some(asset) = resolve_local_asset(Some(base_dir), url_part) {
-            let rel = stage_asset(&asset, assets_dir, used_assets, copied_assets);
+        if let Some(asset) =
+            resolve_local_asset(Some(base_dir), state.options.workspace_root, url_part)
+        {
+            let rel = stage_asset(
+                &asset,
+                state.options.assets_dir_name,
+                &mut state.used_assets,
+                &mut state.copied_assets,
+            );
             if rel != url_part.trim_start_matches("./") {
-                *rewritten += 1;
+                state.rewritten_links += 1;
             }
             if let Some(title) = title_part {
                 out.push_str(&format!("![{alt}](./{rel} {title})"));

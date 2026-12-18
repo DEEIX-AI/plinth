@@ -1118,13 +1118,16 @@ fn collect_inline_images(
 /// 网址图片的下载缓存目录，文件名为网址的哈希。
 const REMOTE_CACHE: &str = "plinth-markdown-images";
 
-/// 下载一张图片的最长等待时间（秒），传给 `curl` 的 `--max-time`。
+/// 下载一张图片的最长等待时间（秒）。
 #[cfg(not(target_arch = "wasm32"))]
-const REMOTE_TIMEOUT: &str = "20";
+const REMOTE_TIMEOUT_SECS: u64 = 20;
 
-/// 单张图片的最大下载大小（字节，20 MB），传给 `curl` 的 `--max-filesize`。
+/// 单张图片的最大下载大小（字节，20 MB）。
 #[cfg(not(target_arch = "wasm32"))]
-const REMOTE_MAX: &str = "20000000";
+const REMOTE_MAX_BYTES: u64 = 20_000_000;
+
+/// 探测远端下载图片是否为 SVG 时检查的前缀长度（字节）。
+const SVG_SNIFF_BYTES: usize = 4096;
 
 /// `url` 是否为需要联网的地址。
 fn is_remote(url: &str) -> bool {
@@ -1307,28 +1310,14 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
         static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
-        let mut command = crate::web::curl();
-        #[cfg(test)]
-        if url.starts_with("http://127.0.0.1:") {
-            command.args(["--noproxy", "127.0.0.1"]);
-        }
-        command
-            .args(["--proto", "=http,https", "--proto-redir", "=http,https"])
-            .args([
-                "-fsSL",
-                "--globoff",
-                "--max-time",
-                REMOTE_TIMEOUT,
-                "--max-filesize",
-                REMOTE_MAX,
-                "-o",
-            ])
-            .arg(&part)
-            .args(["--", url])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let status = command.status().map_err(|e| e.to_string())?;
-        if !status.success() {
+        if crate::web::fetch_public_to_file(
+            url,
+            &part,
+            REMOTE_MAX_BYTES,
+            std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
+        )
+        .is_err()
+        {
             let _ = std::fs::remove_file(&part);
             return Err(t!("preview-markdown-download-failed").to_owned());
         }
@@ -1384,10 +1373,34 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
     }
 }
 
-/// 探测下载的图片：前 1 KiB 含 `<svg` 时按 SVG 解析，否则仅通过文件头探测位图尺寸。
+/// 判断下载文件头是否为 SVG（不区分大小写，要求 `<svg` 后紧跟空白、`>` 或 `/`，并排除二进制文件头）。
+pub(super) fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(SVG_SNIFF_BYTES)];
+    if head.is_empty() || head.contains(&0) {
+        return false;
+    }
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    if head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(b"\xFF\xD8\xFF")
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || (head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP")
+    {
+        return false;
+    }
+    head.windows(5).any(|w| {
+        w[0] == b'<'
+            && w[1].eq_ignore_ascii_case(&b's')
+            && w[2].eq_ignore_ascii_case(&b'v')
+            && w[3].eq_ignore_ascii_case(&b'g')
+            && matches!(w[4], b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
+    })
+}
+
+/// 探测下载的图片：前缀含 `<svg` 标签时按 SVG 解析，否则仅通过文件头探测位图尺寸。
 fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
-    let opened = plinth_backend::fs::open(path, 1024).map_err(|e| e.to_string())?;
-    if opened.head.windows(4).any(|w| w == b"<svg") {
+    let opened = plinth_backend::fs::open(path, SVG_SNIFF_BYTES).map_err(|e| e.to_string())?;
+    if looks_like_svg(&opened.head) {
         let text = plinth_backend::fs::read_to_string(path).map_err(|e| e.to_string())?;
         return image::load_svg(&text, None, Some(system_glyphs()))
             .map(|pic| LoadedImage::Full(Arc::new(pic), None));
@@ -1401,8 +1414,7 @@ fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
 pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let head = &bytes[..bytes.len().min(1024)];
-    if head.windows(4).any(|w| w == b"<svg") {
+    if looks_like_svg(&bytes) {
         let text = String::from_utf8_lossy(&bytes);
         return image::load_svg(&text, None, Some(system_glyphs()));
     }

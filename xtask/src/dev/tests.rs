@@ -251,3 +251,85 @@ fn crates_do_not_fallback_partial_cmp_with_unwrap_or() {
     scan(&root().join("crates"), &mut found);
     assert_eq!(found, Vec::<String>::new());
 }
+
+/// 业务模块（`plinth-app/src/app/`）不得把 `--location` / `-fsSL` / `-L` 交给 `curl`，
+/// 抓取用户文档中的外部 URL 必须走 `crate::web::fetch_public_*` 逐跳重校验（SI-4）。
+#[test]
+fn app_modules_do_not_pass_curl_auto_redirect() {
+    fn scan(dir: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if name != "snapshot" && name != "tests" {
+                    scan(&path, found);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                scan_file(&path, found);
+            }
+        }
+    }
+    fn scan_file(path: &Path, found: &mut Vec<String>) {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed == "#[cfg(test)]" {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or(line);
+            if code.contains("\"--location\"")
+                || code.contains("\"-fsSL\"")
+                || code.contains("\"-L\"")
+            {
+                found.push(format!("{}:{}", path.display(), number + 1));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    scan(&root().join("crates/plinth-app/src/app"), &mut found);
+    assert_eq!(found, Vec::<String>::new());
+}
+
+/// 跨平台更新器安全不变量静态守卫（SI-4 / SI-7）：
+/// 1. Windows 更新脚本必须在提权/启动安装程序之前按 `PLINTH_UPDATE_SHA256` 复核 SHA-256；
+/// 2. Windows 更新器不得把安装包暂存到共享 `temp_dir().join("plinth-update")`；
+/// 3. Linux AppImage 更新器必须使用 `create_new(true)` 且不得用 `| 0o755` 放宽权限。
+#[test]
+fn updater_security_invariants_hold() {
+    let updates = root().join("crates/plinth-app/src/updates");
+    let ps1 = std::fs::read_to_string(updates.join("installer/update.ps1")).unwrap();
+    let env_pos = ps1
+        .find("PLINTH_UPDATE_SHA256")
+        .expect("update.ps1 must read PLINTH_UPDATE_SHA256");
+    let hash_pos = ps1
+        .find("Get-FileHash")
+        .expect("update.ps1 must verify installer hash with Get-FileHash");
+    let launch_pos = ps1
+        .find("Start-Process")
+        .expect("update.ps1 must launch installer with Start-Process");
+    assert!(
+        env_pos < hash_pos && hash_pos < launch_pos,
+        "update.ps1 must capture PLINTH_UPDATE_SHA256 and run Get-FileHash before Start-Process"
+    );
+
+    let installer = std::fs::read_to_string(updates.join("installer.rs")).unwrap();
+    assert!(
+        !installer.contains("temp_dir().join(\"plinth-update\")"),
+        "Windows updater must stage in per-user private dir, not shared temp_dir"
+    );
+    assert!(
+        installer.contains("PLINTH_UPDATE_SHA256"),
+        "Windows updater must pass verified SHA-256 via PLINTH_UPDATE_SHA256"
+    );
+
+    let appimage = std::fs::read_to_string(updates.join("appimage.rs")).unwrap();
+    assert!(
+        appimage.contains("create_new(true)"),
+        "AppImage updater must create temp file with create_new(true)"
+    );
+    assert!(
+        !appimage.contains("| 0o755"),
+        "AppImage updater must not widen permissions with | 0o755"
+    );
+}

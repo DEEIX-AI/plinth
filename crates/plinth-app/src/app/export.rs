@@ -112,6 +112,7 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) format: ExportFormat,
     pub(super) source: String,
     pub(super) doc_path: Option<PathBuf>,
+    pub(super) workspace_root: Option<PathBuf>,
     pub(super) default_title: String,
     pub(super) target: PathBuf,
     pub(super) options: EffectiveExportOptions,
@@ -149,6 +150,7 @@ pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome 
         ExportFormat::Markdown => export_markdown_file(
             &snapshot.source,
             snapshot.doc_path.as_deref(),
+            snapshot.workspace_root.as_deref(),
             &target,
             &snapshot.options,
         ),
@@ -469,6 +471,7 @@ impl App {
             format,
             source,
             doc_path,
+            workspace_root: self.editor.root().map(Path::to_path_buf),
             default_title,
             target,
             options: self.effective_export_options(),
@@ -785,6 +788,7 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
     let html_options = HtmlExportOptions {
         title: &snapshot.default_title,
         source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
+        workspace_root: snapshot.workspace_root.as_deref(),
         inline_assets: snapshot.options.html_inline_assets,
         preserve_line_breaks: snapshot.preserve_line_breaks,
         parse_options: snapshot.parse_options,
@@ -831,6 +835,7 @@ fn sanitize_custom_font_name(raw: &str) -> Option<String> {
 fn export_markdown_file(
     source: &str,
     doc_path: Option<&Path>,
+    workspace_root: Option<&Path>,
     target: &Path,
     options: &EffectiveExportOptions,
 ) -> Result<(), String> {
@@ -842,6 +847,7 @@ fn export_markdown_file(
     let assets_dir = format!("{stem}.assets");
     let md_options = MarkdownExportOptions {
         source_dir: doc_path.and_then(Path::parent),
+        workspace_root,
         strip_front_matter: options.markdown_front_matter == FrontMatterExport::Strip,
         rewrite_wikilinks: options.markdown_wikilinks_to_relative,
         assets_dir_name: &assets_dir,

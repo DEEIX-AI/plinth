@@ -181,22 +181,25 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .flat_map(|limit| ["--max-filesize", limit.as_str()]);
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
-    // 生产构建仅放行 HTTP(S)；单元测试使用 `file://` 模拟本地更新源。
+    // 生产构建仅放行 HTTPS；单元测试使用 `file://` 或本机 `http://` 模拟本地更新源。
     let proto = if cfg!(test) {
         "=http,https,file"
     } else {
-        "=http,https"
+        "=https"
     };
+    let proto_redir = if cfg!(test) { "=http,https" } else { "=https" };
     let output = curl
         .args([
             "--fail",
             "--silent",
             "--show-error",
             "--location",
+            "--max-redirs",
+            "5",
             "--proto",
             proto,
             "--proto-redir",
-            "=http,https",
+            proto_redir,
         ])
         .args(["--max-time", &timeout])
         .args(bound)
@@ -205,16 +208,16 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .output();
     match output {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let mut child = wget()
-                .args([
-                    "--quiet",
-                    "--timeout",
-                    &timeout,
-                    "--output-document",
-                    "-",
-                    "--",
-                    url,
-                ])
+            if !cfg!(test) && !url.starts_with("https://") {
+                return Err(Failure::Invalid);
+            }
+            let mut cmd = wget();
+            cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
+            if url.starts_with("https://") {
+                cmd.arg("--https-only");
+            }
+            let mut child = cmd
+                .args(["--output-document", "-", "--", url])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -282,6 +285,159 @@ pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) 
     } else {
         Failure::from_curl(code, &stderr, proxied)
     }
+}
+
+/// 抓取远程公网资源时允许跟随的最大重定向跳数。
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_PUBLIC_REDIRECTS: usize = 5;
+
+/// 在每跳都做 SSRF 与 DNS 公网校验的前提下，使用 `curl`（禁止自动跟随重定向）将远程资源下载到 `dest`。
+///
+/// # Errors
+/// 任一跳 URL 非公网 `http(s)`、超过 5 跳重定向、超时、超过体积上限或返回非 2xx 状态时返回错误。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fetch_public_to_file(
+    url: &str,
+    dest: &std::path::Path,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+) -> Result<(), String> {
+    fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _| {
+        plinth_preview::import::validate_remote_image_url_with_dns(hop_url)
+    })
+}
+
+/// 在每跳重新做 SSRF 校验的前提下将远程公网资源读入内存（受 `max_bytes` 与 `total_timeout` 约束）。
+///
+/// # Errors
+/// 校验失败、下载失败或超限时返回错误。
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "通过应用私有缓存目录中的临时文件完成带体积上限的安全抓取"
+)]
+pub(crate) fn fetch_public_bytes(
+    url: &str,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = plinth_config::files::cache_dir()
+        .or_else(plinth_config::files::runtime_dir)
+        .map(|base| base.join("fetch-tmp"))
+        .ok_or_else(|| "Unable to resolve private cache directory".to_owned())?;
+    plinth_config::files::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("plinth-fetch-{}-{seq}.part", std::process::id()));
+    let result = fetch_public_to_file(url, &tmp, max_bytes, total_timeout)
+        .and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "写入调用方指定的本机缓存或临时文件"
+)]
+fn fetch_public_to_file_with<F>(
+    url: &str,
+    dest: &std::path::Path,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+    mut validate_hop: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, usize) -> Result<(), String>,
+{
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let deadline = Instant::now() + total_timeout;
+    let max_bytes_arg = max_bytes.to_string();
+    let mut current = url.to_owned();
+
+    for hop in 0..=MAX_PUBLIC_REDIRECTS {
+        validate_hop(&current, hop)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = std::fs::remove_file(dest);
+            return Err("Remote download timed out".to_owned());
+        }
+        let max_time_arg = remaining.as_secs().max(1).to_string();
+        let _ = std::fs::remove_file(dest);
+
+        let mut cmd = curl();
+        #[cfg(test)]
+        if current.starts_with("http://127.0.0.1:") {
+            cmd.args(["--noproxy", "127.0.0.1"]);
+        }
+        let output = cmd
+            .args([
+                "--silent",
+                "--show-error",
+                "--globoff",
+                "--proto",
+                "=http,https",
+                "--max-time",
+                &max_time_arg,
+                "--max-filesize",
+                &max_bytes_arg,
+                "--write-out",
+                "%{http_code}\n%{redirect_url}",
+                "--output",
+            ])
+            .arg(dest)
+            .args(["--", &current])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+
+        if !output.status.success() {
+            let _ = std::fs::remove_file(dest);
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(if stderr.is_empty() {
+                "Remote download failed".to_owned()
+            } else {
+                stderr
+            });
+        }
+
+        let meta_out = String::from_utf8_lossy(&output.stdout);
+        let mut lines = meta_out.lines();
+        let status_code: u16 = lines
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        let redirect_url = lines.next().unwrap_or("").trim();
+
+        if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+            let _ = std::fs::remove_file(dest);
+            if hop == MAX_PUBLIC_REDIRECTS {
+                return Err("Too many redirects".to_owned());
+            }
+            if redirect_url.is_empty() {
+                return Err(format!("Redirect ({status_code}) missing Location header"));
+            }
+            current = redirect_url.to_owned();
+            continue;
+        }
+
+        if !(200..=299).contains(&status_code) {
+            let _ = std::fs::remove_file(dest);
+            return Err(format!("HTTP error {status_code}"));
+        }
+
+        let actual_len = std::fs::metadata(dest).map_or(0, |m| m.len());
+        if actual_len > max_bytes {
+            let _ = std::fs::remove_file(dest);
+            return Err("Remote resource exceeds size limit".to_owned());
+        }
+        return Ok(());
+    }
+
+    let _ = std::fs::remove_file(dest);
+    Err("Too many redirects".to_owned())
 }
 
 #[cfg(test)]

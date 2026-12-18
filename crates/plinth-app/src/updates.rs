@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -120,6 +120,16 @@ struct Updater {
     hooks: Hooks,
 }
 
+/// 已通过长度与 Ed25519 签名校验、待退出后应用的更新产物。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Prepared {
+    /// 已核对的本地路径：替换完成的 AppImage 或下载完成的安装包。
+    pub(super) path: PathBuf,
+    /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（Windows 提权前复核用）。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(super) sha256: String,
+}
+
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
@@ -128,7 +138,7 @@ struct Work {
     /// 上次检查找到的更新包。
     item: Option<Item>,
     /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
-    ready: Option<PathBuf>,
+    ready: Option<Prepared>,
 }
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
@@ -457,7 +467,7 @@ fn race(feeds: &[String], key: &VerifyingKey) -> Result<String, Failure> {
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
         std::thread::spawn(move || {
-            let body = fetch(&feed, FEED_TIMEOUT, None).and_then(|bytes| {
+            let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
                 (signed_part(&bytes, &key).map(<[u8]>::to_vec))
                     .and_then(|bytes| String::from_utf8(bytes).ok())
                     .filter(|text| text.contains("<rss") && text.contains("</rss>"))
@@ -512,26 +522,35 @@ pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
 ///
 /// 命令无法运行或下载失败时返回给用户看的原因。
 fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(DOWNLOAD_TIMEOUT);
     let timeout = DOWNLOAD_TIMEOUT.to_string();
+    let max_size = (length > 0).then(|| length.to_string());
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
     let proto = if cfg!(test) {
         "=http,https,file"
     } else {
-        "=http,https"
+        "=https"
     };
+    let proto_redir = if cfg!(test) { "=http,https" } else { "=https" };
+    curl.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-redirs",
+        "5",
+        "--proto",
+        proto,
+        "--proto-redir",
+        proto_redir,
+    ])
+    .args(["--max-time", &timeout]);
+    if let Some(limit) = &max_size {
+        curl.args(["--max-filesize", limit]);
+    }
     let curl = curl
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            proto,
-            "--proto-redir",
-            "=http,https",
-        ])
-        .args(["--max-time", &timeout, "--output"])
+        .arg("--output")
         .arg(path)
         .args(["--", url])
         .stdin(Stdio::null())
@@ -540,8 +559,16 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
         .spawn();
     let (child, wget) = match curl {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let child = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document"])
+            if !cfg!(test) && !url.starts_with("https://") {
+                return Err("更新下载地址必须使用 HTTPS".to_owned());
+            }
+            let mut cmd = wget();
+            cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
+            if url.starts_with("https://") {
+                cmd.arg("--https-only");
+            }
+            let child = cmd
+                .arg("--output-document")
                 .arg(path)
                 .args(["--", url])
                 .stdin(Stdio::null())
@@ -553,7 +580,7 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
         }
         result => (result.map_err(|e| format!("无法运行 curl：{e}"))?, false),
     };
-    let output = watch(child, path, length, progress).map_err(|e| e.to_string())?;
+    let output = watch(child, path, length, deadline, progress).map_err(|e| e.to_string())?;
     if output.status.success() {
         return Ok(());
     }
@@ -568,10 +595,24 @@ fn watch(
     mut child: Child,
     path: &Path,
     length: u64,
+    deadline: Instant,
     progress: &dyn Fn(u8),
 ) -> io::Result<std::process::Output> {
     while child.try_wait()?.is_none() {
         let done = std::fs::metadata(path).map_or(0, |m| m.len());
+        if length > 0 && done > length {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "下载文件超过预期大小",
+            ));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "下载超时"));
+        }
         progress(percent(done, length));
         std::thread::sleep(PROGRESS_POLL);
     }

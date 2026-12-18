@@ -32,10 +32,12 @@ fn a_verified_installer_is_kept_for_exit() {
     assert!(!dir.exists());
 
     let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Nsis, &|_| {}).unwrap();
-    assert_eq!(std::fs::read(&setup).unwrap(), bytes);
-    assert_eq!(setup.extension().unwrap(), "exe");
+    assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
+    assert_eq!(setup.path.extension().unwrap(), "exe");
+    assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
     let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Msi, &|_| {}).unwrap();
-    assert_eq!(setup.extension().unwrap(), "msi");
-    assert_eq!(std::fs::read(&setup).unwrap(), bytes);
+    assert_eq!(setup.path.extension().unwrap(), "msi");
+    assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
+    assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
     let _ = std::fs::remove_dir_all(&root);
 }

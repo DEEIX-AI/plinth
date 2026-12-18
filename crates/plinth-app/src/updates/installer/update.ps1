@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $ParentId = [int]$env:PLINTH_UPDATE_PARENT
 $Setup = $env:PLINTH_UPDATE_SETUP
+$ExpectedSha256 = $env:PLINTH_UPDATE_SHA256
 $Executable = $env:PLINTH_UPDATE_EXE
 $Installer = $env:PLINTH_UPDATE_KIND
 $Relaunch = $env:PLINTH_UPDATE_RELAUNCH
@@ -13,6 +14,12 @@ try {
     Remove-Item -Path Env:PLINTH_UPDATE_*
     $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
     if ($parent) { $parent.WaitForExit() }
+    # Re-verify the staged installer hash immediately before elevation or execution (anti-TOCTOU).
+    if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) { throw 'missing expected installer hash' }
+    $actualHash = (Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
+        throw "installer hash mismatch: expected $ExpectedSha256, got $actualHash"
+    }
     $directory = Split-Path -Parent $Executable
     if ($Installer -eq 'msi') {
         $parameters = @{

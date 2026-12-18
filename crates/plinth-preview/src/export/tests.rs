@@ -49,6 +49,7 @@ fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
             &HtmlExportOptions {
                 title: "",
                 source_dir: None,
+                workspace_root: None,
                 inline_assets: false,
                 preserve_line_breaks: false,
                 parse_options,
@@ -80,6 +81,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
         &HtmlExportOptions {
             title: "Fallback",
             source_dir: Some(&dir),
+            workspace_root: None,
             inline_assets: true,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -100,6 +102,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
         &HtmlExportOptions {
             title: "Fallback",
             source_dir: Some(&dir),
+            workspace_root: None,
             inline_assets: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -127,6 +130,7 @@ fn markdown_bundle_rewrites_wikilinks_strips_yaml_and_copies_assets() {
         source,
         &MarkdownExportOptions {
             source_dir: Some(&dir),
+            workspace_root: None,
             strip_front_matter: true,
             rewrite_wikilinks: true,
             assets_dir_name: "note.assets",
@@ -144,6 +148,7 @@ fn markdown_bundle_rewrites_wikilinks_strips_yaml_and_copies_assets() {
         &out_md,
         &MarkdownExportOptions {
             source_dir: Some(&dir),
+            workspace_root: None,
             strip_front_matter: false,
             rewrite_wikilinks: true,
             assets_dir_name: "note.assets",
@@ -210,6 +215,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         &HtmlExportOptions {
             title: "Safe",
             source_dir: None,
+            workspace_root: None,
             inline_assets: true,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -257,6 +263,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         &HtmlExportOptions {
             title: "Indent",
             source_dir: None,
+            workspace_root: None,
             inline_assets: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -343,6 +350,7 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
             &HtmlExportOptions {
                 title: "",
                 source_dir: None,
+                workspace_root: None,
                 inline_assets: false,
                 preserve_line_breaks: false,
                 parse_options: Default::default(),
@@ -360,4 +368,92 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
+    let base = std::env::temp_dir().join(format!("plinth-export-sec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let outside = base.join("outside.png");
+    let ws = base.join("ws");
+    let notes = ws.join("notes");
+    let assets = ws.join("assets");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&assets).unwrap();
+
+    let png_stub = [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0];
+    std::fs::write(&outside, png_stub).unwrap();
+    std::fs::write(assets.join("ok.png"), png_stub).unwrap();
+
+    #[cfg(unix)]
+    let _ = std::os::unix::fs::symlink(&outside, notes.join("escape-link.png"));
+
+    let outside_abs = outside.to_string_lossy().replace('\\', "/");
+    let source = format!(
+        "![Abs]({outside_abs})\n![File](file://{outside_abs})\n![Up](../../outside.png)\n![Link](escape-link.png)\n![Ok](../assets/ok.png)\n"
+    );
+
+    // 1. With workspace_root = Some(&ws): sibling ../assets/ok.png is allowed; absolute / traversal / escaping symlink are blocked.
+    let html_inline = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            inline_assets: true,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert_eq!(html_inline.inlined_images, 1);
+    assert!(html_inline.assets.is_empty());
+
+    let html_ext = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            inline_assets: false,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert_eq!(html_ext.assets.len(), 1);
+    assert!(html_ext.assets[0].0.ends_with("ok.png"));
+
+    let md_bundle = bundle_markdown(
+        &source,
+        &MarkdownExportOptions {
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            strip_front_matter: false,
+            rewrite_wikilinks: true,
+            assets_dir_name: "sec.assets",
+        },
+    );
+    assert_eq!(md_bundle.copied_assets.len(), 1);
+    assert!(md_bundle.copied_assets[0].0.ends_with("ok.png"));
+
+    // 2. Without workspace_root (standalone file): even ../assets/ok.png is blocked.
+    let standalone = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: None,
+            inline_assets: false,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert!(standalone.assets.is_empty());
+
+    let _ = std::fs::remove_dir_all(&base);
 }
