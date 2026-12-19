@@ -405,6 +405,10 @@ fn delete_from_the_tree_closes_clean_tabs_and_keeps_dirty_ones() {
     let at = tree_row_center(&app, src);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Delete);
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false
+    ));
     assert!(!root.join("src").exists());
     let names: Vec<String> = app
         .editor
@@ -882,7 +886,25 @@ fn confirm_dialogs_support_dont_ask_and_reset_warnings() {
     app.config.confirm_delete = Some(true);
     app.config.terminal_confirm_close = Some(true);
 
-    // 1. 关闭窗口确认：显示「不再询问」；勾选后点取消不应修改设置。
+    // 1. 勾选后修改默认去向，确认仍应使用弹窗中承诺的工作区回收站。
+    let folder = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    app.ask_delete(&folder.join("keep.md"));
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().suppression.as_deref(),
+        Some(t!("common-dont-ask"))
+    );
+    assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
+    app.config.trash_destination = Some(plinth_config::TrashDestination::Permanent);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(root.join(".trash/keep.md").exists());
+    assert_eq!(app.config.confirm_delete, Some(false));
+    app.ask_delete(&folder.join("remove.md"));
+    assert!(app.overlays.alert.as_ref().unwrap().suppression.is_none());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(remove.exists());
+
+    // 2. 关闭窗口确认：显示「不再询问」；勾选后点取消不应修改设置。
     app.request_close_window();
     let alert = app
         .overlays
@@ -902,39 +924,6 @@ fn confirm_dialogs_support_dont_ask_and_reset_warnings() {
     assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert_eq!(app.config.confirm_close, Some(false));
-
-    // 2. 删除确认：可恢复删除带「不再询问」复选框，永久删除不带。
-    assert!(app.show_confirm_optional_remember(
-        "Move to Trash?",
-        "Restorable",
-        "Move to Trash",
-        true,
-        |_, _| None,
-    ));
-    assert_eq!(
-        app.overlays.alert.as_ref().unwrap().suppression.as_deref(),
-        Some(t!("common-dont-ask"))
-    );
-    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-
-    assert!(app.show_confirm_optional_remember(
-        "Delete permanently?",
-        "Cannot be undone",
-        "Delete",
-        false,
-        |_, _| None,
-    ));
-    assert_eq!(app.overlays.alert.as_ref().unwrap().suppression, None);
-    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-
-    // 永久删除事件即使带 never_ask=true 也不关闭 files.confirmDelete。
-    app.handle_event(UserEvent::Delete(vec![remove.clone()], true, true));
-    assert_eq!(app.config.confirm_delete, Some(true));
-
-    // 移入废纸篓且勾选「不再询问」时关闭 files.confirmDelete。
-    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
-    app.handle_event(UserEvent::Delete(vec![keep.clone()], false, true));
-    assert_eq!(app.config.confirm_delete, Some(false));
 
     // 3. 终端关闭/退出确认：取消不改设置，确认且勾选「不再询问」关闭 terminal.confirmClose。
     app.handle_event(UserEvent::TerminalQuit(false, true));

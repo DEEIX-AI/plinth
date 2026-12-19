@@ -30,6 +30,7 @@ fn delete_key_trashes_the_selection_and_a_selected_folder_covers_its_children() 
     let dir = sample_folder("tree-multi-delete-key");
     let mut app = app_with(&dir, false);
     app.trash = delete_for_test;
+    app.config.confirm_delete = Some(false);
     paint(&mut app);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
 
@@ -64,22 +65,82 @@ fn permanent_delete_skips_the_trash() {
 
     // 确认框说明无法恢复，按钮是「永久删除」；平常的删除是移到废纸篓。
     let file = [root.join("a.txt")];
-    let (message, _, button) = app.delete_prompt(&file, true);
-    assert_eq!(message, "要永久删除「a.txt」吗？");
-    assert_eq!(button, "永久删除");
-    let (_, _, button) = app.delete_prompt(&file, false);
-    assert_eq!(
-        button,
-        format!("移到{}", crate::app::snapshot::trash_name())
-    );
-
+    use winit::keyboard::{Key, NamedKey};
     let a = row_of(&app, "a.txt");
     click_row_with(&mut app, a, ModifiersState::empty());
+    app.run_action(crate::keymap::Action::DeleteFile);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.suppression.is_some());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    app.config.confirm_delete = Some(false);
     app.run_action(crate::keymap::Action::DeleteFilePermanently);
+    assert!(file[0].exists());
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().message,
+        "要永久删除「a.txt」吗？"
+    );
+    assert!(app.overlays.alert.as_ref().unwrap().suppression.is_none());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(file[0].exists());
+    app.run_action(crate::keymap::Action::DeleteFilePermanently);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(!root.join("a.txt").exists());
     assert_eq!(app.status.message.as_deref(), Some("已删除：a.txt"));
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn permanent_delete_requires_confirmation_inside_trash_and_by_default() {
+    use plinth_config::TrashDestination::*;
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("delete-in-trash");
+    let mut app = app_with(&dir, false);
+    app.trash = |_| panic!("unexpected system trash");
+    app.config.confirm_delete = Some(false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let live = root.join("a.txt");
+    let trashed = root.join(".trash/b.txt");
+    std::fs::create_dir_all(trashed.parent().unwrap()).unwrap();
+    std::fs::write(&trashed, "b").unwrap();
+    for (dest, path) in [(Permanent, &live), (WorkspaceTrash, &trashed)] {
+        app.config.trash_destination = Some(dest);
+        app.ask_delete_all(vec![path.clone()], false);
+        assert!(path.exists());
+        assert!(app.overlays.alert.as_ref().unwrap().suppression.is_none());
+        assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+        assert!(path.exists());
+    }
+    app.ask_delete_all(vec![live.clone(), trashed.clone()], false);
+    assert!(app.overlays.alert.is_none());
+    assert!(live.exists() && trashed.exists());
+    app.ask_delete_all(vec![trashed.clone()], false);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(live.exists() && !trashed.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn workspace_trash_is_local_to_each_folder_and_detaching_cancels_a_pending_delete() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("trash-primary");
+    let second = sample_folder("trash-secondary");
+    let mut app = app_with(&dir, false);
+    let workspace = app.editor.workspace.as_mut().unwrap();
+    let root = workspace.root.clone();
+    let extra = workspace.add_folder(&second).unwrap();
+    app.trash = |_| panic!("unexpected system trash");
+    app.config.confirm_delete = Some(false);
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    app.ask_delete_all(vec![root.join("a.txt"), extra.join("a.txt")], false);
+    assert!(root.join(".trash/a.txt").is_file());
+    assert!(extra.join(".trash/a.txt").is_file());
+    app.ask_delete_all(vec![extra.join(".trash/a.txt")], false);
+    assert!(app.editor.workspace.as_mut().unwrap().remove_folder(&extra));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(extra.join(".trash/a.txt").is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(second).unwrap();
 }
 
 #[test]

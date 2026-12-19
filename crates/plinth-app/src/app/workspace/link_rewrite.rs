@@ -31,58 +31,58 @@ pub(crate) struct LinkRewriteFile {
 
 /// 将工作区内的 `path` 移入 `<root>/.trash/`（保留相对目录结构并在重名时追加 `-2` 等后缀）。
 ///
-/// 若 `path` 本身已处于 `.trash/` 内，则直接永久移除；若 `path` 不属于 `root` 下方则返回错误。
+/// 这里只允许可恢复的移动，永久删除由确认流程单独处理。
 pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::io::Result<()> {
-    let rel = path.strip_prefix(root).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "path is outside workspace root",
-        )
-    })?;
-    if rel.starts_with(TRASH_DIR_NAME) {
-        return plinth_backend::fs::remove_all(path);
+    use plinth_backend::fs;
+    use std::io::ErrorKind;
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| ErrorKind::InvalidInput)?;
+    if rel.starts_with(TRASH_DIR_NAME)
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(ErrorKind::InvalidInput.into());
     }
-
-    let trash_root = root.join(TRASH_DIR_NAME);
-    plinth_backend::fs::create_dir_all(&trash_root)?;
-
-    let mut dest = trash_root.join(rel);
-    if plinth_backend::fs::symlink_metadata(&dest).is_ok() {
-        let parent = dest.parent().unwrap_or(&trash_root).to_path_buf();
-        let is_dir = plinth_backend::fs::is_dir(path);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("deleted");
-        let ext = path.extension().and_then(|e| e.to_str());
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("deleted");
-
-        let mut counter = 2usize;
-        loop {
-            let candidate_name = if !is_dir {
-                match ext {
-                    Some(e) if !e.is_empty() => format!("{stem}-{counter}.{e}"),
-                    _ => format!("{name}-{counter}"),
-                }
-            } else {
-                format!("{name}-{counter}")
-            };
-            let candidate = parent.join(candidate_name);
-            if plinth_backend::fs::symlink_metadata(&candidate).is_err() {
-                dest = candidate;
-                break;
+    let name = rel.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let mut parent = root.to_path_buf();
+    for component in Path::new(TRASH_DIR_NAME)
+        .iter()
+        .chain(rel.parent().unwrap_or(Path::new("")).iter())
+    {
+        parent.push(component);
+        match fs::create_dir(&parent) {
+            Ok(()) => (),
+            Err(e)
+                if e.kind() == ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&parent)?.is_dir() =>
+            {
+                ()
             }
-            counter += 1;
+            Err(e) => return Err(e),
         }
     }
-
-    if let Some(parent) = dest.parent() {
-        plinth_backend::fs::create_dir_all(parent)?;
+    let is_dir = fs::symlink_metadata(path)?.is_dir();
+    let mut dest = parent.join(name);
+    for n in 2_u64.. {
+        match fs::rename_no_replace(path, &dest) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let mut candidate = if is_dir {
+                    name
+                } else {
+                    path.file_stem().unwrap_or(name)
+                }
+                .to_owned();
+                candidate.push(format!("-{n}"));
+                if !is_dir && let Some(ext) = path.extension() {
+                    candidate.push(".");
+                    candidate.push(ext);
+                }
+                dest = parent.join(candidate);
+            }
+            result => return result,
+        }
     }
-    plinth_backend::fs::rename(path, &dest)
+    Err(ErrorKind::AlreadyExists.into())
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -357,6 +357,19 @@ mod tests {
             std::fs::read_to_string(dir.join(".trash/sub/note-2.md")).unwrap(),
             "second"
         );
+        let inside = dir.join(".trash/sub/note.md");
+        assert!(move_to_workspace_trash(&dir, &inside).is_err());
+        assert!(move_to_workspace_trash(&dir, &dir.join("sub/../.trash/sub/note.md")).is_err());
+        assert_eq!(std::fs::read_to_string(inside).unwrap(), "first");
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(dir.join("other")).unwrap();
+            std::os::unix::fs::symlink(dir.join("sub"), dir.join(".trash/other")).unwrap();
+            let item = dir.join("other/file");
+            std::fs::write(&item, "safe").unwrap();
+            assert!(move_to_workspace_trash(&dir, &item).is_err());
+            assert!(item.exists());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -648,7 +648,7 @@ import-web-unsupported = Batch import is not available in the web preview
 ## Planned settings (non-interactive roadmap placeholders).
 
 settings-confirm-delete = Confirm Before Deleting
-settings-confirm-delete-desc = Ask for confirmation before deleting files or folders
+settings-confirm-delete-desc = Ask before moving files or folders to trash. Permanent deletion always requires confirmation.
 settings-confirm-drag = Confirm Before Moving by Drag
 settings-confirm-drag-desc = Ask for confirmation before moving files or folders in the sidebar
 settings-trash-destination = Trash Destination

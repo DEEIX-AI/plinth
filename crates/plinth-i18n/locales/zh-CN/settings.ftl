@@ -644,7 +644,7 @@ import-web-unsupported = 网页版暂不支持本地批量导入
 ## 规划占位项（仅展示架构位置，暂不可交互）。
 
 settings-confirm-delete = 删除前确认
-settings-confirm-delete-desc = 删除文件或文件夹前弹出确认框，避免误删
+settings-confirm-delete-desc = 将文件或文件夹移到回收站前询问。永久删除始终需要确认。
 settings-confirm-drag = 拖放移动前确认
 settings-confirm-drag-desc = 在侧栏拖放移动文件或文件夹前弹出确认框，避免误拖
 settings-trash-destination = 删除去向

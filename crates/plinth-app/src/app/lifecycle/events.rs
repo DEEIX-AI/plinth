@@ -718,8 +718,8 @@ impl App {
             }
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
-            UserEvent::Delete(paths, permanent, never_ask) => {
-                self.confirm_delete(&paths, permanent, never_ask);
+            UserEvent::Delete(plan, never_ask) => {
+                self.confirm_delete(plan, never_ask);
             }
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {

@@ -600,7 +600,7 @@ impl App {
         }
         if let Some(confirmed) = scan.confirmed {
             let paths: Vec<_> = plan.images.into_keys().collect();
-            self.delete_entries_checked(&paths, false, move |path| {
+            self.trash_checked_images(paths, move |path| {
                 let actual = plinth_backend::fs::symlink_metadata(path)?;
                 if !plinth_config::files::canonicalize(path)?.starts_with(&confirmed.canonical_root)
                     || confirmed
