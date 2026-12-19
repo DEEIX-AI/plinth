@@ -489,6 +489,8 @@ impl Style {
 /// 一张图片。
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct Image {
+    /// Wiki 嵌入的竖线后可直接写尺寸，只有这种嵌入允许按文件名回退查找。
+    pub wiki: bool,
     /// 地址：相对路径、绝对路径或网址，不解析、不转义。
     pub url: String,
     /// 替代文字：图片无法显示时显示的文字。

@@ -817,8 +817,13 @@ impl Builder<'_> {
                 }
                 _ => dest_url.into_string(),
             }),
-            Tag::Image { dest_url, .. } => {
+            Tag::Image {
+                dest_url,
+                link_type,
+                ..
+            } => {
                 self.image = Some(Image {
+                    wiki: matches!(link_type, pulldown_cmark::LinkType::WikiLink { .. }),
                     url: dest_url.to_string(),
                     ..Image::default()
                 });

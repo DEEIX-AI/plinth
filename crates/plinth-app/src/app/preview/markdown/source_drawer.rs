@@ -1,6 +1,7 @@
-//! 顶部源码抽屉状态管理与悬停操作（`[</>]` 展开/收起、`[放大预览]`、`[复制]`、`[×]`）。
+//! 源码抽屉状态管理与悬停操作（`[</>]` 展开/收起、`[放大预览]`、`[复制]`、`[×]`）。
 
-use plinth_editor::DocumentId;
+use plinth_core::Lines;
+use plinth_editor::{DocumentId, PreviewMode};
 use plinth_render::Rect;
 use plinth_typeset::SourceBlockKind;
 
@@ -8,7 +9,7 @@ use crate::app::hits::{SourceButtonKind, SourceTargetHit};
 use crate::app::preview::markdown::viewer::DiagramView;
 use crate::app::{App, Focus, NoticeKind};
 
-/// 当前打开的顶部源码抽屉（锚定在文档 UTF-8 字节范围）。
+/// 当前打开的源码抽屉（锚定在文档 UTF-8 字节范围）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OpenSourceDrawer {
     pub(crate) doc: DocumentId,
@@ -17,7 +18,7 @@ pub(crate) struct OpenSourceDrawer {
 }
 
 impl App {
-    /// 返回窗口坐标 `(x, y)` 命中的顶部源码抽屉/悬停按钮。
+    /// 返回窗口坐标 `(x, y)` 命中的源码抽屉/悬停按钮。
     pub(crate) fn source_button_at(
         &self,
         x: f32,
@@ -129,6 +130,40 @@ impl App {
                     self.open_source_drawer(drawer_range, btn.target.kind, Some(btn.target.range));
                 }
             }
+            SourceButtonKind::Split => {
+                let Some(drawer) = self.preview.markdown.source_drawer.as_ref() else {
+                    return;
+                };
+                if !btn.target.drawer_open
+                    || !drawer.kind.preview_first()
+                    || drawer.kind != btn.target.kind
+                    || drawer.range != btn.target.range
+                {
+                    return;
+                }
+                let Some(doc) = self.editor.active_mut().filter(|doc| doc.id == drawer.doc) else {
+                    return;
+                };
+                let Some(rope) = doc.text().rope() else {
+                    return;
+                };
+                let at = rope.char_to_byte(doc.selection.head);
+                if at < drawer.range.start || at > drawer.range.end {
+                    let start = rope.byte_to_char(drawer.range.start);
+                    doc.collapse_selections();
+                    doc.selection = plinth_core::Selection::point(start);
+                }
+                let line = doc.text().line_of(doc.selection.head);
+                // 保留源码中的插入点。普通关闭会把光标移到相邻段落。
+                self.preview.markdown.source_drawer = None;
+                self.preview.markdown.property_layout_dirty = true;
+                self.preview.markdown.suppress_caret_scroll_once = false;
+                self.focus = Focus::Editor;
+                self.set_preview_mode(PreviewMode::Split);
+                self.scroll_text_to(line.saturating_sub(2) as f32);
+                self.ensure_caret_visible();
+                self.reset_blink();
+            }
             SourceButtonKind::Copy => {
                 let source = btn.target.range.start;
                 let Some(slice) = self
@@ -159,7 +194,7 @@ impl App {
         }
     }
 
-    /// 打开指定范围与类型的顶部源码抽屉，并将光标放入 `focus_range`（或 `range`）内部。
+    /// 打开指定范围与类型的源码抽屉，并将光标放入 `focus_range`（或 `range`）内部。
     pub(crate) fn open_source_drawer(
         &mut self,
         range: std::ops::Range<usize>,
@@ -190,7 +225,8 @@ impl App {
             let fe = rope.char_to_byte(rope.byte_to_char(fe)).max(fs);
             let slice = rope.byte_slice(fs..fe).to_string();
             let offset = match kind {
-                SourceBlockKind::Image if slice.starts_with("![") => 2.min(slice.len()),
+                SourceBlockKind::Image if slice.starts_with("![[") => 3,
+                SourceBlockKind::Image if slice.starts_with("![") => 2,
                 SourceBlockKind::Math | SourceBlockKind::Mermaid | SourceBlockKind::Base => {
                     let first = slice.lines().next().unwrap_or_default();
                     if first.starts_with("```")
@@ -283,6 +319,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// 下方源码不沿用正文的光标居中策略，以免预览上下漂移。
+    pub(crate) fn editing_below_preview(&self) -> bool {
+        self.preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|drawer| drawer.kind.preview_first())
+            && self.caret_in_source_drawer()
+    }
+
     pub(in crate::app) fn caret_in_source_drawer(&self) -> bool {
         self.preview
             .markdown
@@ -335,6 +381,7 @@ impl App {
         let label = match button {
             SourceButtonKind::Zoom => plinth_i18n::t!("preview-image-preview"),
             SourceButtonKind::ToggleSource => plinth_i18n::t!("preview-source-show"),
+            SourceButtonKind::Split => plinth_i18n::t!("preview-source-split"),
             SourceButtonKind::Copy => plinth_i18n::t!("preview-source-copy"),
             SourceButtonKind::Close => plinth_i18n::t!("preview-source-hide"),
         };

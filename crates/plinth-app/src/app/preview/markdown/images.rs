@@ -3,6 +3,24 @@
 use std::collections::VecDeque;
 
 use super::*;
+use crate::app::preview::images::Raster;
+
+/// 整图的显示尺寸，或大图本次需要绘制的区域（左、上、宽、高，物理像素）。
+#[derive(Clone, Copy)]
+pub(crate) struct ImageTarget {
+    pub(crate) size: (u32, u32),
+    pub(crate) region: Option<[u32; 4]>,
+}
+
+impl ImageTarget {
+    pub(crate) fn whole(size: (u32, u32)) -> Self {
+        Self { size, region: None }
+    }
+
+    pub(crate) fn needs_region(size: (u32, u32)) -> bool {
+        size.0.max(size.1) > image::PREVIEW_EDGE
+    }
+}
 
 /// 一个本地图片的磁盘快照：大小与修改时间，用于 `check_disk` 识别外部改图。
 type FileStamp = (u64, Option<plinth_backend::fs::Stamp>);
@@ -27,7 +45,9 @@ pub(crate) enum ImageSlot {
         /// 按显示大小绘制的像素。
         pixels: Vec<Arc<Pixels>>,
         /// 正在后台绘制的大小（物理像素）。
-        drawing: Vec<(u32, u32)>,
+        drawing: Option<Arc<ImageTarget>>,
+        /// 仅在可见时保留的大图局部，不能当作整图交给灯箱或缩略图。
+        regions: Vec<Raster>,
         /// 最近一次参与绘制或完成绘制时的访问序号（用于文档内 LRU 像素预算淘汰）。
         last_used: u64,
     },
@@ -108,7 +128,8 @@ impl CachedImage {
             stamp: self.stamp,
             picture: None,
             pixels: self.pixels.clone(),
-            drawing: Vec::new(),
+            drawing: None,
+            regions: Vec::new(),
             last_used: 0,
         }
     }
@@ -132,6 +153,8 @@ pub(crate) struct ImagePool {
     slots: HashMap<PathBuf, ImageSlot>,
     /// 各图片在文件中写的地址，键同 `slots`：解码后的图片释放之后据此重新读取。
     urls: HashMap<PathBuf, String>,
+    /// 当前文档内唯一的同名本地路径，不包含历史缓存、网络或嵌入图片。
+    wiki_candidates: HashMap<String, PathBuf>,
     /// docx / EPUB 包中的内嵌图片内容，读取时直接取这里的数据，不读磁盘。
     embedded: HashMap<PathBuf, Arc<[u8]>>,
     /// 刚读取完成（或读取失败）的图片：只重排用到这些图片的块，无需整份重排。
@@ -177,6 +200,7 @@ impl ImagePool {
     pub(crate) fn forget(&mut self) {
         self.slots.clear();
         self.urls.clear();
+        self.wiki_candidates.clear();
         self.loaded.clear();
         self.loaded_since = None;
         self.loading_count = 0;
@@ -217,7 +241,7 @@ impl ImagePool {
             else {
                 continue;
             };
-            if !drawing.is_empty() {
+            if drawing.is_some() {
                 continue;
             }
             let existing = self.recent.iter().position(|c| c.path == path);
@@ -258,6 +282,7 @@ impl ImagePool {
             }
         }
         self.urls.clear();
+        self.wiki_candidates.clear();
         self.embedded.clear();
         self.loaded.clear();
         self.loaded_since = None;
@@ -407,7 +432,8 @@ impl ImagePool {
                 stamp,
                 picture: None,
                 pixels: Vec::new(),
-                drawing: Vec::new(),
+                drawing: None,
+                regions: Vec::new(),
                 last_used: 0,
             },
             Ok(LoadedImage::Full(picture, stamp)) => ImageSlot::Ready {
@@ -417,12 +443,22 @@ impl ImagePool {
                 stamp,
                 picture: Some(picture),
                 pixels: Vec::new(),
-                drawing: Vec::new(),
+                drawing: None,
+                regions: Vec::new(),
                 last_used: 0,
             },
             Err(_) => ImageSlot::Failed,
         };
         self.slots.insert(path.clone(), slot);
+        // 之前显示的是失败文案时，块里还没有候选路径，按路径局部重排找不到它。
+        if path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|name| self.wiki_candidates.get(name))
+            == Some(&path)
+        {
+            self.version += 1;
+        }
         self.loaded.push(path);
         self.loaded_since.get_or_insert(now);
         self.paint_rev = self.paint_rev.wrapping_add(1);
@@ -454,21 +490,71 @@ impl ImagePool {
         self.loaded_since.map(|t| t + IMAGE_LOAD_COALESCE)
     }
 
-    /// 接收后台按目标尺寸绘制完成的像素缓存，返回是否影响了当前视口内可见图片。
-    pub(super) fn finish_draw(&mut self, path: &Path, drawn: Arc<Pixels>) -> bool {
+    /// 同一路径可能已重新加载，旧请求不能写回新槽位。
+    pub(super) fn finish_request(
+        &mut self,
+        path: &Path,
+        target: &Arc<ImageTarget>,
+        result: Option<(Arc<Picture>, Pixels)>,
+    ) -> bool {
+        let Some(ImageSlot::Ready { drawing, .. }) = self.slots.get_mut(path) else {
+            return false;
+        };
+        if !drawing.as_ref().is_some_and(|d| Arc::ptr_eq(d, target)) {
+            return false;
+        }
+        *drawing = None;
+        // 局部请求只来自可见区，快速滚动离开后不再保留迟到的图块。
+        if target.region.is_some() && !self.visible_missing.contains(path) {
+            return false;
+        }
+        let Some((picture, pixels)) = result else {
+            self.cancel_draw(path);
+            return true;
+        };
+        self.finish_draw(path, pixels, Some((picture, **target)))
+    }
+
+    fn finish_draw(
+        &mut self,
+        path: &Path,
+        drawn: Pixels,
+        source: Option<(Arc<Picture>, ImageTarget)>,
+    ) -> bool {
         let was_visible_missing = self.visible_missing.remove(path);
         if let Some(ImageSlot::Ready {
             pixels,
-            drawing,
+            picture,
+            regions,
             last_used,
             ..
         }) = self.slots.get_mut(path)
         {
-            let size = (drawn.width, drawn.height);
-            drawing.retain(|&d| d != size);
-            pixels.retain(|p| (p.width, p.height) != size);
-            pixels.insert(0, drawn);
-            pixels.truncate(SIZES);
+            if let Some((
+                source,
+                ImageTarget {
+                    size,
+                    region: Some([x, y, _, _]),
+                },
+            )) = source
+            {
+                *picture = Some(source);
+                // 同一路径在上下相邻的两个图片块中可以同时显示首尾两段。
+                regions.insert(
+                    0,
+                    Raster {
+                        pixels: drawn,
+                        size,
+                        origin: (x, y),
+                    },
+                );
+                regions.truncate(2);
+            } else {
+                let size = (drawn.width, drawn.height);
+                pixels.retain(|p| (p.width, p.height) != size);
+                pixels.insert(0, Arc::new(drawn));
+                pixels.truncate(SIZES);
+            }
             self.use_clock = self.use_clock.wrapping_add(1);
             *last_used = self.use_clock;
             if was_visible_missing {
@@ -480,22 +566,21 @@ impl ImagePool {
 
     /// 后台重新读取并绘制失败时清除正在绘制的尺寸记录；若因文件体损坏而读取失败且尚未缓存任何像素，
     /// 转为 [`ImageSlot::Failed`] 避免重复重试。
-    pub(super) fn cancel_draw(&mut self, path: &Path, size: (u32, u32), read_failed: bool) {
+    pub(super) fn cancel_draw(&mut self, path: &Path) {
         if let Some(slot) = self.slots.get_mut(path)
             && let ImageSlot::Ready {
-                pixels, drawing, ..
+                pixels, regions, ..
             } = slot
+            && pixels.is_empty()
+            && regions.is_empty()
         {
-            drawing.retain(|&d| d != size);
-            if read_failed && pixels.is_empty() {
-                self.visible_missing.remove(path);
-                *slot = ImageSlot::Failed;
-                if !self.loaded.iter().any(|p| p == path) {
-                    self.loaded.push(path.to_path_buf());
-                }
-                self.loaded_since.get_or_insert_with(web_time::Instant::now);
-                self.paint_rev = self.paint_rev.wrapping_add(1);
+            self.visible_missing.remove(path);
+            *slot = ImageSlot::Failed;
+            if !self.loaded.iter().any(|p| p == path) {
+                self.loaded.push(path.to_path_buf());
             }
+            self.loaded_since.get_or_insert_with(web_time::Instant::now);
+            self.paint_rev = self.paint_rev.wrapping_add(1);
         }
     }
 
@@ -528,6 +613,22 @@ impl ImagePool {
                 pixels.iter().find(|px| (px.width, px.height) == size)
             }
             _ => None,
+        }
+    }
+
+    /// 大图局部正在生成时，先用缓存的整图填充未覆盖的部分。
+    pub(crate) fn regions_for(&self, path: &Path) -> (&[Raster], Option<&Pixels>) {
+        if let Some(ImageSlot::Ready {
+            regions, picture, ..
+        }) = self.slots.get(path)
+        {
+            let base = picture.as_ref().and_then(|pic| match &pic.source {
+                image::Source::Raster(p) => Some(p),
+                image::Source::Vector(_) => None,
+            });
+            (regions, base)
+        } else {
+            (&[], None)
         }
     }
 
@@ -580,6 +681,7 @@ impl ImagePool {
             let ImageSlot::Ready {
                 picture,
                 pixels,
+                regions,
                 drawing,
                 last_used,
                 ..
@@ -591,16 +693,17 @@ impl ImagePool {
             if is_active {
                 *last_used = now_tick;
             }
-            // 正在后台绘制的图片保持不变：绘制的结果仍然要采用。
-            if !drawing.is_empty() {
-                continue;
+            if !is_active {
+                regions.clear();
+            } else {
+                total_bytes += regions.iter().map(|r| r.pixels.rgba.len()).sum::<usize>();
             }
-            if !wanted.contains(path) {
+            if regions.is_empty() && !wanted.contains(path) {
                 *picture = None;
             }
             let bytes: usize = pixels.iter().map(|p| p.rgba.len()).sum();
             total_bytes += bytes;
-            if !is_active && bytes > 0 {
+            if !is_active && drawing.is_none() && bytes > 0 {
                 evictable.push((*last_used, path.clone(), bytes));
             }
         }
@@ -622,7 +725,7 @@ impl ImagePool {
     pub(super) fn is_busy(&self) -> bool {
         self.slots.values().any(|slot| match slot {
             ImageSlot::Loading => true,
-            ImageSlot::Ready { drawing, .. } => !drawing.is_empty(),
+            ImageSlot::Ready { drawing, .. } => drawing.is_some(),
             ImageSlot::Failed => false,
         })
     }
@@ -780,7 +883,7 @@ impl App {
     /// 每张图同一时刻只在后台绘制一个尺寸：拖动改变窗口大小时每帧尺寸都不同，正在绘制时不提交，
     /// 当前尺寸完成后界面重绘，届时仍缺的尺寸再提交。解码后的图片已经释放时
     /// （见 [`Self::release_markdown_images`]）先重新读取。
-    pub(crate) fn request_markdown_pixels(&mut self, path: &Path, size: (u32, u32)) {
+    pub(crate) fn request_markdown_pixels(&mut self, path: &Path, target: ImageTarget) {
         let Some(ImageSlot::Ready {
             picture,
             pixels,
@@ -790,10 +893,14 @@ impl App {
         else {
             return;
         };
-        if pixels.iter().any(|p| (p.width, p.height) == size) || !drawing.is_empty() {
+        if drawing.is_some()
+            || (target.region.is_none()
+                && pixels.iter().any(|p| (p.width, p.height) == target.size))
+        {
             return;
         }
-        drawing.push(size);
+        let target = Arc::new(target);
+        *drawing = Some(Arc::clone(&target));
         let picture = picture.clone();
         let url = self.preview.markdown.images.urls.get(path).cloned();
         let reread = picture.is_none().then(|| {
@@ -812,10 +919,15 @@ impl App {
                 (None, Some((_, read))) => read().map(Arc::new),
                 (None, None) => Err(String::new()),
             };
-            let done = match picture {
-                Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size, true),
-            };
+            let result = picture.ok().map(|picture| {
+                let size = target.size;
+                let pixels = match target.region {
+                    Some(region) => picture.render_region(size, region),
+                    None => picture.render(size.0, size.1),
+                };
+                (picture, pixels)
+            });
+            let done = Done::Drawn(path, target, result);
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -858,13 +970,20 @@ impl App {
         let remote_images = self.config.markdown_remote_images != Some(false);
         let mut urls = Vec::new();
         collect_inline_images(&parsed.blocks, dark, &mut urls);
+        let candidates = wiki_candidates(&urls, doc_path.as_deref());
+        let images = &mut self.preview.markdown.images;
+        if images.wiki_candidates != candidates {
+            images.wiki_candidates = candidates;
+            // 增删同名引用也会改变未编辑的 Wiki 块，不能沿用其旧排版。
+            images.version += 1;
+        }
         if urls.is_empty() {
             return;
         }
 
         let deadline = web_time::Instant::now() + PREPROBE_BUDGET;
         let mut seen = HashSet::new();
-        for url in urls {
+        for (url, _) in urls {
             if is_remote(&url) || is_data_image(&url) {
                 continue;
             }
@@ -892,7 +1011,8 @@ impl App {
                             stamp,
                             picture: None,
                             pixels: Vec::new(),
-                            drawing: Vec::new(),
+                            drawing: None,
+                            regions: Vec::new(),
                             last_used: 0,
                         }),
                         Err(_) => Some(ImageSlot::Failed),
@@ -929,7 +1049,7 @@ impl App {
             let ready_missing = matches!(
                 self.preview.markdown.images.slots.get(&path),
                 Some(ImageSlot::Ready { pixels, drawing, .. })
-                    if drawing.is_empty() && !pixels.iter().any(|p| (p.width, p.height) == size)
+                    if drawing.is_none() && !pixels.iter().any(|p| (p.width, p.height) == size)
             );
             if !ready_missing {
                 continue;
@@ -1019,17 +1139,17 @@ impl App {
         };
 
         let mut warmed_any = false;
-        for (path, size, res) in results {
+        for (path, _, res) in results {
             match res {
                 Ok(pixels) => {
                     self.preview
                         .markdown
                         .images
-                        .finish_draw(&path, Arc::new(pixels));
+                        .finish_draw(&path, pixels, None);
                     warmed_any = true;
                 }
                 Err(_) => {
-                    self.preview.markdown.images.cancel_draw(&path, size, true);
+                    self.preview.markdown.images.cancel_draw(&path);
                 }
             }
         }
@@ -1066,22 +1186,63 @@ impl App {
     }
 }
 
+/// 只在文内已有路径里匹配，重复引用同一文件不算重名。没有 Wiki 短名时不解析路径。
+fn wiki_candidates(urls: &[(String, bool)], doc: Option<&Path>) -> HashMap<String, PathBuf> {
+    let names: HashSet<_> = urls
+        .iter()
+        .filter(|(url, wiki)| *wiki && !url.contains(['/', '\\', ':', '?', '#']))
+        .map(|(url, _)| url.as_str())
+        .collect();
+    let mut unique = HashMap::new();
+    if names.is_empty() {
+        return unique;
+    }
+    let mut ambiguous = HashSet::new();
+    for (url, _) in urls {
+        if !url.contains(['/', '\\']) || is_data_image(url) || is_remote(url) {
+            continue;
+        }
+        let Some(path) = local_target(doc, url) else {
+            continue;
+        };
+        let Some(name) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| names.contains(*s))
+        else {
+            continue;
+        };
+        if doc.and_then(Path::parent) == path.parent() {
+            continue;
+        }
+        if let Some(old) = unique.get(name) {
+            if old != &path {
+                ambiguous.insert(name.to_owned());
+            }
+        } else {
+            unique.insert(name.to_owned(), path);
+        }
+    }
+    unique.retain(|name, _| !ambiguous.contains(name));
+    unique
+}
+
 /// 递归提取 Markdown AST 中所有行内图片地址（匹配当前深浅主题的 `<picture>` 来源）。
 fn collect_inline_images(
     blocks: &[plinth_preview::markdown::Block],
     dark: bool,
-    urls: &mut Vec<String>,
+    urls: &mut Vec<(String, bool)>,
 ) {
     use plinth_preview::markdown::Block;
 
-    let push_inline = |inline: &plinth_preview::markdown::Inline, out: &mut Vec<String>| {
+    let push_inline = |inline: &plinth_preview::markdown::Inline, out: &mut Vec<(String, bool)>| {
         for img in &inline.images {
             let url = match &img.dark {
                 Some(d) if dark => d,
                 _ => &img.url,
             };
             if !url.is_empty() {
-                out.push(url.clone());
+                out.push((url.clone(), img.wiki));
             }
         }
     };
@@ -1422,6 +1583,14 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
 }
 
 impl plinth_typeset::ImageMetrics for ImagePool {
+    fn wiki_image_fallback(&self, name: &str) -> Option<&Path> {
+        let path = self.wiki_candidates.get(name)?;
+        (self.is_local(path)
+            && !self.embedded.contains_key(path)
+            && matches!(self.slots.get(path), Some(ImageSlot::Ready { .. })))
+        .then_some(path.as_path())
+    }
+
     fn image_status(&self, path: &Path) -> Option<plinth_typeset::ImageStatus> {
         self.slots.get(path).map(|slot| match slot {
             ImageSlot::Loading => plinth_typeset::ImageStatus::Loading,

@@ -155,7 +155,10 @@ impl App {
                 .session
                 .live
                 .enter_virtual_tail(doc.id, doc.revision);
-            self.follow_live_caret();
+            // 收起文档中唯一的块时，旧排版还包含整段源码，不能据此滚向虚拟空行。
+            if !self.preview.markdown.suppress_caret_scroll_once {
+                self.follow_live_caret(false);
+            }
             self.reset_blink();
             self.request_redraw();
         }
@@ -323,7 +326,7 @@ impl App {
             self.palette.editor_bg,
             renderer.font_system(),
         );
-        measure.draw(|frame| crate::view::preview::markdown::layout_for_navigation(self, frame));
+        self.layout_markdown_for_navigation(&mut measure);
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
@@ -527,7 +530,7 @@ impl App {
 
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
-    pub(crate) fn follow_live_caret(&mut self) {
+    pub(crate) fn follow_live_caret(&mut self, drawer_changed: bool) {
         let source = self
             .markdown_live()
             .then(|| self.live_caret_source())
@@ -535,7 +538,10 @@ impl App {
         let current = source
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
-        if !self.preview.markdown.session.live.advance_followed(current) {
+        let moved = self.preview.markdown.session.live.advance_followed(current);
+        let below = self.editing_below_preview();
+        // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
+        if (drawer_changed && !below) || (!drawer_changed && !moved) {
             return;
         }
         let (Some(source), Some(doc)) = (source, self.editor.active()) else {
@@ -558,7 +564,7 @@ impl App {
         }) else {
             return;
         };
-        let keyed = self.scroll.keyed;
+        let keyed = self.scroll.keyed && !below;
         let typewriter = self.markdown_typewriter();
         let md = &mut self.preview.markdown;
         let (scroll, view) = (md.scroll(), md.area.h);

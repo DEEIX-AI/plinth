@@ -269,7 +269,7 @@ impl Hits {
     }
 }
 
-/// 可展开顶部源码抽屉 / 悬停按钮的命中目标。
+/// 可展开源码抽屉 / 悬停按钮的命中目标。
 #[derive(Debug, Clone)]
 pub(crate) struct SourceTargetHit {
     pub(crate) version: Option<preview::markdown::MarkdownVersion>,
@@ -288,6 +288,7 @@ pub(crate) struct SourceTargetHit {
 pub(crate) enum SourceButtonKind {
     Zoom,
     ToggleSource,
+    Split,
     Copy,
     Close,
 }

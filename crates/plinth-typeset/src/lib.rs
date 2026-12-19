@@ -38,6 +38,11 @@ pub enum ImageStatus {
 pub trait ImageMetrics {
     /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
     fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+
+    /// Wiki 短文件名按原路径查找失败后，可复用本文中唯一匹配的本地图片。
+    fn wiki_image_fallback(&self, _name: &str) -> Option<&Path> {
+        None
+    }
 }
 
 impl ImageMetrics for () {

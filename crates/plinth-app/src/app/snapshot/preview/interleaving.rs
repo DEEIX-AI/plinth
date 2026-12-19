@@ -7,20 +7,92 @@ fn center(r: Rect) -> (f32, f32) {
     (r.x + r.w / 2.0, r.y + r.h / 2.0)
 }
 
+fn first_task(app: &App) -> (f32, f32) {
+    center(
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::TASK))
+            .unwrap()
+            .0,
+    )
+}
+
+#[test]
+fn task_undo_keeps_the_same_row_in_the_viewport() {
+    let prefix = "上方正文\n\n".repeat(40);
+    let text = format!("{prefix}- [ ] 待办\n\n{}", "下方正文\n\n".repeat(40));
+    let (mut app, dir) = live_doc("md-task-undo-view", &text);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let top = laid.top(laid.block_at_source(prefix.len() + 2).unwrap());
+    app.scroll_markdown_to(top - app.preview.markdown.area.h / 2.0);
+    settle(&mut app);
+    let before = app.preview.markdown.scroll();
+    assert!(before > 0.0 && before < app.preview.markdown.max_scroll());
+    let at = first_task(&app);
+    for repaint in [false, true] {
+        super::click(&mut app, at);
+        assert_eq!(doc_text(&app), text.replacen("[ ]", "[x]", 1));
+        if repaint {
+            settle(&mut app);
+        }
+        app.run(Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), text);
+        assert!(
+            (app.preview.markdown.scroll() - before).abs() <= 1.0,
+            "scroll {before} -> {}",
+            app.preview.markdown.scroll()
+        );
+        assert!((first_task(&app).1 - at.1).abs() <= 1.0);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wiki_image_uses_only_an_unambiguous_local_reference_in_this_document() {
+    let dir = sample_folder("md-wiki-image");
+    let path = dir.join("images.md");
+    let name = "attack-rate-heatmap.png";
+    let png = plinth_editor::paste::encode_png(40, 20, &[100; 40 * 20 * 4]).unwrap();
+    for folder in ["images", "other"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join(name), &png).unwrap();
+    }
+    let source = format!(
+        "![[{name}|300]]\n\n![热力图](./images/{name})\n\n![](images/{name})\n\n![标准缺图]({name})\n\n![[缺图.png|别名]]\n"
+    );
+    std::fs::write(&path, &source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let shown = app.preview.markdown.full_text().unwrap();
+    assert!(
+        shown.contains("标准缺图") && shown.contains("缺图.png") && shown.contains("别名"),
+        "{shown:?}"
+    );
+    assert_eq!(app.hits.markdown_images.len(), 3, "{shown:?}");
+    let rect = app.hits.markdown_images[0].rect;
+    assert_eq!((rect.w, rect.h), (300.0, 150.0));
+    // 仅在文末新增同名引用，原先命中的首块也必须重新判定。
+    app.editor.active_mut().unwrap().selection =
+        plinth_core::Selection::point(source.chars().count());
+    app.run(Command::Paste(format!("\n![](other/{name})\n")));
+    settle(&mut app);
+    let shown = app.preview.markdown.full_text().unwrap();
+    assert!(shown.contains(name) && !shown.contains("300"), "{shown:?}");
+    assert!(app.hits.markdown_images.iter().all(|i| i.rect.w < 300.0));
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_images[0].rect.w, 300.0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn task_hit_cannot_toggle_a_new_task_at_the_same_offset() {
     let (mut app, dir) = live_doc("md-late-task", "- [ ] 旧任务\n");
-    let first_box = |app: &App| {
-        center(
-            app.hits
-                .markdown_links
-                .iter()
-                .find(|(_, url)| url.starts_with(crate::app::preview::markdown::laid::TASK))
-                .unwrap()
-                .0,
-        )
-    };
-    let old = first_box(&app);
+    let old = first_task(&app);
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
     app.run(Command::Paste("- [ ] 新任务\n".into()));
     // 解析已经追平，命中区尚未重绘，两项恰好都在字节 2 有合法复选框。
@@ -28,7 +100,7 @@ fn task_hit_cannot_toggle_a_new_task_at_the_same_offset() {
     super::click(&mut app, old);
     assert_eq!(doc_text(&app), "- [ ] 新任务\n- [ ] 旧任务\n");
     settle(&mut app);
-    let current = first_box(&app);
+    let current = first_task(&app);
     super::click(&mut app, current);
     assert_eq!(doc_text(&app), "- [x] 新任务\n- [ ] 旧任务\n");
     std::fs::remove_dir_all(dir).unwrap();
@@ -78,6 +150,43 @@ fn link_release_after_scrolling_cannot_open_a_different_url() {
     assert_eq!(app.editor.active().unwrap().id, id);
     super::click(&mut app, (x, y));
     assert_ne!(app.editor.active().unwrap().id, id);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wiki_image_menu_writes_column_pixels_and_keeps_the_local_match() {
+    use crate::app::input::context_menu::MenuCommand;
+    let dir = sample_folder("md-wiki-image-resize");
+    std::fs::create_dir_all(dir.join("images")).unwrap();
+    let png = plinth_editor::paste::encode_png(80, 40, &[90; 80 * 40 * 4]).unwrap();
+    std::fs::write(dir.join("images/heat.png"), png).unwrap();
+    let path = dir.join("images.md");
+    let source = "![[heat.png|热力图|300x100]]\n\n![原图](images/heat.png)\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.markdown_content_width = Some(501);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_images[0].rect.w, 300.0);
+    for (percent, px) in [(25, 125), (50, 251), (75, 376), (100, 501), (0, 80)] {
+        let at = center(app.hits.markdown_images[0].rect);
+        right_click(&mut app, at);
+        app.run_menu_command(MenuCommand::ImageWidth(percent));
+        settle(&mut app);
+        let suffix = if percent == 0 {
+            String::new()
+        } else {
+            format!("|{px}")
+        };
+        assert_eq!(doc_text(&app), source.replace("|300x100", &suffix));
+        assert_eq!(app.hits.markdown_images[0].block, 0);
+        assert_eq!(app.hits.markdown_images[0].rect.w, px as f32);
+        app.run(Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.hits.markdown_images[0].rect.h, 100.0);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -310,6 +419,95 @@ fn left_across_an_image_after_typing_to_its_right_skips_the_whole_image() {
     assert_eq!(
         with_caret(&app),
         format!("~~~md\n围栏内容示例\n~~~\n\n|{image}{commit} 尾")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tall_image_scroll_and_lightbox_use_original_pixels_in_bounded_regions() {
+    use crate::app::preview::markdown::{ImageSlot, ViewerContent};
+    let dir = sample_folder("md-tall-region");
+    let path = dir.join("tall.png");
+    let doc = dir.join("README.md");
+    let (width, height) = (144, 10000);
+    let data: Vec<_> = (0..height)
+        .flat_map(|y| [if y % 2 == 0 { 255 } else { 0 }, 0, 0, 255].repeat(width))
+        .collect();
+    std::fs::write(
+        &path,
+        plinth_editor::paste::encode_png(width, height, &data).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(&doc, "![长图](tall.png)\n").unwrap();
+    let mut app = app_with(&doc, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let path = plinth_editor::canonical_path(&path);
+    let check = |app: &App| {
+        let Some(ImageSlot::Ready {
+            pixels, regions, ..
+        }) = app.preview.markdown.images.get(&path)
+        else {
+            panic!("image not loaded")
+        };
+        assert!(pixels.is_empty());
+        assert!(regions.len() <= 2);
+        let r = &regions[0];
+        assert!(r.pixels.height < r.size.1 / 2);
+        assert!(r.pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[0] == 255));
+        assert!(r.pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[0] == 0));
+        r.origin.1
+    };
+    assert_eq!(check(&app), 0);
+    app.preview.markdown.set_scroll(4200.0);
+    settle(&mut app);
+    assert!(check(&app) > 0);
+    app.open_image_view(app.hits.markdown_images[0]);
+    paint(&mut app);
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    assert!(view.fit < 0.1);
+    let from = view.fit;
+    app.zoom_diagram(1.25, None);
+    assert!((app.preview.markdown.diagram.as_ref().unwrap().scale() - from * 1.25).abs() < 0.001);
+    app.preview.markdown.diagram.as_mut().unwrap().zoom = Some(1.0);
+    app.wait_for_images();
+    let ViewerContent::Image(img) = &app.preview.markdown.diagram.as_ref().unwrap().content else {
+        panic!("missing lightbox")
+    };
+    let detail = img.rendered.as_ref().unwrap();
+    assert!(detail.origin.1 > 0 && detail.pixels.height < detail.size.1 / 2);
+    assert!(
+        detail
+            .pixels
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] == 255)
+    );
+    // 超出原图分辨率后继续放大仍用同一块原像素。
+    let bounds = (
+        detail.origin,
+        detail.size,
+        detail.pixels.width,
+        detail.pixels.height,
+    );
+    assert_eq!(detail.size, (width as u32, height as u32));
+    app.zoom_diagram(2.0, None);
+    app.wait_for_images();
+    let ViewerContent::Image(img) = &app.preview.markdown.diagram.as_ref().unwrap().content else {
+        panic!("missing lightbox")
+    };
+    let zoomed = img.rendered.as_ref().unwrap();
+    assert_eq!(
+        (
+            zoomed.origin,
+            zoomed.size,
+            zoomed.pixels.width,
+            zoomed.pixels.height
+        ),
+        bounds
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

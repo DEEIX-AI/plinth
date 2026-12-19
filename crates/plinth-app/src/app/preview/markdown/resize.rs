@@ -1,5 +1,5 @@
 //! Markdown 预览中的图片基础定位与右键菜单「图片大小」。
-//! 旧版底部操作胶囊、右上角删除按钮与右侧拖拽调宽把手已由顶部源码抽屉统一替代。
+//! 旧版底部操作胶囊、右上角删除按钮与右侧拖拽调宽把手已由源码抽屉统一替代。
 
 use plinth_preview::markdown::resize::{self, Width};
 use plinth_render::Rect;
@@ -80,7 +80,10 @@ impl App {
             return false;
         };
         let text = std::borrow::Cow::<str>::from(text);
-        let Some((range, new)) = resize::resize(&text, width, standalone) else {
+        let column = self.markdown_column(self.preview.markdown.area);
+        let Some((range, new)) =
+            resize::resize_in_column(&text, width, standalone, Some(column.width))
+        else {
             return false;
         };
         self.apply_image_source_patch((start + range.start)..(start + range.end), new)

@@ -162,6 +162,11 @@
 | M-9.5 | 三个固定种子各连续编辑 192 步，每 7 步尝试绘制，每 32 步等待追平 | 组字不写入，选区合法。按当前选项与完整解析逐字段比较。排空撤销还原原文，重做逐步恢复各组内容 | [连续编辑](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
 | M-9.6 | 跨 CRLF、多字节字符、组合字符及多光标编辑后回放字节记录 | 单光标的替换范围能重建每版原文，多光标及撤销重做按实际修改顺序映射 | [编辑记录](../../crates/plinth-editor/src/document/editing/cursors/tests.rs) |
 | M-9.7 | 在万行文档末尾、尚无语法树时调用中文录入规则 | 普通输入不触发前缀扫描，可能自动配对的输入仍检查围栏 | [扫描计数](../../crates/plinth-richtext/src/context.rs) |
+| M-9.8 | 长截图滚动至中段后打开灯箱并缩放 | 正文和灯箱仅缓存可见区域及滚动余量，保留原图细节，初始适应窗口可低于 10% | [长图预览](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
+| M-9.9 | 在视口内和底部展开 Mermaid、块公式或图片源码，再手动分栏 | 源码位于预览下方。插入点可见时预览上沿不动，出界时仅滚到可见。分栏保留插入点，Esc 可返回预览 | [源码抽屉](../../crates/plinth-app/src/app/snapshot/preview/source_drawer.rs) |
+| M-9.10 | 在含同名相对路径的文档打开 Wiki 短名图片，再增删同名引用 | 优先使用原路径。仅复用本文唯一同名本地图片，重名或缺图时显示文件名和可选别名，尺寸不进入提示 | [图片定位](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
+| M-9.11 | 勾选长文中部任务，立即撤销或等重绘后撤销 | 文本还原，滚动位置与复选框纵坐标偏差均不超过 1 个逻辑像素 | [任务撤销](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
+| M-9.12 | 用右键菜单调整 Wiki 图片宽度、恢复原始大小再撤销 | 比例按当前正文栏宽度四舍五入为逻辑像素。保留短名、别名和同名匹配，恢复原始大小只去掉尺寸，撤销还原原文 | [Wiki 图片尺寸](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
 
 在仓库根目录运行 `scripts/check-markdown-editor.sh --quick` 可重放 M-9、源码抽屉及原有组合测试。
 不带参数时检查六个相关 crate 的格式、测试和 Clippy，包括应用层已有的离屏滚动与完整重绘对比。

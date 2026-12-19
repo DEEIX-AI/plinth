@@ -203,8 +203,16 @@ impl Cx<'_, '_> {
             Some(dark) if self.dark => dark,
             _ => &image.url,
         };
-        let path = (self.image_path)(url)?;
-        let (width, height) = match self.images.image_status(&path) {
+        let mut path = (self.image_path)(url)?;
+        let mut status = self.images.image_status(&path);
+        if image.wiki
+            && matches!(status, Some(ImageStatus::Failed))
+            && let Some(other) = self.images.wiki_image_fallback(url)
+        {
+            path = other.to_owned();
+            status = self.images.image_status(&path);
+        }
+        let (width, height) = match status {
             Some(ImageStatus::Ready {
                 width,
                 height,
@@ -388,17 +396,26 @@ impl Cx<'_, '_> {
                                 space: false,
                                 source: None,
                             });
+                            // 短名定位失败时保留路径和可选别名，尺寸不参与占位文案。
+                            let alt = if image.wiki
+                                && image.alt != image.url
+                                && !image.alt.is_empty()
+                            {
+                                std::borrow::Cow::Owned(format!("{} ({})", image.url, image.alt))
+                            } else if image.wiki {
+                                std::borrow::Cow::Borrowed(image.url.as_str())
+                            } else if self.missing_image.is_none() && image.alt.is_empty() {
+                                std::borrow::Cow::Borrowed(plinth_i18n::t!(
+                                    "preview-markdown-image-alt"
+                                ))
+                            } else {
+                                std::borrow::Cow::Borrowed(image.alt.as_str())
+                            };
                             if let Some(label) = self.missing_image {
-                                for c in label.chars().chain((!image.alt.is_empty()).then_some(' '))
-                                {
+                                for c in label.chars().chain((!alt.is_empty()).then_some(' ')) {
                                     self.push_char(&mut atoms, c, broken_run, broken_st, source);
                                 }
                             }
-                            let alt = if self.missing_image.is_none() && image.alt.is_empty() {
-                                plinth_i18n::t!("preview-markdown-image-alt")
-                            } else {
-                                &image.alt
-                            };
                             for c in alt.chars() {
                                 self.push_char(&mut atoms, c, broken_run, broken_st, source);
                             }

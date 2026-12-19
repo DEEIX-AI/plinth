@@ -193,6 +193,10 @@ fn div255(x: u32) -> u32 {
     rounded.wrapping_add(rounded >> 8) >> 8
 }
 
+fn opaque_row(pixels: &[[u8; 4]]) -> bool {
+    pixels.iter().fold(255, |alpha, p| alpha & p[3]) == 255
+}
+
 /// 返回按覆盖率 `cov`（0 至 255）把 `src` 按预乘 `source-over` 叠加到 `dst` 上得到的像素。
 ///
 /// `src` 是非预乘的 `0xAARRGGBB`，`dst` 是预乘的 `0xAARRGGBB`（`dst` 不透明时结果仍为不透明）。
@@ -936,11 +940,16 @@ impl Canvas<'_> {
         for y in v.y0..v.y1 {
             let src = ((y - area.y0) as usize * w + (v.x0 - area.x0) as usize) * 4;
 
-            for (p, rgba) in self
-                .row(y, v)
-                .iter_mut()
-                .zip(data[src..src + cols * 4].as_chunks::<4>().0)
-            {
+            let line = data[src..src + cols * 4].as_chunks::<4>().0;
+            let out = self.row(y, v);
+            // 大幅截图大多不透明。按行判断，整行可直接转通道顺序，避免逐像素混合。
+            if opacity == 255 && cols >= 64 && opaque_row(line) {
+                for (p, &[r, g, b, _]) in out.iter_mut().zip(line) {
+                    *p = u32::from_le_bytes([b, g, r, 255]);
+                }
+                continue;
+            }
+            for (p, rgba) in out.iter_mut().zip(line) {
                 let [r, g, b, a] = rgba.map(u32::from);
                 *p = blend(*p, (a << 24) | (r << 16) | (g << 8) | b, opacity);
             }
@@ -979,15 +988,22 @@ impl Canvas<'_> {
                 )
             };
             let xs: Vec<_> = (v.x0..v.x1).map(|x| axis(x, area.x0, width, w)).collect();
-            let pixel = |x: usize, y: usize| &data[4 * (y * width + x)..][..4];
+            let pixels = data.as_chunks::<4>().0;
+            let pixel = |x: usize, y: usize| &pixels[y * width + x];
             for y in v.y0..v.y1 {
                 let (t, b, dy) = axis(y, area.y0, height, h);
                 for (out, &(l, r, dx)) in self.row(y, v).iter_mut().zip(&xs) {
+                    let (tl, tr, bl, br) = (pixel(l, t), pixel(r, t), pixel(l, b), pixel(r, b));
+                    // 大片同色背景的四个采样点相同时，双线性插值仍是原色。
+                    if opacity == 255 && tl[3] == 255 && tl == tr && tl == bl && tl == br {
+                        *out = u32::from_le_bytes([tl[2], tl[1], tl[0], 255]);
+                        continue;
+                    }
                     let samples = [
-                        (pixel(l, t), (1.0 - dx) * (1.0 - dy)),
-                        (pixel(r, t), dx * (1.0 - dy)),
-                        (pixel(l, b), (1.0 - dx) * dy),
-                        (pixel(r, b), dx * dy),
+                        (tl, (1.0 - dx) * (1.0 - dy)),
+                        (tr, dx * (1.0 - dy)),
+                        (bl, (1.0 - dx) * dy),
+                        (br, dx * dy),
                     ];
                     let mut rgb = [0.0; 3];
                     let mut opacity_sum = 0.0;
@@ -1012,9 +1028,31 @@ impl Canvas<'_> {
         // 时，位于源像素边界上的目标像素会取到前一个源像素，与竖直方向的整数除法不一致。
         let step = ((width as u64) << 32).div_ceil(w as u64);
         let first = (v.x0 - area.x0) as u64 * step;
+        // 只检查实际取样的列，避免放大横图时扫过整张原图的宽度。
+        let left = ((first >> 32) as usize).min(width - 1);
+        let right = (((first + (v.width() - 1) as u64 * step) >> 32) as usize).min(width - 1) + 1;
+        let mut previous_opaque = None;
         for y in v.y0..v.y1 {
             let row = ((y - area.y0) as usize * height / h).min(height - 1);
+            // 最近邻放大的连续目标行若来自同一不透明源行，直接复用已转换的像素。
+            if previous_opaque == Some(row) {
+                let to = (y as usize - self.top) * self.stride + v.x0 as usize;
+                let from = to - self.stride;
+                self.px.copy_within(from..from + v.width(), to);
+                continue;
+            }
             let line = &data[row * width * 4..(row + 1) * width * 4];
+            let pixels = line.as_chunks::<4>().0;
+            if opacity == 255 && v.width() >= 64 && opaque_row(&pixels[left..right]) {
+                previous_opaque = Some(row);
+                let mut at = first;
+                for p in self.row(y, v) {
+                    let [r, g, b, _] = pixels[((at >> 32) as usize).min(width - 1)];
+                    *p = u32::from_le_bytes([b, g, r, 255]);
+                    at += step;
+                }
+                continue;
+            }
             let mut at = first;
             for p in self.row(y, v) {
                 let x = ((at >> 32) as usize).min(width - 1) * 4;

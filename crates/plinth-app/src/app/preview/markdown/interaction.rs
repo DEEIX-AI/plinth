@@ -68,6 +68,21 @@ impl App {
     /// ⌘↑ / ⌘↓ 滚动到开头、末尾；Esc 清除选区。分栏时在预览上输入、回车、删除：焦点回到
     /// 左侧的文字，按普通编辑处理。可编辑的预览中按键作用于文档，见 [`App::live_key`]。
     pub(in crate::app) fn markdown_key(&mut self, key: &Key, cmd: bool) -> bool {
+        // 分栏没有常驻模式切换器。先让查找框、选区等原有交互处理 Esc。
+        if *key == Key::Named(NamedKey::Escape)
+            && !cmd
+            && !self.bars.find.open
+            && self.preview.markdown.selection.is_none()
+            && self.editor.active().is_some_and(|doc| {
+                doc.preview_kind() == Some(PreviewKind::Markdown)
+                    && doc.preview_mode() == PreviewMode::Split
+                    && doc.selection.is_empty()
+                    && doc.extra_selections().is_empty()
+            })
+        {
+            self.set_preview_mode(PreviewMode::Preview);
+            return true;
+        }
         let Some(area) = self.markdown_shown_area() else {
             return false;
         };

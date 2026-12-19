@@ -30,9 +30,9 @@ mod book;
 mod decorations;
 mod images;
 pub(crate) mod table_drag_fx;
-pub(crate) use images::image_path;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
+pub(crate) use images::{ImageTarget, image_path};
 mod interaction;
 pub(crate) mod laid;
 pub(crate) mod links;
@@ -64,10 +64,10 @@ pub(crate) use laid::{Fading, LiveLeaf, Moves};
 use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
-    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
-    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
-    image_stage, reveal_thumb_scroll, thumb_max_scroll,
+    DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, ViewerContent,
+    build_thumbnail_from_picture, build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll,
+    thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
@@ -172,11 +172,11 @@ pub(crate) struct MarkdownPreview {
     pub(crate) copied_code: Option<(usize, web_time::Instant)>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
-    /// 当前打开的顶部源码抽屉（锚定到文档 UTF-8 字节范围）。
+    /// 当前打开的源码抽屉（锚定到文档 UTF-8 字节范围）。
     pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
     /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
     pub(crate) source_hover: Option<std::ops::Range<usize>>,
-    /// 开关顶部源码抽屉后跳过一帧光标跟随与视口锚定，避免页面跳动。
+    /// 开关源码抽屉后跳过一帧旧光标锚定，下方源码只在插入点出界时滚动。
     pub(crate) suppress_caret_scroll_once: bool,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
     pub(crate) table_hover: Option<TableHover>,

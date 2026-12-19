@@ -25,7 +25,7 @@ pub(crate) const MIN_ZOOM: f32 = 0.25;
 ///
 /// 取自调参：倍数为 4 时图中的字号约 56 逻辑像素，单个节点已接近查看区域的宽度。
 pub(crate) const MAX_ZOOM: f32 = 4.0;
-/// 图片灯箱缩放倍数的下限与上限。
+/// 图片很长时允许缩到适应窗口的比例，其余图片可缩至 10%。
 pub(crate) const IMAGE_MIN_ZOOM: f32 = 0.1;
 pub(crate) const IMAGE_MAX_ZOOM: f32 = 8.0;
 /// 放大、缩小按钮（以及 `+`、`-` 键）每次缩放的倍数：连按 3 次约为 2 倍。
@@ -165,7 +165,7 @@ pub(crate) struct ImageLightbox {
     /// 原图物理像素宽高，供底部信息条展示。
     pub(crate) pixel_size: (u32, u32),
     /// 按当前显示大小光栅化/缩小后的缓存（像素宽、高、RGBA 缓冲）。
-    pub(crate) rendered: Option<(u32, u32, Arc<Pixels>)>,
+    pub(crate) rendered: Option<crate::app::preview::images::Raster>,
     /// 上一帧图片主体在窗口中的范围，用于点击背景关闭和指针命中。
     pub(crate) shown_rect: Rect,
     /// 底部缩略图缓存，按图片路径索引。
@@ -571,7 +571,7 @@ impl App {
         };
         let (min_zoom, max_zoom) = match view.content {
             ViewerContent::Mermaid { .. } => (MIN_ZOOM, MAX_ZOOM),
-            ViewerContent::Image(_) => (IMAGE_MIN_ZOOM, IMAGE_MAX_ZOOM),
+            ViewerContent::Image(_) => (IMAGE_MIN_ZOOM.min(view.fit), IMAGE_MAX_ZOOM),
         };
         let from = view.scale();
         let to = (from * factor).clamp(min_zoom, max_zoom);

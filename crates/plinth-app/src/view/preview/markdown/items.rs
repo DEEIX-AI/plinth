@@ -1,6 +1,6 @@
 //! Markdown 预览可见顶层块与各 `Item`（文字、控件、链接、勾选框、图形、表格、代码块）的绘制与命中收集。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl, RowAction};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
@@ -9,8 +9,9 @@ use plinth_typeset::{Item, Span};
 
 use crate::app::hits::Hits;
 use crate::app::preview::markdown::resize::ImageAt;
-use crate::app::preview::markdown::{BlockMotion, MarkdownPreview};
+use crate::app::preview::markdown::{BlockMotion, ImageTarget, MarkdownPreview};
 use crate::theme::Palette;
+use crate::view::editor::Placed;
 
 use super::decorations::{
     draw_decoration_gaps, draw_dimmed_directional, draw_dimmed_text_slices, draw_mark_overlay,
@@ -30,7 +31,42 @@ pub(super) struct TableBarEntry {
     pub(super) max: f32,
     pub(super) content_left: f32,
 }
-pub(super) type WantedImage = (PathBuf, (u32, u32));
+pub(super) type WantedImage = (PathBuf, ImageTarget);
+
+/// 正文和拖动浮层都从同一份缓存取图。只有正文收集缺失区域并提交后台任务。
+pub(super) fn draw_cached_image(
+    frame: &mut Frame<'_>,
+    md: &MarkdownPreview,
+    path: &Path,
+    rect: Rect,
+    clip: Rect,
+    paint: bool,
+) -> (bool, Option<ImageTarget>) {
+    let placed = Placed::new(rect, frame.scale(), clip);
+    let size = placed.size;
+    if !ImageTarget::needs_region(size) {
+        let Some(px) = md.images.pixels_for(path, size) else {
+            return (false, Some(ImageTarget::whole(size)));
+        };
+        if paint {
+            frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, clip);
+        }
+        return (true, None);
+    }
+    let Some(seen) = placed.seen() else {
+        return (false, None);
+    };
+    let (regions, base) = md.images.regions_for(path);
+    let sharp = regions.iter().find(|r| r.covers(size, seen));
+    let missing = sharp.is_none().then(|| ImageTarget {
+        size,
+        region: Some(placed.padded(seen)),
+    });
+    if paint {
+        placed.draw_region(frame, sharp.or_else(|| regions.first()), base);
+    }
+    (!regions.is_empty() || base.is_some(), missing)
+}
 
 pub(super) struct BlockDrawCtx<'a> {
     pub(super) palette: &'a Palette,
@@ -359,33 +395,21 @@ pub(super) fn draw_blocks(
                             editable: spot.is_some() && ctx.live,
                         };
                         hits.markdown_images.push(image);
-                        let scale = frame.scale();
-                        let size = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
-                        let drawn = md.images.pixels_for(path, size);
-                        match drawn {
-                            Some(px) => {
-                                if block_in_damage && frame.intersects_damage(r) {
-                                    frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area);
-                                }
-                            }
-                            None => {
-                                wanted.push((path.clone(), size));
-                                if block_in_damage
-                                    && frame.intersects_damage(r)
-                                    && r.w >= 2.0
-                                    && r.h >= 2.0
-                                {
-                                    let placeholder = p
-                                        .text_muted
-                                        .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });
-                                    frame.rect_clipped(
-                                        r,
-                                        placeholder,
-                                        6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
-                                        area,
-                                    );
-                                }
-                            }
+                        let paint = block_in_damage && frame.intersects_damage(r);
+                        let (ready, missing) = draw_cached_image(frame, md, path, r, area, paint);
+                        if let Some(target) = missing {
+                            wanted.push((path.clone(), target));
+                        }
+                        if !ready && paint && r.w >= 2.0 && r.h >= 2.0 {
+                            let placeholder = p
+                                .text_muted
+                                .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });
+                            frame.rect_clipped(
+                                r,
+                                placeholder,
+                                6.0_f32.min(r.w * 0.5).min(r.h * 0.5),
+                                area,
+                            );
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。

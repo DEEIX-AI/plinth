@@ -1,4 +1,4 @@
-//! 顶部源码抽屉与悬停按钮综合测试：覆盖全部 8 类目标、普通引用排除、实时编辑同步与键盘跳过。
+//! 源码抽屉与悬停按钮综合测试：覆盖全部 8 类目标、普通引用排除、实时编辑同步与键盘跳过。
 
 use super::*;
 use crate::app::hits::{SourceButtonKind, SourceTargetHit};
@@ -77,7 +77,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         caret_before_math
     );
 
-    // 悬停并点击 [</>]：验证 Math、Mermaid、Callout、Table、Details、Html 均可打开顶部抽屉并按 Esc / [×] 关闭。
+    // 悬停并点击 [</>]：验证 Math、Mermaid、Callout、Table、Details、Html 均可打开抽屉并按 Esc / [×] 关闭。
     for kind in [
         SourceBlockKind::Math,
         SourceBlockKind::Mermaid,
@@ -118,10 +118,31 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         );
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let drawer_block = laid.block_at(target.block).unwrap();
-        assert!(
-            drawer_block.preview_split().is_some(),
-            "open drawer for {kind:?} must render live preview below source box"
-        );
+        let (_, preview_y) = drawer_block.preview_split().unwrap();
+        if matches!(kind, SourceBlockKind::Math | SourceBlockKind::Mermaid) {
+            assert_eq!(preview_y, 0.0);
+            let open = app
+                .hits
+                .markdown_source_targets
+                .iter()
+                .find(|t| t.drawer_open)
+                .unwrap();
+            let preview = open.preview_rect.unwrap();
+            assert!(open.rect.y >= preview.bottom());
+            assert!(
+                (preview.y - target.rect.y).abs() <= 1.0,
+                "{kind:?}: {:?} -> {preview:?}",
+                target.rect
+            );
+        } else {
+            assert!(preview_y > 0.0);
+            assert!(
+                !app.hits
+                    .markdown_source_buttons
+                    .iter()
+                    .any(|b| b.button == SourceButtonKind::Split)
+            );
+        }
         // 抽屉内实时编辑后仍保持展开态并同步更新预览。
         if kind == SourceBlockKind::Math {
             app.run(plinth_editor::Command::Insert("+ 1 ".to_owned()));
@@ -189,6 +210,79 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_below_preview_scrolls_only_to_the_caret_and_splits_on_request() {
+    let prefix = "前文\n\n".repeat(40);
+    let source = format!("{prefix}$$\nx+y\n$$\n\n{}", "后文\n\n".repeat(40));
+    let (mut app, dir) = live_doc("md-drawer-split", &source);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let top = laid.top(laid.block_at_source(prefix.len() + 3).unwrap());
+    app.scroll_markdown_to(top - app.preview.markdown.area.h + 55.0);
+    settle(&mut app);
+    let before = app.preview.markdown.scroll();
+    let math = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &math);
+    let caret = app.live_caret_source().unwrap();
+    let md = &app.preview.markdown;
+    let (_, y, h) = md
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(caret)
+        .unwrap();
+    assert!(md.scroll() > before);
+    assert!((md.scroll() - (y + h - md.area.h)).abs() <= 1.0);
+    // 把工具栏滚进可见区后手动分栏，源码编辑器应定位到同一个插入点。
+    app.scroll_markdown_to(top - 40.0);
+    settle(&mut app);
+    let split = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Split)
+        .unwrap()
+        .clone();
+    let head = app.editor.active().unwrap().selection.head;
+    super::click(&mut app, center(split.rect));
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.preview_mode(), PreviewMode::Split);
+    assert_eq!(doc.selection.head, head);
+    assert!(doc.scroll_line > 0.0 && doc.scroll_line <= doc.text().line_of(head) as f64);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.markdown_live());
+    assert!(app.preview.markdown.source_drawer.is_none());
+    app.run_source_button(split);
+    assert!(app.markdown_live());
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_a_single_tall_image_does_not_follow_the_old_drawer_to_the_bottom() {
+    let dir = sample_folder("md-drawer-tall-image");
+    let png = plinth_editor::paste::encode_png(2, 8, &[80; 2 * 8 * 4]).unwrap();
+    std::fs::write(dir.join("tall.png"), png).unwrap();
+    let path = dir.join("image.md");
+    std::fs::write(&path, "![[tall.png|300]]").unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let image = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &image);
+    assert_eq!(app.live_caret_source(), Some(3));
+    let before = app.preview.markdown.scroll();
+    assert!(before > 0.0);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.virtual_tail_active());
+    assert!((app.preview.markdown.scroll() - before).abs() <= 1.0);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -380,12 +474,19 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     hover_and_click_source(&mut app, &mixed_img);
     let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let mixed_block = laid.block_at(mixed_img.block).unwrap();
+    let open = mixed_block
+        .source_targets()
+        .iter()
+        .find(|t| t.drawer_open)
+        .unwrap();
+    assert!(open.rect.y >= open.preview_rect.unwrap().bottom());
+    assert_eq!(mixed_block.preview_split().unwrap().1, 0.0);
     assert!(mixed_block.text().contains("前文"));
     assert!(mixed_block.text().contains("后文"));
     app.close_source_drawer();
     settle(&mut app);
 
-    // 5. Mermaid 展开抽屉时，悬停下方预览图应显示 [放大预览] 并可打开 DiagramView。
+    // 5. Mermaid 展开抽屉时，悬停上方预览图应显示 [放大预览] 并可打开 DiagramView。
     let mermaid = find_target(&app, SourceBlockKind::Mermaid);
     let y = (app.preview.markdown.scroll() + mermaid.rect.y - app.preview.markdown.area.y - 40.0)
         .max(0.0);

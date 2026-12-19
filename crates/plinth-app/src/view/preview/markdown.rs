@@ -10,6 +10,7 @@ use plinth_i18n::t;
 use plinth_render::{Color, FontKind, Frame, Rect};
 use plinth_typeset::Item;
 
+use crate::app::preview::markdown::ImageTarget;
 #[allow(unused_imports)]
 use crate::app::preview::markdown::TableBar;
 use crate::app::preview::markdown::properties::popup::PropertyInput;
@@ -49,27 +50,31 @@ pub(super) type Point = (f32, f32, f32);
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
 
-/// 仅更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
-pub(crate) fn layout_for_navigation(app: &mut App, frame: &mut Frame<'_>) {
-    let md = &app.preview.markdown;
-    let Some(parsed) = md.session.parsed.clone() else {
-        return;
-    };
-    let area = md.area;
-    let scroll = md.scroll().min(md.max_scroll());
-    app.sync_markdown_decorations();
-    let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
-        app,
-        frame,
-        area,
-        &parsed,
-        scroll,
-        app.active_block_selection().is_some(),
-    );
-    if !app.preview.markdown.suppress_caret_scroll_once {
-        app.keep_markdown_caret_still(still, &laid);
+impl App {
+    /// 在离屏画布上只更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
+    pub(crate) fn layout_markdown_for_navigation(&mut self, measure: &mut plinth_render::Renderer) {
+        let md = &self.preview.markdown;
+        let Some(parsed) = md.session.parsed.clone() else {
+            return;
+        };
+        let area = md.area;
+        let scroll = md.scroll().min(md.max_scroll());
+        measure.draw(|frame| {
+            self.sync_markdown_decorations();
+            let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+                self,
+                frame,
+                area,
+                &parsed,
+                scroll,
+                self.active_block_selection().is_some(),
+            );
+            if !self.preview.markdown.suppress_caret_scroll_once {
+                self.keep_markdown_caret_still(still, &laid);
+            }
+            self.preview.markdown.session.mount_view(laid);
+        });
     }
-    app.preview.markdown.session.mount_view(laid);
 }
 
 /// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
@@ -113,9 +118,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.keep_markdown_caret_still(still, &laid);
     }
     app.preview.markdown.session.mount_view(laid);
-    if !suppress_scroll {
-        app.follow_live_caret();
-    }
+    app.follow_live_caret(suppress_scroll);
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
     if split {
@@ -306,8 +309,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .markdown
         .images
         .set_visible_missing(visible_missing);
-    for (path, size) in &drawn.wanted {
-        app.request_markdown_pixels(path, *size);
+    for (path, target) in &drawn.wanted {
+        app.request_markdown_pixels(path, *target);
     }
     let mut active_images = drawn.images;
     for (path, size) in prefetch_targets {
@@ -317,7 +320,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let already_wanted = drawn
             .wanted
             .iter()
-            .any(|(wanted_path, wanted_size)| wanted_path == &path && *wanted_size == size);
+            .any(|(wanted_path, wanted_size)| wanted_path == &path && wanted_size.size == size);
         if !already_wanted
             && app
                 .preview
@@ -327,7 +330,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 .is_none()
         {
             all_missing.push(path.clone());
-            app.request_markdown_pixels(&path, size);
+            app.request_markdown_pixels(&path, ImageTarget::whole(size));
         }
     }
     app.release_markdown_images(&active_images, &all_missing);
@@ -385,7 +388,10 @@ fn collect_image_targets_in_band(
                     (rect.w * scale).round() as u32,
                     (rect.h * scale).round() as u32,
                 );
-                targets.push((path.clone(), size));
+                // 大图由可见块提交局部请求，首帧预热和预取都不能分配整张长图。
+                if !ImageTarget::needs_region(size) {
+                    targets.push((path.clone(), size));
+                }
             }
         }
     }

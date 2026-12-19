@@ -72,6 +72,7 @@ preview-markdown-download-failed = Download failed
 preview-image-preview = Preview image
 preview-source-show = Source
 preview-source-hide = Hide source
+preview-source-split = Edit in split view (Esc to return to preview)
 preview-source-copy = Copy source
 
 ## Markdown table toolbar

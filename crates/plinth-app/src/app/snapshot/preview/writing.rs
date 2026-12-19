@@ -511,7 +511,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     super::click(&mut app, backdrop);
     assert!(app.preview.markdown.diagram.is_none());
 
-    // 4. 点击右上角 [</>] 在图片上方打开源码抽屉，右上角显示 [复制] 和 [×]，点击 [×] 关闭。
+    // 4. 点击右上角 [</>] 在图片下方打开源码抽屉，右上角显示 [分栏]、[复制] 和 [×]，点击 [×] 关闭。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
     paint(&mut app);
     let src_btn = app
@@ -542,7 +542,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         .rect;
     super::click(&mut app, center(copy_btn));
     assert_eq!(app.clipboard.copied.as_deref(), Some("![主图](first.png)"));
-    // 展开抽屉时，悬停下方图片预览仍应显示 [放大预览] 按钮。
+    // 展开抽屉时，悬停上方图片预览仍应显示 [放大预览] 按钮。
     let open_img = app
         .hits
         .markdown_source_targets
@@ -552,6 +552,8 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     let preview_rect = open_img
         .preview_rect
         .expect("展开态图片目标应记录 preview_rect");
+    assert!((preview_rect.y - first.rect.y).abs() <= 1.0);
+    assert!(open_img.rect.y >= preview_rect.bottom());
     app.on_mouse_move(preview_rect.x + 16.0, preview_rect.y + 16.0);
     paint(&mut app);
     assert!(
@@ -559,7 +561,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
             .markdown_source_buttons
             .iter()
             .any(|b| b.button == SourceButtonKind::Zoom && b.target.kind == SourceBlockKind::Image),
-        "展开图片抽屉时悬停下方预览应显示放大按钮"
+        "展开图片抽屉时悬停上方预览应显示放大按钮"
     );
     super::click(&mut app, center(close_btn));
     settle(&mut app);

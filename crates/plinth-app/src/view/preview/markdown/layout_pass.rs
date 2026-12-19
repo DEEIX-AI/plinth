@@ -300,7 +300,11 @@ pub(super) fn resolve_layout(
                 let typing = old
                     .as_ref()
                     .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
-                if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
+                if app.editing_below_preview() {
+                    // 避免下面的段落从预览底部滑过源码，旧光标位置也不参与锚定。
+                    still = None;
+                    app.preview.markdown.motion = None;
+                } else if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
                     app.preview.markdown.motion = None;
                 } else {
                     before = old

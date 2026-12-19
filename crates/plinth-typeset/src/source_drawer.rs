@@ -1,8 +1,8 @@
-//! 统一顶部源码抽屉与块级悬停操作目标（数学公式、Mermaid 图、Callout、图片、表格、折叠块、HTML、Base）。
+//! 统一源码抽屉与块级悬停操作目标（数学公式、Mermaid 图、Callout、图片、表格、折叠块、HTML、Base）。
 
 use super::*;
 
-/// 顶部源码抽屉所覆盖的 Markdown / 嵌入块类型。
+/// 源码抽屉所覆盖的 Markdown / 嵌入块类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceBlockKind {
     /// 独立数学公式（`$$...$$`、`\[...\]`、```` ```math ````、```` ```latex ````）。
@@ -24,6 +24,11 @@ pub enum SourceBlockKind {
 }
 
 impl SourceBlockKind {
+    /// 图形与公式展开时保留原来的预览上沿，把源码放在预览下方。
+    pub const fn preview_first(self) -> bool {
+        matches!(self, Self::Math | Self::Mermaid | Self::Image)
+    }
+
     /// 该类型是否提供「放大预览」按钮（仅 Mermaid 与图片）。
     pub const fn has_preview_zoom(self) -> bool {
         matches!(self, Self::Mermaid | Self::Image)
@@ -51,9 +56,9 @@ pub struct SourceDrawerInput {
 /// 排版阶段输出的块级源码按钮 / 抽屉命中目标（坐标相对顶层块左上角）。
 #[derive(Clone, Debug)]
 pub struct SourceTarget {
-    /// 闭合态为渲染块本身；展开态为顶部源码抽屉框。
+    /// 闭合态为渲染块本身；展开态为源码抽屉框。
     pub rect: Rect,
-    /// 展开态时下方实时渲染预览的区域（供 Mermaid / 图片在预览上仍可操作）。
+    /// 展开态时实时渲染预览的区域（供 Mermaid / 图片在预览上仍可操作）。
     pub preview_rect: Option<Rect>,
     /// 相对顶层块起点的源码字节范围；`0..u32::MAX` 表示整个顶层块。
     pub rel_range: std::ops::Range<u32>,
@@ -104,7 +109,7 @@ fn clamp_char_boundary(text: &str, mut at: usize) -> usize {
     at
 }
 
-/// 顶层块是否属于「点击不展开源码，改由顶部源码抽屉编辑」的非正文类型。
+/// 顶层块是否属于「点击不展开源码，改由源码抽屉编辑」的非正文类型。
 pub(super) fn is_source_drawer_block(
     block: &Block,
     mermaid_enabled: bool,
@@ -188,7 +193,7 @@ fn drawer_language(kind: SourceBlockKind, text: &str) -> (&'static str, bool) {
 }
 
 impl Cx<'_, '_> {
-    /// 记录一个可触发顶部源码抽屉的渲染目标。
+    /// 记录一个可触发源码抽屉的渲染目标。
     pub(super) fn push_source_target(
         &self,
         out: &mut Out,
@@ -356,7 +361,7 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 排版「顶部灰色圆角源码抽屉 + 下方实时渲染预览」。
+    /// 排版源码抽屉和实时预览。
     pub(super) fn layout_with_source_drawer(
         &mut self,
         block: &Block,
@@ -409,7 +414,13 @@ impl Cx<'_, '_> {
             let source = u32::try_from(rs + byte_off).unwrap_or(0);
             byte_off += raw_line.len() + 1;
             let reserve = if top < pad_y + DRAWER_TOOLS_H {
+                // 分栏按钮宽 26，间隔 5。
                 DRAWER_TOOLS_W
+                    + if drawer.kind.preview_first() {
+                        31.0
+                    } else {
+                        0.0
+                    }
             } else {
                 0.0
             };
@@ -439,7 +450,7 @@ impl Cx<'_, '_> {
             top += flow.height;
         }
         let drawer_h = (top + pad_y).max(pad_y * 2.0 + line_h);
-        let drawer_rect = Rect::new(0.0, 0.0, width, drawer_h);
+        let mut drawer_rect = Rect::new(0.0, 0.0, width, drawer_h);
         out.items[bg_at] = Item::Fill {
             rect: drawer_rect,
             color: self.colors.code_block,
@@ -447,14 +458,18 @@ impl Cx<'_, '_> {
         };
 
         let gap = (self.base * 0.75).round();
-        let below = drawer_h + gap;
+        let preview_y = if drawer.kind.preview_first() {
+            0.0
+        } else {
+            drawer_h + gap
+        };
         let first_preview = out.items.len();
         let saved_text_len = self.text.len();
         let saved_chars = self.chars;
         let saved_targets_len = out.source_targets.len();
 
         let reparsed = plinth_markdown::parse_with_options(full, drawer.parse_options);
-        let mut preview_top = below;
+        let mut preview_top = preview_y;
         if reparsed.blocks.is_empty() {
             let flow = self.block(block, 0.0, preview_top, width, env, out);
             preview_top += flow.height;
@@ -470,8 +485,16 @@ impl Cx<'_, '_> {
                 prev_bottom = Some(mb);
             }
         }
-        let preview_h = (preview_top - below).max(0.0);
-        let preview_rect = (preview_h > 0.0).then(|| Rect::new(0.0, below, width, preview_h));
+        let preview_h = (preview_top - preview_y).max(0.0);
+        if preview_h > 0.0 && drawer.kind.preview_first() {
+            // 只平移源码项，预览中的图形、图片和命中区从一开始就使用最终坐标。
+            drawer_rect.y = preview_h + gap;
+            for item in &mut out.items[bg_at..first_preview] {
+                item.shift_in_place(drawer_rect.y, 0, 0, false);
+            }
+            first_baseline = first_baseline.map(|y| y + drawer_rect.y);
+        }
+        let preview_rect = (preview_h > 0.0).then(|| Rect::new(0.0, preview_y, width, preview_h));
 
         // 预览区只做可视化渲染：剥离所有 span / spot / 图片偏移及交互项，避免 truncate(saved_chars) 后产生越界或误命中。
         let drawer_range_u32 = rs as u32..re as u32;
@@ -502,7 +525,7 @@ impl Cx<'_, '_> {
         // 抽屉打开时，光标/复制/查找文本以抽屉源码为准，避免与预览区重复拼接。
         self.text.truncate(saved_text_len);
         self.chars = saved_chars;
-        // Mermaid 抽屉展开时保留预览图的矩形与去围栏源码，供下方预览继续支持 [放大预览]。
+        // Mermaid 抽屉展开时保留预览图的矩形与去围栏源码，供预览继续支持 [放大预览]。
         let mermaid_preview = (drawer.kind == SourceBlockKind::Mermaid)
             .then(|| {
                 out.source_targets[saved_targets_len..]
@@ -525,13 +548,13 @@ impl Cx<'_, '_> {
         });
 
         if preview_h > 0.0 {
-            out.preview = Some((first_preview as u32, below));
+            out.preview = Some((first_preview as u32, preview_y));
         }
 
         self.raw = saved_raw;
         Flow {
             height: if preview_h > 0.0 {
-                below + preview_h
+                drawer_h + gap + preview_h
             } else {
                 drawer_h
             },

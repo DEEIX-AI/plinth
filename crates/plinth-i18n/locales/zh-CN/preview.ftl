@@ -72,6 +72,7 @@ preview-markdown-download-failed = 下载失败
 preview-image-preview = 预览图片
 preview-source-show = 源码
 preview-source-hide = 隐藏源码
+preview-source-split = 分栏编辑源码（Esc 返回预览）
 preview-source-copy = 复制源码
 
 ## Markdown 表格工具栏

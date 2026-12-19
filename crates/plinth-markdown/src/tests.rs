@@ -32,6 +32,30 @@ fn paragraph(block: &Block) -> &Inline {
 }
 
 #[test]
+fn image_source_window_distinguishes_wiki_dimensions_from_alts() {
+    for (source, wiki, expected_alt, width, height) in [
+        (
+            "![[attack-rate-heatmap.png|300]]",
+            true,
+            "",
+            Some(300),
+            None,
+        ),
+        ("![[图.png|300x100]]", true, "", Some(300), Some(100)),
+        ("![[图.png|热力图]]", true, "热力图", None, None),
+        ("![300](图.png)", false, "300", None, None),
+        ("![说明|120](图.png)", false, "说明", Some(120), None),
+    ] {
+        let doc = parse(source);
+        let image = &paragraph(&doc.blocks[0]).images[0];
+        assert_eq!(image.wiki, wiki, "{source}");
+        assert_eq!(image.alt, expected_alt, "{source}");
+        assert_eq!(image.width, width.map(Length::Px), "{source}");
+        assert_eq!(image.height, height, "{source}");
+    }
+}
+
+#[test]
 fn currency_ranges_preserve_dollar_signs_in_preview_and_copy() {
     for source in ["从 $5–$10 美元", "$100-$200", "价格 $5 到 $10 元"] {
         let doc = parse(source);

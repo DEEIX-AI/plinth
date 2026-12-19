@@ -1,4 +1,4 @@
-//! 统一绘制顶部源码抽屉按钮与块级悬停按钮（`[放大预览]`、`[</>]`、`[复制]`、`[×]`）。
+//! 统一绘制源码抽屉按钮与块级悬停按钮（`[放大预览]`、`[</>]`、`[复制]`、`[×]`）。
 
 use plinth_render::{Color, Frame, Rect};
 use plinth_typeset::SourceBlockKind;
@@ -259,7 +259,7 @@ fn resolve_range(
     s..block_range.end
 }
 
-/// 在目标矩形右上角计算最多 2 个紧凑圆角按钮的位置（依次为左、右）。
+/// 在目标矩形右上角计算紧凑圆角按钮的位置（从左到右）。
 fn top_right_buttons(target: Rect, count: usize, area: Rect) -> Vec<Rect> {
     let mut rects = Vec::with_capacity(count);
     let raw_y = if target.h < BTN_SIZE + BTN_INSET * 2.0 {
@@ -328,7 +328,7 @@ fn draw_icon_button(
 
 /// 预处理后的源码按钮绘制计划：先注册命中区再画表格控件，最后绘制按钮保证层级正确。
 pub(super) struct SourceControlsPlan {
-    open_drawers: Vec<(Rect, Rect, usize)>,
+    open_drawers: Vec<(Rect, SourceButtonKind, usize)>,
     hover_outline: Option<(Rect, f32, f32)>,
     hover_buttons: Vec<(Rect, SourceButtonKind)>,
 }
@@ -341,7 +341,7 @@ fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
     }
 }
 
-/// 收集并登记展开态顶部抽屉 `[复制]`/`[×]`、展开态 Mermaid/图片预览 `[放大预览]` 以及闭合态悬停按钮的命中区。
+/// 收集并登记展开态抽屉 `[复制]`/`[×]`、展开态 Mermaid/图片预览 `[放大预览]` 以及闭合态悬停按钮的命中区。
 pub(super) fn prepare_source_controls(
     targets: &[SourceTargetHit],
     editable: bool,
@@ -354,29 +354,33 @@ pub(super) fn prepare_source_controls(
         hover_buttons: Vec::new(),
     };
 
-    // 1. 始终登记已展开源码抽屉右上角的 [复制] 与 [×]。
+    // 展开后只在源码区登记工具按钮，预览区仍可独立放大。
     for target in targets.iter().filter(|t| t.drawer_open) {
-        let rects = top_right_buttons(target.rect, 2, area);
-        let (copy_rect, close_rect) = (rects[0], rects[1]);
-        buttons_out.push(SourceButtonHit {
-            rect: copy_rect,
-            button: SourceButtonKind::Copy,
-            target: target.clone(),
-        });
-        buttons_out.push(SourceButtonHit {
-            rect: close_rect,
-            button: SourceButtonKind::Close,
-            target: target.clone(),
-        });
-        plan.open_drawers
-            .push((copy_rect, close_rect, target.range.start));
+        let tools = [
+            SourceButtonKind::Split,
+            SourceButtonKind::Copy,
+            SourceButtonKind::Close,
+        ];
+        let first = usize::from(!target.kind.preview_first());
+        let tools = &tools[first..];
+        for (rect, &button) in top_right_buttons(target.rect, tools.len(), area)
+            .into_iter()
+            .zip(tools)
+        {
+            buttons_out.push(SourceButtonHit {
+                rect,
+                button,
+                target: target.clone(),
+            });
+            plan.open_drawers.push((rect, button, target.range.start));
+        }
     }
 
     if !area.contains(mouse.0, mouse.1) {
         return plan;
     }
 
-    // 2. 展开态 Mermaid / 图片的下方实时预览仍可悬停并显示 [放大预览]。
+    // 2. 展开态 Mermaid / 图片的实时预览仍可悬停并显示 [放大预览]。
     if let Some((target, pr)) = targets.iter().find_map(|t| {
         if !t.drawer_open || !t.kind.has_preview_zoom() {
             return None;
@@ -455,30 +459,20 @@ pub(super) fn paint_source_controls(
     p: &Palette,
     frame: &mut Frame<'_>,
 ) {
-    for &(copy_rect, close_rect, source_start) in &plan.open_drawers {
+    for &(rect, button, source_start) in &plan.open_drawers {
         let copied = md.copied_code.is_some_and(|(k, _)| k == source_start);
         draw_icon_button(
             frame,
             p,
-            copy_rect,
-            copy_rect.contains(mouse.0, mouse.1),
+            rect,
+            rect.contains(mouse.0, mouse.1),
             area,
-            |f, c, col, clip| {
-                if copied {
-                    icons::check(f, c, 12.0, p.accent, clip);
-                } else {
-                    icons::copy(f, c, col, clip);
-                }
-            },
-        );
-        draw_icon_button(
-            frame,
-            p,
-            close_rect,
-            close_rect.contains(mouse.0, mouse.1),
-            area,
-            |f, c, col, clip| {
-                icons::close(f, c, 8.0, col, clip);
+            |f, c, col, clip| match button {
+                SourceButtonKind::Split => icons::split(f, c, col, clip),
+                SourceButtonKind::Copy if copied => icons::check(f, c, 12.0, p.accent, clip),
+                SourceButtonKind::Copy => icons::copy(f, c, col, clip),
+                SourceButtonKind::Close => icons::close(f, c, 8.0, col, clip),
+                SourceButtonKind::Zoom | SourceButtonKind::ToggleSource => {}
             },
         );
     }
@@ -507,7 +501,7 @@ pub(super) fn paint_source_controls(
                     icons::code_scaled(f, c, 0.85, col, clip);
                 });
             }
-            SourceButtonKind::Copy | SourceButtonKind::Close => {}
+            SourceButtonKind::Split | SourceButtonKind::Copy | SourceButtonKind::Close => {}
         }
     }
 }
