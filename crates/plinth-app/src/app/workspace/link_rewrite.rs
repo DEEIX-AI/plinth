@@ -50,15 +50,11 @@ pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::
         .chain(rel.parent().unwrap_or(Path::new("")).iter())
     {
         parent.push(component);
-        match fs::create_dir(&parent) {
-            Ok(()) => (),
-            Err(e)
-                if e.kind() == ErrorKind::AlreadyExists
-                    && fs::symlink_metadata(&parent)?.is_dir() =>
-            {
-                ()
-            }
-            Err(e) => return Err(e),
+        if let Err(error) = fs::create_dir(&parent)
+            && (error.kind() != ErrorKind::AlreadyExists
+                || !fs::symlink_metadata(&parent)?.is_dir())
+        {
+            return Err(error);
         }
     }
     let is_dir = fs::symlink_metadata(path)?.is_dir();
@@ -213,18 +209,27 @@ impl App {
             }
         }
 
+        let mut first_error = None;
         let mut locked_out = false;
         if !closed_edits.is_empty() {
             let history_root = self.local_history_root();
             match super::note_io::acquire_workspace_write_lock(self.editor.root()) {
                 Ok(_lock) => {
                     for edit in closed_edits {
-                        if edit
-                            .write_if_unchanged(history_root.as_deref(), |_| Ok(()))
-                            .is_ok()
-                        {
-                            updated_files += 1;
-                            updated_links += edit.replacements;
+                        match edit.write_if_unchanged(history_root.as_deref(), |_| Ok(())) {
+                            Ok(()) => {
+                                updated_files += 1;
+                                updated_links += edit.replacements;
+                            }
+                            Err(error) => {
+                                first_error.get_or_insert_with(|| {
+                                    t!(
+                                        "workspace-replace-failed-file",
+                                        name = plinth_editor::display_name(&edit.path),
+                                        error = error.to_string()
+                                    )
+                                });
+                            }
                         }
                     }
                 }
@@ -248,10 +253,12 @@ impl App {
             self.request_redraw();
         }
         if !locked_out && updated_files < total {
-            self.notify(
-                NoticeKind::Warning,
-                t!("workspace-links-skipped", files = total - updated_files),
-            );
+            let mut message = t!("workspace-links-skipped", files = total - updated_files);
+            if let Some(reason) = first_error {
+                message.push('\n');
+                message.push_str(&reason);
+            }
+            self.notify(NoticeKind::Warning, message);
         }
     }
 }
@@ -284,7 +291,7 @@ impl LinkRewriteFile {
             Ok(())
         };
         validate(&self.path)?;
-        super::note_io::record_pre_write_snapshot(history_root, &self.path, &self.original_text);
+        super::note_io::record_pre_write_snapshot(history_root, &self.path, &self.original_text)?;
         let options = SaveOptions {
             before_publish: Some(&validate),
             ..SaveOptions::default()
@@ -441,6 +448,21 @@ mod tests {
         assert_eq!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
         drop(held);
 
+        // 单篇历史目录不可用时保留其原始编码字节，其他可恢复的笔记仍能更新。
+        let blocked = plinth_config::local_history::snapshot_dir(&history, &gbk_note);
+        std::fs::create_dir_all(&history).unwrap();
+        std::fs::write(&blocked, "blocked").unwrap();
+        app.notice.text = None;
+        app.relocate_workspace_references(&old_note, &new_note);
+        assert_eq!(std::fs::read(&gbk_note).unwrap(), gbk_bytes);
+        assert_ne!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
+        assert!(
+            app.notice
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("gbk.md"))
+        );
+        std::fs::remove_file(blocked).unwrap();
         app.relocate_workspace_references(&old_note, &new_note);
 
         let gbk_after_bytes = std::fs::read(&gbk_note).unwrap();

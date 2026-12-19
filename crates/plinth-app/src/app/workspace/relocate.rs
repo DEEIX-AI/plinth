@@ -85,7 +85,7 @@ impl App {
 
     /// 扫描工作区笔记，构造重命名/移动 `from -> to` 的链接改写计划。
     fn plan_relocated_links(
-        &self,
+        &mut self,
         from: &Path,
         to: &Path,
         root_canon: &Path,
@@ -93,9 +93,17 @@ impl App {
         to_canon: &Path,
         dir_move: bool,
     ) -> LinkRewritePlan {
-        let edits = plan_links(root_canon, from_canon, to_canon, dir_move, |path| {
-            self.note_for_relocate(path)
-        });
+        let (edits, warning) = plan_links(
+            root_canon,
+            from_canon,
+            to_canon,
+            dir_move,
+            |_| true,
+            |path| self.note_for_relocate(path),
+        );
+        if let Some(message) = warning {
+            self.notify(NoticeKind::Warning, message);
+        }
         LinkRewritePlan {
             old_path: from.to_path_buf(),
             new_path: to.to_path_buf(),
@@ -135,17 +143,25 @@ pub(crate) fn plan_links(
     from: &Path,
     to: &Path,
     dir_move: bool,
+    mut include: impl FnMut(&Path) -> bool,
     mut read: impl FnMut(&Path) -> Option<LoadedNote>,
-) -> Vec<LinkRewriteFile> {
+) -> (Vec<LinkRewriteFile>, Option<String>) {
     let moving_markdown = !dir_move && is_markdown_file(to);
-    let paths = collect_markdown_notes(root);
+    let mut skipped = Vec::new();
+    let paths = collect_markdown_notes(root, &mut skipped);
     let mut relocation = Relocation::new(root, from, to, moving_markdown);
     for path in &paths {
         relocation.add_note(path);
     }
     let mut edits = Vec::new();
     for path in paths {
-        let Some(note) = read(&path) else { continue };
+        if !include(&path) {
+            continue;
+        }
+        let Some(note) = read(&path) else {
+            skipped.push(path);
+            continue;
+        };
         let dest = if path == from { to } else { &path };
         if let Some((next_text, replacements)) = relocation.rewrite(&note.text, dest) {
             edits.push(LinkRewriteFile {
@@ -158,7 +174,14 @@ pub(crate) fn plan_links(
             });
         }
     }
-    edits
+    let warning = skipped.first().map(|path| {
+        t!(
+            "workspace-links-incomplete",
+            count = skipped.len(),
+            path = path.display().to_string()
+        )
+    });
+    (edits, warning)
 }
 
 fn relative_pair(
@@ -179,14 +202,19 @@ fn relative_pair(
     Some((strip(from, from_canon)?, strip(to, to_canon)?))
 }
 
-fn collect_markdown_notes(root: &Path) -> Vec<PathBuf> {
+fn collect_markdown_notes(root: &Path, skipped: &mut Vec<PathBuf>) -> Vec<PathBuf> {
     let mut notes = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = plinth_backend::fs::read_dir(&dir) else {
+            skipped.push(dir);
             continue;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                skipped.push(dir.clone());
+                continue;
+            };
             let name = entry.name.to_str().unwrap_or_default();
             if name.starts_with('.') || matches!(name, "node_modules" | "target") {
                 continue;

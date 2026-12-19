@@ -36,32 +36,6 @@ pub fn replace_in_document(
         .replace_ranges(doc, &ranges)
 }
 
-/// 替换未打开文件中 `matches` 列出的匹配：读入内容、替换，再原子写回（先写临时文件，再改名），
-/// 返回替换的处数。
-///
-/// 一处都没有替换时不写盘。编码、BOM 和换行符保持原样；含无法解码的字节（文档只读）的文件不修改。
-///
-/// # Errors
-///
-/// 无法打开（不存在、没有权限、是二进制文件或超过大小上限）、含无法解码的字节或写入失败时返回原因。
-pub fn replace_in_file(
-    path: &Path,
-    query: &Query,
-    replacement: &str,
-    matches: &[LineMatch],
-) -> Result<usize, String> {
-    let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
-        .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
-    let count =
-        replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
-
-    if count > 0 {
-        doc.save().map_err(|e| e.to_string())?;
-    }
-
-    Ok(count)
-}
-
 /// 结果列表中显示的「替换后」文本：正则模式下展开分组引用。
 ///
 /// 仅用于显示：在预览文本内原地展开（环视可以看到前后的字符）；展开失败时只按匹配到的那一段展开。

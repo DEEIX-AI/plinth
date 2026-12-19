@@ -125,18 +125,24 @@ pub(crate) fn acquire_path_write_lock(
     }
 }
 
-/// 在批量覆盖磁盘文件前，将修改前正文写入本地版本历史（超出单快照上限或目录为空时静默跳过）。
-pub(crate) fn record_pre_write_snapshot(history_root: Option<&Path>, path: &Path, before: &str) {
-    let Some(root) = history_root else {
-        return;
-    };
-    if before.len() > super::local_history::MAX_SNAPSHOT_BYTES {
-        return;
-    }
+/// 覆盖未打开的笔记前必须能从本机历史读回原文。
+pub(crate) fn record_pre_write_snapshot(
+    history_root: Option<&Path>,
+    path: &Path,
+    before: &str,
+) -> io::Result<()> {
+    let root = history_root.ok_or_else(|| io::Error::other(t!("workspace-history-unavailable")))?;
     let now_ms = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    super::local_history::record_snapshot(root, path, before.as_bytes(), now_ms);
+    super::local_history::ensure_snapshot(root, path, before.as_bytes(), now_ms)
+        .map(drop)
+        .map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                t!("workspace-history-required", error = e.to_string()),
+            )
+        })
 }
 
 /// 替换未打开文件中的匹配：在真正落盘前写入本地版本历史快照，并经 `Document::save` 原子写回。
@@ -156,11 +162,9 @@ pub(crate) fn replace_in_closed_file(
         .map_err(str::to_owned)?;
 
     if count > 0 {
-        if let Some(before) = before_rope
-            && before.len_bytes() <= super::local_history::MAX_SNAPSHOT_BYTES
-        {
-            record_pre_write_snapshot(history_root, path, &before.to_string());
-        }
+        let before = before_rope.ok_or_else(|| t!("workspace-history-unavailable").to_owned())?;
+        record_pre_write_snapshot(history_root, path, &before.to_string())
+            .map_err(|e| e.to_string())?;
         doc.save().map_err(|e| e.to_string())?;
     }
 
@@ -233,6 +237,58 @@ mod tests {
     }
 
     #[test]
+    fn closed_replace_keeps_large_and_non_utf8_originals_recoverable() {
+        let dir = temp_dir("large-replace");
+        let history = dir.join("history");
+        let query = Query {
+            text: "hello".into(),
+            case_sensitive: true,
+            ..Query::default()
+        };
+        let hit = LineMatch {
+            line: 0,
+            cols: 0..5,
+            preview: "hello".into(),
+            highlight: 0..5,
+        };
+        for (name, encoding, body) in [
+            ("large", Encoding::Utf8, "x".repeat(2 << 20)),
+            ("utf16", Encoding::Utf16Le, "你好".to_string()),
+            (
+                "gbk",
+                plinth_editor::encoding::CHOICES[5].0,
+                "中文正文引用与上下文，确保编码探测器准确识别中文编码".to_string(),
+            ),
+        ] {
+            let note = dir.join(format!("{name}.md"));
+            let before = format!("hello\n{body}\n");
+            std::fs::write(
+                &note,
+                plinth_editor::encoding::encode(&before, encoding).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                replace_in_closed_file(
+                    &note,
+                    Some(&history),
+                    &query,
+                    "hi",
+                    std::slice::from_ref(&hit)
+                ),
+                Ok(1)
+            );
+            let snaps = super::super::local_history::list_snapshots(&history, &note);
+            assert_eq!(snaps.len(), 1);
+            assert_eq!(std::fs::read_to_string(&snaps[0].path).unwrap(), before);
+            assert_eq!(
+                std::fs::read(&note).unwrap(),
+                plinth_editor::encoding::encode(&before.replace("hello", "hi"), encoding).unwrap()
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn replace_in_closed_file_records_pre_write_history_and_respects_workspace_lock() {
         let dir = temp_dir("replace-guard");
         let ws = dir.join("ws");
@@ -263,6 +319,16 @@ mod tests {
         assert!(super::super::local_history::list_snapshots(&history, &note).is_empty());
         drop(held);
 
+        let bucket = plinth_config::local_history::snapshot_dir(&history, &note);
+        std::fs::create_dir_all(&history).unwrap();
+        std::fs::write(&bucket, "blocked").unwrap();
+        for root in [None, Some(history.as_path())] {
+            assert!(replace_in_closed_file(&note, root, &query, "hi", &matches).is_err());
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
+        }
+        std::fs::remove_file(&bucket).unwrap();
+
+        record_pre_write_snapshot(Some(&history), &note, "hello world\n").unwrap();
         let replaced =
             replace_in_closed_file_locked(&note, Some(&ws), Some(&history), &query, "hi", &matches)
                 .unwrap();

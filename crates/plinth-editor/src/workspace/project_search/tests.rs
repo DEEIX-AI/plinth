@@ -6,6 +6,25 @@ use std::fs;
 use super::*;
 use crate::test_util::scratch;
 
+// 仅用于验证编辑器编码往返。产品的磁盘替换需通过应用层写入历史。
+fn replace_in_file(
+    path: &Path,
+    query: &Query,
+    replacement: &str,
+    matches: &[LineMatch],
+) -> Result<usize, String> {
+    let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
+        .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
+    let count =
+        replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
+
+    if count > 0 {
+        doc.save().map_err(|e| e.to_string())?;
+    }
+
+    Ok(count)
+}
+
 fn write(dir: &Path, name: &str, text: &[u8]) {
     let path = dir.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
