@@ -139,8 +139,6 @@ preview-pdf-render-failed-code = 无法渲染此页（错误代码 { $code }）
 
 ## 输入 / 呼出的写作命令
 
-preview-slash-hint-before = 输入
-preview-slash-hint-after = 唤出命令…
 preview-slash-heading-1 = 一级标题
 preview-slash-heading-2 = 二级标题
 preview-slash-heading-3 = 三级标题

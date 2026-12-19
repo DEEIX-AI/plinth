@@ -139,8 +139,6 @@ preview-pdf-render-failed-code = The page couldn’t be rendered (error { $code 
 
 ## Writing commands opened with /
 
-preview-slash-hint-before = Type
-preview-slash-hint-after = for commands...
 preview-slash-heading-1 = Heading 1
 preview-slash-heading-2 = Heading 2
 preview-slash-heading-3 = Heading 3
