@@ -41,7 +41,8 @@ pub(crate) fn curl() -> Command {
 }
 
 /// 运行 `wget` 的命令：跟随系统的代理。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn wget() -> Command {
     let mut wget = command("wget");
     plinth_editor::proxy::apply(&mut wget);
@@ -108,7 +109,8 @@ impl Failure {
     }
 
     /// 按 `wget` 的退出码 `code` 归类。
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,
@@ -170,7 +172,8 @@ pub(crate) fn redact(text: &str) -> String {
 /// # Errors
 ///
 /// 请求失败或超过上限时返回失败的原因。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
     use std::io::{self, Read};
     use std::process::Stdio;
@@ -276,7 +279,8 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见
 /// [`Failure::from_curl`]。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();

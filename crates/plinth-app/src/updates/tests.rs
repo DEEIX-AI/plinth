@@ -303,3 +303,75 @@ fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
     );
     assert_eq!(effective_delivery(Delivery::Scoop, None), Delivery::Scoop);
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_appimage_waits_for_commit_and_discards_cleanly() {
+    let dir = std::env::temp_dir().join(format!("plinth-update-staged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let appimage = dir.join("plinth.AppImage");
+    std::fs::write(&appimage, b"old version").unwrap();
+    let new = dir.join("served.bin");
+    let bytes = b"staged new version".to_vec();
+    std::fs::write(&new, &bytes).unwrap();
+    let key = signing_key();
+    let item = Item {
+        version: "9.9.9".into(),
+        url: file_url(&new),
+        length: bytes.len() as u64,
+        signature: key.sign(&bytes).to_bytes(),
+        manual_only: false,
+    };
+    let leftovers = || {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".update-")
+            })
+            .count()
+    };
+
+    // 1. Staged prepare leaves original AppImage untouched until commit().
+    let prepared =
+        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
+            .unwrap();
+    assert!(prepared.staged.is_some());
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+    assert_eq!(leftovers(), 1);
+    discard_prepared(Some(prepared));
+    assert_eq!(leftovers(), 0);
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+
+    // 2. Tampering with the staged file before commit() aborts cleanly.
+    let tampered =
+        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
+            .unwrap();
+    let staged_path = tampered.staged.clone().unwrap();
+    std::fs::write(&staged_path, b"corrupted").unwrap();
+    assert!(appimage::commit(&tampered).is_err());
+    assert_eq!(leftovers(), 0);
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+
+    // 3. Cancellation flag aborts without leaving staged files.
+    assert!(
+        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| false)
+            .is_err()
+    );
+    assert_eq!(leftovers(), 0);
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+
+    // 4. Untampered staged file commits atomically.
+    let ready =
+        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
+            .unwrap();
+    appimage::commit(&ready).unwrap();
+    assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
+    assert_eq!(leftovers(), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

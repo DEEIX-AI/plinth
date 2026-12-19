@@ -19,8 +19,8 @@ use plinth_config::UpdateChannel;
 use super::files::{ns_string, rust_string};
 use crate::plinth::UpdateState;
 use crate::update_feed::{
-    LEGACY_PUBLIC_KEY, highest_appcast_version, is_core_downgrade, offer_update, public_key,
-    resolve_available_channel, signed_part,
+    LEGACY_PUBLIC_KEY, allows_legacy_stable_feed, highest_appcast_version, is_core_downgrade,
+    is_legacy_0_0_stable, offer_update, public_key, resolve_available_channel, signed_part,
 };
 
 /// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
@@ -315,15 +315,18 @@ fn classify_appcast_response(
         }
         return Some(RaceOutcome::SparkleFeed(feed.to_owned()));
     }
-    if channel == UpdateChannel::Stable
+    if allows_legacy_stable_feed(plinth_version::VERSION, channel)
         && let Some(legacy_key) = public_key(LEGACY_PUBLIC_KEY).filter(|k| *k != key)
         && let Some(signed) = signed_part(bytes, &legacy_key)
         && let Ok(xml) = std::str::from_utf8(signed)
     {
-        if let Some(ver) = highest_appcast_version(xml, "macos", arch)
-            && offer_update(&ver, plinth_version::VERSION, UpdateChannel::Stable)
-        {
-            return Some(RaceOutcome::ManualRollback(ver));
+        if let Some(ver) = highest_appcast_version(xml, "macos", arch) {
+            if !is_legacy_0_0_stable(&ver) {
+                return None;
+            }
+            if offer_update(&ver, plinth_version::VERSION, UpdateChannel::Stable) {
+                return Some(RaceOutcome::ManualRollback(ver));
+            }
         }
         return Some(RaceOutcome::UpToDate);
     }
@@ -762,6 +765,7 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             user: bool,
             outcome: RaceOutcome,
         },
+        RetryUser,
         Discard,
     }
     let next = UPDATER.with_borrow_mut(|updater| {
@@ -771,7 +775,7 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
         let user = std::mem::take(&mut updater.user);
         if expected_channel != updater.resolved_channel() {
             updater.feed = None;
-            return Some(Next::Discard);
+            return Some(if user { Next::RetryUser } else { Next::Discard });
         }
         if let RaceOutcome::SparkleFeed(ref url) = outcome {
             updater.feed = Some(url.clone());
@@ -786,6 +790,10 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
         return;
     };
     let (controller, user, outcome) = match next {
+        Next::RetryUser => {
+            check(true);
+            return;
+        }
         Next::Discard => {
             report(UpdateState::Idle);
             return;

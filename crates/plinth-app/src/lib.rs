@@ -40,7 +40,8 @@ mod trash;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update_feed;
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::WebApp;

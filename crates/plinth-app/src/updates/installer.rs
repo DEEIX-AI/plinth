@@ -105,36 +105,34 @@ pub fn prepare_cancellable(
     }
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = root.join(format!("run-{}-{seq}", std::process::id()));
-    prepare_in(&dir, item, key, kind, progress).and_then(|prepared| {
-        if should_commit() {
-            Ok(prepared)
-        } else {
-            let _ = std::fs::remove_dir_all(&dir);
-            Err("更新通道已切换".to_owned())
-        }
-    })
+    prepare_in(&dir, item, key, kind, progress, should_commit)
 }
 
-/// [`prepare`]，显式指定输出目录和安装类型，供隔离测试使用。
+/// [`prepare_cancellable`]，显式指定输出目录和安装类型，供隔离测试使用。
 fn prepare_in(
     dir: &Path,
     item: &Item,
     key: &VerifyingKey,
     kind: Kind,
     progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
 ) -> Result<Prepared, String> {
     let _ = std::fs::remove_dir_all(dir);
     plinth_config::files::ensure_private_dir(dir)
         .map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
     let setup = dir.join(format!("plinth-setup.{}", kind.extension()));
-    let result = download(&item.url, &setup, item.length, progress).and_then(|()| {
+    let result = download(&item.url, &setup, item.length, progress, should_commit).and_then(|()| {
         let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
         verify(item, &bytes, key)?;
+        if !should_commit() {
+            return Err("更新通道已切换".to_owned());
+        }
         Ok(plinth_config::sha256_hex(&bytes))
     });
     match result {
         Ok(sha256) => Ok(Prepared {
             path: setup,
+            staged: None,
             sha256,
         }),
         Err(e) => {
