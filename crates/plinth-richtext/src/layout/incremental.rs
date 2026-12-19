@@ -55,11 +55,18 @@ impl Laid {
             .unwrap_or_default();
         let new_ranges = self.near_ranges(&near);
         let live_block = live.map(|l| l.block);
+        let source_drawer = input.source_drawer.clone();
 
         // 1. 释放已离开新 `near` 范围的旧块。
         for range in old_ranges {
             for i in range {
-                if live_block == Some(i) {
+                if live_block == Some(i)
+                    || self.blocks[i]
+                        .1
+                        .source_targets()
+                        .iter()
+                        .any(|t| t.drawer_open)
+                {
                     continue;
                 }
                 if !near.holds(i, self.tops[i], self.blocks[i].1.height)
@@ -88,6 +95,7 @@ impl Laid {
                 key.hide_syntax,
             );
             let table_widths = input.table_widths;
+            let rope = input.rope;
             prepare_memo(input.memo, key);
             let (mut cx, properties) = build_cx(input, frame, key);
             let env = Env {
@@ -122,6 +130,28 @@ impl Laid {
                         .filter(|r| r.0 == i && !(i == 0 && properties.is_some()))
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
+                    cx.drawer = if !(i == 0 && properties.is_some())
+                        && let Some((dr, kind)) = &source_drawer
+                        && let Some(br) = self.ranges.get(i)
+                        && let Some(rope) = rope
+                        && dr.start >= br.start
+                        && dr.end <= br.end
+                        && br.start < br.end
+                        && br.end <= rope.len_bytes()
+                    {
+                        let s = rope.char_to_byte(rope.byte_to_char(br.start));
+                        let e = rope.char_to_byte(rope.byte_to_char(br.end));
+                        (s < e && dr.start >= s && dr.end <= e).then(|| {
+                            plinth_typeset::SourceDrawerInput {
+                                block_text: rope.byte_slice(s..e).to_string().into(),
+                                rel_range: (dr.start - s)..(dr.end - s),
+                                kind: *kind,
+                                parse_options: parsed.parse_options,
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     let laid = cx.layout_block_with_options(
                         block,
                         key.width,
@@ -129,6 +159,7 @@ impl Laid {
                         raw_i,
                         key.block_options(),
                     );
+                    cx.drawer = None;
                     cx.table_widths = None;
                     let dy = laid.height - old_h;
                     let dc = laid.chars as isize - old_chars as isize;
@@ -212,6 +243,11 @@ impl Laid {
                 .decorations
                 .map_or(0, DecorationSet::block_widget_fingerprint)
                 != 0
+            || input.source_drawer.is_some()
+            || self
+                .blocks
+                .iter()
+                .any(|(_, b)| b.source_targets().iter().any(|t| t.drawer_open))
             || input.properties.is_some()
             || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n

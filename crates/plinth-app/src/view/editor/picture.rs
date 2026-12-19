@@ -118,11 +118,11 @@ pub(super) fn draw_picture(
 }
 
 /// 图片在窗口中的位置，对齐到物理像素。
-struct Placed {
+pub(in crate::view) struct Placed {
     /// 图片左上角在窗口中的位置（物理像素）。
     origin: (i32, i32),
     /// 图片的显示大小（宽、高，物理像素）。
-    size: (u32, u32),
+    pub(in crate::view) size: (u32, u32),
     /// 每个逻辑像素对应的物理像素数。
     scale: f32,
     /// 预览区域（窗口坐标，逻辑像素）；超出的部分不绘制。
@@ -133,7 +133,7 @@ impl Placed {
     /// 把位置 `rect`（窗口坐标，逻辑像素）对齐到物理像素。
     ///
     /// 位置和大小分别取整：大小不随滚动变化，滚动时沿用同一份位图。
-    fn new(rect: Rect, scale: f32, clip: Rect) -> Placed {
+    pub(in crate::view) fn new(rect: Rect, scale: f32, clip: Rect) -> Placed {
         Placed {
             origin: (
                 (rect.x * scale).round() as i32,
@@ -166,7 +166,7 @@ impl Placed {
 
     /// 返回图片位于预览区域内的部分：左上角和右下角（物理像素，相对图片左上角）；图片不在
     /// 预览区域内时返回 `None`。
-    fn seen(&self) -> Option<[u32; 4]> {
+    pub(in crate::view) fn seen(&self) -> Option<[u32; 4]> {
         let within = |from: f32, to: f32, origin: i32, size: u32| {
             let first = (from * self.scale).floor() as i64 - i64::from(origin);
             let last = (to * self.scale).ceil() as i64 - i64::from(origin);
@@ -177,6 +177,63 @@ impl Placed {
         let (x0, x1) = within(clip.x, clip.right(), self.origin.0, self.size.0);
         let (y0, y1) = within(clip.y, clip.bottom(), self.origin.1, self.size.1);
         (x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
+    }
+
+    /// 可见区四周多取一段，短距离滚动时复用同一块像素。
+    pub(in crate::view) fn padded(&self, [x0, y0, x1, y1]: [u32; 4]) -> [u32; 4] {
+        self.expand([x0, y0, x1, y1], self.size)
+    }
+
+    fn expand(&self, [x0, y0, x1, y1]: [u32; 4], size: (u32, u32)) -> [u32; 4] {
+        let over = (256.0 * self.scale).round() as u32;
+        let (left, top) = (x0.saturating_sub(over), y0.saturating_sub(over));
+        let right = x1.saturating_add(over).min(size.0);
+        let bottom = y1.saturating_add(over).min(size.1);
+        [left, top, right - left, bottom - top]
+    }
+
+    /// 放大到原图分辨率以上时缓存原像素，继续缩放只变换绘制位置。
+    pub(in crate::view) fn missing_detail(
+        &self,
+        picture: &plinth_preview::image::Picture,
+        sharp: Option<&Raster>,
+    ) -> Option<((u32, u32), [u32; 4])> {
+        let mut seen = self.seen()?;
+        let mut size = self.size;
+        if size.0 >= picture.width && size.1 >= picture.height {
+            seen = [
+                convert(seen[0], size.0, picture.width, false),
+                convert(seen[1], size.1, picture.height, false),
+                convert(seen[2], size.0, picture.width, true),
+                convert(seen[3], size.1, picture.height, true),
+            ];
+            size = (picture.width, picture.height);
+        }
+        (!sharp.is_some_and(|r| r.covers(size, seen))).then(|| (size, self.expand(seen, size)))
+    }
+
+    pub(in crate::view) fn draw_region(
+        &self,
+        frame: &mut Frame<'_>,
+        sharp: Option<&Raster>,
+        base: Option<&Pixels>,
+    ) {
+        let visible = self.whole().intersect(self.clip);
+        let sharp = sharp.map(|r| (r, self.part(r)));
+        if let Some(base) = base {
+            // 只画在清晰的位图之外，防止半透明的内容叠画两次。
+            for strip in outside(visible, sharp.as_ref().map(|(_, at)| *at)) {
+                frame.pixels_scaled(self.whole(), base.width, base.height, &base.rgba, strip);
+            }
+        }
+        if let Some((raster, at)) = sharp {
+            let px = &raster.pixels;
+            if raster.size == self.size {
+                frame.pixels((at.x, at.y), px.width, px.height, &px.rgba, self.clip);
+            } else {
+                frame.pixels_scaled(at, px.width, px.height, &px.rgba, self.clip);
+            }
+        }
     }
 
     /// 返回光栅化的结果 `raster` 在窗口中的位置（逻辑像素）：光栅化的大小与显示大小不同时
@@ -216,9 +273,8 @@ fn blit(frame: &mut Frame<'_>, rect: Rect, size: (u32, u32), pixels: &Pixels, cl
 
 /// 绘制位图；`shown` 是这一帧的位置，`goal` 是缩放过渡结束后的位置。
 ///
-/// 显示大小不小于解码后保留的像素时直接取最近的像素绘制，只处理预览区域内的部分，不另存
-/// 位图。缩小时使用按面积平均缩小后的缓存，大小不超过保留的像素；每个缩放倍数缩小一次，
-/// 耗时很短，直接在当前线程进行。
+/// 大图放大后按可见范围在后台重新取样。已完整解码的图放大时直接绘制，
+/// 缩小时缓存按面积平均的结果，缓存大小不超过保留的像素。
 fn draw_raster(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -231,10 +287,22 @@ fn draw_raster(
 ) {
     let (size, clip) = (goal.size, shown.clip);
     let rect = shown.whole();
-    let cached = (app.preview.picture_cache.as_ref())
+    let sharp = app
+        .preview
+        .picture_cache
+        .as_ref()
         .filter(|c| c.doc == id && Arc::ptr_eq(&c.picture, picture))
-        .and_then(|c| c.sharp.as_ref())
-        .map(|sharp| sharp.size);
+        .and_then(|c| c.sharp.as_ref());
+    if picture.needs_detail(size) {
+        shown.draw_region(frame, sharp, Some(pixels));
+        if let Some((size, region)) = goal.missing_detail(picture, sharp) {
+            app.render_picture(id, picture, size, region, false);
+        }
+        return;
+    }
+    let cached = sharp
+        .filter(|r| r.covers(r.size, [0, 0, r.size.0, r.size.1]))
+        .map(|r| r.size);
     // 大小是否不小于保留的像素，可以直接绘制。
     let direct = |size: (u32, u32)| size.0 >= pixels.width && size.1 >= pixels.height;
     if direct(shown.size) || (direct(size) && cached.is_none()) {
@@ -316,10 +384,9 @@ fn draw_vector(
         .picture_cache
         .as_ref()
         .filter(|c| c.doc == id && Arc::ptr_eq(&c.picture, picture));
-    let covered = same.and_then(|c| c.sharp.as_ref()).is_some_and(|r| {
-        let (right, bottom) = (r.origin.0 + r.pixels.width, r.origin.1 + r.pixels.height);
-        r.size == raster && r.origin.0 <= x0 && r.origin.1 <= y0 && right >= x1 && bottom >= y1
-    });
+    let covered = same
+        .and_then(|c| c.sharp.as_ref())
+        .is_some_and(|r| r.covers(raster, [x0, y0, x1, y1]));
     let based = small || same.is_some_and(|c| c.base.is_some());
     if same.is_none() {
         app.preview.picture_cache = None;
@@ -343,23 +410,7 @@ fn draw_vector(
     let Some(cache) = &app.preview.picture_cache else {
         return;
     };
-    let visible = shown.whole().intersect(shown.clip);
-    let sharp = cache.sharp.as_ref().map(|r| (r, shown.part(r)));
-    if let Some(base) = &cache.base {
-        // 只画在清晰的位图之外：半透明的内容叠画两次会变深。
-        for strip in outside(visible, sharp.as_ref().map(|(_, at)| *at)) {
-            let whole = shown.whole();
-            frame.pixels_scaled(whole, base.width, base.height, &base.rgba, strip);
-        }
-    }
-    if let Some((raster, at)) = sharp {
-        let px = &raster.pixels;
-        if raster.size == shown.size {
-            frame.pixels((at.x, at.y), px.width, px.height, &px.rgba, shown.clip);
-        } else {
-            frame.pixels_scaled(at, px.width, px.height, &px.rgba, shown.clip);
-        }
-    }
+    shown.draw_region(frame, cache.sharp.as_ref(), cache.base.as_ref());
 }
 
 /// 返回 `area` 中位于 `hole` 之外的部分：`hole` 上方、下方各一条，左右各一条；宽或高为 0 的

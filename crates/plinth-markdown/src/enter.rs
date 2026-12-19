@@ -285,6 +285,24 @@ pub fn enter<'a>(
                 text,
             }
         }
+        // 空的顶层项且位于列表中间（下方紧跟另一个块/列表项）：上下各留 1 个分隔空行，
+        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表（对标 Typora）；
+        // 若位于文首（上方无非空行），不额外插入无意义的文首空行。
+        Some(_) if empty && p.quote.is_empty() && matches!(next, NextLine::Block) => {
+            let lead = if above.next().is_some_and(|l| !l.trim().is_empty()) {
+                "\n"
+            } else {
+                ""
+            };
+            return (
+                Edit {
+                    before: before.len(),
+                    after: after.len(),
+                    text: lead.to_owned(),
+                },
+                "\n",
+            );
+        }
         // 空的项：结束列表，另起一段。
         Some(_) if empty => Edit {
             before: before.len(),
@@ -355,6 +373,17 @@ pub fn list_prefix(line: &str) -> Option<std::ops::Range<usize>> {
     let prefix = parse(line);
     prefix.marker?;
     Some(prefix.quote.len() + prefix.indent.len()..line.len() - prefix.rest.len())
+}
+
+/// 列表项的引用深度、缩进列数及标记末字符（有序列表忽略序号）。
+pub fn list_level(line: &str) -> Option<(usize, usize, u8)> {
+    let prefix = parse(line);
+    let marker = prefix.marker?;
+    Some((
+        depth(prefix.quote),
+        indent_columns(prefix.indent),
+        *marker.bullet.as_bytes().last()?,
+    ))
 }
 
 /// Byte offset after the list marker and checkbox of a task line.

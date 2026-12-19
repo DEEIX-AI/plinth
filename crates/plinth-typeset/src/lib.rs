@@ -38,6 +38,11 @@ pub enum ImageStatus {
 pub trait ImageMetrics {
     /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
     fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+
+    /// Wiki 短文件名按原路径查找失败后，可复用本文中唯一匹配的本地图片。
+    fn wiki_image_fallback(&self, _name: &str) -> Option<&Path> {
+        None
+    }
 }
 
 impl ImageMetrics for () {
@@ -52,6 +57,10 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
     }
 }
 
+mod source_drawer;
+pub use source_drawer::{
+    DRAWER_TOOLS_H, DRAWER_TOOLS_W, SourceBlockKind, SourceDrawerInput, SourceTarget,
+};
 mod base_embed;
 mod block;
 mod code;
@@ -611,6 +620,10 @@ pub struct Cx<'a, 'f> {
     pub chars: usize,
     /// 可编辑的预览中，正在排的顶层块里光标所在的叶子块：显示原文，见 [`Raw`]。
     pub raw: Option<Raw>,
+    /// 当前顶层块若打开了顶部源码抽屉，记录抽屉原文与范围。
+    pub drawer: Option<SourceDrawerInput>,
+    /// 是否正在排版 YAML 属性面板（属性面板内部不产生源码抽屉按钮）。
+    pub in_property_panel: bool,
     /// 光标所在的表格里显示原文的那一格，见 `Cx::live_cell`；排这张表时取走。
     pub cell: Option<LiveCell>,
     /// 这一块中是否排入了输入法组字（[`Raw::preedit`]）；为真时，绘制光标时不再重复绘制组字文字。
@@ -872,7 +885,7 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        match self.raw_state(block) {
+        match self.raw_state(block, out.options.mermaid_enabled) {
             RawState::Laid => {}
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),
             RawState::Reveal {
@@ -1109,10 +1122,10 @@ impl Cx<'_, '_> {
                 if item.blank_lines_before > 0 {
                     let blank_row_h =
                         blank_row_height_with(base, self.line_height, self.paragraph_gap);
-                    let blank_h =
-                        (f32::from(item.blank_lines_before) * blank_row_h).max(list_gap_px);
-                    out.list_blanks.push((top, blank_h));
-                    top += blank_h;
+                    let blank_h = f32::from(item.blank_lines_before) * blank_row_h;
+                    let pad_y = list_gap_px;
+                    out.list_blanks.push((top + pad_y, blank_h, content_x));
+                    top += blank_h + pad_y * 2.0;
                 } else {
                     top += list_gap_px;
                 }
@@ -1243,10 +1256,11 @@ impl Cx<'_, '_> {
             return 0.0;
         };
         let gap = if before.is_empty() {
-            (size * 0.25).round()
+            (size * self.paragraph_gap)
+                .round()
+                .max((size * 0.5).round())
         } else {
-            size + (before.len() - 1) as f32
-                * blank_row_height_with(size, self.line_height, self.paragraph_gap)
+            before.len() as f32 * blank_row_height_with(size, self.line_height, self.paragraph_gap)
         };
         let line_text = self
             .raw
@@ -1373,9 +1387,9 @@ pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 pub const PARAGRAPH_GAP: f32 = plinth_theme::TypesetStyle::BUILTIN.paragraph_gap;
 const LIST_GAP: f32 = 0.5;
 
-/// Editable Markdown 视图中额外源码空行的高度，使用自定义行高倍数与段落间距（em）。
-pub fn blank_row_height_with(base: f32, line_height: f32, paragraph_gap: f32) -> f32 {
-    ((base * line_height).round() + base * paragraph_gap) / 2.0
+/// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
+pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
+    (base * line_height).round().max((base * 1.4).ceil() + 2.0)
 }
 
 /// 块上下的外边距（逻辑像素）。

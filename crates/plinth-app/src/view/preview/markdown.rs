@@ -10,6 +10,7 @@ use plinth_i18n::t;
 use plinth_render::{Color, FontKind, Frame, Rect};
 use plinth_typeset::Item;
 
+use crate::app::preview::markdown::ImageTarget;
 #[allow(unused_imports)]
 use crate::app::preview::markdown::TableBar;
 use crate::app::preview::markdown::properties::popup::PropertyInput;
@@ -19,18 +20,6 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::Palette;
 
-/// 绘制带阴影、1px 边框与半透实底的圆角胶囊或按钮基底。
-fn draw_capsule(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
-    frame.within(clip, |frame| {
-        let covered = frame.covered(rect, radius);
-        frame.shadow(rect, radius, 10.0, 3.0, p.shadow, Some(covered));
-        frame.rect_clipped(rect, p.popup_bg, radius, clip);
-        frame.rect_clipped(rect, p.popup_border, radius, clip);
-        let inner = rect.inset(1.0, 1.0);
-        frame.rect_clipped(inner, p.popup_bg, (radius - 1.0).max(0.0), clip);
-    });
-}
-
 mod block_handles;
 mod caret;
 mod decorations;
@@ -39,9 +28,9 @@ mod layout_pass;
 mod line_numbers;
 mod math_preview;
 mod post_pass;
-mod resize;
 mod seamless_popover;
 mod selection;
+mod source_controls;
 pub(crate) mod table;
 mod table_drag;
 mod toolbar;
@@ -60,6 +49,33 @@ pub(super) type Point = (f32, f32, f32);
 
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
+
+impl App {
+    /// 在离屏画布上只更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
+    pub(crate) fn layout_markdown_for_navigation(&mut self, measure: &mut plinth_render::Renderer) {
+        let md = &self.preview.markdown;
+        let Some(parsed) = md.session.parsed.clone() else {
+            return;
+        };
+        let area = md.area;
+        let scroll = md.scroll().min(md.max_scroll());
+        measure.draw(|frame| {
+            self.sync_markdown_decorations();
+            let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+                self,
+                frame,
+                area,
+                &parsed,
+                scroll,
+                self.active_block_selection().is_some(),
+            );
+            if !self.preview.markdown.suppress_caret_scroll_once {
+                self.keep_markdown_caret_still(still, &laid);
+            }
+            self.preview.markdown.session.mount_view(laid);
+        });
+    }
+}
 
 /// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
 /// 是整个编辑区。
@@ -88,37 +104,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let block_selected = app.active_block_selection().is_some();
     let layout_pass::LayoutOutcome {
-        mut laid,
+        laid,
         still,
         before,
         key,
         pad,
-        pad_x,
         left,
         blank,
     } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
 
-    crate::frame_log::time_layout(|| {
-        laid.place(left, pad, app.live_upstream());
-        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
-    });
-    let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
-        36.0
-    } else {
-        0.0
-    };
-    app.preview.markdown.height = laid.height + pad * 2.0 + floating_clearance;
-    if app.markdown_live() && app.virtual_tail_active() {
-        let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
-        app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
+    let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
+    if !suppress_scroll {
+        app.keep_markdown_caret_still(still, &laid);
     }
-    // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
-    if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
-    }
-    app.keep_markdown_caret_still(still, &laid);
     app.preview.markdown.session.mount_view(laid);
-    app.follow_live_caret();
+    app.follow_live_caret(suppress_scroll);
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
     if split {
@@ -202,12 +202,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
     let live = app.markdown_live();
-    let can_pick_code_lang = live
-        && app
-            .editor
-            .active()
-            .is_some_and(|d| d.readonly_reason().is_none());
-    let label_size = app.fonts.ui_small;
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
     let preedit = app.preedit_at(Focus::Editor);
@@ -276,8 +270,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             focus_sentence,
             focus_active,
             live,
-            can_pick_code_lang,
-            label_size,
             key_width: key.width,
             left,
             origin_y,
@@ -287,6 +279,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             property_hover,
             active_property,
         };
+        app.hits.markdown_version = md.parsed_version();
         items::draw_blocks(frame, &ctx, &mut app.hits)
     };
 
@@ -309,21 +302,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     );
     app.preview.markdown.session.mount_view(laid);
     app.preview.markdown.motion = motion;
-    caret::draw_live_caret_overlay(
-        app,
-        frame,
-        live_point,
-        live_selection,
-        (left, area, scroll, key.base),
-    );
+    caret::draw_live_caret_overlay(app, frame, live_point, live_selection, (left, area, scroll));
 
     let mut all_missing: Vec<_> = drawn.wanted.iter().map(|(path, _)| path.clone()).collect();
     app.preview
         .markdown
         .images
         .set_visible_missing(visible_missing);
-    for (path, size) in &drawn.wanted {
-        app.request_markdown_pixels(path, *size);
+    for (path, target) in &drawn.wanted {
+        app.request_markdown_pixels(path, *target);
     }
     let mut active_images = drawn.images;
     for (path, size) in prefetch_targets {
@@ -333,7 +320,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let already_wanted = drawn
             .wanted
             .iter()
-            .any(|(wanted_path, wanted_size)| wanted_path == &path && *wanted_size == size);
+            .any(|(wanted_path, wanted_size)| wanted_path == &path && wanted_size.size == size);
         if !already_wanted
             && app
                 .preview
@@ -343,7 +330,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 .is_none()
         {
             all_missing.push(path.clone());
-            app.request_markdown_pixels(&path, size);
+            app.request_markdown_pixels(&path, ImageTarget::whole(size));
         }
     }
     app.release_markdown_images(&active_images, &all_missing);
@@ -401,7 +388,10 @@ fn collect_image_targets_in_band(
                     (rect.w * scale).round() as u32,
                     (rect.h * scale).round() as u32,
                 );
-                targets.push((path.clone(), size));
+                // 大图由可见块提交局部请求，首帧预热和预取都不能分配整张长图。
+                if !ImageTarget::needs_region(size) {
+                    targets.push((path.clone(), size));
+                }
             }
         }
     }

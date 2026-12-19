@@ -290,6 +290,10 @@ pub(super) fn draw_table_controls(
         return;
     }
 
+    if app.source_button_at(mouse.0, mouse.1).is_some() {
+        return;
+    }
+
     match hover {
         Some(TableHover::InsertCol { at, .. }) => {
             if let Some(&bx) = xs.get(at) {

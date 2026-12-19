@@ -96,8 +96,8 @@ impl Cx<'_, '_> {
             || p.leaf_start != raw.leaf.start
             || !blanks(raw).is_empty()
             || p.lines.len() < 3
-            || p.lines[0].shown
-            || p.lines.last().is_some_and(|l| l.shown)
+            || p.lines[0].shown != !raw.hide_syntax
+            || p.lines.last().is_some_and(|l| l.shown != !raw.hide_syntax)
         {
             return false;
         }

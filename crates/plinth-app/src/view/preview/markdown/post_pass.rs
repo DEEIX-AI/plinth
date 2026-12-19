@@ -13,7 +13,7 @@ use super::line_numbers::draw_source_numbers;
 use super::table::{
     draw_table_col_resize_guide, draw_table_controls, draw_table_fades, draw_table_scrollbar,
 };
-use super::{Point, block_handles, math_preview, resize, toolbar};
+use super::{Point, block_handles, math_preview, source_controls, toolbar};
 use crate::app::preview::markdown::laid::*;
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
@@ -106,19 +106,23 @@ pub(super) fn draw_post_overlays(
             chosen = Some((bar, entry.off, false));
         }
     }
-    let small = app.fonts.ui_small;
-    let hovered_image_action = match app.pointer.hover {
-        crate::app::Hover::ImageAction(action) => Some(action),
-        _ => None,
-    };
-    resize::draw_image_resize(
+    let rope = app.editor.active().and_then(|d| d.text().rope());
+    let md = &app.preview.markdown;
+    source_controls::collect_source_targets(
         md,
+        &laid,
+        rope,
         &app.hits.markdown_images,
-        hovered_image_action,
-        p,
-        small,
-        frame,
+        (left, origin_y),
         area,
+        &mut app.hits.markdown_source_targets,
+    );
+    let source_controls_plan = source_controls::prepare_source_controls(
+        &app.hits.markdown_source_targets,
+        live && !app.markdown_hide_syntax(),
+        md.image_hover,
+        (area, mouse),
+        &mut app.hits.markdown_source_buttons,
     );
     // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
     if let Some(((y, h), clock)) = md.anchor_flash {
@@ -144,6 +148,13 @@ pub(super) fn draw_post_overlays(
     } else {
         app.preview.markdown.table_drag_fx.card_rect = None;
     }
+    source_controls::paint_source_controls(
+        &app.preview.markdown,
+        &source_controls_plan,
+        (area, mouse),
+        p,
+        frame,
+    );
     if let Some(bar) = caret_bar {
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }

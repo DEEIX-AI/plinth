@@ -12,6 +12,7 @@ mod combination_matrix;
 mod editor_writing;
 mod epub;
 mod images;
+mod interleaving;
 mod invariants;
 mod json;
 mod live;
@@ -27,12 +28,15 @@ mod performance;
 mod properties;
 mod reading;
 mod reflow;
+mod replay;
 mod seamless;
 mod selection;
+mod source_drawer;
 mod stage3;
 mod stage4;
 mod tables;
 mod writing;
+mod writing_latency;
 
 /// 覆盖常用 Markdown 写法的 README 样本。
 const SAMPLE: &str = r#"<p align="center"><img src="logo.svg" width="64" alt="logo"></p>
@@ -97,6 +101,22 @@ fn readme(name: &str, dark: bool, mode: PreviewMode) -> (App, PathBuf) {
     app.set_preview_mode(mode);
     settle(&mut app);
     (app, dir)
+}
+
+/// 只派发一次按键，不重绘，也不等待后台任务。
+fn named_key(app: &mut App, key: winit::keyboard::NamedKey) {
+    use crate::app::input::keyboard::KeyPress;
+    use winit::event::ElementState;
+    use winit::keyboard::{Key, KeyLocation, NativeKeyCode, PhysicalKey};
+    let press = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Named(key),
+        physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+        location: KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&press, "", None);
 }
 
 fn settle(app: &mut App) {

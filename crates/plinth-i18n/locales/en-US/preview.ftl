@@ -69,11 +69,11 @@ preview-markdown-link-ambiguous = More than one note has this name. Include the 
 preview-markdown-link-open-failed = Couldn’t open the link: { $error }
 preview-markdown-cache-folder-invalid = Invalid cache folder
 preview-markdown-download-failed = Download failed
-preview-image-edit = Edit image source
-preview-image-replace = Replace image
 preview-image-preview = Preview image
-preview-image-delete = Delete image
-preview-image-deleted = Deleted image
+preview-source-show = Source
+preview-source-hide = Hide source
+preview-source-split = Edit in split view (Esc to return to preview)
+preview-source-copy = Copy source
 
 ## Markdown table toolbar
 
@@ -139,8 +139,6 @@ preview-pdf-render-failed-code = The page couldn’t be rendered (error { $code 
 
 ## Writing commands opened with /
 
-preview-slash-hint-before = Type
-preview-slash-hint-after = for commands...
 preview-slash-heading-1 = Heading 1
 preview-slash-heading-2 = Heading 2
 preview-slash-heading-3 = Heading 3

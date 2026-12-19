@@ -45,6 +45,15 @@ fn lists_continue_and_end() {
     // 空项：结束列表，另起一段。
     assert_eq!(press("- 一\n- |"), "- 一\n\n|");
     assert_eq!(press("- 一\n- [ ] |"), "- 一\n\n|");
+    // 列表中间的空项：上下各留 1 个分隔空行，光标落中间独立段（对标 Typora）。
+    assert_eq!(press("- 一\n- |\n- 二"), "- 一\n\n|\n\n- 二");
+    assert_eq!(press("- |\n- 二"), "|\n\n- 二");
+    assert_eq!(press("\n- |\n- 二"), "\n|\n\n- 二");
+    assert_eq!(
+        press("- [ ] 一\n- [ ] |\n- [ ] 二"),
+        "- [ ] 一\n\n|\n\n- [ ] 二"
+    );
+    assert_eq!(press("1. 一\n2. |\n3. 二"), "1. 一\n\n|\n\n3. 二");
     // 空的嵌套项：退到上一层，延续上一层的序号。
     assert_eq!(press("1. 一\n   - 甲\n   - |"), "1. 一\n   - 甲\n2. |");
     assert_eq!(

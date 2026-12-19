@@ -159,7 +159,12 @@ impl Cx<'_, '_> {
             .style
             .quote_bar_width
             .unwrap_or_else(|| (base * 0.25).round());
-        let has_bar = alert.is_some() || self.style.quote != plinth_theme::QuoteStyle::Plain;
+        let has_bar = alert.is_none() && self.style.quote != plinth_theme::QuoteStyle::Plain;
+        let card_radius = if alert.is_some() {
+            self.style.quote_radius.max(8.0)
+        } else {
+            self.style.quote_radius
+        };
         let (bar_color, env, pad_x, pad_y) = match alert {
             Some(alert) => (
                 self.colors.alert(self.dark, alert),
@@ -167,8 +172,8 @@ impl Cx<'_, '_> {
                     allow_first_line_indent: false,
                     ..env
                 },
-                base * 0.75,
-                (base * 0.55).round(),
+                base,
+                (base * 0.75).round(),
             ),
             None => (
                 self.colors.elements.quote_bar.unwrap_or(self.colors.border),
@@ -183,10 +188,13 @@ impl Cx<'_, '_> {
             ),
         };
         let rtl = self.text_direction == TextDirection::Rtl;
-        let inset = self
-            .style
-            .quote_indent
-            .unwrap_or((if has_bar { bar } else { 0.0 }) + base * 0.75);
+        let inset = if alert.is_some() {
+            base
+        } else {
+            self.style
+                .quote_indent
+                .unwrap_or((if has_bar { bar } else { 0.0 }) + base * 0.75)
+        };
         let inner = if rtl { x + pad_x } else { x + inset };
         let room = (width - inset - pad_x).max(1.0);
         let background = self
@@ -202,7 +210,7 @@ impl Cx<'_, '_> {
             out.items.push(Item::Fill {
                 rect: Rect::default(),
                 color: background,
-                radius: self.style.quote_radius,
+                radius: card_radius,
             });
             idx
         });
@@ -258,9 +266,12 @@ impl Cx<'_, '_> {
             });
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
-        let previous_blank_origin = self.raw.as_mut().map(|raw| {
-            let previous = raw.blank_quote_x;
+        let previous_state = self.raw.as_mut().map(|raw| {
+            let previous = (raw.blank_quote_x, raw.in_callout);
             raw.quote_depth += 1;
+            if alert.is_some() {
+                raw.in_callout = true;
+            }
             if raw
                 .active_quote_blank()
                 .is_some_and(|(_, _, depth)| depth == raw.quote_depth)
@@ -270,9 +281,12 @@ impl Cx<'_, '_> {
             previous
         });
         let flow = self.blocks(blocks, inner, top, room, env, out);
-        if let (Some(previous), Some(raw)) = (previous_blank_origin, self.raw.as_mut()) {
+        if let (Some((previous_x, previous_callout)), Some(raw)) =
+            (previous_state, self.raw.as_mut())
+        {
             raw.quote_depth -= 1;
-            raw.blank_quote_x = previous;
+            raw.blank_quote_x = previous_x;
+            raw.in_callout = previous_callout;
         }
         let height = top + flow.height + pad_y - y;
         let bar_x = if rtl { x + width - bar } else { x };
@@ -280,7 +294,7 @@ impl Cx<'_, '_> {
             out.items[idx] = Item::Fill {
                 rect: Rect::new(x, y, width, height),
                 color: background,
-                radius: 4.0,
+                radius: card_radius,
             };
             if has_bar {
                 let radii = if rtl {
@@ -300,6 +314,21 @@ impl Cx<'_, '_> {
                 color: bar_color,
                 radius: 0.0,
             });
+        }
+        if alert.is_some() {
+            let rel_range = if env.depth == 0 {
+                0..u32::MAX
+            } else {
+                let s = first_block_source(blocks).unwrap_or(0) as u32;
+                s..s
+            };
+            self.push_source_target(
+                out,
+                Rect::new(x, y, width, height),
+                rel_range,
+                SourceBlockKind::Callout,
+                Arc::from(""),
+            );
         }
         Flow {
             height,
@@ -340,12 +369,21 @@ impl Cx<'_, '_> {
         let baseline = y + pad + b.asc;
         out.items
             .extend(b.items.iter().map(|item| item.moved(dx, baseline, 0)));
-        // 点击公式时光标移到公式的原文处，进入编辑。
+        // 独立数学公式不再放置点击落点 Item::Spot；改由悬停 [</>] 打开顶部源码抽屉。
         let height = pad * 2.0 + b.asc + b.desc;
-        out.items.push(Item::Spot {
-            rect: Rect::new(x, y, width, height),
-            at: (self.chars, u32::try_from(source).unwrap_or(0)),
-        });
+        let rel_range = if env.depth == 0 && source == 0 {
+            0..u32::MAX
+        } else {
+            let s = u32::try_from(source).unwrap_or(0);
+            s..s
+        };
+        self.push_source_target(
+            out,
+            Rect::new(x, y, width, height),
+            rel_range,
+            SourceBlockKind::Math,
+            Arc::from(tex),
+        );
         // 复制、查找时是公式的原文。
         self.text.push_str(tex);
         self.chars += tex.chars().count();
@@ -379,14 +417,12 @@ impl Cx<'_, '_> {
             .first()
             .is_some_and(|url| url == plinth_markdown::properties::PANEL)
         {
-            return self.property_panel(
-                open,
-                summary,
-                blocks,
-                Rect::new(x, y, width, 0.0),
-                env,
-                out,
-            );
+            let prev = self.in_property_panel;
+            self.in_property_panel = true;
+            let flow =
+                self.property_panel(open, summary, blocks, Rect::new(x, y, width, 0.0), env, out);
+            self.in_property_panel = prev;
+            return flow;
         }
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
@@ -418,6 +454,19 @@ impl Cx<'_, '_> {
             underline: None,
         });
         if !open {
+            let rel_range = if env.depth == 0 {
+                0..u32::MAX
+            } else {
+                let s = u32::try_from(summary.source).unwrap_or(0);
+                s..s
+            };
+            self.push_source_target(
+                out,
+                Rect::new(x, y, width, flow.height),
+                rel_range,
+                SourceBlockKind::Details,
+                Arc::from(""),
+            );
             return flow;
         }
         let top = y + flow.height + base * 0.5;
@@ -432,8 +481,22 @@ impl Cx<'_, '_> {
             },
             out,
         );
+        let total_h = top + inner.height - y;
+        let rel_range = if env.depth == 0 {
+            0..u32::MAX
+        } else {
+            let s = u32::try_from(summary.source).unwrap_or(0);
+            s..s
+        };
+        self.push_source_target(
+            out,
+            Rect::new(x, y, width, total_h),
+            rel_range,
+            SourceBlockKind::Details,
+            Arc::from(""),
+        );
         Flow {
-            height: top + inner.height - y,
+            height: total_h,
             first_baseline: flow.first_baseline,
             first_marker_baseline: flow.first_marker_baseline,
         }
@@ -975,10 +1038,12 @@ pub struct LaidBlock {
     pub(crate) preedit: bool,
     /// 比正文宽、可以横向滚动的表格，按项的先后排列。
     pub(crate) scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
-    list_blanks: Vec<(f32, f32)>,
+    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
+    list_blanks: Vec<(f32, f32, f32)>,
     /// 显示原文的块中渲染结果的第一项和上边缘（见 [`Out::preview`]）。
     preview: Option<(u32, f32)>,
+    /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
+    source_targets: Vec<SourceTarget>,
     /// 要画的项已经释放时留下的内容（见 [`LaidBlock::shed`]）；项都在时为 `None`。
     shed: Option<Box<Shed>>,
     /// 超大单块的原位修补索引（小块与已卸载块为 `None`）。
@@ -1048,6 +1113,7 @@ impl LaidBlock {
             scrolls: Vec::new(),
             list_blanks: Vec::new(),
             preview: None,
+            source_targets: Vec::new(),
             shed: None,
             patch: None,
         }
@@ -1068,6 +1134,7 @@ impl LaidBlock {
         laid.scrolls = out.scrolls;
         laid.list_blanks = out.list_blanks;
         laid.preview = out.preview;
+        laid.source_targets = out.source_targets;
         laid.patch = out.patch;
         laid
     }
@@ -1149,13 +1216,18 @@ impl LaidBlock {
         self.preview
     }
 
+    /// 块内记录的源码抽屉 / 悬停按钮目标（坐标相对顶层块左上角）。
+    pub fn source_targets(&self) -> &[SourceTarget] {
+        &self.source_targets
+    }
+
     /// 块内所有可横向滚动的表格。
     pub fn scrollers(&self) -> &[Scroller] {
         &self.scrolls
     }
 
-    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
-    pub fn list_blank_slots(&self) -> &[(f32, f32)] {
+    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
+    pub fn list_blank_slots(&self) -> &[(f32, f32, f32)] {
         &self.list_blanks
     }
 

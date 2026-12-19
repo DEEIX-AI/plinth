@@ -42,10 +42,12 @@ pub struct Out {
     pub anchors: Vec<(String, f32)>,
     /// 比正文宽、可以横向滚动的表格与代码块。
     pub scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
-    pub list_blanks: Vec<(f32, f32)>,
+    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
+    pub list_blanks: Vec<(f32, f32, f32)>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
+    /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
+    pub source_targets: Vec<SourceTarget>,
     /// 超大单块的原位修补索引（小块为 `None`）。
     pub(crate) patch: Option<Box<block::PatchIndex>>,
     /// 当前顶层块生效的排版行为开关。
@@ -61,6 +63,7 @@ impl Default for Out {
             scrolls: Vec::new(),
             list_blanks: Vec::new(),
             preview: None,
+            source_targets: Vec::new(),
             patch: None,
             options: BlockLayoutOptions::default(),
         }
@@ -129,10 +132,19 @@ impl Cx<'_, '_> {
         self.raw = raw.cloned();
         self.preedit = false;
         self.cell = None;
-        let mut flow = self.block(block, 0.0, 0.0, width, env, &mut out);
-        // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
-        // 顶层块显示原文。
-        if let Some(raw) = self.raw.as_mut().filter(|r| !r.done) {
+        let had_drawer = self.drawer.is_some();
+        let mut flow = if had_drawer {
+            self.layout_with_source_drawer(block, width, env, &mut out)
+        } else {
+            self.block(block, 0.0, 0.0, width, env, &mut out)
+        };
+        // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：
+        // 若不是交由顶部源码抽屉接管的块，才退回整块原文加渲染预览。
+        if !had_drawer
+            && !matches!(block, Block::Details { .. } | Block::Math(..))
+            && let Some(raw) = self.raw.as_mut().filter(|r| !r.done)
+            && !source_drawer::raw_is_drawer_managed(raw, options)
+        {
             raw.leaf = 0..raw.block.len();
             raw.parsed_end = raw.block.len();
             raw.kind = raw.guess();
@@ -145,6 +157,7 @@ impl Cx<'_, '_> {
             flow = self.raw_with_preview(block, 0.0, 0.0, width, env, &mut out);
         }
         self.raw = None;
+        self.drawer = None;
         LaidBlock::from_layout(
             flow.height,
             out,

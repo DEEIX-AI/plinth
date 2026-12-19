@@ -40,10 +40,40 @@ fn only_the_touched_element_shows_its_markers() {
     assert_eq!(shown("##|"), "##");
     // 光标接触到的公式显示 LaTeX 原文。
     assert_eq!(shown("设 $x|^2$。"), "设 ‹$›x^2‹$›。");
-    // 光标接触到的图片显示原文，图片另起一行排在下方。
+    // 光标接触到的图片不再在行内展开原文，改由悬停按钮开启顶部源码抽屉。
     let mark = super::super::IMAGE_MARK;
-    assert_eq!(shown("|![图](a.png)"), format!("‹![图](a.png)›\n{mark}"));
+    assert_eq!(shown("|![图](a.png)"), format!("{mark}"));
     assert_eq!(shown("见 ![图](a.png) |尾"), format!("见 {mark} 尾"));
+}
+
+#[test]
+fn inline_code_backticks_carry_code_and_syntax_flags_while_math_does_not() {
+    let text = "`code`";
+    let Block::Paragraph(inline) = reveal(text, Some(0), None, false) else {
+        panic!("expected paragraph");
+    };
+    let runs: Vec<(&str, u16)> = inline
+        .runs()
+        .map(|(r, s)| (&inline.text[r], s.flags))
+        .collect();
+    assert_eq!(
+        runs,
+        vec![
+            ("`", Style::CODE | Style::SYNTAX),
+            ("code", Style::CODE),
+            ("`", Style::CODE | Style::SYNTAX),
+        ]
+    );
+
+    let math_text = "$x^2$";
+    let Block::Paragraph(math_inline) = reveal(math_text, Some(2), None, false) else {
+        panic!("expected paragraph");
+    };
+    for (r, s) in math_inline.runs() {
+        if &math_inline.text[r] == "$" {
+            assert_eq!(s.flags, Style::SYNTAX);
+        }
+    }
 }
 
 #[test]

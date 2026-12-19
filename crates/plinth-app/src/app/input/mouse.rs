@@ -117,11 +117,9 @@ impl App {
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
         }
-        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
+        if matches!(button, MouseButton::Left) && matches!(self.pointer.drag, Drag::Splitter { .. })
+        {
             self.remember_panel_width();
-        }
-        if matches!(self.pointer.drag, Drag::ImageResize) {
-            self.finish_image_resize();
         }
         let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
         let finish_col_resize = matches!(self.pointer.drag, Drag::TableColResize);
@@ -139,8 +137,16 @@ impl App {
                     self.finish_markdown_drag();
                     self.offer_selection_toolbar();
                 }
-                Drag::MarkdownLink { index, .. } => {
-                    pending_link = Some(index);
+                Drag::MarkdownLink {
+                    version,
+                    ref url,
+                    start,
+                    ..
+                } if self.markdown_version_matches(version) => {
+                    // 滚动后相同位置的链接下标可能被另一个地址复用。
+                    pending_link = self.markdown_link_at(start.0, start.1).filter(|&i| {
+                        !self.markdown_link_is_control(i) && self.hits.markdown_links[i].1 == *url
+                    });
                 }
                 Drag::MarkdownImage { image, .. } => {
                     pending_image = Some(image);

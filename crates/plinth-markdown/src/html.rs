@@ -93,6 +93,7 @@ impl Builder<'_> {
                 // `style` 中写明的宽高优先于属性。
                 let style = attr("style").map(|s| css_size(&s)).unwrap_or_default();
                 let image = Image {
+                    wiki: false,
                     url: light.take().or_else(|| attr("src")).unwrap_or_default(),
                     alt: attr("alt").unwrap_or_default(),
                     width: style.0.or_else(|| attr("width").and_then(|v| length(&v))),

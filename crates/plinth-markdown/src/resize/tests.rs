@@ -8,6 +8,34 @@ fn apply(text: &str, width: Option<Width>) -> String {
 }
 
 #[test]
+fn image_source_window_wiki_resize_changes_only_the_dimension_suffix() {
+    let width = Some(Width::Px(240));
+    for original in [
+        "![[图.png]]",
+        "![[目录/图.png|热力图]]",
+        "![[a.png|带 空格]]",
+    ] {
+        let sized = apply(original, width);
+        assert_eq!(
+            sized,
+            format!("{}|240]]", original.strip_suffix("]]").unwrap())
+        );
+        assert!(resize(&sized, width, true).is_none());
+        assert_eq!(apply(&sized, None), original);
+        assert!(resize(original, None, true).is_none());
+    }
+    assert_eq!(
+        apply("![[图.png|300]] 后文 ![[b.png]]", width),
+        "![[图.png|240]] 后文 ![[b.png]]"
+    );
+    assert_eq!(
+        apply("![[图.png|原图|300x100]]", width),
+        "![[图.png|原图|240]]"
+    );
+    assert_eq!(apply("![[图.png|300x100]]", None), "![[图.png]]");
+}
+
+#[test]
 fn removing_the_size_turns_plain_html_back_into_markdown() {
     let text = "<img src=\"my shot.png\" alt=\"a [b]\" width=\"320\">";
     assert_eq!(apply(text, None), "![a \\[b\\]](<my%20shot.png>)");
@@ -60,4 +88,11 @@ fn delete_range_handles_inline_standalone_and_html_blocks() {
         ),
         "<p align=\"center\">\n  <img src=\"b.png\">\n</p>\n"
     );
+}
+
+#[test]
+fn image_span_accepts_html_with_multibyte_text_at_the_prefix_boundary() {
+    assert_eq!(image_span("<p>中文</p>"), None);
+    let picture = "<PICTURE><img alt='中文'></PICTURE>";
+    assert_eq!(image_span(picture), Some(0..picture.len()));
 }

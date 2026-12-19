@@ -63,11 +63,13 @@ impl App {
             _ if self.layout.outline_rail.contains(x, y) && !self.panels.outline.popover_open => {
                 self.editor.active().map(|d| Owner::Outline(d.id))
             }
-            Hover::None | Hover::MarkdownImage | Hover::ImageHandle | Hover::ImageAction(_) => {
-                image
-                    .zip(self.editor.active())
-                    .map(|(i, d)| Owner::Image(d.id, i.block, i.item))
-            }
+            Hover::None
+            | Hover::MarkdownImage
+            | Hover::MarkdownLink(_)
+            | Hover::MarkdownLinkText(_)
+            | Hover::SourceButton(_) => image
+                .zip(self.editor.active())
+                .map(|(i, d)| Owner::Image(d.id, i.block, i.item)),
             _ => None,
         };
         // 同一行内移动，或从行移动到刚出现的按钮，不重新计时。

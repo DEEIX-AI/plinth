@@ -174,10 +174,10 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         "1. 第一项\n   1. 子条目\n   2. \n2. 第二项\n"
     );
 
-    // Step 4: 对空子项 "   2. " 连按两次 Backspace：先退层为 "2. "（下方变 "3. 第二项"），再剥离为空行（不残余空格）
+    // Step 4: 对空子项 "   2. " 连按两次 Backspace：先直接剥离整段缩进与标记为空行（不冒出多余一级项），再收回空行
     for expected in [
-        "1. 第一项\n   1. 子条目\n2. \n3. 第二项\n",
         "1. 第一项\n   1. 子条目\n\n2. 第二项\n",
+        "1. 第一项\n   1. 子条目\n2. 第二项\n",
     ] {
         let text_now = rope.to_string();
         let parsed = markdown::parse(&text_now);
@@ -539,6 +539,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             table_widths_rev: 0,
             base_embeds: None,
             base_embeds_rev: 0,
+            source_drawer: None,
         };
         let (built, _) = Laid::build(
             input,
@@ -600,6 +601,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             table_widths_rev: 0,
             base_embeds: None,
             base_embeds_rev: 0,
+            source_drawer: None,
         };
         if let Some(moved_near) = moved_near.take() {
             let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
@@ -618,36 +620,27 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
 
 #[test]
 fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
-    use plinth_richtext::{commands, horizontal_move_target, visible_position};
+    use plinth_richtext::{SourceBridge, commands, horizontal_move_target, visible_position};
 
     let with_after = "| A | B |\n| --- | --- |\n\nAfter\n";
     let rope = Rope::from_str(with_after);
     let parsed = markdown::parse(with_after);
+    let bridge = SourceBridge::current(&rope, &parsed);
     let header_end = "| A | B |".chars().count();
     let after_start = with_after.find("After").unwrap();
     let after_start_char = rope.byte_to_char(after_start);
 
     // Moving right from the end of header row must skip the hidden delimiter row and blank gap.
-    let forward = horizontal_move_target(
-        &rope,
-        Some(&parsed),
-        None,
-        true,
-        Selection::point(header_end),
-        true,
-        false,
-        0,
-    )
-    .expect("moving right across delimiter row should resolve a visible target");
+    let forward =
+        horizontal_move_target(&bridge, None, Selection::point(header_end), true, false, 0)
+            .expect("moving right across delimiter row should resolve a visible target");
     assert_eq!(forward, after_start_char);
 
     // Moving left from the start of "After" must skip both the separator and the hidden delimiter
     // row, landing on the header's last cell content end.
     let backward = horizontal_move_target(
-        &rope,
-        Some(&parsed),
+        &bridge,
         None,
-        true,
         Selection::point(after_start_char),
         false,
         false,
@@ -661,7 +654,7 @@ fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
         let r = Rope::from_str(eof_src);
         let p = markdown::parse(eof_src);
         let delim_start = eof_src.find("| ---").unwrap();
-        let vis = visible_position(&r, Some(&p), None, true, delim_start, true, 0);
+        let vis = visible_position(&SourceBridge::current(&r, &p), None, delim_start, true, 0);
         assert_eq!(
             vis,
             "| A | B".chars().count(),

@@ -68,7 +68,7 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
-            Pick::InsertImage(id) | Pick::ReplaceImage(id, ..) | Pick::AttachFile(id) => {
+            Pick::InsertImage(id) | Pick::AttachFile(id) => {
                 let dir = self
                     .editor
                     .document(*id)
@@ -162,7 +162,7 @@ impl App {
                         ]),
                     },
                 },
-                Pick::InsertImage(_) | Pick::ReplaceImage(..) => Panel::Open {
+                Pick::InsertImage(_) => Panel::Open {
                     files: true,
                     directories: false,
                     dir: dir.as_deref(),
@@ -214,13 +214,6 @@ impl App {
                         dir: dir.as_deref(),
                     };
                     (choose, t!("preview-slash-image"))
-                }
-                Pick::ReplaceImage(..) => {
-                    let choose = Choose::Open {
-                        directory: false,
-                        dir: dir.as_deref(),
-                    };
-                    (choose, t!("preview-image-replace"))
                 }
                 Pick::PluginPackage { folder, .. } => (
                     Choose::Open {
@@ -341,13 +334,12 @@ impl App {
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::Export(..) | Pick::ExportPath(..) => t!("menu-export-group"),
                 Pick::InsertImage(_) => t!("preview-slash-image"),
-                Pick::ReplaceImage(..) => t!("preview-image-replace"),
                 Pick::AttachFile(_) => t!("preview-slash-file"),
                 Pick::MoveTo(_) => t!("menu-move-to"),
             };
             // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
-            if matches!(kind, Pick::InsertImage(_) | Pick::ReplaceImage(..)) {
+            if matches!(kind, Pick::InsertImage(_)) {
                 dialog = dialog.add_filter("Images", IMAGE_EXTENSIONS);
             }
             if matches!(kind, Pick::PluginPackage { folder: false, .. }) {
@@ -395,7 +387,6 @@ impl App {
                     | Pick::InstallTheme
                     | Pick::ImportFonts
                     | Pick::InsertImage(_)
-                    | Pick::ReplaceImage(..)
                     | Pick::AttachFile(_) => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::PluginPackage { folder: true, .. }

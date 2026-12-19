@@ -6,6 +6,7 @@ use plinth_render::{Frame, Rect};
 use plinth_richtext::LiveLeaf;
 
 use crate::app::{App, Focus};
+use crate::frame_log::time_layout;
 use crate::layout::drawn_scroll;
 
 use crate::app::preview::markdown::laid::*;
@@ -21,7 +22,6 @@ pub(super) struct LayoutOutcome {
     pub(super) before: Option<(Before, bool)>,
     pub(super) key: Key,
     pub(super) pad: f32,
-    pub(super) pad_x: f32,
     pub(super) left: f32,
     pub(super) blank: bool,
 }
@@ -80,6 +80,7 @@ fn with_layout_input<R>(
         crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
     };
     let token = |kind| p.token(kind);
+    let source_drawer = app.active_source_drawer_input();
     let rope = app.editor.active().and_then(|d| d.text().rope());
     let md = &mut app.preview.markdown;
     let input = LayoutInput {
@@ -103,6 +104,7 @@ fn with_layout_input<R>(
         table_widths_rev: md.table_widths_rev,
         base_embeds,
         base_embeds_rev,
+        source_drawer,
     };
     f(input)
 }
@@ -211,7 +213,7 @@ pub(super) fn resolve_layout(
         .session
         .decorations
         .block_widget_fingerprint();
-    let laid = crate::frame_log::time_layout(|| match app.preview.markdown.session.layout.take() {
+    let mut laid = time_layout(|| match app.preview.markdown.session.layout.take() {
         Some(laid)
             if laid.matches_frame(
                 key,
@@ -298,7 +300,11 @@ pub(super) fn resolve_layout(
                 let typing = old
                     .as_ref()
                     .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
-                if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
+                if app.editing_below_preview() {
+                    // 避免下面的段落从预览底部滑过源码，旧光标位置也不参与锚定。
+                    still = None;
+                    app.preview.markdown.motion = None;
+                } else if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
                     app.preview.markdown.motion = None;
                 } else {
                     before = old
@@ -465,13 +471,44 @@ pub(super) fn resolve_layout(
             }
         }
     });
+    let is_checked = current_rev.is_some_and(|rev| app.preview.markdown.is_checked(rev));
+    if is_checked
+        && app
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|d| Some(d.doc) == app.editor.active().map(|doc| doc.id))
+        && !laid
+            .iter_blocks()
+            .any(|(_, _, b)| b.source_targets().iter().any(|t| t.drawer_open))
+    {
+        app.preview.markdown.source_drawer = None;
+    }
+    time_layout(|| {
+        laid.place(left, pad, app.live_upstream());
+        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
+    });
+    let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
+        36.0
+    } else {
+        0.0
+    };
+    app.preview.markdown.height = laid.height + pad * 2.0 + floating_clearance;
+    if app.markdown_live() && app.virtual_tail_active() {
+        let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
+        app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
+    }
+    // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
+    if app.markdown_live() && app.preview.markdown.height > area.h {
+        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
+    }
     LayoutOutcome {
         laid,
         still,
         before,
         key,
         pad,
-        pad_x,
         left,
         blank,
     }

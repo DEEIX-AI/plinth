@@ -225,3 +225,77 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
     assert!(pixels == shrink(tall.clone(), KEEP_MAX));
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
+
+#[test]
+fn tall_png_regions_match_the_original_at_every_zoom() {
+    let (width, height) = (17, KEEP_MAX * 3 + 13);
+    let rgba: Vec<_> = (0..width * height * 4)
+        .map(|n| (n * 71 + n / 13) as u8)
+        .collect();
+    let bytes = png(width, height, png::ColorType::Rgba, &rgba);
+    let pic = load_bytes(&bytes).unwrap();
+    // 高频变色的长图不保留色段，仍要能按需逐行读取。
+    assert!(matches!(pic.original, Some(Original::Embedded(_))));
+    let original = Pixels {
+        width,
+        height,
+        rgba,
+    };
+    assert!(!pic.needs_detail((5, KEEP_MAX)));
+    for size in [(11, 4099), (width, height), (31, 14017)] {
+        assert!(pic.needs_detail(size));
+        let all = resize(&original, size.0, size.1);
+        for y in [0, 117, size.1 - 91] {
+            let part = pic.render_region(size, [2, y, 7, 91]);
+            let expected: Vec<_> = all
+                .rgba
+                .chunks_exact(size.0 as usize * 4)
+                .skip(y as usize)
+                .take(91)
+                .flat_map(|r| &r[8..36])
+                .copied()
+                .collect();
+            assert_eq!((part.width, part.height), (7, 91));
+            assert_eq!(part.rgba, expected);
+        }
+    }
+}
+
+#[test]
+fn missing_original_preserves_the_cached_preview_and_viewport_size() {
+    let rgba = [10, 20, 30, 255].repeat(3 * 4000);
+    let picture = decoded(
+        "missing-source.png",
+        &png(4000, 3, png::ColorType::Rgba, &rgba),
+    )
+    .unwrap();
+    assert!(matches!(picture.original, Some(Original::File(..))));
+    let tile = picture.render_region((8000, 6), [7700, 1, 200, 4]);
+    assert_eq!((tile.width, tile.height), (200, 4));
+    assert_eq!(tile.rgba, [10, 20, 30, 255].repeat(4 * 200));
+}
+
+#[test]
+fn indexed_screenshot_rows_match_streaming_even_at_the_bottom() {
+    let (w, h) = (73, KEEP_MAX * 2 + 5);
+    let data: Vec<_> = (0..w * h)
+        .flat_map(|i| {
+            [
+                (i % w / 13) as u8,
+                (i / w) as u8,
+                93,
+                if i % w < 10 { 57 } else { 255 },
+            ]
+        })
+        .collect();
+    let bytes = png(w, h, png::ColorType::Rgba, &data);
+    let pic = load_bytes(&bytes).unwrap();
+    assert!(matches!(pic.original, Some(Original::Rows(_))));
+    for size in [(49, 3400), (w, h), (159, 10245)] {
+        for y in [0, 135, size.1 - 73] {
+            let region = [5, y, 39, 73];
+            let expected = crate::raster::decode_region("PNG", &bytes, size, region).unwrap();
+            assert!(pic.render_region(size, region) == expected);
+        }
+    }
+}

@@ -147,7 +147,7 @@ fn backspace_after_a_marker_removes_it() {
     put_caret(&mut app, "乙", false);
     assert!(app.markdown_key(&backspace, false));
     assert!(
-        with_caret(&app).contains("\n  |乙\n"),
+        with_caret(&app).starts_with("- 甲|乙\n"),
         "{}",
         with_caret(&app)
     );
@@ -277,7 +277,7 @@ fn enter_at_an_existing_crlf_break_splits_the_paragraph_without_a_stray_lf() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 删除键：嵌套空项上先退出一级缩进，再移除记号且不残留空格，最后回到上一行末尾。
+/// 删除键：嵌套空项上直接移除缩进与记号且不残留空格（不先生成多余的一级项），再退格回到上一行末尾。
 #[test]
 fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     use winit::keyboard::{Key, NamedKey};
@@ -287,9 +287,6 @@ fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     let doc = app.editor.active_mut().unwrap();
     doc.selection = plinth_core::Selection::point(doc.selection.head - 1);
     settle(&mut app);
-    assert!(app.markdown_key(&back, false));
-    settle(&mut app);
-    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n- |\n\n后文\n");
     assert!(app.markdown_key(&back, false));
     settle(&mut app);
     assert_eq!(with_caret(&app), "- 甲\n  - 乙\n|\n\n后文\n");
@@ -651,6 +648,337 @@ fn fenced_code_block_enter_inherits_indent_and_tab_indents_lines_in_live_preview
     assert!(app.markdown_key(&tab, false));
     settle(&mut app);
     assert_eq!(doc_text(&app), source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn click_and_end_key_around_trailing_inline_code_respect_folded_vs_revealed() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source =
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n";
+    let (mut app, dir) = live_doc("md-trailing-code", source);
+    let screen_of = |app: &App, byte: usize| {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let (cx, cy, ch) = laid
+            .caret_point(byte)
+            .unwrap_or_else(|| panic!("no caret_point for byte {byte}"));
+        let sx = laid.left() + cx;
+        let sy = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+        (sx, sy)
+    };
+
+    // 1. 折叠态单击行尾胶囊右侧空白：光标落在闭合 ` 外侧，按回车不劈开反引号。
+    let todo_end_byte = source.find("Todo").unwrap() + "Todo".len();
+    let (x, y) = screen_of(&app, todo_end_byte);
+    super::click(&mut app, (x + 24.0, y));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`|\n  - `信息/已归档/`：`status: Done`\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - |\n  - `信息/已归档/`：`status: Done`\n"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 展开态（闭合 ` 已可见占正向宽度）点击闭合 ` 左侧：保持原落点，不越过闭合 `。
+    put_caret(&mut app, "Todo", true);
+    settle(&mut app);
+    let revealed = app.preview.markdown.full_text().unwrap();
+    assert!(
+        revealed.contains("`status: Todo`"),
+        "expected revealed backticks in layout: {revealed:?}"
+    );
+    let (before_tick_x, before_tick_y) = screen_of(&app, todo_end_byte);
+    let (after_tick_x, _) = screen_of(&app, todo_end_byte + 1);
+    assert!(
+        after_tick_x > before_tick_x + 0.5,
+        "closing backtick should have positive width when revealed: {before_tick_x} vs {after_tick_x}"
+    );
+    super::click(&mut app, (before_tick_x + 0.5, before_tick_y));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo|`\n  - `信息/已归档/`：`status: Done`\n"
+    );
+
+    // 3. 折叠态按 End 键：落到行尾闭合 ` 外侧。
+    put_caret(&mut app, "信息/待处理/", false);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::End), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`|\n  - `信息/已归档/`：`status: Done`\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn click_with_drag_wobble_right_of_folded_inline_code_keeps_caret_visible() {
+    use plinth_editor::Command;
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+
+    let source =
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n";
+    let (mut app, dir) = live_doc("md-trailing-code-wobble", source);
+    let done_end_byte = source.find("Done").unwrap() + "Done".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(done_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+
+    // 1. 按下后向右轻微抖动：不得生成覆盖隐藏 ` 的 1 字符不可见选区，回车不得吞掉 `。
+    app.on_mouse_move(x + 6.0, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 20.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "selection must stay empty after click wobble"
+    );
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`|\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n  - |\n"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 按下后向左抖动跨过 +1.0px 阈值：零宽隐藏闭合 ` 选区收敛为单点光标。
+    // 使用另一行 `Todo` 并显式传单次点击计数，避免与上一步落在同一坐标被判为双击选词。
+    put_caret(&mut app, "信息/", false);
+    settle(&mut app);
+    let todo_end_byte = source.find("Todo").unwrap() + "Todo".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(todo_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(x + 6.0, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_move(x + 0.5, y);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "zero-width hidden closing syntax drag must collapse to a point caret"
+    );
+
+    // 3. 折叠态直接点击末字 `e` 右半侧（x - 1.0）：仍落到闭合 ` 外侧，回车不劈开反引号。
+    put_caret(&mut app, "信息/", false);
+    settle(&mut app);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(done_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(x - 1.0, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "selection must stay empty when clicking right edge of folded pill"
+    );
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`|\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n  - |\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn vertical_move_and_deep_nested_list_snap_folded_trailing_inline_code() {
+    use plinth_editor::Command;
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+
+    let source = concat!(
+        "- `任务/` — 可执行动作清单（`flow: Task`）\n",
+        "  - `任务/` 根目录：仅放 `status: Doing`（用目录高度控制注意力带宽）\n",
+        "  - `任务/待处理/`：`status: Todo`\n",
+        "  - `任务/已完成/`：`status: Done`\n",
+        "  - `任务/已归档/`：`status: Archived`（未完成但搁置/归档）\n",
+        "    - `三级`：`status: Deep`\n",
+    );
+    let (mut app, dir) = live_doc("md-agents-vertical-deep", source);
+
+    // 1. From end of longer upper sibling, ArrowDown lands after closing ` on Todo and Done.
+    put_caret(&mut app, "（用目录高度控制注意力带宽）", true);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    settle(&mut app);
+    let after_down_1 = with_caret(&app);
+    assert!(
+        after_down_1.contains("`status: Todo`|\n"),
+        "ArrowDown from longer line should land past closing backtick on Todo: {after_down_1:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Todo`\n  - |\n  - `任务/已完成/`"),
+        "Enter after ArrowDown should not split closing backtick on Todo: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    settle(&mut app);
+    let after_down_2 = with_caret(&app);
+    assert!(
+        after_down_2.contains("`status: Done`|\n"),
+        "Second ArrowDown should land past closing backtick on Done: {after_down_2:?}"
+    );
+
+    // 2. From end of longer lower sibling, ArrowUp lands after closing ` on Done.
+    put_caret(&mut app, "（未完成但搁置/归档）", true);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowUp), false));
+    settle(&mut app);
+    let after_up = with_caret(&app);
+    assert!(
+        after_up.contains("`status: Done`|\n"),
+        "ArrowUp from longer line should land past closing backtick on Done: {after_up:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Done`\n  - |\n  - `任务/已归档/`"),
+        "Enter after ArrowUp should not split closing backtick on Done: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 3. Clicking right of folded 4-space nested item snaps past closing `.
+    put_caret(&mut app, "可执行动作清单", false);
+    settle(&mut app);
+    let deep_end_byte = source.find("Deep").unwrap() + "Deep".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(deep_end_byte).unwrap();
+    let sx = laid.left() + cx;
+    let sy = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(sx + 18.0, sy);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let after_deep_click = with_caret(&app);
+    assert!(
+        after_deep_click.contains("`status: Deep`|\n"),
+        "Click right of 4-space nested folded pill should land past closing backtick: {after_deep_click:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Deep`\n    - |\n"),
+        "Enter on 4-space nested item should not split closing backtick: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 4. When Done is already revealed, clicking before closing ` keeps caret before `.
+    put_caret(&mut app, "Done", true);
+    settle(&mut app);
+    let done_end_byte = source.find("Done").unwrap() + "Done".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (before_x, before_y, before_h) = laid.caret_point(done_end_byte).unwrap();
+    let (after_x, _, _) = laid.caret_point(done_end_byte + 1).unwrap();
+    assert!(
+        after_x > before_x + 0.5,
+        "closing backtick should have positive width when revealed: {before_x} vs {after_x}"
+    );
+    let click_x = laid.left() + before_x + 0.5;
+    let click_y =
+        app.preview.markdown.area.y - app.preview.markdown.scroll() + before_y + before_h / 2.0;
+    app.on_mouse_move(click_x, click_y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let after_revealed_click = with_caret(&app);
+    assert!(
+        after_revealed_click.contains("`status: Done|`\n"),
+        "Clicking before revealed closing backtick should keep caret before backtick: {after_revealed_click:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backspace_on_split_trailing_backtick_list_item_restores_clean_source() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = concat!(
+        "- `任务/` — 可执行动作清单\n",
+        "  - `任务/待处理/`：`status: Todo`\n",
+        "  - `任务/已完成/`：`status: Done`\n",
+    );
+    let (mut app, dir) = live_doc("md-split-backtick-backspace", source);
+
+    put_caret(&mut app, "status: Todo", true);
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo|`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
+    );
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo\n",
+            "  - |`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
+    );
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo|`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

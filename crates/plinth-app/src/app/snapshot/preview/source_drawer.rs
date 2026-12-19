@@ -1,0 +1,725 @@
+//! 源码抽屉与悬停按钮综合测试：覆盖全部 8 类目标、普通引用排除、实时编辑同步与键盘跳过。
+
+use super::*;
+use crate::app::hits::{SourceButtonKind, SourceTargetHit};
+use plinth_typeset::SourceBlockKind;
+use winit::keyboard::{Key, KeyCode, NamedKey};
+
+fn center(r: plinth_render::Rect) -> (f32, f32) {
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+fn find_target(app: &App, kind: SourceBlockKind) -> SourceTargetHit {
+    app.hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.kind == kind && !t.drawer_open)
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "missing source target {kind:?}, got: {:?}",
+                app.hits
+                    .markdown_source_targets
+                    .iter()
+                    .map(|t| (t.kind, t.drawer_open, t.range.clone()))
+                    .collect::<Vec<_>>()
+            )
+        })
+}
+
+fn hover_and_click_source(app: &mut App, target: &SourceTargetHit) {
+    app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
+    settle_hover(app);
+    paint(app);
+    let btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::ToggleSource && b.target.range == target.range)
+        .expect("hovering source target must show [</>] button")
+        .rect;
+    super::click(app, center(btn));
+    settle(app);
+}
+
+#[test]
+fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_plain_quote() {
+    let source = concat!(
+        "前文\n\n",
+        "$$\nE = mc^2\n$$\n\n",
+        "```mermaid\nflowchart LR\n  A --> B\n```\n\n",
+        "> 普通引用\n\n",
+        "> [!NOTE]\n> 提示内容\n\n",
+        "| 列甲 | 列乙 |\n| --- | --- |\n| 一 | 二 |\n\n",
+        "<details>\n<summary>折叠标题</summary>\n\n折叠正文\n\n</details>\n\n",
+        "<div class=\"box\">HTML 块</div>\n\n",
+        "后文\n",
+    );
+    let (mut app, dir) = live_doc("md-source-drawer-all", source);
+
+    // 普通引用 `>` 不产生任何 SourceTarget。
+    let plain_quote_start = source.find("> 普通引用").unwrap();
+    assert!(
+        !app.hits
+            .markdown_source_targets
+            .iter()
+            .any(|t| t.range.start <= plain_quote_start && plain_quote_start < t.range.end),
+        "plain blockquote must not expose source drawer button"
+    );
+
+    // 点击数学公式不直接展开源码抽屉，且光标不跳到相邻段落。
+    let caret_before_math = app.editor.active().unwrap().selection.head;
+    let math = find_target(&app, SourceBlockKind::Math);
+    super::click(&mut app, center(math.rect));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().selection.head,
+        caret_before_math
+    );
+
+    // 悬停并点击 [</>]：验证 Math、Mermaid、Callout、Table、Details、Html 均可打开抽屉并按 Esc / [×] 关闭。
+    for kind in [
+        SourceBlockKind::Math,
+        SourceBlockKind::Mermaid,
+        SourceBlockKind::Callout,
+        SourceBlockKind::Table,
+        SourceBlockKind::Details,
+        SourceBlockKind::Html,
+    ] {
+        let target = find_target(&app, kind);
+        let y =
+            (app.preview.markdown.scroll() + target.rect.y - app.preview.markdown.area.y - 40.0)
+                .max(0.0);
+        app.scroll_markdown_to(y);
+        paint(&mut app);
+        let target = find_target(&app, kind);
+        if kind == SourceBlockKind::Mermaid {
+            // Mermaid 悬停必须同时提供 [放大预览] 与 [</>]。
+            app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
+            paint(&mut app);
+            let btns: Vec<SourceButtonKind> = app
+                .hits
+                .markdown_source_buttons
+                .iter()
+                .filter(|b| b.target.range == target.range)
+                .map(|b| b.button)
+                .collect();
+            assert_eq!(
+                btns,
+                vec![SourceButtonKind::Zoom, SourceButtonKind::ToggleSource]
+            );
+        }
+        let target = find_target(&app, kind);
+        hover_and_click_source(&mut app, &target);
+        assert_eq!(
+            app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+            Some(kind),
+            "expected drawer open for {kind:?}"
+        );
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let drawer_block = laid.block_at(target.block).unwrap();
+        let (_, preview_y) = drawer_block.preview_split().unwrap();
+        if matches!(kind, SourceBlockKind::Math | SourceBlockKind::Mermaid) {
+            assert_eq!(preview_y, 0.0);
+            let open = app
+                .hits
+                .markdown_source_targets
+                .iter()
+                .find(|t| t.drawer_open)
+                .unwrap();
+            let preview = open.preview_rect.unwrap();
+            assert!(open.rect.y >= preview.bottom());
+            assert!(
+                (preview.y - target.rect.y).abs() <= 1.0,
+                "{kind:?}: {:?} -> {preview:?}",
+                target.rect
+            );
+        } else {
+            assert!(preview_y > 0.0);
+            assert!(
+                !app.hits
+                    .markdown_source_buttons
+                    .iter()
+                    .any(|b| b.button == SourceButtonKind::Split)
+            );
+        }
+        // 抽屉内实时编辑后仍保持展开态并同步更新预览。
+        if kind == SourceBlockKind::Math {
+            app.run(plinth_editor::Command::Insert("+ 1 ".to_owned()));
+            settle(&mut app);
+            assert!(doc_text(&app).contains("+ 1"));
+            assert_eq!(
+                app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+                Some(SourceBlockKind::Math)
+            );
+            assert!(
+                app.preview
+                    .markdown
+                    .session
+                    .layout
+                    .as_ref()
+                    .unwrap()
+                    .block_at(target.block)
+                    .unwrap()
+                    .preview_split()
+                    .is_some()
+            );
+        }
+        // 复制按钮可用。
+        let copy_btn = app
+            .hits
+            .markdown_source_buttons
+            .iter()
+            .find(|b| b.button == SourceButtonKind::Copy)
+            .expect("open drawer shows copy button")
+            .rect;
+        super::click(&mut app, center(copy_btn));
+        assert!(app.clipboard.copied.is_some(), "copy failed for {kind:?}");
+        // Escape 关闭抽屉。
+        assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+        settle(&mut app);
+        assert!(app.preview.markdown.source_drawer.is_none());
+    }
+
+    // Callout 正文仍支持直接点击进行 WYSIWYG 编辑，不打开抽屉，也不在行首弹出原始 `>`。
+    let callout = find_target(&app, SourceBlockKind::Callout);
+    let y = (app.preview.markdown.scroll() + callout.rect.y - app.preview.markdown.area.y - 40.0)
+        .max(0.0);
+    app.scroll_markdown_to(y);
+    paint(&mut app);
+    let callout = find_target(&app, SourceBlockKind::Callout);
+    super::click(
+        &mut app,
+        (callout.rect.x + 28.0, callout.rect.bottom() - 10.0),
+    );
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    let callout_text = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .block_at(callout.block)
+        .unwrap()
+        .text();
+    assert!(
+        !callout_text.contains('>'),
+        "clicking inside Callout must not reveal raw '>': {callout_text:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_below_preview_scrolls_only_to_the_caret_and_splits_on_request() {
+    let prefix = "前文\n\n".repeat(40);
+    let source = format!("{prefix}$$\nx+y\n$$\n\n{}", "后文\n\n".repeat(40));
+    let (mut app, dir) = live_doc("md-drawer-split", &source);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let top = laid.top(laid.block_at_source(prefix.len() + 3).unwrap());
+    app.scroll_markdown_to(top - app.preview.markdown.area.h + 55.0);
+    settle(&mut app);
+    let before = app.preview.markdown.scroll();
+    let math = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &math);
+    let caret = app.live_caret_source().unwrap();
+    let md = &app.preview.markdown;
+    let (_, y, h) = md
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(caret)
+        .unwrap();
+    assert!(md.scroll() > before);
+    assert!((md.scroll() - (y + h - md.area.h)).abs() <= 1.0);
+    // 把工具栏滚进可见区后手动分栏，源码编辑器应定位到同一个插入点。
+    app.scroll_markdown_to(top - 40.0);
+    settle(&mut app);
+    let split = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Split)
+        .unwrap()
+        .clone();
+    let head = app.editor.active().unwrap().selection.head;
+    super::click(&mut app, center(split.rect));
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.preview_mode(), PreviewMode::Split);
+    assert_eq!(doc.selection.head, head);
+    assert!(doc.scroll_line > 0.0 && doc.scroll_line <= doc.text().line_of(head) as f64);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.markdown_live());
+    assert!(app.preview.markdown.source_drawer.is_none());
+    app.run_source_button(split);
+    assert!(app.markdown_live());
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_a_single_tall_image_does_not_follow_the_old_drawer_to_the_bottom() {
+    let dir = sample_folder("md-drawer-tall-image");
+    let png = plinth_editor::paste::encode_png(2, 8, &[80; 2 * 8 * 4]).unwrap();
+    std::fs::write(dir.join("tall.png"), png).unwrap();
+    let path = dir.join("image.md");
+    std::fs::write(&path, "![[tall.png|300]]").unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let image = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &image);
+    assert_eq!(app.live_caret_source(), Some(3));
+    let before = app.preview.markdown.scroll();
+    assert!(before > 0.0);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.virtual_tail_active());
+    assert!((app.preview.markdown.scroll() - before).abs() <= 1.0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn base_embed_exposes_source_drawer_and_arrow_skips_closed_math() {
+    let source =
+        "甲\n\n$$\nx^2\n$$\n\n乙\n\n```base\nviews:\n  - type: table\n    name: 全部\n```\n";
+    let (mut app, dir) = live_doc("md-source-drawer-base-nav", source);
+
+    // 验证水平方向键跳过闭合的 Math 块而不陷在隐藏 TeX 源码中。
+    put_caret(&mut app, "甲", true);
+    let _ = app.markdown_key(&Key::Named(NamedKey::ArrowRight), false);
+    settle(&mut app);
+    let caret_byte = app
+        .editor
+        .active()
+        .and_then(|d| d.text().rope().map(|r| r.char_to_byte(d.selection.head)))
+        .unwrap();
+    assert_eq!(caret_byte, source.find("乙").unwrap());
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(caret_byte)
+            .is_some()
+    );
+
+    // Base 块支持 [</>] 打开源码抽屉。
+    if app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .any(|t| t.kind == SourceBlockKind::Base)
+    {
+        let base_target = find_target(&app, SourceBlockKind::Base);
+        hover_and_click_source(&mut app, &base_target);
+        assert_eq!(
+            app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+            Some(SourceBlockKind::Base)
+        );
+        let close_btn = app
+            .hits
+            .markdown_source_buttons
+            .iter()
+            .find(|b| b.button == SourceButtonKind::Close)
+            .unwrap()
+            .rect;
+        super::click(&mut app, center(close_btn));
+        settle(&mut app);
+        assert!(app.preview.markdown.source_drawer.is_none());
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
+    let dir = sample_folder("md-source-drawer-regressions");
+    let png = plinth_editor::paste::encode_png(160, 100, &[100; 160 * 100 * 4]).unwrap();
+    std::fs::write(dir.join("a.png"), png).unwrap();
+    let md_path = dir.join("TEST.md");
+    let source = concat!(
+        "$$\nx^2\n$$\n\n",
+        "> [!NOTE]\n> ![图](a.png)\n\n",
+        "前文 ![图](a.png) 后文\n\n",
+        "<kbd>⌘K</kbd> 打开面板\n\n",
+        "<https://example.com>\n\n",
+        "<picture><img src=\"a.png\" alt=\"pic\"></picture>\n\n",
+        "```mermaid\nflowchart LR\nA --> B\n```\n",
+    );
+    std::fs::write(&md_path, source).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    // 1. 行内 HTML 段落 / 自动链接 / <picture> 均不应被误判为 SourceBlockKind::Html。
+    assert!(
+        !app.hits
+            .markdown_source_targets
+            .iter()
+            .any(|t| t.kind == SourceBlockKind::Html),
+        "unexpected Html targets: {:?}",
+        app.hits
+            .markdown_source_targets
+            .iter()
+            .map(|t| (t.kind, t.range.clone()))
+            .collect::<Vec<_>>()
+    );
+
+    // 2. 在 Math 抽屉末尾插入双换行拆成多块后，抽屉自动关闭且不进入幽灵状态。
+    let math_target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &math_target);
+    assert_eq!(
+        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        Some(SourceBlockKind::Math)
+    );
+    let math_end = app
+        .preview
+        .markdown
+        .source_drawer
+        .as_ref()
+        .unwrap()
+        .range
+        .end;
+    let end_char = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .byte_to_char(math_end);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end_char);
+    app.run(plinth_editor::Command::Insert("\n\n新段落".to_owned()));
+    settle(&mut app);
+    assert!(
+        app.preview.markdown.source_drawer.is_none(),
+        "split block must close drawer instead of leaving zombie state"
+    );
+    let math_after = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &math_after);
+    assert_eq!(
+        app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
+        Some(SourceBlockKind::Math)
+    );
+    app.close_source_drawer();
+    settle(&mut app);
+
+    // 3. 含图片的 Callout 展开抽屉时，预览区不应残留越界 source_spots 或闭合图片 [</>]。
+    let callout = find_target(&app, SourceBlockKind::Callout);
+    let y = (app.preview.markdown.scroll() + callout.rect.y - app.preview.markdown.area.y - 40.0)
+        .max(0.0);
+    app.scroll_markdown_to(y);
+    paint(&mut app);
+    let callout = find_target(&app, SourceBlockKind::Callout);
+    hover_and_click_source(&mut app, &callout);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let block = laid.block_at(callout.block).unwrap();
+    assert_eq!(
+        block.source_spots().count(),
+        0,
+        "preview area inside open Callout drawer must not retain source_spots"
+    );
+    assert!(
+        !app.hits
+            .markdown_source_targets
+            .iter()
+            .any(|t| !t.drawer_open
+                && t.kind == SourceBlockKind::Image
+                && t.block == callout.block),
+        "closed Image target must not remain active inside open Callout drawer"
+    );
+    app.close_source_drawer();
+    settle(&mut app);
+
+    // 4. 图文混排段落中点击图片 [</>] 应提升到完整段落范围，保留前文和后文。
+    let mixed_img = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| {
+            t.kind == SourceBlockKind::Image
+                && app
+                    .preview
+                    .markdown
+                    .session
+                    .layout
+                    .as_ref()
+                    .and_then(|l| l.block_range(t.block))
+                    .is_some_and(|br| doc_text(&app)[br.clone()].starts_with("前文 "))
+        })
+        .cloned()
+        .expect("mixed inline image target must exist");
+    let y = (app.preview.markdown.scroll() + mixed_img.rect.y - app.preview.markdown.area.y - 40.0)
+        .max(0.0);
+    app.scroll_markdown_to(y);
+    paint(&mut app);
+    let mixed_img = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.kind == SourceBlockKind::Image && t.range == mixed_img.range)
+        .cloned()
+        .unwrap();
+    hover_and_click_source(&mut app, &mixed_img);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let mixed_block = laid.block_at(mixed_img.block).unwrap();
+    let open = mixed_block
+        .source_targets()
+        .iter()
+        .find(|t| t.drawer_open)
+        .unwrap();
+    assert!(open.rect.y >= open.preview_rect.unwrap().bottom());
+    assert_eq!(mixed_block.preview_split().unwrap().1, 0.0);
+    assert!(mixed_block.text().contains("前文"));
+    assert!(mixed_block.text().contains("后文"));
+    app.close_source_drawer();
+    settle(&mut app);
+
+    // 5. Mermaid 展开抽屉时，悬停上方预览图应显示 [放大预览] 并可打开 DiagramView。
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    let y = (app.preview.markdown.scroll() + mermaid.rect.y - app.preview.markdown.area.y - 40.0)
+        .max(0.0);
+    app.scroll_markdown_to(y);
+    paint(&mut app);
+    let mermaid = find_target(&app, SourceBlockKind::Mermaid);
+    hover_and_click_source(&mut app, &mermaid);
+    let open_mermaid = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open && t.kind == SourceBlockKind::Mermaid)
+        .cloned()
+        .expect("open mermaid target must exist");
+    let preview_rect = open_mermaid
+        .preview_rect
+        .expect("open mermaid drawer must expose preview_rect");
+    app.on_mouse_move(preview_rect.x + 16.0, preview_rect.y + 16.0);
+    paint(&mut app);
+    let zoom_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Zoom && b.target.kind == SourceBlockKind::Mermaid)
+        .expect("hovering open mermaid preview must show Zoom button")
+        .rect;
+    super::click(&mut app, center(zoom_btn));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn press(app: &mut App, key: Key, code: KeyCode, text: &str) {
+    use winit::event::ElementState;
+    use winit::keyboard::{KeyLocation, PhysicalKey};
+    let event = crate::app::input::keyboard::KeyPress {
+        state: ElementState::Pressed,
+        logical_key: key,
+        physical_key: PhysicalKey::Code(code),
+        location: KeyLocation::Standard,
+        text: (!text.is_empty()).then(|| text.to_owned()),
+        repeat: false,
+    };
+    app.on_key_press(&event, text, None);
+    settle(app);
+}
+
+#[test]
+fn stale_copy_click_before_redraw_does_not_slice_the_new_revision() {
+    let (mut app, dir) = live_doc("md-drawer-stale", "top\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    let rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy)
+        .unwrap()
+        .rect;
+    app.run(plinth_editor::Command::Insert("A中文".to_owned()));
+    super::click(&mut app, center(rect));
+    assert!(app.clipboard.copied.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn code_line_ends_stay_editable_and_closed_math_is_skipped_in_both_directions() {
+    let (mut app, dir) = live_doc("md-drawer-code", "top\n\n~~~rust\nabc\ndef\n~~~\n\nbottom");
+    put_caret(&mut app, "ab", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).contains("abc|\ndef"));
+    put_caret(&mut app, "def", false);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).contains("abc|\ndef"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (mut app, dir) = live_doc("md-drawer-arrows", "top\n\n$$\nx+y\n$$\n\nbottom");
+    put_caret(&mut app, "top", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).ends_with("|bottom"));
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).starts_with("top|"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn closing_drawer_moves_typing_outside_hidden_source_and_pure_mode_has_no_toggle() {
+    let (mut app, dir) = live_doc("md-drawer-close", "top\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    press(&mut app, Key::Named(NamedKey::Escape), KeyCode::Escape, "");
+    press(&mut app, Key::Character("w".into()), KeyCode::KeyW, "w");
+    assert_eq!(doc_text(&app), "topw\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    app.config.markdown_hide_syntax = Some(true);
+    app.on_markdown_hide_syntax_changed();
+    settle(&mut app);
+    let target = find_target(&app, SourceBlockKind::Math);
+    app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(
+        !app.hits
+            .markdown_source_buttons
+            .iter()
+            .any(|b| b.button == SourceButtonKind::ToggleSource)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (mut app, dir) = live_doc("md-drawer-only-block", "$$\nx+y\n$$");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    let close = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Close)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(close));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "$$\nx+y\n$$");
+    assert!(app.virtual_tail_active());
+    press(&mut app, Key::Character("w".into()), KeyCode::KeyW, "w");
+    assert_eq!(doc_text(&app), "$$\nx+y\n$$\n\nw");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn table_drawer_edits_raw_lines_including_the_delimiter() {
+    let (mut app, dir) = live_doc(
+        "md-drawer-raw-table",
+        "top\n\n| A | B |\n| --- | --- |\n| C | D |\n\nbottom",
+    );
+    let target = find_target(&app, SourceBlockKind::Table);
+    hover_and_click_source(&mut app, &target);
+    put_caret(&mut app, "| ---", false);
+    let start = app.live_caret_source().unwrap();
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert_eq!(app.live_caret_source(), Some(start + 1));
+    put_caret(&mut app, "A", true);
+    assert!(app.markdown_paste("a|b\nc|d").is_none());
+    app.clipboard.copied = Some("x\ty".to_owned());
+    app.paste();
+    settle(&mut app);
+    assert!(doc_text(&app).contains("| Ax\ty | B |"));
+    put_caret(&mut app, "A", true);
+    press(&mut app, Key::Named(NamedKey::Enter), KeyCode::Enter, "");
+    assert!(
+        doc_text(&app).contains("| A\nx\ty | B |"),
+        "{:?}",
+        doc_text(&app)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
+    let dir = sample_folder("md-drawer-small-images");
+    let png = plinth_editor::paste::encode_png(16, 16, &[100; 16 * 16 * 4]).unwrap();
+    std::fs::write(dir.join("sm.png"), png).unwrap();
+    let source = "top\n\nbefore ![pic](sm.png) after\n\n![missing](bad.png)\n\nbottom";
+    let md_path = dir.join("TEST.md");
+    std::fs::write(&md_path, source).unwrap();
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    for syntax in ["![pic](sm.png)", "![missing](bad.png)"] {
+        let target = app
+            .hits
+            .markdown_source_targets
+            .iter()
+            .find(|t| t.kind == SourceBlockKind::Image && &source[t.range.clone()] == syntax)
+            .unwrap_or_else(|| panic!("missing source controls for {syntax}"))
+            .clone();
+        hover_and_click_source(&mut app, &target);
+        assert!(app.caret_in_source_drawer());
+        app.close_source_drawer();
+        settle(&mut app);
+    }
+    put_caret(&mut app, "before ", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).contains("![pic](sm.png)| after"));
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).contains("before |![pic]"));
+    press(&mut app, Key::Named(NamedKey::Delete), KeyCode::Delete, "");
+    assert!(with_caret(&app).contains("before | after"));
+    put_caret(&mut app, "![missing](bad.png)", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::Backspace),
+        KeyCode::Backspace,
+        "",
+    );
+    assert!(!doc_text(&app).contains("bad.png"));
+    let _ = std::fs::remove_dir_all(dir);
+}

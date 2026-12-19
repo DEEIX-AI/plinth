@@ -12,7 +12,7 @@ use super::{App, DocumentId};
 pub(crate) type TableSelection = plinth_richtext::TableSelection<DocumentId>;
 
 /// 正在进行的表格列宽拖拽状态。
-pub(crate) type TableColResize = plinth_richtext::TableColResize<DocumentId>;
+pub(crate) type TableColResize = plinth_richtext::TableColResize<super::MarkdownVersion>;
 
 /// 正在进行的表格行或列手柄拖拽状态。
 pub(crate) type TableHandleDrag = plinth_richtext::TableHandleDrag<DocumentId>;
@@ -31,8 +31,7 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<(crate::app::hits::TableHit, usize, usize)> {
-        let doc = self.editor.active()?;
-        if !self.preview.markdown.is_checked(doc.revision) {
+        if !self.markdown_hits_current() {
             return None;
         }
         let hit = self
@@ -46,8 +45,7 @@ impl App {
 
     /// 拖选时纵坐标已按自动滚动后的视口夹紧，不能再截到上一帧可见的行。
     pub(super) fn table_cell_in(&self, block: usize, x: f32, y: f32) -> Option<(usize, usize)> {
-        let doc = self.editor.active()?;
-        if !self.preview.markdown.is_checked(doc.revision) {
+        if !self.markdown_hits_current() {
             return None;
         }
         let hit = self
@@ -136,6 +134,9 @@ impl App {
         start: (f32, f32),
     ) -> bool {
         use plinth_richtext::overlay::ControlHandle;
+        if !self.markdown_hits_current() {
+            return false;
+        }
         let Some((doc_id, revision)) = self
             .editor
             .active()
@@ -212,7 +213,21 @@ impl App {
         }
         if !drag.dragging {
             self.preview.markdown.table_drag_fx.cancel_drag();
-            self.open_markdown_link(drag.link_index);
+            // 悬停后重绘会改变控件列表，即便文档没变，旧索引也可能指向插入按钮。
+            use plinth_richtext::overlay::{ControlHandle, TableControl};
+            let action = if drag.is_row {
+                TableControl::Row(drag.from)
+            } else {
+                TableControl::Column(drag.from)
+            };
+            if self.hits.markdown_controls.get(&drag.link_index)
+                == Some(&ControlHandle::Table {
+                    block: drag.block,
+                    action,
+                })
+            {
+                self.open_markdown_link(drag.link_index);
+            }
             return;
         }
         let card_origin = self.preview.markdown.table_drag_fx.card_origin(drag.is_row);
@@ -259,6 +274,9 @@ impl App {
 
     /// 查找点 `(x, y)` 命中的表格列右边界分隔线：`(顶层块序号, 列序号)`。
     pub(in crate::app) fn table_col_resize_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if !self.markdown_hits_current() {
+            return None;
+        }
         self.hits
             .markdown_tables
             .iter()
@@ -285,13 +303,17 @@ impl App {
         col: usize,
         x: f32,
     ) -> bool {
-        let Some(doc) = self.editor.active().map(|d| d.id) else {
+        let Some(version) = self
+            .hits
+            .markdown_version
+            .filter(|_| self.markdown_hits_current())
+        else {
             return false;
         };
         let Some(hit) = self.hits.markdown_tables.iter().find(|t| t.block == block) else {
             return false;
         };
-        let Some(resize) = TableColResize::start(doc, hit, col, x) else {
+        let Some(resize) = TableColResize::start(version, hit, col, x) else {
             return false;
         };
         self.preview.markdown.table_col_resize = Some(resize);
@@ -305,11 +327,16 @@ impl App {
         let Some(mut drag) = self.preview.markdown.table_col_resize.take() else {
             return;
         };
+        let version = drag.doc;
+        if !self.markdown_version_matches(Some(version)) {
+            self.request_redraw();
+            return;
+        }
         if drag.update(x) {
             self.preview
                 .markdown
                 .table_col_widths
-                .entry(drag.doc)
+                .entry(version.doc)
                 .or_default()
                 .insert(drag.block, drag.widths.clone());
             self.preview.markdown.table_widths_rev =

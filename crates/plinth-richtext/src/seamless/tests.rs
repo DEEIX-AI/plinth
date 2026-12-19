@@ -31,24 +31,13 @@ fn horizontal_navigation_skips_hidden_syntax_and_atomic_math_in_single_press() {
     let mut rope = Rope::from_str("## Hi **bold** and $x^2$ end");
     let text = rope.to_string();
     let parsed = parse_with_options(&text, opts);
-    let leaf = leaf_for(&rope, 3, opts);
+    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
 
     // 光标停在 "## " 之后（byte 3），向右单步依次跨越普通文字、`**`、`$` 公式原子项。
     let mut sel = Selection::point(3);
     let mut visited = Vec::new();
     for _ in 0..16 {
-        let Some(next) = plan_horizontal_move(
-            &rope,
-            Some(&parsed),
-            None,
-            true,
-            Some(&leaf),
-            sel,
-            true,
-            false,
-            0,
-            opts,
-        ) else {
+        let Some(next) = plan_horizontal_move(&bridge, None, sel, true, false, 0, opts) else {
             break;
         };
         sel = next;
@@ -61,18 +50,7 @@ fn horizontal_navigation_skips_hidden_syntax_and_atomic_math_in_single_press() {
 
     // 反向向左同理，一步跨过 `$x^2$` 回到之前，且停在 `**bold**` 的各可见字符上，不卡在 `0..3` 的 `## ` 上。
     for _ in 0..8 {
-        if let Some(prev) = plan_horizontal_move(
-            &rope,
-            Some(&parsed),
-            None,
-            true,
-            Some(&leaf),
-            sel,
-            false,
-            false,
-            0,
-            opts,
-        ) {
+        if let Some(prev) = plan_horizontal_move(&bridge, None, sel, false, false, 0, opts) {
             sel = prev;
         }
     }
@@ -217,4 +195,39 @@ fn editing_latex_keeps_delimiters_even_before_a_digit() {
         apply_plan(&mut rope, plan);
         assert_eq!(rope.to_string(), format!("前{expected}2"));
     }
+}
+
+#[test]
+fn trailing_closing_syntax_handles_nested_lists_and_ignores_indented_code() {
+    let opts = ParseOptions::default();
+
+    for line in [
+        "  - `任务/已完成/`：`status: Done`",
+        "    - `三级`：`status: Deep`",
+        "\t- `制表`：`status: Tab`",
+    ] {
+        let before_close = line.len() - 1;
+        assert_eq!(
+            trailing_closing_syntax_end(line, before_close, opts),
+            Some(line.len()),
+            "expected trailing backtick match for {line:?}"
+        );
+        assert_eq!(trailing_closing_syntax_end(line, line.len(), opts), None);
+    }
+
+    let bold = "    - 标题：**重点**";
+    let before_bold_close = bold.len() - 2;
+    assert_eq!(
+        trailing_closing_syntax_end(bold, before_bold_close, opts),
+        Some(bold.len())
+    );
+
+    let indented_code = "    `status: Code`";
+    assert_eq!(
+        trailing_closing_syntax_end(indented_code, indented_code.len() - 1, opts),
+        None
+    );
+
+    let indent_pos = "    - `x`";
+    assert_eq!(trailing_closing_syntax_end(indent_pos, 2, opts), None);
 }

@@ -9,7 +9,7 @@ use web_time::Instant;
 
 use plinth_config::State;
 use plinth_editor::{DocumentId, Editor, PictureState, PreviewKind, PreviewMode};
-use plinth_preview::image::{self, Picture, Pixels, Source};
+use plinth_preview::image::{self, Picture, Pixels};
 
 pub(crate) use super::system_glyphs;
 use crate::app::{App, UserEvent};
@@ -19,11 +19,11 @@ pub(crate) use viewport::PictureView;
 
 /// 后台完成的加载任务：文档、任务依据的文档版本号（`revision`）、加载结果。
 type Done = (DocumentId, u64, Result<Picture, String>);
-/// 后台绘制完成的 SVG：文档、源图片、光栅化的结果，以及结果是否为整张图的低分辨率位图
+/// 后台绘制完成的图片：文档、源图片、光栅化的结果，以及结果是否为整张图的低分辨率位图
 /// （[`PictureCache::base`]）。
 type Rendered = (DocumentId, Arc<Picture>, Raster, bool);
 
-/// 一次 SVG 后台绘制：（文档，图片的 `Arc` 指针地址，整张图的大小，绘制的部分，是否为低分辨率
+/// 一次图片后台绘制：（文档，图片的 `Arc` 指针地址，整张图的大小，绘制的部分，是否为低分辨率
 /// 位图），大小和位置的单位为物理像素。
 type Drawing = (DocumentId, usize, (u32, u32), [u32; 4], bool);
 
@@ -37,7 +37,7 @@ pub(crate) struct ImageJobs {
     pub(crate) first_load_since: Option<(DocumentId, Instant)>,
     rendered_sender: mpsc::Sender<Rendered>,
     rendered: mpsc::Receiver<Rendered>,
-    /// 正在后台绘制的 SVG；完成前不提交新的绘制（见 [`App::render_picture`]）。
+    /// 正在后台绘制的图片；完成前不提交新的绘制（见 [`App::render_picture`]）。
     drawing: Option<Drawing>,
     split_sender: mpsc::Sender<Done>,
     split_done: mpsc::Receiver<Done>,
@@ -304,9 +304,9 @@ impl App {
         None
     }
 
-    /// 提交后台任务，绘制 SVG `picture` 的一部分：整张图为 `size`（宽、高）时的 `region`
+    /// 提交后台任务，绘制图片 `picture` 的一部分：整张图为 `size`（宽、高）时的 `region`
     /// （左上角的横、纵坐标和宽、高），单位为物理像素。`base` 表示结果用作整张图的低分辨率
-    /// 位图。`picture` 不是 SVG 时不提交。
+    /// 位图。
     ///
     /// 拖动窗口边缘时 `size` 每帧都在变化。同一时刻只在后台绘制一张：已有绘制在进行时不提交，
     /// 那一张完成后界面重绘，届时仍不符合的尺寸再提交。否则每帧一张，过时的绘制挤在共用的
@@ -319,22 +319,18 @@ impl App {
         region: [u32; 4],
         base: bool,
     ) {
-        let Source::Vector(drawing) = &picture.source else {
-            return;
-        };
         if self.preview.images.drawing.is_some() {
             return;
         }
         self.preview.images.drawing = Some((id, Arc::as_ptr(picture) as usize, size, region, base));
-        let (sender, proxy, picture, drawing) = (
+        let (sender, proxy, picture) = (
             self.preview.images.rendered_sender.clone(),
             self.link.proxy.clone(),
             Arc::clone(picture),
-            Arc::clone(drawing),
         );
         plinth_editor::background::spawn(move || {
             let raster = Raster {
-                pixels: drawing.render_region(size, region),
+                pixels: picture.render_region(size, region),
                 size,
                 origin: (region[0], region[1]),
             };
@@ -380,7 +376,7 @@ impl App {
         }
     }
 
-    /// 收下后台绘制好的一块 SVG；不是前台窗格正在显示的图时原样交回。
+    /// 收下后台绘制好的一块图片；不是前台窗格正在显示的图时原样交回。
     fn accept_rendered(&mut self, (id, picture, raster, base): Rendered) -> Option<Rendered> {
         let px = &raster.pixels;
         let region = [raster.origin.0, raster.origin.1, px.width, px.height];
@@ -393,9 +389,23 @@ impl App {
         );
         if self.preview.images.drawing == Some(key) {
             self.preview.images.drawing = None;
+            // 旧图返回时队列才空闲，此时灯箱可能已切到下一张。
+            self.request_redraw();
         }
         // 文档或图片已经切换时丢弃结果。大小或位置与最新的显示不符的结果仍先使用，
         // 其清晰度高于拉伸旧图；下一帧会按新的大小和位置重新提交绘制。
+        if let Some(view) = &mut self.preview.markdown.diagram
+            && view.doc == id
+            && let super::markdown::ViewerContent::Image(img) = &mut view.content
+            && img
+                .picture
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(p, &picture))
+        {
+            img.rendered = Some(raster);
+            self.request_redraw();
+            return None;
+        }
         let split = self
             .preview
             .split
@@ -522,10 +532,20 @@ pub(crate) struct Raster {
     pub(crate) origin: (u32, u32),
 }
 
+impl Raster {
+    pub(crate) fn covers(&self, size: (u32, u32), [left, top, right, bottom]: [u32; 4]) -> bool {
+        self.size == size
+            && self.origin.0 <= left
+            && self.origin.1 <= top
+            && self.origin.0 + self.pixels.width >= right
+            && self.origin.1 + self.pixels.height >= bottom
+    }
+}
+
 /// 按显示大小光栅化的图片缓存：缩小后的位图，或 SVG 可见的部分。
 ///
-/// 大小有上限：位图不超过解码后保留的像素；SVG 的 `sharp` 不超过预览区域加四周多绘制的宽度，
-/// `base` 的长边不超过固定的上限。显示大小不小于保留的像素的位图直接取样绘制，不使用缓存
+/// 大小有上限：大图和 SVG 的 `sharp` 不超过预览区域加四周多绘制的宽度，
+/// `base` 的长边不超过固定的上限。未缩小过的位图放大时直接取样绘制，不使用缓存
 /// （见 `view::editor::picture`）。
 pub(crate) struct PictureCache {
     /// 图片所属的文档。

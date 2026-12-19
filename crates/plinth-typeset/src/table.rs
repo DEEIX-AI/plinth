@@ -172,8 +172,9 @@ impl Cx<'_, '_> {
         let col_aligns: Vec<Align> = (0..cols)
             .map(|c| aligns.get(c).copied().unwrap_or_default())
             .collect();
+        let table_rect = Rect::new(x, y, total, top - y + 1.0);
         out.items.push(Item::Table {
-            rect: Rect::new(x, y, total, top - y + 1.0),
+            rect: table_rect,
             align: live
                 .as_ref()
                 .map(|(_, c, ..)| aligns.get(*c).copied().unwrap_or_default()),
@@ -181,6 +182,24 @@ impl Cx<'_, '_> {
             cols: widths.clone().into(),
             rows: lines.windows(2).map(|w| w[1] - w[0]).collect(),
         });
+        let rel_range = if env.depth == 0 {
+            0..u32::MAX
+        } else {
+            let s = rows
+                .iter()
+                .flatten()
+                .find(|c| !c.map.is_empty())
+                .or_else(|| rows.iter().flatten().next())
+                .map_or(0, |c| c.source as u32);
+            s..s
+        };
+        self.push_source_target(
+            out,
+            Rect::new(x, y, total.min(width), top - y + 1.0),
+            rel_range,
+            SourceBlockKind::Table,
+            Arc::from(""),
+        );
         let mut height = top - y + 1.0;
         // 比正文宽：记下表格的各项，绘制时横向平移；下方留出滚动条的位置。
         if allow_hscroll && total > width + 0.5 {

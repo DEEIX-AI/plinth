@@ -72,8 +72,29 @@ pub fn reveal_blocks_with_options(
     leading_quote: bool,
     parse_options: super::ParseOptions,
 ) -> Vec<Block> {
+    reveal_blocks_with_quote_reveal(text, caret, insert, leading_quote, parse_options, true)
+}
+
+/// [`reveal_blocks_with_options`] 的引用前缀显露控制版本；Callout 内部传入 `reveal_quote = false`，
+/// 避免光标位于行首时弹出原始 `>`。
+pub fn reveal_blocks_with_quote_reveal(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    leading_quote: bool,
+    parse_options: super::ParseOptions,
+    reveal_quote: bool,
+) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options, false)
+    lines.reveal_blocks(
+        text,
+        caret,
+        insert,
+        leading_quote,
+        parse_options,
+        false,
+        reveal_quote,
+    )
 }
 
 /// 纯净写作模式下的块揭示：保持行内与块级排版外观并保留光标与组字映射，不显露语法符号（`#`、`>`、`**`、`` ` ``、`[](url)` 等）。
@@ -85,7 +106,15 @@ pub fn reveal_blocks_hidden(
     parse_options: super::ParseOptions,
 ) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options, true)
+    lines.reveal_blocks(
+        text,
+        caret,
+        insert,
+        leading_quote,
+        parse_options,
+        true,
+        false,
+    )
 }
 
 /// Render a focused table cell with explicit [`super::ParseOptions`] and preserve literal block prefixes.
@@ -160,6 +189,7 @@ fn reveal_table_cell_with(
         Some(elements(text, events(), parse_options)),
         parse_options,
         hide_syntax,
+        false,
     )
 }
 
@@ -173,19 +203,39 @@ pub fn include_hidden_paragraph_markers(
     Lines::strip(text, false).include_hidden_markers(selection, revealed_at, options)
 }
 
+/// 带标记的行内元素类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ElementKind {
+    Normal,
+    Code,
+    Image,
+}
+
+/// 带标记的行内元素在 `plain` 中的字节范围及其类别。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Element {
+    range: Range<usize>,
+    kind: ElementKind,
+}
+
 /// 带标记的行内元素在 `plain` 中的字节范围。
 ///
-/// 包括强调、粗体、删除线、高亮、链接、图片、行内代码、公式、HTML 标签和脚注引用。
+/// 包括强调、粗体、删除线、高亮、链接、图片（标记为不展开原文）、行内代码、公式、HTML 标签和脚注引用。
 fn elements<'a>(
     plain: &str,
     events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
     opts: super::ParseOptions,
-) -> Vec<Range<usize>> {
+) -> Vec<Element> {
     let eff = opts.effective();
     let mut elements = Vec::new();
     // 行内代码和公式里的 `==`、`%%` 是文字。
     let mut code = Vec::new();
     for (event, range) in events {
+        let kind = match &event {
+            Event::Code(_) => ElementKind::Code,
+            Event::Start(Tag::Image { .. }) => ElementKind::Image,
+            _ => ElementKind::Normal,
+        };
         match &event {
             Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
                 code.push(range.clone());
@@ -208,7 +258,7 @@ fn elements<'a>(
                 | Event::InlineHtml(_)
                 | Event::FootnoteReference(_)
         ) {
-            elements.push(range);
+            elements.push(Element { range, kind });
         }
     }
     code.sort_unstable_by_key(|range| range.end);
@@ -220,36 +270,49 @@ fn elements<'a>(
         elements.extend(
             super::mark::pairs(plain, inside)
                 .into_iter()
-                .map(|[open, close]| open.start..close.end),
+                .map(|[open, close]| Element {
+                    range: open.start..close.end,
+                    kind: ElementKind::Normal,
+                }),
         );
     }
     if eff.comments {
-        elements.extend(super::comment::pairs(plain, inside));
+        elements.extend(
+            super::comment::pairs(plain, inside)
+                .into_iter()
+                .map(|range| Element {
+                    range,
+                    kind: ElementKind::Normal,
+                }),
+        );
     }
     elements.extend(
         super::emphasis::pairs(plain, inside)
             .into_iter()
-            .map(|span| span.open.start..span.close.end),
+            .map(|span| Element {
+                range: span.open.start..span.close.end,
+                kind: ElementKind::Normal,
+            }),
     );
     elements
 }
 
 /// 原文字节对应的最内层元素只在起止边界变化。保留同样长时先遇到的元素。
-struct ElementIndex<'a>(Vec<(usize, Option<&'a Range<usize>>)>);
+struct ElementIndex<'a>(Vec<(usize, Option<&'a Element>)>);
 
 impl<'a> ElementIndex<'a> {
-    fn new(ranges: &'a [Range<usize>]) -> Self {
+    fn new(ranges: &'a [Element]) -> Self {
         let mut boundaries: Vec<_> = ranges
             .iter()
             .enumerate()
-            .filter(|(_, range)| !range.is_empty())
-            .flat_map(|(i, range)| [(range.start, true, i), (range.end, false, i)])
+            .filter(|(_, el)| !el.range.is_empty())
+            .flat_map(|(i, el)| [(el.range.start, true, i), (el.range.end, false, i)])
             .collect();
         boundaries.sort_unstable();
         let mut open = BTreeSet::new();
         let mut innermost = Vec::with_capacity(boundaries.len());
         for (at, start, i) in boundaries {
-            let entry = (ranges[i].len(), i);
+            let entry = (ranges[i].range.len(), i);
             if start {
                 open.insert(entry);
             } else {
@@ -260,7 +323,7 @@ impl<'a> ElementIndex<'a> {
         Self(innermost)
     }
 
-    fn at(&self, at: usize) -> Option<&Range<usize>> {
+    fn at(&self, at: usize) -> Option<&'a Element> {
         let i = self.0.partition_point(|(start, _)| *start <= at);
         self.0.get(i.checked_sub(1)?)?.1
     }
@@ -386,6 +449,7 @@ impl Lines {
     }
 
     /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记（`hide_syntax` 为真时仅保留富文本与位置映射）。
+    #[allow(clippy::too_many_arguments)]
     fn reveal_blocks(
         &self,
         text: &str,
@@ -394,12 +458,13 @@ impl Lines {
         leading_quote: bool,
         parse_options: super::ParseOptions,
         hide_syntax: bool,
+        reveal_quote: bool,
     ) -> Vec<Block> {
         let insert = caret.zip(insert);
         let plain = &self.plain;
         // 去掉引用标记后没有内容（只输入了 `>`）：在纯净模式下保持空引用段落，不退回显示 `>`。
         if plain.trim().is_empty() && !text.trim().is_empty() {
-            if hide_syntax {
+            if hide_syntax || !reveal_quote {
                 let mut empty = verbatim("", insert, |_| None);
                 empty.source = self.to_text(0);
                 return vec![Block::Paragraph(empty)];
@@ -414,6 +479,7 @@ impl Lines {
             leading_quote,
             parse_options,
             hide_syntax,
+            reveal_quote,
         ) {
             return blocks;
         }
@@ -437,6 +503,7 @@ impl Lines {
                         None,
                         parse_options,
                         hide_syntax,
+                        reveal_quote,
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
@@ -458,6 +525,7 @@ impl Lines {
                                     None,
                                     parse_options,
                                     hide_syntax,
+                                    reveal_quote,
                                 ))];
                             }
                             None => return vec![self.verbatim_block(insert)],
@@ -478,6 +546,7 @@ impl Lines {
                         None,
                         parse_options,
                         hide_syntax,
+                        reveal_quote,
                     );
                     if revealed.map.is_empty() {
                         revealed.source = self.to_text(plain.len());
@@ -516,6 +585,7 @@ impl Lines {
                         None,
                         parse_options,
                         hide_syntax,
+                        reveal_quote,
                     )));
                 }
                 Block::Heading(level, inline) => {
@@ -535,6 +605,7 @@ impl Lines {
                         None,
                         parse_options,
                         hide_syntax,
+                        reveal_quote,
                     );
                     if revealed.map.is_empty() {
                         revealed.source = self.to_text(slice_end);
@@ -556,6 +627,7 @@ impl Lines {
     /// 当实时回车/缩进在尚未重解析的段落（或列表项）末尾追加了新的列表标记行（如 `"123\n   2. "`）时，
     /// `CommonMark` 会因列表标记不能打断前段或空项导致其被软换行并入上一行。此处按新列表行边界拆分为多块，
     /// 避免实时输入阶段把下一列表项揉进前一行正文。
+    #[allow(clippy::too_many_arguments)]
     fn split_new_list_blocks(
         &self,
         text: &str,
@@ -564,6 +636,7 @@ impl Lines {
         leading_quote: bool,
         parse_options: super::ParseOptions,
         hide_syntax: bool,
+        reveal_quote: bool,
     ) -> Option<Vec<Block>> {
         let plain = &self.plain;
         let mut splits = Vec::new();
@@ -611,6 +684,7 @@ impl Lines {
                             None,
                             parse_options,
                             hide_syntax,
+                            reveal_quote,
                         )));
                         continue;
                     }
@@ -631,6 +705,7 @@ impl Lines {
                             None,
                             parse_options,
                             hide_syntax,
+                            reveal_quote,
                         );
                         if revealed.map.is_empty() {
                             revealed.source = self.to_text(part_end);
@@ -662,9 +737,10 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
-        cell_elements: Option<Vec<Range<usize>>>,
+        cell_elements: Option<Vec<Element>>,
         parse_options: super::ParseOptions,
         hide_syntax: bool,
+        reveal_quote: bool,
     ) -> Inline {
         let plain = &self.plain;
         let ranges = cell_elements.unwrap_or_else(|| {
@@ -676,14 +752,17 @@ impl Lines {
                     parse_options,
                 )
                 .into_iter()
-                .map(|r| slice.start + r.start..slice.start + r.end)
+                .map(|el| Element {
+                    range: slice.start + el.range.start..slice.start + el.range.end,
+                    kind: el.kind,
+                })
                 .collect()
             })
         });
         let elements = ElementIndex::new(&ranges);
         let mut out = Out {
             insert,
-            quote: (!hide_syntax)
+            quote: (!hide_syntax && reveal_quote)
                 .then(|| caret.and_then(|at| quote_at(text, at, leading_quote)))
                 .flatten(),
             ..Out::default()
@@ -696,13 +775,17 @@ impl Lines {
             // 由原文生成的文字（emoji、脚注编号）之前的标记单独成为一处：光标接触时显示原文，
             // 不显示生成的文字。
             let own = !generated.trim().is_empty();
+            let gap_start = gap.start;
             let shown = out.gap(plain, gap, &elements, caret, own, self, hide_syntax);
             let image = generated.contains(super::IMAGE_MARK);
-            if shown && image && !out.text.ends_with('\n') {
-                // 显示图片的原文时，图片另起一行排在原文下方，使原文与图片都完整可见。
-                out.push('\n', Style::default(), None);
-            }
             if !(shown && own) || image {
+                if image && !shown {
+                    let img_src = elements
+                        .at(gap_start)
+                        .filter(|e| e.kind == ElementKind::Image)
+                        .map_or(gap_start, |e| e.range.start);
+                    out.map.push(out.text.len(), self.to_text(img_src), 0);
+                }
                 out.copy(inline, made, None, &elements, caret, hide_syntax);
             }
         };
@@ -816,7 +899,9 @@ impl Out<'_> {
             }
         }
         if source.is_some_and(|s| self.insert.as_ref().is_some_and(|(at, _)| s >= *at)) {
-            self.flush();
+            let in_code = style.has(Style::CODE)
+                && self.runs.last().is_some_and(|r| r.style.has(Style::CODE));
+            self.flush_with_code(in_code);
         }
         let at = self.text.len();
         self.text.push(c);
@@ -834,11 +919,14 @@ impl Out<'_> {
 
     /// 写入输入法组字（加下划线，没有原文位置）。
     fn flush(&mut self) {
+        self.flush_with_code(false);
+    }
+
+    /// 写入输入法组字；位于行内代码内部时保留 `Style::CODE` 以避免拆断代码胶囊。
+    fn flush_with_code(&mut self, in_code: bool) {
         if let Some((_, text)) = self.insert.take() {
-            let style = Style {
-                flags: Style::UNDERLINE | Style::PREEDIT,
-                link: 0,
-            };
+            let flags = Style::UNDERLINE | Style::PREEDIT | if in_code { Style::CODE } else { 0 };
+            let style = Style { flags, link: 0 };
             for c in text.chars() {
                 self.push(c, style, None);
             }
@@ -873,7 +961,7 @@ impl Out<'_> {
                 && style.has(Style::MATH)
                 && plain
                     .and_then(|p| elements.at(p))
-                    .is_some_and(|e| touches(e, caret))
+                    .is_some_and(|e| touches(&e.range, caret))
             {
                 style.flags = (style.flags & !Style::MATH) | Style::CODE;
             }
@@ -930,10 +1018,15 @@ impl Out<'_> {
             }
             let at = gap.start + i;
             let (show, style) = match elements.at(at) {
+                Some(e) if e.kind == ElementKind::Image => (false, Style::default()),
                 Some(e) => (
-                    !hide_syntax && touches(e, caret),
+                    !hide_syntax && touches(&e.range, caret),
                     Style {
-                        flags: Style::SYNTAX,
+                        flags: if e.kind == ElementKind::Code {
+                            Style::CODE | Style::SYNTAX
+                        } else {
+                            Style::SYNTAX
+                        },
                         link: 0,
                     },
                 ),

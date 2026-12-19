@@ -13,4 +13,7 @@ pub use edit::{
     FormatToggleOutcome, plan_backspace, plan_delete, plan_format_toggle, plan_insert,
     plan_link_edit, plan_link_unlink, plan_math_edit,
 };
-pub use spans::{HiddenKind, HiddenSpan, LeafAnalysis, LinkSpan, MarkSpan, MathSpan, analyze_leaf};
+pub use spans::{
+    HiddenKind, HiddenSpan, LeafAnalysis, LinkSpan, MarkSpan, MathSpan, analyze_leaf,
+    trailing_closing_syntax_end,
+};

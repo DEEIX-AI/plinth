@@ -4,7 +4,7 @@
 
 use plinth_richtext::{
     horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
-    settle_caret_target, vertical_move_target,
+    settle_caret_target, snap_folded_trailing_syntax, vertical_move_target,
 };
 
 use crate::app::{App, ScrollTarget};
@@ -155,7 +155,10 @@ impl App {
                 .session
                 .live
                 .enter_virtual_tail(doc.id, doc.revision);
-            self.follow_live_caret();
+            // 收起文档中唯一的块时，旧排版还包含整段源码，不能据此滚向虚拟空行。
+            if !self.preview.markdown.suppress_caret_scroll_once {
+                self.follow_live_caret(false);
+            }
             self.reset_blink();
             self.request_redraw();
         }
@@ -241,16 +244,12 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return false;
         };
-        let preview = &self.preview.markdown;
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
         let Some(target) = horizontal_move_target(
-            rope,
-            preview.session.parsed.as_deref(),
-            preview.session.layout.as_ref(),
-            fresh,
+            &bridge,
+            self.preview.markdown.session.layout.as_ref(),
             doc.selection,
             right,
             extend,
@@ -285,16 +284,12 @@ impl App {
         if !doc.extra_selections().is_empty() {
             return;
         }
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return;
         };
-        let preview = &self.preview.markdown;
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
         let Some(settled) = settle_caret_target(
-            rope,
-            preview.session.parsed.as_deref(),
-            preview.session.layout.as_ref(),
-            fresh,
+            &bridge,
+            self.preview.markdown.session.layout.as_ref(),
             before,
             doc.selection,
             body_start,
@@ -307,11 +302,39 @@ impl App {
         self.request_redraw();
     }
 
+    /// 输入后还没画下一帧时，行首尾和上下移动需要新几何。借用窗口的字体缓存
+    /// 量字，不提交画面，也不等待后台线程。
+    fn prepare_navigation_layout(&mut self) {
+        let md = &self.preview.markdown;
+        let (Some(doc), Some(laid), Some(renderer)) = (
+            self.editor.active(),
+            md.session.layout.as_ref(),
+            self.frame.renderer.as_ref(),
+        ) else {
+            return;
+        };
+        if md.doc != Some(doc.id)
+            || (laid.source == md.parse_serial
+                && (md.is_checked(doc.revision) || laid.live_revision() == Some(doc.revision)))
+        {
+            return;
+        }
+        let mut measure = plinth_render::Renderer::offscreen_with_font_system(
+            1.0,
+            1.0,
+            renderer.scale_factor(),
+            self.palette.editor_bg,
+            renderer.font_system(),
+        );
+        self.layout_markdown_for_navigation(&mut measure);
+    }
+
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
     pub(super) fn live_line_edge(&mut self, end: bool) -> bool {
         if self.live_leaf().is_none_or(|l| !l.prose && !l.table) {
             return false;
         }
+        self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
             return false;
@@ -336,6 +359,7 @@ impl App {
             source,
             upstream,
             end,
+            self.markdown_parse_options(),
         ) else {
             return false;
         };
@@ -382,6 +406,7 @@ impl App {
     /// 将光标向下（`down`）或向上移动一个显示行，或 `by` 逻辑像素；移出第一行、最后一行时
     /// 移到文档的开头、末尾。
     pub(super) fn live_vertical(&mut self, down: bool, by: Option<f32>) {
+        self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
             return;
@@ -425,6 +450,7 @@ impl App {
             self.preview.markdown.doc == Some(doc.id)
                 && self.preview.markdown.checked == Some(doc.revision)
         });
+        let parse_options = self.markdown_parse_options();
         let (pos, upstream) = {
             let Some(doc) = self.editor.active() else {
                 return;
@@ -432,10 +458,18 @@ impl App {
             let Some(rope) = doc.text().rope() else {
                 return;
             };
+            let laid = self.preview.markdown.session.layout.as_ref();
+            let moved = match (moved, laid) {
+                (Some((target_source, false)), Some(laid)) => Some((
+                    snap_folded_trailing_syntax(rope, laid, target_source, parse_options),
+                    false,
+                )),
+                (other, _) => other,
+            };
             resolve_vertical_position(
                 rope,
                 parsed.as_deref(),
-                self.preview.markdown.session.layout.as_ref(),
+                laid,
                 fresh,
                 moved,
                 down,
@@ -496,7 +530,7 @@ impl App {
 
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
-    pub(crate) fn follow_live_caret(&mut self) {
+    pub(crate) fn follow_live_caret(&mut self, drawer_changed: bool) {
         let source = self
             .markdown_live()
             .then(|| self.live_caret_source())
@@ -504,7 +538,10 @@ impl App {
         let current = source
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
-        if !self.preview.markdown.session.live.advance_followed(current) {
+        let moved = self.preview.markdown.session.live.advance_followed(current);
+        let below = self.editing_below_preview();
+        // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
+        if (drawer_changed && !below) || (!drawer_changed && !moved) {
             return;
         }
         let (Some(source), Some(doc)) = (source, self.editor.active()) else {
@@ -527,7 +564,7 @@ impl App {
         }) else {
             return;
         };
-        let keyed = self.scroll.keyed;
+        let keyed = self.scroll.keyed && !below;
         let typewriter = self.markdown_typewriter();
         let md = &mut self.preview.markdown;
         let (scroll, view) = (md.scroll(), md.area.h);
