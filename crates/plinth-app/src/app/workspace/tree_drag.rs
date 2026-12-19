@@ -326,16 +326,7 @@ impl App {
                 for (k, path) in files.iter().enumerate() {
                     let force_new = at.is_some() || k > 0;
                     self.open_file_with(path, false, force_new);
-                    if self.writing_workspace() {
-                        self.when_loaded(|app| {
-                            if app.editor.active().is_some_and(|doc| {
-                                doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                                    && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                            }) {
-                                app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                            }
-                        });
-                    }
+                    self.preview_dropped_markdown();
                     if let Some(slot) = at
                         && let Some(index) = self.editor.active
                     {
@@ -739,7 +730,7 @@ impl App {
             let Some(parent) = from.parent().map(Path::to_path_buf) else {
                 continue;
             };
-            if plinth_backend::fs::is_dir(&from) && self.folder_root(&parent).is_some() {
+            if plinth_backend::fs::is_dir(&from) && self.workspace_folder_of(&parent).is_some() {
                 self.copy_entries_into(vec![from], parent);
                 continue;
             }
@@ -782,7 +773,7 @@ impl App {
         }
         let in_ws = created
             .iter()
-            .any(|p| self.folder_root(p.parent().unwrap_or(p)).is_some());
+            .any(|p| self.workspace_folder_of(p.parent().unwrap_or(p)).is_some());
         if in_ws && let Some(ws) = &mut self.editor.workspace {
             ws.refresh();
             ws.select_paths(&created);
@@ -854,13 +845,21 @@ impl App {
         if paths.is_empty() || !plinth_backend::fs::is_dir(&dest) {
             return;
         }
-        if self.folder_root(&dest).is_some() && paths.iter().all(|p| self.folder_root(p).is_some())
+        if self.workspace_folder_of(&dest).is_some()
+            && paths.iter().all(|p| self.workspace_folder_of(p).is_some())
         {
             self.move_entries(&paths, &dest);
             return;
         }
+        self.wait_for_saves();
+        let folders: Vec<PathBuf> = (self.editor.workspace.iter())
+            .flat_map(|ws| ws.folders().map(Path::to_path_buf))
+            .collect();
         let mut moved = Vec::new();
         for from in paths {
+            if folders.contains(&from) {
+                continue;
+            }
             if from == dest || dest.starts_with(&from) {
                 self.flash(t!("workspace-tree-move-into-itself"));
                 continue;
@@ -932,19 +931,27 @@ impl App {
                 }
             }
         }
-        if !moved.is_empty()
-            && let Some(ws) = &mut self.editor.workspace
-        {
-            ws.refresh();
-            for path in &moved {
-                ws.reveal(path);
+        if !moved.is_empty() {
+            let any_in_ws = moved.iter().any(|p| self.workspace_folder_of(p).is_some());
+            if let Some(ws) = &mut self.editor.workspace {
+                ws.refresh();
+                if any_in_ws {
+                    for path in &moved {
+                        ws.reveal(path);
+                    }
+                    ws.select_paths(&moved);
+                    self.panels.tree.motion = None;
+                    self.focus = Focus::Tree;
+                    if let Some(index) = ws.selected {
+                        self.scroll_tree_to(index, false);
+                    }
+                } else {
+                    self.panels.tree.motion = None;
+                }
             }
-            ws.select_paths(&moved);
-            self.panels.tree.motion = None;
-            self.focus = Focus::Tree;
-            if let Some(index) = ws.selected {
-                self.scroll_tree_to(index, false);
-            }
+            self.invalidate_flat_notes();
+            self.picker_invalidate();
+            self.notebook_search_changed(true, &[]);
         }
         self.relayout();
         self.request_redraw();

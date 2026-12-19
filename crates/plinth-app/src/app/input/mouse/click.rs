@@ -5,6 +5,7 @@ use super::*;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.panes.dropped_into = None;
         self.on_mouse_down_with_click_count(button, None);
     }
 
@@ -14,6 +15,7 @@ impl App {
         button: MouseButton,
         native_click_count: Option<u8>,
     ) {
+        self.panes.dropped_into = None;
         // 按屏幕上可见的位置命中行，再取消回弹，避免点中相邻文件或文字。
         let from = if button == MouseButton::Left {
             self.caret_click_origin()

@@ -40,7 +40,7 @@ pub(crate) enum Purpose {
 
 #[derive(Default)]
 pub(crate) struct CachedNoteIndex {
-    pub(in crate::app) root: Option<PathBuf>,
+    pub(in crate::app) folders: Vec<PathBuf>,
     pub(in crate::app) index: Option<Arc<NoteIndex>>,
     pub(in crate::app) dirty: bool,
     pub(in crate::app) response: Option<mpsc::Receiver<NoteIndex>>,
@@ -65,67 +65,86 @@ impl NoteSearch {
     }
 }
 
-pub(in crate::app) fn index_notes(root: &Path, excludes: &[String]) -> NoteIndex {
-    let mut include = plinth_editor::search_filter(root, excludes);
+fn note_folder_label(folder_idx: usize, root: &Path, dir: &Path) -> String {
+    let rel = dir
+        .strip_prefix(root)
+        .unwrap_or(Path::new(""))
+        .to_string_lossy();
+    if folder_idx == 0 {
+        return rel.into_owned();
+    }
+    let prefix = plinth_editor::display_name(root);
+    if rel.is_empty() {
+        prefix.into_owned()
+    } else {
+        format!("{prefix}/{rel}")
+    }
+}
+
+pub(in crate::app) fn index_notes_in(folders: &[PathBuf], excludes: &[String]) -> NoteIndex {
     let mut out = NoteIndex::default();
-    let mut pending = VecDeque::from([root.to_path_buf()]);
     let (mut directories, mut budget) = (0, BODY_BUDGET);
-    while let Some(dir) = pending.pop_front() {
-        directories += 1;
-        if directories > DIRECTORY_LIMIT {
-            out.limited = true;
-            break;
-        }
-        for entry in super::notes::entries(&dir).unwrap_or_default() {
-            let directory = entry.kind == plinth_editor::EntryKind::Dir;
-            let Ok(relative) = entry.path.strip_prefix(root) else {
-                continue;
-            };
-            if !include(relative, directory) {
-                continue;
-            }
-            if directory {
-                pending.push_back(entry.path);
-                continue;
-            }
-            if out.notes.len() == NOTE_LIMIT {
+    for (folder_idx, root) in folders.iter().enumerate() {
+        let mut include = plinth_editor::search_filter(root, excludes);
+        let mut pending = VecDeque::from([root.clone()]);
+        while let Some(dir) = pending.pop_front() {
+            directories += 1;
+            if directories > DIRECTORY_LIMIT {
                 out.limited = true;
                 return out;
             }
-            let title = entry
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&entry.name)
-                .to_owned();
-            let folder = dir
-                .strip_prefix(root)
-                .unwrap_or(Path::new(""))
-                .to_string_lossy()
-                .into_owned();
-            let limit = budget.min(PER_NOTE);
-            let bytes = read_start(&entry.path, limit + 1);
-            let truncated = bytes.len() as u64 > limit;
-            out.limited |= truncated;
-            let valid = &bytes[..bytes.len().min(limit as usize)];
-            budget -= valid.len() as u64;
-            let text = plinth_editor::encoding::decode_prefix(valid, truncated);
-            let end = text
-                .grapheme_indices(true)
-                .nth(3000)
-                .map_or(text.len(), |(end, _)| end);
-            let preview = text[..end].to_owned();
-            out.notes.push(SearchNote {
-                title_key: title.to_lowercase(),
-                title,
-                folder,
-                path: entry.path,
-                body: text.to_lowercase(),
-                preview,
-            });
+            for entry in super::notes::entries(&dir).unwrap_or_default() {
+                let directory = entry.kind == plinth_editor::EntryKind::Dir;
+                let Ok(relative) = entry.path.strip_prefix(root) else {
+                    continue;
+                };
+                if !include(relative, directory) {
+                    continue;
+                }
+                if directory {
+                    pending.push_back(entry.path);
+                    continue;
+                }
+                if out.notes.len() == NOTE_LIMIT {
+                    out.limited = true;
+                    return out;
+                }
+                let title = entry
+                    .path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&entry.name)
+                    .to_owned();
+                let folder = note_folder_label(folder_idx, root, &dir);
+                let limit = budget.min(PER_NOTE);
+                let bytes = read_start(&entry.path, limit + 1);
+                let truncated = bytes.len() as u64 > limit;
+                out.limited |= truncated;
+                let valid = &bytes[..bytes.len().min(limit as usize)];
+                budget -= valid.len() as u64;
+                let text = plinth_editor::encoding::decode_prefix(valid, truncated);
+                let end = text
+                    .grapheme_indices(true)
+                    .nth(3000)
+                    .map_or(text.len(), |(end, _)| end);
+                let preview = text[..end].to_owned();
+                out.notes.push(SearchNote {
+                    title_key: title.to_lowercase(),
+                    title,
+                    folder,
+                    path: entry.path,
+                    body: text.to_lowercase(),
+                    preview,
+                });
+            }
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(in crate::app) fn index_notes(root: &Path, excludes: &[String]) -> NoteIndex {
+    index_notes_in(&[root.to_path_buf()], excludes)
 }
 
 #[allow(
@@ -173,23 +192,42 @@ pub(crate) fn preview_rect(card: Rect, parts: PickerParts) -> Rect {
 }
 
 impl App {
+    fn notebook_search_folders(&self) -> Vec<PathBuf> {
+        self.editor
+            .workspace
+            .as_ref()
+            .map(|ws| ws.folders().map(Path::to_path_buf).collect())
+            .unwrap_or_default()
+    }
+
+    pub(in crate::app) fn sync_notebook_search_folders(&mut self) {
+        if self.notebook_search_open() || self.product_search_dialog() {
+            self.ensure_notebook_search_cache();
+        } else {
+            self.overlays.picker.notebook_cache = CachedNoteIndex::default();
+        }
+    }
+
     pub(in crate::app) fn notebook_search_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let folders = self.notebook_search_folders();
+        if folders.is_empty() {
             return;
-        };
+        }
         let cache = &mut self.overlays.picker.notebook_cache;
-        if cache.root.as_deref() != Some(root.as_path()) {
+        if cache.folders != folders {
             return;
         }
         if rescan
             || paths.iter().any(|path| {
-                path.strip_prefix(&root).is_ok_and(|rel| {
-                    matches!(
-                        rel.file_name().and_then(|s| s.to_str()),
-                        Some(".gitignore" | ".ignore")
-                    ) || rel
-                        .components()
-                        .all(|part| !part.as_os_str().to_string_lossy().starts_with('.'))
+                folders.iter().any(|root| {
+                    path.strip_prefix(root).is_ok_and(|rel| {
+                        matches!(
+                            rel.file_name().and_then(|s| s.to_str()),
+                            Some(".gitignore" | ".ignore")
+                        ) || rel
+                            .components()
+                            .all(|part| !part.as_os_str().to_string_lossy().starts_with('.'))
+                    })
                 })
             })
         {
@@ -201,13 +239,14 @@ impl App {
     }
 
     pub(in crate::app) fn ensure_notebook_search_cache(&mut self) {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let folders = self.notebook_search_folders();
+        if folders.is_empty() {
             return;
-        };
+        }
         let cache = &mut self.overlays.picker.notebook_cache;
-        if cache.root.as_deref() != Some(root.as_path()) {
+        if cache.folders != folders {
             *cache = CachedNoteIndex {
-                root: Some(root),
+                folders,
                 dirty: true,
                 ..Default::default()
             };
@@ -248,12 +287,10 @@ impl App {
 
     fn start_notebook_scan(&mut self) {
         let cache = &mut self.overlays.picker.notebook_cache;
-        if !cache.dirty || cache.response.is_some() {
+        if !cache.dirty || cache.response.is_some() || cache.folders.is_empty() {
             return;
         }
-        let Some(root) = cache.root.clone() else {
-            return;
-        };
+        let folders = cache.folders.clone();
         let (send, receive) = mpsc::channel();
         cache.response = Some(receive);
         cache.dirty = false;
@@ -262,7 +299,7 @@ impl App {
         }
         let excludes = self.effective_file_filters().1.to_vec();
         self.spawn_then(UserEvent::NotebookSearchScanned, move || {
-            let _ = send.send(index_notes(&root, &excludes));
+            let _ = send.send(index_notes_in(&folders, &excludes));
         });
     }
 
@@ -271,9 +308,10 @@ impl App {
     }
 
     fn open_title_picker(&mut self, paths: &[PathBuf], purpose: Purpose) {
-        let Some(root) = self.editor.root() else {
+        let folders = self.notebook_search_folders();
+        if folders.is_empty() {
             return;
-        };
+        }
         let notes = paths
             .iter()
             .map(|path| {
@@ -282,12 +320,13 @@ impl App {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                let folder = path
-                    .parent()
-                    .and_then(|p| p.strip_prefix(root).ok())
-                    .unwrap_or(Path::new(""))
-                    .to_string_lossy()
-                    .into_owned();
+                let dir = path.parent().unwrap_or(Path::new(""));
+                let folder = folders
+                    .iter()
+                    .enumerate()
+                    .find(|(_, root)| dir.starts_with(root))
+                    .map(|(idx, root)| note_folder_label(idx, root, dir))
+                    .unwrap_or_default();
                 SearchNote {
                     title_key: title.to_lowercase(),
                     path: path.clone(),
@@ -313,9 +352,9 @@ impl App {
 
     pub(in crate::app) fn poll_notebook_search(&mut self) {
         let open = self.notebook_search_open() || self.product_search_dialog();
-        let root = self.editor.root().map(Path::to_path_buf);
+        let folders = self.notebook_search_folders();
         let cache = &mut self.overlays.picker.notebook_cache;
-        if cache.root != root {
+        if cache.folders != folders {
             return;
         }
         let Some(received) = cache.response.as_ref().map(mpsc::Receiver::try_recv) else {
@@ -481,7 +520,7 @@ mod tests {
         for replacement in ["second.md", "third.md"] {
             let (send, receive) = mpsc::channel();
             let cache = &mut app.overlays.picker.notebook_cache;
-            cache.root = Some(root.clone());
+            cache.folders = vec![root.clone()];
             cache.response = Some(receive);
             app.open_notebook_search();
             assert!(app.overlays.picker.notebook.as_ref().unwrap().loading());

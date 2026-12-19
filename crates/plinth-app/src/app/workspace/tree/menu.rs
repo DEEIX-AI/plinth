@@ -49,7 +49,8 @@ impl App {
         let kind = path.filter(|_| folder.is_none()).and_then(|p| {
             let ws = self.editor.workspace.as_ref()?;
             ws.row_of(p).map(|i| ws.rows()[i].kind).or_else(|| {
-                (p.starts_with(&ws.root) && p != ws.root)
+                ws.folder_of(p)
+                    .is_some_and(|f| f != p)
                     .then(|| plinth_backend::fs::metadata(p).ok())
                     .flatten()
                     .map(|m| {
