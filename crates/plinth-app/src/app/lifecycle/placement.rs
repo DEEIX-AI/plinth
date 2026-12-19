@@ -64,42 +64,31 @@ pub(super) struct Placement {
 /// 显示器拔掉、分辨率变小以后，窗口的顶边或者足够宽的一段不在任何显示器上时不恢复位置；大小
 /// 不超过窗口所在的显示器（不恢复位置时是第一台），也不小于窗口的最小尺寸。
 ///
-/// 记录的大小盖满所在显示器的可用区域（见 [`covers`]）时，大小和位置都不恢复，使用默认大小。
+/// Windows 按当前显示器的可用区域限制尺寸。普通窗口也可能恰好铺满可用区域，仍保留其位置。
 pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
-    let margin = VISIBLE_MARGIN * frame.scale;
-    let right = |x: f64| x + frame.width * frame.scale;
-    let reachable = |screen: &&Screen, (x, y): (f64, f64)| {
-        let overlap = right(x).min(screen.x + screen.width) - x.max(screen.x);
-        overlap >= margin && y >= screen.y && y <= screen.y + screen.height - margin
+    let size_on = |screen: &Screen| {
+        let (w, h) = screen.work.unwrap_or((screen.width, screen.height));
+        (
+            frame.width.min(w / screen.scale),
+            frame.height.min(h / screen.scale),
+        )
     };
-    let found = frame
-        .position
-        .and_then(|at| Some((screens.iter().find(|s| reachable(s, at))?, at)));
-    let screen = found.map(|(screen, _)| screen).or(screens.first());
-    let size = (frame.width * frame.scale, frame.height * frame.scale);
-    let (mut width, mut height, position) = if covers(size, screen.and_then(|s| s.work)) {
-        (DEFAULT_WIDTH, DEFAULT_HEIGHT, None)
-    } else {
-        (frame.width, frame.height, found.map(|(_, at)| at))
-    };
-    if let Some(screen) = screen {
-        width = width.min(screen.width / screen.scale);
-        height = height.min(screen.height / screen.scale);
-    }
+    let found = frame.position.and_then(|(x, y)| {
+        screens.iter().find(|screen| {
+            let margin = VISIBLE_MARGIN * screen.scale;
+            let right = x + size_on(screen).0.max(MIN_WIDTH) * screen.scale;
+            let overlap = right.min(screen.x + screen.width) - x.max(screen.x);
+            overlap >= margin && y >= screen.y && y <= screen.y + screen.height - margin
+        })
+    });
+    let (width, height) = found
+        .or(screens.first())
+        .map_or((frame.width, frame.height), size_on);
     Placement {
         width: width.max(MIN_WIDTH),
         height: height.max(MIN_HEIGHT),
-        position,
+        position: found.and(frame.position),
     }
-}
-
-/// 是否盖满可用区域：宽 `width`、高 `height` 均不小于可用区域 `work` 的宽、高（物理像素）；
-/// 可用区域未知时为否。
-///
-/// 最大化的窗口占满可用区域。未最大化的窗口使用这样的大小时与最大化的窗口无法区分，超出可用
-/// 区域的部分被任务栏遮挡，因此这样的大小既不记录，也不恢复。
-fn covers((width, height): (f64, f64), work: Option<(f64, f64)>) -> bool {
-    work.is_some_and(|(w, h)| width >= w && height >= h)
 }
 
 /// 新窗口相对打开它的窗口往右下错开的距离（逻辑像素）：与 macOS 标题栏的高度接近，层叠的
@@ -235,8 +224,6 @@ impl App {
     }
 
     /// 记录窗口当前的大小和位置；窗口最大化、全屏或最小化时不记录，还原后恢复到记录的大小。
-    ///
-    /// 盖满所在显示器可用区域的大小（见 [`covers`]）不记录，保留此前记录的大小。
     pub(super) fn note_window_frame(&mut self) {
         let Some(window) = &self.window.handle else {
             return;
@@ -250,10 +237,6 @@ impl App {
             return;
         }
         let inner = window.inner_size();
-        let work = window.current_monitor().and_then(|m| work_size(&m));
-        if covers((f64::from(inner.width), f64::from(inner.height)), work) {
-            return;
-        }
         let scale = window.scale_factor();
         let size = inner.to_logical::<f64>(scale);
         if size.width <= 0.0 || size.height <= 0.0 {
@@ -271,32 +254,47 @@ impl App {
 
     /// 返回窗口此刻要记下的大小和位置，含是否最大化；不记录窗口位置或窗口隐藏时为 `None`。
     pub(in crate::app) fn window_frame_now(&mut self) -> Option<WindowFrame> {
-        if self.config.restore_window == Some(false) || self.window.hidden {
+        if self.settings.standalone
+            || self.config.restore_window == Some(false)
+            || self.window.hidden
+        {
             return None;
         }
-        // 最后一次变化距今不足 `FRAME_SETTLE` 时尚未记录，在此立即记录。
-        if self.window.frame_due.take().is_some() {
-            self.note_window_frame();
+        // 关闭时直接读取最终尺寸，不能依赖最后一次移动、缩放事件或延时记录已送达。
+        self.window.frame_due = None;
+        self.note_window_frame();
+        let mut frame = self.window.frame?;
+        if let Some(window) = &self.window.handle {
+            frame.maximized = window.is_maximized();
         }
-        let (window, frame) = (self.window.handle.as_ref()?, self.window.frame?);
-        Some(WindowFrame {
-            maximized: window.is_maximized(),
-            ..frame
-        })
+        Some(frame)
     }
 
-    /// 窗口要关了：记下它的大小和位置；有多个窗口时最后关闭的算数。
+    /// 同类窗口以最后关闭的为准。独立文档和普通窗口互不覆盖。
     pub(super) fn remember_window(&mut self) {
         if let Some(frame) = self.window_frame_now() {
-            self.update_state(|state| state.window = Some(frame));
+            let standalone = self.window.standalone_doc;
+            self.update_state(|state| {
+                if standalone {
+                    state.standalone_window = Some(frame);
+                } else {
+                    state.window = Some(frame);
+                }
+            });
         }
     }
 
-    /// 建窗口时沿用的大小和位置：开着目录时先用该目录记下的，再用最后关闭的窗口的。
+    /// 独立文档使用单独的记录。普通窗口优先使用目录自己的记录。
     pub(in crate::app) fn saved_window_frame(&self) -> Option<WindowFrame> {
         // 测量时窗口大小必须固定，测量结果才可比较。
-        if self.config.restore_window == Some(false) || self.frame.bench.silent() {
+        if self.settings.standalone
+            || self.config.restore_window == Some(false)
+            || self.frame.bench.silent()
+        {
             return None;
+        }
+        if self.window.standalone_doc {
+            return self.state.standalone_window;
         }
         let own = (self.editor.root()).and_then(|root| self.state.session_for(root)?.window);
         own.or(self.state.window)

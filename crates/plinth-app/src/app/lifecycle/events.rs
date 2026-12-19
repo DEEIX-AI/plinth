@@ -43,9 +43,7 @@ impl ApplicationHandler<UserEvent> for App {
                     .as_ref()
                     .map_or(crate::layout::PRODUCT_NAME, |w| w.name.as_str())
             };
-            let saved = (!(settings || standalone_doc))
-                .then(|| self.saved_window_frame())
-                .flatten();
+            let saved = self.saved_window_frame();
             // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
             // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
             let (default_w, default_h) = if standalone_doc {

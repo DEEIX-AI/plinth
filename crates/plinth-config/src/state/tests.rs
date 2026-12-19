@@ -171,6 +171,13 @@ fn sample() -> State {
             scale: 2.0,
             maximized: true,
         }),
+        standalone_window: Some(WindowFrame {
+            position: Some((120.0, 58.0)),
+            width: 710.0,
+            height: 632.0,
+            scale: 1.25,
+            maximized: false,
+        }),
         badges: Vec::new(),
         tool_choices: vec![(PathBuf::from("/a/项目"), true)],
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],

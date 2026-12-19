@@ -111,8 +111,10 @@ pub struct State {
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
     pub preview_modes: BTreeMap<String, String>,
-    /// 上次关闭的窗口的大小和位置；没有记录时为 `None`。
+    /// 上次关闭的普通窗口的大小和位置；没有记录时为 `None`。
     pub window: Option<WindowFrame>,
+    /// 由外部文件打开的独立文档窗口，单独记住它的大小和位置。
+    pub standalone_window: Option<WindowFrame>,
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
@@ -685,6 +687,10 @@ impl State {
             .get("window")
             .and_then(Json::as_object)
             .and_then(window_frame);
+        state.standalone_window = root
+            .get("standaloneWindow")
+            .and_then(Json::as_object)
+            .and_then(window_frame);
         state.version = root
             .get("version")
             .and_then(Json::as_str)
@@ -933,6 +939,9 @@ impl State {
         }
         if let Some(frame) = &self.window {
             fields.push(("window", window_json(frame)));
+        }
+        if let Some(frame) = &self.standalone_window {
+            fields.push(("standaloneWindow", window_json(frame)));
         }
 
         let badges = self.badges.iter().map(|(folder, color)| {
