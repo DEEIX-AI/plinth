@@ -27,6 +27,48 @@ impl LoadedNote {
     pub(crate) fn is_lossy(&self) -> bool {
         self.encoding == Encoding::Lossy
     }
+
+    /// 调用方持有目标目录的锁。先验证原始字节并备份，原子发布前再验证一次。
+    pub(crate) fn write_if_unchanged(
+        &self,
+        path: &Path,
+        next_text: &str,
+        history_root: Option<&Path>,
+        check_path: impl Fn(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        use plinth_backend::fs::{self, SaveOptions};
+        if matches!(
+            self.encoding,
+            plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
+        ) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let encoded = plinth_editor::encoding::encode(next_text, self.encoding).map_err(|ch| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("encoding cannot represent {ch:?}"),
+            )
+        })?;
+        let validate = |path: &Path| {
+            check_path(path)?;
+            if !plinth_backend::fs::symlink_metadata(path)?.is_file() {
+                return Err(io::Error::other(t!("editor-original-changed")));
+            }
+            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.revision {
+                return Err(std::io::Error::other(t!("editor-original-changed")));
+            }
+            Ok(())
+        };
+        validate(path)?;
+        record_pre_write_snapshot(history_root, path, &self.text)?;
+        let options = SaveOptions {
+            before_publish: Some(&validate),
+            ..SaveOptions::default()
+        };
+        fs::save(path, &options, |out| out.write_all(&encoded))
+            .map(drop)
+            .map_err(std::io::Error::other)
+    }
 }
 
 /// 统一笔记读守卫拒绝读取或底层 I/O 失败的原因。
@@ -106,7 +148,21 @@ pub(crate) fn acquire_workspace_write_lock(
     }
 }
 
-/// 若 `path` 位于 `workspace_root` 内，获取工作区写入锁；否则不加锁。
+/// 文件树操作只在持锁期间触碰磁盘，返回后可安全进入改链等后续操作。
+/// 跨目录移动先按固定顺序取得所有相关锁，同一目录只加一次。
+pub(in crate::app) fn with_write_locks<'a, T>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    write: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    let roots: std::collections::BTreeSet<_> = roots.into_iter().collect();
+    let _locks = roots
+        .into_iter()
+        .map(|root| acquire_workspace_write_lock(Some(root)).map_err(io::Error::other))
+        .collect::<io::Result<Vec<_>>>()?;
+    write()
+}
+
+/// 已指定工作区时，路径不属于该目录必须报错，不能退回无锁写入。
 pub(crate) fn acquire_path_write_lock(
     workspace_root: Option<&Path>,
     path: &Path,
@@ -116,13 +172,9 @@ pub(crate) fn acquire_path_write_lock(
     };
     let layout = plinth_config::WorkspaceLayout::new(root);
     if layout.normalize_relative(path).is_none() {
-        return Ok(None);
+        return Err(t!("workspace-replace-all-changed").to_owned());
     }
-    match layout.try_acquire_lock() {
-        Ok(Some(lock)) => Ok(Some(lock)),
-        Ok(None) => Err(t!("workspace-save-locked").to_owned()),
-        Err(error) => Err(error.to_string()),
-    }
+    acquire_workspace_write_lock(Some(root))
 }
 
 /// 覆盖未打开的笔记前必须能从本机历史读回原文。

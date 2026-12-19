@@ -925,11 +925,11 @@ impl App {
     /// 直接在 `dir` 中创建一篇空笔记（默认扩展名由 `files.defaultExtension` 决定）并在编辑区打开；
     /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
     pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
-        let Some(root) = self.folder_root(&dir) else {
+        let Some(root) = self.workspace_folder_of(&dir) else {
             return false;
         };
         let default_ext = self.default_file_extension().dot_ext();
-        let created = (|| {
+        let created = super::note_io::with_write_locks([root.as_path()], || {
             let root = plinth_config::files::canonicalize(&root)?;
             let dir = plinth_config::files::canonicalize(&dir)?;
             if !dir.starts_with(&root) {
@@ -947,7 +947,7 @@ impl App {
                 }
             }
             Err(io::Error::from(io::ErrorKind::AlreadyExists))
-        })();
+        });
         match created {
             Ok(path) => {
                 if let Some(ws) = &mut self.editor.workspace {
@@ -1283,6 +1283,26 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        self.write_document_guarded(id, to, quiet, background, None)
+    }
+
+    /// 改链与表格编辑在修改缓冲区前就获取了锁，同步保存时复用同一把锁。
+    pub(in crate::app) fn save_edited_note(
+        &mut self,
+        id: DocumentId,
+        held: Option<&plinth_config::WorkspaceLock>,
+    ) -> bool {
+        self.write_document_guarded(id, None, false, false, held)
+    }
+
+    fn write_document_guarded(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        background: bool,
+        held: Option<&plinth_config::WorkspaceLock>,
+    ) -> bool {
         // 测量会真的模拟输入。窗口失焦、切换标签和关闭窗口也能绕过定时器触发保存。
         if self.frame.bench.silent() {
             return false;
@@ -1321,12 +1341,14 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
-        let layout = self.editor.root().and_then(|root| {
-            let path = to.as_deref().or(doc.path.as_deref())?;
-            let layout = plinth_config::WorkspaceLayout::new(root);
-            layout.normalize_relative(path)?;
-            Some(layout)
-        });
+        let layout = to
+            .as_deref()
+            .or(doc.path.as_deref())
+            .and_then(|path| self.workspace_folder_of(path))
+            .map(plinth_config::WorkspaceLayout::new)
+            .filter(|layout| {
+                !held.is_some_and(|lock| layout.lock_path().as_deref() == Some(lock.path()))
+            });
         let lock = match layout.as_ref().map(|layout| layout.try_acquire_lock()) {
             Some(Ok(Some(lock))) => Some(lock),
             Some(Ok(None)) => {

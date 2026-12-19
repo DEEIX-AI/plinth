@@ -1046,11 +1046,13 @@ impl App {
         // 在此之前改名会使旧路径上重新出现该文件。
         self.wait_for_saves();
 
-        let Some(root) = self.folder_root(path) else {
+        let Some(root) = self.workspace_folder_of(path) else {
             self.close_form_dialog();
             return;
         };
-        let renamed = plinth_editor::rename_at(&root, path, input);
+        let renamed = crate::app::workspace::note_io::with_write_locks([root.as_path()], || {
+            plinth_editor::rename_at(&root, path, input)
+        });
         self.entry_renamed(path, renamed);
     }
 

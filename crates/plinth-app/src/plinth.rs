@@ -184,6 +184,8 @@ pub struct Shared {
     ///
     /// 在一个窗口里剪切、到另一个窗口里粘贴也是移动，所以各窗口共用。
     pub cut_files: RefCell<Vec<PathBuf>>,
+    /// 跨窗口粘贴时，目标窗口无法从自身工作区推导来源锁。
+    pub(crate) cut_owners: RefCell<std::collections::BTreeMap<PathBuf, PathBuf>>,
     /// 退出前是否需要询问用户：有窗口存在未保存的文档，或者终端中有程序在运行。
     ///
     /// `AppKit` 的 `⌘Q` 回调读取该值，决定直接退出还是回到事件

@@ -668,6 +668,11 @@ impl App {
         let desired_root = self.base_query_root(doc_path);
         if self.preview.base.query_root != desired_root {
             self.preview.base.query_root = desired_root;
+            self.preview.base.records = Arc::default();
+            self.preview.base.record_paths = Arc::default();
+            self.preview.base.field_kinds.clear();
+            self.preview.base.field_options.clear();
+            self.preview.base.cell_edit = None;
             self.preview.base.records_dirty = true;
             self.preview.base.disk_cache.clear();
             self.preview.base.embed_base_cache.clear();
@@ -686,31 +691,15 @@ impl App {
                 self.preview.base.records_dirty = false;
                 self.schedule_base_scan(&root);
             }
-        } else if !self.preview.base.records.is_empty() {
-            self.preview.base.records = Arc::default();
-            self.preview.base.record_paths = Arc::default();
-            self.preview.base.field_kinds.clear();
-            self.preview.base.field_options.clear();
-            self.preview.base.bump_eval();
         }
     }
 
     pub(crate) fn base_query_root(&self, doc_path: Option<&Path>) -> Option<PathBuf> {
-        let lib = self.editor.root().map(Path::to_path_buf);
-        match (lib, doc_path) {
-            (Some(root), Some(path)) => {
-                let canon_root = plinth_config::files::canonicalize(&root).unwrap_or(root.clone());
-                let canon_path =
-                    plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                if canon_path.starts_with(&canon_root) || path.starts_with(&root) {
-                    Some(root)
-                } else {
-                    path.parent().map(Path::to_path_buf)
-                }
-            }
-            (Some(root), None) => Some(root),
-            (None, Some(path)) => path.parent().map(Path::to_path_buf),
-            (None, None) => None,
+        match doc_path {
+            Some(path) => self
+                .workspace_folder_of(path)
+                .or_else(|| path.parent().map(Path::to_path_buf)),
+            None => self.editor.root().map(Path::to_path_buf),
         }
     }
 

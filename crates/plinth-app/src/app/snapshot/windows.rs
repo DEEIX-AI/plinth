@@ -270,6 +270,18 @@ fn files_cut_in_one_window_move_into_another_windows_folder() {
     let a = plinth.add_detached(app_with(&notes, false));
     let b = plinth.add_detached(app_with(&b_dir.join("src/main.rs"), false));
 
+    let owner = plinth.app(a).workspace_folder_of(&notes).unwrap();
+    let held = plinth_config::WorkspaceLayout::new(owner)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    plinth.app(a).cut_entries(std::slice::from_ref(&notes));
+    plinth.app(b).clipboard.copied_files = vec![notes.clone()];
+    plinth.app(b).paste_into_tree();
+    plinth.settle_for_test();
+    assert!(notes.exists());
+    drop(held);
+
     plinth.app(a).cut_entries(std::slice::from_ref(&notes));
     plinth.app(b).clipboard.copied_files = vec![notes.clone()];
     let target = plinth

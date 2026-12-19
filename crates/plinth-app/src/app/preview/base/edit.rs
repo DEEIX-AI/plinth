@@ -14,6 +14,7 @@ use super::{BasePopover, CellEdit, Target};
 use crate::app::input::context_menu::MenuTarget;
 use crate::app::input::keyboard::KeyPress;
 use crate::app::scroll::ScrollTarget;
+use crate::app::workspace::note_io;
 use crate::app::{App, Focus, NoticeKind};
 use crate::field::TextField;
 use crate::layout::{Scrollbar, hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
@@ -577,6 +578,14 @@ impl App {
             return false;
         }
 
+        let owner = self.workspace_folder_of(note_path);
+        let lock = match note_io::acquire_path_write_lock(owner.as_deref(), note_path) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.notify(NoticeKind::Warning, error);
+                return false;
+            }
+        };
         let target_canon = plinth_config::files::canonicalize(note_path)
             .unwrap_or_else(|_| note_path.to_path_buf());
         let open_idx = self.editor.documents.iter().position(|doc| {
@@ -643,37 +652,42 @@ impl App {
                     after,
                     EditKind::Other,
                 ));
-                if !was_dirty {
-                    self.save_document(doc_id, None);
+                if !was_dirty && !self.save_edited_note(doc_id, lock.as_ref()) {
+                    return false;
                 }
             }
         } else {
-            let Ok(raw_disk) = fs::read_to_string(note_path) else {
-                self.flash(t!("properties-cannot-edit"));
-                return false;
-            };
-            let uses_crlf = raw_disk.contains("\r\n");
-            let normalized = if uses_crlf {
-                raw_disk.replace("\r\n", "\n")
-            } else {
-                raw_disk
-            };
-            let Some((span, replacement)) =
-                properties::upsert_patch(&normalized, prop_name, kind, value)
+            let Ok(original) = note_io::read_note_file(note_path, note_io::MAX_NOTE_SCAN_BYTES)
             else {
                 self.flash(t!("properties-cannot-edit"));
                 return false;
             };
-            let mut updated = normalized;
+            let mut updated = original.text.replace("\r\n", "\n");
+            let Some((span, replacement)) =
+                properties::upsert_patch(&updated, prop_name, kind, value)
+            else {
+                self.flash(t!("properties-cannot-edit"));
+                return false;
+            };
             if !span.is_empty() || !replacement.is_empty() {
                 updated.replace_range(span, &replacement);
-                let out = if uses_crlf {
-                    updated.replace('\n', "\r\n")
-                } else {
-                    updated
-                };
-                if fs::write(note_path, out.as_bytes()).is_err() {
-                    self.flash(t!("properties-cannot-edit"));
+                if original.text.contains("\r\n") {
+                    updated = updated.replace('\n', "\r\n");
+                }
+                if let Err(error) = original.write_if_unchanged(
+                    note_path,
+                    &updated,
+                    self.local_history_root().as_deref(),
+                    |_| Ok(()),
+                ) {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-replace-failed-file",
+                            name = plinth_editor::display_name(note_path),
+                            error = error.to_string()
+                        ),
+                    );
                     return false;
                 }
             }
@@ -703,12 +717,32 @@ impl App {
         let view = &spec.views[view_idx];
         let defaults = infer_new_note_defaults(spec, view);
 
+        let _lock =
+            match note_io::acquire_workspace_write_lock(self.workspace_folder_of(&root).as_deref())
+            {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.notify(NoticeKind::Warning, error);
+                    return;
+                }
+            };
         let dir = if defaults.folder.is_empty() {
             root.clone()
         } else {
             let mut target = root.clone();
             for part in defaults.folder.split('/').filter(|s| !s.is_empty()) {
+                if !matches!(
+                    Path::new(part).components().collect::<Vec<_>>().as_slice(),
+                    [std::path::Component::Normal(_)]
+                ) {
+                    self.flash(t!("properties-cannot-edit"));
+                    return;
+                }
                 target.push(part);
+                if fs::is_symlink(&target) {
+                    self.flash(t!("properties-cannot-edit"));
+                    return;
+                }
             }
             target
         };
@@ -778,6 +812,14 @@ impl App {
     }
 
     pub(crate) fn create_new_base_file(&mut self, dir: &Path) {
+        let _lock =
+            match note_io::acquire_workspace_write_lock(self.workspace_folder_of(dir).as_deref()) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.notify(NoticeKind::Warning, error);
+                    return;
+                }
+            };
         let base_name = t!("base-untitled");
         let (path, _) = next_unique_file(dir, base_name, "base");
         let starter = "views:\n  - type: table\n    name: Table\n";

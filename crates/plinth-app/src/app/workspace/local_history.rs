@@ -187,7 +187,7 @@ fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
 }
 
 impl App {
-    pub(super) fn local_history_root(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn local_history_root(&self) -> Option<PathBuf> {
         self.history
             .local_history_root
             .clone()
@@ -235,7 +235,7 @@ impl App {
         let mut entries = Vec::new();
         let mut seen_hashes = std::collections::HashSet::new();
 
-        if let Some(ws_root) = self.editor.root() {
+        if let Some(ws_root) = self.workspace_folder_of(&path).as_deref() {
             let layout = plinth_config::WorkspaceLayout::new(ws_root);
             if let Some(rel) = layout.normalize_relative(&path) {
                 let human_label = plinth_i18n::t!("workspace-history-author-human");

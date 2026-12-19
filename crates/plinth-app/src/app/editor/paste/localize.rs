@@ -11,7 +11,7 @@ pub(crate) fn localize_remote_markdown_with_options(
     text: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: &Path,
+    folder: (&Path, Option<&Path>),
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -95,7 +95,7 @@ fn localize_line_outside_code(
     line: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: &Path,
+    folder: (&Path, Option<&Path>),
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -177,7 +177,7 @@ fn localize_plain_images(
     text: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: &Path,
+    folder: (&Path, Option<&Path>),
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -277,7 +277,7 @@ fn rewrite_remote_image_dest(
     inside_paren: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: &Path,
+    folder: (&Path, Option<&Path>),
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -306,6 +306,9 @@ fn rewrite_remote_image_dest(
     } else {
         let bytes = fetch(&normalized_url).ok()?;
         let filename = inferred_remote_image_name(&normalized_url, &bytes);
+        // 下载完成再持锁，避免等待网络时阻塞同目录的保存。
+        let (folder, owner) = folder;
+        let _lock = crate::app::workspace::note_io::acquire_workspace_write_lock(owner).ok()?;
         let path = paste::save_image(folder, &filename, &bytes).ok()?;
         cached.insert(normalized_url, path.clone());
         created.push(path.clone());
@@ -462,7 +465,7 @@ mod tests {
             input,
             &docs,
             Some(&root),
-            &assets,
+            (&assets, Some(&root)),
             plinth_config::ImagePathStyle::DotSlash,
             false,
             &fetcher,
@@ -527,7 +530,7 @@ mod tests {
             &input,
             &docs,
             Some(&root),
-            &assets,
+            (&assets, Some(&root)),
             plinth_config::ImagePathStyle::Relative,
             false,
             &fetcher,

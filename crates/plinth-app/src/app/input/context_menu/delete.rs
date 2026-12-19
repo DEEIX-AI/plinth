@@ -185,21 +185,32 @@ impl App {
             let destination = plan.destination;
             let mut targets = Vec::new();
             let mut results = Vec::new();
+            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
             for (root, path) in plan.entries {
-                let canonical = plinth_editor::canonical_path(&path);
-                let result = check_parent(&root, &path)
-                    .and_then(|()| check(&path))
-                    .and_then(|()| match destination {
-                        Permanent => fs::remove_all(&path),
-                        WorkspaceTrash => {
-                            crate::app::workspace::link_rewrite::move_to_workspace_trash(
-                                &root, &path,
-                            )
-                        }
-                        SystemTrash => trash(&path),
-                    });
-                targets.push((path, canonical));
-                results.push(result);
+                groups.entry(root).or_default().push(path);
+            }
+            for (root, paths) in groups {
+                let lock =
+                    crate::app::workspace::note_io::acquire_workspace_write_lock(Some(&root));
+                for path in paths {
+                    let canonical = plinth_editor::canonical_path(&path);
+                    let result = lock
+                        .as_ref()
+                        .map_err(|error| io::Error::other(error.clone()))
+                        .and_then(|_| check_parent(&root, &path))
+                        .and_then(|()| check(&path))
+                        .and_then(|()| match destination {
+                            Permanent => fs::remove_all(&path),
+                            WorkspaceTrash => {
+                                crate::app::workspace::link_rewrite::move_to_workspace_trash(
+                                    &root, &path,
+                                )
+                            }
+                            SystemTrash => trash(&path),
+                        });
+                    targets.push((path, canonical));
+                    results.push(result);
+                }
             }
             TrashOutcome {
                 targets,

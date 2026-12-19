@@ -18,6 +18,7 @@ mod localize;
 use super::*;
 use crate::app::UserEvent;
 use crate::app::workspace::copying::copy_outcome;
+use crate::app::workspace::note_io;
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 use localize::localize_remote_markdown_with_options;
 
@@ -133,6 +134,7 @@ impl App {
         }
         self.link.shared.copied_markdown_source.borrow_mut().take();
         self.link.shared.cut_files.borrow_mut().clear();
+        self.link.shared.cut_owners.borrow_mut().clear();
         self.flash(match paths {
             [path] => t!("editor-paste-copied-item", name = display_name(path)),
             many => t!("editor-paste-copied-items", count = many.len()),
@@ -148,6 +150,10 @@ impl App {
             return;
         }
         *self.link.shared.cut_files.borrow_mut() = paths.to_vec();
+        *self.link.shared.cut_owners.borrow_mut() = paths
+            .iter()
+            .filter_map(|path| Some((path.clone(), self.workspace_folder_of(path)?)))
+            .collect();
         self.flash(match paths {
             [path] => t!("editor-paste-cut-item", name = display_name(path)),
             many => t!("editor-paste-cut-items", count = many.len()),
@@ -326,13 +332,23 @@ impl App {
             return;
         };
 
-        let root = self.editor.root().map(Path::to_path_buf);
+        let root = self.active_folder().map(Path::to_path_buf);
         let folder = self.markdown_image_folder();
         let insert_action = self.effective_image_insert_action();
         let path_style = self.effective_image_path_style();
         let escape_url = self.effective_image_escape_url();
         let targets = match (&doc_dir, &folder) {
             (Some(dir), Some(folder)) => {
+                let copying = insert_action != plinth_config::ImageInsertAction::KeepPath
+                    && files.iter().any(|p| paste::is_markdown_image(p));
+                let owner = self.workspace_folder_of(folder).filter(|_| copying);
+                let _lock = match note_io::acquire_workspace_write_lock(owner.as_deref()) {
+                    Ok(lock) => lock,
+                    Err(error) => {
+                        self.notify(NoticeKind::Warning, error);
+                        return;
+                    }
+                };
                 match paste::bring_images_with_policy(
                     dir,
                     folder,
@@ -405,9 +421,11 @@ impl App {
         };
         let setting = self.effective_image_name();
         let name = paste::image_name(&doc, setting, local_stamp);
-        match paste::save_image(&folder, &name, png) {
+        let owner = self.workspace_folder_of(&folder);
+        match note_io::with_write_locks(owner.as_deref(), || paste::save_image(&folder, &name, png))
+        {
             Ok(path) => {
-                let root = self.editor.root().map(Path::to_path_buf);
+                let root = self.active_folder().map(Path::to_path_buf);
                 let path_style = self.effective_image_path_style();
                 let escape_url = self.effective_image_escape_url();
                 let snippet = paste::markdown_links_with_options(
@@ -443,7 +461,7 @@ impl App {
         let doc = self.editor.active()?.path.as_deref()?;
         if let Some(folder) = self.panels.project_image_folder.as_deref() {
             return Some(paste::workspace_image_folder(
-                self.editor.root(),
+                self.active_folder(),
                 doc,
                 folder,
             ));
@@ -487,13 +505,21 @@ impl App {
             || setting.starts_with("./")
             || setting.starts_with(".\\");
         let dst_image_folder = self.markdown_image_folder();
+        let owner = dst_image_folder
+            .as_deref()
+            .filter(|_| copy_images_to_folder)
+            .and_then(|folder| self.workspace_folder_of(folder));
+        let lock = note_io::acquire_workspace_write_lock(owner.as_deref());
+        if let Err(error) = &lock {
+            self.notify(NoticeKind::Warning, error.clone());
+        }
         let (rewritten, created) = paste::rewrite_cross_doc_markdown(
             &text,
             src,
             &dst_doc,
             dst_image_folder.as_deref(),
-            copy_images_to_folder,
-            self.editor.root(),
+            copy_images_to_folder && lock.is_ok(),
+            self.active_folder(),
         );
         if !created.is_empty() {
             self.files_created(created);
@@ -539,17 +565,18 @@ impl App {
             {
                 return;
             }
-            let root = self.editor.root().map(Path::to_path_buf);
+            let root = self.active_folder().map(Path::to_path_buf);
             let style = self.effective_image_path_style();
             let escape_url = self.effective_image_escape_url();
             let (tx, rx) = mpsc::channel();
+            let owner = self.workspace_folder_of(&folder);
             self.tasks.paste_localize_rxs.push(rx);
             self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
                 let (rewritten, created) = localize_remote_markdown_with_options(
                     &original,
                     &doc_dir,
                     root.as_deref(),
-                    &folder,
+                    (&folder, owner.as_deref()),
                     style,
                     escape_url,
                     &crate::app::import::curl_fetch_image,
@@ -649,11 +676,19 @@ impl App {
                 .into_iter()
                 .filter(|p| p.parent() != Some(dir.as_path()))
                 .collect();
-            self.move_entries(&moving, &dir);
+            let owners = self.link.shared.cut_owners.take();
+            self.move_entries_from(&moving, &dir, &owners);
             return;
         }
         if !files.is_empty() {
+            let Some(owner) = self.workspace_folder_of(&dir) else {
+                return;
+            };
             let copy = move |copying: &plinth_editor::Copying| {
+                let _lock = match note_io::acquire_workspace_write_lock(Some(&owner)) {
+                    Ok(lock) => lock,
+                    Err(error) => return (Vec::new(), Some(error)),
+                };
                 let copied = paste::copy_into(&files, &dir, copying);
                 copy_outcome(copied, copying, |path, error| {
                     t!(
