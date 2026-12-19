@@ -275,7 +275,7 @@ plugin-removed = Removed { $id } and kept a local backup
 plugin-awaits-grant = Installed { $id }. Review permissions when enabling it.
 plugin-installed = Installed { $id }
 plugin-removed-note = Removed · Available to reinstall from a local backup
-plugin-off-detail = Turn on extensions to install extensions and manage existing ones.
+plugin-off-detail = Enable extensions to open the extensions folder, install or reload extensions.
 plugin-install-language = Add { $name } (Preview)
 plugin-preview-language = { $name } (Preview)
 

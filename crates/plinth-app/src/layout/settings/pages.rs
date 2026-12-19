@@ -38,6 +38,8 @@ pub struct Modules {
     pub(crate) theme_colorways: [Option<themes::ColorwayStrip>; 2],
     pub theme_rhythms: bool,
     pub icon_packs: bool,
+    pub extensions: bool,
+    pub updates: bool,
     pub update_channels: bool,
 }
 
@@ -119,11 +121,14 @@ impl SettingsPage {
     /// 控件、搜索结果与键盘导航共用实际可见分组。
     pub fn visible_sections(self, modules: Modules) -> Vec<Section> {
         let mut sections = self.sections();
-        if self == Self::General && !modules.update_channels {
+        if matches!(self, Self::General | Self::Extensions) {
             for section in &mut sections {
-                section
-                    .items
-                    .retain(|&setting| setting != Setting::UpdateChannel);
+                section.items.retain(|setting| match setting {
+                    Setting::CheckUpdates => modules.updates,
+                    Setting::UpdateChannel => modules.updates && modules.update_channels,
+                    Setting::ExtensionsDirectory | Setting::ExtensionsReload => modules.extensions,
+                    _ => true,
+                });
             }
         }
         if matches!(self, Self::Appearance | Self::Interface) {
@@ -705,9 +710,51 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
     }
 }
 
-/// Search page names, section names, labels and descriptions in display order.
+/// 以命中位置排序，同一优先级保留页面内原顺序。键盘和绘制共用这份结果。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchRank {
+    Exact,
+    Label,
+    Category,
+    Description,
+}
+
+fn match_rank(
+    setting: Setting,
+    query: &str,
+    words: &[&str],
+    page: &str,
+    group: &str,
+    extensions_enabled: bool,
+) -> Option<MatchRank> {
+    let label = setting.label().to_lowercase();
+    if label == query {
+        return Some(MatchRank::Exact);
+    }
+    let mut rank = MatchRank::Label;
+    for &word in words {
+        if label.contains(word) {
+            continue;
+        }
+        if group.contains(word) || page.contains(word) {
+            rank = rank.max(MatchRank::Category);
+        } else if setting
+            .description(extensions_enabled)
+            .is_some_and(|s| s.to_lowercase().contains(word))
+            || (matches!(setting, Setting::ThemePalette { .. })
+                && t!("settings-palette").to_lowercase().contains(word))
+        {
+            rank = MatchRank::Description;
+        } else {
+            return None;
+        }
+    }
+    Some(rank)
+}
+
+/// 将相邻的同组命中合并，保留每一组的来源标题。
 pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Section)> {
-    let query = query.to_lowercase();
+    let query = query.trim().to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let mut found = Vec::new();
     for page in SettingsPage::listed(modules) {
@@ -716,6 +763,10 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         if matches!(page, SettingsPage::Appearance | SettingsPage::Interface) {
             page_name.push(' ');
             page_name.push_str(&t!("settings-appearance-alias").to_lowercase());
+        }
+        if page == SettingsPage::Extensions {
+            page_name.push(' ');
+            page_name.push_str(&t!("settings-extensions-alias").to_lowercase());
         }
         let sections = if page == SettingsPage::Keys {
             vec![Section {
@@ -726,24 +777,45 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             page.visible_sections(modules)
         };
         let mut inherited_title: Option<&'static str> = None;
-        for mut section in sections {
+        for section in sections {
             if section.title.is_some() {
                 inherited_title = section.title;
             }
             let effective_title = section.title.or(inherited_title);
             let group_name = effective_title.unwrap_or_default().to_lowercase();
-            section.items.retain(|setting| {
-                words.iter().all(|word| {
-                    page_name.contains(word) || group_name.contains(word) || setting.matches(word)
-                })
-            });
-            if !section.items.is_empty() {
-                section.title = effective_title;
-                found.push((page, section));
+            for setting in section.items {
+                if let Some(rank) = match_rank(
+                    setting,
+                    &query,
+                    &words,
+                    &page_name,
+                    &group_name,
+                    modules.extensions,
+                ) {
+                    found.push((rank, page, effective_title, setting));
+                }
             }
         }
     }
-    found
+    found.sort_by_key(|hit| hit.0);
+    let mut sections: Vec<(SettingsPage, Section)> = Vec::new();
+    for (_, page, title, setting) in found {
+        if let Some((last_page, last)) = sections.last_mut()
+            && *last_page == page
+            && last.title == title
+        {
+            last.items.push(setting);
+        } else {
+            sections.push((
+                page,
+                Section {
+                    title,
+                    items: vec![setting],
+                },
+            ));
+        }
+    }
+    sections
 }
 
 #[cfg(all(test, not(feature = "experimental-modules")))]
@@ -799,6 +871,8 @@ mod tests {
             theme_colorways: [None, None],
             theme_rhythms: false,
             icon_packs: false,
+            extensions: false,
+            updates: true,
             update_channels: false,
         };
         let hidden: Vec<Setting> = SettingsPage::General

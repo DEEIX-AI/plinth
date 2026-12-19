@@ -1128,7 +1128,7 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     let path = sample_folder("theme-options").join("config.json");
     let mut app = blank_app(false);
     app.store.config_path = Some(path.clone());
-    app.config.ui_developer_mode = Some(true);
+    app.settings.test_theme_tools = true;
     app.config.ui_animations = Some(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
     let colors = Setting::ThemePalette { dark: false };
@@ -1284,7 +1284,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
     let root = dir.join("themes");
     let mut app = blank_app(false);
     app.store.config_path = Some(dir.join("config.json"));
-    app.config.ui_developer_mode = Some(true);
+    app.settings.test_theme_tools = true;
     app.config.ui_animations = Some(false);
     assert!(app.themes.scan(&root).is_empty());
     assert_eq!(app.themes.ensure_directory().unwrap(), root);
@@ -1972,6 +1972,8 @@ fn appearance_uses_only_colorways_supplied_by_each_theme() {
     let dir = sample_folder("appearance-palette");
     let path = dir.join("config.json");
     let mut app = blank_app(false);
+    // 标准版启用性能面板也不能让配色区多出自定义按钮。
+    app.config.ui_developer_mode = Some(!cfg!(feature = "experimental-modules"));
     app.panels.sidebar.legacy_chrome = false;
     app.settings.standalone = true;
     app.frame

@@ -91,7 +91,7 @@ pub(super) fn compute_segments(
         .collect();
     let gaps = segment_gaps(n);
     let ideal_sum: f32 = ideal.iter().sum();
-    let max_w = (row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0);
+    let max_w = (row.w - SETTINGS_INSET * 2.0).max(0.0);
     let widths: Vec<f32> = if ideal_sum + gaps > max_w && ideal_sum > 0.0 {
         let avail = (max_w - gaps).max(0.0);
         let scale = avail / ideal_sum;
@@ -141,7 +141,7 @@ pub(super) fn control_rect(
         SettingControl::Search | SettingControl::Segmented => return row,
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
-            let label_w = measure(SettingsMeasure::UiText(setting.label()));
+            let label_w = measure(SettingsMeasure::Title(setting.label()));
             return popup_rect(row, value_w, label_w);
         }
         SettingControl::Command => {
@@ -149,7 +149,7 @@ pub(super) fn control_rect(
                 (SETTINGS_FIELD_W, SETTINGS_CONTROL_H)
             } else {
                 let value_w = measure(SettingsMeasure::Popup(setting));
-                let label_w = measure(SettingsMeasure::UiText(setting.label()));
+                let label_w = measure(SettingsMeasure::Title(setting.label()));
                 return popup_rect(row, value_w, label_w);
             }
         }
@@ -167,7 +167,11 @@ pub(super) fn control_rect(
             (w, SETTINGS_CONTROL_H)
         }
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
-        SettingControl::Slider => (260.0, SETTINGS_CONTROL_H),
+        SettingControl::Slider => {
+            let title = measure(SettingsMeasure::Title(setting.label())).ceil();
+            let room = row.w - 2.0 * SETTINGS_INSET - 16.0 - title;
+            (room.clamp(180.0, 260.0), SETTINGS_CONTROL_H)
+        }
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。

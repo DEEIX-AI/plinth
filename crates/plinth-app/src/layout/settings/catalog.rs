@@ -684,14 +684,6 @@ impl Setting {
         }
     }
 
-    /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
-    pub fn matches(self, query: &str) -> bool {
-        let has = |text: &str| text.to_lowercase().contains(query);
-        has(self.label())
-            || self.description().is_some_and(has)
-            || (matches!(self, Self::ThemePalette { .. }) && has(t!("settings-palette")))
-    }
-
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
     pub fn found(query: &str, modules: Modules) -> Vec<Setting> {

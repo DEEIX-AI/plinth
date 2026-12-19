@@ -111,6 +111,24 @@ impl MarkdownSample {
         self.paragraphs.is_some()
     }
 
+    /// 保持源码和渲染结果的缩放比例一致，避免切换时跳动。
+    pub(crate) fn fit_scale(&self, height: f32, ui_size: f32) -> f32 {
+        let Some(sheet) = &self.layout else {
+            return 1.0;
+        };
+        let mut content = sheet.height();
+        if !self.typography()
+            && !self.code
+            && sheet.expanded.is_none()
+            && self.setting != Setting::MarkdownTableHorizontalScroll
+        {
+            // 源码逐行输入，交叉淡入时正文向下移动 5 pt。
+            let source = self.source.lines().count() as f32 * (ui_size + 10.5);
+            content = content.max(source) + 10.0;
+        }
+        (height / (content + 20.0)).min(1.0)
+    }
+
     const REVEAL_MS: u64 = 1750;
 
     /// 开头保留上下文，只逐字补完末尾。返回已输入的原文和下次变化的时刻。

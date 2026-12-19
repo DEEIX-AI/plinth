@@ -78,8 +78,7 @@ impl App {
             }
             let theme = &themes[dark as usize];
             let count = theme.options.labels(ThemeOption::Colorway).len();
-            let customize = self.config.ui_developer_mode == Some(true)
-                && (shared || self.palette.dark == dark);
+            let customize = self.theme_tools_enabled() && (shared || self.palette.dark == dark);
             if count == 0 && !customize {
                 return None;
             }

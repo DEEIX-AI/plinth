@@ -41,8 +41,7 @@ fn default_draft(root: Option<&Path>) -> FolderSyncProfile {
 impl App {
     /// 打开「同步 › 同步通道配置」二级页面。
     pub(crate) fn open_sync_subpage(&mut self) {
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
+        self.prepare_settings_subpage(Setting::SyncProfileForm);
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let workspace_root = self

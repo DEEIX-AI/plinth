@@ -17,6 +17,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     for group in &layout.groups {
         widgets::card_surface(frame, p, *group, body);
     }
+    if app.settings.keyboard
+        && app.focus == Focus::Settings
+        && let Some(rect) = layout.setting_rect(app.settings.selected)
+    {
+        frame.rect_clipped(
+            rect.inset(-4.0, -3.0),
+            p.selected_inactive,
+            RADIUS_ROW,
+            body,
+        );
+    }
     for heading in &layout.headings {
         let rect = heading.rect;
         let mut x = rect.x;

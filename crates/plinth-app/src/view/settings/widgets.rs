@@ -28,12 +28,7 @@ pub(super) const BOLD: Faux = Faux {
     weight: None,
 };
 
-/// 设置项标题与当前导航项使用的中等字重（Medium 500）字形参数，兼顾清晰度与克制感。
-pub(super) const MEDIUM: Faux = Faux {
-    bold: false,
-    italic: false,
-    weight: Some(500),
-};
+pub(super) use crate::layout::settings::MEDIUM;
 
 /// 在 `row` 内以指定字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
 pub(super) fn label_bold(
@@ -684,22 +679,17 @@ pub(super) fn text_input(
                 Color::hex(0x000000).alpha(0.025)
             }
         } else {
-            pill_bg(p, hovered && !menu_hovered)
+            pill_bg(p, hovered)
         };
         frame.rect_clipped(rect, bg, radius, clip);
-        if state.has_error || !state.enabled || !p.dark {
+        if state.has_error || (state.enabled && !p.dark) {
             let border = if state.has_error {
                 p.error
-            } else if !state.enabled {
-                card_border(p).alpha(0.5)
             } else {
                 card_border(p)
             };
             let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
             frame.stroke(&outline, 1.0, border, clip);
-        } else if hovered || menu_hovered {
-            let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-            frame.stroke(&outline, 1.0, card_border(p), clip);
         }
     }
 
@@ -771,12 +761,12 @@ pub(super) fn text_input(
     let text = state
         .configured
         .map_or(Cow::Borrowed(state.placeholder), Cow::Owned);
-    let color = if !state.enabled || (is_placeholder && !hovered && !state.menu_open) {
+    let color = if !state.enabled || (is_placeholder && !state.menu_open) {
         p.text_dim
     } else {
         p.controls()
             .secondary
-            .resolve(true, hovered, state.menu_open)
+            .resolve(true, false, state.menu_open)
             .foreground
     };
     let size = app.fonts.ui;

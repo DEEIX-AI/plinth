@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// 标题量宽、预览按钮位置和实际绘制共用的字重。
+pub(crate) const MEDIUM: plinth_render::Faux = plinth_render::Faux {
+    bold: false,
+    italic: false,
+    weight: Some(500),
+};
+
 mod about;
 mod catalog;
 mod controls;

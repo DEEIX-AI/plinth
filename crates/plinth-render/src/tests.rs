@@ -1338,3 +1338,29 @@ fn clear_rect_and_with_translucent_render_grayscale_text_with_premultiplied_alph
     assert!(saw_translucent);
     assert!(saw_text_alpha_rise);
 }
+
+#[test]
+fn scaled_region_respects_parent_clip_and_restores_frame_coordinates() {
+    let bg = Color::hex(0xffffff);
+    let ink = Color::hex(0x123456);
+    let mut renderer = Renderer::offscreen(80., 60., 2., bg, None, None).unwrap();
+    renderer.draw(|frame| {
+        let bounds = frame.bounds();
+        frame.within(Rect::new(30., 0., 50., 60.), |frame| {
+            frame.within_scaled(Rect::new(20., 10., 40., 20.), 0.5, |frame, area| {
+                assert_eq!(frame.scale(), 1.);
+                assert_eq!(area, Rect::new(40., 20., 80., 40.));
+                frame.rect(frame.bounds(), ink);
+            });
+            assert_eq!(frame.scale(), 2.);
+            assert_eq!(frame.bounds(), bounds);
+            frame.rect(Rect::new(58., 40., 10., 10.), ink);
+        });
+    });
+    let result = renderer.image().unwrap().pixels.clone();
+    renderer.draw(|frame| {
+        frame.rect(Rect::new(30., 10., 30., 20.), ink);
+        frame.rect(Rect::new(58., 40., 10., 10.), ink);
+    });
+    assert_eq!(result, renderer.image().unwrap().pixels);
+}

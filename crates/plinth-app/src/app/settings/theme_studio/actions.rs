@@ -92,8 +92,7 @@ impl App {
     }
 
     fn enter_theme_studio(&mut self, draft: ThemeDraft, seed: u64, tab: ThemeStudioTab) {
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
+        self.prepare_settings_subpage(self.settings.selected);
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let mut state = ThemeStudioState::new(draft, seed, return_scroll, return_selected);

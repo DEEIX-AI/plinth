@@ -285,6 +285,8 @@ pub struct SettingRow {
     pub setting: Setting,
     /// 整行的矩形。
     pub row: Rect,
+    /// 标题和说明的可用区域，窄窗下可位于控件上方。
+    pub text: Rect,
     /// 控件的矩形。
     pub control: Rect,
     /// 预览入口的绘制与点击区域。
@@ -297,6 +299,7 @@ pub struct SettingRow {
 pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
+    Title(&'a str),
     Popup(Setting),
     Button(Setting),
 }
@@ -352,7 +355,11 @@ impl SettingsLayout {
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
 
-        let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w * 0.38), card.h);
+        // 按选中态字重预留图标、内边距和标题位置，换页时保持左右栏稳定。
+        let nav_w = SettingsPage::listed(modules)
+            .map(|p| measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 38.0)
+            .fold(SETTINGS_NAV_W, f32::max);
+        let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
         // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「终端」一项的高度按显示比例收放，
         // 下方各项随之滑动。
@@ -613,6 +620,7 @@ impl SettingsLayout {
                     rows.push(SettingRow {
                         setting,
                         row,
+                        text: row,
                         control,
                         preview: None,
                         prefer_preview_below: false,
@@ -623,12 +631,12 @@ impl SettingsLayout {
                 if let Setting::ThemePalette { dark } = setting {
                     let strip =
                         modules.theme_colorways[dark as usize].expect("visible colorway row");
-                    let parts =
-                        strip.layout(row, measure(SettingsMeasure::UiText(setting.label())));
+                    let parts = strip.layout(row, measure(SettingsMeasure::Title(setting.label())));
                     row.h = parts.row_height;
                     rows.push(SettingRow {
                         setting,
                         row,
+                        text: row,
                         preview: None,
                         prefer_preview_below: false,
                         control: parts.control,
@@ -658,14 +666,31 @@ impl SettingsLayout {
                 } else {
                     (control_rect(setting, row, editing, measure), None)
                 };
-                row.h = if setting == Setting::Version && !searching {
+                let room = description_room(row, control);
+                let stacked = seg_rects.is_some()
+                    && measure(SettingsMeasure::Title(setting.label())).ceil()
+                        + if setting.has_preview() { 32.0 } else { 0.0 }
+                        > room;
+                let text_w = if stacked {
+                    (row.w - 2.0 * SETTINGS_INSET).max(0.0)
+                } else {
+                    room
+                };
+                let text_h = if setting == Setting::Version && !searching {
                     88.0
                 } else {
-                    row_height(setting, row, control, &mut |text| {
+                    row_height(setting, text_w, modules.extensions, &mut |text| {
                         measure(SettingsMeasure::SmallText(text))
                     })
                 };
-                let dy = (row.h - SETTINGS_ROW) / 2.0;
+                let text = Rect::new(row.x + SETTINGS_INSET, row.y, text_w, text_h);
+                let dy = if stacked {
+                    row.h = text.h + control.h + 10.0;
+                    text.bottom() - control.y
+                } else {
+                    row.h = text.h;
+                    (row.h - SETTINGS_ROW) / 2.0
+                };
                 control.y += dy;
                 if let Some(mut segs) = seg_rects.take() {
                     for seg in &mut segs {
@@ -677,7 +702,8 @@ impl SettingsLayout {
                     setting,
                     row,
                     control,
-                    preview: preview::trigger(setting, row, control, measure),
+                    text,
+                    preview: preview::trigger(setting, text, measure),
                     prefer_preview_below: false,
                 });
                 y += row.h;
@@ -889,13 +915,12 @@ impl SettingsLayout {
 /// `measure` 量说明文字的宽度。
 fn row_height(
     setting: Setting,
-    row: Rect,
-    control: Rect,
+    room: f32,
+    extensions_enabled: bool,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> f32 {
-    match setting.description() {
+    match setting.description(extensions_enabled) {
         Some(text) => {
-            let room = description_room(row, control);
             let lines = description_lines(setting, text, room, measure).len();
             SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
         }

@@ -258,7 +258,7 @@ impl Setting {
     }
 
     /// 返回名称下方的说明文字；没有说明时返回 `None`。
-    pub fn description(self) -> Option<&'static str> {
+    pub fn description(self, extensions_enabled: bool) -> Option<&'static str> {
         match self {
             Setting::Language if cfg!(target_os = "macos") => {
                 Some(t!("settings-language-menu-desc"))
@@ -281,6 +281,9 @@ impl Setting {
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
+            Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
+                Some(t!("settings-drop-file-action-desc-macos"))
+            }
             Setting::MarkdownDropFileAction => Some(t!("settings-drop-file-action-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
@@ -348,6 +351,13 @@ impl Setting {
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
+            Setting::ExperimentalExtensions => Some(if !extensions_enabled {
+                t!("plugin-off-detail")
+            } else if crate::extensions::RESOURCES_ONLY {
+                plinth_i18n::trusted!("plugin-resource-mode")
+            } else {
+                plinth_i18n::trusted!("settings-extensions-beta-notice")
+            }),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
@@ -380,6 +390,9 @@ impl Setting {
             }
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
             Setting::MarkdownTypewriterSyncFocus => Some(t!("settings-typewriter-sync-focus-desc")),
+            Setting::MarkdownLinkClick if cfg!(target_os = "macos") => {
+                Some(t!("settings-link-click-desc-macos"))
+            }
             Setting::MarkdownLinkClick => Some(t!("settings-link-click-desc")),
             Setting::MarkdownCopyAsMarkdown => Some(t!("settings-copy-as-markdown-desc")),
             Setting::MarkdownPasteHtmlAsMarkdown => {
@@ -461,6 +474,9 @@ impl Setting {
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
+            Setting::HeadingShortcutsTypora if cfg!(target_os = "macos") => {
+                Some(t!("settings-heading-shortcuts-typora-desc-macos"))
+            }
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {

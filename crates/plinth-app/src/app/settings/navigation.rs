@@ -3,11 +3,24 @@
 use super::*;
 
 impl App {
-    /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
+    /// 键盘顺序跟随当前搜索结果、详情页或一级设置列表。
     fn settings_items(&self) -> Vec<Setting> {
         let modules = self.settings_modules();
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
+        } else if self.detail_subpage_setting().is_some() {
+            self.settings_layout()
+                .rows
+                .into_iter()
+                .map(|row| row.setting)
+                .filter(|&s| {
+                    !self.setting_dimmed(s)
+                        && (s.control() != SettingControl::Button
+                            || self
+                                .settings_button_spec(s)
+                                .is_some_and(|spec| spec.enabled))
+                })
+                .collect()
         } else {
             let mode = self.status_bar_mode();
             Setting::all(modules)
@@ -21,7 +34,6 @@ impl App {
     pub(in crate::app) fn focus_settings_search(&mut self) {
         self.clear_writing_preview();
         self.settings_leave_field();
-        self.clear_settings_subpages();
         self.set_recording(false);
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
@@ -29,21 +41,64 @@ impl App {
         self.request_redraw();
     }
 
-    /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到选中项所在的页。
+    /// 只在第一次输入时记住来处，连续改词和无结果都不覆盖它。
     pub(in crate::app) fn settings_search_changed(&mut self) {
         self.clear_writing_preview();
-        self.settings.scroll = 0.0;
         self.settings.keyboard = false;
-        if let Some(&first) = self.settings_items().first()
-            && self.settings_searching()
-        {
-            self.settings.selected = first;
+        if self.settings_searching() {
+            if self.settings.search_origin.is_none() {
+                self.settings.search_origin = Some(Box::new(SearchOrigin {
+                    selected: self.settings.selected,
+                    scroll: self.settings.scroll,
+                    subpage: self.settings.subpage.take(),
+                }));
+            }
+            self.settings.scroll = 0.0;
+            if let Some(&first) = self.settings_items().first() {
+                self.settings.selected = first;
+            }
+        } else if let Some(origin) = self.settings.search_origin.take() {
+            let SearchOrigin {
+                selected,
+                scroll,
+                subpage,
+            } = *origin;
+            self.settings.subpage = subpage;
+            // 详情页的选中项不在一级列表中，保留其草稿和位置。
+            if self.settings.subpage.is_some() || self.settings_items().contains(&selected) {
+                self.settings.selected = selected;
+                self.settings.scroll = scroll.min(self.settings_scroll_area().1);
+            } else {
+                self.settings.selected = self
+                    .settings_items()
+                    .into_iter()
+                    .find(|s| s.page() == selected.page())
+                    .unwrap_or_default();
+                self.settings.scroll = 0.0;
+            }
         }
         self.request_redraw();
     }
 
+    /// Esc 和清除按钮都回到搜索起点。退格删完时仍允许接着输入。
+    pub(in crate::app) fn cancel_settings_search(&mut self) {
+        self.settings.search.set_text("");
+        self.settings_search_changed();
+        self.focus = if self.settings.subpage.is_some() {
+            Focus::Settings
+        } else {
+            Focus::SettingsSearch
+        };
+        self.reset_blink();
+    }
+
     /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。
     pub(in crate::app) fn settings_enter_results(&mut self) {
+        if !self.settings_searching() && self.settings.subpage.is_some() {
+            self.focus = Focus::Settings;
+            self.request_redraw();
+            return;
+        }
         let Some(&first) = self.settings_items().first() else {
             return;
         };
@@ -56,7 +111,6 @@ impl App {
 
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
-        self.clear_settings_subpages();
         self.settings_show_page(page);
         self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
             setting
@@ -149,9 +203,7 @@ impl App {
         let layout = self.settings_layout();
         let (rect, max_scroll) = if layout.page == SettingsPage::Extensions && !layout.searching {
             let ext = self.extensions_layout(layout.body);
-            let Some(&(rect, _)) = ext.parts.iter().find(|(_, part)| {
-                matches!(*part, SettingsPart::Action(s) | SettingsPart::Switch(s) if s == setting)
-            }) else {
+            let Some(rect) = ext.setting_rect(setting) else {
                 return;
             };
             (rect, ext.max_scroll())
@@ -196,11 +248,11 @@ impl App {
 
     /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
     pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
-        if self.settings.selected.page() == Some(SettingsPage::Keys) {
-            let keys = self.keys_layout();
+        let layout = self.settings_layout();
+        if layout.page == SettingsPage::Keys && !layout.searching {
+            let keys = self.keys_layout_for(&layout);
             (keys.list, keys.max_scroll())
         } else {
-            let layout = self.settings_layout();
             if layout.page == SettingsPage::Extensions && !layout.searching {
                 return (
                     layout.body,

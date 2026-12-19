@@ -51,9 +51,20 @@ pub enum DefaultMarkdownStatus {
     Unavailable,
 }
 
+/// 暂存搜索前的页面，避免隐藏的详情页继续处理键盘事件。
+#[derive(Debug)]
+struct SearchOrigin {
+    selected: Setting,
+    scroll: f32,
+    subpage: Option<ActiveSubpage>,
+}
+
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 内部编辑器用例显式开启，普通用例始终遵守当前构建的可见性。
+    #[cfg(test)]
+    pub(crate) test_theme_tools: bool,
     /// This App hosts the separate settings window rather than an editor.
     pub(crate) standalone: bool,
     /// Workspace context synced from the active window; the settings window owns no documents.
@@ -82,6 +93,8 @@ pub struct SettingsState {
     pub hover: Option<SettingsPart>,
     /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
+    /// 首次输入前的选中项和滚动位置。取消搜索时恢复，确认跳转时丢弃。
+    search_origin: Option<Box<SearchOrigin>>,
     pub extension_query: TextField,
     /// 快捷键页的搜索框：按命令名或按键搜索。
     pub keys_query: TextField,
@@ -476,15 +489,15 @@ impl App {
     /// [`Self::settings_layout_with`]，以同一份字形缓存量出相同的结果。
     pub(crate) fn settings_layout(&self) -> SettingsLayout {
         let renderer = self.frame.renderer.as_ref();
-        self.settings_layout_with(&mut |size, text| {
-            renderer.map_or(0.0, |r| r.measure(FontKind::Ui, size, text))
+        self.settings_layout_with(&mut |style, size, text| {
+            renderer.map_or(0.0, |r| r.measure_faux(FontKind::Ui, style, size, text))
         })
     }
 
     /// 同 [`Self::settings_layout`]，文字的宽度由 `measure` 给出。
     pub(crate) fn settings_layout_with(
         &self,
-        measure: &mut dyn FnMut(f32, &str) -> f32,
+        measure: &mut dyn FnMut(plinth_render::Faux, f32, &str) -> f32,
     ) -> SettingsLayout {
         let sync_folders = self.sync_folder_items();
         let font_subpage = self.settings.font_subpage();
@@ -519,14 +532,23 @@ impl App {
             status_bar_mode: self.status_bar_mode(),
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
-            SettingsMeasure::SmallText(text) => measure(self.fonts.ui_small, text),
-            SettingsMeasure::UiText(text) => measure(self.fonts.ui, text),
-            SettingsMeasure::Popup(setting) => {
-                measure(self.fonts.ui, &self.settings_popup_label(setting))
+            SettingsMeasure::SmallText(text) => {
+                measure(Default::default(), self.fonts.ui_small, text)
             }
-            SettingsMeasure::Button(setting) => self
-                .settings_button_spec(setting)
-                .map_or(0.0, |spec| measure(self.fonts.ui, spec.label)),
+            SettingsMeasure::UiText(text) => measure(Default::default(), self.fonts.ui, text),
+            SettingsMeasure::Title(text) => {
+                measure(crate::layout::settings::MEDIUM, self.fonts.ui, text)
+            }
+            SettingsMeasure::Popup(setting) => measure(
+                Default::default(),
+                self.fonts.ui,
+                &self.settings_popup_label(setting),
+            ),
+            SettingsMeasure::Button(setting) => {
+                self.settings_button_spec(setting).map_or(0.0, |spec| {
+                    measure(Default::default(), self.fonts.ui, spec.label)
+                })
+            }
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -592,17 +614,27 @@ impl App {
         self.request_redraw();
     }
 
+    /// 标准桌面构建的开发者模式只控制性能面板，不开放主题编辑。
+    fn theme_tools_enabled(&self) -> bool {
+        #[cfg(test)]
+        if self.settings.test_theme_tools {
+            return true;
+        }
+        cfg!(feature = "experimental-modules") && self.config.ui_developer_mode == Some(true)
+    }
+
     /// 返回当前设置页各功能模块的启用状态。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         let has_options =
             |kind| self.theme_preview.is_none() && self.active_theme.options.labels(kind).len() > 0;
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
-            theme_tools: self.config.ui_developer_mode == Some(true)
-                || self.theme_preview.is_some(),
+            theme_tools: self.theme_tools_enabled(),
             theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
+            extensions: self.extensions_enabled(),
+            updates: self.updates_supported(),
             update_channels: self.update_channels_switchable(),
         }
     }
@@ -623,6 +655,7 @@ impl App {
     }
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。
+    #[cfg(test)]
     pub(crate) fn keys_layout(&self) -> KeysLayout {
         self.keys_layout_for(&self.settings_layout())
     }

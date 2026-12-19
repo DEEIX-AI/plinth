@@ -178,6 +178,8 @@ fn filter(
     }
     let t = m.slide(rule.len() + 1);
     let mut y = field.bottom() + 6.0;
+    let count = visible.iter().filter(|&&show| show).count().max(1);
+    let row_h = ((area.bottom() - y) / count as f32).clamp(0.0, 28.0);
     for (i, name) in WorkspaceSample::FILES.into_iter().enumerate() {
         if !visible[i] {
             continue;
@@ -189,7 +191,7 @@ fn filter(
         };
         let opacity = (reveal * 2.0 - 1.0).max(0.0);
         if opacity > 0.0 {
-            let row = Rect::new(area.x + 8.0 * (1.0 - reveal), y, area.w - 8.0, 28.0);
+            let row = Rect::new(area.x + 8.0 * (1.0 - reveal), y, area.w - 8.0, row_h);
             let icon = match i {
                 2 => UiIcon::Binary,
                 3 => UiIcon::Image,
@@ -197,7 +199,7 @@ fn filter(
             };
             frame.with_opacity(opacity, |frame| file_row(app, frame, row, name, icon));
         }
-        y += 28.0 * reveal;
+        y += row_h * reveal;
     }
 }
 

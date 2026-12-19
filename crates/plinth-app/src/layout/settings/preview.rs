@@ -110,27 +110,22 @@ impl Setting {
 
 pub(super) fn trigger(
     setting: Setting,
-    row: Rect,
-    control: Rect,
+    text: Rect,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> Option<Rect> {
-    if !setting.has_preview() {
-        return None;
-    }
-    let room = description_room(row, control);
-    let label = measure(SettingsMeasure::UiText(setting.label())).ceil() + 4.0;
     let width = 24.0;
-    if room < width {
+    if !setting.has_preview() || text.w < width {
         return None;
     }
-    let x = row.x + SETTINGS_INSET + (label + 4.0).min(room - width);
-    let y = row.y
-        + if row.h >= SETTINGS_ROW_TALL {
+    let label = measure(SettingsMeasure::Title(setting.label())).ceil();
+    let x = text.x + (label + 8.0).min(text.w - width);
+    let y = text.y
+        + if text.h >= SETTINGS_ROW_TALL {
             7.0
         } else {
-            (row.h - 24.0) / 2.0
+            (text.h - width) / 2.0
         };
-    Some(Rect::new(x, y, width, 24.0))
+    Some(Rect::new(x, y, width, width))
 }
 
 impl SettingsLayout {
@@ -195,22 +190,41 @@ impl SettingsLayout {
             Setting::ImageRelativePath | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,
         };
-        // 顶部固定标题不算可用空间。两边都够时尽量向组外展开，
-        // 否则取空间大的一侧，极矮窗口也尽量少遮挡当前行。
-        let above = row.row.y - self.body.y - MARGIN - GAP;
-        let below = self.body.bottom() - row.row.bottom() - MARGIN - GAP;
+        // 优先避开整行。上下都不够时，移到标题右侧，只借用控件上、下方的空白，
+        // 以免夹回视口时盖住播放按钮或拦截输入框和分段控件的点击。
+        let mut anchor = row.row;
+        let mut width = 304.0_f32.min(self.body.w.max(248.0));
+        let mut left = (trigger.x + trigger.w / 2.0 - width / 2.0).max(row.row.x + 6.0);
+        let space = |r: Rect| {
+            (
+                r.y - self.body.y - MARGIN - GAP,
+                self.body.bottom() - r.bottom() - MARGIN - GAP,
+            )
+        };
+        let (above, below) = space(anchor);
+        let side = trigger.right() + GAP;
+        let side_width = self.body.right() - MARGIN - side;
+        // 英文标题与分段控件分成两行时，标题右侧仍可借用控件上方的空间。
+        if above.max(below) < height && side_width >= 220.0 {
+            left = side;
+            width = width.min(side_width);
+            anchor = row.control;
+        }
+        let (above, below) = space(anchor);
+        let height = height.min(above.max(below).max(0.0));
+        if height == 0.0 {
+            return None;
+        }
         let down = if above >= height && below >= height {
             row.prefer_preview_below
         } else {
             below > above
         };
         let top = if down {
-            row.row.bottom() + GAP
+            anchor.bottom() + GAP
         } else {
-            row.row.y - GAP - height
+            anchor.y - GAP - height
         };
-        let width = 304.0_f32.min(self.body.w.max(248.0));
-        let left = (trigger.x + trigger.w / 2.0 - width / 2.0).max(row.row.x + 6.0);
         Some(clamp_rect(
             Rect::new(left, top, width, height),
             self.body,

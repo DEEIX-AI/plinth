@@ -14,22 +14,17 @@ pub struct ExportSubpageState {
     pub preset_id: String,
     /// 返回入口页时恢复的滚动位置。
     pub return_scroll: f32,
-    /// 返回入口页时恢复选中的设置项。
-    pub return_selected: Option<Setting>,
 }
 
 impl App {
     /// 打开「导入与导出 › 导出预设管理」二级页面。
     pub(crate) fn open_export_subpage(&mut self) {
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
+        self.prepare_settings_subpage(Setting::ExportPresetsManager);
         let return_scroll = self.settings.scroll;
-        let return_selected = Some(self.settings.selected);
         let preset_id = self.export_presets.active_id.clone();
         let subpage = ActiveSubpage::Export(ExportSubpageState {
             preset_id,
             return_scroll,
-            return_selected,
         });
         self.enter_settings_subpage(subpage, Setting::ExportSubpagePreset);
     }
@@ -125,6 +120,10 @@ impl App {
             self.sync_active_preset_to_config();
             if let Some(sub) = self.settings.export_subpage_mut() {
                 sub.preset_id = self.export_presets.active_id.clone();
+            }
+            // 删除后可能切回不可删除的内置预设。焦点退到相邻的「复制」，Tab 接着进入 PDF 设置。
+            if self.settings.selected == Setting::ExportSubpageDelete {
+                self.settings.selected = Setting::ExportSubpageDuplicate;
             }
             self.persist_export_presets();
             self.flash_done(t!("settings-export-subpage-deleted"));
