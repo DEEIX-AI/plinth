@@ -69,7 +69,9 @@ pub fn plan_space_input_rule_with(
     line_ending: LineEnding,
     cjk_shortcuts: bool,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty() || leaf.is_some_and(|l| !l.prose) {
+    if !selection.is_empty()
+        || !crate::context::cursor_context(rope, selection.head, leaf).is_prose()
+    {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());

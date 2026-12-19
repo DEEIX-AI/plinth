@@ -14,6 +14,7 @@
 pub mod cjk;
 pub mod clipboard;
 pub mod commands;
+pub mod context;
 pub mod coords;
 pub mod decorations;
 pub mod input_rules;

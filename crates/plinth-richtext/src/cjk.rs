@@ -53,7 +53,7 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
     let mut pos = 0usize;
 
     // 1. Front Matter（文件开头第 0 字节起的 --- 或 +++ 块）。
-    if let Some(after_fm) = scan_front_matter(source) {
+    if let Some(after_fm) = crate::context::frontmatter_end_byte(source) {
         ranges.push(0..after_fm);
         pos = after_fm;
     }
@@ -68,7 +68,7 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
         let line = source[line_start..line_end].trim_end_matches(['\r', '\n']);
 
         if let Some((fence_ch, fence_len)) = active_fence {
-            if is_closing_fence(line, fence_ch, fence_len) {
+            if crate::context::is_closing_fence(line, fence_ch, fence_len) {
                 ranges.push(fence_start..line_end);
                 active_fence = None;
             }
@@ -77,7 +77,11 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
         }
 
         if let Some(math_start) = active_block_math {
-            if line.trim() == "$$" || line.trim_end().ends_with("$$") {
+            if crate::context::is_closing_display_math(line)
+                || crate::context::strip_quote_prefix(line)
+                    .trim_end()
+                    .ends_with("$$")
+            {
                 ranges.push(math_start..line_end);
                 active_block_math = None;
             }
@@ -85,15 +89,15 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
             continue;
         }
 
-        if let Some((ch, count)) = parse_opening_fence(line) {
+        if let Some((ch, count)) = crate::context::parse_opening_fence(line) {
             active_fence = Some((ch, count));
             fence_start = line_start;
             pos = line_end;
             continue;
         }
 
-        let trimmed = line.trim();
-        if trimmed == "$$" {
+        let trimmed = crate::context::strip_container_prefix(line).trim();
+        if crate::context::is_display_math_fence(line) {
             active_block_math = Some(line_start);
             pos = line_end;
             continue;
@@ -122,58 +126,6 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
     }
 
     merge_ranges(ranges)
-}
-
-fn scan_front_matter(source: &str) -> Option<usize> {
-    let first_end = source.find('\n')?;
-    let first = source[..first_end].trim_end_matches('\r');
-    let delim = match first {
-        "---" => "---",
-        "+++" => "+++",
-        _ => return None,
-    };
-    let mut pos = first_end + 1;
-    while pos < source.len() {
-        let end = source[pos..]
-            .find('\n')
-            .map_or(source.len(), |rel| pos + rel + 1);
-        let line = source[pos..end].trim_end_matches(['\r', '\n']);
-        if line == delim {
-            return Some(end);
-        }
-        pos = end;
-    }
-    None
-}
-
-fn parse_opening_fence(line: &str) -> Option<(u8, usize)> {
-    let bytes = line.as_bytes();
-    let indent = bytes.iter().take(4).take_while(|&&b| b == b' ').count();
-    if indent > 3 {
-        return None;
-    }
-    let ch = *bytes.get(indent)?;
-    if ch != b'`' && ch != b'~' {
-        return None;
-    }
-    let count = bytes[indent..].iter().take_while(|&&b| b == ch).count();
-    if count < 3 {
-        return None;
-    }
-    if ch == b'`' && line[indent + count..].contains('`') {
-        return None;
-    }
-    Some((ch, count))
-}
-
-fn is_closing_fence(line: &str, ch: u8, min_count: usize) -> bool {
-    let bytes = line.as_bytes();
-    let indent = bytes.iter().take(4).take_while(|&&b| b == b' ').count();
-    if indent > 3 {
-        return false;
-    }
-    let count = bytes[indent..].iter().take_while(|&&b| b == ch).count();
-    count >= min_count && line[indent + count..].trim().is_empty()
 }
 
 fn scan_reference_def(source: &str, line_start: usize, line: &str) -> Option<Range<usize>> {
@@ -435,7 +387,7 @@ pub fn plan_cjk_insert_rule(
     if text.is_empty()
         || text.contains(['\n', '\r'])
         || !selection.is_empty()
-        || leaf.is_some_and(|l| !l.prose && !l.table)
+        || !crate::context::cursor_context(rope, selection.head, leaf).is_prose()
     {
         return None;
     }
@@ -601,8 +553,9 @@ pub fn plan_cjk_pair_backspace(
 
 /// 在文档字节片段 `block`（基准偏移 `base`）内定位包含 `caret_byte` 的当前句字节区间。
 ///
-/// 识别 `。`、`！`、`？`、换行符，以及后接空白、引号、括号或块尾的英文 `.` / `!` / `?`
-/// （避免误断 `3.14` 或 `theme.toml`）。
+/// 识别 `。`、`！`、`？`、换行符，以及后接空白、引号、括号或块尾的英文 `.` / `!` / `?`；
+/// 避免误断小数/版本号（`3.14`、`v0.1.0-beta.3`）、省略号（`...`）、常见英文缩写
+/// （`e.g.`、`i.e.`、`Dr.`、`etc.` 等）、单字母首字母缩写（`J. K. Rowling`）与有序列表编号。
 pub fn sentence_range_at(block: &str, base: usize, caret_byte: usize) -> Range<usize> {
     let end_base = base + block.len();
     if block.is_empty() {
@@ -618,6 +571,7 @@ pub fn sentence_range_at(block: &str, base: usize, caret_byte: usize) -> Range<u
                 let mut rest = block[next_idx..].chars();
                 match rest.next() {
                     None => true,
+                    Some('\n') => true,
                     Some(c)
                         if c.is_whitespace()
                             || matches!(
@@ -625,7 +579,7 @@ pub fn sentence_range_at(block: &str, base: usize, caret_byte: usize) -> Range<u
                                 '"' | '\'' | '”' | '’' | '」' | '』' | ')' | '）' | ']' | '】'
                             ) =>
                     {
-                        true
+                        ch != '.' || !is_non_breaking_period(block, idx)
                     }
                     _ => false,
                 }
@@ -665,6 +619,79 @@ pub fn sentence_range_at(block: &str, base: usize, caret_byte: usize) -> Range<u
         }
     }
     (base + sent_start).min(end_base)..(base + sent_end).min(end_base)
+}
+
+fn is_non_breaking_period(block: &str, dot_idx: usize) -> bool {
+    let before = &block[..dot_idx];
+    let after = &block[dot_idx + 1..];
+
+    // 省略号（如 `...`）或前/后紧邻点号时不断句。
+    if before.ends_with('.') || after.starts_with('.') {
+        return true;
+    }
+
+    // 提取本行 `.` 之前的内容。
+    let line_before = before.rsplit('\n').next().unwrap_or(before);
+    let trimmed_line = line_before.trim_start_matches([' ', '\t']);
+
+    // 行首有序列表编号（如 `1. First item.`）。
+    if !trimmed_line.is_empty() && trimmed_line.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+
+    // 紧贴 `.` 的词段（允许内部点号以匹配 `e.g`、`i.e`、`a.m`、`u.s`、`ph.d` 等）。
+    let token = before
+        .rsplit(|c: char| {
+            c.is_whitespace()
+                || matches!(c, '(' | '[' | '"' | '\'' | '（' | '【' | '「' | '“' | '‘')
+        })
+        .next()
+        .unwrap_or("");
+    if token.is_empty() {
+        return false;
+    }
+
+    // 版本号（如 `v0.1.` 或 `v0.1.0-beta.3 后`），仅在后方非句尾时不断句。
+    let lower = token.to_ascii_lowercase();
+    if is_common_abbreviation(&lower) {
+        return true;
+    }
+
+    // 单个 ASCII 字母加点（如姓名首字母 `J. K. Rowling`、`A. Smith`）。
+    if token.len() == 1 && token.as_bytes()[0].is_ascii_alphabetic() {
+        return true;
+    }
+
+    false
+}
+
+fn is_common_abbreviation(lower: &str) -> bool {
+    matches!(
+        lower,
+        "e.g"
+            | "i.e"
+            | "etc"
+            | "vs"
+            | "mr"
+            | "mrs"
+            | "ms"
+            | "dr"
+            | "prof"
+            | "sr"
+            | "jr"
+            | "st"
+            | "no"
+            | "fig"
+            | "eq"
+            | "vol"
+            | "pp"
+            | "al"
+            | "a.m"
+            | "p.m"
+            | "u.s"
+            | "u.k"
+            | "ph.d"
+    )
 }
 
 #[cfg(test)]
@@ -716,5 +743,36 @@ mod tests {
         assert_eq!(buf.to_string(), "使用Rust");
         history.undo(&mut buf).unwrap();
         assert_eq!(buf.to_string(), "使用");
+    }
+
+    #[test]
+    fn sentence_range_keeps_abbreviations_initials_versions_and_list_numbers() {
+        let s1 = "Use e.g. Rust or i.e. C++ here. Next sentence.";
+        let r1 = sentence_range_at(s1, 0, s1.find("Rust").unwrap());
+        assert_eq!(&s1[r1], "Use e.g. Rust or i.e. C++ here.");
+
+        let s2 = "Dr. J. K. Rowling wrote v0.1.0-beta.3 notes. Done.";
+        let r2 = sentence_range_at(s2, 0, s2.find("Rowling").unwrap());
+        assert_eq!(&s2[r2], "Dr. J. K. Rowling wrote v0.1.0-beta.3 notes.");
+
+        let s3 = "1. First sentence. Second sentence.";
+        let r3 = sentence_range_at(s3, 0, s3.find("First").unwrap());
+        assert_eq!(&s3[r3], "1. First sentence.");
+
+        let s4 = "Wait... really? Yes.";
+        let r4 = sentence_range_at(s4, 0, s4.find("really").unwrap());
+        assert_eq!(&s4[r4], "Wait... really?");
+
+        let s5 = "Upgrade to v0.1.0. Then restart.";
+        let r5 = sentence_range_at(s5, 0, s5.find("Upgrade").unwrap());
+        assert_eq!(&s5[r5], "Upgrade to v0.1.0.");
+    }
+
+    #[test]
+    fn format_cjk_spacing_protects_fences_in_quotes_and_lists() {
+        let src = "> ```rust\n> let 测试 = \"中文Rust\";\n> ```\n\n- item\n  ```rust\n  let 测试 = \"中文Rust\";\n  ```\n\n正文Plinth笔记。\n";
+        let got = format_cjk_spacing(src).expect("应仅整理正文空格");
+        let expected = "> ```rust\n> let 测试 = \"中文Rust\";\n> ```\n\n- item\n  ```rust\n  let 测试 = \"中文Rust\";\n  ```\n\n正文 Plinth 笔记。\n";
+        assert_eq!(got, expected);
     }
 }

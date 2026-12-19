@@ -150,7 +150,7 @@ impl MissingCell {
         let at = rope.byte_to_char(self.anchor);
         let mut insert = self.padding;
         insert.push(' ');
-        insert.push_str(&encode_table_text(text, false));
+        insert.push_str(&encode_table_text(text, false).0);
         let selection = Selection::point(at + insert.chars().count());
         insert.push_str(" |");
         EditPlan {

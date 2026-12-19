@@ -16,7 +16,8 @@ use plinth_markdown::{
 };
 use ropey::Rope;
 
-use crate::mapping::{in_fence, is_image_url, is_url, leaf_at_or_before, line_text};
+use crate::context;
+use crate::mapping::{is_image_url, is_url, leaf_at_or_before, line_text};
 
 /// 生成富文本 HTML 剪贴板载荷的原文大小上限（字节）。
 const HTML_BUDGET: usize = 512 * 1024;
@@ -79,17 +80,11 @@ pub fn prose_spot(
     let (from_byte, line) = (rope.char_to_byte(from), rope.char_to_line(from));
     let start = rope.line_to_byte(line);
     let before = rope.byte_slice(start..from_byte).to_string();
-    if before.matches('`').count() % 2 == 1 {
-        return None;
-    }
-    if fresh && let Some(parsed) = parsed {
-        if let Some(leaf) = leaf_at_or_before(parsed, from_byte)
-            && leaf.range.contains(&from_byte)
-            && !leaf.prose
-        {
-            return None;
-        }
-    } else if in_fence(rope.lines_at(0).take(line)) {
+    let fresh_non_prose = fresh
+        && parsed
+            .and_then(|p| leaf_at_or_before(p, from_byte))
+            .is_some_and(|leaf| leaf.range.contains(&from_byte) && !leaf.prose);
+    if fresh_non_prose || !context::cursor_context(rope, from, None).is_prose() {
         return None;
     }
     let to = selection.to().min(rope.len_chars());
@@ -102,25 +97,6 @@ pub fn prose_spot(
         after,
         blank_above,
     })
-}
-
-fn in_frontmatter(rope: &Rope, line: usize) -> bool {
-    let mut lines = rope.lines_at(0);
-    let Some(first) = lines.next() else {
-        return false;
-    };
-    if Cow::<str>::from(first).trim_end_matches(['\r', '\n']) != "---" {
-        return false;
-    }
-    if line == 0 {
-        return true;
-    }
-    for (idx, l) in (1..=line).zip(lines) {
-        if Cow::<str>::from(l).trim_end_matches(['\r', '\n']) == "---" {
-            return idx == line;
-        }
-    }
-    true
 }
 
 /// 计算编辑或复制单选区时应一并覆盖的隐藏 Markdown 语法范围（字符偏移）。
@@ -170,11 +146,7 @@ pub fn operation_range(
                 continue;
             };
             leaf.range.clone()
-        } else if last == first
-            && !in_fence(rope.lines_at(0).take(line))
-            && !in_fence(rope.lines_at(0).take(line + 1))
-            && !in_frontmatter(rope, line)
-        {
+        } else if last == first && context::block_context(rope, line).is_none() {
             base..base + text.len()
         } else {
             continue;
