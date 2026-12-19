@@ -651,3 +651,74 @@ fn fenced_code_block_enter_inherits_indent_and_tab_indents_lines_in_live_preview
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn click_and_end_key_around_trailing_inline_code_respect_folded_vs_revealed() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source =
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n";
+    let (mut app, dir) = live_doc("md-trailing-code", source);
+    let screen_of = |app: &App, byte: usize| {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let (cx, cy, ch) = laid
+            .caret_point(byte)
+            .unwrap_or_else(|| panic!("no caret_point for byte {byte}"));
+        let sx = laid.left() + cx;
+        let sy = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+        (sx, sy)
+    };
+
+    // 1. 折叠态单击行尾胶囊右侧空白：光标落在闭合 ` 外侧，按回车不劈开反引号。
+    let todo_end_byte = source.find("Todo").unwrap() + "Todo".len();
+    let (x, y) = screen_of(&app, todo_end_byte);
+    super::click(&mut app, (x + 24.0, y));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`|\n  - `信息/已归档/`：`status: Done`\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - |\n  - `信息/已归档/`：`status: Done`\n"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 展开态（闭合 ` 已可见占正向宽度）点击闭合 ` 左侧：保持原落点，不越过闭合 `。
+    put_caret(&mut app, "Todo", true);
+    settle(&mut app);
+    let revealed = app.preview.markdown.full_text().unwrap();
+    assert!(
+        revealed.contains("`status: Todo`"),
+        "expected revealed backticks in layout: {revealed:?}"
+    );
+    let (before_tick_x, before_tick_y) = screen_of(&app, todo_end_byte);
+    let (after_tick_x, _) = screen_of(&app, todo_end_byte + 1);
+    assert!(
+        after_tick_x > before_tick_x + 0.5,
+        "closing backtick should have positive width when revealed: {before_tick_x} vs {after_tick_x}"
+    );
+    super::click(&mut app, (before_tick_x + 0.5, before_tick_y));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo|`\n  - `信息/已归档/`：`status: Done`\n"
+    );
+
+    // 3. 折叠态按 End 键：落到行尾闭合 ` 外侧。
+    put_caret(&mut app, "信息/待处理/", false);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::End), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`|\n  - `信息/已归档/`：`status: Done`\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -41,6 +41,7 @@ pub use commands::{
     plan_accept_callout, plan_accept_code_language, plan_select_all, plan_table_line_break,
     plan_table_paste, route_virtual_tail_key,
 };
+pub use context::inline_context;
 pub use coords::{ByteOffset, ByteRange, CharOffset, CharRange, VisualOffset};
 pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,

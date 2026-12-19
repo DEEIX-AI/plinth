@@ -286,13 +286,19 @@ pub fn enter<'a>(
             }
         }
         // 空的顶层项且位于列表中间（下方紧跟另一个块/列表项）：上下各留 1 个分隔空行，
-        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表（对标 Typora）。
+        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表（对标 Typora）；
+        // 若位于文首（上方无非空行），不额外插入无意义的文首空行。
         Some(_) if empty && p.quote.is_empty() && matches!(next, NextLine::Block) => {
+            let lead = if above.next().is_some_and(|l| !l.trim().is_empty()) {
+                "\n"
+            } else {
+                ""
+            };
             return (
                 Edit {
                     before: before.len(),
                     after: after.len(),
-                    text: "\n".to_owned(),
+                    text: lead.to_owned(),
                 },
                 "\n",
             );

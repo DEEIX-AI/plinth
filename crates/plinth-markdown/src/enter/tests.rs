@@ -47,6 +47,8 @@ fn lists_continue_and_end() {
     assert_eq!(press("- 一\n- [ ] |"), "- 一\n\n|");
     // 列表中间的空项：上下各留 1 个分隔空行，光标落中间独立段（对标 Typora）。
     assert_eq!(press("- 一\n- |\n- 二"), "- 一\n\n|\n\n- 二");
+    assert_eq!(press("- |\n- 二"), "|\n\n- 二");
+    assert_eq!(press("\n- |\n- 二"), "\n|\n\n- 二");
     assert_eq!(
         press("- [ ] 一\n- [ ] |\n- [ ] 二"),
         "- [ ] 一\n\n|\n\n- [ ] 二"

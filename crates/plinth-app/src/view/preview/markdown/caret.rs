@@ -77,7 +77,7 @@ pub(super) fn draw_live_caret_overlay(
     frame: &mut Frame<'_>,
     live_point: Option<LiveCaretPoint>,
     live_selection: Option<(usize, usize)>,
-    (left, area, scroll, _base): (f32, Rect, f32, f32),
+    (left, area, scroll): (f32, Rect, f32),
 ) {
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。

@@ -430,7 +430,12 @@ impl App {
         let word_start_byte = rope.char_to_byte(word_start);
         let line_start_byte = rope.char_to_byte(line_start_char);
         let doc_text = rope.to_string();
-        if plinth_richtext::is_protected_inline_prefix(&doc_text[line_start_byte..caret_byte]) {
+        let line_end_byte = doc_text[line_start_byte..]
+            .find('\n')
+            .map_or(doc_text.len(), |rel| line_start_byte + rel);
+        let line_str = doc_text[line_start_byte..line_end_byte].trim_end_matches('\r');
+        let rel_caret = (caret_byte - line_start_byte).min(line_str.len());
+        if !plinth_richtext::inline_context(line_str, rel_caret).is_prose() {
             return None;
         }
         let ranges = plinth_richtext::cjk::protected_ranges(&doc_text);

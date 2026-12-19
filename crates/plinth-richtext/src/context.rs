@@ -3,9 +3,23 @@
 //! 供智能标点、中英文自动空格、空格块级输入规则与智能粘贴共用同一份扫描逻辑，
 //! 保证异步解析追平前后与有/无解析叶子时结论一致（契约 `richtext-matrix.md` §3 / M-8）。
 
+use std::borrow::Cow;
+
 use ropey::Rope;
 
-use crate::mapping::{LiveLeaf, line_text};
+use crate::mapping::LiveLeaf;
+
+/// 借用 `rope` 的第 `idx` 行并去除末尾换行符，单块场景免堆分配。
+fn rope_line_trimmed(rope: &Rope, idx: usize) -> Cow<'_, str> {
+    match Cow::<str>::from(rope.line(idx)) {
+        Cow::Borrowed(s) => Cow::Borrowed(s.trim_end_matches(['\r', '\n'])),
+        Cow::Owned(mut s) => {
+            let trimmed_len = s.trim_end_matches(['\r', '\n']).len();
+            s.truncate(trimmed_len);
+            Cow::Owned(s)
+        }
+    }
+}
 
 /// 光标当前所处的 Markdown 语法上下文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,10 +74,11 @@ pub(crate) fn strip_quote_prefix(line: &str) -> &str {
 }
 
 /// 剥离行首引用前缀、可选的列表标记（`- `/`+ `/` * `/有序 `1. ` 等）及紧随缩进，
-/// 返回容器内的实际块级内容切片（用于检测开围栏与 `$$` 公式块）。
-pub(crate) fn strip_container_prefix(line: &str) -> &str {
+/// 返回 `(容器内的实际块级内容切片, 是否剥离了列表标记)`。
+fn strip_container_prefix_info(line: &str) -> (&str, bool) {
     let after_quote = strip_quote_prefix(line);
     let mut rest = after_quote.trim_start_matches([' ', '\t']);
+    let mut stripped_list = false;
     loop {
         let bytes = rest.as_bytes();
         let marker_len = match bytes.first() {
@@ -89,6 +104,7 @@ pub(crate) fn strip_container_prefix(line: &str) -> &str {
         if gap == 0 {
             break;
         }
+        stripped_list = true;
         rest = &after_marker[gap..];
         // 列表项后紧接嵌套引用时继续剥离。
         let next = strip_quote_prefix(rest);
@@ -96,12 +112,44 @@ pub(crate) fn strip_container_prefix(line: &str) -> &str {
             rest = next.trim_start_matches([' ', '\t']);
         }
     }
-    rest
+    (rest, stripped_list)
+}
+
+/// 剥离引用前缀后，行首空白是否不超过 3 个普通空格（不含制表符）。
+fn has_shallow_indent_after_quote(line: &str) -> bool {
+    let after_quote = strip_quote_prefix(line);
+    let bytes = after_quote.as_bytes();
+    let ws = bytes
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    ws <= 3 && !bytes[..ws].contains(&b'\t')
+}
+
+/// 剥离引用前缀后，非空行是否无任何前导空白（用于结束列表容器缩进态）。
+pub(crate) fn resets_list_container(line: &str) -> bool {
+    let after_quote = strip_quote_prefix(line);
+    !after_quote.trim().is_empty() && !after_quote.starts_with([' ', '\t'])
+}
+
+/// 判断该行是否在剥离引用前缀后以列表标记开头。
+pub(crate) fn line_starts_list_container(line: &str) -> bool {
+    strip_container_prefix_info(line).1
+}
+
+/// 剥离行首引用前缀、可选的列表标记（`- `/`+ `/` * `/有序 `1. ` 等）及紧随缩进，
+/// 返回容器内的实际块级内容切片（用于检测开围栏与 `$$` 公式块）。
+pub(crate) fn strip_container_prefix(line: &str) -> &str {
+    strip_container_prefix_info(line).0
 }
 
 /// 识别开围栏代码行（支持引用块与列表项容器内），返回 `(围栏字符, 连续个数)`。
-pub(crate) fn parse_opening_fence(line: &str) -> Option<(u8, usize)> {
-    let body = strip_container_prefix(line);
+/// `allow_deep_indent` 为真时允许列表容器内 4+ 空格或制表符缩进的围栏；否则要求前导空白不超过 3 个空格。
+pub(crate) fn parse_opening_fence_in(line: &str, allow_deep_indent: bool) -> Option<(u8, usize)> {
+    let (body, stripped_list) = strip_container_prefix_info(line);
+    if !stripped_list && !allow_deep_indent && !has_shallow_indent_after_quote(line) {
+        return None;
+    }
     let bytes = body.as_bytes();
     let ch = *bytes.first()?;
     if ch != b'`' && ch != b'~' {
@@ -125,8 +173,12 @@ pub(crate) fn is_closing_fence(line: &str, ch: u8, min_count: usize) -> bool {
 }
 
 /// 判断容器内是否为独占一行的块级公式定界符 `$$`。
-pub(crate) fn is_display_math_fence(line: &str) -> bool {
-    strip_container_prefix(line).trim() == "$$"
+pub(crate) fn is_display_math_fence_in(line: &str, allow_deep_indent: bool) -> bool {
+    let (body, stripped_list) = strip_container_prefix_info(line);
+    if !stripped_list && !allow_deep_indent && !has_shallow_indent_after_quote(line) {
+        return false;
+    }
+    body.trim() == "$$"
 }
 
 /// 判断是否为关闭的块级公式定界符行（剥离引用前缀与空白）。
@@ -134,12 +186,21 @@ pub(crate) fn is_closing_display_math(line: &str) -> bool {
     strip_quote_prefix(line).trim() == "$$"
 }
 
-/// 若文档首行为 YAML 属性头 `---` 且存在闭合分隔行 `---` 或 `...`，返回闭合行号。
+/// 若文档首行为 YAML 属性头 `---` 或 TOML 属性头 `+++` 且存在闭合分隔行，返回闭合行号。
 pub(crate) fn frontmatter_end_line(rope: &Rope) -> Option<usize> {
-    if rope.len_lines() <= 1 || line_text(rope, 0).trim() != "---" {
+    if rope.len_lines() <= 1 {
         return None;
     }
-    (1..rope.len_lines()).find(|&idx| matches!(line_text(rope, idx).trim(), "---" | "..."))
+    let first = rope_line_trimmed(rope, 0);
+    let (delim, is_yaml) = match first.as_ref() {
+        "---" => ("---", true),
+        "+++" => ("+++", false),
+        _ => return None,
+    };
+    (1..rope.len_lines()).find(|&idx| {
+        let cur = rope_line_trimmed(rope, idx);
+        cur.as_ref() == delim || (is_yaml && cur.as_ref() == "...")
+    })
 }
 
 /// 若文档字符串首行为 YAML 属性头 `---` 或 TOML 属性头 `+++` 且闭合，返回属性头结束字节偏移。
@@ -177,8 +238,9 @@ pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
         body_start_line = end + 1;
     }
     let mut fence: Option<(u8, usize)> = None;
+    let mut in_list_container = false;
     for idx in body_start_line..=line {
-        let cur = line_text(rope, idx);
+        let cur = rope_line_trimmed(rope, idx);
         if let Some((mark, open_len)) = fence {
             if idx == line {
                 return Some(if mark == b'$' {
@@ -195,20 +257,32 @@ pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
             if is_close {
                 fence = None;
             }
-        } else if is_display_math_fence(&cur) {
+        } else if is_display_math_fence_in(&cur, in_list_container) {
             if idx == line {
                 return Some(CursorContext::DisplayMath);
             }
             fence = Some((b'$', 2));
-        } else if let Some((mark, count)) = parse_opening_fence(&cur) {
+        } else if let Some((mark, count)) = parse_opening_fence_in(&cur, in_list_container) {
             if idx == line {
                 return Some(CursorContext::FencedCode);
             }
             fence = Some((mark, count));
-        } else if idx == line {
-            let trimmed = strip_container_prefix(&cur).trim();
-            if trimmed.starts_with("$$") && trimmed.len() > 4 && trimmed.ends_with("$$") {
-                return Some(CursorContext::DisplayMath);
+        } else {
+            if idx == line {
+                let (body, stripped_list) = strip_container_prefix_info(&cur);
+                let trimmed = body.trim();
+                if (stripped_list || in_list_container || has_shallow_indent_after_quote(&cur))
+                    && trimmed.starts_with("$$")
+                    && trimmed.len() > 4
+                    && trimmed.ends_with("$$")
+                {
+                    return Some(CursorContext::DisplayMath);
+                }
+            }
+            if line_starts_list_container(&cur) {
+                in_list_container = true;
+            } else if resets_list_container(&cur) {
+                in_list_container = false;
             }
         }
     }
@@ -432,7 +506,7 @@ pub(crate) fn cursor_context(
     if leaf.is_some_and(|l| !l.prose && !l.table) {
         return CursorContext::FencedCode;
     }
-    let text = line_text(rope, line);
+    let text = rope_line_trimmed(rope, line);
     let at = (caret_byte - rope.line_to_byte(line)).min(text.len());
     inline_context(&text, at)
 }
@@ -548,6 +622,32 @@ mod tests {
         assert_eq!(
             ctx_at("访问 https://example.com/a|b", "|", false),
             CursorContext::BareUrl
+        );
+    }
+
+    #[test]
+    fn toml_frontmatter_and_deep_indent_fences() {
+        assert_eq!(
+            ctx_at("+++\ntitle = \"|demo\"\n+++\n\n正文", "|", false),
+            CursorContext::Frontmatter
+        );
+        assert_eq!(
+            ctx_at("+++\ntitle = \"demo\"\n+++\n\n|正文", "|", false),
+            CursorContext::Prose
+        );
+        // 独立 4 空格缩进代码块里的反引号不误开围栏，不污染后续正文。
+        assert_eq!(
+            ctx_at("Normal para\n\n    ```rust\n\nAfter |para", "|", false),
+            CursorContext::Prose
+        );
+        // 列表容器内 4 空格缩进的围栏仍正常保护。
+        assert_eq!(
+            ctx_at(
+                "10. item\n    ```rust\n    let x = |1;\n    ```",
+                "|",
+                false
+            ),
+            CursorContext::FencedCode
         );
     }
 

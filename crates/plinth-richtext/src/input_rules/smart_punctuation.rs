@@ -14,8 +14,9 @@ pub(crate) fn is_protected_typing_position(
     !crate::context::cursor_context(rope, caret_char, leaf).is_prose()
 }
 
-/// Checks whether the current line prefix ends inside unclosed inline code, math, link destination,
-/// HTML tag, or bare URL token.
+/// Checks whether the current line prefix ends inside unclosed inline code, link destination,
+/// HTML tag, or bare URL token. Full-line callers should prefer [`crate::context::inline_context`]
+/// so paired inline `$...$` / `$$...$$` math closing delimiters after the caret are visible.
 pub fn is_protected_inline_prefix(before: &str) -> bool {
     !crate::context::inline_context(before, before.len()).is_prose()
 }

@@ -61,6 +61,7 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
     let mut active_fence: Option<(u8, usize)> = None;
     let mut fence_start = 0usize;
     let mut active_block_math: Option<usize> = None;
+    let mut in_list_container = false;
 
     while pos < len {
         let line_start = pos;
@@ -89,7 +90,7 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
             continue;
         }
 
-        if let Some((ch, count)) = crate::context::parse_opening_fence(line) {
+        if let Some((ch, count)) = crate::context::parse_opening_fence_in(line, in_list_container) {
             active_fence = Some((ch, count));
             fence_start = line_start;
             pos = line_end;
@@ -97,7 +98,7 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
         }
 
         let trimmed = crate::context::strip_container_prefix(line).trim();
-        if crate::context::is_display_math_fence(line) {
+        if crate::context::is_display_math_fence_in(line, in_list_container) {
             active_block_math = Some(line_start);
             pos = line_end;
             continue;
@@ -106,6 +107,12 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
             ranges.push(line_start..line_end);
             pos = line_end;
             continue;
+        }
+
+        if crate::context::line_starts_list_container(line) {
+            in_list_container = true;
+        } else if crate::context::resets_list_container(line) {
+            in_list_container = false;
         }
 
         if let Some(url_range) = scan_reference_def(source, line_start, line) {
@@ -186,28 +193,14 @@ fn scan_inline_protected(
                 }
             }
             b'$' => {
-                if i + 1 < line_end && bytes[i + 1] != b'$' && !matches!(bytes[i + 1], b' ' | b'\t')
-                {
-                    let mut j = i + 1;
-                    let mut found = None;
-                    while j < line_end {
-                        if bytes[j] == b'\\' {
-                            j += 2;
-                            continue;
-                        }
-                        if bytes[j] == b'$' {
-                            if j > i + 1 && !matches!(bytes[j - 1], b' ' | b'\t') {
-                                found = Some(j + 1);
-                            }
-                            break;
-                        }
-                        j += 1;
-                    }
-                    if let Some(end) = found {
-                        out.push(i..end);
-                        i = end;
-                        continue;
-                    }
+                if let Some((_, close_end)) = crate::context::find_inline_math_close(
+                    &bytes[line_start..line_end],
+                    i - line_start,
+                ) {
+                    let end = line_start + close_end;
+                    out.push(i..end);
+                    i = end;
+                    continue;
                 }
                 i += 1;
             }
@@ -774,5 +767,14 @@ mod tests {
         let got = format_cjk_spacing(src).expect("应仅整理正文空格");
         let expected = "> ```rust\n> let 测试 = \"中文Rust\";\n> ```\n\n- item\n  ```rust\n  let 测试 = \"中文Rust\";\n  ```\n\n正文 Plinth 笔记。\n";
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn protected_ranges_reuse_pandoc_inline_math_rules() {
+        assert!(protected_ranges("价格$25和$30").is_empty());
+        let src = "公式$$a+b$$正文";
+        let start = src.find("$$").unwrap();
+        let end = src.rfind("$$").unwrap() + 2;
+        assert_eq!(protected_ranges(src), vec![start..end]);
     }
 }
