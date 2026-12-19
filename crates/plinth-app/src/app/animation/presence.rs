@@ -121,29 +121,30 @@ impl App {
         if !self.closed_header_tools_auto_hide() {
             return true;
         }
+        if !self.pointer.cursor_inside {
+            return false;
+        }
         let (mx, my) = self.pointer.mouse;
         let sb_x = self.layout.sidebar_button.x;
-        let expanded = self.motion.module_fx.closed_header_tools.shown;
-        let hot_right = if self.tab_strip_shown() {
-            if expanded {
-                sb_x + SIDEBAR_TRIGGER_W + 10.0
-            } else {
-                sb_x + 14.0
-            }
-        } else if expanded {
-            sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
+        let tools = &self.motion.module_fx.closed_header_tools;
+        let tabbed = self.tab_strip_shown();
+        // 收起时仅在侧栏开关的中心线以左触发，避免把短标题旁的 + 推走。
+        let hot_right = if !tools.shown {
+            sb_x + SIDEBAR_TRIGGER_W * 0.5
+        } else if tabbed {
+            sb_x + SIDEBAR_TRIGGER_W + 10.0
         } else {
-            sb_x + SIDEBAR_TRIGGER_W + 80.0
+            sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
         };
-        let in_top_left = self.pointer.cursor_inside
-            && self.layout.top_bar.h > 0.0
+        let in_top_left = self.layout.top_bar.h > 0.0
             && my >= 0.0
             && my <= self.layout.top_bar.bottom() + 6.0
             && mx >= 0.0
             && mx <= hot_right.min(self.layout.window.right());
-        let over_tool = self.pointer.cursor_inside
+        // 重新布局时侧栏开关暂有完整宽度，完全收起后不能用这个临时矩形命中。
+        let over_tool = (tools.shown || tools.moving())
             && (self.layout.sidebar_button.contains(mx, my)
-                || (!self.tab_strip_shown()
+                || (!tabbed
                     && self
                         .hits
                         .workspace_history

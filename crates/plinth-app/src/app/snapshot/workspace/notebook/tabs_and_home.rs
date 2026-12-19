@@ -550,6 +550,42 @@ fn floating_editor_has_a_continuous_border_on_all_four_sides() {
 }
 
 #[test]
+fn collapsed_header_keeps_new_tab_still_on_hover() {
+    let (mut app, root) = note_app("collapsed-header-new-tab");
+    let note = root.join("i.md");
+    std::fs::write(&note, "# i\n").unwrap();
+    app.open_path(&note);
+    app.set_sidebar(false);
+    app.pointer.cursor_inside = false;
+    app.track_modules();
+    paint(&mut app);
+    assert!(!app.tab_strip_shown());
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+
+    // 从右侧靠近短标题旁的 +，包括按钮左缘，整个过程都不应把目标推走。
+    let plus = app.tabs.new_tab;
+    let y = plus.y + plus.h * 0.5;
+    for x in [
+        plus.right() + 8.0,
+        plus.right() - 1.0,
+        plus.x,
+        plus.x + plus.w * 0.5,
+    ] {
+        app.on_mouse_move(x, y);
+        app.track_modules();
+        paint(&mut app);
+        assert_eq!(app.tabs.new_tab, plus, "pointer x={x}");
+        if plus.contains(x, y) {
+            assert_eq!(app.pointer.hover, Hover::NewTab);
+        }
+    }
+    press(&mut app, plus);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(app.new_tab_shown());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
     let mint = root.join("薄荷.md");
