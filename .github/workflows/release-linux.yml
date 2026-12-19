@@ -47,8 +47,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev desktop-file-utils squashfs-tools patchelf
       - name: Configure build
+        id: plan
         run: |
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
+          node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Restore native packaging tools
         id: release-tools
         uses: actions/cache@v6
@@ -68,11 +70,14 @@ jobs:
       - name: Verify glibc baseline
         run: bash release/linux/verify-baseline.sh "target/$TARGET/release/plinth" "target/$TARGET/release/plinth-pty"
       - name: Bundle and verify Arch package
+        if: steps.plan.outputs.arch == 'true'
         run: bash release/linux/arch/package.sh "$TARGET"
       - name: Bundle and verify RPM package
+        if: steps.plan.outputs.rpm == 'true'
         run: bash release/linux/rpm/package.sh "$TARGET"
-      - name: Bundle deb and AppImage
+      - name: Bundle AppImage and planned Debian package
         env:
+          PLINTH_BUILD_DEB: ${{ steps.plan.outputs.deb }}
           LINUXDEPLOY_DEBUG_LOG: ${{ runner.temp }}/linuxdeploy.log
         run: bash release/linux/package.sh "$TARGET"
       # The signing key is given only to the step that signs: the packaging tools above are
@@ -104,6 +109,7 @@ jobs:
             exit 1
           fi
       - name: Verify Debian package
+        if: steps.plan.outputs.deb == 'true'
         run: |
           dpkg-deb --info target/"$TARGET"/release/bundle/deb/*.deb
           dpkg-deb --contents target/"$TARGET"/release/bundle/deb/*.deb | tee "$RUNNER_TEMP/deb-contents"
@@ -115,7 +121,7 @@ jobs:
             --bundle "target/$TARGET/release/bundle" --out "$RUNNER_TEMP/release-assets"
       - uses: actions/upload-artifact@v7
         with:
-          name: release-assets-linux-${{ inputs.arch }}-${{ inputs.update-track }}
+          name: ${{ steps.plan.outputs.artifact }}
           path: ${{ runner.temp }}/release-assets
           compression-level: 0
           if-no-files-found: error

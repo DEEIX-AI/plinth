@@ -228,5 +228,11 @@ foreach ($kind in @('nsis', 'msi')) {
         & "$PSScriptRoot/verify-msi-migration.ps1" -Setup $setup -Work $work -Directory $directory
     }
 }
-Expand-Archive "$bundle/portable/Plinth-$version-$platform-portable.zip" "$work/portable" -Force
-if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/plinth-pty.exe") -or -not (Test-Path "$work/portable/conpty.dll") -or -not (Test-Path "$work/portable/OpenConsole.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }
+# Both installers must be verified even when this track has no portable download.
+if ($env:PLINTH_VERIFY_PORTABLE -ne 'false') {
+    Expand-Archive "$bundle/portable/Plinth-$version-$platform-portable.zip" "$work/portable" -Force
+    if (Test-Path "$work/portable/plinth-installation") { throw 'portable package contains an installation marker' }
+    foreach ($file in @('plinth.exe', 'plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe', 'bin/plinth', 'data/README.txt')) {
+        if (-not (Test-Path "$work/portable/$file" -PathType Leaf)) { throw "portable package missing $file" }
+    }
+}

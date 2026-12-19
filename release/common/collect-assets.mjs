@@ -32,7 +32,7 @@ export const releasePlatforms = Object.keys(specifications);
 export function releaseAssets(platform, version, track = updateTracks(version)[0]) {
   buildTrack(version, track);
   msiVersion(version);
-  if (!specifications[platform]) throw new Error(`unsupported release platform: ${platform}`);
+  if (!Object.hasOwn(specifications, platform)) throw new Error(`unsupported release platform: ${platform}`);
   const assets = specifications[platform].map(([directory, suffix, role]) => ({
     directory, extension: suffix, update: role === "update", feed: role === "feed",
     name: role === "feed" ? suffix : `Plinth-${version}-${platform}${suffix}`,
@@ -62,6 +62,17 @@ export function allReleaseAssets(version) {
     releasePlatforms.flatMap(platform => releaseAssets(platform, version, track)));
 }
 
+// Derive optional downloads from the same list used for staging. A legacy-only
+// maintenance build still needs them, unlike the legacy half of a dual release.
+export function buildPlan(platform, version, track = buildTrack(version)) {
+  const files = releaseAssets(platform, version, track);
+  const has = directory => files.some(file => file.directory === directory);
+  return {
+    artifact: `release-assets-${platform}-${track}`,
+    deb: has("deb"), rpm: has("rpm"), arch: has("arch"), portable: has("portable"),
+  };
+}
+
 export function requireFile(file) {
   if (!existsSync(file) || !statSync(file).isFile() || !statSync(file).size) throw new Error(`missing or empty release asset: ${file}`);
 }
@@ -87,7 +98,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const args = process.argv.slice(2);
     const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-    for (const flag of ["--platform", "--bundle", "--out"]) if (!value(flag)) throw new Error(`missing ${flag}`);
-    console.log(collectReleaseAssets({ platform: value("--platform"), version: currentVersion(), bundle: value("--bundle"), out: value("--out") }).join("\n"));
+    const platform = value("--platform");
+    if (!platform) throw new Error("missing --platform");
+    const version = currentVersion();
+    if (args.includes("--plan")) {
+      if (args.includes("--bundle") || args.includes("--out")) throw new Error("--plan cannot stage assets");
+      for (const [key, entry] of Object.entries(buildPlan(platform, version))) console.log(`${key}=${entry}`);
+    } else {
+      for (const flag of ["--bundle", "--out"]) if (!value(flag)) throw new Error(`missing ${flag}`);
+      console.log(collectReleaseAssets({ platform, version, bundle: value("--bundle"), out: value("--out") }).join("\n"));
+    }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

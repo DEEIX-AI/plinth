@@ -27,6 +27,8 @@ Plinth builds and packages releases inside the **private** source repository (`L
 
    The tag lookup on `origin` must return empty before creating the tag.
 
+   To inspect one job locally, run `node release/common/collect-assets.mjs --platform linux-x64 --plan`. This reads `VERSION` and prints the upload name and optional packages without building or publishing anything. Set `PLINTH_UPDATE_TRACK=legacy` to inspect the legacy job of a dual release. The workflow regression tests use Ruby's standard YAML library. They report a skip locally if Ruby is absent and are required on Linux CI.
+
 ### 2. Commit, tag, and trigger `Release` on `origin`
 
 Push the candidate commit to `origin` first. Routine pushes and PRs keep CI manual. For a stable publication, dispatch [CI](../.github/workflows/ci.yml) on the candidate ref and wait for it to finish. Use the source branch that actually contains the approved commit.
@@ -48,6 +50,8 @@ GH_REPO=Loosand/plinth SOURCE_SHA="$sha" node release/common/main-release.mjs
 gh api repos/DEEIX-AI/plinth/private-vulnerability-reporting --jq .enabled
 ```
 
+Record the Intel Mac result separately. `passed` means the macOS job ran Intel tests under Rosetta with at least one passing test. `skipped` means the test step did not run. `not recorded` means the run lacks a separate test result, as in older workflows. Neither missing case counts as Intel coverage. Record native device upgrades separately.
+
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
 Pushing a version tag to `origin` triggers the release workflow. Tag the verified SHA explicitly.
@@ -58,9 +62,11 @@ git push origin "$tag"
 ```
 
 You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`:
-- Leave all inputs empty to run an **artifact-only** build for the selected ref (no GitHub Release published).
+- Leave all inputs empty on a **branch** to run an **artifact-only** build. Selecting a version tag enters the release path even with empty inputs.
 - Pass `release_tag=vX.Y.Z` to re-run packaging/publishing in that existing tag's context.
 - Pass `expected_version` and `expected_sha` on `main` / `release/*` to validate, build, create the tag, and publish.
+
+On the release path, `draft=true` can still create a tag and upload assets to a draft in the distribution repository. For local validation of an assembled directory, `node release/common/publish.mjs --tag "v$(node release/common/version.mjs)" --sha "$(git rev-parse HEAD)" --dir release-assets --dry-run` verifies the files and writes local checksums without publishing.
 
 ### 3. Verify the published release on `DEEIX-AI/plinth`
 
@@ -97,6 +103,8 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 - **Update feeds**:
   - **Stable** releases from 0.1.0 build twice from one SHA. The default installers use `releases/latest/download/current-appcast-*.xml` on GitHub. The legacy build stays on `releases/latest/download/appcast-*.xml` and only offers Stable. Maintenance releases on 0.0.x use the original names and legacy key only.
   - **Beta** uses `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/appcast-*.xml`. The highest active release supplies the current group's feeds under these original filenames. Maintenance releases never sync Beta. Preserve the frozen `releases/download/beta` assets.
+
+For dual releases, both tracks build and verify all signed update payloads and feeds. Only the current track builds Debian, RPM, Arch and Windows portable downloads for both architectures. A legacy-only `0.0.x` stable release still builds the full set of downloads.
 
 ## Workflow & Directory Layout
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { allReleaseAssets, collectReleaseAssets, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { allReleaseAssets, buildPlan, collectReleaseAssets, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
 import { BETA_CHANNEL_BASE, MIRROR_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
 import { api } from "./published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease } from "./publish.mjs";
@@ -32,8 +32,9 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
     const { privateKey } = signers[track] ?? generateKeyPairSync("ed25519");
     keys[track] = publicKey(privateKey);
     for (const platform of releasePlatforms) {
-      const bundle = join(directory, track, platform);
-      for (const asset of releaseAssets(platform, version, track).filter(a => !a.feed)) {
+      const plan = buildPlan(platform, version, track);
+      const bundle = join(directory, plan.artifact);
+      for (const asset of releaseAssets(platform, version, track).filter(a => a.update || plan[a.directory])) {
         mkdirSync(join(bundle, asset.directory), { recursive: true });
         const payload = asset.update && !duplicate
           ? JSON.stringify({ version, key: keys[track], channels: updateChannels(version, track), name: asset.name })

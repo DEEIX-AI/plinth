@@ -65,7 +65,7 @@ jobs:
     secrets: inherit
 
   macos:
-    name: macOS
+    name: macOS (${{ matrix.track }})
     needs: prepare
     strategy:
       matrix:
@@ -76,37 +76,28 @@ jobs:
       update-track: ${{ matrix.track }}
     secrets: inherit
 
-  linux-x64:
-    name: Linux x64
+  linux:
+    name: Linux ${{ matrix.arch }} (${{ matrix.track }})
     needs: prepare
     strategy:
+      fail-fast: false
       matrix:
+        arch: [x64, arm64]
         track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-linux.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       update-track: ${{ matrix.track }}
-      arch: x64
+      arch: ${{ matrix.arch }}
     secrets: inherit
 
-  linux-arm64:
-    name: Linux ARM64
+  windows:
+    name: Windows ${{ matrix.arch }} (${{ matrix.track }})
     needs: prepare
     strategy:
+      fail-fast: false
       matrix:
-        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
-    uses: ./.github/workflows/release-linux.yml
-    with:
-      source-sha: ${{ needs.prepare.outputs.source-sha }}
-      update-track: ${{ matrix.track }}
-      arch: arm64
-    secrets: inherit
-
-  windows-x64:
-    name: Windows x64
-    needs: prepare
-    strategy:
-      matrix:
+        arch: [x64, arm64]
         track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     permissions:
       contents: read
@@ -116,29 +107,12 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       update-track: ${{ matrix.track }}
-      arch: x64
-    secrets: inherit
-
-  windows-arm64:
-    name: Windows ARM64
-    needs: prepare
-    strategy:
-      matrix:
-        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    uses: ./.github/workflows/release-windows.yml
-    with:
-      source-sha: ${{ needs.prepare.outputs.source-sha }}
-      update-track: ${{ matrix.track }}
-      arch: arm64
+      arch: ${{ matrix.arch }}
     secrets: inherit
 
   publish:
     name: Publish release
-    needs: [prepare, macos, linux-x64, linux-arm64, windows-x64, windows-arm64]
+    needs: [prepare, macos, linux, windows]
     if: needs.prepare.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     permissions:

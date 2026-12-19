@@ -57,6 +57,14 @@ test("stable publication needs one successful full CI run on the same private so
     },
   });
   assert.match(check([success]), /example.org\/42/);
+  assert.match(check([success]), /Intel Mac.*not recorded/);
+  const oldStep = { name: "Test Intel Mac platform bindings under Rosetta", status: "completed", conclusion: "success" };
+  assert.match(check([success], jobs.map(job => ({ ...job, steps: [oldStep] }))), /Intel Mac.*not recorded/);
+  for (const [conclusion, expected] of [["success", "passed"], ["skipped", "skipped"]]) {
+    const step = { name: "Run Intel Mac platform tests with Rosetta", status: "completed", conclusion };
+    const evidence = check([success], jobs.map(job => job.name === "test (macOS)" ? { ...job, steps: [step] } : job));
+    assert.match(evidence, new RegExp("Intel Mac.*" + expected));
+  }
   for (const change of [
     { head_sha: "b".repeat(40) }, { event: "pull_request" }, { path: ".github/workflows/other.yml" },
     { head_repository: { full_name: "fork/source" } }, { repository: { full_name: "owner/public" } },
@@ -756,22 +764,5 @@ test("the native build gate checks the installed key, signed-feed flags and next
         { CFBundleVersion: "0.0.11" }, { CFBundleIdentifier: "other" },
       ]) assert.throws(() => verify(override), /Unexpected/);
     }
-  }
-});
-
-test("each native workflow signs only its own track and uploads a distinct artifact", () => {
-  const workflow = name => readFileSync(join(root, ".github/workflows", `release${name}.yml`), "utf8");
-  const prepare = workflow("-prepare");
-  assert.ok(prepare.includes("JSON.stringify(updateTracks(version))"));
-  assert.ok(prepare.includes("secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY"));
-  const parent = workflow("");
-  assert.equal(parent.match(/update-track: \$\{\{ matrix.track \}\}/g).length, 5);
-  assert.equal(parent.match(/track: \$\{\{ fromJSON\(needs.prepare.outputs.update-tracks\) \}\}/g).length, 5);
-  for (const name of ["-macos", "-windows", "-linux"]) {
-    const body = workflow(name);
-    assert.match(body, /PLINTH_UPDATE_TRACK: \$\{\{ inputs.update-track \}\}/);
-    assert.equal(body.match(/PLINTH_UPDATE_PRIVATE_KEY:/g).length, 1);
-    assert.ok(body.includes("secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY']"));
-    assert.match(body, /name: release-assets-.*-\$\{\{ inputs.update-track \}\}/);
   }
 });
