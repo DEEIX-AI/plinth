@@ -3,20 +3,20 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.0-beta.6</title>
-      <sparkle:version>0.1.0-beta.6</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.6</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.6/Plinth-0.1.0-beta.6-windows-x64-setup.exe" length="6583119" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="QvkfzzAIcGAKrgtITs07ciggHlFjetAVDjzIbsdvXkLROvbjPF/o/o08AYtYj8Uo2NtUujmRIBh4xp7OBAgFAA=="/>
+      <title>0.1.0-beta.7</title>
+      <sparkle:version>0.1.0-beta.7</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.7</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.7/Plinth-0.1.0-beta.7-windows-x64-setup.exe" length="7152568" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="FEE/329Fzznx692FWyCgfyEKvCxEouTGiDQ78WPyj0ed9LtZGv8AAAgGi8izhRtb/xcbRNDi9a/Rof+ZxMRfCg=="/>
     </item>
     <item>
-      <title>0.1.0-beta.6</title>
-      <sparkle:version>0.1.0-beta.6</sparkle:version>
-      <sparkle:shortVersionString>0.1.0-beta.6</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.6/Plinth-0.1.0-beta.6-windows-x64.msi" length="9233340" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="6gYj9uUwIM9f+NIfmdW8ZVbul0D6kJ33G3CXryTO8/Hix10cVIT+s6jlTWmmeahZVFOMWVKn9SAINi18szvBAg=="/>
+      <title>0.1.0-beta.7</title>
+      <sparkle:version>0.1.0-beta.7</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.7</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.7/Plinth-0.1.0-beta.7-windows-x64.msi" length="10007532" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="dX7WgSvuOGrcyYyUTqE2qeaT9Mo9CqRvYWkq+1p8sOKYJQPcH26tMx53vhE2Vc54/QitMox5pAa4SXKWJZ9nCg=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: qoDOn9/qQKLO2lohHgE3IfubNNk54m5P7C3uK1NRAAutkX2UyhY9u+O2D6Dyhw6UW3fYYclCqOGEsA2AP3HcBw==
-length: 1244
+edSignature: /ZvFzWRLKDMho9+0L1uNjLKzxH6f01aJv7+Aq0OHppEterjjqKyT/aMETLkHvvW7QjKOvoYUOkbpJf1v4boUDg==
+length: 1245
 -->
