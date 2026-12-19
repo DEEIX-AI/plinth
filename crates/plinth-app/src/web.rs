@@ -93,6 +93,15 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// 更新状态只携带可翻译的已知原因，避免显示命令输出中的网址、凭据或本机路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn public_reason(self) -> Option<Self> {
+        match self {
+            Self::Other(_) => None,
+            known => Some(known),
+        }
+    }
+
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {

@@ -132,7 +132,7 @@ pub enum Request {
     Moved(PathBuf, PathBuf),
 }
 
-/// 应用内更新的状态，设置的「关于」页显示。
+/// 应用内更新的状态，在设置的「通用」页和状态栏显示。
 ///
 /// macOS 上由 Sparkle 更新（`macos/updates.rs`），其他平台以 AppImage 运行或由安装包安装时由
 /// 应用自己更新（`updates.rs`），其他安装方式同样检查、只提醒；没有配置更新通道时总是
@@ -163,23 +163,42 @@ pub enum UpdateState {
     /// 显示进度。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Downloading(String, u8),
-    /// 新版本（版本号）已经装好（Windows 上为已下载，退出时安装），重新启动后生效。
+    /// 下载已结束，正在核对更新包的长度和签名，还不能重启。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Verifying(String),
+    /// 更新包（版本号）已下载并通过校验。重启或退出时才替换 AppImage 或运行 Windows 安装程序。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Ready(String),
-    /// 下载或安装失败（原因）；状态栏上仍提示有新版本，点击后重新下载。
+    /// 下载、校验或暂存更新包失败；状态栏和设置页允许重试。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    InstallFailed(String),
+    PrepareFailed(PackageError),
+}
+
+/// 更新器在退出前只准备安装包。保留失败类型，让界面按当前语言显示原因。
+#[cfg_attr(any(target_os = "macos", target_arch = "wasm32"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageError {
+    /// 下载失败，仅保留能安全展示的网络错误。
+    Download(Option<crate::web::Failure>),
+    /// 更新包长度与清单不符。
+    Size,
+    /// 更新包的签名无效，与检查清单时的验签失败分开提示。
+    Signature,
+    /// 无法识别 Windows 的安装类型。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Installation,
+    /// 无法创建、读取或写入暂存文件。
+    Storage,
 }
 
 impl UpdateState {
     /// Never put transport diagnostics (potentially containing URLs) in an update dialog.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn check_failed(failure: crate::web::Failure, requester: Option<WindowKey>) -> Self {
-        let reason = match failure {
-            crate::web::Failure::Other(_) => None,
-            known => Some(known),
-        };
-        Self::Failed { reason, requester }
+        Self::Failed {
+            reason: failure.public_reason(),
+            requester,
+        }
     }
 }
 

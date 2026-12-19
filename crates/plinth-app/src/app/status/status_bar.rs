@@ -440,7 +440,7 @@ impl App {
                 self.link.shared.restart_after_update.set(true);
                 self.close_settings();
             }
-            UpdateState::Downloading(..) => {}
+            UpdateState::Downloading(..) | UpdateState::Verifying(_) => {}
             #[cfg(target_os = "macos")]
             _ => self.request_update_check(),
             #[cfg(not(target_os = "macos"))]

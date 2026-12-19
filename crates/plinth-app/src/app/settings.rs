@@ -780,7 +780,7 @@ impl App {
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UpdateState::Found(_) => Some(t!("workspace-status-update")),
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-            UpdateState::InstallFailed(_) => Some(t!("workspace-status-update-retry")),
+            UpdateState::PrepareFailed(_) => Some(t!("workspace-status-update-retry")),
             _ => None,
         }
     }
@@ -793,6 +793,7 @@ impl App {
             UpdateState::Off
                 | UpdateState::Checking
                 | UpdateState::Downloading(..)
+                | UpdateState::Verifying(_)
                 | UpdateState::Ready(_)
         )
     }

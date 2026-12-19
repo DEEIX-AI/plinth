@@ -22,32 +22,56 @@ fn a_verified_installer_is_kept_for_exit() {
     };
 
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    let error = prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}, &|| true).unwrap_err();
-    assert_eq!(error, "签名不对");
-    assert!(!dir.exists());
+    for (kind, extension) in [(Kind::Nsis, "exe"), (Kind::Msi, "msi")] {
+        let error = prepare_in(&dir, &item, &other, kind, &|_| {}, &|| true).unwrap_err();
+        assert_eq!(error, PackageError::Signature);
+        assert!(!dir.exists());
 
-    let setup = prepare_in(
-        &dir,
-        &item,
-        &key.verifying_key(),
-        Kind::Nsis,
-        &|_| {},
-        &|| true,
-    )
-    .unwrap();
-    assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
-    assert_eq!(setup.path.extension().unwrap(), "exe");
-    assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
-    let setup = prepare_in(
-        &dir,
-        &item,
-        &key.verifying_key(),
-        Kind::Msi,
-        &|_| {},
-        &|| true,
-    )
-    .unwrap();
-    assert_eq!(setup.path.extension().unwrap(), "msi");
-    assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
-    assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
+        let long = Item {
+            length: item.length + 1,
+            ..item.clone()
+        };
+        let error =
+            prepare_in(&dir, &long, &key.verifying_key(), kind, &|_| {}, &|| true).unwrap_err();
+        assert_eq!(error, PackageError::Size);
+        assert!(!dir.exists());
+
+        assert!(prepare_in(&dir, &item, &key.verifying_key(), kind, &|_| {}, &|| false).is_err());
+        assert!(!dir.exists());
+
+        let states = std::cell::RefCell::new(Vec::new());
+        let setup = prepare_in(
+            &dir,
+            &item,
+            &key.verifying_key(),
+            kind,
+            &|state| states.borrow_mut().push(state),
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(
+            states.into_inner().last(),
+            Some(&UpdateState::Verifying(item.version.clone()))
+        );
+        assert_eq!(setup.path.extension().unwrap(), extension);
+        assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
+        assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
+    }
+}
+
+#[test]
+fn missing_installation_marker_is_not_a_download_error() {
+    let root = tempfile::tempdir().unwrap();
+    let exe = root.path().join("plinth.exe");
+    let item = Item {
+        version: "0.1.0".into(),
+        url: String::new(),
+        length: 1,
+        signature: [0; 64],
+    };
+    let key = SigningKey::from_bytes(&[7; 32]);
+    assert_eq!(
+        prepare(&item, &exe, &key.verifying_key(), &|_| {}, &|| true),
+        Err(PackageError::Installation)
+    );
 }

@@ -297,6 +297,7 @@ workspace-tip-all-tabs = 全部标签
 
 workspace-status-spaces = 空格：{ $size }
 workspace-status-update = 更新
+workspace-status-update-verifying = 验证中
 workspace-status-update-restart = 重新启动
 workspace-status-update-retry = 重试
 workspace-status-update-pacman = 运行 sudo pacman -Syu 更新 Plinth

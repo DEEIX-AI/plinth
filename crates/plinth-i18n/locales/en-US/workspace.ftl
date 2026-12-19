@@ -369,6 +369,7 @@ workspace-tip-all-tabs = All Tabs
 
 workspace-status-spaces = Spaces: { $size }
 workspace-status-update = Update
+workspace-status-update-verifying = Verifying
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
 workspace-status-update-pacman = Run sudo pacman -Syu to update Plinth
