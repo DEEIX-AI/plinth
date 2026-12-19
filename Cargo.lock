@@ -4131,8 +4131,10 @@ dependencies = [
  "plinth-typeset",
  "plinth-version",
  "png",
+ "proc-macro2",
  "roxmltree",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
 ]
 

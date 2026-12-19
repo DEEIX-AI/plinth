@@ -26,5 +26,9 @@ plinth-preview.workspace = true
 png.workspace = true
 roxmltree.workspace = true
 
+[dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+
 [lints]
 workspace = true
