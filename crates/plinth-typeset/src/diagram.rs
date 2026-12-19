@@ -465,6 +465,7 @@ impl Cx<'_, '_> {
             color,
             line: 1.35,
             align: Align::Center,
+            prose: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: TextDirection::Auto,

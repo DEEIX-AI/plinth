@@ -18,6 +18,8 @@ use super::math::MathBox;
 use super::{Cx, Flow, Item, Para, Span};
 use crate::ImageStatus;
 
+mod paragraph;
+
 /// 行内文字拆出的一个单位（一个字、图片、行内代码两边的留白）。
 /// 查找 emoji 序列的起点时向前看的字符数上限（个）：Unicode 推荐的 emoji 序列最长 10 个
 /// 字符（带肤色的多人组合），取 16 留有余量。
@@ -800,7 +802,10 @@ impl Cx<'_, '_> {
                 0.0
             };
         let (mut atoms, runs, directions) = self.atoms(inline, para, width);
-        let lines = break_lines(&atoms, width, first_indent);
+        let mut lines = break_lines(&atoms, width, first_indent);
+        if para.prose && matches!(align, Align::None | Align::Left) {
+            paragraph::optimize(&atoms, width, first_indent, &mut lines);
+        }
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
         let anchor = atoms
@@ -1475,6 +1480,9 @@ fn source_of(inline: &Inline, at: usize) -> Option<u32> {
     inline.source_of(at).and_then(|s| u32::try_from(s).ok())
 }
 
+// 浮点测量与容器边距换算的误差不应把贴边的末字挤到下一行。
+const FIT_EPSILON: f32 = 0.01;
+
 /// 返回各行的范围：按 `width`（逻辑像素）把 `atoms` 分成行；首行起始宽度计入 `first_indent`。
 fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::Range<usize>> {
     let mut lines = Vec::new();
@@ -1495,9 +1503,8 @@ fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::R
         if atom.brk && i > start {
             last_break = Some(i);
         }
-        // 保留 0.01 逻辑像素的余量：测得的宽度加上边距再减去（表格的列宽）会产生浮点误差，
-        // 恰好放得下的最后一个字符不应折到下一行；行末折行处不计入因后一原子附加的 `trailing_gap`。
-        if x + (atom.width - atom.trailing_gap) > width + 0.01 && i > start && !atom.space {
+        // 行末不计入因后一原子附加的 `trailing_gap`。
+        if x + (atom.width - atom.trailing_gap) > width + FIT_EPSILON && i > start && !atom.space {
             // 没有可断处、只能在字与字之间强制断行时，若下一行将以不可拆分的附属原子
             // （如字素簇、行内代码留白、外链图标）或行首禁则标点开头，或上一行将以行尾禁则
             // 开括号结尾，断点向前退至合法位置。

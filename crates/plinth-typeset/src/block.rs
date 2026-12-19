@@ -66,6 +66,7 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Left => Align::None,
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
+            prose: false,
             keep_spaces,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -513,6 +514,7 @@ impl Cx<'_, '_> {
             color: env.color,
             line: self.line_height,
             align: Align::None,
+            prose: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -532,6 +534,7 @@ impl Cx<'_, '_> {
             0.0
         };
         Para {
+            prose: true,
             keep_spaces,
             first_line_indent: indent,
             ..self.body_para(env)

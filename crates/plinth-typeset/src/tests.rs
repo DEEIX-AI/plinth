@@ -713,3 +713,42 @@ fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
         }
     }
 }
+
+#[test]
+fn optimized_prose_preserves_source_positions_and_wraps_the_same_when_focused() {
+    let text = "aaaaaaa aa aaaa aaaaaa";
+    let doc = plinth_markdown::parse(text);
+    let raw = Raw::new(Arc::from(text), 0..text.len(), 4, 0, true, None);
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let measure = plinth_markdown::parse("aaaaaaa aa");
+        let Block::Paragraph(line) = &measure.blocks[0] else {
+            unreachable!()
+        };
+        let width = cx.measure(line, cx.body_para(env)).1;
+        for live in [None, Some(&raw)] {
+            let laid = cx.layout_block(&doc.blocks[0], width, env, live);
+            // 每段末尾有一个段落分隔符，软折行不应添加分隔符。
+            assert_eq!(laid.text(), format!("{text}\n"));
+            let rows: Vec<_> = laid
+                .items()
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text {
+                        text,
+                        span: Some(span),
+                        ..
+                    } => Some((text.as_ref(), span.source)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    ("aaaaaaa ", Some(0)),
+                    ("aa aaaa ", Some(8)),
+                    ("aaaaaa", Some(16))
+                ]
+            );
+        }
+    });
+}

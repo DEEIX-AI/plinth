@@ -190,6 +190,7 @@ impl Para {
         self.font.hash(h);
         self.weight.hash(h);
         self.align.hash(h);
+        self.prose.hash(h);
         self.keep_spaces.hash(h);
         self.direction.hash(h);
     }

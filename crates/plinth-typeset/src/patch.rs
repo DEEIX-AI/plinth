@@ -661,6 +661,7 @@ impl Cx<'_, '_> {
             color: env.color,
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
+            prose: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,
