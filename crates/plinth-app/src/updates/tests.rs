@@ -4,6 +4,7 @@
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::*;
+use plinth_update::signed_part;
 
 /// 测试用的签名密钥。
 fn signing_key() -> SigningKey {
@@ -65,6 +66,23 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
         "{feed}<!-- sparkle-signatures:\nedSignature: {signature}\nlength: {}\n-->\n",
         feed.len()
     )
+}
+
+#[test]
+fn installed_channel_templates_resolve_separate_stable_feeds() {
+    let feeds =
+        parse_feeds("stable=https://example.org/current-{feed} beta=https://example.org/beta");
+    assert_eq!(
+        feeds.stable,
+        [format!("https://example.org/current-{FEED_FILE}")]
+    );
+    assert_eq!(
+        feeds.beta,
+        [format!("https://example.org/beta/{FEED_FILE}")]
+    );
+    let legacy = parse_feeds("stable=https://example.org/");
+    assert_eq!(legacy.stable, [format!("https://example.org/{FEED_FILE}")]);
+    assert!(legacy.beta.is_empty());
 }
 
 #[test]
@@ -167,7 +185,6 @@ fn a_verified_download_replaces_the_appimage() {
         url: file_url(&new),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
-        manual_only: false,
     };
     let leftovers = || {
         std::fs::read_dir(dir)
@@ -254,21 +271,48 @@ fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
     assert!(!offer_update("0.0.8", "0.0.8", Stable));
     assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
     assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
+    assert!(!offer_update("0.1.0-beta.7", "0.1.0-beta.4", Stable));
+    for from in [
+        "0.0.1",
+        "0.0.8",
+        "0.0.11",
+        "0.1.0-beta.2",
+        "0.1.0-beta.3",
+        "0.1.0-beta.7",
+    ] {
+        assert!(offer_update("0.1.0", from, Stable));
+    }
+    assert!(!offer_update("0.1.0", "0.1.0", Stable));
+    assert!(offer_update("0.1.1", "0.1.0", Stable));
     assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
 }
 
 #[test]
 fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
-    let make = |version: &str, manual_only| Item {
-        version: version.into(),
-        url: "https://example.com/pkg".into(),
-        length: 1,
-        signature: [0; 64],
-        manual_only,
+    let make = |version: &str| {
+        AvailableUpdate::Package(Item {
+            version: version.into(),
+            url: "https://example.com/pkg".into(),
+            length: 1,
+            signature: [0; 64],
+        })
     };
-    let beta = make("0.1.0-beta.7", false);
-    let stable = make("0.1.0", false);
-    let legacy = make("0.0.11", true);
+    let manual = || Ok(Some(AvailableUpdate::ManualRollback("0.0.11".into())));
+    let primary = || Ok(Some(make("0.1.0")));
+    for results in [[manual(), primary()], [primary(), manual()]] {
+        assert!(matches!(
+            prefer_installable(results),
+            Ok(Some(AvailableUpdate::Package(_)))
+        ));
+    }
+    assert!(matches!(
+        prefer_installable([manual(), Err(Failure::Invalid)]),
+        Ok(Some(AvailableUpdate::ManualRollback(_)))
+    ));
+    assert!(matches!(prefer_installable([manual(), Ok(None)]), Ok(None)));
+    let beta = make("0.1.0-beta.7");
+    let stable = make("0.1.0");
+    let legacy = AvailableUpdate::ManualRollback("0.0.11".into());
 
     assert_eq!(
         effective_delivery(Delivery::Install, Some(&legacy)),
@@ -313,7 +357,6 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
         url: file_url(&new),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
-        manual_only: false,
     };
     let leftovers = || {
         std::fs::read_dir(dir)

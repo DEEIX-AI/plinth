@@ -19,7 +19,6 @@ fn a_verified_installer_is_kept_for_exit() {
         url: file_url(&served),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
-        manual_only: false,
     };
 
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();

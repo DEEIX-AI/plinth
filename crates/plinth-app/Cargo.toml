@@ -39,6 +39,7 @@ web-time.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sha2.workspace = true
 ed25519-dalek.workspace = true
+plinth-update.workspace = true
 plinth-plugin.workspace = true
 plinth-lsp.workspace = true
 arboard.workspace = true

@@ -2102,6 +2102,7 @@ dependencies = [
  "plinth-syntax",
  "plinth-theme",
  "plinth-typeset",
+ "plinth-update",
  "plinth-version",
  "rfd",
  "ropey",
@@ -2406,6 +2407,14 @@ dependencies = [
  "plinth-theme",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "plinth-update"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "ed25519-dalek",
 ]
 
 [[package]]
@@ -4129,6 +4138,7 @@ dependencies = [
  "plinth-syntax",
  "plinth-theme",
  "plinth-typeset",
+ "plinth-update",
  "plinth-version",
  "png",
  "proc-macro2",

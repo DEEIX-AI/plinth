@@ -19,8 +19,8 @@ use plinth_config::UpdateChannel;
 use super::files::{ns_string, rust_string};
 use crate::plinth::UpdateState;
 use crate::update_feed::{
-    LEGACY_PUBLIC_KEY, allows_legacy_stable_feed, highest_appcast_version, is_core_downgrade,
-    is_legacy_0_0_stable, offer_update, public_key, resolve_available_channel, signed_part,
+    VerifiedFeed, highest_appcast_version, is_core_downgrade, offer_update, public_key,
+    resolve_available_channel, verify_appcast,
 };
 
 /// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
@@ -45,7 +45,7 @@ struct Updater {
     /// 当前选择的发布通道。
     channel: UpdateChannel,
     /// `Info.plist` 中 `SUPublicEDKey` 解析出的公钥。
-    bundle_key: Option<VerifyingKey>,
+    bundle_key: VerifyingKey,
     /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
     /// 正在同时请求各通道。
@@ -172,7 +172,9 @@ pub fn start(
     if stable_feeds.is_empty() && beta_feeds.is_empty() {
         return false;
     }
-    let bundle_key = plist_string("SUPublicEDKey").and_then(|s| public_key(&s));
+    let Some(bundle_key) = plist_string("SUPublicEDKey").and_then(|s| public_key(&s)) else {
+        return false;
+    };
     if !load_framework() {
         return false;
     }
@@ -283,7 +285,6 @@ pub fn check(user: bool) {
 enum RaceOutcome {
     SparkleFeed(String),
     ManualRollback(String),
-    UpToDate,
     Failed,
 }
 
@@ -294,62 +295,40 @@ fn classify_appcast_response(
     bytes: &[u8],
     feed: &str,
     channel: UpdateChannel,
-    bundle_key: Option<VerifyingKey>,
+    bundle_key: VerifyingKey,
 ) -> Option<RaceOutcome> {
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x86_64"
     };
-    let Some(key) = bundle_key else {
-        return Some(RaceOutcome::SparkleFeed(feed.to_owned()));
-    };
-    if let Some(signed) = signed_part(bytes, &key)
-        && let Ok(xml) = std::str::from_utf8(signed)
-    {
-        if let Some(ver) = highest_appcast_version(xml, "macos", arch)
-            && offer_update(&ver, plinth_version::VERSION, channel)
-            && is_core_downgrade(&ver, plinth_version::VERSION)
-        {
-            return Some(RaceOutcome::ManualRollback(ver));
-        }
-        return Some(RaceOutcome::SparkleFeed(feed.to_owned()));
-    }
-    if allows_legacy_stable_feed(plinth_version::VERSION, channel)
-        && let Some(legacy_key) = public_key(LEGACY_PUBLIC_KEY).filter(|k| *k != key)
-        && let Some(signed) = signed_part(bytes, &legacy_key)
-        && let Ok(xml) = std::str::from_utf8(signed)
-    {
-        if let Some(ver) = highest_appcast_version(xml, "macos", arch) {
-            if !is_legacy_0_0_stable(&ver) {
-                return None;
+    let current = plinth_version::VERSION;
+    match verify_appcast(bytes, &bundle_key, current, channel, "macos", arch)? {
+        VerifiedFeed::ManualRollback(version) => Some(RaceOutcome::ManualRollback(version)),
+        VerifiedFeed::Installable(xml) => {
+            let version = highest_appcast_version(xml, "macos", arch)?;
+            if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
+                return Some(RaceOutcome::ManualRollback(version));
             }
-            if offer_update(&ver, plinth_version::VERSION, UpdateChannel::Stable) {
-                return Some(RaceOutcome::ManualRollback(ver));
-            }
+            Some(RaceOutcome::SparkleFeed(feed.to_owned()))
         }
-        return Some(RaceOutcome::UpToDate);
     }
-    None
 }
 
-/// 并发请求 `feeds`，第一个验证通过的回应送回主线程（`plinthRaced:`）；都失败时送回失败结果。
+/// 并发请求 `feeds`，优先将本组验证通过的清单送回主线程（`plinthRaced:`）。
 ///
 /// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
-fn race(
-    feeds: Vec<String>,
-    channel: UpdateChannel,
-    bundle_key: Option<VerifyingKey>,
-    delegate: usize,
-) {
+fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, delegate: usize) {
     /// 还没返回的请求数，以及是否已经有通道胜出。
     struct Race {
         left: usize,
         won: bool,
+        fallback: Option<RaceOutcome>,
     }
     let state = Arc::new(Mutex::new(Race {
         left: feeds.len(),
         won: false,
+        fallback: None,
     }));
     // SAFETY: `NSURLSession`、`NSURL`、`NSURLRequest` 是公开 API，可在任意线程使用。请求和任务
     // 由会话持有到完成。完成回调在会话的后台队列上执行：只读 `data`、`response`、`error`（回调
@@ -405,15 +384,21 @@ fn race(
         if race.won {
             return;
         }
-        if let Some(outcome) = outcome {
-            race.won = true;
-            drop(race);
-            finish(delegate, outcome);
-        } else if race.left == 0 {
-            race.won = true;
-            drop(race);
-            finish(delegate, RaceOutcome::Failed);
-        }
+        let result = match outcome {
+            Some(feed @ RaceOutcome::SparkleFeed(_)) => feed,
+            other => {
+                if other.is_some() {
+                    race.fallback = other;
+                }
+                if race.left > 0 {
+                    return;
+                }
+                race.fallback.take().unwrap_or(RaceOutcome::Failed)
+            }
+        };
+        race.won = true;
+        drop(race);
+        finish(delegate, result);
     }
 
     /// 把结果登记并把令牌送回主线程上的委托。
@@ -777,9 +762,10 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             updater.feed = None;
             return Some(if user { Next::RetryUser } else { Next::Discard });
         }
-        if let RaceOutcome::SparkleFeed(ref url) = outcome {
-            updater.feed = Some(url.clone());
-        }
+        updater.feed = match &outcome {
+            RaceOutcome::SparkleFeed(url) => Some(url.clone()),
+            _ => None,
+        };
         Some(Next::Continue {
             controller: updater.controller.clone(),
             user,
@@ -804,7 +790,6 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             outcome,
         } => (controller, user, outcome),
     };
-    let has_feed = matches!(outcome, RaceOutcome::SparkleFeed(_));
     match outcome {
         RaceOutcome::ManualRollback(version) => {
             report(UpdateState::Found(version.clone()));
@@ -816,16 +801,12 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             }
             return;
         }
-        RaceOutcome::UpToDate => {
+        RaceOutcome::Failed => {
             notify(None);
-            report(UpdateState::Latest);
-            return;
-        }
-        RaceOutcome::Failed if !user => {
             report(UpdateState::Failed(None));
             return;
         }
-        RaceOutcome::SparkleFeed(_) | RaceOutcome::Failed => {}
+        RaceOutcome::SparkleFeed(_) => {}
     }
     // 不在借用 `UPDATER` 时调用 Sparkle：它会同步回调 `feedURLStringForUpdater:`。
     // SAFETY: `controller` 是有效的 `SPUStandardUpdaterController`，在主线程调用它的公开方法。
@@ -833,7 +814,7 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
         if user {
             let nil: *mut AnyObject = std::ptr::null_mut();
             let () = msg_send![&*controller, checkForUpdates: nil];
-        } else if has_feed {
+        } else {
             let updater: *mut AnyObject = msg_send![&*controller, updater];
             if let Some(updater) = updater.as_ref() {
                 let () = msg_send![updater, checkForUpdatesInBackground];

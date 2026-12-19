@@ -17,10 +17,9 @@ use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::plinth::UpdateState;
 use crate::update_feed::{
-    LEGACY_PUBLIC_KEY, SPARKLE_NS as SPARKLE, allows_legacy_stable_feed, decode_base64,
-    is_beta_channel_name, is_legacy_0_0_stable, public_key, resolve_available_channel,
+    SPARKLE_NS as SPARKLE, VerifiedFeed, offer_update, public_key, resolve_available_channel,
+    verify_appcast,
 };
-pub use crate::update_feed::{offer_update, signed_part};
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
 use appimage as platform;
@@ -60,8 +59,21 @@ pub struct Item {
     pub length: u64,
     /// 整个文件的 Ed25519 签名。
     pub signature: [u8; 64],
-    /// 仅提示用户去官方发布页手动覆盖安装（例如由旧密钥签名的稳定版清单）。
-    pub manual_only: bool,
+}
+
+#[derive(Clone)]
+enum AvailableUpdate {
+    Package(Item),
+    ManualRollback(String),
+}
+
+impl AvailableUpdate {
+    fn version(&self) -> &str {
+        match self {
+            Self::Package(item) => &item.version,
+            Self::ManualRollback(version) => version,
+        }
+    }
 }
 
 /// 应用交给更新器的回调，可在任意线程调用。
@@ -141,7 +153,7 @@ struct Work {
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
     busy: bool,
     /// 上次检查找到的更新包。
-    item: Option<Item>,
+    item: Option<AvailableUpdate>,
     /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
     ready: Option<Prepared>,
 }
@@ -275,13 +287,13 @@ pub fn delivery() -> Option<Delivery> {
     Some(work(|w| effective_delivery(base, w.item.as_ref())))
 }
 
-fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
+fn effective_delivery(base: Delivery, item: Option<&AvailableUpdate>) -> Delivery {
     if let Some(item) = item {
-        if item.manual_only {
+        if matches!(item, AvailableUpdate::ManualRollback(_)) {
             return Delivery::Download;
         }
         if matches!(base, Delivery::Pacman | Delivery::Scoop)
-            && plinth_config::UpdateChannel::for_version(&item.version)
+            && plinth_config::UpdateChannel::for_version(item.version())
                 == plinth_config::UpdateChannel::Beta
         {
             return Delivery::Download;
@@ -334,18 +346,11 @@ pub fn check() {
         return;
     };
     let feeds = updater.feeds.exact(channel).to_vec();
-    let allow_legacy_manual = allows_legacy_stable_feed(plinth_version::VERSION, channel);
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key, allow_legacy_manual).map(|(xml, manual_only)| {
-            newest(&xml, std::env::consts::ARCH)
-                .filter(|item| !manual_only || is_legacy_0_0_stable(&item.version))
-                .filter(|item| offer_update(&item.version, plinth_version::VERSION, channel))
-                .map(|mut item| {
-                    item.manual_only = manual_only;
-                    item
-                })
+        let newer = race(&feeds, &updater.key, channel).map(|found| {
+            found.filter(|item| offer_update(item.version(), plinth_version::VERSION, channel))
         });
         if EPOCH.load(Ordering::Acquire) != epoch {
             work(|w| w.busy = false);
@@ -355,19 +360,20 @@ pub fn check() {
         }
         work(|w| {
             w.busy = false;
-            if let Ok(found) = &newer {
-                w.item.clone_from(found);
-            }
+            w.item = newer.as_ref().ok().cloned().flatten();
         });
         match newer {
-            Err(failure) => report(UpdateState::Failed(Some(failure))),
+            Err(failure) => {
+                (updater.hooks.found)(None);
+                report(UpdateState::Failed(Some(failure)));
+            }
             Ok(None) => {
                 (updater.hooks.found)(None);
                 report(UpdateState::Latest);
             }
             Ok(Some(item)) => {
-                (updater.hooks.found)(Some(item.version.clone()));
-                report(UpdateState::Found(item.version));
+                (updater.hooks.found)(Some(item.version().to_owned()));
+                report(UpdateState::Found(item.version().to_owned()));
             }
         }
     });
@@ -384,12 +390,9 @@ pub fn install() {
     let Some(target) = &updater.target else {
         return;
     };
-    let Some(item) = work(|w| w.item.clone()) else {
+    let Some(AvailableUpdate::Package(item)) = work(|w| w.item.clone()) else {
         return;
     };
-    if item.manual_only {
-        return;
-    }
     if !begin() {
         return;
     }
@@ -465,8 +468,8 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
         if base.is_empty() {
             continue;
         }
-        let url = format!("{base}/{FEED_FILE}");
-        if is_beta_channel_name(name) {
+        let url = plinth_update::feed_url(base, FEED_FILE);
+        if plinth_update::is_beta_channel_name(name) {
             beta.push(url);
         } else {
             stable.push(url);
@@ -475,51 +478,59 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
     ChannelFeeds { stable, beta }
 }
 
-/// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分及是否为旧密钥清单。
-///
-/// 内容须以 `<rss>` 为根元素；所有通道都失败时返回最先失败的原因。
+/// 只在本组所有清单都不可用时，才向用户展示旧版手动回退提示。
 fn race(
     feeds: &[String],
     key: &VerifyingKey,
-    allow_legacy_manual: bool,
-) -> Result<(String, bool), Failure> {
-    let legacy = allow_legacy_manual
-        .then(|| public_key(LEGACY_PUBLIC_KEY))
-        .flatten()
-        .filter(|k| k != key);
+    channel: plinth_config::UpdateChannel,
+) -> Result<Option<AvailableUpdate>, Failure> {
     let (tx, rx) = mpsc::channel();
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
         std::thread::spawn(move || {
             let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
-                let verified = signed_part(&bytes, &key).map(|b| (b, false)).or_else(|| {
-                    legacy
-                        .as_ref()
-                        .and_then(|lk| signed_part(&bytes, lk).map(|b| (b, true)))
-                });
-                verified
-                    .and_then(|(part, manual)| {
-                        String::from_utf8(part.to_vec())
-                            .ok()
-                            .map(|text| (text, manual))
-                    })
-                    .filter(|(text, _)| text.contains("<rss") && text.contains("</rss>"))
-                    .ok_or(Failure::Invalid)
+                let arch = std::env::consts::ARCH;
+                match verify_appcast(
+                    &bytes,
+                    &key,
+                    plinth_version::VERSION,
+                    channel,
+                    platform::OS,
+                    arch,
+                ) {
+                    Some(VerifiedFeed::Installable(xml)) => {
+                        Ok(newest(xml, arch).map(AvailableUpdate::Package))
+                    }
+                    Some(VerifiedFeed::ManualRollback(version)) => {
+                        Ok(Some(AvailableUpdate::ManualRollback(version)))
+                    }
+                    None => Err(Failure::Invalid),
+                }
             });
             let _ = tx.send(body);
         });
     }
     drop(tx);
+    prefer_installable(rx)
+}
+
+fn prefer_installable(
+    responses: impl IntoIterator<Item = Result<Option<AvailableUpdate>, Failure>>,
+) -> Result<Option<AvailableUpdate>, Failure> {
     let mut first = None;
-    for body in rx {
+    let mut fallback = None;
+    for body in responses {
         match body {
+            Ok(Some(item @ AvailableUpdate::ManualRollback(_))) => fallback = Some(item),
             Ok(found) => return Ok(found),
             Err(failure) => {
                 first.get_or_insert(failure);
             }
         }
     }
-    Err(first.unwrap_or(Failure::Invalid))
+    fallback
+        .map(Some)
+        .ok_or_else(|| first.unwrap_or(Failure::Invalid))
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
@@ -712,8 +723,7 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
             version: version.to_owned(),
             url: enclosure.attribute("url")?.to_owned(),
             length: enclosure.attribute("length")?.parse().ok()?,
-            signature: decode_base64(signature)?.try_into().ok()?,
-            manual_only: false,
+            signature: plinth_update::signature_bytes(signature)?,
         })
     });
     parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
