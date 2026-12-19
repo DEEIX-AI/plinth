@@ -21,6 +21,32 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
     Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+/// 扩展列表操作。索引仅用于本帧的点击，跨面板操作携带插件 ID。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginAction {
+    Browse(crate::app::CatalogView),
+    Refresh,
+    Search,
+    ClearSearch,
+    ToggleInstalled,
+    Details(usize),
+    Preview(usize),
+    Options(usize),
+    Reveal(usize),
+    Download(usize),
+    /// 选择新插件。
+    Install,
+    /// 选择同一 ID 的新版本。
+    Update(usize),
+    /// 移至备份。
+    Remove(usize),
+    /// 查看权限。
+    Permissions(usize),
+    /// 恢复备份。
+    Restore(usize),
+}
+
 /// 设置浮层中可以单独悬停和点击的部件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPart {
@@ -97,7 +123,11 @@ pub enum SettingsPart {
     /// 「工作区」列表：从列表移除（不删文件）。
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
+    #[cfg(not(target_arch = "wasm32"))]
     ExtensionToggle(usize),
+    /// 管理本机插件包。
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugin(PluginAction),
     /// 字体二级页面顶部标题栏中的「< 槽位名」返回按钮。
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。

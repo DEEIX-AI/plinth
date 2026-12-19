@@ -1,23 +1,17 @@
 //! 离屏命令面板与真实子进程。测试包、授权记录和文档都在临时目录内。
+use super::store_tests::{FORMAT, approve, manage_click, manager, press_first_action};
 use super::*;
-use crate::app::lifecycle::alert::AlertPart;
-use crate::app::snapshot::{blank_app, click, paint, sample_folder};
+use crate::app::snapshot::{blank_app, click, paint, sample_folder, shoot};
+use plinth_config::files::extensions_dir;
 use std::{
     fs,
     time::{Duration, Instant},
 };
 use winit::keyboard::{Key, NamedKey};
 
-const FORMAT: &str = r#"{
-  "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
-  "permissions":[{"kind":"process","command":"tr","args":["a-z","A-Z"]}],
-  "contributes":{"commands":[{"id":"uppercase","title":"Uppercase","command":"tr",
-    "args":["a-z","A-Z"],"in":"background","shell":false,"stdin":"selection",
-    "output":"replaceSelection","when":{"extensions":["txt"]}}]}}"#;
-
 fn setup(name: &str, source: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
-    let root = dir.join("extensions");
+    let root = extensions_dir().unwrap();
     let pack = root.join("test.words");
     fs::create_dir_all(&pack).unwrap();
     fs::write(pack.join("plugin.json"), source).unwrap();
@@ -49,24 +43,6 @@ fn setup(name: &str, source: &str) -> (App, PathBuf) {
     assert!(app.extensions.entries[0].enabled);
     app.select(4, 7);
     (app, dir)
-}
-
-fn approve(app: &mut App) {
-    press_first_action(app);
-    assert!(app.overlays.alert.is_none());
-}
-
-fn press_first_action(app: &mut App) {
-    paint(app);
-    let rect = app
-        .overlays
-        .alert
-        .as_ref()
-        .unwrap()
-        .hits
-        .rect_of(&AlertPart::Button(1))
-        .unwrap();
-    click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
 }
 
 fn choose(app: &mut App) {
@@ -144,9 +120,9 @@ fn switch_away_and_back_invalidates_the_original_call() {
 
 #[test]
 fn changed_package_and_revoked_permission_invalidate_pending_results() {
-    let (mut app, dir) = setup("plugin-revoke", FORMAT);
+    let (mut app, _) = setup("plugin-revoke", FORMAT);
     choose(&mut app);
-    let pack = dir.join("extensions/test.words");
+    let pack = extensions_dir().unwrap().join("test.words");
     fs::write(pack.join("extra.txt"), "changed").unwrap();
     approve(&mut app);
     assert!(app.plugin_runs.task.is_none());
@@ -729,4 +705,445 @@ fn snippet_language_filters_palette_and_slash_and_switching_ends_mirrors() {
     app.activate_tab(tab);
     assert!(app.plugin_runs.snippet.is_none());
     assert!(!app.editor.active().unwrap().has_cursors());
+}
+
+#[test]
+fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("plugin-desktop-install");
+    let local = root.parent().unwrap().join("本机 示例");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("plugin.json"), FORMAT).unwrap();
+    let archive = local.with_extension("zip");
+    fs::write(&archive, plinth_plugin::pack(&local).unwrap()).unwrap();
+    manage_click(&mut app, Install);
+    assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 4);
+    shoot(&mut app, "plugin-package-source");
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.on_picked(
+        crate::app::Pick::PluginPackage {
+            folder: false,
+            target: None,
+        },
+        Some(archive.clone()),
+    );
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(
+        detail.contains("test.words") && detail.contains("1.0.0") && detail.contains("tr"),
+        "{detail}"
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    app.prepare_local_plugin(None, archive);
+    approve(&mut app);
+    assert!(!app.extensions.entries[0].enabled);
+    manage_click(&mut app, Details(0));
+    manage_click(&mut app, Permissions(0));
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains("tr"));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.toggle_extension(0);
+    approve(&mut app);
+    assert!(app.extensions.entries[0].enabled);
+    manage_click(&mut app, Update(0));
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("test.words")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    fs::write(local.join("plugin.json"), FORMAT.replace("1.0.0", "2.0.0")).unwrap();
+    app.on_picked(
+        crate::app::Pick::PluginPackage {
+            folder: true,
+            target: Some("test.words".into()),
+        },
+        Some(local.clone()),
+    );
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("1.0.0 → 2.0.0")
+    );
+    approve(&mut app);
+    assert!(!app.extensions.entries[0].enabled);
+    assert_eq!(app.extensions.entries[0].version, "2.0.0");
+    manage_click(&mut app, Restore(0));
+    approve(&mut app);
+    assert_eq!(app.extensions.entries[0].version, "1.0.0");
+    assert!(!app.extensions.entries[0].enabled);
+    manage_click(&mut app, Remove(0));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(root.join("test.words").is_dir());
+    manage_click(&mut app, Remove(0));
+    approve(&mut app);
+    assert!(app.extensions.entries.is_empty());
+    manage_click(&mut app, Restore(0));
+    approve(&mut app);
+    assert_eq!(app.extensions.entries[0].version, "1.0.0");
+    assert!(!app.extensions.entries[0].enabled);
+}
+
+#[test]
+fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
+    use crate::layout::{PluginAction, SettingsPart};
+    let (mut app, root) = manager("plugin-desktop-guard");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/notebook");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(880., 710., 2.);
+    app.relayout();
+    let focus = app.focus;
+    app.plugin_source(None, 2);
+    assert!(app.settings.open);
+    shoot(&mut app, "plugin-repository");
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    dialog.name.set_text("https://user:secret@example.org/repo");
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("https://example.org/repo");
+    assert!(
+        app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    let cancel = app.dialog_layout().cancel;
+    click(
+        &mut app,
+        (cancel.x + cancel.w * 0.5, cancel.y + cancel.h * 0.5),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(app.settings.open && app.focus == focus);
+    app.prepare_local_plugin(None, source.clone());
+    app.config.experimental_extensions = Some(false);
+    approve(&mut app);
+    assert!(!root.join("example.notebook").exists());
+    app.config.experimental_extensions = Some(true);
+    app.prepare_local_plugin(None, source.clone());
+    approve(&mut app);
+    assert!(app.extensions.entries[0].enabled);
+    assert_eq!(app.extensions.themes.len(), 1);
+    app.prepare_local_plugin(None, source.with_file_name("git-status"));
+    shoot(&mut app, "plugin-package-preview");
+    approve(&mut app);
+    assert_eq!(app.extensions.entries.len(), 2);
+    app.clear_flash();
+    shoot(&mut app, "plugin-manager");
+    app.prepare_local_plugin(
+        Some("example.notebook".into()),
+        source.with_file_name("git-status"),
+    );
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("example.notebook")
+    );
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let body = plinth_render::Rect::new(0., 0., 320., 1100.);
+    let view = app.extensions_layout(body);
+    assert!(
+        view.parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(PluginAction::Install))
+    );
+    for (r, _) in &view.parts {
+        assert!(r.x >= body.x && r.right() <= body.right());
+    }
+    app.plugin_runs.transferring = true;
+    assert!(
+        !app.extensions_layout(body)
+            .parts
+            .iter()
+            .any(|(_, p)| matches!(p, SettingsPart::Plugin(_)))
+    );
+    app.plugin_runs.transferring = false;
+    app.set_experimental_extensions(false);
+    app.manage_plugin(PluginAction::Install);
+    assert!(app.overlays.alert.is_none());
+    assert!(app.extensions.entries.is_empty());
+}
+
+#[test]
+fn install_and_switch_language_packs_from_general_settings() {
+    use crate::app::{MenuCommand, MenuTarget, snapshot::click_part};
+    use crate::layout::{Setting, SettingsPage, SettingsPart};
+    use plinth_i18n::{Locale, LocaleChoice};
+    // Locale is process-wide. Keep other snapshot tests on their own language.
+    if std::env::var_os("PLINTH_ISOLATED_LANGUAGE_TEST").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::plugins::tests::install_and_switch_language_packs_from_general_settings",
+                "--nocapture",
+            ])
+            .env("PLINTH_ISOLATED_LANGUAGE_TEST", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (mut app, root) = manager("language-packs");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900., 710., 2.);
+    app.relayout();
+    app.settings_show_page(SettingsPage::General);
+    let menu = |app: &mut App| {
+        paint(app);
+        click_part(app, SettingsPart::Action(Setting::Language));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(&MenuTarget::SettingsLanguage)
+        );
+    };
+    for (i, (tag, title, save, save_as, matches)) in [
+        ("ja-JP", "設定", "保存", "別名で保存：", "2 件一致"),
+        ("ko-KR", "설정", "저장", "다른 이름으로 저장:", "2개 일치"),
+        (
+            "de-DE",
+            "Einstellungen",
+            "Sichern",
+            "Sichern unter:",
+            "2 Treffer",
+        ),
+        (
+            "fr-FR",
+            "Réglages",
+            "Enregistrer",
+            "Enregistrer sous :",
+            "2 occurrences",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(app.language_available(i));
+        menu(&mut app);
+        if i == 0 {
+            shoot(&mut app, "language-choices");
+        }
+        app.run_menu_command(MenuCommand::InstallLanguage(i));
+        assert_eq!(
+            plinth_i18n::external_locale().as_deref(),
+            Some(tag),
+            "{:?}",
+            app.extensions.entries
+        );
+        assert_eq!(t!("settings-title"), title);
+        assert_eq!(t!("common-save"), save);
+        assert_eq!(t!("common-save-as-label"), save_as);
+        assert_eq!(t!("workspace-find-count", count = 2, more = ""), matches);
+        assert_ne!(t!("catalog-languages"), "Language Packs");
+        assert_ne!(t!("settings-network-proxy"), "Network Proxy");
+        assert_ne!(
+            t!("common-close-dialog-first"),
+            "Close the open dialog first"
+        );
+        assert_ne!(t!("menu-command-palette"), "Command Palette…");
+        assert_eq!(t!("cmd-markdown-paste-plain"), t!("menu-paste-plain"));
+        assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
+        assert!(!app.language_available(i));
+        app.clear_flash();
+        shoot(&mut app, &format!("language-{tag}"));
+    }
+    assert_eq!(app.extensions.entries.len(), 4);
+    let mut reopened = blank_app(false);
+    reopened.config.experimental_extensions = Some(true);
+    plinth_i18n::clear_external_locale();
+    reopened.sync_extensions();
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("fr-FR"));
+    let index = app
+        .extensions
+        .localizations
+        .iter()
+        .position(|l| l.locale == "ko-KR")
+        .unwrap();
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsExternalLocale(index));
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    let installed = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "plinth.locale-ko-kr")
+        .unwrap();
+    app.toggle_extension(installed);
+    assert!(plinth_i18n::external_locale().is_none());
+    app.toggle_extension(installed);
+    assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ko-KR"));
+    plinth_plugin::remove("plinth.locale-ko-kr", &root).unwrap();
+    app.sync_extensions();
+    assert!(plinth_i18n::external_locale().is_none());
+    assert!(app.language_available(1));
+    menu(&mut app);
+    app.run_menu_command(MenuCommand::SettingsLanguage(LocaleChoice::Fixed(
+        Locale::EnUs,
+    )));
+    assert!(app.extensions.state.active_locale.is_none());
+    assert_eq!(t!("settings-title"), "Settings");
+    app.settings_show_page(SettingsPage::Extensions);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(640., 740., 2.);
+    app.relayout();
+    app.clear_flash();
+    shoot(&mut app, "extensions-english-narrow");
+    manage_click(&mut app, crate::layout::PluginAction::ToggleInstalled);
+    assert!(app.extension_browser().installed_collapsed);
+}
+
+#[test]
+fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
+    use crate::app::CatalogView::*;
+    use crate::layout::{PluginAction::*, SettingsPart};
+    let (mut app, root) = manager("catalog-group-layout");
+    let pack = root.join("test.words");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(pack.join("plugin.json"), FORMAT).unwrap();
+    app.sync_extensions();
+    let item = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["themes","writing"],"permissions":[],
+        "summary":{"en":"Paper and ink","zh":"纸与墨"}
+    });
+    app.finish_catalog(Ok(vec![serde_json::from_value(item).unwrap()]));
+    manage_click(&mut app, Browse(All));
+    let layout = |app: &App| app.extensions_layout(app.settings_layout().body);
+    let before = layout(&app);
+    assert_eq!(before.items.len(), 3);
+    assert!(
+        !before
+            .parts
+            .iter()
+            .any(|(_, p)| *p == SettingsPart::Plugin(Browse(Icons)))
+    );
+    manage_click(&mut app, Browse(Themes));
+    let themed = layout(&app);
+    assert_eq!(before.filters[0].track, themed.filters[0].track);
+    assert_eq!(before.items[1].rect, themed.items[1].rect);
+    let (switch, _) = themed.items[1].toggle.unwrap();
+    let installed = themed.items[1].rect;
+    assert_eq!(switch.y + switch.h / 2., installed.y + installed.h / 2.);
+    let download = themed
+        .buttons
+        .iter()
+        .find(|b| b.part == SettingsPart::Plugin(Download(0)))
+        .unwrap();
+    let listing = &themed.items[2];
+    assert_eq!(
+        download.rect.y + download.rect.h / 2.,
+        listing.rect.y + listing.rect.h / 2.
+    );
+    assert!(listing.preview);
+    assert_eq!(listing.lines.len(), 1);
+    manage_click(&mut app, ToggleInstalled);
+    assert_eq!(layout(&app).items.len(), 2);
+    app.settings.extension_query.set_text("words");
+    let found = layout(&app);
+    assert_eq!(found.items[1].title, "Words");
+    manage_click(&mut app, ClearSearch);
+    assert!(app.extension_browser().installed_collapsed);
+    manage_click(&mut app, ToggleInstalled);
+    manage_click(&mut app, Details(0));
+    for width in [320., 382., 494., 626., 860.] {
+        let pane = plinth_render::Rect::new(20., 0., width, 1800.);
+        let layout = app.extensions_layout(pane);
+        for &(r, p) in &layout.parts {
+            assert!(r.x >= pane.x && r.right() <= pane.right(), "{r:?}");
+            assert_eq!(
+                layout.part_at(r.x + r.w / 2., r.y + r.h / 2.),
+                Some(p),
+                "{width}"
+            );
+        }
+    }
+    assert_eq!(app.focus, crate::app::Focus::Settings);
+    app.select_theme(true);
+    manage_click(&mut app, Search);
+    shoot(&mut app, "extension-groups-dark");
+}
+
+#[test]
+fn find_shortcut_selects_the_local_extension_query() {
+    use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
+    let (mut app, _) = manager("catalog-find");
+    app.settings.extension_query.set_text("themes");
+    app.settings.extension_query.move_to_edge(true, false);
+    app.settings.scroll = 200.;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            logical_key: Key::Character("f".into()),
+            physical_key: PhysicalKey::Code(KeyCode::KeyF),
+            state: winit::event::ElementState::Pressed,
+            location: KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "f",
+        None,
+    );
+    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
+    assert_eq!(app.settings.extension_query.selected_text(), "themes");
+    assert_eq!(app.settings.scroll, 0.);
+    assert!(app.extension_browser().releases.is_empty());
+}
+
+#[test]
+fn expanded_extension_options_commit_only_after_approval_without_executing() {
+    use crate::layout::PluginAction::{Details, Options};
+    let src = r#"{
+      "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
+      "permissions":[{"kind":"process","command":"tr"}],
+      "contributes":{
+        "commands":[{"id":"upper","title":"Upper","command":"tr","args":["a-z","A-Z"],"in":"background","shell":false}],
+        "settings":[{"key":"enabled","title":"Enabled","type":"boolean","default":false}]
+      }
+    }"#;
+    let (mut app, _) = setup("catalog-options", src);
+    app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
+    app.settings.motion = None;
+    app.settings.standalone = true;
+    assert!(app.extension_browser().expanded.is_empty());
+    manage_click(&mut app, Options(0));
+    press_first_action(&mut app);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(!app.extensions.state.config.contains_key("test.words"));
+    manage_click(&mut app, Details(0));
+    manage_click(&mut app, Options(0));
+    press_first_action(&mut app);
+    approve(&mut app);
+    let state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
+    assert_eq!(state.config["test.words"]["enabled"], true);
+    assert!(app.settings.open && app.plugin_runs.task.is_none());
+    assert!(app.plugin_context(&app.extensions.commands[0]).is_none());
+    manage_click(&mut app, Details(0));
+    assert!(app.extension_browser().expanded.is_empty());
 }

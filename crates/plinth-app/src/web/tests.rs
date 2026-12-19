@@ -21,6 +21,16 @@ fn credentials_in_addresses_are_hidden() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn extension_downloads_require_https_and_a_public_host() {
+    let timeout = std::time::Duration::from_secs(1);
+    let err = fetch_public_https_bytes("http://127.0.0.1:9/test.zip", 1024, timeout).unwrap_err();
+    assert!(err.contains("HTTPS"), "{err}");
+    let err = fetch_public_https_bytes("https://127.0.0.1:9/test.zip", 1024, timeout).unwrap_err();
+    assert!(err.contains("Blocked"), "{err}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn fetch_public_blocks_initial_and_redirected_loopback_targets() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

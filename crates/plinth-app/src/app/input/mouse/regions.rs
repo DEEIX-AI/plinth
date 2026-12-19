@@ -128,6 +128,18 @@ impl App {
 
         // 鼠标点击之后不再显示键盘选中的底色。
         self.settings.keyboard = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.focus == Focus::ExtensionSearch
+            && !matches!(
+                part,
+                Some(SettingsPart::Plugin(
+                    crate::layout::PluginAction::Search | crate::layout::PluginAction::ClearSearch
+                ))
+            )
+        {
+            self.focus = Focus::Settings;
+            self.request_redraw();
+        }
 
         // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
         if part.is_none()
@@ -310,7 +322,15 @@ impl App {
             Some(SettingsPart::SyncFolderRename(i)) => self.start_rename_workspace(i),
             Some(SettingsPart::SyncFolderPin(i)) => self.toggle_pin_sync_folder(i),
             Some(SettingsPart::SyncFolderRemove(i)) => self.remove_sync_folder(i),
+            #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::ExtensionToggle(i)) => self.toggle_extension(i),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => {
+                self.focus = Focus::ExtensionSearch;
+                self.click_field(x, y);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SettingsPart::Plugin(action)) => self.manage_plugin(action),
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

@@ -13,46 +13,7 @@ use super::*;
 /// 一个语言包中每条消息的 id 和它引用的参数名。
 type Messages = BTreeMap<String, BTreeSet<String>>;
 
-/// 收集 `pattern` 中引用的参数名。
-fn pattern_vars(pattern: &ast::Pattern<&str>, vars: &mut BTreeSet<String>) {
-    for element in &pattern.elements {
-        if let ast::PatternElement::Placeable { expression } = element {
-            expression_vars(expression, vars);
-        }
-    }
-}
-
-/// 收集 `expression` 中引用的参数名，包括选择表达式各分支中的引用。
-fn expression_vars(expression: &ast::Expression<&str>, vars: &mut BTreeSet<String>) {
-    match expression {
-        ast::Expression::Select { selector, variants } => {
-            inline_vars(selector, vars);
-            for variant in variants {
-                pattern_vars(&variant.value, vars);
-            }
-        }
-        ast::Expression::Inline(inline) => inline_vars(inline, vars),
-    }
-}
-
-/// 收集行内表达式 `inline` 中引用的参数名。
-fn inline_vars(inline: &ast::InlineExpression<&str>, vars: &mut BTreeSet<String>) {
-    match inline {
-        ast::InlineExpression::VariableReference { id } => {
-            vars.insert(id.name.to_owned());
-        }
-        ast::InlineExpression::FunctionReference { arguments, .. } => {
-            for argument in &arguments.positional {
-                inline_vars(argument, vars);
-            }
-            for argument in &arguments.named {
-                inline_vars(&argument.value, vars);
-            }
-        }
-        ast::InlineExpression::Placeable { expression } => expression_vars(expression, vars),
-        _ => {}
-    }
-}
+use super::variables::pattern_vars;
 
 /// 收集 `pattern` 中引用的其他消息（`{ common-trash }` 这样的消息引用）的 id。
 fn pattern_references(pattern: &ast::Pattern<&str>, ids: &mut BTreeSet<String>) {
@@ -180,130 +141,82 @@ fn locales_define_the_same_messages_with_the_same_arguments() {
     }
 }
 
+// Direct formatting catches broken references that would otherwise fall back to English.
+fn assert_formats(bundle: &Bundle, tag: &str, id: &str, vars: &BTreeSet<String>) {
+    let pattern = bundle
+        .get_message(id)
+        .and_then(|m| m.value())
+        .unwrap_or_else(|| panic!("{tag}：{id} 没有值"));
+    for n in [0, 1, 2] {
+        for platform in ["macos", "windows", "linux"] {
+            let mut args = FluentArgs::new();
+            for var in vars {
+                args.set(var.as_str(), n);
+            }
+            args.set("platform", platform);
+            let mut errors = Vec::new();
+            let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
+            assert!(
+                errors.is_empty(),
+                "{tag}：{id} ({platform}, {n})：{errors:?}"
+            );
+            assert!(!text.trim().is_empty(), "{tag}：{id} 为空");
+        }
+    }
+}
+
 #[test]
 fn every_message_formats_without_errors() {
     for locale in Locale::ALL {
         let bundle = bundle(locale);
         for messages in messages(locale).values() {
             for (id, vars) in messages {
-                // 每个参数分别以单数（1）和复数（3）代入，覆盖选择表达式的各分支；
-                // `$platform` 和查找时一样总是带上，三种系统都试一遍。
-                for (n, platform) in [1, 2]
-                    .into_iter()
-                    .flat_map(|n| ["macos", "windows", "linux"].map(|platform| (n, platform)))
-                {
-                    let mut args = FluentArgs::new();
-                    for var in vars {
-                        args.set(var.as_str(), n);
-                    }
-                    args.set("platform", platform);
-                    let pattern = bundle.get_message(id).and_then(|m| m.value());
-                    let pattern =
-                        pattern.unwrap_or_else(|| panic!("{}：{id} 没有值", locale.tag()));
-                    let mut errors = Vec::new();
-                    let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
-                    assert!(errors.is_empty(), "{}：{id}：{errors:?}", locale.tag());
-                    assert!(!text.trim().is_empty(), "{}：{id} 为空", locale.tag());
-                }
+                assert_formats(bundle, locale.tag(), id, vars);
             }
         }
     }
 }
 
-/// 源代码中的一次 `t!` 调用：消息 id、传入的参数名和所在位置。
-struct Call {
-    id: String,
-    args: BTreeSet<String>,
-    at: String,
-}
-
-/// 收集 `dir` 下各 `.rs` 文件中的 `t!` 调用。
-fn calls_in(dir: &Path, calls: &mut Vec<Call>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            calls_in(&path, calls);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            let source = std::fs::read_to_string(&path).unwrap();
-            for (offset, _) in source.match_indices("t!(") {
-                // 排除名称以 `t` 结尾的其他宏（如 `print!`、`assert!`）和字符串中的 `t!(`。
-                let before = source[..offset].chars().next_back();
-                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
-                    continue;
-                }
-                // 排除注释和文档中的示例。
-                let line_start = source[..offset].rfind('\n').map_or(0, |i| i + 1);
-                if source[line_start..offset].trim_start().starts_with("//") {
-                    continue;
-                }
-                let line = source[..offset].matches('\n').count() + 1;
-                let at = format!("{}:{line}", path.display());
-                // 宏的参数可以换行书写，id 之前允许空白。
-                let Some(rest) = source[offset + 3..].trim_start().strip_prefix('"') else {
-                    continue;
-                };
-                calls.push(parse_call(rest, at));
-            }
-        }
-    }
-}
-
-/// 解析 `t!(` 和 id 的左引号之后的文本 `rest`：消息 id，以及最外层逗号之后的 `名称 =` 参数。
-fn parse_call(rest: &str, at: String) -> Call {
-    let end = rest.find('"').unwrap();
-    let id = rest[..end].to_owned();
-    let mut args = BTreeSet::new();
-    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    let mut segment_start = None;
-    for (i, c) in rest[end + 1..].char_indices() {
-        let i = end + 1 + i;
-        if in_string {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match c {
-            '"' => in_string = true,
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' if depth == 0 => break,
-            ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => segment_start = Some(i + 1),
-            '=' if depth == 0 => {
-                if let Some(start) = segment_start.take() {
-                    args.insert(rest[start..i].trim().to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    Call { id, args, at }
-}
+#[path = "../support/calls.rs"]
+mod calls;
 
 #[test]
 fn source_calls_match_the_catalog() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut calls = Vec::new();
-    for entry in std::fs::read_dir(crates).unwrap() {
-        let src = entry.unwrap().path().join("src");
-        if src.is_dir() {
-            calls_in(&src, &mut calls);
-        }
-    }
     let catalog: Messages = messages(Locale::SOURCE).into_values().flatten().collect();
-    let mut used = BTreeSet::new();
-    for call in &calls {
-        let mut vars = catalog
-            .get(&call.id)
-            .unwrap_or_else(|| panic!("{}：语言包中没有消息 {}", call.at, call.id))
-            .clone();
-        // `$platform` 由查找时自动带上（`PLATFORM`），调用处不传。
-        vars.remove("platform");
-        assert_eq!(call.args, vars, "{}：{} 的参数", call.at, call.id);
-        used.insert(call.id.as_str());
+    let (used, translatable) = calls::check(crates, &catalog);
+    let dir = crates.join("plinth-app/language-packs");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let folder = entry.unwrap().path();
+        let path = folder.join("ui/main.ftl");
+        if !path.is_file() {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let tag = folder.file_name().unwrap().to_str().unwrap();
+        let (bundle, coverage) =
+            language_pack::checked_bundle(tag, &[("ui/main.ftl", &source)]).unwrap();
+        assert!(coverage.unknown.is_empty(), "{tag}: {:?}", coverage.unknown);
+        let resource = fluent_syntax::parser::parse(source.as_str()).unwrap();
+        let mut referenced = BTreeSet::new();
+        for entry in &resource.body {
+            if let ast::Entry::Message(msg) = entry
+                && let Some(value) = &msg.value
+            {
+                pattern_references(value, &mut referenced);
+            }
+        }
+        for entry in resource.body {
+            if let ast::Entry::Message(msg) = entry {
+                let id = msg.id.name;
+                assert_formats(&bundle, tag, id, &catalog[id]);
+                assert!(
+                    translatable.contains(id) || referenced.contains(id),
+                    "{}: unused external message {id}",
+                    path.display()
+                );
+            }
+        }
     }
     // 只在其他消息中引用的（如各系统叫法不同的 `common-trash`）也算用到。
     let referenced = referenced_messages();
@@ -360,8 +273,16 @@ fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
         "Thème plinth.ash supprimé"
     );
 
-    // 缺失的键自动回退至源语言 Locale::SOURCE（简体中文）。
-    assert_eq!(slot.get("common-save"), "保存");
+    // 外部语言包缺少的键优先使用英语。
+    assert_eq!(slot.get("common-save"), "Save");
+    assert_eq!(trusted!("common-cancel"), "Cancel");
+    assert_eq!(
+        trusted!("settings-theme-removed", id = "plinth.ash"),
+        lookup(Locale::EnUs, "settings-theme-removed", Some(&args))
+    );
+    let invalid = [("wrong.ftl", "common-save = Save { $unexpected }")];
+    assert!(set_external_locale("fr", &invalid).is_err());
+    assert_eq!(locale_rev(), rev1);
 
     // 非法 FTL 不得覆盖当前正在使用的语言包。
     assert!(set_external_locale("fr", &[("bad.ftl", "broken = {")]).is_err());

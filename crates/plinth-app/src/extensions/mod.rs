@@ -2,4 +2,13 @@
 
 pub(crate) mod registry;
 
-pub(crate) use registry::{ExtensionRegistry, Tier};
+pub(crate) use registry::ExtensionRegistry;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use registry::Tier;
+
+/// The desktop binary opts into resources. Only the experimental host can execute commands.
+pub(crate) const AVAILABLE: bool = cfg!(all(
+    feature = "resource-extensions",
+    not(target_arch = "wasm32")
+));
+pub(crate) const RESOURCES_ONLY: bool = !cfg!(feature = "experimental-modules");

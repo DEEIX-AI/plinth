@@ -46,6 +46,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-i18n",
             "plinth-preview",
             "plinth-theme",
+            "plinth-version",
         ],
     ),
     ("plinth-lsp", &[]),

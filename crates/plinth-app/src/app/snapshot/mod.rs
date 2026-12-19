@@ -341,7 +341,7 @@ fn tree_row_center(app: &App, index: usize) -> (f32, f32) {
 }
 
 /// 始终绘制以更新布局和命中区域。仅在指定导出目录时编码诊断图片。
-fn shoot(app: &mut App, name: &str) {
+pub(super) fn shoot(app: &mut App, name: &str) {
     paint(app);
     let Some(dir) = std::env::var_os("PLINTH_SNAPSHOT_DIR").filter(|dir| !dir.is_empty()) else {
         return;
@@ -525,7 +525,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::SyncFolderRename(i) => layout.sync_folders.rows[i].rename,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
-        SettingsPart::ExtensionToggle(_) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_) => {
             app.extensions_layout(layout.body)
                 .parts
                 .iter()
@@ -560,7 +561,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
-fn click_part(app: &mut App, part: SettingsPart) {
+pub(super) fn click_part(app: &mut App, part: SettingsPart) {
     let point = settings_point(app, part);
     click(app, point);
 }

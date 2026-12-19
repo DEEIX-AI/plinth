@@ -10,7 +10,9 @@ homepage.workspace = true
 
 [features]
 # Deferred post-0.1.0 UI modules (extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
-experimental-modules = []
+experimental-modules = ["resource-extensions"]
+# Only the desktop resource manager and offline language packs.
+resource-extensions = []
 
 [dependencies]
 plinth-theme.workspace = true

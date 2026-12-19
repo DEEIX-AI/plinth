@@ -1,6 +1,15 @@
 # Plinth 本地插件
 
-桌面实验构建在同一扩展目录识别 `plinth-extension.toml` 和 `plugin.json`。一个包只放一种清单，安装目录名须与插件 ID 相同。两类包沿用同一份启停状态。桌面端需要在编译时开启 `plinth-app/experimental-modules`，并在设置中启用扩展（`experimental.extensions`）。
+桌面程序默认提供「设置 → 扩展」，总开关（`experimental.extensions`）默认关闭。开启后可手动安装本地 ZIP 或文件夹，也可点击「发现扩展」访问在线目录。选择目录条目只显示预览，安装和更新仍需单独确认。网页预览不提供扩展入口。
+
+桌面程序只启用资源模式。实验构建额外支持本机命令。两种构建都识别 `plinth-extension.toml` 和 `plugin.json`，共用安装目录和启停状态。每个包只能放一种清单，安装目录名须与插件 ID 相同。
+
+| 构建特性 | 可以使用的扩展 | 启用方式 |
+| --- | --- | --- |
+| `plinth-app/resource-extensions` | 主题、文件图标、独立的单语界面包、Markdown 写作片段 | 新发现的资源须逐个启用。通用设置中的「添加语言」会安装并切换。 |
+| `plinth-app/experimental-modules` | 包含上述资源，并保留本文的命令、工具、Git 来源等实验能力 | 沿用原有开关与逐次授权。该特性也开启同步、批量导入等其他实验模块。 |
+
+资源版按整个包判断。即使包内有可用主题，只要还声明命令、额外能力或程序权限，就不会加载其中任何资源。旧 TOML 包的快捷键和数学宏也只在完整实验版启用。资源版不提供 Git 安装入口，支持目录、ZIP、商店和备份恢复。已安装的命令包不会因为原有授权而在资源版执行。开发者命令行仍可检查和管理实验包，桌面端在扫描时重新判断。
 
 ## 从图标包开始
 
@@ -12,10 +21,10 @@ cargo xtask plugin check paper --json
 cargo xtask plugin pack paper paper.zip
 cargo xtask plugin install paper.zip
 cargo xtask plugin list
-cargo run -p plinth --features plinth-app/experimental-modules
+cargo run -p plinth --features plinth-app/resource-extensions
 ```
 
-启用扩展后，在「设置 → 外观 → 文件图标」选择 **Paper**。打开文件树，检查 Markdown 和其他类型的文件，再在扩展页停用示例。找不到主题或匹配项时回退到内置图标。原有系统图标选项仍可单独选择。
+在扩展页启用 `example.paper` 后，在「设置 → 外观 → 文件图标」选择 **Paper**。打开文件树，检查 Markdown 和其他类型的文件，再在扩展页停用示例。找不到主题或匹配项时回退到内置图标。原有系统图标选项仍可单独选择。
 
 ## 清单与兼容性
 
@@ -42,6 +51,7 @@ cargo run -p plinth --features plinth-app/experimental-modules
 | `themes` | 将 Winc JSONC 或 Plinth TOML 主题加入外观选项 |
 | `formatters`、`fixers` | 从命令面板手动格式化或修复当前文档 |
 | `languageServers` | 手动查看光标处的说明、补全候选、文档诊断或执行格式化 |
+| `localizations` | 把 Fluent 界面语言包加入「设置 → 通用 → 显示语言」，仅限 L0 资源包 |
 | `locales/*.json` | 按当前语言查找 `%key%` 格式的插件名称、说明和图标标签 |
 | `commands` | 在命令面板提供支持的本机命令。可在后台处理文本，也可以启动一次性终端 |
 | `menus`、`buttons`、`keybindings` | 将菜单、文档操作按钮、编辑区快捷键绑定到同包的命令或对话框 |
@@ -49,9 +59,86 @@ cargo run -p plinth --features plinth-app/experimental-modules
 | 其余 Winc 贡献 | 语言定义、语法片段等目前仅解析与校验 |
 | 含进程权限的包 | 归入 L1，默认停用。仅允许经用户启用和逐次确认的手动调用。安装、扫描和检查均不会运行包内程序 |
 
-`check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示当前桌面宿主有可以加载的资源或命令，`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
+`check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示完整实验版有可以加载的资源或命令。`resourceIssue` 为 `null` 表示包满足资源版的准入规则，否则给出原因。`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
+
+## 界面语言包
+
+在支持扩展的桌面构建中开启「设置 → 扩展 → 启用扩展」。到「设置 → 通用 → 显示语言」选择「添加 日本語（预览）」等选项，可以离线安装并直接切换。日语、韩语、德语和法语预览包只翻译了部分常用界面。内置简体中文和英文无需安装。macOS 菜单栏的语言切换可能需要重启应用。
+
+也可以从「扩展」安装并启用语言包，再到语言菜单中选择。语言包不能声明进程权限。仅安装来源可信的译文。安装、更新、移除、程序授权和运行的确认框由应用提供文案，启用外部语言包时这些提示使用内置英语。插件名称、版本、来源和参数按实际包显示。
+
+### 编写自己的翻译
+
+每种语言用一个目录保存 UTF-8 的 `.ftl` 文件，目录相对于包根目录。资源版仅接收独立的单语包，完整实验版可在一个包中提供多种语言。用 BCP 47 标签标识语言，用该语言的自称作为 `name`。例如下面的 `plugin.json` 和 `ui/main.ftl` 就能提供一个法语包。
+
+```json
+{
+  "id": "example.fr",
+  "name": "Français",
+  "version": "1.0.0",
+  "winc": ">=0.3.0",
+  "contributes": {
+    "localizations": [
+      { "locale": "fr-FR", "name": "Français", "dir": "ui" }
+    ]
+  }
+}
+```
+
+```ftl
+common-save = Enregistrer
+settings-title = Réglages
+settings-theme-removed = Thème { $id } supprimé
+```
+
+对照[内置英文消息](../../crates/plinth-i18n/locales/en-US/)保留原键名和参数。语言包只需要提供已经翻译的条目。缺失或格式化失败的消息会回退到英文。插件自身的名称、命令和说明继续通过 `locales/<语言标签>.json` 翻译，这些 JSON 文件无法覆盖应用界面。原有 TOML 语言包仍能使用。
+
+```bash
+cargo xtask plugin check crates/plinth-app/language-packs/fr-FR
+cargo xtask plugin pack crates/plinth-app/language-packs/fr-FR french.zip
+```
+
+检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。只供宿主确认框使用的键即使被识别，也不会覆盖确认框。
+
+### 官方包的唯一来源
+
+[公开扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)的 `official/language-<tag>/ui/main.ftl` 是日、韩、德、法四种预览翻译的编辑入口。社区可提交单条翻译建议，或在该仓库向原语言包提 PR。包 ID 保持不变。修改后递增包版本，应用版本仍由根目录 `VERSION` 管理。
+
+应用仓库的 `crates/plinth-app/language-packs/` 保存从同一批官方 ZIP 导入的离线快照。编译和安装内置语言都不访问网络，也无需旁边有公开仓库。请勿在此手工改译文。每个包的 ID、版本、附件名和 SHA-256 保存在 `lock.json`。脚本按目录构建器固定的 ZIP 格式重建摘要。CI 和发版预检都执行离线检查。
+
+### 维护与发布
+
+以下命令从应用仓库运行，`EXT` 指向本地的扩展仓库。翻译基准导出界面分组、中英文 Fluent 原文与变量，排除仅用于宿主可信提示的消息。标记为 `referenceOnly` 的词条须与引用它的消息一起翻译。应用按全部内置消息统计覆盖率，社区按开放消息统计。译者可以在扩展仓库独立运行检查，详见该仓库的 `translations/README.md`。
+
+```sh
+export EXT=../plinth-extensions
+cargo test --locked -p plinth-i18n --lib
+cargo run --locked -p plinth-i18n --example translation-baseline -- "$EXT/translations/baseline.json"
+(
+  cd "$EXT"
+  python3 -m venv .venv
+  .venv/bin/python -m pip install --require-hashes -r translations/requirements.txt
+  .venv/bin/python scripts/translations.py --coverage
+  .venv/bin/python -m unittest discover -s scripts
+  .venv/bin/python scripts/catalog.py
+)
+python3 scripts/language-packs.py sync --dist "$EXT/dist"
+python3 scripts/language-packs.py check --dist "$EXT/dist"
+python3 scripts/language-packs.py check
+python3 -B scripts/test-language-packs.py
+cargo test --locked -p plinth-plugin --lib language_pack
+cargo test --locked -p plinth-app --features resource-extensions --lib app::plugins::resource_tests
+```
+
+1. 基准更新时先比较旧版，核对新增、变更和废弃键。对缺键、复数、长文本和安装提示进行桌面验收，安排母语审校。
+2. `sync` 先核对全部四包的官方来源、版本、身份、文件集合和摘要，再写出离线文件。修改已锁定包要升版。遇到本地改动先检查差异。提交时一并纳入快照与锁文件。
+3. 发版前将已发布的 `index.json` 和其中对应的四个 ZIP 放在同一目录，用 `python3 scripts/language-packs.py check --dist <目录>` 核对。候选目录只验证待发布内容。线上索引由扩展仓库的发布流程更新。保留旧版本 ZIP，禁止原地替换。
+
+「跟随系统」会按系统语言偏好匹配已安装且启用的语言。手动选择的语言按插件 ID 和语言标签保存。关闭或移除该包时恢复内置语言，重新启用同一包后可恢复选择。切换至内置语言会清除外部语言偏好。语言包覆盖使用 Fluent 的界面文案，未接入 Fluent 的内容、系统对话框和发行说明由各自来源决定。
 
 ## Markdown 片段与配色
+
+资源版要求 JSON 清单将片段语言指定为 `markdown` 或 `md`。支持普通文本、编号占位符、`$0`、`$TM_SELECTED_TEXT` 和日期变量 `$CURRENT_YEAR`、`$CURRENT_MONTH`、`$CURRENT_DATE`。不支持路径变量、选项列表和正则变换。检查会进入嵌套默认值。下文完整示例中的其他语法只适用于实验版。
 
 运行 `cargo xtask plugin install docs/examples/plugins/notebook`，在桌面端启用扩展。这个示例不需要启动外部程序。
 
@@ -62,6 +149,8 @@ cargo run -p plinth --features plinth-app/experimental-modules
 - 在外观设置中选择 **Lake**。示例 [lake.json](../examples/plugins/notebook/lake.json) 按 Winc 配色令牌声明界面与语法颜色。支持 `#RGB`、`#RGBA`、`#RRGGBB` 和 `#RRGGBBAA`。基础色采用 Plinth Day 或 Night，其他基底和无法映射的颜色会在检查报告中提示。主题标识由包 ID 与主题相对路径生成，改名、换色或升级版本时保持不变。
 
 ## 格式化、修复与语言服务
+
+本节和本机命令一节需要完整实验版。
 
 ```sh
 cargo xtask plugin install docs/examples/plugins/format-markdown
@@ -110,7 +199,7 @@ Plinth 可以直接预览 `.html`、`.htm` 和 `.xhtml` 的标题、段落、列
 
 本机进程使用当前用户的权限运行，可访问文件和网络。只启用信任的插件和程序。程序名和参数前缀限定宿主可以启动的命令，程序启动后的行为由程序本身决定。
 
-- 桌面端和 `cargo xtask plugin` 共用 `extensions-state.json`。在终端中先用 `cargo xtask plugin list --json` 中查看已安装包的 `localCommands`、`permissions` 和 `grantHash`，再用 `cargo xtask plugin enable ID --grant HASH` 启用。普通 `enable ID` 只能启用无执行权限的包。
+- 桌面端和 `cargo xtask plugin` 共用 `extensions-state.json`。在终端中先用 `cargo xtask plugin list --json` 查看已安装包的 `localCommands`、`permissions` 和 `grantHash`，再用 `cargo xtask plugin enable ID --grant HASH` 启用。普通 `enable ID` 只能启用无执行权限的包。
 - 授权绑定本机平台、安装目录和插件包内容。安装另一份包或修改包后需要重新审阅。确认运行时会显示实际程序路径、参数数组、工作目录和文本用途。尚不支持远端工作区或远端文件。
 - 当前仅支持通过本机 PATH 直接查找的单个程序名，参数通过 `args` 逐项传入。即使清单省略 `shell`，也不拼接 shell 命令行。含 shell 表达式、额外环境变量、保存前置条件或不支持的表单字段的命令不会注册。`runOnSave` 不会触发自动执行。
 - 支持当前文件路径、目录、文件名、文件主名、行号、项目根目录、主机系统和架构变量。支持平台、语言、文件名、扩展名、设置值和无通配符的项目文件条件。只在当前工作区或有路径的文件目录下运行。
@@ -141,6 +230,30 @@ Plinth 可以直接预览 `.html`、`.htm` 和 `.xhtml` 的标题、段落、列
 - 每包最多 32 个图标主题、512 个不同的图标文件和 8192 条映射。每个图标最多 256 KiB，PNG 每边最多 1024 像素。SVG 不支持嵌套图片、脚本、外部对象和 `use`。
 
 ## 安装、更新与恢复
+
+### 在桌面端管理插件
+
+在启用了 `plinth-app/experimental-modules` 的桌面构建中，打开「设置」→「扩展」，开启「启用扩展」。以下操作适用于 `plugin.json` 插件。旧版 `plinth-extension.toml` 扩展仍可通过「打开文件夹」放入文件，再点「重新加载」。
+
+1. 点「安装扩展…」，选择 ZIP、扩展文件夹或 HTTPS Git 仓库。文件夹或仓库根目录须有 `plugin.json`。Git 需要本机已安装 Git，地址中不能带凭据。
+2. 确认前核对名称、ID、版本、来源和权限。Git 来源还会显示提交号。取消会丢弃暂存副本。安装不会启动插件程序。
+3. 资源插件可以直接提供图标、配色或片段，之前停用过的插件会保留停用状态。带本机命令的插件默认停用。点「权限」查看申请的权限和命令，开启时单独授权，运行前仍需确认。关掉该插件会撤销授权。
+4. 点击已安装扩展的名称展开详情，点「更新…」重新选择相同 ID 的包，核对新旧版本。更新和移除会保留本机备份。点「恢复备份…」可恢复该 ID 最近的一份备份。移除后仍可在扩展页找到对应条目。更换或恢复命令插件后须重新授权。
+
+确认期间，如果已安装版本或暂存内容发生变化，操作会停止。重新加载后再选包。本地安装不记录 Git 仓库地址。备份保留在本机扩展目录的隐藏子目录中，会占用磁盘空间。
+
+### 扩展商店与发布
+
+Plinth 的用户界面统一使用「扩展」（Extensions）。主题、图标、语言包、写作辅助和工具可作为同一扩展提供的不同能力。清单、命令和社区话题沿用 `plugin.json`、`cargo xtask plugin` 和 `plinth-plugin`。
+
+- 「已安装」和「扩展商店」共用搜索框。用 ⌘F（Windows 和 Linux 上用 Ctrl+F）聚焦，输入只在本机筛选。点击「已安装」可折叠或展开列表，搜索时会临时显示匹配项。商店分类只筛选商店列表，已经安装的扩展在上方管理。
+- 点击商店列表中的名称或说明，在弹窗中查看版本、来源仓库和扩展 ID。关闭弹窗会保留筛选条件和滚动位置。可以在列表或弹窗中点击安装或更新。四个官方语言包用应用随附的菜单文案与当前界面对照，在线版本的实际译文可能不同。主题可以通过目录中的 `themePreview` 提供六个 RGB 色样。预览不会下载扩展包、加载远程说明或切换当前语言与主题。
+- 已安装扩展的开关独立于详情，点名称可查看权限、显示所在文件夹、更新、恢复和移除。已授权的命令扩展若声明设置，可直接点开关旁的齿轮逐项修改，确认后统一保存。此流程不会运行命令。
+- 点击「发现扩展」「可用更新」或从外观、语言菜单进入特定分类时，桌面端才访问 [GitHub 目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。只发送目录请求，不上传本地扩展清单和搜索词。在同一窗口中，成功获取的索引复用 24 小时，点击「刷新」可立即重新获取。刷新失败会保留已有目录，仍可管理本地扩展。
+- 更新按扩展 ID 和语义化版本比较。下载仅限索引中指定的 GitHub Release。桌面端验证 ZIP 的 SHA-256、最低 Plinth 版本、ID、版本和权限声明，再复用本地安装的解包、确认和备份流程。摘要校验用于识别被替换的文件，仍应核对发布者和申请的权限。更新不会自动安装。
+- 官方资源包由 [DEEIX-AI/plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions) 发布。第三方作者按[收录说明](https://github.com/DEEIX-AI/plinth-extensions/blob/main/CONTRIBUTING.md)发布自己的 ZIP，再向目录提交登记文件。添加 GitHub 话题可帮助搜索，不会自动上架。网站将主题单独展示，仍复用相同的 ID、版本和发行包。
+
+### 使用命令行管理插件
 
 `plugin install SOURCE` 支持本地目录、ZIP 和无内嵌凭据的 HTTPS Git 仓库。Git 读取仓库根目录的插件，输出包含提交号。ZIP 可多包一层目录。本地打包会包含目录中非隐藏的普通文件，发布前请检查目录内容。包总大小上限为 20 MiB，最多 4096 个目录和文件，不允许符号链接。
 

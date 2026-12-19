@@ -32,6 +32,8 @@ pub(crate) use catalog::{
 };
 pub use controls::*;
 pub use fonts::{FontPanel, FontSubpageLayout};
+#[cfg(not(target_arch = "wasm32"))]
+pub use geometry::PluginAction;
 pub(crate) use geometry::SettingsMeasure;
 #[allow(unused_imports)]
 pub use geometry::{

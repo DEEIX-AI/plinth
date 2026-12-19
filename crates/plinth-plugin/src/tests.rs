@@ -489,3 +489,363 @@ fn only_supported_manual_tools_are_exposed_after_review() {
         }
     }
 }
+
+#[test]
+fn staged_install_cancellation_replacement_and_recovery_are_isolated() {
+    use plugin::{Change, backups};
+    let temp = scratch("review-package");
+    let root = temp.join("extensions");
+    let source = temp.join("package");
+    let id = "paper.icons";
+    example(&source);
+    let prepared = Change::stage(&root, &source, None).unwrap();
+    assert_eq!(prepared.preview().to.as_deref(), Some("1.0.0"));
+    assert!(!root.join(id).exists());
+    drop(prepared);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    let prepared = Change::stage(&root, &source, None).unwrap();
+    let manifest = source.join("plugin.json");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("1.0.0", "2.0.0"),
+    )
+    .unwrap();
+    prepared.apply().unwrap();
+    let version = || plugin::inspect(&root.join(id)).unwrap().manifest.version;
+    assert_eq!(version(), "1.0.0");
+    assert!(Change::stage(&root, &source, None).is_err());
+    assert!(Change::stage(&root, &source, Some("other.id")).is_err());
+    let change = Change::stage(&root, &source, Some(id)).unwrap();
+    assert_eq!(change.preview().from.as_deref(), Some("1.0.0"));
+    assert_eq!(change.preview().to.as_deref(), Some("2.0.0"));
+    change.apply().unwrap();
+    assert_eq!(version(), "2.0.0");
+    let backup = backups(&root).pop().unwrap();
+    Change::stage(&root, &backup.path, Some(id))
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(version(), "1.0.0");
+    let removed = Change::removal(&root, id)
+        .unwrap()
+        .apply()
+        .unwrap()
+        .unwrap();
+    assert!(!root.join(id).exists());
+    let known = backups(&root);
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].path, removed);
+    Change::stage(&root, &known[0].path, None)
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(version(), "1.0.0");
+}
+
+#[test]
+fn reviewed_packages_reject_stale_updates_and_modified_staging() {
+    use plugin::Change;
+    let temp = scratch("stale-package");
+    let root = temp.join("extensions");
+    let source = temp.join("source");
+    example(&source);
+    let id = "paper.icons";
+    let install = Change::stage(&root, &source, None).unwrap();
+    let stage = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    fs::write(stage.join("new.txt"), "changed").unwrap();
+    assert!(install.apply().is_err());
+    assert!(!root.join(id).exists());
+    plugin::install(&source, &root).unwrap();
+    let replace = Change::stage(&root, &source, Some(id)).unwrap();
+    let remove = Change::removal(&root, id).unwrap();
+    fs::write(root.join(id).join("new.txt"), "new").unwrap();
+    assert!(replace.apply().is_err());
+    assert!(remove.apply().is_err());
+    assert!(plugin::backups(&root).is_empty());
+    assert!(root.join(id).exists());
+}
+
+#[test]
+fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
+    use plugin::Change;
+    let temp = scratch("package-review-lock");
+    let root = temp.join("extensions");
+    let source = temp.join("example");
+    example(&source);
+    let id = "paper.icons";
+    let pending = Change::stage(&root, &source, None).unwrap();
+    let lock =
+        plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+            .unwrap()
+            .unwrap();
+    assert!(pending.apply().is_err());
+    assert!(plugin::install(&source, &root).is_err());
+    drop(lock);
+    plugin::install(&source, &root).unwrap();
+    let lock =
+        plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+            .unwrap()
+            .unwrap();
+    assert!(Change::removal(&root, id).is_err());
+    assert!(plugin::remove(id, &root).is_err());
+    assert!(plugin::update(id, &source, &root).is_err());
+    drop(lock);
+    fs::write(source.join("plugin.json"), r#"{"id":"paper.icons","name":"Paper","version":"2.0.0","winc":">=0.3.0","contributes":{}}"#).unwrap();
+    assert!(Change::stage(&root, &source, Some(id)).is_err());
+    assert_eq!(
+        plugin::inspect(&root.join(id)).unwrap().manifest.version,
+        "1.0.0"
+    );
+    assert!(plugin::backups(&root).is_empty());
+}
+
+#[test]
+fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
+    let dir = scratch("languages");
+    let root = dir.join("extensions");
+    let mut total = None;
+    for tag in ["ja-JP", "ko-KR", "de-DE", "fr-FR"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plinth-app/language-packs")
+            .join(tag);
+        let path = dir.join(format!("{tag}.zip"));
+        fs::write(&path, plugin::pack(&source).unwrap()).unwrap();
+        let pkg = plugin::install(&path, &root).unwrap();
+        assert_eq!(pkg.tier(), Tier::L0);
+        pkg.check_resources().unwrap();
+        assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
+        let (lang, coverage) = &pkg.localizations[0];
+        assert_eq!(lang.locale, tag);
+        assert!(coverage.translated >= 832 && coverage.translated <= coverage.total);
+        assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
+        assert!(coverage.unknown.is_empty());
+    }
+}
+
+#[test]
+fn invalid_language_updates_keep_original_and_cannot_run_code() {
+    let dir = scratch("invalid-languages");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    fs::create_dir_all(source.join("ui")).unwrap();
+    let manifest = r#"{"id":"example.french","name":"Français","version":"1.0.0","winc":">=0.3.0","contributes":{"localizations":[{"locale":"fr-fr","name":"Français","dir":"ui"}]}}"#;
+    let save = |m: &str| fs::write(source.join("plugin.json"), m).unwrap();
+    save(manifest);
+    let set = |content: &str| fs::write(source.join("ui/file.ftl"), content).unwrap();
+    set("common-save = Enregistrer");
+    let pkg = plugin::install(&source, &root).unwrap();
+    assert_eq!(pkg.localizations[0].0.locale, "fr-FR");
+    for bad in [
+        "broken = {",
+        "common-save = A\ncommon-save = B",
+        "settings-theme-removed = Pas de paramètre",
+        "common-save = { $secret }",
+        "unknown-key = no",
+    ] {
+        set(bad);
+        assert!(
+            plugin::update("example.french", &source, &root).is_err(),
+            "{bad}"
+        );
+    }
+    set("common-save = A");
+    for bad in [
+        manifest.replace("fr-fr", "!!!"),
+        manifest.replace(r#""ui""#, r#""../ui""#),
+        manifest.replace(
+            r#""contributes""#,
+            r#""permissions":[{"kind":"process","command":"git"}],"contributes""#,
+        ),
+        manifest.replace(
+            r#""dir":"ui"}"#,
+            r#""dir":"ui"},{"locale":"fr-FR","name":"Test","dir":"ui"}"#,
+        ),
+    ] {
+        save(&bad);
+        assert!(plugin::inspect(&source).is_err(), "{bad}");
+    }
+    assert!(plugin::backups(&root).is_empty());
+    assert_eq!(
+        fs::read_to_string(root.join("example.french/ui/file.ftl")).unwrap(),
+        "common-save = Enregistrer"
+    );
+}
+
+fn catalog_fixture(version: &str) -> (serde_json::Value, Vec<u8>) {
+    let folder = scratch(&format!("catalog-source-{version}"));
+    let json = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":version,"winc":">=0.3.0",
+        "contributes":{"snippets":[{"language":"markdown","path":"notes.json"}]}
+    });
+    fs::write(folder.join("plugin.json"), json.to_string()).unwrap();
+    fs::write(
+        folder.join("notes.json"),
+        r#"{"Notes":{"prefix":"notes","body":"My Notes"}}"#,
+    )
+    .unwrap();
+    let data = plugin::pack(&folder).unwrap();
+    let entry = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":version,"minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":plinth_ext::sha256_hex(&data),"categories":["writing"],"permissions":[],
+        "summary":{"en":"Notes","zh":"笔记"}
+    });
+    (entry, data)
+}
+
+fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Release>, String> {
+    crate::catalog::parse(
+        &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":entries})).unwrap(),
+    )
+}
+
+#[test]
+fn catalog_accepts_only_complete_rgb_swatches_without_loading_preview_assets() {
+    let (mut entry, _) = catalog_fixture("1.0.0");
+    entry["categories"] = serde_json::json!(["themes"]);
+    entry["themePreview"] = serde_json::json!({
+        "frame":"#000001", "card":"#123456", "text":"#AbCdEF",
+        "textMuted":"#778899", "accent":"#ffee11", "selection":"#ff0000"
+    });
+    let colors = |item| parse_catalog(&[item]).unwrap()[0].theme_colors();
+    assert_eq!(
+        colors(entry.clone()),
+        Some([1, 0x123456, 0xabcdef, 0x778899, 0xffee11, 0xff0000])
+    );
+    for invalid in [
+        "#fff".into(),
+        "https://example.com/image.png".into(),
+        serde_json::Value::Null,
+    ] {
+        entry["themePreview"]["card"] = invalid;
+        assert_eq!(colors(entry.clone()), None);
+    }
+}
+
+#[test]
+fn catalog_rejects_spoofed_sources_and_duplicate_ids() {
+    let (item, _) = catalog_fixture("1.1.0");
+    assert!(parse_catalog(&[item.clone(), item.clone()]).is_err());
+    for (key, value) in [
+        ("repository", "writer/ink@invalid"),
+        ("asset", "../bad.zip"),
+        ("tag", "../../ref"),
+        ("id", "plinth.ink"),
+        ("sha256", "bad"),
+        ("minPlinth", "v1"),
+    ] {
+        let mut malformed = item.clone();
+        malformed[key] = value.into();
+        assert!(parse_catalog(&[malformed]).is_err(), "{key}");
+    }
+    assert!(crate::catalog::parse(br#"{"schema":2,"extensions":[]}"#).is_err());
+}
+
+#[test]
+fn catalog_stages_only_matching_newer_releases_and_leaves_cancelled_changes_uninstalled() {
+    let root = scratch("catalog-install");
+    let (entry, zip) = catalog_fixture("1.2.0");
+    for (key, bad) in [
+        ("id", "writer.paper".into()),
+        ("version", "2.0.0".into()),
+        ("permissions", serde_json::json!([{"kind":"process"}])),
+        ("minPlinth", "999.0.0".into()),
+    ] {
+        let mut changed = entry.clone();
+        changed[key] = bad;
+        let release = parse_catalog(&[changed]).unwrap().remove(0);
+        assert!(release.stage(&root, &zip, None).is_err(), "{key}");
+    }
+    let release = parse_catalog(&[entry]).unwrap().remove(0);
+    assert!(release.stage(&root, &zip[1..], None).is_err());
+    drop(release.stage(&root, &zip, None).unwrap());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    release.stage(&root, &zip, None).unwrap().apply().unwrap();
+    assert!(release.stage(&root, &zip, Some("1.2.0")).is_err());
+    let (next, data) = catalog_fixture("1.10.0");
+    let update = parse_catalog(&[next]).unwrap().remove(0);
+    assert!(update.stage(&root, &data, Some("1.1.0")).is_err());
+    update
+        .stage(&root, &data, Some("1.2.0"))
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(
+        plugin::inspect(&root.join("writer.ink"))
+            .unwrap()
+            .manifest
+            .version,
+        "1.10.0"
+    );
+}
+
+#[test]
+fn scans_once_and_resolves_icon_labels_without_reading_the_package_again() {
+    let root = scratch("locale-scan");
+    example(&root);
+    fs::write(root.join("locales/fr-FR.json"), r#"{"title":"Encre"}"#).unwrap();
+    let scanned = plugin::scan(&root).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let package = scanned.resolve("fr-FR");
+    assert_eq!(package.manifest.name, "Encre");
+    assert_eq!(package.icons[0].label, "Encre");
+}
+
+#[test]
+fn resource_policy_uses_raw_declarations_and_nested_snippet_variables() {
+    let dir = scratch("resource-policy");
+    let root = scratch("review");
+    let path = dir.join("plugin.json");
+    let mut manifest = serde_json::json!({
+        "id":"paper.letters","name":"Writing","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{"snippets":[{"language":"markdown","path":"pieces.json"}]}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let pieces = dir.join("pieces.json");
+    let write = |body: &str| {
+        fs::write(
+            &pieces,
+            serde_json::json!({
+                "Title":{"prefix":"title","body":body}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    write("$CURRENT_YEAR ${TM_SELECTED_TEXT:${1:Title}}$0");
+    plugin::inspect(&dir).unwrap().check_resources().unwrap();
+    plugin::Change::stage(&root, &dir, None)
+        .unwrap()
+        .check_resources()
+        .unwrap();
+    write("${1:${TM_SELECTED_TEXT:$TM_FILEPATH}}");
+    let package = plugin::inspect(&dir).unwrap();
+    assert!(package.can_activate());
+    assert!(package.check_resources().is_err());
+    assert!(
+        plugin::Change::stage(&root, &dir, None)
+            .unwrap()
+            .check_resources()
+            .is_err()
+    );
+    assert!(!root.join("paper.letters").exists());
+    write("$0");
+    manifest["contributes"]["commands"] = serde_json::json!([]);
+    fs::write(&path, manifest.to_string()).unwrap();
+    let mixed = plugin::inspect(&dir).unwrap();
+    assert!(mixed.has_assets());
+    assert!(mixed.check_resources().unwrap_err().contains("commands"));
+    manifest["contributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("commands");
+    manifest["contributes"]["newCapability"] = serde_json::json!([]);
+    fs::write(&path, manifest.to_string()).unwrap();
+    assert!(
+        plugin::inspect(&dir)
+            .and_then(|p| p.check_resources())
+            .is_err()
+    );
+}

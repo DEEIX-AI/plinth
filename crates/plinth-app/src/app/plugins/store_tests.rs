@@ -1,0 +1,193 @@
+//! The release and experimental hosts must share catalog interaction and consent behavior.
+use super::*;
+use crate::app::lifecycle::alert::AlertPart;
+use crate::app::snapshot::{blank_app, click, paint, sample_folder, shoot};
+use plinth_config::files::extensions_dir;
+use std::fs;
+use winit::keyboard::{Key, NamedKey};
+
+pub(super) const FORMAT: &str = r#"{
+  "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
+  "permissions":[{"kind":"process","command":"tr","args":["a-z","A-Z"]}],
+  "contributes":{"commands":[{"id":"uppercase","title":"Uppercase","command":"tr",
+    "args":["a-z","A-Z"],"in":"background","shell":false,"stdin":"selection",
+    "output":"replaceSelection","when":{"extensions":["txt"]}}]}}"#;
+
+pub(super) fn approve(app: &mut App) {
+    press_first_action(app);
+    assert!(app.overlays.alert.is_none());
+}
+
+pub(super) fn press_first_action(app: &mut App) {
+    paint(app);
+    let rect = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&AlertPart::Button(1))
+        .unwrap();
+    click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+}
+
+pub(super) fn manager(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let root = extensions_dir().unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let mut app = blank_app(false);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.config.experimental_extensions = Some(true);
+    app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
+    app.settings.motion = None;
+    app.sync_extensions();
+    paint(&mut app);
+    (app, root)
+}
+
+pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
+    paint(app);
+    let view = app.extensions_layout(app.settings_layout().body);
+    let r = view
+        .parts
+        .iter()
+        .find(|(_, p)| *p == crate::layout::SettingsPart::Plugin(action))
+        .expect("available plugin action")
+        .0;
+    assert!(
+        view.body.contains(r.x + r.w / 2., r.y + r.h / 2.),
+        "{action:?} {r:?} {:?}",
+        view.body
+    );
+    click(app, (r.x + r.w / 2., r.y + r.h / 2.));
+}
+
+#[test]
+fn catalog_filters_locally_and_restores_installed_view_on_error() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, _) = manager("extension-catalog-filters");
+    let item = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["writing","icons"],"permissions":[],
+        "summary":{"en":"Notes","zh":"笔记"}
+    });
+    app.finish_catalog(Err("offline".into()));
+    assert_eq!(app.extension_browser().view, Installed);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":[item]})).unwrap(),
+    ));
+    manage_click(&mut app, Browse(All));
+    let count = |app: &App| {
+        app.extensions_layout(plinth_render::Rect::new(0., 0., 640., 920.))
+            .items
+            .len()
+            - 1
+    };
+    assert_eq!(count(&app), 1);
+    app.manage_plugin(Browse(Themes));
+    assert_eq!(count(&app), 0);
+    app.manage_plugin(Browse(Icons));
+    assert_eq!(count(&app), 1);
+    manage_click(&mut app, Search);
+    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
+    app.settings.extension_query.set_text("none");
+    assert_eq!(count(&app), 0);
+    manage_click(&mut app, ClearSearch);
+    assert_eq!(app.settings.extension_query.text(), "");
+    app.settings.extension_query.set_text(" WRITER ");
+    assert_eq!(count(&app), 1);
+    app.manage_plugin(Browse(Updates));
+    assert_eq!(count(&app), 0);
+    app.open_catalog_category(Writing);
+    assert_eq!(count(&app), 1);
+    for (rect, _) in app
+        .extensions_layout(plinth_render::Rect::new(0., 0., 320., 1200.))
+        .parts
+    {
+        assert!(rect.x >= 0. && rect.right() <= 320.);
+    }
+    app.set_experimental_extensions(false);
+    assert!(app.extension_browser().releases.is_empty());
+}
+
+#[test]
+#[ignore = "requires access to the published GitHub catalog"]
+fn published_catalog_installs_official_resources_only_after_confirmation() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("extension-catalog-live");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(806., 910., 2.);
+    app.relayout();
+    manage_click(&mut app, Browse(All));
+    assert_eq!(
+        app.extension_browser().view,
+        All,
+        "{:?}",
+        app.overlays.alert.as_ref().map(|a| &a.detail)
+    );
+    let ids: Vec<_> = app
+        .extension_browser()
+        .releases
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.official && !r.needs_process() && r.compatible())
+        .map(|(i, r)| (i, r.id.clone()))
+        .collect();
+    assert!(!ids.is_empty());
+    shoot(&mut app, "extension-catalog");
+    for (i, id) in ids {
+        app.manage_plugin(Preview(i));
+        assert!(app.overlays.form_dialog.is_some());
+        assert!(!root.join(&id).exists());
+        paint(&mut app);
+        let confirm = app.dialog_layout().confirm;
+        click(
+            &mut app,
+            (confirm.x + confirm.w / 2., confirm.y + confirm.h / 2.),
+        );
+        assert!(app.overlays.form_dialog.is_none());
+        assert!(!root.join(&id).exists());
+        let detail = &app.overlays.alert.as_ref().unwrap().detail;
+        assert!(detail.contains(&id), "{id} review failed: {detail}");
+        app.alert_key(&Key::Named(NamedKey::Escape), false);
+        assert!(!root.join(&id).exists());
+        app.manage_plugin(Download(i));
+        let alert = app
+            .overlays
+            .alert
+            .as_ref()
+            .expect("expected install confirmation");
+        assert!(
+            alert.detail.contains(&id),
+            "{id} on retry: {}",
+            alert.detail
+        );
+        approve(&mut app);
+        assert!(root.join(&id).join("plugin.json").is_file());
+        assert!(
+            app.extensions
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.is_valid())
+        );
+    }
+    app.clear_flash();
+    shoot(&mut app, "extension-installed");
+    app.manage_plugin(Browse(Updates));
+    let layout = app.extensions_layout(app.settings_layout().body);
+    assert_eq!(layout.items.len(), 1 + app.extensions.entries.len());
+    assert!(
+        !layout
+            .buttons
+            .iter()
+            .any(|b| matches!(b.part, crate::layout::SettingsPart::Plugin(Download(_))))
+    );
+}

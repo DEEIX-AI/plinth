@@ -11,13 +11,14 @@ use std::collections::BTreeMap;
 use plinth_i18n::t;
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
 
 impl App {
-    /// 是否启用本地扩展与插件体系（`v0.1.0` 默认构建未开启 `experimental-modules` 时一律关闭）。
+    /// 桌面版需同时开启构建能力与用户开关。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        cfg!(feature = "experimental-modules") && self.config.experimental_extensions == Some(true)
+        crate::extensions::AVAILABLE && self.config.experimental_extensions == Some(true)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
@@ -26,12 +27,15 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         self.reset_plugin_runs();
         if !self.extensions_enabled() {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.reset_catalog();
             self.extensions.deactivate();
             #[cfg(not(target_arch = "wasm32"))]
             self.close_revoked_plugin_tabs();
             self.themes.set_extension_themes(Vec::new());
             self.apply_theme(self.theme_choice);
             plinth_i18n::clear_external_locale();
+            crate::refresh_cjk_language();
             self.reinstall_keymap();
             plinth_preview::markdown::math::set_macros(BTreeMap::new());
             self.preview.markdown.invalidate_math_caches();
@@ -42,27 +46,19 @@ impl App {
 
         #[cfg(not(target_arch = "wasm32"))]
         self.extensions.ensure_watcher(self.link.proxy.as_ref());
-        self.extensions.reload();
+        if let Err(error) = self
+            .extensions
+            .reload(self.config.language.unwrap_or_default())
+        {
+            self.notify(NoticeKind::Error, error);
+        }
+        crate::refresh_cjk_language();
         #[cfg(not(target_arch = "wasm32"))]
         self.close_revoked_plugin_tabs();
 
         self.themes
             .set_extension_themes(self.extensions.themes.clone());
         self.apply_theme(self.theme_choice);
-
-        let locale_applied = if let Some((_, loc)) = self.extensions.active_localization() {
-            let refs: Vec<(&str, &str)> = loc
-                .sources
-                .iter()
-                .map(|(name, text)| (name.as_str(), text.as_str()))
-                .collect();
-            plinth_i18n::set_external_locale(&loc.locale, &refs).is_ok()
-        } else {
-            false
-        };
-        if !locale_applied {
-            plinth_i18n::clear_external_locale();
-        }
 
         self.reinstall_keymap();
         plinth_preview::markdown::math::set_macros(self.extensions.tex_macros.clone());
@@ -79,7 +75,7 @@ impl App {
         }
     }
 
-    pub(super) fn edit_extension_state(
+    pub(in crate::app) fn edit_extension_state(
         &mut self,
         edit: impl FnOnce(&mut plinth_ext::ExtensionsState),
     ) -> bool {
@@ -97,6 +93,7 @@ impl App {
     }
 
     /// 切换第 `index` 个扩展的启用状态，带命令的插件单独审阅。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn toggle_extension(&mut self, index: usize) {
         let Some(entry) = self.extensions.entries.get(index) else {
             return;
@@ -135,26 +132,20 @@ impl App {
 
     /// 激活第 `index` 个扩展界面语言包。
     pub(in crate::app) fn set_external_locale(&mut self, index: usize) {
-        let Some(loc) = self.extensions.localizations.get(index).cloned() else {
+        if !self.extensions_enabled() {
+            return;
+        }
+        // Registered languages have already passed the same checks used on activation.
+        let Some(key) = self
+            .extensions
+            .localizations
+            .get(index)
+            .map(|loc| loc.key.clone())
+        else {
             return;
         };
-        let refs: Vec<(&str, &str)> = loc
-            .sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect();
-        match plinth_i18n::set_external_locale(&loc.locale, &refs) {
-            Ok(()) => {
-                if !self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
-                    return;
-                }
-                let _ = self.apply_fonts();
-                self.settings_search_changed();
-                self.request_redraw();
-            }
-            Err(error) => {
-                self.notify(NoticeKind::Error, error);
-            }
+        if self.edit_extension_state(|state| state.active_locale = Some(key)) {
+            self.sync_extensions();
         }
     }
 

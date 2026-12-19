@@ -238,6 +238,7 @@ impl App {
             // 设置浮层打开时已在上方处理，不会执行到这里。
             Focus::Setting
             | Focus::Settings
+            | Focus::ExtensionSearch
             | Focus::KeySearch
             | Focus::SettingsSearch
             | Focus::FontSearch
@@ -648,6 +649,40 @@ impl App {
             return;
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if cmd
+            && base == "f"
+            && matches!(self.focus, Focus::Settings | Focus::ExtensionSearch)
+            && self.settings.selected.page() == Some(crate::layout::SettingsPage::Extensions)
+            && !self.settings_searching()
+            && self.extensions_enabled()
+            && !self.plugin_transfer_active()
+        {
+            self.settings.scroll = 0.;
+            self.focus = Focus::ExtensionSearch;
+            self.settings.extension_query.select_all();
+            self.reset_blink();
+            self.request_redraw();
+            return;
+        }
+        if self.focus == Focus::ExtensionSearch {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape)
+                    if !self.settings.extension_query.text().is_empty() =>
+                {
+                    self.settings.extension_query.set_text("");
+                    self.settings.scroll = 0.;
+                    self.request_redraw();
+                }
+                Key::Named(NamedKey::Escape | NamedKey::Enter) => {
+                    self.focus = Focus::Settings;
+                    self.request_redraw();
+                }
+                _ if cmd && base == "v" => self.paste(),
+                _ => self.on_key_field(event, base, cmd),
+            }
+            return;
+        }
         if self.focus == Focus::KeySearch {
             self.on_key_search_keys(event, base, cmd);
             return;

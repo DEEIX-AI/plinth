@@ -82,6 +82,7 @@ pub struct SettingsState {
     pub hover: Option<SettingsPart>,
     /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
+    pub extension_query: TextField,
     /// 快捷键页的搜索框：按命令名或按键搜索。
     pub keys_query: TextField,
     /// 是否正在录制按键：按下的键写入搜索框，不执行。
@@ -243,6 +244,7 @@ impl App {
             self.focus,
             Focus::Settings
                 | Focus::Setting
+                | Focus::ExtensionSearch
                 | Focus::KeySearch
                 | Focus::SettingsSearch
                 | Focus::FontSearch

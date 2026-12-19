@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use plinth_cpui::widgets::{
     Button, ButtonVariant, Disableable, IconButton, Select, Stepper, Switch, paint_badge,
-    paint_card_surface, paint_inset_surface, paint_search_chrome, paint_segmented,
+    paint_card_surface, paint_search_chrome, paint_segmented,
 };
 use plinth_cpui::{ButtonVariants, FrameInput, InputModality, Widget, render_with_input};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect};
@@ -176,17 +176,6 @@ pub(super) fn nav_icon_color(p: &Palette, current: bool) -> Color {
 /// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线。
 pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
     paint_card_surface(frame, p.cpui_theme(), rect, clip);
-}
-
-/// 绘制卡片内部嵌入底面（如开关组与命令块），呈现柔和紧凑的内嵌层次。
-pub(super) fn inset_surface(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    rect: Rect,
-    radius: f32,
-    clip: Rect,
-) {
-    paint_inset_surface(frame, p.cpui_theme(), rect, radius, clip);
 }
 
 /// 在 `clip` 内构建设置区输入快照，当指针落在浮层 `occluder`（如悬浮拾色器）内时屏蔽底层交互。

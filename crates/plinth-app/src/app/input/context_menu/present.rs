@@ -460,10 +460,19 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
-            MenuTarget::FileIconThemes => (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
-                + self.icon_pack_count())
-                .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true))
-                .collect(),
+            MenuTarget::FileIconThemes => {
+                let entries = (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
+                    + self.icon_pack_count())
+                    .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true));
+                #[cfg(not(target_arch = "wasm32"))]
+                let entries = entries.chain(self.extensions_enabled().then(|| {
+                    MenuEntry::Item(
+                        MenuCommand::MoreExtensions(crate::app::CatalogView::Icons),
+                        !self.plugin_transfer_active(),
+                    )
+                }));
+                entries.collect()
+            }
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
@@ -503,6 +512,27 @@ impl App {
                         .extend((0..self.extensions.localizations.len()).map(|i| {
                             MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)
                         }));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let mut available = (0..crate::app::plugins::languages::AVAILABLE.len())
+                        .filter(|&i| self.language_available(i))
+                        .peekable();
+                    if available.peek().is_some() {
+                        entries.push(MenuEntry::Separator);
+                        let ready = !self.plugin_transfer_active();
+                        entries.extend(
+                            available
+                                .map(|i| MenuEntry::Item(MenuCommand::InstallLanguage(i), ready)),
+                        );
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.extensions_enabled() {
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::MoreExtensions(crate::app::CatalogView::Languages),
+                        !self.plugin_transfer_active(),
+                    ));
                 }
                 entries
             }

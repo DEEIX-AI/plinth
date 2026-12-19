@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "repository": "DEEIX-AI/plinth-extensions",
+  "packs": {
+    "ja-JP": {
+      "id": "plinth.locale-ja-jp",
+      "version": "0.2.2",
+      "asset": "plinth.locale-ja-jp-v0.2.2.zip",
+      "sha256": "a8118fb693a87f54e2a4784132177a1ada9f103a402a2e660d6d12a4b76cdfda"
+    },
+    "ko-KR": {
+      "id": "plinth.locale-ko-kr",
+      "version": "0.2.2",
+      "asset": "plinth.locale-ko-kr-v0.2.2.zip",
+      "sha256": "87df5022b1b5d07d42322f0898e5f1420422c562f7d9aae8be50210e5396ffd5"
+    },
+    "de-DE": {
+      "id": "plinth.locale-de-de",
+      "version": "0.2.2",
+      "asset": "plinth.locale-de-de-v0.2.2.zip",
+      "sha256": "de0ae02a357c3ffb22bffe5961148d077eadccb82e4366f416fcf267d3b2609c"
+    },
+    "fr-FR": {
+      "id": "plinth.locale-fr-fr",
+      "version": "0.2.2",
+      "asset": "plinth.locale-fr-fr-v0.2.2.zip",
+      "sha256": "c11df2afe6a7ee443b72501c5f6c84c620caa1f025f4393a3c3880e12ef6a575"
+    }
+  }
+}

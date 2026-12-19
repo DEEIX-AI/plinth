@@ -243,6 +243,20 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "localizations": {
+          "description": "Plinth UI translations in Fluent files. Requires a resource-only package.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["locale", "name", "dir"],
+            "properties": {
+              "locale": { "type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "dir": { "type": "string", "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\:]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\:]+)*$" }
+            }
+          }
+        },
         "iconThemes": {
           "description": "Plinth file icon themes relative to the plugin folder.",
           "type": "array",

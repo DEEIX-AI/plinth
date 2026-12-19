@@ -48,11 +48,37 @@ pub struct DialogLayout {
     pub cancel: Rect,
     /// 主按钮。
     pub confirm: Rect,
+    /// Wrapped text for a read-only dialog.
+    pub(crate) body_lines: Vec<String>,
 }
 
 impl DialogLayout {
     /// 计算表单对话框的几何：`values` 是只读信息的行数，`inputs` 是输入框的个数（最多 3 个）。
     pub fn question(window: Rect, values: usize, inputs: usize) -> Self {
+        Self::form(window, values, inputs, 0.)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reading(
+        window: Rect,
+        text: &str,
+        extra: f32,
+        mut measure: impl FnMut(&str) -> f32,
+    ) -> Self {
+        let width = (QUESTION_W.min(window.w - 2. * SETTINGS_MARGIN) - 2. * SETTINGS_PAD).max(1.);
+        let body_lines: Vec<_> = text
+            .lines()
+            .flat_map(|line| wrap_text(line, width, &mut measure))
+            .map(str::to_owned)
+            .collect();
+        let room = (window.h - SETTINGS_HEADER - SETTINGS_PAD - SETTINGS_CONTROL_H - 32.).max(0.);
+        let height = (extra + body_lines.len() as f32 * SETTINGS_DESC_LINE).min(room);
+        let mut layout = Self::form(window, 0, 0, height);
+        layout.body_lines = body_lines;
+        layout
+    }
+
+    fn form(window: Rect, values: usize, inputs: usize, body_height: f32) -> Self {
         let w = QUESTION_W.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
         let inner = (w - SETTINGS_PAD * 2.0).max(0.0);
         let x = SETTINGS_PAD;
@@ -65,7 +91,7 @@ impl DialogLayout {
             BUTTON,
             BUTTON,
         );
-        let mut y = header.bottom() + 4.0;
+        let mut y = header.bottom() + 4.0 + body_height;
         let mut labels = Vec::new();
         let mut row = |y: &mut f32| {
             labels.push(Rect::new(x, *y, QUESTION_LABEL_W, DIALOG_FIELD_H));
@@ -107,6 +133,7 @@ impl DialogLayout {
             branch: field(0),
             cancel: at(cancel),
             confirm: at(confirm),
+            body_lines: Vec::new(),
         }
     }
 

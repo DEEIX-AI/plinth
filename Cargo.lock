@@ -2212,6 +2212,7 @@ version = "0.0.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
+ "serde_json",
  "sys-locale",
  "unic-langid",
 ]
@@ -2260,7 +2261,9 @@ dependencies = [
  "plinth-i18n",
  "plinth-preview",
  "plinth-theme",
+ "plinth-version",
  "roxmltree",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

@@ -87,7 +87,7 @@ fn search_finds_settings_on_every_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(not(feature = "experimental-modules"))]
+#[cfg(not(feature = "resource-extensions"))]
 #[test]
 fn deferred_extensions_page_is_hidden_from_settings() {
     let dir = search_folder("settings-deferred-hidden");

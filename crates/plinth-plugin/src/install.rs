@@ -9,6 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod management;
+pub use management::{Backup, Change, Preview, backups};
+
+#[derive(Debug)]
 struct Staging {
     path: PathBuf,
     moved: bool,
@@ -26,7 +30,10 @@ impl Staging {
 
     fn reserve(root: &Path, prefix: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        for n in 0..128 {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        for _ in 0..128 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!(".{prefix}-{}-{n}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(path),
@@ -166,7 +173,11 @@ pub fn pack(root: &Path) -> Result<Vec<u8>, String> {
 
 fn unpack(path: &Path) -> Result<Vec<Entry>, String> {
     let data = read(path, PACKAGE_MAX_BYTES * 2)?;
-    let zip = Archive::open(&data).map_err(|e| format!("invalid zip: {e:?}"))?;
+    unpack_bytes(&data)
+}
+
+fn unpack_bytes(data: &[u8]) -> Result<Vec<Entry>, String> {
+    let zip = Archive::open(data).map_err(|e| format!("invalid zip: {e:?}"))?;
     if zip.entry_count() > MAX_ENTRIES {
         return Err("too many entries".into());
     }
@@ -207,6 +218,10 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
     } else {
         unpack(source)?
     };
+    prepare_entries(root, entries)
+}
+
+fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
     let staging = Staging::new(root)?;
     for item in entries {
         let path = staging.path.join(safe(&item.name)?);
@@ -228,6 +243,38 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
     Ok((staging, package))
 }
 
+/// 安装随应用提供的单语言资源包，使用普通包的校验、写锁和防覆盖规则。
+///
+/// # Errors
+/// 资源损坏、声明与所选语言不一致、含运行权限或已存在同名包时失败。
+pub fn install_language(
+    root: &Path,
+    id: &str,
+    tag: &str,
+    manifest: &str,
+    messages: &str,
+) -> Result<(), String> {
+    let entries = [("plugin.json", manifest), ("ui/main.ftl", messages)]
+        .into_iter()
+        .map(|(name, source)| Entry {
+            name: name.to_owned(),
+            bytes: source.as_bytes().to_owned(),
+            executable: false,
+        })
+        .collect();
+    let (staging, pkg) = prepare_entries(root, entries)?;
+    pkg.check_resources()?;
+    if pkg.manifest.id != id
+        || pkg.localizations.len() != 1
+        || pkg.localizations[0].0.locale != tag
+        || !pkg.manifest.permissions.is_empty()
+    {
+        return Err(format!("unexpected language package: {id}"));
+    }
+    let _lock = lock_packages(root)?;
+    commit_install(staging, root, id)
+}
+
 /// 将目录或 ZIP 安装为独立副本。目标已存在时拒绝覆盖。
 ///
 /// # Errors
@@ -235,12 +282,23 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
 /// 目标冲突、清单不兼容、文件不可读或写入失败时返回错误。
 pub fn install(source: &Path, root: &Path) -> Result<Package, String> {
     let (staging, package) = prepare(source, root)?;
-    let dest = root.join(&package.manifest.id);
+    let _lock = lock_packages(root)?;
+    commit_install(staging, root, &package.manifest.id)?;
+    Ok(package)
+}
+
+fn lock_packages(root: &Path) -> Result<plinth_config::WorkspaceLock, String> {
+    plinth_config::WorkspaceLayout::try_acquire_lock_at(&root.with_extension("packages.lock"))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "another plugin operation is in progress".to_string())
+}
+
+fn commit_install(staging: Staging, root: &Path, id: &str) -> Result<(), String> {
+    let dest = root.join(id);
     if fs::symlink_metadata(&dest).is_ok() {
         return Err(format!("{} already exists", dest.display()));
     }
-    staging.commit(&dest).map_err(|e| e.to_string())?;
-    Ok(package)
+    staging.commit(&dest).map_err(|e| e.to_string())
 }
 
 /// 从扫描目录移出插件，返回可手动恢复的备份路径。
@@ -249,6 +307,11 @@ pub fn install(source: &Path, root: &Path) -> Result<Package, String> {
 ///
 /// 标识无效、目录与清单不匹配或移动失败时返回错误。
 pub fn remove(id: &str, root: &Path) -> Result<PathBuf, String> {
+    let _lock = lock_packages(root)?;
+    move_to_backup(id, root)
+}
+
+fn installed_header(id: &str, root: &Path) -> Result<plinth_config::Json, String> {
     if !valid_id(id) || id.starts_with('.') {
         return Err("invalid plugin id".into());
     }
@@ -266,6 +329,12 @@ pub fn remove(id: &str, root: &Path) -> Result<PathBuf, String> {
     if header.get("id").and_then(plinth_config::Json::as_str) != Some(id) {
         return Err(format!("directory does not belong to plugin {id}"));
     }
+    Ok(header)
+}
+
+fn move_to_backup(id: &str, root: &Path) -> Result<PathBuf, String> {
+    installed_header(id, root)?;
+    let dir = root.join(id);
     let backup = Staging::reserve(root, "removed")?;
     let dest = backup.join(id);
     if let Err(e) = fs::rename(dir, &dest) {
@@ -285,8 +354,14 @@ pub fn update(id: &str, source: &Path, root: &Path) -> Result<(Package, PathBuf)
     if package.manifest.id != id {
         return Err(format!("expected {id}, found {}", package.manifest.id));
     }
+    let _lock = lock_packages(root)?;
+    let backup = commit_update(staging, root, id)?;
+    Ok((package, backup))
+}
+
+fn commit_update(staging: Staging, root: &Path, id: &str) -> Result<PathBuf, String> {
     let dest = root.join(id);
-    let backup = remove(id, root)?;
+    let backup = move_to_backup(id, root)?;
     if let Err(e) = staging.commit(&dest) {
         if fs::symlink_metadata(&dest).is_ok() || fs::rename(&backup, &dest).is_err() {
             return Err(format!(
@@ -296,7 +371,7 @@ pub fn update(id: &str, source: &Path, root: &Path) -> Result<(Package, PathBuf)
         }
         return Err(e.to_string());
     }
-    Ok((package, backup))
+    Ok(backup)
 }
 
 /// 在隔离的临时目录中浅克隆 HTTPS 仓库，只将根目录插件交给本地安装流程。

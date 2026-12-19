@@ -30,6 +30,7 @@ pub const PERMISSION_KINDS: &[&str] = &["process"];
 pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "themes",
     "iconThemes",
+    "localizations",
     "languages",
     "grammarFragments",
     "settings",

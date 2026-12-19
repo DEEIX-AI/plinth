@@ -422,7 +422,22 @@ fn hand_over(args: &cli::Args) -> bool {
 /// 已有的渲染器需要重新加载字体。
 pub(crate) fn set_locale(locale: plinth_i18n::Locale) -> bool {
     plinth_i18n::set_locale(locale);
-    plinth_render::set_cjk_language(match locale {
+    refresh_cjk_language()
+}
+
+fn refresh_cjk_language() -> bool {
+    if let Some(tag) = plinth_i18n::external_locale() {
+        return plinth_render::set_cjk_language(match tag.split('-').next() {
+            Some("ja") => Some("ja"),
+            Some("ko") => Some("ko"),
+            Some("zh") if tag.contains("Hant") || tag.ends_with("-TW") || tag.ends_with("-HK") => {
+                Some("zh-tw")
+            }
+            Some("zh") => Some("zh-cn"),
+            _ => None,
+        });
+    }
+    plinth_render::set_cjk_language(match plinth_i18n::locale() {
         plinth_i18n::Locale::ZhCn => Some("zh-cn"),
         plinth_i18n::Locale::EnUs => None,
     })

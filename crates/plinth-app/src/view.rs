@@ -252,6 +252,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.begin_scrollbars();
         settings::draw_window(app, frame);
         draw_notices(app, frame);
+        if app.overlays.form_dialog.is_some() {
+            dialog::draw(app, frame);
+        }
         draw_modal(app, frame);
         return;
     }

@@ -380,21 +380,8 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
 
     let mut localizations = Vec::with_capacity(c.localizations.len());
     for loc in &c.localizations {
-        match resolve_safe_dir(dir, &loc.dir) {
-            Ok(loc_dir) => match read_ftl_dir(&loc_dir) {
-                Ok(sources) if sources.is_empty() => {
-                    diag.errors.push(format!(
-                        "{}: localization directory contains no .ftl files",
-                        loc.dir
-                    ));
-                }
-                Ok(sources) => localizations.push(LoadedLocalization {
-                    locale: loc.locale.clone(),
-                    name: loc.name.clone(),
-                    sources,
-                }),
-                Err(err) => diag.errors.push(format!("{}: {err}", loc.dir)),
-            },
+        match load_localization(dir, &loc.locale, &loc.name, &loc.dir) {
+            Ok(language) => localizations.push(language),
             Err(err) => diag
                 .errors
                 .push(format!("contributes.localizations: {err}")),
@@ -677,6 +664,31 @@ fn read_limited_string(path: &Path, limit: u64) -> Result<String, String> {
         return Err(format!("file exceeds {limit} bytes"));
     }
     Ok(text)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 读取目录内的 Fluent 资源，适用于 TOML 和 JSON 两种清单。
+///
+/// # Errors
+/// 路径越界、包含链接、缺少资源或资源超过限制时返回错误。
+pub fn load_localization(
+    root: &Path,
+    locale: &str,
+    name: &str,
+    dir: &str,
+) -> Result<LoadedLocalization, String> {
+    let folder = resolve_safe_dir(root, dir)?;
+    let sources = read_ftl_dir(&folder).map_err(|e| format!("{dir}: {e}"))?;
+    if sources.is_empty() {
+        return Err(format!(
+            "{dir}: localization directory contains no .ftl files"
+        ));
+    }
+    Ok(LoadedLocalization {
+        locale: locale.to_owned(),
+        name: name.to_owned(),
+        sources,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

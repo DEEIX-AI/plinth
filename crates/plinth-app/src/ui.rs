@@ -30,7 +30,7 @@ pub(crate) mod widgets {
         IconButton, Keycap, ListItem, Popover, SearchBox, SearchChromeState, Segmented, Select,
         SelectState, Stepper, StepperParts, StepperState, Switch, SwitchState, TabBar, TabItem,
         chevron, chip, dialog_footer, dialog_header, field_slot, paint_badge, paint_button,
-        paint_card_surface, paint_inset_surface, paint_keycap, paint_search_chrome,
-        paint_segment_track, paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
+        paint_card_surface, paint_keycap, paint_search_chrome, paint_segment_track,
+        paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
     };
 }

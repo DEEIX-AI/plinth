@@ -52,6 +52,14 @@ pub enum Pick {
     /// 安装主题清单所在的本机主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 选择插件目录或 ZIP 包。更新时绑定原包 ID。
+    #[cfg(not(target_arch = "wasm32"))]
+    PluginPackage {
+        /// 待更新的插件。新安装时为空。
+        target: Option<String>,
+        /// 选择目录，否则选择 ZIP 文件。
+        folder: bool,
+    },
     /// 将本机字面或 ZIP 包导入应用私有字库。
     #[cfg(not(target_arch = "wasm32"))]
     ImportFonts,

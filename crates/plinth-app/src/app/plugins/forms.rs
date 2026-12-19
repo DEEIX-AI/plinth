@@ -8,6 +8,7 @@ use plinth_plugin::interface::Target;
 use std::collections::VecDeque;
 
 pub(super) struct Draft {
+    settings_only: bool,
     entry: LocalCommand,
     stamp: Stamp,
     values: Values,
@@ -63,6 +64,7 @@ impl Draft {
             }
         };
         Self {
+            settings_only: matches!(target, Target::Settings),
             entry,
             stamp,
             values,
@@ -98,9 +100,23 @@ impl App {
         self.advance_plugin_form(Draft::new(entry, self.plugin_stamp(), values, target));
     }
 
+    // A settings-only draft has no inputs, commands or access to the current document.
+    fn form_context<'a>(
+        &'a self,
+        entry: &'a LocalCommand,
+        settings_only: bool,
+    ) -> Option<Context<'a>> {
+        if settings_only && self.settings.open {
+            return (self.extensions_enabled()
+                && self.extensions.state.is_l1_enabled(&entry.id, &entry.hash))
+            .then_some(Context::default());
+        }
+        self.plugin_context(entry)
+    }
+
     fn draft_current(&self, d: &Draft) -> bool {
         self.plugin_stamp() == d.stamp
-            && self.plugin_context(&d.entry).is_some()
+            && self.form_context(&d.entry, d.settings_only).is_some()
             && extensions_state_path()
                 .and_then(|p| commands::read_state(&p).ok())
                 .as_ref()
@@ -166,7 +182,7 @@ impl App {
     fn advance_plugin_form(&mut self, mut draft: Draft) {
         let n = self.plugin_runs.number.wrapping_add(1);
         self.plugin_runs.number = n;
-        let Some(ctx) = self.plugin_context(&draft.entry) else {
+        let Some(ctx) = self.form_context(&draft.entry, draft.settings_only) else {
             return;
         };
         while let Some((field, when)) = draft.fields.pop_front() {

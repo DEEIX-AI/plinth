@@ -4,6 +4,9 @@
 //! `t!("id")` 返回 `&'static str`，`t!("id", name = value)` 代入参数后返回 `String`。
 
 mod catalog;
+mod language_pack;
+mod variables;
+pub use language_pack::{LanguageCoverage, check_language_pack};
 mod locale;
 #[cfg(test)]
 mod tests;
@@ -14,7 +17,6 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
-use unic_langid::LanguageIdentifier;
 
 #[doc(hidden)]
 pub use fluent_bundle::FluentArgs;
@@ -68,25 +70,14 @@ pub fn set_locale(locale: Locale) {
     LOCALE_REV.fetch_add(1, Ordering::AcqRel);
 }
 
-/// 启用外部 Fluent 语言包覆盖；缺失的键仍自动回退至源语言 [`Locale::SOURCE`]。
+/// 启用外部 Fluent 语言包覆盖；缺失或无法格式化的消息优先回退至英文 [`Locale::FALLBACK`]。
 ///
 /// # Errors
 ///
-/// 当 `tag` 不是合法的 BCP 47 语言标签，或任意 `.ftl` 文件存在语法错误/重复键时返回错误，
+/// 当 `tag` 不是合法的 BCP 47 语言标签，或消息语法、键或参数未通过语言包检查时返回错误，
 /// 并且不会破坏当前正在使用的语言状态。
 pub fn set_external_locale(tag: &str, sources: &[(&str, &str)]) -> Result<(), String> {
-    let langid: LanguageIdentifier = tag
-        .parse()
-        .map_err(|err| format!("invalid locale tag `{tag}`: {err}"))?;
-    let mut bundle = Bundle::new_concurrent(vec![langid]);
-    bundle.set_use_isolating(false);
-    for &(file, source) in sources {
-        let resource = FluentResource::try_new(source.to_owned())
-            .map_err(|(_, errors)| format!("{tag}/{file}: {errors:?}"))?;
-        bundle
-            .add_resource(resource)
-            .map_err(|errors| format!("{tag}/{file}: {errors:?}"))?;
-    }
+    let (bundle, _) = language_pack::checked_bundle(tag, sources)?;
     let overlay = Arc::new(ExternalOverlay {
         tag: tag.to_owned(),
         bundle,
@@ -212,9 +203,11 @@ fn format_with_overlay(overlay: &ExternalOverlay, id: &str, args: Option<&Fluent
         let text = overlay
             .bundle
             .format_pattern(pattern, Some(&all), &mut errors);
-        return text.into_owned();
+        if errors.is_empty() {
+            return text.into_owned();
+        }
     }
-    lookup(Locale::SOURCE, id, args)
+    lookup(Locale::FALLBACK, id, args)
 }
 
 fn lookup_overlay_static(id: &'static str) -> &'static str {
@@ -276,7 +269,11 @@ impl Slot {
         if OVERLAY_REV.load(Ordering::Acquire) != 0 {
             return lookup_overlay_static(id);
         }
-        let locale = locale();
+        self.builtin(locale(), id)
+    }
+
+    /// 只查随应用发布的可信消息，跳过外部语言覆盖。
+    pub fn builtin(&self, locale: Locale, id: &'static str) -> &'static str {
         self.0[locale.index()].get_or_init(|| lookup(locale, id, None).leak())
     }
 }
@@ -296,5 +293,34 @@ macro_rules! t {
         let mut args = $crate::FluentArgs::new();
         $(args.set(stringify!($name), $value);)+
         $crate::format($id, &args)
+    }};
+}
+
+/// 外部语言下整组敏感提示使用内置英文，与普通消息缺键回退一致。
+pub fn trusted_locale() -> Locale {
+    if OVERLAY_REV.load(Ordering::Acquire) == 0 {
+        locale()
+    } else {
+        Locale::FALLBACK
+    }
+}
+
+/// 为 [`trusted!`] 格式化内置文案。
+#[doc(hidden)]
+pub fn format_trusted(id: &str, args: &FluentArgs) -> String {
+    lookup(trusted_locale(), id, Some(args))
+}
+
+/// 读取敏感操作的标题、说明和按钮，不使用插件提供的译文。
+#[macro_export]
+macro_rules! trusted {
+    ($id:literal) => {{
+        static SLOT: $crate::Slot = $crate::Slot::new();
+        SLOT.builtin($crate::trusted_locale(), $id)
+    }};
+    ($id:literal, $($name:ident = $value:expr),+ $(,)?) => {{
+        let mut args = $crate::FluentArgs::new();
+        $(args.set(stringify!($name), $value);)+
+        $crate::format_trusted($id, &args)
     }};
 }
