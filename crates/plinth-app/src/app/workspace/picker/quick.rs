@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::input::palette::{action_requires_confirm, palette};
-use crate::keymap::{Action, Group};
+use crate::keymap::Action;
 use crate::layout::Setting;
 use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
@@ -49,60 +49,58 @@ type Candidate = ((MatchKind, Source, u32, usize), QuickHit);
 
 fn searchable(action: Action) -> bool {
     use Action::*;
-    // 普通回车只提供导航和常用的非破坏性动作。编辑、清理与外部命令留在 > 面板。
+    // 只开放导航和新建入口。保存、导出、切换偏好等需要显式进入命令面板。
     !action_requires_confirm(action)
-        && !matches!(
+        && matches!(
             action,
-            InstallShellCommand | UninstallShellCommand | EnableTerminal | RecordKeys
+            Find | FindInFiles
+                | RecentFiles
+                | GoToSymbol
+                | GoToLine
+                | GoBack
+                | GoForward
+                | NewFile
+                | NewWindow
+                | OpenFile
+                | OpenFolder
+                | OpenRecent
+                | LocalHistory
+                | ReopenClosed
+                | NextTab
+                | PreviousTab
+                | Settings
+                | ReleaseNotes
+                | MarkdownReference
+                | KeyboardShortcuts
+                | OpenImageSettings
+                | OpenExportSettings
+                | FocusSidebar
+                | ShowFiles
+                | ShowOutline
+                | NextPane
+                | PreviousPane
+                | RevealActiveFile
         )
-        && (matches!(action.group(), Group::View)
-            || matches!(
-                action,
-                Find | Replace
-                    | FindNext
-                    | FindPrevious
-                    | FindInFiles
-                    | ReplaceInFiles
-                    | NextResult
-                    | PreviousResult
-                    | RecentFiles
-                    | GoToSymbol
-                    | GoToLine
-                    | GoBack
-                    | GoForward
-                    | NewFile
-                    | NewWindow
-                    | OpenFile
-                    | OpenFolder
-                    | OpenRecent
-                    | Save
-                    | SaveAs
-                    | LocalHistory
-                    | ReopenClosed
-                    | NextTab
-                    | PreviousTab
-                    | OpenExportSettings
-                    | ExportPdf
-                    | ExportHtml
-                    | ExportImage
-                    | ExportMarkdown
-                    | ExportDocx
-                    | ExportEpub
-                    | ExportLatex
-                    | ExportRtf
-                    | PageSetup
-                    | Print
-                    | MarkdownFocusMode
-                    | MarkdownTypewriterMode
-                    | MarkdownSourceMode
-                    | ToggleTerminal
-                    | ToggleTerminalPanel
-                    | RevealActiveFile
-            ))
 }
 
-fn name_rank(q: &mut QuickQuery, name: &str) -> Option<MatchRank> {
-    q.score_file(plinth_editor::IndexedFile { path: name, name }, false)
+// 已打开的外部文件和最近文件使用与工作区文件相同的路径分段规则。
+// 单词只搜索文件名，避免搜到它们共有的系统路径。
+fn external_file_rank(
+    q: &mut QuickQuery,
+    name: &str,
+    path: Option<&Path>,
+    with_path: bool,
+) -> Option<(MatchRank, usize)> {
+    let normalized;
+    let path = if with_path && let Some(path) = path {
+        normalized = path.to_string_lossy().replace('\\', "/");
+        normalized.as_str()
+    } else {
+        name
+    };
+    let path = if path.ends_with(name) { path } else { name };
+    let rank = q.score_file(plinth_editor::IndexedFile { path, name }, false)?;
+    Some((rank, path[..path.len() - name.len()].chars().count()))
 }
 
 impl App {
@@ -226,19 +224,24 @@ impl App {
     fn quick_search(&mut self, text: &str) -> Vec<QuickHit> {
         let mut query = QuickQuery::new(text);
         let mut ranked = Vec::new();
-        let p = &mut self.overlays.picker;
+        let p = &self.overlays.picker;
         let goto = p.goto.is_some();
         let scoped = p.scope_folder.is_some() || p.title_only;
         if self.editor.root().is_some() {
-            let hits = p
-                .index
-                .ranked(&query, p.title_only, p.scope_folder.as_deref());
-            let recent: Vec<_> = self
-                .history
-                .files
-                .iter()
-                .filter_map(|path| p.index.position_of(path))
-                .collect();
+            let recent: Vec<_> = if self.config.remember_recent_files == Some(false) {
+                Vec::new()
+            } else {
+                self.recent_file_paths()
+                    .filter_map(|path| p.index.position_of(path))
+                    .collect()
+            };
+            let p = &mut self.overlays.picker;
+            let hits = p.index.ranked_with_recent(
+                &query,
+                p.title_only,
+                p.scope_folder.as_deref(),
+                &recent,
+            );
             for (rank, i) in hits {
                 let recency = recent.iter().position(|&id| id == i).unwrap_or(usize::MAX);
                 ranked.push((
@@ -247,11 +250,13 @@ impl App {
                 ));
             }
         }
+        let with_path = text.contains(['/', '\\']) || text.contains(char::is_whitespace);
         if !scoped {
-            self.quick_navigation(text, &mut query, &mut ranked, goto);
+            self.quick_navigation(text, &mut query, &mut ranked, goto, with_path);
         }
 
-        ranked.sort_by_key(|(key, _)| *key);
+        // 普通回车先打开命中的文件。即使命令完全同名，也不能抢在文件名前缀或缩写前面。
+        ranked.sort_by_key(|&(key, _)| (key.1 == Source::Command, key));
         let mut hits = Vec::new();
         let mut paths = Vec::new();
         let mut extensions = Vec::new();
@@ -308,28 +313,40 @@ impl App {
         }
         self.overlays.picker.quick_marks = hits
             .iter()
-            .map(|&hit| self.quick_highlight(&mut query, hit))
+            .map(|&hit| self.quick_highlight(&mut query, hit, with_path))
             .collect();
         hits
     }
 
-    fn quick_highlight(&self, q: &mut QuickQuery, hit: QuickHit) -> Vec<usize> {
+    fn quick_highlight(&self, q: &mut QuickQuery, hit: QuickHit, with_path: bool) -> Vec<usize> {
         let p = &self.overlays.picker;
-        let rank = match hit {
+        let direct = |rank| (rank, 0);
+        let matched = match hit {
             QuickHit::File(i) if p.body_snippets.contains_key(&i) => None,
-            QuickHit::File(i) => p.index.file(i).and_then(|f| q.score_file(f, p.title_only)),
-            QuickHit::Location(i) => p
-                .locations
-                .get(i)
-                .and_then(|entry| q.score(&self.workspace_name(entry.path()))),
+            QuickHit::File(i) => p
+                .index
+                .file(i)
+                .and_then(|file| q.score_file(file, p.title_only))
+                .map(direct),
+            QuickHit::Location(i) => p.locations.get(i).and_then(|entry| match entry {
+                Recent::File(path) => {
+                    external_file_rank(q, &plinth_editor::display_name(path), Some(path), with_path)
+                }
+                Recent::Folder(path) => q.score(&self.workspace_name(path)).map(direct),
+            }),
             QuickHit::Open(id) => self
                 .editor
                 .document(id)
-                .and_then(|doc| name_rank(q, &doc.name())),
-            QuickHit::Command(action) => q.score(action.title()),
-            QuickHit::Setting(item) => q.score(item.label()),
+                .and_then(|doc| external_file_rank(q, &doc.name(), doc.path.as_deref(), with_path)),
+            QuickHit::Command(action) => q.score(action.title()).map(direct),
+            QuickHit::Setting(item) => q.score(item.label()).map(direct),
         };
-        rank.map_or_else(Vec::new, |_| q.positions().to_vec())
+        matched.map_or_else(Vec::new, |(_, offset)| {
+            q.positions()
+                .iter()
+                .filter_map(|i| i.checked_sub(offset))
+                .collect()
+        })
     }
 
     fn quick_navigation(
@@ -338,6 +355,7 @@ impl App {
         q: &mut QuickQuery,
         ranked: &mut Vec<Candidate>,
         goto: bool,
+        with_path: bool,
     ) {
         let mut opened = HashSet::new();
         for doc in &self.editor.documents {
@@ -351,7 +369,9 @@ impl App {
             {
                 continue;
             }
-            if let Some(rank) = name_rank(q, &doc.name()) {
+            if let Some((rank, _)) =
+                external_file_rank(q, &doc.name(), doc.path.as_deref(), with_path)
+            {
                 ranked.push((
                     (rank.kind, Source::File, rank.cost, 0),
                     QuickHit::Open(doc.id),
@@ -371,7 +391,13 @@ impl App {
                 }
                 Recent::File(_) if !opened.contains(path) => (
                     Source::Recent,
-                    name_rank(q, &plinth_editor::display_name(path)),
+                    external_file_rank(
+                        q,
+                        &plinth_editor::display_name(path),
+                        Some(path),
+                        with_path,
+                    )
+                    .map(|(r, _)| r),
                 ),
                 _ => continue,
             };
@@ -456,7 +482,7 @@ impl App {
                 if let Some(i) = self.editor.index_of(id) {
                     self.activate_tab(i);
                     if let Some(goto) = goto {
-                        self.goto_line(&goto);
+                        self.when_loaded(move |app| app.goto_line(&goto));
                     }
                 }
             }

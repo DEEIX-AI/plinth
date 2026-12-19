@@ -34,10 +34,8 @@ const MAX_QUERY_CHARS: usize = 128;
 ///
 /// 超过该值时不再逐个记录，改为后台完成后整个重新遍历。
 const MAX_QUEUED: usize = 4096;
-/// 并行打分的文件数下限（个，经验值）。
-///
-/// 待打分的文件少于该值时用一个线程算完，因为启动线程的开销更大。
-const PARALLEL_MIN: usize = 16_384;
+/// 按工作量逐步增加线程池中的参与者，避免小目录的调度开销。
+const FILES_PER_WORKER: usize = 1024;
 /// 打分使用的最大线程数（个，经验值）。
 ///
 /// 查询的开销主要在遍历文件表上，线程再多也不会明显变快，反而增加每次查询的调度开销。
@@ -54,8 +52,7 @@ pub struct IndexedFile<'a> {
 
 /// 整张文件表：所有路径首尾相接存放在一个字符串里。
 ///
-/// 20 万个文件只需要三块内存（路径文本、各条的字节范围、文件名的偏移），比每个文件分配两个
-/// `String` 约省一半，打分时顺序读内存也更快。
+/// 路径、范围、文件名偏移和字符索引均连续存储，无需为每个文件单独分配字符串。
 #[derive(Debug, Default)]
 struct Files {
     /// 整体遍历后交给索引更新的附加目录前缀。
@@ -66,6 +63,8 @@ struct Files {
     paths: Packed,
     /// 与 `paths` 一一对应：文件名在路径中的起始字节偏移。
     names: Vec<u32>,
+    /// 每 64 条路径共用一组字符位图，在查找前筛掉必然不匹配的文件。
+    letters: Vec<fuzzy::LetterBlock>,
     /// 文件太多、只收录了浅层目录时，收录的层数（从 1 起）；全部收录时为 `None`。
     layers: Option<usize>,
     /// 遍历过的目录（相对路径，不含根目录）。
@@ -208,12 +207,19 @@ impl Files {
         Files {
             paths: Packed::with_capacity(bytes, len),
             names: Vec::with_capacity(len),
+            letters: Vec::with_capacity(len.div_ceil(64)),
             ..Files::default()
         }
     }
 
     fn push(&mut self, path: &str) {
-        self.names.push(path.rfind('/').map_or(0, |i| i + 1) as u32);
+        let offset = path.rfind('/').map_or(0, |i| i + 1);
+        let i = self.names.len();
+        if i.is_multiple_of(64) {
+            self.letters.push(fuzzy::LetterBlock::default());
+        }
+        self.letters[i / 64].insert(i % 64, path, offset);
+        self.names.push(offset as u32);
         self.paths.push(path);
     }
 
@@ -567,6 +573,17 @@ impl FileIndex {
         title_only: bool,
         scope: Option<&str>,
     ) -> Vec<(MatchRank, usize)> {
+        self.ranked_with_recent(query, title_only, scope, &[])
+    }
+
+    /// 同等相关的索引项按最近访问顺序排列。优先级必须在取前 `MAX_RESULTS` 项之前生效。
+    pub fn ranked_with_recent(
+        &mut self,
+        query: &QuickQuery,
+        title_only: bool,
+        scope: Option<&str>,
+        recent: &[usize],
+    ) -> Vec<(MatchRank, usize)> {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() {
@@ -574,8 +591,15 @@ impl FileIndex {
         }
         self.match_count = Some(scored.len());
         let path = |i| self.files.get(i).map_or("", |f| f.path);
+        let priority: HashMap<_, _> = recent
+            .iter()
+            .enumerate()
+            .map(|(pos, &i)| (i, pos))
+            .collect();
+        let recency = |i| priority.get(&i).copied().unwrap_or(usize::MAX);
         let order = |a: &(MatchRank, usize), b: &(MatchRank, usize)| {
             a.0.cmp(&b.0)
+                .then_with(|| recency(a.1).cmp(&recency(b.1)))
                 .then_with(|| path(a.1).len().cmp(&path(b.1).len()))
                 .then_with(|| path(a.1).cmp(path(b.1)))
         };

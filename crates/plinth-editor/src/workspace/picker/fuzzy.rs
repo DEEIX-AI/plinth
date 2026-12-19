@@ -113,6 +113,10 @@ impl Term {
         }
     }
 
+    fn allows_typo(&self) -> bool {
+        (self.latin && self.chars.len() >= 5) || (self.chinese && self.chars.len() >= 4)
+    }
+
     fn score(&self, original: &str, scratch: &mut Scratch) -> Option<MatchRank> {
         use MatchKind::*;
         let Scratch {
@@ -176,7 +180,7 @@ impl Term {
                 }
             }
             // 按完整英文词纠错，避免在不相关的长单词中凑出相似片段。
-            if n >= 5 {
+            if self.allows_typo() {
                 let mut start = 0;
                 for word in lower.split(|c: char| !c.is_ascii_alphabetic()) {
                     if one_edit(self.text.as_bytes(), word.as_bytes()) {
@@ -193,7 +197,7 @@ impl Term {
                     }
                 }
             }
-        } else if self.chinese && n >= 4 && !lower.is_ascii() {
+        } else if self.allows_typo() && !lower.is_ascii() {
             letters.clear();
             letters.extend(lower.chars());
             // 允许命中带日期、项目前缀的中文标题。增删只在完整词段中放宽，
@@ -246,9 +250,81 @@ struct Scratch {
     marks: Vec<usize>,
 }
 
-struct Pattern {
+struct Terms {
     phrase: Term,
     words: Vec<Term>,
+}
+
+impl Terms {
+    fn new(text: &str) -> Self {
+        let words = if text.contains(char::is_whitespace) {
+            text.split_whitespace().map(Term::new).collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            phrase: Term::new(text),
+            words,
+        }
+    }
+
+    fn score(&self, text: &str, scratch: &mut Scratch) -> Option<MatchRank> {
+        scratch.marks.clear();
+        if self.phrase.text.is_empty() {
+            return None;
+        }
+        scratch.prepare(text);
+        if let Some(rank) = self.phrase.score(text, scratch) {
+            return Some(rank);
+        }
+        if self.words.is_empty() {
+            return None;
+        }
+        let mut rank = MatchRank {
+            kind: MatchKind::Words,
+            cost: 0,
+        };
+        for word in &self.words {
+            let part = word.score(text, scratch)?;
+            rank.kind = rank.kind.max(part.kind);
+            rank.cost += part.cost;
+        }
+        scratch.finish_marks();
+        Some(rank)
+    }
+}
+
+impl Scratch {
+    fn prepare(&mut self, text: &str) {
+        self.lower.clear();
+        self.lower.extend(text.chars().map(fold));
+    }
+
+    fn finish_marks(&mut self) {
+        self.marks.sort_unstable();
+        self.marks.dedup();
+    }
+
+    // 一个词必须完整落在某一段中。只在成功时将段内高亮平移到原路径。
+    fn segment(&mut self, term: &Term, part: &str, before: &str) -> Option<MatchRank> {
+        self.prepare(part);
+        let from = self.marks.len();
+        let rank = term.score(part, self)?;
+        let offset = before.chars().count();
+        for pos in &mut self.marks[from..] {
+            *pos += offset;
+        }
+        Some(rank)
+    }
+}
+
+struct Pattern {
+    whole: Terms,
+    // 路径分隔符和扩展名不参与文件主名的拼音、缩写和编辑距离计算。
+    directories: Vec<Term>,
+    basename: Option<Terms>,
+    extension: Option<String>,
+    filter: LetterFilter,
 }
 
 /// 可复用的快速搜索查询。多词按空白拆分，每个词都必须命中。
@@ -266,15 +342,32 @@ impl QuickQuery {
             .take(MAX_QUERY_CHARS)
             .map(|c| if c == '\\' { '/' } else { fold(c) })
             .collect();
-        let words = if text.contains(char::is_whitespace) {
-            text.split_whitespace().map(Term::new).collect()
-        } else {
-            Vec::new()
+        let (dir, name) = text.rsplit_once('/').unwrap_or(("", &text));
+        let directories = dir
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(Term::new)
+            .collect();
+        let (stem, extension) = match name.rsplit_once('.') {
+            Some((stem, ext))
+                if !stem.is_empty()
+                    && !ext.is_empty()
+                    && ext.chars().all(char::is_alphanumeric) =>
+            {
+                (stem, Some(ext.to_owned()))
+            }
+            _ => (name, None),
         };
+        let basename = (stem != text).then(|| Terms::new(stem));
+        let whole = Terms::new(&text);
+        let filter = LetterFilter::new(&whole.phrase);
         Self {
             pattern: Arc::new(Pattern {
-                phrase: Term::new(&text),
-                words,
+                whole,
+                directories,
+                basename,
+                extension,
+                filter,
             }),
             scratch: Scratch::default(),
         }
@@ -282,7 +375,7 @@ impl QuickQuery {
 
     /// 对不带路径的名称打分，未命中返回空。
     pub fn score(&mut self, text: &str) -> Option<MatchRank> {
-        self.pattern.score(text, &mut self.scratch)
+        self.pattern.whole.score(text, &mut self.scratch)
     }
 
     /// 用当前查询匹配文件名及路径。位置相对于整个相对路径。
@@ -297,96 +390,253 @@ impl QuickQuery {
 }
 
 impl Pattern {
-    fn score(&self, text: &str, scratch: &mut Scratch) -> Option<MatchRank> {
-        scratch.marks.clear();
-        if self.phrase.text.is_empty() {
-            return None;
-        }
-        scratch.lower.clear();
-        scratch.lower.extend(text.chars().map(fold));
-        if let Some(rank) = self.phrase.score(text, scratch) {
-            return Some(rank);
-        }
-        if self.words.is_empty() {
-            return None;
-        }
-        let mut rank = MatchRank {
-            kind: MatchKind::Words,
-            cost: 0,
-        };
-        for word in &self.words {
-            let part = word.score(text, scratch)?;
-            rank.kind = rank.kind.max(part.kind);
-            rank.cost += part.cost;
-        }
-        scratch.marks.sort_unstable();
-        scratch.marks.dedup();
-        Some(rank)
-    }
-
     fn file(
         &self,
         file: IndexedFile<'_>,
         title_only: bool,
         scratch: &mut Scratch,
     ) -> Option<MatchRank> {
-        let title = file
+        let query = &self.whole.phrase.text;
+        if query.is_empty() || (title_only && query.contains('/')) {
+            return None;
+        }
+        let prefix = file.path.strip_suffix(file.name)?;
+        let parts = file
             .name
             .rsplit_once('.')
-            .filter(|(stem, _)| !stem.is_empty() && !self.phrase.text.contains('.'))
-            .map_or(file.name, |(stem, _)| stem);
-        if let Some(rank) = self.score(title, scratch) {
-            let offset = file.path[..file.path.len() - file.name.len()]
-                .chars()
-                .count();
-            for pos in &mut scratch.marks {
-                *pos += offset;
+            .filter(|(stem, _)| !stem.is_empty());
+        let name = self.basename.as_ref().unwrap_or(&self.whole);
+        let mut title = parts.map_or(file.name, |(stem, _)| stem);
+        let mut suffix = 0;
+        if let Some(ext) = &self.extension {
+            // 保留版本号和多重后缀的字面查询，如 foo.tar 命中 foo.tar.gz。
+            if let Some((_, actual)) = parts
+                && actual.chars().map(fold).eq(ext.chars())
+            {
+                suffix = ext.chars().count() + 1;
+            } else if self.directories.is_empty() {
+                return self.literal_name(file, prefix, scratch);
+            } else {
+                return None;
             }
+        } else if name.phrase.text.contains('.') {
+            title = file.name;
+        }
+        if !self.directories.is_empty() {
+            return self.explicit_path(prefix, title, name, suffix, scratch);
+        }
+        if let Some(rank) = name.score(title, scratch) {
+            mark_title(scratch, prefix, title, suffix);
             return Some(rank);
         }
         if title_only {
             return None;
         }
-        // 按完整路径、显式扩展名或多个独立词查找，绝不对整条路径做跳字匹配。
-        let query = &self.phrase.text;
-        if file
-            .name
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(query))
-        {
+        scratch.marks.clear();
+        if !name.words.is_empty() {
+            // 空格分开的词不限定先后，可以分别落在目录与文件名上。
+            let mut rank = MatchRank {
+                kind: MatchKind::Words,
+                cost: 0,
+            };
+            let mut in_name = false;
+            for word in &name.words {
+                let part = if let Some(r) = scratch.segment(word, title, prefix) {
+                    in_name = true;
+                    r
+                } else {
+                    let mut dir = prefix.trim_end_matches('/');
+                    loop {
+                        if dir.is_empty() {
+                            return None;
+                        }
+                        let (parent, last) = dir.rsplit_once('/').unwrap_or(("", dir));
+                        if let Some(r) = scratch.segment(word, last, &dir[..dir.len() - last.len()])
+                        {
+                            break r;
+                        }
+                        dir = parent;
+                    }
+                };
+                rank.kind = rank.kind.max(part.kind);
+                rank.cost += part.cost;
+            }
+            if !in_name {
+                rank.kind = MatchKind::Path;
+            }
+            mark_suffix(scratch, prefix, title, suffix);
+            scratch.finish_marks();
+            return Some(rank);
+        }
+        if parts.is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(query)) {
             let end = file.path.chars().count();
-            scratch.marks.clear();
             scratch.marks.extend(end - query.chars().count()..end);
             return Some(MatchRank {
                 kind: MatchKind::Extension,
                 cost: 0,
             });
         }
-        if !file.path.contains('/') && !query.contains('.') {
-            return None;
+        // 单个词只有完整命中目录名才列出其下的文件，避免短拼音命中整棵目录。
+        let mut offset = 0;
+        for dir in prefix.split_terminator('/') {
+            if dir.chars().map(fold).eq(query.chars()) {
+                let at = prefix[..offset].chars().count();
+                scratch.marks.extend(at..at + dir.chars().count());
+                return Some(MatchRank {
+                    kind: MatchKind::Path,
+                    cost: at as u32,
+                });
+            }
+            offset += dir.len() + 1;
         }
-        scratch.lower.clear();
-        scratch.lower.extend(file.path.chars().map(fold));
+        None
+    }
+
+    fn literal_name(
+        &self,
+        file: IndexedFile<'_>,
+        prefix: &str,
+        scratch: &mut Scratch,
+    ) -> Option<MatchRank> {
+        scratch.prepare(file.name);
+        let query = &self.whole.phrase.text;
+        let at = scratch.lower.find(query)?;
+        let start = prefix.chars().count() + scratch.lower[..at].chars().count();
         scratch.marks.clear();
-        let mut cost = 0;
-        for word in query.split_whitespace() {
-            let (start, matched) = scratch.lower.match_indices(word).find(|(at, _)| {
-                query.contains('/')
-                    || query.contains('.')
-                    || !self.words.is_empty()
-                    || (scratch.lower[..*at].ends_with('/') || *at == 0)
-                        && scratch.lower[*at + word.len()..].starts_with('/')
-            })?;
-            let at = scratch.lower[..start].chars().count();
-            scratch.marks.extend(at..at + matched.chars().count());
-            cost += at as u32;
-        }
-        scratch.marks.sort_unstable();
-        scratch.marks.dedup();
+        scratch.marks.extend(start..start + query.chars().count());
         Some(MatchRank {
-            kind: MatchKind::Path,
-            cost,
+            kind: MatchKind::Contains,
+            cost: at as u32,
         })
+    }
+
+    fn explicit_path(
+        &self,
+        prefix: &str,
+        title: &str,
+        name: &Terms,
+        suffix: usize,
+        scratch: &mut Scratch,
+    ) -> Option<MatchRank> {
+        let mut rank = if name.phrase.text.is_empty() {
+            scratch.marks.clear();
+            MatchRank {
+                kind: MatchKind::Path,
+                cost: 0,
+            }
+        } else {
+            let result = name.score(title, scratch)?;
+            mark_title(scratch, prefix, title, suffix);
+            result
+        };
+        // 用斜杠时目录必须相邻、顺序一致，并且紧贴文件名。
+        let mut dir = prefix.trim_end_matches('/');
+        for term in self.directories.iter().rev() {
+            let (parent, last) = dir.rsplit_once('/').unwrap_or(("", dir));
+            let part = scratch.segment(term, last, &dir[..dir.len() - last.len()])?;
+            rank.kind = rank.kind.max(part.kind);
+            rank.cost += part.cost;
+            dir = parent;
+        }
+        scratch.finish_marks();
+        Some(rank)
+    }
+}
+
+fn mark_title(scratch: &mut Scratch, prefix: &str, title: &str, suffix: usize) {
+    let offset = prefix.chars().count();
+    for pos in &mut scratch.marks {
+        *pos += offset;
+    }
+    mark_suffix(scratch, prefix, title, suffix);
+}
+
+fn mark_suffix(scratch: &mut Scratch, prefix: &str, title: &str, suffix: usize) {
+    if suffix > 0 {
+        let at = prefix.chars().count() + title.chars().count();
+        scratch.marks.extend(at..at + suffix);
+    }
+}
+
+// 每组 64 个文件按字符建倒排位图。英文有独立列，汉字共用剩余列。
+// 共享列只会多选候选，最终命中仍由完整匹配器决定。
+#[derive(Debug)]
+pub(super) struct LetterBlock([u64; 64]);
+
+impl Default for LetterBlock {
+    fn default() -> Self {
+        Self([0; 64])
+    }
+}
+
+fn column(c: char) -> u64 {
+    if c.is_ascii_lowercase() {
+        1 << (c as u8 - b'a')
+    } else if han(c) {
+        1 << (26 + (c as u32 % 38))
+    } else {
+        0
+    }
+}
+
+impl LetterBlock {
+    pub(super) fn insert(&mut self, slot: usize, path: &str, name_at: usize) {
+        let mut mask = 0;
+        for (i, c) in path.char_indices() {
+            let c = fold(c);
+            mask |= column(c);
+            // 普通单词不会以目录的拼音命中整个文件夹，只有文件名需要索引读音。
+            if i >= name_at && !c.is_ascii() {
+                PINYIN.get_pinyins_and_try_for_each(c, |p| {
+                    if let Some(s) = p.notation(PinyinNotation::Ascii) {
+                        for letter in s.chars() {
+                            mask |= column(letter);
+                        }
+                    }
+                    None::<()>
+                });
+            }
+        }
+        while mask != 0 {
+            self.0[mask.trailing_zeros() as usize] |= 1 << slot;
+            mask &= mask - 1;
+        }
+    }
+}
+
+struct LetterFilter {
+    required: u64,
+    typo: bool,
+}
+
+impl LetterFilter {
+    fn new(term: &Term) -> Self {
+        // 带分隔符的查询会对多个词独立纠错，不用单词的必要条件裁剪。
+        let required = if term.latin || term.chinese {
+            term.chars.iter().fold(0, |mask, &c| mask | column(c))
+        } else {
+            0
+        };
+        Self {
+            required,
+            typo: term.allows_typo(),
+        }
+    }
+
+    fn candidates(&self, block: &LetterBlock) -> u64 {
+        let mut all = u64::MAX;
+        let mut one_missing = 0;
+        let mut mask = self.required;
+        while mask != 0 {
+            let found = block.0[mask.trailing_zeros() as usize];
+            if self.typo {
+                // 一次编辑至多缺一列。不能拿上一次查询的命中集直接缩小范围。
+                one_missing = (one_missing & found) | all;
+            }
+            all &= found;
+            mask &= mask - 1;
+        }
+        all | one_missing
     }
 }
 
@@ -406,32 +656,42 @@ pub(super) fn score_all(
     scope: Option<&str>,
 ) -> Vec<(MatchRank, usize)> {
     let count = files.len();
+    if count == 0 {
+        return Vec::new();
+    }
     let threads = thread::available_parallelism()
         .map_or(1, |n| n.get())
-        .min(MAX_THREADS);
-    let chunk = if count < PARALLEL_MIN {
-        count.max(1)
-    } else {
-        count.div_ceil(threads)
-    };
+        .min(MAX_THREADS)
+        .min(count.div_ceil(FILES_PER_WORKER));
+    let blocks = files.letters.len();
+    let chunk = blocks.div_ceil(threads);
     let files = Arc::clone(files);
     let pattern = Arc::clone(&query.pattern);
     let scope = scope.map(|s| format!("{s}/"));
-    background::split(count.div_ceil(chunk), threads, move |part| {
+    background::split(blocks.div_ceil(chunk), threads, move |part| {
         let mut scratch = Scratch::default();
+        let mut hits = Vec::new();
         let from = part * chunk;
-        (from..(from + chunk).min(count))
-            .filter_map(|i| {
-                let file = files.get(i)?;
+        for block in from..(from + chunk).min(blocks) {
+            let mut candidates = pattern.filter.candidates(&files.letters[block]);
+            while candidates != 0 {
+                let i = block * 64 + candidates.trailing_zeros() as usize;
+                candidates &= candidates - 1;
+                let Some(file) = files.get(i) else {
+                    break;
+                };
                 if scope
                     .as_ref()
                     .is_some_and(|dir| !file.path.starts_with(dir))
                 {
-                    return None;
+                    continue;
                 }
-                Some((pattern.file(file, title_only, &mut scratch)?, i))
-            })
-            .collect::<Vec<_>>()
+                if let Some(rank) = pattern.file(file, title_only, &mut scratch) {
+                    hits.push((rank, i));
+                }
+            }
+        }
+        hits
     })
     .into_iter()
     .flatten()

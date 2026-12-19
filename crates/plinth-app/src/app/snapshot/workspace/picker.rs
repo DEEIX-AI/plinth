@@ -585,3 +585,66 @@ fn quick_search_prefers_body_phrases_and_highlights_late_matches_over_directory_
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn quick_search_keeps_writes_in_the_palette_and_names_ahead_of_commands() {
+    use crate::app::workspace::picker::QuickHit;
+    use crate::keymap::Action;
+    let dir = sample_folder("quick-safe-actions");
+    for name in ["Saved Notes.md", "New File Ideas.md"] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    for (q, expected) in [
+        ("save", "Saved Notes.md"),
+        ("New File", "New File Ideas.md"),
+    ] {
+        app.overlays.picker.input.set_text(q);
+        app.picker_refresh();
+        let p = &app.overlays.picker;
+        assert_eq!(
+            p.index.file(p.quick_file(0).unwrap()).unwrap().name,
+            expected
+        );
+        assert!(!p.quick.contains(&QuickHit::Command(Action::Save)));
+    }
+    let pos = app
+        .overlays
+        .picker
+        .quick
+        .iter()
+        .position(|&hit| hit == QuickHit::Command(Action::NewFile))
+        .unwrap();
+    app.overlays.picker.selected = pos;
+    app.picker_accept_in_new_tab();
+    assert!(app.overlays.picker.open);
+    assert!(app.history.commands.is_empty());
+    app.overlays.picker.input.set_text(">save");
+    app.picker_refresh();
+    assert_eq!(
+        crate::app::palette()[app.overlays.picker.hits[0]],
+        Action::Save
+    );
+}
+
+#[test]
+fn quick_search_promotes_recent_files_before_truncating_equal_matches() {
+    let dir = sample_folder("quick-recent-cutoff");
+    for n in 0..=plinth_editor::PICKER_MAX_RESULTS {
+        std::fs::write(dir.join(format!("{n:03}-项目计划.md")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    let last = app.editor.root().unwrap().join(format!(
+        "{:03}-项目计划.md",
+        plinth_editor::PICKER_MAX_RESULTS
+    ));
+    app.open_path(&last);
+    app.config.remember_recent_files = Some(true);
+    app.open_picker();
+    app.overlays.picker.input.set_text("xmjh");
+    app.picker_refresh();
+    let p = &app.overlays.picker;
+    assert_eq!(p.index.absolute(p.quick_file(0).unwrap()), Some(last));
+}

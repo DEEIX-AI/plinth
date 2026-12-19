@@ -205,7 +205,7 @@ impl App {
         true
     }
 
-    /// `⌘↵`：在新标签页中打开当前选中的文档，并自动展开多标签栏；其他条目沿用普通回车。
+    /// `⌘↵` 只对文档生效，不能借此执行混排的命令或切换工作区。
     pub(in crate::app) fn picker_accept_in_new_tab(&mut self) {
         if !self.product_search_dialog() {
             self.picker_accept();
@@ -216,9 +216,11 @@ impl App {
             Some(QuickHit::File(i)) => picker.index.absolute(i),
             Some(QuickHit::Location(i)) => match picker.locations.get(i) {
                 Some(Recent::File(path)) if self.may_exist(path) => Some(path.clone()),
+                Some(Recent::Folder(_)) => return,
                 _ => None,
             },
-            _ => None,
+            Some(QuickHit::Command(_) | QuickHit::Setting(_)) => return,
+            Some(QuickHit::Open(_)) | None => None,
         };
         if let Some(path) = path {
             let goto = self.overlays.picker.goto.take();
