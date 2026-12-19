@@ -9,7 +9,8 @@ import { BETA_CHANNEL_BASE, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE, UPDATE_CHANN
 import { betaBranchHead, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { checkBytes, download, publicJSON, validateMetadata, withPublished } from "./published.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
-import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
+import { pinnedKeys } from "./update-compat.mjs";
+import { verificationKey, verifyFeed } from "./update-signing.mjs";
 import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
 
 function gh(args, input) {
@@ -26,9 +27,10 @@ async function releases(request) {
 }
 
 async function verifyFeeds({ assets, request }, channel, base) {
-  const feeds = assets.filter((asset) => asset.feed);
+  const feeds = assets.filter(asset => asset.feed && (channel !== "Beta" || asset.track === "current"));
   for (const asset of feeds) {
-    const bytes = await download(request, `${base}/${asset.name}`, asset.size);
+    const file = channel === "Beta" ? asset.sourceName : asset.name;
+    const bytes = await download(request, `${base}/${file}`, asset.size);
     checkBytes(asset, bytes, channel);
   }
   console.log(`${channel}: verified ${feeds.length} public appcasts`);
@@ -59,19 +61,20 @@ async function checkStable(release, published) {
 }
 
 async function repairBeta(release, run) {
-  const { directory, version, assets, request } = release;
+  const { directory, version, assets, request, keys = pinnedKeys } = release;
+  const key = verificationKey(keys.current);
   const repository = PUBLIC_REPOSITORY;
   const betaBranchSha = betaBranchHead({ gh: run, repository });
   let changed = !betaBranchSha;
   // Read the exact parent commit. An old CDN response must never trigger a rollback.
   if (betaBranchSha) {
-    for (const asset of assets.filter((item) => item.feed)) {
+    for (const asset of assets.filter(item => item.feed && item.track === "current")) {
       const base = BETA_CHANNEL_BASE.replace(`/${UPDATE_CHANNELS_BRANCH}/`, `/${betaBranchSha}/`);
-      const current = await download(request, `${base}/${asset.name}`, 1024 * 1024, { optional: true });
+      const current = await download(request, `${base}/${asset.sourceName}`, 1024 * 1024, { optional: true });
       if (current?.equals(readFileSync(join(directory, asset.name)))) continue;
       if (current) {
         const versions = [...current.toString().matchAll(/<sparkle:version>([^<]+)<\/sparkle:version>/g)];
-        if (!versions.length || versions.some((match) => compareSemver(match[1], version) >= 0)) {
+        if (!verifyFeed(current, key) || !versions.length || versions.some((match) => compareSemver(match[1], version) >= 0)) {
           throw new Error(`Beta: refusing to replace unknown, conflicting or newer ${asset.name}`);
         }
       }
@@ -85,19 +88,17 @@ async function repairBeta(release, run) {
     throw new Error(`Beta: ${release.tag} is no longer the active release`);
   }
   // The ref update is a fast-forward from the inspected head. Never force a concurrent writer out.
-  syncBetaChannel({ gh: run, repository, directory, version, betaBranchSha });
+  syncBetaChannel({ gh: run, repository, directory, version, betaBranchSha, keys });
 }
 
 export async function verifyPublished({ tag, version = workspaceVersion(), repair, skipR2, ...source },
   { run = gh, create = createMissing } = {}) {
   if (repair !== undefined && !["beta", "r2"].includes(repair)) throw new Error("--repair must name beta or r2");
   if (repair && skipR2) throw new Error("--skip-r2 only applies to read-only checks");
-  if (repair) checkUpdateCompatibility(version, currentKey);
   await withPublished({ tag, version, ...source }, async (release) => {
     const published = await releases(release.request);
     checkActiveRelease(release, published);
-    // Preserve the publisher's protection against a prerelease becoming stable during recovery.
-    if (!repair || isPrerelease(version)) await checkStable(release, published);
+    await checkStable(release, published);
     if (repair === "r2") return verifyMirror(release, { create });
     if (shouldSyncBetaChannel(version, published, { hasBetaBranch: true })) {
       if (repair === "beta") await repairBeta(release, run);
@@ -105,7 +106,7 @@ export async function verifyPublished({ tag, version = workspaceVersion(), repai
     } else if (repair) {
       throw new Error(`Beta: refusing to roll back to ${tag}`);
     } else {
-      console.log(`Beta: a newer release supersedes ${tag}, skipped`);
+      console.log(`Beta: ${tag} does not own this channel, skipped`);
     }
     if (repair) return;
     if (skipR2) console.log("R2: skipped by request");

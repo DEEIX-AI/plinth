@@ -3,6 +3,9 @@ name: Release · Windows
 on:
   workflow_call:
     inputs:
+      update-track:
+        type: string
+        required: true
       source-sha:
         required: true
         type: string
@@ -21,6 +24,7 @@ jobs:
     runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     timeout-minutes: 60
     env:
+      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
       ARCH: ${{ inputs.arch }}
       PLATFORM: windows-${{ inputs.arch }}
@@ -57,8 +61,6 @@ jobs:
           "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Configure build
-        env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
         run: |
           args=()
           if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then
@@ -89,9 +91,12 @@ jobs:
         run: ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
         run: |
           node release/common/sign-updates.mjs --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
+      - name: Check embedded updater and signed packages
+        run: |
+          node release/common/verify-build.mjs "target/$TARGET/release/plinth.exe"
           cargo run --locked --package xtask -- verify-updates --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Verify Windows signatures
         shell: pwsh
@@ -141,7 +146,7 @@ jobs:
             ${{ runner.temp }}/release-assets/*.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: release-assets-windows-${{ inputs.arch }}
+          name: release-assets-windows-${{ inputs.arch }}-${{ inputs.update-track }}
           path: ${{ runner.temp }}/release-assets
           compression-level: 0
           if-no-files-found: error

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseAssets, requireFile } from "./collect-assets.mjs";
 import { releaseAssetUrl, version as currentVersion } from "./config.mjs";
+import { buildTrack, checkSigner } from "./update-compat.mjs";
 import { signingKey, signBytes, signFeed, verifyFeed, verificationKey, publicKey } from "./update-signing.mjs";
 
 const escape = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -22,11 +23,11 @@ function appcastXml(platform, version, packages, payload) {
   return `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>plinth</title>\n${items.join("")}  </channel>\n</rss>\n`;
 }
 
-export function signUpdates({ platform, version, bundle, key }) {
-  const specs = releaseAssets(platform, version);
+export function signUpdates({ platform, version, bundle, key, track }) {
+  const specs = releaseAssets(platform, version, track);
   const packages = specs.filter((spec) => spec.update);
   const xml = appcastXml(platform, version, packages, (spec) => {
-    const path = join(bundle, spec.directory, spec.name);
+    const path = join(bundle, spec.directory, spec.sourceName);
     requireFile(path);
     const bytes = readFileSync(path);
     return { signature: signBytes(bytes, key), length: bytes.length };
@@ -35,14 +36,14 @@ export function signUpdates({ platform, version, bundle, key }) {
   if (!verifyFeed(feed, verificationKey(publicKey(key)))) throw new Error("Invalid appcast signature");
   const spec = specs.find((spec) => spec.feed);
   mkdirSync(join(bundle, spec.directory), { recursive: true });
-  writeFileSync(join(bundle, spec.directory, spec.name), feed);
+  writeFileSync(join(bundle, spec.directory, spec.sourceName), feed);
   return feed;
 }
 
 // Reconstruct the exact signed XML from the staged files. This binds every enclosure to
 // the expected platform, public URL, version, byte length and signature, including both Windows installers.
-export function verifyStagedUpdates({ platform, version, directory, key }) {
-  const specs = releaseAssets(platform, version);
+export function verifyStagedUpdates({ platform, version, directory, key, track }) {
+  const specs = releaseAssets(platform, version, track);
   const name = specs.find(spec => spec.feed).name;
   const feed = readFileSync(join(directory, name));
   if (!verifyFeed(feed, key)) throw new Error(`Incompatible or invalid update signature in ${name}`);
@@ -50,7 +51,8 @@ export function verifyStagedUpdates({ platform, version, directory, key }) {
   const xml = appcastXml(platform, version, specs.filter(spec => spec.update), (spec) => {
     const bytes = readFileSync(join(directory, spec.name));
     const signature = signatures.next().value?.[1];
-    if (!signature || !verify(null, bytes, key, Buffer.from(signature, "base64"))) {
+    if (!signature || Buffer.from(signature, "base64").toString("base64") !== signature
+        || !verify(null, bytes, key, Buffer.from(signature, "base64"))) {
       throw new Error(`Invalid update payload signature for ${spec.name}`);
     }
     return { signature, length: bytes.length };
@@ -65,6 +67,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const args = process.argv.slice(2);
     const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
     if (!value("--platform") || !value("--bundle")) throw new Error("--platform and --bundle are required");
-    signUpdates({ platform: value("--platform"), version: currentVersion(), bundle: value("--bundle"), key: signingKey() });
+    const version = currentVersion();
+    const track = buildTrack(version);
+    const key = signingKey();
+    checkSigner(version, track, publicKey(key));
+    signUpdates({ platform: value("--platform"), version, bundle: value("--bundle"), key, track });
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

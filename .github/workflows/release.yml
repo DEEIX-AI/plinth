@@ -67,32 +67,47 @@ jobs:
   macos:
     name: macOS
     needs: prepare
+    strategy:
+      matrix:
+        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-macos.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
+      update-track: ${{ matrix.track }}
     secrets: inherit
 
   linux-x64:
     name: Linux x64
     needs: prepare
+    strategy:
+      matrix:
+        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-linux.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
+      update-track: ${{ matrix.track }}
       arch: x64
     secrets: inherit
 
   linux-arm64:
     name: Linux ARM64
     needs: prepare
+    strategy:
+      matrix:
+        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-linux.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
+      update-track: ${{ matrix.track }}
       arch: arm64
     secrets: inherit
 
   windows-x64:
     name: Windows x64
     needs: prepare
+    strategy:
+      matrix:
+        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     permissions:
       contents: read
       id-token: write
@@ -100,12 +115,16 @@ jobs:
     uses: ./.github/workflows/release-windows.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
+      update-track: ${{ matrix.track }}
       arch: x64
     secrets: inherit
 
   windows-arm64:
     name: Windows ARM64
     needs: prepare
+    strategy:
+      matrix:
+        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     permissions:
       contents: read
       id-token: write
@@ -113,6 +132,7 @@ jobs:
     uses: ./.github/workflows/release-windows.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
+      update-track: ${{ matrix.track }}
       arch: arm64
     secrets: inherit
 

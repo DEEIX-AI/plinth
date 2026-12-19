@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { allReleaseAssets } from "./collect-assets.mjs";
 import { PUBLIC_REPOSITORY, releaseAssetUrl } from "./config.mjs";
 import { CHECKSUMS_FILE, inspectRelease } from "./publish.mjs";
 import { isPrerelease } from "./version.mjs";
@@ -58,10 +58,10 @@ export function validateMetadata(release, version) {
   if (release.tag_name !== tag || release.draft !== false || release.prerelease !== isPrerelease(version)) {
     throw new Error(`GitHub: expected published ${tag} on the correct channel`);
   }
-  const specs = releasePlatforms.flatMap((platform) => releaseAssets(platform, version));
+  const specs = allReleaseAssets(version);
   specs.push({ name: CHECKSUMS_FILE, feed: false });
   if (release.assets.length !== specs.length) throw new Error(`GitHub: unexpected asset count for ${tag}`);
-  return specs.map(({ name, feed }) => {
+  return specs.map(({ name, feed, sourceName, track }) => {
     const asset = release.assets.find((item) => item.name === name);
     const url = releaseAssetUrl(version, name);
     if (!asset || asset.state !== "uploaded" || asset.browser_download_url !== url
@@ -69,7 +69,7 @@ export function validateMetadata(release, version) {
         || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) {
       throw new Error(`GitHub: missing or invalid asset ${name}`);
     }
-    return { name, feed, url, size: asset.size, digest: asset.digest };
+    return { name, feed, sourceName, track, url, size: asset.size, digest: asset.digest };
   });
 }
 
@@ -79,7 +79,7 @@ export function checkBytes(asset, bytes, layer) {
   }
 }
 
-export async function withPublished({ tag, version, request = fetch, expectedDirectory, key }, action) {
+export async function withPublished({ tag, version, request = fetch, expectedDirectory, keys }, action) {
   if (tag !== `v${version}`) throw new Error(`Expected v${version} from VERSION, got ${tag}`);
   const release = await publicJSON(`releases/tags/${encodeURIComponent(tag)}`, request);
   const assets = validateMetadata(release, version);
@@ -91,13 +91,13 @@ export async function withPublished({ tag, version, request = fetch, expectedDir
       if (expectedDirectory) checkBytes(asset, readFileSync(join(expectedDirectory, asset.name)), "Build");
       writeFileSync(join(directory, asset.name), bytes, { flag: "wx", mode: 0o600 });
     });
-    const { checksums } = await inspectRelease({ tag, version, directory }, key);
+    const { checksums } = await inspectRelease({ tag, version, directory }, keys);
     if (!checksums.equals(readFileSync(join(directory, CHECKSUMS_FILE)))) {
       throw new Error("GitHub: SHA256SUMS differs from the verified downloads");
     }
     const sums = assets.find((asset) => asset.name === CHECKSUMS_FILE);
     console.log(`GitHub ${tag}: ${assets.length} downloads, update signatures and SHA256SUMS verified (${sums.digest})`);
-    return await action({ tag, version, assets, directory, request });
+    return await action({ tag, version, assets, directory, request, keys });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

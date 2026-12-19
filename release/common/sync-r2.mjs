@@ -6,7 +6,6 @@ import { parseArgs } from "node:util";
 import { MIRROR_BASE } from "./config.mjs";
 import { checkBytes, download, forAssets, withPublished } from "./published.mjs";
 import { workspaceVersion } from "./version.mjs";
-import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
 import { join } from "node:path";
 
 const DEFAULT_ACCOUNT_ID = "664554cbfd3ee14f04d0628163c80883";
@@ -84,7 +83,6 @@ async function main() {
     return;
   }
   const version = workspaceVersion();
-  checkUpdateCompatibility(version, currentKey);
   const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || DEFAULT_ACCOUNT_ID;
   const bucket = process.env.R2_BUCKET?.trim() || DEFAULT_BUCKET;
   const url = (name) => `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;

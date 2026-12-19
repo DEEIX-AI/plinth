@@ -3,6 +3,9 @@ name: Release · Linux
 on:
   workflow_call:
     inputs:
+      update-track:
+        type: string
+        required: true
       source-sha:
         required: true
         type: string
@@ -20,6 +23,7 @@ jobs:
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
+      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
       ARCH: ${{ inputs.arch }}
       PLATFORM: linux-${{ inputs.arch }}
@@ -43,8 +47,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev desktop-file-utils squashfs-tools patchelf
       - name: Configure build
-        env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
         run: |
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
       - name: Restore native packaging tools
@@ -77,7 +79,7 @@ jobs:
       # downloaded programs and do not need it.
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
         run: node release/common/sign-updates.mjs --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Check the update feed against the packages
         run: bash release/linux/baseline.sh cargo run --locked --package xtask -- verify-updates --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
@@ -95,6 +97,7 @@ jobs:
           for name in LICENSE NOTICE; do
             cmp "$name" "$workdir/squashfs-root/usr/share/doc/plinth/$name"
           done
+          node release/common/verify-build.mjs "$workdir/squashfs-root/usr/bin/plinth"
           test -d "$workdir/squashfs-root/usr/lib"
           if find "$workdir/squashfs-root/usr/lib" -name 'libwayland*' -print -quit | grep -q .; then
             echo "::error::AppImage still bundles Wayland libraries"
@@ -112,7 +115,7 @@ jobs:
             --bundle "target/$TARGET/release/bundle" --out "$RUNNER_TEMP/release-assets"
       - uses: actions/upload-artifact@v7
         with:
-          name: release-assets-linux-${{ inputs.arch }}
+          name: release-assets-linux-${{ inputs.arch }}-${{ inputs.update-track }}
           path: ${{ runner.temp }}/release-assets
           compression-level: 0
           if-no-files-found: error

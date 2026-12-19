@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { extractChangelogSection } from "./check-release.mjs";
-import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
+import { allReleaseAssets, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
 import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verifyStagedUpdates } from "./sign-updates.mjs";
-import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
-import { verificationKey } from "./update-signing.mjs";
+import { checkHistoricalFeeds, pinnedKeys, updateTracks } from "./update-compat.mjs";
+import { verificationKey, verifyFeed } from "./update-signing.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -67,7 +67,7 @@ export function formatChecksums(entries) {
 // Every platform's files must be present, and nothing else.
 function releaseFiles({ version, tag, directory }) {
   if (tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
-  const files = releasePlatforms.flatMap((platform) => releaseAssets(platform, version).map((spec) => spec.name));
+  const files = allReleaseAssets(version).map((spec) => spec.name);
   for (const name of files) requireFile(join(directory, name));
   const allowed = new Set([...files, CHECKSUMS_FILE]);
   for (const name of readdirSync(directory)) {
@@ -76,17 +76,28 @@ function releaseFiles({ version, tag, directory }) {
   return files.sort();
 }
 
-export async function inspectRelease(options, key = verificationKey(currentKey)) {
+export async function inspectRelease(options, keys = pinnedKeys) {
+  checkHistoricalFeeds();
   const files = releaseFiles(options);
-  for (const platform of releasePlatforms) {
-    verifyStagedUpdates({ ...options, platform, key });
+  const tracks = updateTracks(options.version);
+  for (const track of tracks) {
+    const key = verificationKey(keys[track]);
+    for (const platform of releasePlatforms) {
+      verifyStagedUpdates({ ...options, platform, track, key });
+    }
   }
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
+  // Signing one binary twice strands one group on the next launch.
+  const hashes = new Map(entries.map(({ name, sha256 }) => [name, sha256]));
+  for (const asset of allReleaseAssets(options.version)) {
+    if (asset.update && asset.name !== asset.sourceName && hashes.get(asset.name) === hashes.get(asset.sourceName)) {
+      throw new Error(`Identical current and legacy update payloads: ${asset.name}`);
+    }
+  }
   return { files, checksums: Buffer.from(formatChecksums(entries)) };
 }
 
 async function assembleRelease(options) {
-  checkUpdateCompatibility(options.version, currentKey);
   const { files, checksums } = await inspectRelease(options);
   writeFileSync(join(options.directory, CHECKSUMS_FILE), checksums);
   return [...files, CHECKSUMS_FILE];
@@ -116,6 +127,7 @@ export function shouldMarkLatest(version, publishedReleases) {
 }
 
 export function shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch = false } = {}) {
+  if (!updateTracks(version).includes("current")) return false;
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
@@ -134,16 +146,21 @@ export function betaBranchHead({ gh, repository }) {
   return ref.object.sha;
 }
 
-export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha }) {
-  const feeds = releasePlatforms
-    .flatMap((platform) => releaseAssets(platform, version))
-    .filter((asset) => asset.feed)
-    .map((asset) => ({ name: asset.name, path: join(directory, asset.name) }));
+export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
+  const key = verificationKey(keys.current);
+  const feeds = releasePlatforms.map(platform => {
+    const feed = releaseAssets(platform, version, "current").find(asset => asset.feed);
+    const bytes = readFileSync(join(directory, feed.name));
+    if (!verifyFeed(bytes, key) || !bytes.includes(`<sparkle:version>${version}</sparkle:version>`)) {
+      throw new Error(`Beta: invalid current signature or version for ${feed.name}`);
+    }
+    return { name: feed.sourceName, bytes };
+  });
 
   // Commit the active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
-  const entries = feeds.map(({ name, path }) => {
+  const entries = feeds.map(({ name, bytes }) => {
     const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
-      content: readFileSync(path).toString("base64"),
+      content: bytes.toString("base64"),
       encoding: "base64",
     })));
     return { name, sha: blob.sha };
@@ -243,7 +260,12 @@ export function publishDraft({ gh, repository, id, version, publishedReleases })
   if (release.tag_name !== `v${version}` || release.draft !== false || release.prerelease !== prerelease) {
     throw new Error(`Unexpected release state after publishing v${version}. Inspect the public release before syncing update feeds.`);
   }
-  if (prerelease && publishedReleases.some(item => !item.draft && !item.prerelease)) {
+  if (shouldMarkLatest(version, publishedReleases)) {
+    const latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`]));
+    if (latest.tag_name !== release.tag_name || latest.prerelease || latest.draft) {
+      throw new Error(`Expected ${release.tag_name} on the stable channel, got ${latest.tag_name}. Check latest before syncing updates.`);
+    }
+  } else if (publishedReleases.some(item => !item.draft && !item.prerelease)) {
     const latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`]));
     if (latest.tag_name === release.tag_name) {
       throw new Error(`v${version} reached the stable channel. Inspect releases/latest before syncing update feeds.`);
@@ -302,6 +324,11 @@ export function releaseNotes(version, {
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
     licenseSection = `\nPlinth v0.1.0+ installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices are in \`NOTICE\`).\n`;
   }
+  const migration = updateTracks(version).length === 2 ? `
+**Upgrading to stable** · On 0.0.x or 0.1.0-beta.2–3, select Stable. On 0.1.0-beta.4–7, use Beta for this upgrade, then select Stable. If the channel is unavailable, quit Plinth and install the matching download above after verifying SHA256SUMS. Files marked \`-legacy\` are for automatic updates only.
+
+**升级到正式版** · 0.0.x 和 0.1.0-beta.2–3 请选正式版。0.1.0-beta.4–7 请先从测试版通道升级，再切回正式版。若通道不可用，请退出 Plinth，核对 SHA256SUMS 后安装上表对应的文件。带 \`-legacy\` 的文件仅供自动更新使用。
+` : "";
   return `${notes}
 
 ### ⏬ Download
@@ -320,7 +347,7 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}${linuxArm.arch
 | Windows · ARM64 · Portable | ${windowsArm.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
-${licenseSection}
+${migration}${licenseSection}
 For security concerns, use [private reporting](https://github.com/DEEIX-AI/plinth/security) when available. Otherwise [contact the team](mailto:contact@plinthwrite.com) to request a private channel before sharing details.
 
 如需报告安全问题，请优先使用[私密报告](https://github.com/DEEIX-AI/plinth/security)。若入口不可用，请先[联系团队](mailto:contact@plinthwrite.com)确认私密渠道，再提供详情。

@@ -8,8 +8,9 @@ import test from "node:test";
 
 import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
 import { signUpdates, verifyStagedUpdates } from "./sign-updates.mjs";
-import { checkUpdateCompatibility, currentKey, legacyKey } from "./update-compat.mjs";
+import { buildTrack, checkUpdateCompatibility, currentKey, legacyKey, pinnedKeys, updateTracks } from "./update-compat.mjs";
 import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
+import { verifyBuild } from "./verify-build.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
@@ -122,11 +123,11 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
   assert.equal(
     updateChannels("0.1.0"),
-    `stable=${STABLE_CHANNEL_BASE} beta=${BETA_CHANNEL_BASE}`,
+    `stable=${STABLE_CHANNEL_BASE}/current-{feed} beta=${BETA_CHANNEL_BASE}`,
   );
   assert.equal(
-    updateChannels("0.1.0-beta.3"),
-    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}`,
+    updateChannels("0.1.0-beta.8"),
+    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed} stable-legacy=${STABLE_CHANNEL_BASE}`,
   );
 });
 
@@ -552,15 +553,18 @@ test("publishing a reused draft explicitly sets the channel and checks GitHub's 
   assert.throws(() => publish(beta, beta), /stable channel/);
   const final = { ...stable, tag_name: "v0.1.0" };
   assert.deepEqual(publish(final, final, "0.1.0"), final);
+  assert.throws(() => publish(final, stable, "0.1.0"), /stable channel/);
 });
 
 test("sync only writes the current beta branch and leaves the legacy beta release untouched", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "plinth-channels-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const version = "0.1.0-beta.6";
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const keys = { current: publicKey(privateKey) };
   for (const platform of releasePlatforms) {
     const feed = releaseAssets(platform, version).find(spec => spec.feed);
-    writeFileSync(join(directory, feed.name), "test feed");
+    writeFileSync(join(directory, feed.name), signFeed(`<sparkle:version>${version}</sparkle:version>`, privateKey));
   }
   const calls = [];
   const gh = (args, input) => {
@@ -574,19 +578,39 @@ test("sync only writes the current beta branch and leaves the legacy beta releas
     }
     return JSON.stringify({ sha: "test-sha" });
   };
-  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous" });
+  assert.throws(() => syncBetaChannel({ gh, directory, version }), /invalid current signature/);
+  assert.equal(calls.length, 0);
+  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous", keys });
   assert.equal(calls.at(-1), "repos/owner/repo/git/refs/heads/update-channels");
   assert.ok(calls.every(path => path.startsWith("repos/owner/repo/git/")));
 });
 
 test("historical trust split is explicit and a third signer cannot enter either channel", () => {
   const version = "0.1.0-beta.6";
-  assert.deepEqual(checkUpdateCompatibility(version, currentKey), ["0.0.8", "0.1.0-beta.2", "0.1.0-beta.3"]);
-  assert.throws(() => checkUpdateCompatibility(version, legacyKey), /beta\.4.*beta\.5/);
+  assert.deepEqual(checkUpdateCompatibility(version, { current: currentKey }), ["current"]);
+  assert.deepEqual(checkUpdateCompatibility("0.0.11", { legacy: legacyKey }), ["legacy"]);
+  assert.equal(updateChannels("0.0.11"), `stable=${STABLE_CHANNEL_BASE}`);
+  assert.equal(updateChannels("0.1.0", "legacy"), `stable=${STABLE_CHANNEL_BASE}`);
+  assert.equal(updateChannels("0.2.0-rc.1"), `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed}`);
+  assert.deepEqual(checkUpdateCompatibility("0.1.0", pinnedKeys), ["current", "legacy"]);
+  assert.deepEqual(updateTracks("1.0.0"), ["current", "legacy"]);
+  for (const [v, track] of [["0.0.11", "current"], [version, "legacy"], ["0.1.0", "other"]]) {
+    assert.throws(() => buildTrack(v, track), /Invalid update track/);
+  }
   const unknown = publicKey(generateKeyPairSync("ed25519").privateKey);
-  assert.throws(() => checkUpdateCompatibility(version, unknown), /incompatible/);
-  assert.throws(() => checkUpdateCompatibility("0.1.0", currentKey), /0\.0\.8/);
-  assert.throws(() => checkUpdateCompatibility("0.1.0", legacyKey), /beta\.5/);
+  for (const candidates of [
+    {}, { current: currentKey }, { legacy: legacyKey }, { current: legacyKey, legacy: currentKey },
+    { current: currentKey, legacy: currentKey }, { current: unknown, legacy: legacyKey },
+  ]) assert.throws(() => checkUpdateCompatibility("0.1.0", candidates), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility(version, { current: legacyKey }), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility("0.0.11", { legacy: currentKey }), /incompatible/);
+  assert.equal(shouldSyncBetaChannel("0.0.11", [], { hasBetaBranch: true }), false);
+  for (const historical of ["0.1.0-beta.2", "0.1.0-beta.3"]) {
+    assert.deepEqual(updateTracks(historical), ["legacy"]);
+    assert.equal(shouldSyncBetaChannel(historical, [], { hasBetaBranch: true }), false);
+    assert.throws(() => checkUpdateCompatibility(historical, pinnedKeys), /archived Beta/);
+  }
+  assert.throws(() => syncBetaChannel({ version: "0.0.11" }), /Invalid update track/);
   for (const [file, rejected] of [["0.1.0-beta.3", currentKey], ["0.1.0-beta.4", legacyKey]]) {
     const feed = readFileSync(new URL(`./fixtures/appcasts/${file}.xml`, import.meta.url));
     assert.equal(verifyFeed(feed, verificationKey(rejected)), false);
@@ -699,4 +723,55 @@ test("Windows installer verification passes and checks PLINTH_UPDATE_SHA256", ()
   assert.match(updateScript, /PLINTH_UPDATE_SHA256/);
   assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*\(Get-FileHash/);
   assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*'0'\s*\*\s*64/);
+});
+
+test("the native build gate checks the installed key, signed-feed flags and next check addresses", () => {
+  const version = "0.1.0";
+  for (const track of updateTracks(version)) {
+    const other = track === "legacy" ? "current" : "legacy";
+    const executable = Buffer.from(`${updateChannels(version, track)}\0${pinnedKeys[track]}`);
+    verifyBuild({ track, version, bytes: executable });
+    assert.throws(() => verifyBuild({ track: other, version, bytes: executable }), /configuration/);
+    if (track === "legacy") {
+      const legacyBeta = Buffer.concat([executable, Buffer.from(` beta=${BETA_CHANNEL_BASE}`)]);
+      assert.throws(() => verifyBuild({ track, version, bytes: legacyBeta }), /configuration/);
+    }
+    const swapped = Buffer.from(`${updateChannels(version, other)}\0${pinnedKeys[track]}`);
+    assert.throws(() => verifyBuild({ track, version, bytes: swapped }), /configuration/);
+    for (const arch of ["arm64", "x86_64"]) {
+      const file = `appcast-macos-${arch}.xml`;
+      const stable = `${STABLE_CHANNEL_BASE}/${track === "legacy" ? "" : "current-"}${file}`;
+      const beta = `${BETA_CHANNEL_BASE}/${file}`;
+      const plist = {
+        CFBundleIdentifier: "io.github.loosand.plinth", CFBundleShortVersionString: version, CFBundleVersion: version,
+        SUPublicEDKey: pinnedKeys[track], SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
+        SUFeedURL: stable, PlinthUpdateFeeds: [stable],
+        ...(track === "legacy" ? {} : { PlinthUpdateBetaFeeds: [beta] }),
+      };
+      const verify = overrides => verifyBuild({ track, version, arch, bytes: Buffer.from(JSON.stringify({ ...plist, ...overrides })) });
+      verify({});
+      for (const override of [
+        { SUPublicEDKey: pinnedKeys[other] }, { SURequireSignedFeed: false }, { SUVerifyUpdateBeforeExtraction: false },
+        { SUFeedURL: beta }, { PlinthUpdateFeeds: [beta] }, { PlinthUpdateBetaFeeds: [stable] },
+        { CFBundleVersion: "0.0.11" }, { CFBundleIdentifier: "other" },
+      ]) assert.throws(() => verify(override), /Unexpected/);
+    }
+  }
+});
+
+test("each native workflow signs only its own track and uploads a distinct artifact", () => {
+  const workflow = name => readFileSync(join(root, ".github/workflows", `release${name}.yml`), "utf8");
+  const prepare = workflow("-prepare");
+  assert.ok(prepare.includes("JSON.stringify(updateTracks(version))"));
+  assert.ok(prepare.includes("secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY"));
+  const parent = workflow("");
+  assert.equal(parent.match(/update-track: \$\{\{ matrix.track \}\}/g).length, 5);
+  assert.equal(parent.match(/track: \$\{\{ fromJSON\(needs.prepare.outputs.update-tracks\) \}\}/g).length, 5);
+  for (const name of ["-macos", "-windows", "-linux"]) {
+    const body = workflow(name);
+    assert.match(body, /PLINTH_UPDATE_TRACK: \$\{\{ inputs.update-track \}\}/);
+    assert.equal(body.match(/PLINTH_UPDATE_PRIVATE_KEY:/g).length, 1);
+    assert.ok(body.includes("secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY']"));
+    assert.match(body, /name: release-assets-.*-\$\{\{ inputs.update-track \}\}/);
+  }
 });
