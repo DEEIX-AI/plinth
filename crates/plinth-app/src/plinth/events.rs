@@ -111,11 +111,11 @@ impl ApplicationHandler<Envelope> for Plinth {
         {
             let (_, target) = self.pending_activations.remove(index);
             match target {
-                ActivationTarget::Settings(from, page) => {
+                ActivationTarget::Settings(from, target) => {
                     self.open_or_raise_settings(
                         event_loop,
                         from,
-                        page,
+                        target,
                         Some(token.clone().into_raw()),
                     );
                 }

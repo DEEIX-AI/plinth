@@ -36,6 +36,16 @@ uses these components under separate organizational authorization.
 
 Third-party components
 
+Quick search uses ib-matcher and ib-unicode from
+https://github.com/Chaoses-Ib/ib-matcher under the MIT License.
+
+Copyright (c) 2022 Chaoses-Ib
+
+Quick search uses the unmodified nucleo-matcher 0.3.1 crate under the
+Mozilla Public License, version 2.0. Its source code and license are
+available at https://crates.io/crates/nucleo-matcher/0.3.1 and
+https://www.mozilla.org/MPL/2.0/.
+
 The note-library folder hover animation and paper layout are adapted from Quiet MD
 (https://github.com/s1dashu/quiet-md), used under the MIT License:
 

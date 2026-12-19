@@ -77,7 +77,9 @@ pub use tools::shell;
 #[cfg(not(target_arch = "wasm32"))]
 pub use tools::{host, remote_env, wsl};
 pub use workspace::excludes::search_filter;
-pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
+pub use workspace::picker::{
+    FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS, MatchKind, MatchRank, QuickQuery,
+};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, replace_in_document, replace_in_file,

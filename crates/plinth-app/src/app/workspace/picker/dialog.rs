@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::QuickHit;
 use crate::app::*;
 
 impl App {
@@ -16,7 +17,7 @@ impl App {
             && p.is_search()
     }
 
-    /// 未打开目录时，只在最近工作区与文件中查找。
+    /// 没有当前工作区时，使用不带文件范围筛选器的搜索布局。
     pub(crate) fn quick_open_recents(&self) -> bool {
         self.editor.root().is_none()
             && self.product_search_dialog()
@@ -63,6 +64,9 @@ impl App {
     pub(in crate::app) fn refresh_folder_dropdown_options(&mut self) {
         let mut dirs = BTreeSet::new();
         for i in 0..self.overlays.picker.index.len() {
+            if !self.overlays.picker.index.is_allowed(i) {
+                continue;
+            }
             let Some(file) = self.overlays.picker.index.file(i) else {
                 continue;
             };
@@ -87,18 +91,16 @@ impl App {
                 }
             }
         }
-        let q = crate::app::input::palette::needle(self.overlays.picker.folder_query.text().trim());
-        let mut options: Vec<String> = if q.is_empty() {
+        let text = self.overlays.picker.folder_query.text().trim();
+        let mut options: Vec<String> = if text.is_empty() {
             dirs.into_iter().collect()
         } else {
-            let mut scored: Vec<(u32, String)> = dirs
+            let mut q = plinth_editor::QuickQuery::new(text);
+            let mut scored: Vec<_> = dirs
                 .into_iter()
-                .filter_map(|dir| {
-                    crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, &dir)
-                        .map(|score| (score, dir))
-                })
+                .filter_map(|dir| q.score(&dir).map(|score| (score, dir)))
                 .collect();
-            scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            scored.sort();
             scored.into_iter().map(|(_, dir)| dir).collect()
         };
         let max_sel = options.len();
@@ -107,23 +109,13 @@ impl App {
         self.overlays.picker.folder_scroll = 0.0;
     }
 
-    /// 仅匹配文件名部分（用于开启「仅搜索标题」开关时屏蔽目录名与正文干扰）。
-    pub(in crate::app) fn title_only_matches_file(&self, query: &str, file_path: &str) -> bool {
-        let name = file_path.rsplit('/').next().unwrap_or(file_path);
-        let q = crate::app::input::palette::needle(query);
-        if q.is_empty() {
-            return true;
-        }
-        crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, name).is_some()
-    }
-
     /// 利用后台笔记索引补充命中文档正文的文章，并提取可读的单行摘要片段。
     pub(in crate::app) fn collect_body_search_matches(
         &self,
         query: &str,
-        already: &[usize],
+        already: &std::collections::HashSet<usize>,
         limit: usize,
-    ) -> Vec<(usize, String)> {
+    ) -> Vec<(usize, BodySnippet)> {
         if self.overlays.picker.title_only || limit == 0 {
             return Vec::new();
         }
@@ -139,37 +131,43 @@ impl App {
         if words.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::new();
+        let picker = &self.overlays.picker;
+        let mut hits = Vec::new();
         for note in &note_idx.notes {
-            let Some(file_idx) = self.overlays.picker.index.position_of(&note.path) else {
+            // 完整短语优先。分词时，标题可以满足部分词，但至少有一个词需要出现在正文。
+            let Some((split, at)) = body_match(&note.body, &note.title_key, &lower, &words) else {
                 continue;
             };
-            if already.contains(&file_idx) {
-                continue;
-            }
-            let Some(file) = self.overlays.picker.index.file(file_idx) else {
+            let Some(idx) = picker.index.position_of(&note.path) else {
                 continue;
             };
-            if !self.file_in_picker_scope(file.path) {
-                continue;
-            }
-            if !words
-                .iter()
-                .all(|w| note.body.contains(w) || note.title_key.contains(w))
+            if already.contains(&idx)
+                || !picker
+                    .index
+                    .file(idx)
+                    .is_some_and(|f| self.file_in_picker_scope(f.path))
             {
                 continue;
             }
-            let snippet = extract_body_snippet(&note.preview, words[0]);
-            out.push((file_idx, snippet));
-            if out.len() >= limit {
-                break;
-            }
+            hits.push(((split, at, idx), note));
         }
-        out
+        if hits.len() > limit {
+            hits.select_nth_unstable_by_key(limit, |(key, _)| *key);
+            hits.truncate(limit);
+        }
+        hits.sort_unstable_by_key(|(key, _)| *key);
+        hits.into_iter()
+            .map(|((_, at, idx), note)| {
+                (
+                    idx,
+                    extract_body_snippet(&note.body, &note.preview, at, &words),
+                )
+            })
+            .collect()
     }
 
     /// 仅解析普通文件检索的选中行，命令、符号和标题使用各自的索引。
-    pub(crate) fn quick_open_selection(&self) -> Option<usize> {
+    pub(crate) fn quick_open_selection(&self) -> Option<QuickHit> {
         let picker = &self.overlays.picker;
         if !self.quick_open_recents() && !self.product_search_shows_filters() {
             return None;
@@ -177,7 +175,7 @@ impl App {
         if picker.folder_dropdown_open || picker.filter == PickerFilter::Folders {
             return None;
         }
-        picker.hits.get(picker.selected).copied()
+        picker.quick_hit(picker.selected)
     }
 
     /// 复制当前选中文档的相对路径（无相对路径时取绝对路径）到系统剪贴板并轻提示。
@@ -185,30 +183,20 @@ impl App {
         if !self.product_search_dialog() {
             return false;
         }
-        let Some(index) = self.quick_open_selection() else {
-            return false;
+        let p = &self.overlays.picker;
+        let path = match self.quick_open_selection() {
+            Some(QuickHit::File(i)) => p.index.file(i).map(|f| f.path.to_owned()),
+            Some(QuickHit::Location(i)) => {
+                p.locations.get(i).map(|e| e.path().display().to_string())
+            }
+            Some(QuickHit::Open(id)) => self
+                .editor
+                .document(id)
+                .and_then(|d| d.path.as_ref())
+                .map(|p| p.display().to_string()),
+            _ => None,
         };
-        let picker = &self.overlays.picker;
-        let path_str = if self.editor.root().is_none() {
-            picker
-                .locations
-                .get(index)
-                .map(|entry| entry.path().display().to_string())
-        } else {
-            picker
-                .index
-                .file(index)
-                .map(|file| file.path.to_owned())
-                .or_else(|| {
-                    picker
-                        .index
-                        .absolute(index)
-                        .map(|p| p.display().to_string())
-                })
-        };
-        let Some(path_str) = path_str else {
-            return false;
-        };
+        let Some(path_str) = path else { return false };
         self.set_clipboard(path_str.clone(), false);
         self.flash(plinth_i18n::t!(
             "workspace-search-dialog-copied-path",
@@ -217,22 +205,23 @@ impl App {
         true
     }
 
-    /// `⌘↵`：在新标签页中打开当前选中的文档，并自动展开多标签栏；其他条目沿用普通回车。
+    /// `⌘↵` 只对文档生效，不能借此执行混排的命令或切换工作区。
     pub(in crate::app) fn picker_accept_in_new_tab(&mut self) {
         if !self.product_search_dialog() {
             self.picker_accept();
             return;
         }
         let picker = &self.overlays.picker;
-        let path = self.quick_open_selection().and_then(|index| {
-            if self.editor.root().is_some() {
-                return picker.index.absolute(index);
-            }
-            match picker.locations.get(index)? {
-                Recent::File(path) if self.may_exist(path) => Some(path.clone()),
+        let path = match self.quick_open_selection() {
+            Some(QuickHit::File(i)) => picker.index.absolute(i),
+            Some(QuickHit::Location(i)) => match picker.locations.get(i) {
+                Some(Recent::File(path)) if self.may_exist(path) => Some(path.clone()),
+                Some(Recent::Folder(_)) => return,
                 _ => None,
-            }
-        });
+            },
+            Some(QuickHit::Command(_) | QuickHit::Setting(_)) => return,
+            Some(QuickHit::Open(_)) | None => None,
+        };
         if let Some(path) = path {
             let goto = self.overlays.picker.goto.take();
             self.close_picker();
@@ -318,163 +307,68 @@ impl App {
         self.picker_refresh();
         self.request_redraw();
     }
-
-    /// 复用最近项目的名称和路径匹配规则，同分时维持原有顺序。
-    fn quick_open_locations(&self, query: &str) -> Vec<usize> {
-        let needle = crate::app::input::palette::needle(query);
-        let mut matches = Vec::new();
-        for (hit, entry) in self.overlays.picker.locations.iter().enumerate() {
-            let path = entry.path();
-            if needle.is_empty() {
-                matches.push((0, hit));
-                continue;
-            }
-            let name = self.workspace_name(path);
-            let own = plinth_editor::display_name(path);
-            let parent = path
-                .parent()
-                .map(|p| self.workspace_path_label(p))
-                .unwrap_or_default();
-            if let Some(score) = super::super::recent::folder_rank(&needle, &name, &parent)
-                .or_else(|| super::super::recent::folder_rank(&needle, &own, &parent))
-            {
-                matches.push((score, hit));
-            }
-        }
-        matches.sort_by_key(|(score, _)| *score);
-        matches
-            .into_iter()
-            .take(plinth_editor::PICKER_MAX_RESULTS)
-            .map(|(_, hit)| hit)
-            .collect()
-    }
-
-    /// 快速打开只列出工作区与文件。命令面板由独立的 `palette_refresh` 处理。
-    pub(super) fn refresh_quick_open(&mut self, query: &str) {
-        let trimmed = query.trim();
-        if self.editor.root().is_none() {
-            self.overlays.picker.hits = self.quick_open_locations(trimmed);
-            return;
-        }
-
-        self.overlays.picker.hits = if trimmed.is_empty() {
-            let mut file_hits: Vec<usize> = self
-                .overlays
-                .picker
-                .index
-                .search("")
-                .into_iter()
-                .filter(|&i| {
-                    self.overlays
-                        .picker
-                        .index
-                        .file(i)
-                        .is_some_and(|f| self.file_in_picker_scope(f.path))
-                })
-                .collect();
-            let active = self.editor.active().and_then(|d| d.path.as_deref());
-            let recent: Vec<usize> = self
-                .history
-                .files
-                .iter()
-                .filter(|p| Some(p.as_path()) != active)
-                .filter_map(|p| self.overlays.picker.index.position_of(p))
-                .filter(|&i| {
-                    self.overlays
-                        .picker
-                        .index
-                        .file(i)
-                        .is_some_and(|f| self.file_in_picker_scope(f.path))
-                })
-                .collect();
-            file_hits.retain(|i| !recent.contains(i));
-            self.overlays.picker.recent = recent.len();
-            recent
-                .into_iter()
-                .chain(file_hits)
-                .take(plinth_editor::PICKER_MAX_RESULTS)
-                .collect()
-        } else {
-            let title_only = self.overlays.picker.title_only;
-            let mut file_hits: Vec<usize> = self
-                .overlays
-                .picker
-                .index
-                .search(query)
-                .into_iter()
-                .filter(|&i| {
-                    self.overlays.picker.index.file(i).is_some_and(|file| {
-                        self.file_in_picker_scope(file.path)
-                            && (!title_only || self.title_only_matches_file(trimmed, file.path))
-                    })
-                })
-                .collect();
-            let q = crate::app::input::palette::needle(trimmed);
-            if !q.is_empty() && file_hits.len() < 16 {
-                let mut extra: Vec<(u32, usize)> = (0..self.overlays.picker.index.len())
-                    .filter(|i| !file_hits.contains(i))
-                    .filter_map(|i| {
-                        let file = self.overlays.picker.index.file(i)?;
-                        if !self.file_in_picker_scope(file.path) {
-                            return None;
-                        }
-                        let haystack = if title_only {
-                            file.path.rsplit('/').next().unwrap_or(file.path)
-                        } else {
-                            file.path
-                        };
-                        let score =
-                            crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, haystack)?;
-                        Some((score, i))
-                    })
-                    .collect();
-                extra.sort_unstable();
-                for (_, i) in extra {
-                    file_hits.push(i);
-                    if file_hits.len() >= 24 {
-                        break;
-                    }
-                }
-            }
-            if !title_only
-                && self.product_search_dialog()
-                && self.overlays.picker.goto.is_none()
-                && file_hits.len() < 24
-            {
-                let body_matches =
-                    self.collect_body_search_matches(trimmed, &file_hits, 24 - file_hits.len());
-                for (idx, snippet) in body_matches {
-                    self.overlays.picker.body_snippets.insert(idx, snippet);
-                    file_hits.push(idx);
-                }
-            }
-            file_hits.truncate(24);
-            file_hits
-        };
-    }
 }
 
-fn extract_body_snippet(preview: &str, keyword: &str) -> String {
-    let lower = preview.to_lowercase();
-    let best_line = preview
-        .lines()
-        .find(|line| line.to_lowercase().contains(keyword))
-        .or_else(|| {
-            lower
-                .find(keyword)
-                .map(|_| preview.lines().next().unwrap_or(preview))
-        })
-        .unwrap_or(preview);
-    let cleaned = best_line
-        .trim_start_matches(['#', '-', '*', '>', ' ', '\t'])
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut chars = cleaned.chars();
-    let head: String = chars.by_ref().take(68).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
+pub(crate) struct BodySnippet {
+    pub(crate) text: String,
+    pub(crate) marks: Vec<usize>,
+}
+
+fn body_match(body: &str, title: &str, phrase: &str, words: &[&str]) -> Option<(bool, usize)> {
+    if let Some(at) = body.find(phrase) {
+        return Some((false, at));
     }
+    if words.len() < 2 {
+        return None;
+    }
+    let mut first = usize::MAX;
+    for word in words {
+        if let Some(at) = body.find(word) {
+            first = first.min(at);
+        } else if !title.contains(word) {
+            return None;
+        }
+    }
+    (first != usize::MAX).then_some((true, first))
+}
+
+/// 以真实命中位置截取摘要。预览只保留前 3000 个字，之后仍可从小写索引截取。
+fn extract_body_snippet(body: &str, preview: &str, at: usize, words: &[&str]) -> BodySnippet {
+    let start = body[..at]
+        .char_indices()
+        .rev()
+        .take(16)
+        .take_while(|(_, c)| !matches!(c, '\n' | '\r'))
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = body[start..]
+        .char_indices()
+        .enumerate()
+        .find(|&(n, (i, c))| n == 68 || (i + start >= at && matches!(c, '\n' | '\r')))
+        .map_or(body.len(), |(_, (i, _))| start + i);
+    let part = &body[start..end];
+    let original = preview
+        .get(start..end)
+        .filter(|s| s.to_lowercase() == part && s.chars().count() == part.chars().count())
+        .unwrap_or(part);
+    let mut text = String::new();
+    if start > 0 && !body[..start].ends_with(['\n', '\r']) {
+        text.push('…');
+    }
+    let offset = text.chars().count();
+    text.push_str(original);
+    if end < body.len() && !body[end..].starts_with(['\n', '\r']) {
+        text.push('…');
+    }
+
+    let mut marks = Vec::new();
+    for word in words {
+        for (pos, hit) in part.match_indices(word) {
+            let i = offset + part[..pos].chars().count();
+            marks.extend(i..i + hit.chars().count());
+        }
+    }
+    marks.sort_unstable();
+    marks.dedup();
+    BodySnippet { text, marks }
 }

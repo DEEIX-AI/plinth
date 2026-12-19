@@ -148,18 +148,26 @@ impl App {
 
     /// Open or raise the single native window; offscreen Apps can still exercise the settings view.
     pub(crate) fn open_settings_page(&mut self, page: Option<SettingsPage>) {
+        self.open_settings_target(crate::plinth::SettingsTarget::Page(page));
+    }
+
+    pub(crate) fn open_settings_target(&mut self, target: crate::plinth::SettingsTarget) {
+        use crate::plinth::SettingsTarget;
+
         if let Some(key) = self.link.key
             && self.link.proxy.is_some()
             && !self.settings.standalone
         {
             self.link
                 .shared
-                .request(crate::plinth::Request::OpenSettings(key, page));
+                .request(crate::plinth::Request::OpenSettings(key, target));
             return;
         }
         self.show_settings();
-        if let Some(page) = page {
-            self.settings_show_page(page);
+        match target {
+            SettingsTarget::Page(Some(page)) => self.settings_show_page(page),
+            SettingsTarget::Page(None) => {}
+            SettingsTarget::Item(setting) => self.settings_open_result(setting),
         }
     }
 

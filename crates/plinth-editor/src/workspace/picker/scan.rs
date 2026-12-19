@@ -443,6 +443,7 @@ fn merge(
     }
     files.paths.shrink_to_fit();
     files.names.shrink_to_fit();
+    files.letters.shrink_to_fit();
     files
 }
 
