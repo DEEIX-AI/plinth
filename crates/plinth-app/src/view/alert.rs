@@ -49,7 +49,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         .as_ref()
         .is_some_and(|(cached_key, _)| *cached_key == key);
     if !cache_hit {
-        let tree = build_card(app, alert, min_w, max_w);
+        let tree = build_card(app, frame, alert, min_w, max_w);
         let laid = ui::layout(frame, basis, (None, None), tree);
         if let Some(alert) = app.overlays.alert.as_mut() {
             alert.layout_cache = Some((key, laid));
@@ -92,7 +92,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 构造提示框卡片的声明式界面树。
-fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'static, AlertPart> {
+fn build_card(
+    app: &App,
+    frame: &mut Frame<'_>,
+    alert: &InAppAlert,
+    min_w: f32,
+    max_w: f32,
+) -> Node<'static, AlertPart> {
     let p = &app.palette;
     let theme = p.cpui_theme();
     let ctx = app.ui_ctx(theme);
@@ -120,28 +126,76 @@ fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'st
             )
         });
 
-    // 按钮顺序：第一个在最右边，其余依次向左（`hstack_rev`）。
-    let buttons = ui::hstack_rev().gap(BUTTON_GAP).flex_shrink(0.0).children(
-        alert.buttons.iter().enumerate().map(|(i, button)| {
+    let button_nodes: Vec<Node<'static, AlertPart>> = alert
+        .buttons
+        .iter()
+        .enumerate()
+        .map(|(i, button)| {
             Button::new(button.title.clone(), AlertPart::Button(i))
                 .when(i == 0 && button.key.is_none(), ButtonVariants::primary)
                 .when(button.destructive, ButtonVariants::danger)
                 .build(ctx)
-        }),
-    );
+        })
+        .collect();
+
+    let buttons_w: f32 = alert
+        .buttons
+        .iter()
+        .enumerate()
+        .map(|(i, button)| {
+            let w = (frame.measure(FontKind::Ui, size, &button.title) + 28.0)
+                .max(theme.dialog_button_width);
+            if i > 0 { BUTTON_GAP + w } else { w }
+        })
+        .sum();
+    let checkbox_w = alert
+        .suppression
+        .as_ref()
+        .map_or(0.0, |label| frame.measure(FontKind::Ui, size, label) + 24.0);
+    let content_w = (max_w - 2.0 * PAD).max(0.0);
+    let vertical = alert.buttons.len() >= 3 || buttons_w > content_w;
+    let stacked =
+        vertical || (checkbox_w > 0.0 && buttons_w + BUTTON_GAP * 2.0 + checkbox_w > content_w);
 
     let checkbox = alert
         .suppression
         .as_ref()
         .map(|label| Checkbox::new(label.clone(), alert.checked, AlertPart::Checkbox).build(ctx));
 
-    let footer = ui::hstack()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(BUTTON_GAP * 2.0)
-        .child(checkbox.unwrap_or_else(ui::spacer))
-        .child(buttons);
+    let footer = if vertical {
+        let stacked_buttons = ui::vstack()
+            .w_full()
+            .gap(BUTTON_GAP)
+            .children(button_nodes.into_iter().map(|n| n.w_full()));
+        ui::vstack()
+            .w_full()
+            .gap(BUTTON_GAP * 1.5)
+            .when_some(checkbox, |col, box_node| col.child(box_node))
+            .child(stacked_buttons)
+    } else if stacked {
+        let buttons = ui::hstack_rev()
+            .w_full()
+            .gap(BUTTON_GAP)
+            .children(button_nodes);
+        ui::vstack()
+            .w_full()
+            .gap(BUTTON_GAP)
+            .when_some(checkbox, |col, box_node| col.child(box_node))
+            .child(buttons)
+    } else {
+        // 按钮顺序：第一个在最右边，其余依次向左（`hstack_rev`）。
+        let buttons = ui::hstack_rev()
+            .gap(BUTTON_GAP)
+            .flex_shrink(0.0)
+            .children(button_nodes);
+        ui::hstack()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(BUTTON_GAP * 2.0)
+            .child(checkbox.unwrap_or_else(ui::spacer))
+            .child(buttons)
+    };
 
     ui::vstack()
         .min_w(min_w)

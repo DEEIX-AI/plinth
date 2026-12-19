@@ -44,7 +44,7 @@ pub(crate) struct FlatNoteItem {
 
 /// 侧栏平铺笔记列表的缓存与滚动状态。
 pub(crate) struct FlatNotes {
-    pub(crate) root: Option<PathBuf>,
+    pub(crate) folders: Vec<PathBuf>,
     pub(crate) items: Vec<FlatNoteItem>,
     pub(crate) scroll: f32,
     pub(crate) dirty: bool,
@@ -55,7 +55,7 @@ pub(crate) struct FlatNotes {
 impl Default for FlatNotes {
     fn default() -> Self {
         Self {
-            root: None,
+            folders: Vec::new(),
             items: Vec::new(),
             scroll: 0.0,
             dirty: true,
@@ -71,33 +71,33 @@ impl FlatNotes {
         self.dirty = true;
     }
 
-    /// 如果目录或设置变化或缓存已脏，重新扫描 `root` 下的平铺笔记列表。
+    /// 如果目录或设置变化或缓存已脏，重新扫描 `folders` 下的平铺笔记列表。
     pub(crate) fn sync(
         &mut self,
-        root: &Path,
+        folders: &[PathBuf],
         show_hidden: bool,
         reverse: bool,
         pinned_notes: &[PathBuf],
     ) {
         if !self.dirty
-            && self.root.as_deref() == Some(root)
+            && self.folders.as_slice() == folders
             && self.show_hidden == show_hidden
             && self.reverse == reverse
         {
             return;
         }
-        self.refresh(root, show_hidden, reverse, pinned_notes);
+        self.refresh(folders, show_hidden, reverse, pinned_notes);
     }
 
-    /// 扫描工作区 `root` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
+    /// 扫描工作区 `folders` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
     pub(crate) fn refresh(
         &mut self,
-        root: &Path,
+        folders: &[PathBuf],
         show_hidden: bool,
         reverse: bool,
         pinned_notes: &[PathBuf],
     ) {
-        self.root = Some(root.to_path_buf());
+        self.folders = folders.to_vec();
         self.show_hidden = show_hidden;
         self.reverse = reverse;
         self.dirty = false;
@@ -105,8 +105,20 @@ impl FlatNotes {
 
         let pinned_set: std::collections::HashSet<&Path> =
             pinned_notes.iter().map(PathBuf::as_path).collect();
+        let multi = folders.len() > 1;
         let mut items = Vec::new();
-        collect_dir(root, root, 0, show_hidden, &pinned_set, &mut items);
+        for root in folders {
+            let prefix = multi.then(|| plinth_editor::display_name(root).into_owned());
+            collect_dir(
+                root,
+                prefix.as_deref(),
+                root,
+                0,
+                show_hidden,
+                &pinned_set,
+                &mut items,
+            );
+        }
 
         items.sort_by(|a, b| {
             b.pinned
@@ -134,6 +146,7 @@ impl FlatNotes {
 
 fn collect_dir(
     root: &Path,
+    prefix: Option<&str>,
     dir: &Path,
     depth: usize,
     show_hidden: bool,
@@ -160,31 +173,52 @@ fn collect_dir(
             continue;
         }
         match entry.kind {
-            EntryKind::Dir => {
-                collect_dir(root, &entry.path, depth + 1, show_hidden, pinned_set, out)
-            }
+            EntryKind::Dir => collect_dir(
+                root,
+                prefix,
+                &entry.path,
+                depth + 1,
+                show_hidden,
+                pinned_set,
+                out,
+            ),
             EntryKind::File if is_flat_note(&entry.path) => {
                 let pinned = pinned_set.contains(entry.path.as_path())
                     || plinth_config::files::canonicalize(&entry.path)
                         .ok()
                         .is_some_and(|canon| pinned_set.contains(canon.as_path()));
-                out.push(build_item(root, &entry.path, &entry.name, pinned));
+                out.push(build_item(root, prefix, &entry.path, &entry.name, pinned));
             }
             EntryKind::File => {}
         }
     }
 }
 
-fn build_item(root: &Path, path: &Path, file_name: &str, pinned: bool) -> FlatNoteItem {
+fn build_item(
+    root: &Path,
+    prefix: Option<&str>,
+    path: &Path,
+    file_name: &str,
+    pinned: bool,
+) -> FlatNoteItem {
     let rel = path.strip_prefix(root).ok();
-    let relative = rel
+    let base_relative = rel
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|| file_name.to_owned());
-    let folder_label = rel
+    let relative = match prefix {
+        Some(prefix) => format!("{prefix}/{base_relative}"),
+        None => base_relative,
+    };
+    let sub_label = rel
         .and_then(|p| p.parent())
         .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
+        .map(|p| p.to_string_lossy().replace('\\', "/"));
+    let folder_label = match (prefix, sub_label) {
+        (Some(prefix), Some(sub)) => format!("{prefix}/{sub}"),
+        (Some(prefix), None) => prefix.to_owned(),
+        (None, Some(sub)) => sub,
+        (None, None) => String::new(),
+    };
     let (stem, ext) = split_stem_ext(file_name);
     let (excerpt, modified_secs) = match plinth_backend::fs::open(path, EXCERPT_BYTES) {
         Ok(opened) => {

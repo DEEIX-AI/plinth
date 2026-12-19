@@ -995,9 +995,6 @@ impl App {
         if command == MenuCommand::TreeCreatedOrder {
             return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_created;
         }
-        if command == MenuCommand::TreeManualOrder {
-            return self.panels.sidebar.manual_sort;
-        }
         if command == MenuCommand::NotebookShowHidden {
             return self.switch_on(crate::layout::Setting::ShowHiddenFiles);
         }
@@ -1044,6 +1041,11 @@ impl App {
         if let MenuCommand::LayoutPreset(preset) = command {
             return self.effective_layout_preset() == preset;
         }
+        if let MenuCommand::TextWidth(width) = command {
+            return plinth_config::TextWidth::ALL
+                .get(self.segmented_index(crate::layout::Setting::ContentWidth))
+                == Some(&width);
+        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },
@@ -1064,12 +1066,6 @@ impl App {
         }
         if command == MenuCommand::MarkdownCodeLineNumbers {
             return self.markdown_code_line_numbers_on();
-        }
-        if command == MenuCommand::ToggleAttribution {
-            return self.editor.active().map_or_else(
-                || self.attribution_enabled(),
-                |d| self.attribution_highlights_visible(d.id),
-            );
         }
         if let Some(MenuTarget::Base(menu)) = self.overlays.context_menu.as_ref().map(|m| &m.target)
         {
@@ -1174,6 +1170,10 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
+            MenuCommand::DropFolder(i) => {
+                plinth_config::FolderDrop::ALL.get(i)
+                    == Some(&self.config.drop_folder.unwrap_or_default())
+            }
             MenuCommand::ExternalFileOpen(i) => {
                 plinth_config::ExternalFileOpen::ALL.get(i)
                     == Some(&self.config.external_file_open.unwrap_or_default())

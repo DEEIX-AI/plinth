@@ -81,7 +81,7 @@ impl App {
         }
     }
 
-    fn paste_text(&mut self, content: String) {
+    pub(in crate::app) fn paste_text(&mut self, content: String) {
         if let Some(plan) = self.markdown_paste_plan(&content) {
             self.apply_paste_plan(plan);
             return;
@@ -230,12 +230,6 @@ impl App {
                 self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))
             });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
-        let hint_meta = self.attribution_enabled().then(|| {
-            (
-                self.clipboard.source_bundle(),
-                html_snapshot.or_else(|| self.clipboard.html()),
-            )
-        });
         let adjusted_start = |app: &App, replace_before: usize| {
             let (doc_id, before_start) = doc_before?;
             if replace_before == 0 {
@@ -255,53 +249,30 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 plan.text = self.rewrite_cross_doc_paste(src, plan.text);
             }
-            let inserted = plan.text.clone();
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
             if self.effective_image_localize_remote() {
                 self.maybe_schedule_remote_image_localization(before);
             }
-            if let Some((doc_id, before_start)) = before {
-                let (source_bundle, html) = hint_meta.unwrap_or((None, None));
-                self.note_normal_paste(
-                    doc_id,
-                    before_start,
-                    source_bundle.as_deref(),
-                    html.as_deref(),
-                    &inserted,
-                );
-            }
         } else if let Some(mut text) = text.filter(|text| !text.is_empty()) {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
             }
-            let mut inserted = text.clone();
             let mut before = doc_before;
             if raw_markdown {
                 if let Some(plan) = self.markdown_raw_list_paste_plan(&text) {
-                    inserted = plan.text.clone();
                     before = adjusted_start(self, plan.replace_before);
                     self.apply_paste_plan(plan);
                 } else {
-                    self.run(Command::Paste(text.clone()));
+                    self.run(Command::Paste(text));
                 }
                 if self.effective_image_localize_remote() {
                     self.maybe_schedule_remote_image_localization(before);
                 }
             } else if prefer_plain {
-                self.run(Command::Paste(text.clone()));
+                self.run(Command::Paste(text));
             } else {
-                self.paste_text(text.clone());
-            }
-            if let Some((doc_id, before_start)) = before {
-                let (source_bundle, html) = hint_meta.unwrap_or((None, None));
-                self.note_normal_paste(
-                    doc_id,
-                    before_start,
-                    source_bundle.as_deref(),
-                    html.as_deref(),
-                    &inserted,
-                );
+                self.paste_text(text);
             }
         } else if let Some(png) = self.clipboard_png() {
             self.paste_image(&png);
@@ -557,7 +528,15 @@ impl App {
                 return;
             }
             let original = doc.text().substring(start, end);
-            if !original.contains("http://") && !original.contains("https://") {
+            if !original
+                .as_bytes()
+                .windows(7)
+                .any(|w| w.eq_ignore_ascii_case(b"http://"))
+                && !original
+                    .as_bytes()
+                    .windows(8)
+                    .any(|w| w.eq_ignore_ascii_case(b"https://"))
+            {
                 return;
             }
             let root = self.editor.root().map(Path::to_path_buf);

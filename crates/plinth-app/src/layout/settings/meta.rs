@@ -42,6 +42,7 @@ impl Setting {
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
+            Setting::DropFolder => t!("settings-drop-folder"),
             Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
@@ -73,8 +74,8 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
-            Setting::ThemeColor { role, .. } => role.label(),
-            Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
+            Setting::ThemePalette { .. }
+            | Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
                 t!("settings-theme-colorway")
             }
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
@@ -107,16 +108,6 @@ impl Setting {
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
             Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
             Setting::ExtensionsReload => t!("settings-extensions-reload"),
-            Setting::AttributionEnabled => t!("settings-attribution-enabled"),
-            Setting::AttributionShowHighlights => t!("settings-attribution-highlights"),
-            Setting::AgentInstallSkill => t!("settings-agent-install-skill"),
-            Setting::AgentSetupPrompt => t!("settings-agent-setup-prompt"),
-            Setting::AgentInstallGuide => t!("settings-agent-install-guide"),
-            Setting::AgentInstallCli => t!("settings-agent-install-cli"),
-            Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
-            Setting::AgentConfigPrompt => t!("settings-agent-config-prompt"),
-            Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
-            Setting::AgentRescan => t!("settings-agent-rescan"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
@@ -286,6 +277,7 @@ impl Setting {
                 Some(t!("settings-markdown-preserve-line-breaks-desc"))
             }
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
+            Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
@@ -358,15 +350,6 @@ impl Setting {
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
-            Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
-            Setting::AttributionShowHighlights => Some(t!("settings-attribution-highlights-desc")),
-            Setting::AgentInstallSkill => Some(t!("settings-agent-install-skill-desc")),
-            Setting::AgentSetupPrompt => Some(t!("settings-agent-setup-prompt-desc")),
-            Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
-            Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
-            Setting::AgentConfigPrompt => Some(t!("settings-agent-config-prompt-desc")),
-            Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
-            Setting::AgentRescan => Some(t!("settings-agent-rescan-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
@@ -588,7 +571,7 @@ impl Setting {
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
             | Setting::SidebarDensity => SettingControl::Segmented,
-            Setting::ThemeColor { .. } => SettingControl::Text,
+            Setting::ThemePalette { .. } => SettingControl::Choice,
             Setting::LightTheme | Setting::DarkTheme | Setting::ThemeOption(_) => {
                 SettingControl::Choice
             }
@@ -617,8 +600,6 @@ impl Setting {
             | Setting::SidebarVibrancy
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
-            | Setting::AttributionEnabled
-            | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownCodeLineNumbers
             | Setting::MarkdownPreserveLineBreaks
@@ -694,16 +675,16 @@ impl Setting {
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
+            | Setting::DropFolder
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
                 SettingControl::CopyValue
             }
-            Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Documentation
-            | Setting::AgentInstallGuide => SettingControl::Link,
+            Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
+                SettingControl::Link
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
             | Setting::InstallTheme
@@ -723,13 +704,6 @@ impl Setting {
             | Setting::WorkspaceConfig
             | Setting::CleanUnusedImages
             | Setting::ClearRecentFiles
-            | Setting::AgentInstallSkill
-            | Setting::AgentSetupPrompt
-            | Setting::AgentInstallCli
-            | Setting::AgentCliExamples
-            | Setting::AgentConfigPrompt
-            | Setting::AgentHookCommand
-            | Setting::AgentRescan
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory

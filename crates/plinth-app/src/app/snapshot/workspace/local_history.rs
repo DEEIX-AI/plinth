@@ -8,6 +8,14 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     let file = dir.join("draft.md");
     std::fs::write(&file, "first saved revision\nline 2\n").unwrap();
 
+    let metadata = dir.join(".plinth");
+    let old = r#"{"attribution":{"enabled":true,"showHighlights":true},"markdown":{"imageFolder":"assets"}}"#;
+    for folder in ["history/events", "cache/baselines", "attribution"] {
+        let path = metadata.join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("legacy.jsonl"), "invalid").unwrap();
+    }
+    std::fs::write(metadata.join("config.json"), old).unwrap();
     let mut app = blank_app(false);
     app.history.local_history_root = Some(history_root.clone());
 
@@ -46,6 +54,21 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     assert!(app.overlays.picker.is_local_history());
     assert_eq!(app.overlays.picker.hits.len(), 2);
     paint(&mut app);
+
+    assert_eq!(app.panels.project_image_folder.as_deref(), Some("assets"));
+    assert_eq!(
+        std::fs::read_to_string(metadata.join("config.json")).unwrap(),
+        old
+    );
+    assert!(metadata.join(".gitignore").is_file());
+    for folder in ["history/events", "cache/baselines", "attribution"] {
+        let path = metadata.join(folder);
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(path.join("legacy.jsonl")).unwrap(),
+            "invalid"
+        );
+    }
 
     // Select older revision (index 1, newest is 0) and restore.
     app.overlays.picker.selected = 1;

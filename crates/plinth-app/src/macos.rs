@@ -60,7 +60,7 @@ pub use mouse::{capture_left_click_count, take_left_click_count};
 #[cfg(not(test))]
 pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
 #[cfg_attr(test, allow(unused_imports))]
-pub use pasteboard::{pasteboard_has_image, pasteboard_png, pasteboard_source};
+pub use pasteboard::{pasteboard_has_image, pasteboard_png};
 pub use recent_documents::sync_recent_documents;
 #[cfg(not(test))]
 pub(crate) use spell::{
@@ -68,15 +68,16 @@ pub(crate) use spell::{
 };
 pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{
-    check as check_for_updates, set_channel as set_update_channel, start as start_updates,
+    check as check_for_updates, has_both_channels as has_both_update_channels,
+    set_channel as set_update_channel, start as start_updates,
 };
 pub(crate) use vibrancy::SidebarVibrancy;
 pub(crate) use window::WindowObserver;
 pub use window::hide_titlebar_separator;
 pub use window::{
-    TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location,
-    preferred_language, reduce_motion, reduce_transparency, show_without_focus,
-    title_bar_double_click, under_cursor,
+    TrafficLights, has_sheet, invalidate_cursor_rects, keep_title_bar_drags, make_invisible,
+    modifier_flags, mouse_location, preferred_language, reduce_motion, reduce_transparency,
+    show_without_focus, title_bar_double_click, under_cursor,
 };
 pub use window_menu::add_window_menus;
 

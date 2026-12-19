@@ -3,7 +3,12 @@ param(
     [string]$Target = 'x86_64-pc-windows-msvc'
 )
 $ErrorActionPreference = 'Stop'
-if ($Target -ne 'x86_64-pc-windows-msvc') { throw "unsupported Windows target: $Target" }
+$targets = @{
+    'x86_64-pc-windows-msvc'  = @{ Platform = 'windows-x64'; WixArch = 'x64' }
+    'aarch64-pc-windows-msvc' = @{ Platform = 'windows-arm64'; WixArch = 'arm64' }
+}
+$targetInfo = $targets[$Target]
+if (-not $targetInfo) { throw "unsupported Windows target: $Target" }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -12,9 +17,9 @@ if ($config.version -ne $version) { throw 'build configuration does not match th
 $release = "$root/target/$Target/release"
 $bundle = "$release/bundle"
 $stage = "$bundle/stage"
-$stem = "Plinth-$version-windows-x64"
+$stem = "Plinth-$version-$($targetInfo.Platform)"
 New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($name in @('plinth.exe')) {
+foreach ($name in @('plinth.exe', 'plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe')) {
     if (-not (Test-Path "$release/$name")) { throw "missing $name" }
     Copy-Item "$release/$name" "$stage/$name" -Force
 }
@@ -36,7 +41,7 @@ if ($Phase -eq 'portable') {
     New-Item -ItemType Directory -Force "$stage/data" | Out-Null
     Copy-Item "$PSScriptRoot/portable-data-readme.txt" "$stage/data/README.txt" -Force
     # Enumerate the files: installer markers never enter a portable archive.
-    Compress-Archive -Path "$stage/plinth.exe", "$stage/bin", "$stage/data", "$stage/LICENSE", "$stage/NOTICE", "$stage/plinth.ico" -DestinationPath "$portable/$stem-portable.zip" -Force
+    Compress-Archive -Path "$stage/plinth.exe", "$stage/plinth-pty.exe", "$stage/conpty.dll", "$stage/OpenConsole.exe", "$stage/bin", "$stage/data", "$stage/LICENSE", "$stage/NOTICE", "$stage/plinth.ico" -DestinationPath "$portable/$stem-portable.zip" -Force
     return
 }
 
@@ -49,15 +54,17 @@ if (-not (Test-Path $makensis) -or -not (Test-Path "$wix/candle.exe")) { throw '
 $numericVersion = (($config.msiVersion.Split('.') + @('0', '0', '0', '0'))[0..3] -join '.')
 $nsis = "$bundle/nsis/$stem-setup.exe"
 $nsisArgs = @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DVIVERSION=$numericVersion", "/DSOURCE=$stage", "/DOUT_FILE=$nsis")
-if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) { $nsisArgs += "/DSIGN_SCRIPT=$PSScriptRoot/sign.ps1" }
+if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) {
+    $nsisArgs += @("/DSIGN_SCRIPT=$PSScriptRoot/sign.ps1", "/DTARGET=$Target")
+}
 & $makensis @nsisArgs "$root/release/windows/installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
 
-# WiX's license dialog consumes RTF; escape the plain Apache license without a new dependency.
+# WiX's license dialog consumes RTF; escape the plain-ASCII LICENSE file without a new dependency.
 $license = (Get-Content "$root/LICENSE" -Raw).Replace('\', '\\').Replace('{', '\{').Replace('}', '\}').Replace("`r", '').Replace("`n", '\par ')
 [IO.File]::WriteAllText("$stage/license.rtf", "{\rtf1\ansi $license}")
 $msi = "$bundle/msi/$stem.msi"
-& "$wix/candle.exe" -nologo -arch x64 "-dVersion=$($config.msiVersion)" "-dSource=$stage" -out "$stage/installer.wixobj" "$root/release/windows/installer.wxs"
+& "$wix/candle.exe" -nologo -arch $targetInfo.WixArch "-dVersion=$($config.msiVersion)" "-dSource=$stage" -out "$stage/installer.wixobj" "$root/release/windows/installer.wxs"
 if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
 & "$wix/light.exe" -nologo -ext WixUIExtension -out $msi "$stage/installer.wixobj"
 if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }

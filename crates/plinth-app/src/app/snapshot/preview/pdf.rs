@@ -108,3 +108,33 @@ fn a_page_that_fails_to_render_shows_why_instead_of_staying_blank() {
     assert!(drawn, "失败的页仍然是空白");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pdf_tools_are_clickable_only_after_fading_in() {
+    use crate::app::animation::{Clock, POPUP_IN};
+    use crate::app::preview::pdf::PdfTool;
+    let dir = sample_folder("hover-pdf");
+    let path = dir.join("sample.pdf");
+    std::fs::write(&path, sample_pdf(2)).unwrap();
+    let mut app = open_pdf(&path, false);
+    app.reveal_pdf_tools();
+    paint(&mut app);
+    let plus = app
+        .hits
+        .pdf_tools
+        .iter()
+        .find(|(_, tool)| *tool == PdfTool::ZoomIn)
+        .unwrap()
+        .0;
+    let pt = (plus.right() - 1.0, plus.y + plus.h / 2.0);
+    let zoom = app.preview.pdf.zoom;
+    app.preview.pdf.tools.motion = Some((true, Clock::stopped(POPUP_IN, POPUP_IN / 2)));
+    paint(&mut app);
+    click(&mut app, pt);
+    assert_eq!(app.preview.pdf.zoom, zoom);
+    app.preview.pdf.tools.motion = None;
+    paint(&mut app);
+    click(&mut app, pt);
+    assert!(app.preview.pdf.zoom > zoom);
+    let _ = std::fs::remove_dir_all(dir);
+}

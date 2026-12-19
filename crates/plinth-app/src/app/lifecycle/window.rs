@@ -57,8 +57,13 @@ impl App {
         let prev_header_tools = self.closed_header_tools_present();
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
+        self.pointer.header_hit = None;
+        self.pointer.hover_tools = None;
+        self.preview.markdown.image_hover = None;
+        self.pointer.cursor_icon_dirty = true;
         if self.settings.open {
             self.settings.hover = None;
+            self.preview_colorway(None);
             self.dismiss_hover_preview();
             self.settings.preview_hover = Default::default();
         }
@@ -356,9 +361,9 @@ impl App {
         })
     }
 
-    /// 仅在提供系统图标的桌面平台采用用户的文件图标选择。
+    /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。
     pub(crate) fn effective_file_icons(&self) -> plinth_config::FileIcons {
-        if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+        if cfg!(target_os = "macos") {
             self.config.ui_file_icons.unwrap_or_default()
         } else {
             plinth_config::FileIcons::Plinth
@@ -606,6 +611,10 @@ impl App {
         }
         self.window.hidden = false;
         self.window.reopen_folder = None;
+        // macOS 可复用最后一个已关闭的窗口。回到开始页时不再沿用上篇文档的独立模式。
+        if self.is_start_home() {
+            self.leave_standalone_doc();
+        }
         if self.editor.root().is_none()
             && self.editor.documents.is_empty()
             && self.config.effective_startup_behavior()

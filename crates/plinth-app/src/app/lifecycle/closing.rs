@@ -150,16 +150,22 @@ impl App {
             AlertButton::new(button),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        let done = |i, _| Some(UserEvent::CloseConfirmed(i == 0));
-        if self.show_alert(message, "", buttons, None, done) {
+        let asked = Some((t!("common-dont-ask"), false));
+        let done = |i, never| Some(UserEvent::CloseConfirmed(i == 0, never));
+        if self.show_alert(message, "", buttons, asked, done) {
             self.closing.confirming = Some(request);
         }
         true
     }
 
-    /// 关闭前确认的结果：确认时继续退出或关闭窗口。
-    pub(in crate::app) fn close_confirmed(&mut self, ok: bool) {
-        match self.closing.confirming.take() {
+    /// 关闭前确认的结果：确认时继续退出或关闭窗口；勾选「不再询问」并确认时关闭关闭前确认设置。
+    pub(in crate::app) fn close_confirmed(&mut self, ok: bool, never_ask: bool) {
+        let request = self.closing.confirming.take();
+        if ok && never_ask {
+            self.config.confirm_close = Some(false);
+            self.save_config();
+        }
+        match request {
             Some(CloseRequest::Quit) if ok => self.request_quit(),
             Some(_) if ok => self.close_window_confirmed(),
             _ => {}

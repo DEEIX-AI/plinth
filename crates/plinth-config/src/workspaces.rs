@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{canonicalize, portable_dir, user_state_dir};
+use crate::files::{canonicalize, state_dir};
 use crate::json::Json;
 
 /// Schema version for `workspaces.json`.
@@ -78,13 +78,13 @@ impl Default for WorkspaceRegistry {
 
 /// Returns the private registry file path (`<state_dir>/workspaces.json`).
 pub fn workspaces_path() -> Option<PathBuf> {
-    let dir = portable_dir().or_else(user_state_dir)?;
+    let dir = state_dir()?;
     Some(dir.join("workspaces.json"))
 }
 
 /// Returns the root folder where Plinth-managed workspaces live (`<state_dir>/workspaces`).
 pub fn managed_workspaces_root() -> Option<PathBuf> {
-    let dir = portable_dir().or_else(user_state_dir)?;
+    let dir = state_dir()?;
     Some(dir.join("workspaces"))
 }
 

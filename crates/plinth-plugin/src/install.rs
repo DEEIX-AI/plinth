@@ -140,10 +140,8 @@ pub(super) fn fingerprint(root: &Path, manifest: &str, id: &str) -> Result<Strin
     ];
     // 授权标识与安装实例关联。同版本从另一来源重新安装也需要审阅。
     let metadata = fs::metadata(root).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        fields.push(format!("{}:{}", metadata.dev(), metadata.ino()));
+    if let Some(instance) = plinth_config::files::instance_id(root).map_err(|e| e.to_string())? {
+        fields.push(instance);
     }
     if let Ok(created) = metadata.created()
         && let Ok(age) = created.duration_since(std::time::UNIX_EPOCH)

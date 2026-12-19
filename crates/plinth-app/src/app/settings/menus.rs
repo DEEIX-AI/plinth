@@ -23,6 +23,7 @@ impl App {
             }
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
+            Setting::DropFolder => *target == MenuTarget::DropFolder,
             Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
             Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => false,
             Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
@@ -69,7 +70,7 @@ impl App {
 
     pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {
         self.settings.project = project;
-        self.refresh_project_attribution();
+        self.refresh_project_markdown();
         self.request_redraw();
     }
 
@@ -108,7 +109,7 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, default_eol_label, external_file_open_label,
+            content_width_label, default_eol_label, drop_folder_label, external_file_open_label,
             first_line_indent_label, font_size_label, front_matter_export_label, language_label,
             letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
             paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
@@ -131,6 +132,7 @@ impl App {
                 language_label(self.config.language.unwrap_or_default())
             }
             Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
+            Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
             Setting::ExternalFileOpen => {
                 external_file_open_label(self.config.external_file_open.unwrap_or_default())
             }

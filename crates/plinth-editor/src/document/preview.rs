@@ -21,7 +21,7 @@ pub enum TabSurface<'a> {
         /// 是否为无源码工作簿（xlsx）。
         workbook: bool,
     },
-    /// 可直接编辑的 Markdown 排版预览。
+    /// Markdown 排版预览，或沿用排版器的只读 HTML 预览。
     MarkdownPreview,
     /// JSON 结构图只读预览。
     JsonPreview,
@@ -64,8 +64,10 @@ impl Document {
                 workbook: self.unsupported.is_some(),
             };
         }
-        if self.preview_kind() == Some(PreviewKind::Markdown)
-            && self.preview_mode() == PreviewMode::Preview
+        if matches!(
+            self.preview_kind(),
+            Some(PreviewKind::Markdown | PreviewKind::Html)
+        ) && self.preview_mode() == PreviewMode::Preview
         {
             return TabSurface::MarkdownPreview;
         }
@@ -171,7 +173,7 @@ impl Document {
 
     /// 换成 `mode` 显示。
     ///
-    /// 只看 SVG、表格、JSON 或 Mermaid 的预览时文档只读，离开时恢复原来的只读状态；Markdown 和
+    /// 只看 SVG、表格、JSON、Mermaid 或 HTML 的预览时文档只读，离开时恢复原来的只读状态；Markdown 和
     /// `.base` 的预览支持交互编辑，不改只读状态。不满足 [`Document::can_preview`] 时不切换，返回 `false`。
     pub fn set_preview_mode(&mut self, mode: PreviewMode) -> bool {
         let Some(kind) = self.preview_kind() else {
@@ -198,9 +200,10 @@ impl Document {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
                 PreviewKind::Markdown => self.rendered = true,
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
-                PreviewKind::Json | PreviewKind::Mermaid | PreviewKind::Base => {
-                    self.diagram_preview = true
-                }
+                PreviewKind::Json
+                | PreviewKind::Mermaid
+                | PreviewKind::Base
+                | PreviewKind::Html => self.diagram_preview = true,
             }
         }
         true

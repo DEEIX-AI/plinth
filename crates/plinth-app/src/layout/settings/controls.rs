@@ -139,9 +139,6 @@ pub(super) fn control_rect(
     let (w, h) = match control {
         // 整行都可点击，或分段控件由 `compute_segments` 单独计算。
         SettingControl::Search | SettingControl::Segmented => return row,
-        SettingControl::Text if matches!(setting, Setting::ThemeColor { .. }) => {
-            (114.0, SETTINGS_CONTROL_H)
-        }
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
             let label_w = measure(SettingsMeasure::UiText(setting.label()));

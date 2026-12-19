@@ -40,6 +40,46 @@ const INLINE_PARSE: std::time::Duration = std::time::Duration::from_millis(4);
 // 常见列表的局部重解析在此体积内通常低于时间预算。
 const INLINE_PARSE_BYTES: usize = 128 * 1024;
 
+/// HTML is laid out as a read-only document using the existing Markdown blocks.
+/// Only relative image files contained in the document's directory are loaded.
+fn parse_html_preview(text: &str, path: Option<&Path>) -> Markdown {
+    use std::path::Component;
+
+    // Web 宿主仅提供虚拟文件系统，没有桌面端的远程路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    let path = path.filter(|path| !plinth_backend::is_remote(path));
+    let directory = path
+        .and_then(Path::parent)
+        .and_then(|dir| plinth_config::files::canonicalize(dir).ok());
+    let converted = markdown::from_html::from_html_with_images(text, |url| {
+        let Some(directory) = &directory else {
+            return false;
+        };
+        let decoded = super::links::percent_decode(url.split(['?', '#']).next().unwrap_or(""));
+        if decoded.contains([':', '\\'])
+            || !Path::new(&decoded)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return false;
+        }
+        super::links::local_target(path, url)
+            .and_then(|target| plinth_config::files::canonicalize(target).ok())
+            .is_some_and(|target| {
+                target.starts_with(directory)
+                    && plinth_backend::fs::metadata(&target).is_ok_and(|meta| meta.is_file())
+            })
+    });
+    let plain_html = markdown::ParseOptions {
+        strict_mode: true,
+        math_enabled: false,
+        autolink: false,
+        footnotes: false,
+        ..Default::default()
+    };
+    markdown::parse_with_options(&converted.text, plain_html)
+}
+
 /// 首次切换到 Markdown 文档时，在界面线程上直接同步解析的体积上限（字节）。
 ///
 /// 64 KB 以内的常见笔记通常在 1 ms 内解析完成（远低于 [`INLINE_PARSE`] 预算），
@@ -262,6 +302,7 @@ impl App {
             return;
         };
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
+        let html = doc.preview_kind() == Some(PreviewKind::Html);
         let opts = self.markdown_parse_options();
         let md = &mut self.preview.markdown;
         if md.doc != Some(id) {
@@ -272,6 +313,11 @@ impl App {
             self.hits.suggest_token = None;
         } else {
             if md.doc_path != path {
+                if let Some(new_path) = path.as_ref()
+                    && md.property_expanded.contains(&id)
+                {
+                    md.path_property_expanded.insert(new_path.clone());
+                }
                 md.doc_path = path;
             }
             if md.parse_options != opts {
@@ -364,7 +410,11 @@ impl App {
         let bytes = reading
             .as_ref()
             .map_or_else(|| rope.len_bytes(), |text| text.len());
-        if md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES {
+        if !html
+            && md.session.parsed.is_none()
+            && md.cost.is_none()
+            && bytes <= INLINE_FIRST_PARSE_BYTES
+        {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
             let parsed = crate::frame_log::time_parse(|| markdown::parse_with_options(&text, opts));
@@ -376,10 +426,15 @@ impl App {
             md.first_parse_since = Some((id, hold_since.unwrap_or_else(web_time::Instant::now)));
         }
         let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+        let html_path = md.doc_path.as_ref().filter(|_| html).cloned();
         plinth_editor::background::spawn(move || {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            let parsed = markdown::parse_with_options(&text, opts);
+            let parsed = if html {
+                parse_html_preview(&text, html_path.as_deref())
+            } else {
+                markdown::parse_with_options(&text, opts)
+            };
             let done = Done::Parsed(id, revision, opts, parsed, started.elapsed());
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy

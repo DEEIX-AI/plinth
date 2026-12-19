@@ -177,6 +177,12 @@ impl App {
                 Pick::SaveAs(_) | Pick::Export(..) | Pick::ExportPath(..) => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
+                    message: match &kind {
+                        Pick::Export(format, _) | Pick::ExportPath(format, _) => {
+                            crate::app::export::pdf_export_dialog_message(*format)
+                        }
+                        _ => None,
+                    },
                 },
             };
 

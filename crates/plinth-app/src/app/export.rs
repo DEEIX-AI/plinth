@@ -112,6 +112,7 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) format: ExportFormat,
     pub(super) source: String,
     pub(super) doc_path: Option<PathBuf>,
+    pub(super) workspace_root: Option<PathBuf>,
     pub(super) default_title: String,
     pub(super) target: PathBuf,
     pub(super) options: EffectiveExportOptions,
@@ -141,6 +142,12 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) code_font_stack: String,
 }
 
+/// 返回 PDF 导出保存面板或前置确认框使用的光栅渲染提示；其他导出格式返回 `None`。
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn pdf_export_dialog_message(format: ExportFormat) -> Option<&'static str> {
+    (format == ExportFormat::Pdf).then(|| t!("export-pdf-raster-notice"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome {
     let target = snapshot.target.clone();
@@ -149,6 +156,7 @@ pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome 
         ExportFormat::Markdown => export_markdown_file(
             &snapshot.source,
             snapshot.doc_path.as_deref(),
+            snapshot.workspace_root.as_deref(),
             &target,
             &snapshot.options,
         ),
@@ -310,7 +318,7 @@ impl App {
         self.tasks.last_export_format = Some(format);
         let doc_id = doc.id;
         #[cfg(not(target_arch = "wasm32"))]
-        self.pick(Pick::Export(format, doc_id));
+        self.begin_export_pick(format, Pick::Export(format, doc_id));
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (format, doc_id);
@@ -327,12 +335,31 @@ impl App {
         }
         self.tasks.last_export_format = Some(format);
         #[cfg(not(target_arch = "wasm32"))]
-        self.pick(Pick::ExportPath(format, source_path));
+        self.begin_export_pick(format, Pick::ExportPath(format, source_path));
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (format, source_path);
             self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_export_pick(&mut self, format: ExportFormat, pick: Pick) {
+        // macOS 在 NSSavePanel 内直接展示光栅渲染提示；Windows / Linux 保存面板无说明区，
+        // 先弹确认框明确提示后再进入保存对话框，避免静默导出。
+        #[cfg(not(target_os = "macos"))]
+        if let Some(detail) = pdf_export_dialog_message(format)
+            && self.window.handle.is_some()
+        {
+            let title = t!("export-pdf-raster-title");
+            let button = t!("export-pdf-raster-continue");
+            self.show_confirm(title, detail, button, move |ok| {
+                ok.then(|| UserEvent::ConfirmExportPdf(pick.clone()))
+            });
+            return;
+        }
+        let _ = format;
+        self.pick(pick);
     }
 
     /// 使用最近一次使用的导出格式与当前设置重新触发导出。
@@ -469,6 +496,7 @@ impl App {
             format,
             source,
             doc_path,
+            workspace_root: self.editor.root().map(Path::to_path_buf),
             default_title,
             target,
             options: self.effective_export_options(),
@@ -785,6 +813,7 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
     let html_options = HtmlExportOptions {
         title: &snapshot.default_title,
         source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
+        workspace_root: snapshot.workspace_root.as_deref(),
         inline_assets: snapshot.options.html_inline_assets,
         preserve_line_breaks: snapshot.preserve_line_breaks,
         parse_options: snapshot.parse_options,
@@ -831,6 +860,7 @@ fn sanitize_custom_font_name(raw: &str) -> Option<String> {
 fn export_markdown_file(
     source: &str,
     doc_path: Option<&Path>,
+    workspace_root: Option<&Path>,
     target: &Path,
     options: &EffectiveExportOptions,
 ) -> Result<(), String> {
@@ -842,6 +872,7 @@ fn export_markdown_file(
     let assets_dir = format!("{stem}.assets");
     let md_options = MarkdownExportOptions {
         source_dir: doc_path.and_then(Path::parent),
+        workspace_root,
         strip_front_matter: options.markdown_front_matter == FrontMatterExport::Strip,
         rewrite_wikilinks: options.markdown_wikilinks_to_relative,
         assets_dir_name: &assets_dir,
@@ -859,4 +890,19 @@ fn rgba_hex(color: Rgba) -> String {
         byte(color.g),
         byte(color.b)
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_export_dialog_message_only_applies_to_pdf() {
+        let msg = pdf_export_dialog_message(ExportFormat::Pdf).expect("PDF should show notice");
+        assert!(!msg.trim().is_empty());
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Html), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Png), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Markdown), None);
+        assert_eq!(pdf_export_dialog_message(ExportFormat::Docx), None);
+    }
 }

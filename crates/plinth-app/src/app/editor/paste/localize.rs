@@ -299,23 +299,63 @@ fn rewrite_remote_image_dest(
         (&trimmed[..end], &trimmed[end..])
     };
 
-    if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
-        return None;
-    }
+    let normalized_url = normalize_http_scheme(raw_url)?;
 
-    let saved = if let Some(existing) = cached.get(raw_url) {
+    let saved = if let Some(existing) = cached.get(&normalized_url) {
         existing.clone()
     } else {
-        let bytes = fetch(raw_url).ok()?;
-        let filename = inferred_remote_image_name(raw_url, &bytes);
+        let bytes = fetch(&normalized_url).ok()?;
+        let filename = inferred_remote_image_name(&normalized_url, &bytes);
         let path = paste::save_image(folder, &filename, &bytes).ok()?;
-        cached.insert(raw_url.to_owned(), path.clone());
+        cached.insert(normalized_url, path.clone());
         created.push(path.clone());
         path
     };
 
     let target = paste::format_link_target_escaped(Some(doc_dir), root, &saved, style, escape_url);
     Some(format!("{lead_ws}{target}{rest_suffix}"))
+}
+
+const MAX_REMOTE_IMAGE_STEM_BYTES: usize = 64;
+
+fn normalize_http_scheme(url: &str) -> Option<String> {
+    if url
+        .get(..7)
+        .is_some_and(|head| head.eq_ignore_ascii_case("http://"))
+    {
+        Some(format!("http://{}", &url[7..]))
+    } else if url
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+    {
+        Some(format!("https://{}", &url[8..]))
+    } else {
+        None
+    }
+}
+
+fn fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut hash = 0x811c_9dc5u32;
+    for &b in bytes {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = 0;
+    for (idx, ch) in s.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    &s[..end]
 }
 
 fn inferred_remote_image_name(url: &str, bytes: &[u8]) -> String {
@@ -336,11 +376,20 @@ fn inferred_remote_image_name(url: &str, bytes: &[u8]) -> String {
             }
         })
         .collect();
-    let stem = stem.trim_matches('-');
-    let stem = if stem.is_empty() {
-        "remote-image"
+    let trimmed = stem.trim_matches('-');
+    let stem = if trimmed.is_empty() {
+        "remote-image".to_owned()
+    } else if trimmed.len() > MAX_REMOTE_IMAGE_STEM_BYTES {
+        let prefix =
+            truncate_utf8_bytes(trimmed, MAX_REMOTE_IMAGE_STEM_BYTES).trim_end_matches('-');
+        let prefix = if prefix.is_empty() {
+            "remote-image"
+        } else {
+            prefix
+        };
+        format!("{prefix}-{:08x}", fnv1a_32(url.as_bytes()))
     } else {
-        stem
+        trimmed.to_owned()
     };
 
     let url_ext = Path::new(last_seg)
@@ -442,6 +491,65 @@ mod tests {
         assert!(
             rewritten.contains("```markdown\n![代码](https://cdn.example.com/ignored.png)\n```")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn localize_remote_markdown_matches_uppercase_scheme_and_truncates_long_names() {
+        let dir = std::env::temp_dir().join(format!(
+            "plinth-localize-remote-long-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("ws");
+        let docs = root.join("notes");
+        let assets = docs.join("assets");
+        std::fs::create_dir_all(&docs).unwrap();
+
+        let long_a = format!("HTTPS://cdn.example.com/images/{}a.png", "x".repeat(260));
+        let long_a_lower = format!("https://cdn.example.com/images/{}a.png", "x".repeat(260));
+        let long_b = format!("HTTP://cdn.example.com/images/{}b.png", "x".repeat(260));
+        let cjk_long = format!("https://cdn.example.com/{}.png", "封面图".repeat(40));
+        let input =
+            format!("![A]({long_a})\n![A2]({long_a_lower})\n![B]({long_b})\n![C]({cjk_long})\n");
+
+        let calls = std::cell::Cell::new(0usize);
+        let fetcher = |url: &str| -> Result<Vec<u8>, String> {
+            assert!(
+                url.starts_with("http://") || url.starts_with("https://"),
+                "scheme should be normalized to lowercase: {url}"
+            );
+            calls.set(calls.get() + 1);
+            Ok(b"\x89PNG\r\n\x1a\npng-data".to_vec())
+        };
+        let (rewritten, created) = localize_remote_markdown_with_options(
+            &input,
+            &docs,
+            Some(&root),
+            &assets,
+            plinth_config::ImagePathStyle::Relative,
+            false,
+            &fetcher,
+        );
+
+        assert_eq!(
+            calls.get(),
+            3,
+            "HTTPS and https variants should deduplicate"
+        );
+        assert_eq!(created.len(), 3, "rewritten={rewritten}");
+        for path in &created {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                name.len() <= MAX_REMOTE_IMAGE_STEM_BYTES + 16,
+                "filename too long ({}): {name}",
+                name.len()
+            );
+            assert!(name.ends_with(".png"), "unexpected ext: {name}");
+        }
+        assert_ne!(created[0], created[1]);
+        assert!(!rewritten.contains("HTTPS://") && !rewritten.contains("HTTP://"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,6 +1,6 @@
 # Plinth 主题清单 v1
 
-Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面程序与 `plinth-cli` 共用
+Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面程序与 `cargo xtask` 共用
 `plinth-theme` 的清单解析和对比度校验。网页版本使用同一组内置主题。
 
 ## 内置主题
@@ -15,7 +15,7 @@ Plinth 提供 Default 和「文人书房」系列的四个主题。五个主题�
 | [Cloud](../../crates/plinth-theme/themes/pastel.toml) | 云笺 | `plinth.pastel` | 四组渐变背景，编辑区内收 |
 | [Study](../../crates/plinth-theme/themes/ignorance.toml) | 书斋 | `plinth.ignorance` | 八组配色、内收文件侧栏、双圆点列表和紧凑阅读节奏 |
 
-外观设置、主题工作室、快速选择器与命令行 `plinth-cli theme list` 统一显示英文主题名。快速选择器还支持按中文别名或配置 ID 搜索。配置 ID 沿用旧值，已有的主题选择、配色和阅读节奏无需迁移。
+外观设置、主题工作室、快速选择器与命令行 `cargo xtask theme list` 统一显示英文主题名。快速选择器还支持按中文别名或配置 ID 搜索。配置 ID 沿用旧值，已有的主题选择、配色和阅读节奏无需迁移。
 
 所有主题的工作区侧栏都在新建菜单左侧显示放大镜。点击可打开统一搜索面板，悬停可查看快捷键。侧栏变窄时，工作区名称会缩短，两个按钮仍在同一行。
 
@@ -247,7 +247,7 @@ content_width = 792
 
 ## 校验和审阅
 
-`plinth-cli theme check DIR --json` 返回 `errors`、`warnings` 和 `contrast_ratios`。
+`cargo xtask theme check DIR --json` 返回 `errors`、`warnings` 和 `contrast_ratios`。
 错误使加载失败并使命令返回非零。警告指出可改善的长文对比度、近纯黑白底色、缺少简介、预览图或
 字体许可证。包目录拒绝符号链接、绝对路径和路径穿越。单字体大小上限 8 MiB，包体上限 20 MiB。
 
@@ -262,8 +262,8 @@ content_width = 792
 深色变体跳过 ANSI 黑，浅色变体跳过 ANSI 亮白。校验按实际背景合成半透明颜色，
 建议长文正文字色达到 7:1。
 
-`plinth-cli theme init DIR --id ID --name NAME --scheme auto` 生成可编辑清单。
-`plinth-cli theme list --json` 列出内置主题和已安装包的校验状态。内置主题的配色保留各自的设计，内置预设也可提供
+`cargo xtask theme init DIR --id ID --name NAME --scheme auto` 生成可编辑清单。
+`cargo xtask theme list --json` 列出内置主题和已安装包的校验状态。内置主题的配色保留各自的设计，内置预设也可提供
 字族和排版默认值。列表会标出低于外部主题 v1 对比度门槛的颜色组合。
 源码环境可运行 `cargo xtask theme-preview DIR --out preview.png [--sample document.md]`。
 自适应主题会在同一张样张中并排渲染明暗变体。目录和内置主题都支持用 ID 指定配色与节奏。

@@ -1,65 +1,228 @@
-//! Per-preset appearance overrides. Keep the installed theme and the other mode intact.
-use super::theme_studio::meta::{hsv_to_rgba, rgba_to_hsv};
+//! Theme-owned colorways. Older, manually edited colors remain selectable without
+//! overwriting the colors supplied by a theme package.
 use super::*;
-use crate::layout::settings::themes::{ColorRole, PickerPart};
-use plinth_render::Rect;
-use plinth_theme::{Palette, Rgba, format_hex_rgb, parse_hex_rgb};
+use crate::layout::settings::themes::{ColorwayAction, ColorwayStrip};
+use plinth_theme::{Palette, Rgba, ThemeOption, parse_hex_rgb};
 
-/// Keep HSV independently of the rounded HEX value. White, gray and black must
-/// preserve the selected hue until saturation or brightness is raised again.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Picker {
-    pub h: f32,
-    pub s: f32,
-    pub v: f32,
-    preview: Option<Rgba>,
-}
+const ROLES: [&str; 3] = ["background", "foreground", "accent"];
 
-impl Picker {
-    pub(super) fn new(color: Rgba) -> Self {
-        let (h, s, v, _) = rgba_to_hsv(color);
-        Self {
-            h,
-            s,
-            v,
-            preview: None,
-        }
-    }
-
-    pub(crate) fn color(self) -> Rgba {
-        hsv_to_rgba(self.h, self.s, self.v, 1.0)
-    }
-}
-
-fn key(id: &str, dark: bool, role: ColorRole) -> String {
+fn keys(id: &str, dark: bool, saved: bool) -> [String; 3] {
     let mode = if dark { "dark" } else { "light" };
-    let field = match role {
-        ColorRole::Background => "background",
-        ColorRole::Foreground => "foreground",
-        ColorRole::Accent => "accent",
-    };
-    format!("{id}.{mode}.{field}")
+    let prefix = if saved { "saved." } else { "" };
+    ROLES.map(|role| format!("{id}.{mode}.{prefix}{role}"))
 }
 
 impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn forget_theme_colors(&mut self, id: &str) {
+        self.config
+            .theme_colors
+            .remove(&format!("{id}.saved.colorway"));
         for dark in [false, true] {
-            for role in [
-                ColorRole::Background,
-                ColorRole::Foreground,
-                ColorRole::Accent,
-            ] {
-                self.config.theme_colors.remove(&key(id, dark, role));
+            for saved in [false, true] {
+                for key in keys(id, dark, saved) {
+                    self.config.theme_colors.remove(&key);
+                }
             }
         }
     }
 
-    /// Resolve against the original preset every time. Editing a second color must
-    /// never bake the first edit into the preset or compound derived tints.
+    fn has_theme_inks(&self, id: &str, saved: bool) -> bool {
+        !self.config.theme_colors.is_empty()
+            && [false, true].into_iter().any(|dark| {
+                keys(id, dark, saved)
+                    .iter()
+                    .any(|key| self.config.theme_colors.contains_key(key))
+            })
+    }
+
+    // Archive overrides only on explicit selection, never on upgrade or hover.
+    pub(super) fn set_saved_inks(&mut self, id: &str, restore: bool) {
+        if !self.has_theme_inks(id, restore) {
+            return;
+        }
+        // Manual colors can be partial. Preserve the underlying theme variant too,
+        // including its gradient, so restoring a swatch restores the entire design.
+        let key = format!("{id}.saved.colorway");
+        if restore {
+            if let Some(base) = self.config.theme_colors.remove(&key) {
+                self.config.theme_colorways.insert(id.to_owned(), base);
+            } else {
+                self.config.theme_colorways.remove(id);
+            }
+        } else if let Some(base) = self.config.theme_colorways.get(id) {
+            self.config.theme_colors.insert(key, base.clone());
+        }
+        for dark in [false, true] {
+            for (from, to) in keys(id, dark, restore)
+                .into_iter()
+                .zip(keys(id, dark, !restore))
+            {
+                if let Some(value) = self.config.theme_colors.remove(&from) {
+                    self.config.theme_colors.insert(to, value);
+                }
+            }
+        }
+    }
+
+    pub(super) fn colorway_strips(&self) -> [Option<ColorwayStrip>; 2] {
+        if self.theme_preview.is_some() {
+            return [None; 2];
+        }
+        let themes =
+            [false, true].map(|dark| self.themes.select(self.configured_theme(dark), dark));
+        let shared = themes[0].meta.id == themes[1].meta.id;
+        [false, true].map(|dark| {
+            if shared && dark {
+                return None;
+            }
+            let theme = &themes[dark as usize];
+            let count = theme.options.labels(ThemeOption::Colorway).len();
+            let customize = self.config.ui_developer_mode == Some(true)
+                && (shared || self.palette.dark == dark);
+            if count == 0 && !customize {
+                return None;
+            }
+            let id = &theme.meta.id;
+            Some(ColorwayStrip {
+                presets: count + 1,
+                saved: self.has_theme_inks(id, false) || self.has_theme_inks(id, true),
+                customize,
+                reset_accent: customize && self.configured_accent_color().is_some(),
+            })
+        })
+    }
+
+    pub(crate) fn selected_colorway(&self, theme: &plinth_theme::Theme) -> ColorwayAction {
+        if self.has_theme_inks(&theme.meta.id, false) {
+            return ColorwayAction::Saved;
+        }
+        ColorwayAction::Select(self.colorway_index(theme, false))
+    }
+
+    fn saved_base(&self, id: &str) -> Option<&String> {
+        self.config
+            .theme_colors
+            .get(&format!("{id}.saved.colorway"))
+    }
+
+    pub(crate) fn colorway_index(&self, theme: &plinth_theme::Theme, saved: bool) -> usize {
+        let id = &theme.meta.id;
+        let selected = if saved && self.has_theme_inks(id, true) {
+            self.saved_base(id)
+        } else {
+            self.config.theme_colorways.get(id)
+        };
+        theme
+            .options
+            .labels(ThemeOption::Colorway)
+            .position(|label| Some(&label.id) == selected)
+            .map_or(0, |i| i + 1)
+    }
+
+    // A shared theme owns one row (under Light) but previews the current appearance.
+    pub(crate) fn colorway_scheme(
+        &self,
+        dark: bool,
+    ) -> (std::sync::Arc<plinth_theme::Theme>, bool) {
+        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let scheme = if theme.meta.id == self.active_theme.meta.id {
+            self.palette.dark
+        } else {
+            dark
+        };
+        (theme, scheme)
+    }
+
+    fn previewed_colorway(&self, id: &str) -> Option<ColorwayAction> {
+        self.settings
+            .colorway_preview
+            .as_ref()
+            .filter(|(theme, _)| theme == id)
+            .map(|(_, action)| *action)
+    }
+
+    // Never change the user's light/dark choice just to preview the inactive theme.
+    pub(in crate::app) fn preview_colorway(&mut self, part: Option<SettingsPart>) {
+        let preview = match part {
+            Some(SettingsPart::Colorway(
+                dark,
+                action @ (ColorwayAction::Select(_) | ColorwayAction::Saved),
+            )) => {
+                let (theme, _) = self.colorway_scheme(dark);
+                (theme.meta.id == self.active_theme.meta.id
+                    && self.selected_colorway(&theme) != action)
+                    .then(|| (theme.meta.id.clone(), action))
+            }
+            _ => None,
+        };
+        if self.settings.colorway_preview != preview {
+            self.settings.colorway_preview = preview;
+            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.select_theme(self.palette.dark);
+            self.request_redraw();
+        }
+    }
+
+    pub(in crate::app) fn step_colorway(&mut self, dark: bool, forward: bool) {
+        let Some(strip) = self.colorway_strips()[dark as usize] else {
+            return;
+        };
+        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let current = match self.selected_colorway(&theme) {
+            ColorwayAction::Select(i) => i,
+            _ => strip.presets,
+        };
+        let next = if forward {
+            (current + 1).min(strip.choices() - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        if current != next {
+            let action = if next == strip.presets {
+                ColorwayAction::Saved
+            } else {
+                ColorwayAction::Select(next)
+            };
+            self.choose_colorway(dark, action);
+        }
+    }
+
+    pub(in crate::app) fn choose_colorway(&mut self, dark: bool, action: ColorwayAction) {
+        let Some(strip) = self.colorway_strips()[dark as usize] else {
+            return;
+        };
+        self.settings.selected = Setting::ThemePalette { dark };
+        let theme = self.themes.select(self.configured_theme(dark), dark);
+        let id = &theme.meta.id;
+        match action {
+            ColorwayAction::Select(i) if i < strip.presets => {
+                return self.apply_theme_option(&theme, ThemeOption::Colorway, i);
+            }
+            ColorwayAction::Saved if strip.saved => self.set_saved_inks(id, true),
+            ColorwayAction::Customize if strip.customize => return self.open_theme_palette(),
+            ColorwayAction::ResetAccent if strip.reset_accent => {
+                return self.set_accent_color(None);
+            }
+            _ => return,
+        }
+        self.apply_theme(self.theme_choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn preset_theme(&self, dark: bool) -> std::sync::Arc<plinth_theme::Theme> {
         let base = self.themes.select(self.configured_theme(dark), dark);
-        let colorway = self.config.theme_colorways.get(&base.meta.id);
+        let colorway = match self.previewed_colorway(&base.meta.id) {
+            Some(ColorwayAction::Select(0)) => None,
+            Some(ColorwayAction::Select(i)) => base
+                .options
+                .labels(ThemeOption::Colorway)
+                .nth(i - 1)
+                .map(|label| &label.id),
+            Some(ColorwayAction::Saved) => self.saved_base(&base.meta.id),
+            _ => self.config.theme_colorways.get(&base.meta.id),
+        };
         let rhythm = self.config.theme_rhythms.get(&base.meta.id);
         if colorway.is_none() && rhythm.is_none() {
             base
@@ -70,32 +233,38 @@ impl App {
         }
     }
 
+    pub(crate) fn saved_swatch(&self, id: &str, p: Palette) -> [Rgba; 3] {
+        let names = keys(id, p.dark, self.has_theme_inks(id, true));
+        let defaults = [p.editor_bg, p.text, p.accent];
+        std::array::from_fn(|i| {
+            self.config
+                .theme_colors
+                .get(&names[i])
+                .and_then(|s| parse_hex_rgb(s))
+                .unwrap_or(defaults[i])
+        })
+    }
+
     pub(in crate::app) fn palette_for_preset(&self, id: &str, mut p: Palette) -> Palette {
         if self.theme_preview.is_some() {
             return p;
         }
         let dark = p.dark;
-        let read = |role| {
-            if let Some(color) = self.settings.color_picker.and_then(|picker| picker.preview)
-                && self
-                    .settings
-                    .editing
-                    .as_ref()
-                    .is_some_and(|(setting, _)| *setting == Setting::ThemeColor { dark, role })
-            {
-                return Some(color);
-            }
-            if self.config.theme_colors.is_empty() {
-                return None;
-            }
-            self.config
-                .theme_colors
-                .get(&key(id, dark, role))
-                .and_then(|hex| parse_hex_rgb(hex))
+        let preview = self.previewed_colorway(id);
+        let [background, foreground, accent] = if self.config.theme_colors.is_empty()
+            || matches!(preview, Some(ColorwayAction::Select(_)))
+        {
+            [None; 3]
+        } else {
+            let archived = preview == Some(ColorwayAction::Saved) && self.has_theme_inks(id, true);
+            keys(id, dark, archived).map(|key| {
+                self.config
+                    .theme_colors
+                    .get(&key)
+                    .and_then(|hex| parse_hex_rgb(hex))
+            })
         };
-        let background = read(ColorRole::Background);
-        let foreground = read(ColorRole::Foreground);
-        let accent = read(ColorRole::Accent).or_else(|| self.configured_accent_color());
+        let accent = accent.or_else(|| self.configured_accent_color());
         if let Some(bg) = background {
             let ink = Rgba::hex(if dark { 0xffffff } else { 0 });
             p.editor_bg = bg;
@@ -126,151 +295,5 @@ impl App {
             });
         }
         p
-    }
-
-    fn scheme_palette(&self, dark: bool) -> Palette {
-        if self.palette.dark == dark {
-            return self.palette.base;
-        }
-        let theme = self.preset_theme(dark);
-        let variant = theme
-            .variant(dark)
-            .expect("preset has the selected appearance");
-        self.palette_for_preset(&theme.meta.id, variant.palette)
-    }
-
-    pub(crate) fn theme_ink(&self, dark: bool, role: ColorRole) -> Rgba {
-        let p = self.scheme_palette(dark);
-        match role {
-            ColorRole::Background => p.editor_bg,
-            ColorRole::Foreground => p.text,
-            ColorRole::Accent => p.accent,
-        }
-    }
-
-    fn checked_ink(&self, dark: bool, role: ColorRole, raw: &str) -> Result<Rgba, &'static str> {
-        let color = parse_hex_rgb(raw).ok_or_else(|| t!("settings-color-invalid"))?;
-        let p = self.scheme_palette(dark);
-        let valid = match role {
-            ColorRole::Background => {
-                color.contrast(p.text) >= 4.5 && (color.luminance() < p.text.luminance()) == dark
-            }
-            ColorRole::Foreground => color.contrast(p.editor_bg) >= 4.5,
-            ColorRole::Accent => color.contrast(p.editor_bg) >= 2.5,
-        };
-        valid
-            .then_some(color)
-            .ok_or_else(|| t!("settings-color-contrast"))
-    }
-
-    pub(in crate::app) fn drag_theme_ink(&mut self, part: PickerPart, rect: Rect, x: f32, y: f32) {
-        let (Some(picker), Some((_, field))) =
-            (&mut self.settings.color_picker, &mut self.settings.editing)
-        else {
-            return;
-        };
-        let u = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-        match part {
-            PickerPart::Plane => {
-                picker.s = u;
-                picker.v = 1.0 - ((y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
-            }
-            PickerPart::Hue => picker.h = u * 360.0,
-            _ => return,
-        }
-        field.set_text(&format_hex_rgb(picker.color()));
-        self.preview_theme_ink(false);
-    }
-
-    /// Only update this window while dragging. The usual field commit publishes the final value.
-    pub(in crate::app) fn preview_theme_ink(&mut self, typed: bool) {
-        let Some((setting @ Setting::ThemeColor { dark, role }, field)) =
-            self.settings.editing.as_ref()
-        else {
-            return;
-        };
-        let (setting, dark, role) = (*setting, *dark, *role);
-        let checked = self.checked_ink(dark, role, field.text());
-        let Some(picker) = self.settings.color_picker.as_mut() else {
-            return;
-        };
-        if typed && let Some(color) = parse_hex_rgb(field.text()) {
-            let (h, s, v, _) = rgba_to_hsv(color);
-            if s > 0.0 {
-                picker.h = h;
-            }
-            if v > 0.0 {
-                picker.s = s;
-            }
-            picker.v = v;
-        }
-        self.settings.error = checked
-            .as_ref()
-            .err()
-            .map(|message| (setting, (*message).to_owned()));
-        if let Ok(color) = checked
-            && picker.preview != Some(color)
-        {
-            picker.preview = Some(color);
-            if self.palette.dark == dark {
-                self.select_theme(dark);
-            }
-        }
-        self.request_redraw();
-    }
-
-    pub(super) fn end_theme_picker(&mut self) {
-        if self
-            .settings
-            .color_picker
-            .take()
-            .is_some_and(|picker| picker.preview.is_some())
-        {
-            self.select_theme(self.palette.dark);
-        }
-    }
-
-    /// A preset is a starting point. Leave the panel open for fine-tuning and Esc.
-    pub(in crate::app) fn pick_theme_sample(&mut self, index: usize) {
-        let Some((Setting::ThemeColor { dark, role }, field)) = self.settings.editing.as_mut()
-        else {
-            return;
-        };
-        let Some(&rgb) = role.samples(*dark).get(index) else {
-            return;
-        };
-        field.set_text(&format_hex_rgb(Rgba::hex(rgb)));
-        self.focus = Focus::Setting;
-        self.preview_theme_ink(true);
-    }
-
-    pub(in crate::app) fn reset_theme_ink(&mut self) {
-        if let Some((Setting::ThemeColor { dark, role }, _)) = self.settings.editing {
-            self.commit_theme_color(dark, role, None);
-        }
-    }
-
-    pub(super) fn commit_theme_color(&mut self, dark: bool, role: ColorRole, value: Option<&str>) {
-        let setting = Setting::ThemeColor { dark, role };
-        let preset = self.themes.select(self.configured_theme(dark), dark);
-        let name = key(&preset.meta.id, dark, role);
-        if let Some(raw) = value {
-            let color = match self.checked_ink(dark, role, raw) {
-                Ok(color) => color,
-                Err(error) => {
-                    self.settings.error = Some((setting, error.to_owned()));
-                    self.request_redraw();
-                    return;
-                }
-            };
-            self.config.theme_colors.insert(name, format_hex_rgb(color));
-        } else {
-            self.config.theme_colors.remove(&name);
-        }
-        self.finish_setting_edit();
-        if self.palette.dark == dark {
-            self.apply_theme(self.theme_choice);
-        }
-        self.save_config();
     }
 }

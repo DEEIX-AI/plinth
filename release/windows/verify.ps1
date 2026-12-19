@@ -1,5 +1,10 @@
 param([string]$Target = 'x86_64-pc-windows-msvc')
 $ErrorActionPreference = 'Stop'
+$platform = switch ($Target) {
+    'x86_64-pc-windows-msvc'  { 'windows-x64' }
+    'aarch64-pc-windows-msvc' { 'windows-arm64' }
+    default { throw "unsupported Windows target: $Target" }
+}
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -12,6 +17,31 @@ function Get-CommandPath([string]$Kind) {
     $scope = if ($Kind -eq 'nsis') { 'User' } else { 'Machine' }
     @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';' | ForEach-Object { $_.TrimEnd('\') })
 }
+# Only snapshot existing defaults. Never install a fake default handler on the runner.
+function Get-ExtensionDefault([string]$Type) {
+    $key = Get-Item -LiteralPath "$classes\.$Type" -ErrorAction SilentlyContinue
+    if ($key) { $key.GetValue('') }
+}
+function Assert-ShellIntegration([bool]$FileMenu, [bool]$FolderMenu) {
+    foreach ($type in @('md', 'markdown')) {
+        $current = Get-ExtensionDefault $type
+        if ($current -ne $defaults[$type]) { throw "${kind}: default for .$type changed" }
+        $listed = Get-ItemProperty -LiteralPath "$classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue
+        if ($null -eq $listed."plinth.$type") { throw "${kind}: Plinth absent from Open With for .$type" }
+    }
+    foreach ($path in @('SystemFileAssociations\.json', 'SystemFileAssociations\.md', 'SystemFileAssociations\.markdown', 'Directory', 'Directory\Background')) {
+        $key = "$classes\$path\shell\plinth"
+        $folder = $path.StartsWith('Directory')
+        $enabled = if ($folder) { $FolderMenu } else { $FileMenu }
+        if ((Test-Path -LiteralPath $key) -ne $enabled) { throw "${kind}: unexpected context menu state under $path" }
+        if (-not $enabled) { continue }
+        $verb = Get-ItemProperty -LiteralPath $key
+        if (-not $verb.'(default)' -or $verb.Position -ne 'Bottom') { throw "${kind}: invalid label or position under $path" }
+        $argument = if ($folder) { '%V' } else { '%1' }
+        $command = (Get-ItemProperty -LiteralPath "$key\command").'(default)'
+        if ($command -ne "`"$directory\plinth.exe`" `"$argument`"") { throw "${kind}: wrong command under ${path}: $command" }
+    }
+}
 # File associations and the file manager take the icon from the executable itself.
 $shell = Add-Type -Name Shell -Namespace PlinthVerify -PassThru -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);'
 if ($shell::ExtractIconEx("$root/target/$Target/release/plinth.exe", -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -lt 1) { throw 'plinth.exe has no embedded icon' }
@@ -19,8 +49,12 @@ foreach ($kind in @('nsis', 'msi')) {
     $directory = Join-Path $work "$kind installation with spaces"
     $suffix = if ($kind -eq 'nsis') { '-setup.exe' } else { '.msi' }
     # msiexec cannot open a package path written with forward slashes (error 1619).
-    $setup = (Resolve-Path "$bundle/$kind/Plinth-$version-windows-x64$suffix").Path
+    $setup = (Resolve-Path "$bundle/$kind/Plinth-$version-$platform$suffix").Path
     $classes = if ($kind -eq 'nsis') { 'HKCU:\Software\Classes' } else { 'HKLM:\Software\Classes' }
+    $defaults = @{}
+    foreach ($type in @('md', 'markdown')) {
+        $defaults[$type] = Get-ExtensionDefault $type
+    }
     # An earlier NSIS version listed plinth in each type's OpenWithProgids; installing must remove it.
     # `New-Item -Force` also creates missing parent keys, but it would recreate an existing key and
     # drop other programs' entries, so it runs only when the key is missing.
@@ -29,6 +63,14 @@ foreach ($kind in @('nsis', 'msi')) {
     # not keep its name.
     $menu = if ($kind -eq 'nsis') { [Environment]::GetFolderPath('Programs') } else { Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Plinth' }
     if ($kind -eq 'nsis') {
+        # Upgrade from an old Setup with mandatory verbs. The old Markdown flag isn't consent.
+        $prefs = 'HKCU:\Software\Plinth\plinth'
+        if (-not (Test-Path -LiteralPath $prefs)) { New-Item -Force -Path $prefs | Out-Null }
+        New-ItemProperty -Force -LiteralPath $prefs -Name Markdown -PropertyType DWord -Value 1 | Out-Null
+        foreach ($path in @('SystemFileAssociations\.md', 'Directory', 'Directory\Background')) {
+            $old = "$classes\$path\shell\plinth"
+            if (-not (Test-Path -LiteralPath $old)) { New-Item -Path $old -Force | Out-Null }
+        }
         Set-Content -LiteralPath (Join-Path $menu 'plinth.lnk') -Value ''
         $listing = "$classes\.json\OpenWithProgids"
         if (-not (Test-Path -LiteralPath $listing)) { New-Item -Force -Path $listing | Out-Null }
@@ -41,7 +83,7 @@ foreach ($kind in @('nsis', 'msi')) {
             $process = Start-Process msiexec.exe -ArgumentList "/i `"$setup`" /qn /norestart INSTALLFOLDER=`"$directory`"" -Wait -PassThru
         }
         if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "$kind installation failed: $($process.ExitCode)" }
-        foreach ($file in @('plinth.exe', 'plinth-installation', 'bin/plinth', 'bin/plinth.cmd')) {
+        foreach ($file in @('plinth.exe', 'plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe', 'plinth-installation', 'bin/plinth', 'bin/plinth.cmd')) {
             if (-not (Test-Path "$directory/$file")) { throw "${kind}: missing $file" }
         }
         if ((Get-Content "$directory/bin/plinth" -Raw) -match "`r") { throw "${kind}: bin/plinth has CRLF line endings" }
@@ -63,21 +105,7 @@ foreach ($kind in @('nsis', 'msi')) {
         $appPaths = if ($kind -eq 'nsis') { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' } else { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' }
         if ((Get-ItemProperty -LiteralPath $appPaths).'(default)' -ne "$directory\plinth.exe") { throw "${kind}: wrong App Paths executable" }
         if ((Get-ItemProperty -LiteralPath $appPaths).Path.TrimEnd('\') -ne $directory) { throw "${kind}: wrong App Paths directory" }
-        # Explorer context menu: supported types open the file, folders and their empty space open
-        # the folder. The label follows the installer's language.
-        foreach ($verb in @(@('SystemFileAssociations\.json', '%1'), @('SystemFileAssociations\.md', '%1'), @('SystemFileAssociations\.markdown', '%1'), @('Directory', '%V'), @('Directory\Background', '%V'))) {
-            $key = "$classes\$($verb[0])\shell\plinth"
-            if (-not (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)') { throw "${kind}: no context menu label under $($verb[0])" }
-            $command = (Get-ItemProperty -LiteralPath "$key\command").'(default)'
-            if ($command -ne "`"$directory\plinth.exe`" `"$($verb[1])`"") { throw "${kind}: wrong context menu command under $($verb[0]): $command" }
-        }
-        # Markdown files (.md and .markdown) are associated by default.
-        foreach ($type in @('md', 'markdown')) {
-            $upper = $type.ToUpperInvariant()
-            if ((Get-ItemProperty -LiteralPath "$classes\.$type").'(default)' -ne "plinth.$upper") { throw "${kind}: .$type default handler is not plinth.$upper" }
-            $listed = Get-ItemProperty -LiteralPath "$classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue
-            if ($null -eq $listed -or $null -eq $listed."plinth.$upper") { throw "${kind}: plinth.$upper is not listed under .$type OpenWithProgids" }
-        }
+        Assert-ShellIntegration $false $false
         # The plinth: URL scheme hands the whole link to plinth.exe.
         if ($null -eq (Get-ItemProperty -LiteralPath "$classes\plinth").'URL Protocol') { throw "${kind}: plinth is not a URL scheme" }
         $command = (Get-ItemProperty -LiteralPath "$classes\plinth\shell\open\command").'(default)'
@@ -99,26 +127,45 @@ foreach ($kind in @('nsis', 'msi')) {
         # installation, which is how updates run; /FILETYPES=0 turns it off again.
         if ($kind -eq 'nsis') {
             $listed = { $null -ne (Get-ItemProperty -LiteralPath "$classes\.json\OpenWithProgids" -ErrorAction SilentlyContinue).'plinth.JSON' }
-            $mdAssociated = { (Get-ItemProperty -LiteralPath "$classes\.md" -ErrorAction SilentlyContinue).'(default)' -eq 'plinth.MD' }
-            foreach ($step in @(@('/FILETYPES=1', $true), @('', $true), @('/FILETYPES=0', $false), @('', $false))) {
+            foreach ($step in @(
+                @('/FILEMENU=1 /FILETYPES=1', $true, $false, $true),
+                @('', $true, $false, $true),
+                @('/FILEMENU=0 /FOLDERMENU=1 /FILETYPES=0', $false, $true, $false),
+                @('', $false, $true, $false),
+                @('/FOLDERMENU=0', $false, $false, $false),
+                @('/FILEMENU=1 /FOLDERMENU=1', $true, $true, $false)
+            )) {
                 $process = Start-Process -FilePath $setup -ArgumentList "/S $($step[0]) /D=$directory" -Wait -PassThru
                 if ($process.ExitCode -ne 0) { throw "nsis installation with '$($step[0])' failed: $($process.ExitCode)" }
-                if ((& $listed) -ne $step[1]) { throw "nsis: after '$($step[0])' the json listing is not $($step[1])" }
-                if (-not (& $mdAssociated)) { throw "nsis: after '$($step[0])' .md lost its default association" }
+                if ((& $listed) -ne $step[3]) { throw "nsis: after '$($step[0])' the json listing is not $($step[3])" }
+                Assert-ShellIntegration $step[1] $step[2]
             }
-            foreach ($step in @(@('/MARKDOWN=0', $false), @('', $false), @('/MARKDOWN=1', $true), @('', $true))) {
-                $process = Start-Process -FilePath $setup -ArgumentList "/S $($step[0]) /D=$directory" -Wait -PassThru
-                if ($process.ExitCode -ne 0) { throw "nsis installation with '$($step[0])' failed: $($process.ExitCode)" }
-                if ((& $mdAssociated) -ne $step[1]) { throw "nsis: after '$($step[0])' the md association is not $($step[1])" }
+        } else {
+            foreach ($step in @(
+                @('ADDLOCAL=FileMenu', $true, $false),
+                @('ADDLOCAL=FolderMenu REMOVE=FileMenu', $false, $true),
+                @('REMOVE=FolderMenu', $false, $false),
+                @('ADDLOCAL=FileMenu,FolderMenu', $true, $true)
+            )) {
+                $process = Start-Process msiexec.exe -ArgumentList "/i `"$setup`" /qn /norestart INSTALLFOLDER=`"$directory`" $($step[0])" -Wait -PassThru
+                if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "msi '$($step[0])' failed: $($process.ExitCode)" }
+                Assert-ShellIntegration $step[1] $step[2]
             }
-            # Unassociating must not overwrite another application's .md handler.
-            Set-ItemProperty -LiteralPath "$classes\.md" -Name '(default)' -Value 'Other.Markdown'
-            $process = Start-Process -FilePath $setup -ArgumentList "/S /MARKDOWN=0 /D=$directory" -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "nsis installation preserving Other.Markdown failed: $($process.ExitCode)" }
-            if ((Get-ItemProperty -LiteralPath "$classes\.md").'(default)' -ne 'Other.Markdown') { throw 'nsis: unassociating overwrote non-Plinth .md handler' }
-            $process = Start-Process -FilePath $setup -ArgumentList "/S /MARKDOWN=1 /D=$directory" -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "nsis installation restoring Markdown failed: $($process.ExitCode)" }
         }
+        # Tampered or mismatched SHA-256 must be rejected before running the installer (anti-TOCTOU).
+        $tampered = Join-Path $work "tampered-$kind$suffix"
+        Copy-Item -LiteralPath $setup -Destination $tampered -Force
+        $env:PLINTH_UPDATE_PARENT = '0'
+        $env:PLINTH_UPDATE_SETUP = $tampered
+        $env:PLINTH_UPDATE_SHA256 = '0' * 64
+        $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
+        $env:PLINTH_UPDATE_KIND = $kind
+        $env:PLINTH_UPDATE_RELAUNCH = '0'
+        & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
+        $tamperedStatus = $LASTEXITCODE
+        Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tampered, (Join-Path $work 'install-error.log') -Force -ErrorAction SilentlyContinue
+        if ($tamperedStatus -eq 0) { throw "$kind updater accepted mismatched SHA-256" }
         # A short-lived parent exercises the updater's wait before reinstalling.
         $parent = Start-Process powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 2"' -PassThru -WindowStyle Hidden
         # The updater is started the way the application starts it: `-Command` with the script
@@ -127,14 +174,20 @@ foreach ($kind in @('nsis', 'msi')) {
         # parameter empty.
         $env:PLINTH_UPDATE_PARENT = "$($parent.Id)"
         $env:PLINTH_UPDATE_SETUP = $setup
+        $env:PLINTH_UPDATE_SHA256 = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
         $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
         $env:PLINTH_UPDATE_KIND = $kind
         $env:PLINTH_UPDATE_RELAUNCH = '0'
         & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
         $status = $LASTEXITCODE
-        Remove-Item Env:PLINTH_UPDATE_*
-        if ($status -ne 0) { throw "$kind updater failed" }
-        foreach ($file in @('plinth.exe')) {
+        Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
+        if ($status -ne 0) {
+            $errLog = Join-Path (Split-Path -Parent $setup) 'install-error.log'
+            $detail = if (Test-Path -LiteralPath $errLog) { (Get-Content -LiteralPath $errLog -Raw).Trim() } else { "exit $status" }
+            throw "$kind updater failed: $detail"
+        }
+        Assert-ShellIntegration $true $true
+        foreach ($file in @('plinth.exe', 'plinth-pty.exe')) {
             if ((Get-FileHash "$directory/$file").Hash -ne (Get-FileHash "$root/target/$Target/release/$file").Hash) {
                 throw "$kind update changed $file"
             }
@@ -146,7 +199,7 @@ foreach ($kind in @('nsis', 'msi')) {
             $uninstall = Start-Process msiexec.exe -ArgumentList "/x `"$setup`" /qn /norestart" -Wait -PassThru
         }
     }
-    foreach ($file in @('conpty.dll', 'OpenConsole.exe')) {
+    foreach ($file in @('plinth-pty.exe', 'conpty.dll', 'OpenConsole.exe')) {
         if (Test-Path "$directory/$file") { throw "${kind}: uninstall left $file behind" }
     }
     if ((Get-CommandPath $kind) -contains "$directory\bin") { throw "${kind}: uninstall left bin on the Path" }
@@ -155,8 +208,8 @@ foreach ($kind in @('nsis', 'msi')) {
     }
     foreach ($type in @('md', 'markdown')) {
         $upper = $type.ToUpperInvariant()
-        if ((Get-ItemProperty -LiteralPath "$classes\.$type" -ErrorAction SilentlyContinue).'(default)' -eq "plinth.$upper") {
-            throw "${kind}: uninstall left .$type default handler"
+        if ((Get-ExtensionDefault $type) -ne $defaults[$type]) {
+            throw "${kind}: uninstall changed the default for .$type"
         }
         $listed = Get-ItemProperty -LiteralPath "$classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue
         if ($null -ne $listed -and $null -ne $listed."plinth.$upper") {
@@ -171,9 +224,9 @@ foreach ($kind in @('nsis', 'msi')) {
     }
     if (Test-Path -LiteralPath "$classes\plinth") { throw "${kind}: uninstall left the URL scheme behind" }
     if (Test-Path -LiteralPath (Join-Path $menu 'Plinth.lnk')) { throw "${kind}: uninstall left the Start menu shortcut behind" }
-    if ($kind -eq 'msi') {
+    if ($kind -eq 'msi' -and $Target -eq 'x86_64-pc-windows-msvc') {
         & "$PSScriptRoot/verify-msi-migration.ps1" -Setup $setup -Work $work -Directory $directory
     }
 }
-Expand-Archive "$bundle/portable/Plinth-$version-windows-x64-portable.zip" "$work/portable" -Force
-if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }
+Expand-Archive "$bundle/portable/Plinth-$version-$platform-portable.zip" "$work/portable" -Force
+if ((Test-Path "$work/portable/plinth-installation") -or -not (Test-Path "$work/portable/plinth.exe") -or -not (Test-Path "$work/portable/plinth-pty.exe") -or -not (Test-Path "$work/portable/conpty.dll") -or -not (Test-Path "$work/portable/OpenConsole.exe") -or -not (Test-Path "$work/portable/bin/plinth") -or -not (Test-Path "$work/portable/data/README.txt")) { throw 'invalid portable layout' }

@@ -609,7 +609,6 @@ workspace-prompt-copied = Copied { $count } text files
 workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
 
 workspace-tree-modified-order = Modified Time (Newest First)
-workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…
@@ -635,11 +634,20 @@ workspace-unused-images-incomplete = Some notes, folders or images could not be 
 workspace-unused-image-changed = The image changed. It was left in place.
 workspace-unused-images-changed = The list of unused images or the workspace changed. No images were removed. Scan again.
 workspace-unused-images-none = No unused local images found
+workspace-unused-images-none-skipped-shared = No safely removable images found ({ $count ->
+        [one] { $count } image
+       *[other] { $count } images
+    } in shared attachment folders skipped to prevent accidental deletion)
+workspace-unused-images-skipped-shared-note = Skipped { $count ->
+        [one] { $count } image
+       *[other] { $count } images
+    } in shared attachment folders to prevent accidental deletion.
 workspace-unused-images-confirm = Move { $count ->
         [one] { $count } unused image
        *[other] { $count } unused images
     } to Trash?
-workspace-unused-images-detail = Total size: { $size }
+workspace-unused-images-detail = Only images in the scanned folder will be moved. Cancel if notes elsewhere also use these images.
+    Total size: { $size }
 
     { $list }
 workspace-unused-images-more = and { $count } more

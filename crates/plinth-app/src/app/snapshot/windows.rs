@@ -158,6 +158,59 @@ fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
 }
 
 #[test]
+fn standalone_and_workspace_frames_survive_separate_launches() {
+    use plinth_config::{State, WindowFrame};
+
+    let dir = sample_folder("window-placement");
+    let path = dir.join("state.json");
+    let workspace = WindowFrame {
+        position: Some((-1650.0, 72.0)),
+        width: 1024.0,
+        height: 708.0,
+        scale: 1.25,
+        maximized: true,
+    };
+    let document = WindowFrame {
+        position: Some((160.0, 42.0)),
+        width: 682.0,
+        height: 590.0,
+        scale: 1.5,
+        maximized: false,
+    };
+
+    // 离屏窗口用已测得的正常尺寸，走与退出时相同的现场保存流程。
+    let mut first = app_with(&dir.join("short.rs"), false);
+    first.window.frame = Some(workspace);
+    first.prepare_exit();
+    first.state.save_to(&path).unwrap();
+
+    let mut single = blank_app(false);
+    single.init_standalone_doc();
+    single.state = State::load_from(&path);
+    assert_eq!(single.saved_window_frame(), None);
+    single.window.frame = Some(document);
+    single.prepare_exit();
+    single.state.save_to(&path).unwrap();
+
+    let mut next = blank_app(false);
+    next.state = State::load_from(&path);
+    assert_eq!(next.saved_window_frame(), Some(workspace));
+    next.init_standalone_doc();
+    assert_eq!(next.saved_window_frame(), Some(document));
+    next.config.restore_window = Some(false);
+    assert_eq!(next.saved_window_frame(), None);
+    next.window.frame = Some(workspace);
+    next.prepare_exit();
+    assert_eq!(next.state.standalone_window, Some(document));
+
+    first.state = State::load_from(&path);
+    first.state.window = Some(document);
+    assert_eq!(first.saved_window_frame(), Some(workspace));
+    first.config.restore_window = Some(false);
+    assert_eq!(first.saved_window_frame(), None);
+}
+
+#[test]
 fn other_windows_are_remembered_at_quit_and_reopened_at_launch() {
     let first = search_folder("windows-restore-a");
     let second = search_folder("windows-restore-b");

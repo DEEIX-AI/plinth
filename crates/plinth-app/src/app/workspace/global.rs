@@ -11,7 +11,7 @@ use web_time::{Duration, Instant};
 
 use plinth_core::text::line_slice;
 use plinth_editor::{
-    Document, LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file,
+    Document, LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document,
 };
 use plinth_i18n::t;
 use plinth_render::Rect;

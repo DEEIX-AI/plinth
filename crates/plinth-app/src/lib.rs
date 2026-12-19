@@ -38,7 +38,10 @@ mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 mod ui;
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
+mod update_feed;
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::WebApp;
@@ -78,21 +81,22 @@ pub fn run() {
     windows::attach_console();
     // `--help` 和无法识别的选项不需要窗口，先处理参数；用法与错误信息按系统语言输出。
     plinth_i18n::set_locale(plinth_i18n::Locale::system());
-    let args = match cli::parse(std::env::args_os().skip(1)) {
-        Ok(args) if args.help => {
-            println!("{}", cli::usage());
-            return;
-        }
-        Ok(args) if args.version => {
-            println!("plinth {}", plinth_version::VERSION);
-            return;
-        }
-        Ok(args) => args,
+    let args = match cli::dispatch(std::env::args_os().skip(1)) {
+        Ok(None) => return,
+        Ok(Some(args)) => args,
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);
         }
     };
+    if args.help {
+        println!("{}", cli::usage());
+        return;
+    }
+    if args.version {
+        println!("plinth {}", plinth_version::VERSION);
+        return;
+    }
 
     let bench = Bench::from_env();
     bench.on_start();
@@ -100,6 +104,8 @@ pub fn run() {
     // 便携版首次运行时导入用户目录中的配置和状态，须在读取配置之前；测量时不读写状态，不导入。
     if !bench.silent() {
         plinth_config::files::import_into_portable();
+        #[cfg(not(target_arch = "wasm32"))]
+        plinth_config::files::maintain_storage();
     }
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
@@ -127,11 +133,9 @@ pub fn run() {
         .map(State::load_from)
         .unwrap_or_default();
 
-    // 未保存内容的备份目录位于状态文件所在目录下；测量时不读也不写。
-    let backup_root = state_path
-        .as_deref()
-        .and_then(Path::parent)
-        .map(|dir| dir.join("backups"));
+    let backup_root = (!bench.silent())
+        .then(plinth_config::files::backups_dir)
+        .flatten();
 
     // 已经有 plinth 在运行：交给它打开并切到前台，本进程不再启动。
     // 临时打开（`--wait`、`-`）要等标签关闭或读标准输入，总是自己打开；测量时、指定了
@@ -281,7 +285,7 @@ pub fn run() {
         std::process::exit(1);
     }
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    updates::after_exit();
+    updates::after_exit(plinth.restart_after_update());
 }
 
 pub(crate) fn open_launch_targets(

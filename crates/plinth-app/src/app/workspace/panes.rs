@@ -183,9 +183,9 @@ impl App {
     fn pane_rects(&self, id: PaneId, area: Rect) -> PaneRects {
         let l = &self.layout;
         if area.y <= l.top_bar.y {
-            // 贴着卡片上沿：标签栏用顶栏的一段，避开左边的侧栏按钮和右边的窗口按钮。
+            // 贴着卡片上沿：标签栏用顶栏的一段，首标签左缘与侧栏或分屏边线垂直对齐，并避开左边的侧栏按钮和右边的窗口按钮。
             let top_bar = Rect::new(area.x, l.top_bar.y, area.w, l.top_bar.h);
-            let x = (area.x + TAB_INSET).max(l.tabs.x);
+            let x = area.x.max(l.tabs.x);
             let right = (area.right() - 8.0).min(l.tabs.right());
             let tabs = Rect::new(x, l.tabs.y, (right - x).max(0.0), l.tabs.h);
             let editor = Rect::new(area.x, l.editor.y, area.w, area.bottom() - l.editor.y);
@@ -198,12 +198,7 @@ impl App {
             };
         }
         let top_bar = Rect::new(area.x, area.y, area.w, TOP_BAR);
-        let tabs = Rect::new(
-            area.x + TAB_INSET,
-            area.y,
-            (area.w - TAB_INSET - 8.0).max(0.0),
-            TOP_BAR,
-        );
+        let tabs = Rect::new(area.x, area.y, (area.w - 8.0).max(0.0), TOP_BAR);
         let editor = Rect::new(
             area.x,
             area.y + TOP_BAR,
@@ -391,7 +386,9 @@ impl App {
         self.panes.hover = pane;
         let here = move |app: &mut App| {
             app.track_code_hover(x, y);
-            app.hover_at(x, y)
+            let hover = app.hover_at(x, y);
+            app.track_hover_tools(hover, x, y);
+            hover
         };
         match pane {
             Some(pane) => self.with_pane(pane, here),
@@ -496,6 +493,25 @@ impl App {
         Some((pane, (near < DROP_EDGE).then_some((axis, before))))
     }
 
+    /// 编辑区整张卡片的区域：写作工作区浮起卡片时取 `layout.card`，否则取 `panes.area`。
+    pub(crate) fn editor_card(&self) -> Rect {
+        if self.layout.card.w > 0.0 && self.layout.card.h > 0.0 {
+            self.layout.card
+        } else {
+            self.panes.area
+        }
+    }
+
+    /// 当前是否已有可供拆分的标签页（已分屏，或存在非「新标签页」占位的标签）。
+    pub(in crate::app) fn has_splittable_tab(&self) -> bool {
+        self.editor.panes.is_split()
+            || self
+                .editor
+                .tabs()
+                .iter()
+                .any(|d| d.reading != Some(plinth_editor::Reading::NewTab))
+    }
+
     /// 放下时标出的区域：窗格 `pane` 整个（含标签栏那一行），拆分时是新窗格那一半。
     pub(crate) fn drop_area(&self, pane: PaneId, edge: Option<(Axis, bool)>) -> Option<Rect> {
         let area = (self.pane_areas().into_iter())
@@ -556,6 +572,25 @@ impl App {
         Some((drop, self.drop_area(pane.id, edge)?))
     }
 
+    /// 是否有编号为 `id` 的窗格存在。
+    pub(in crate::app) fn has_pane(&self, id: PaneId) -> bool {
+        self.editor.panes.focused == id || self.editor.panes.others.iter().any(|p| p.id == id)
+    }
+
+    /// 写作工作区拖入打开 Markdown 文档后切到实时预览。
+    pub(in crate::app) fn preview_dropped_markdown(&mut self) {
+        if self.writing_workspace() {
+            self.when_loaded(|app| {
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+                }) {
+                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                }
+            });
+        }
+    }
+
     /// 从系统拖进来的文件 `path` 在窗格 `pane` 旁边拆出的新窗格里打开（新窗格按 `axis` 和
     /// `before` 放）。同一次拖进来的几个文件开在同一个新窗格里。
     pub(in crate::app) fn open_dropped_in_split(
@@ -564,13 +599,10 @@ impl App {
         pane: PaneId,
         (axis, before): (Axis, bool),
     ) {
-        if let Some(into) = self
-            .panes
-            .dropped_into
-            .filter(|p| self.panes.rects.iter().any(|r| r.id == *p))
-        {
+        if let Some(into) = self.panes.dropped_into.filter(|&p| self.has_pane(p)) {
             self.focus_pane(into);
-            self.open_path(path);
+            self.open_file_with(path, false, true);
+            self.preview_dropped_markdown();
             return;
         }
         self.focus_pane(pane);
@@ -584,6 +616,7 @@ impl App {
         else {
             return;
         };
+        self.preview_dropped_markdown();
         self.settle_editor_glide();
         if self.editor.split_with(axis, before, doc, pane).is_none() {
             return;
@@ -602,7 +635,7 @@ impl App {
 
     /// 在窗格 `pane` 的标签栏上横坐标 `x` 处插入标签：插在第几个标签的位置，以及标出插入处的
     /// 竖线。
-    fn tab_slot_at(&self, pane: PaneRects, x: f32) -> (usize, Rect) {
+    pub(in crate::app) fn tab_slot_at(&self, pane: PaneRects, x: f32) -> (usize, Rect) {
         let hits = match self.panes.parked.iter().find(|p| p.id == pane.id) {
             Some(parked) => &parked.hits[..],
             None => &self.hits.tabs[..],

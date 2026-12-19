@@ -124,7 +124,6 @@ pub enum MenuCommand {
     TreeModifiedOrder,
     /// 按创建时间降序排列文件树。
     TreeCreatedOrder,
-    TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
@@ -254,6 +253,7 @@ pub enum MenuCommand {
     #[cfg(not(target_arch = "wasm32"))]
     MoreExtensions(crate::app::CatalogView),
     OpenFolderMode(Option<bool>),
+    DropFolder(usize),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
     ExternalFileOpen(usize),
     /// 设置通用页中「网络代理」菜单：跟随系统。
@@ -314,6 +314,8 @@ pub enum MenuCommand {
     LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
+    /// 右上角更多菜单「正文宽度」子菜单项，与设置页「内容宽度」四档一致。
+    TextWidth(plinth_config::TextWidth),
     /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
     ContentWidthFull,
     /// 设置外观页中「内容宽度」菜单的「自定义…」，进入输入框。
@@ -430,16 +432,6 @@ pub enum MenuCommand {
     CopyImagePixels,
     CopyLinkText,
     CopyLinkAddress,
-    /// 粘贴为 AI 生成内容。
-    PasteAsAi,
-    /// 粘贴自 AI 的修改（按词比对）。
-    PasteEditsFromAi,
-    /// 将选中或刚粘贴的内容标为 AI。
-    MarkSelectionAsAi,
-    /// 清除选中或刚粘贴内容的 AI 归属。
-    ClearSelectionAttribution,
-    /// 切换当前文档的 AI 归属标记显示。
-    ToggleAttribution,
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
     /// 桌面主菜单里的「检查更新…」。
@@ -526,7 +518,6 @@ impl MenuCommand {
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
             MenuCommand::TreeCreatedOrder => t!("workspace-tree-created-order"),
-            MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
             MenuCommand::TreeExport(format) => {
                 use crate::app::export::ExportFormat::*;
                 match format {
@@ -673,6 +664,9 @@ impl MenuCommand {
             | MenuCommand::MoreExtensions(_) => "",
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
+            MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
+                .get(i)
+                .map_or("", |&c| crate::layout::drop_folder_label(c)),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::FontTag(tag, _) => FontFilter::Tag(tag).label(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -721,11 +715,6 @@ impl MenuCommand {
             MenuCommand::CopyRichText => t!("cmd-markdown-copy-rich"),
             MenuCommand::CopyPlainText => t!("cmd-markdown-copy-plain"),
             MenuCommand::CopyHtml => t!("cmd-markdown-copy-html"),
-            MenuCommand::PasteAsAi => t!("menu-paste-as-ai"),
-            MenuCommand::PasteEditsFromAi => t!("menu-paste-edits-from-ai"),
-            MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
-            MenuCommand::ClearSelectionAttribution => t!("menu-mark-as-human"),
-            MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
@@ -738,6 +727,7 @@ impl MenuCommand {
                 plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
                 plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
             },
+            MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
             MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),
@@ -878,11 +868,6 @@ impl MenuCommand {
             MenuCommand::Cut => Action::Cut,
             MenuCommand::Copy => Action::Copy,
             MenuCommand::Paste => Action::Paste,
-            MenuCommand::PasteAsAi => Action::PasteAsAi,
-            MenuCommand::PasteEditsFromAi => Action::PasteEditsFromAi,
-            MenuCommand::MarkSelectionAsAi => Action::MarkSelectionAsAi,
-            MenuCommand::ClearSelectionAttribution => Action::ClearSelectionAttribution,
-            MenuCommand::ToggleAttribution => Action::ToggleAttribution,
             MenuCommand::SelectAll => Action::SelectAll,
             MenuCommand::TerminalFind => Action::FindInTerminal,
             MenuCommand::TerminalClear => Action::ClearTerminal,
@@ -999,6 +984,7 @@ pub enum MenuTarget {
     #[cfg(not(target_arch = "wasm32"))]
     FontTags(String, Vec<plinth_theme::font_catalog::FontTag>),
     OpenFolderMode,
+    DropFolder,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,
     /// 设置通用页中的「网络代理」。

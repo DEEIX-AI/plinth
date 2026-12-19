@@ -30,6 +30,8 @@ const DOCK_MIN_W: f32 = 110.0;
 const DOCK_MAX_W: f32 = 212.0;
 const POPOVER_CARD_W: f32 = 216.0;
 const TICK_X_INSET: f32 = 16.0;
+/// 绘制左侧刻度线所需的最小正文左边距：`TICK_X_INSET(16) + H1刻度(16) + 间距(2) + 块手柄(16) + 光标安全区(6)`。
+const TICKS_MIN_MARGIN: f32 = 56.0;
 
 /// 大纲中可点击的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,8 @@ pub struct OutlineState {
     revealed: Option<usize>,
     /// 当前编辑区左侧留白是否足够容纳无边框停靠大纲。
     pub can_dock: bool,
+    /// 当前布局下是否允许绘制左侧极简刻度线（窄窗 `EdgeOnly` 浮层动画期间保持为 `false`）。
+    pub ticks_visible: bool,
     /// 当前显示形态。
     pub display: OutlineDisplay,
     /// 当前可见大纲在画布中的边界（供重绘与避让使用）。
@@ -124,6 +128,7 @@ impl Default for OutlineState {
             selected: None,
             revealed: None,
             can_dock: false,
+            ticks_visible: false,
             display: OutlineDisplay::Hidden,
             visual_rect: Rect::default(),
             min_heading: 1,
@@ -180,7 +185,9 @@ impl App {
     pub(crate) fn outline_left_exclusion_x(&self) -> f32 {
         match self.panels.outline.display {
             OutlineDisplay::Docked => (self.layout.outline.right() + 4.0).max(0.0),
-            OutlineDisplay::Ticks | OutlineDisplay::Popover => {
+            OutlineDisplay::Ticks | OutlineDisplay::Popover
+                if self.panels.outline.ticks_visible =>
+            {
                 if self.layout.outline_rail.w > 0.0 {
                     self.layout.outline_rail.right() + 2.0
                 } else {
@@ -190,7 +197,10 @@ impl App {
                     area_x + 32.0
                 }
             }
-            OutlineDisplay::EdgeOnly | OutlineDisplay::Hidden => 0.0,
+            OutlineDisplay::Ticks
+            | OutlineDisplay::Popover
+            | OutlineDisplay::EdgeOnly
+            | OutlineDisplay::Hidden => 0.0,
         }
     }
 
@@ -208,6 +218,7 @@ impl App {
         self.layout.outline = Rect::default();
         self.layout.outline_rail = Rect::default();
         self.panels.outline.can_dock = false;
+        self.panels.outline.ticks_visible = false;
         self.panels.outline.display = OutlineDisplay::Hidden;
         self.panels.outline.visual_rect = Rect::default();
 
@@ -250,7 +261,7 @@ impl App {
             OutlineDisplay::Docked
         } else if popover_active {
             OutlineDisplay::Popover
-        } else if !is_source_mode && left_margin >= 48.0 {
+        } else if !is_source_mode && left_margin >= TICKS_MIN_MARGIN {
             OutlineDisplay::Ticks
         } else if !is_source_mode && area.w >= 260.0 {
             OutlineDisplay::EdgeOnly
@@ -298,8 +309,9 @@ impl App {
                 if self.panels.outline.popover_open {
                     self.layout.outline = card_rect;
                 }
-                if !is_source_mode && left_margin >= 48.0 {
+                if !is_source_mode && left_margin >= TICKS_MIN_MARGIN {
                     self.layout.outline_rail = ticks_rect();
+                    self.panels.outline.ticks_visible = true;
                 } else if !is_source_mode && area.w >= 260.0 {
                     self.layout.outline_rail = edge_rail();
                 }
@@ -308,6 +320,7 @@ impl App {
             OutlineDisplay::Ticks => {
                 let rail = ticks_rect();
                 self.layout.outline_rail = rail;
+                self.panels.outline.ticks_visible = true;
                 self.panels.outline.visual_rect =
                     Rect::new(area.x + TICK_X_INSET - 2.0, rail.y, 20.0, rail.h);
             }
@@ -403,7 +416,7 @@ impl App {
         let in_card = self.panels.outline.popover_open && self.layout.outline.contains(x, y);
         if in_trigger || in_card {
             self.panels.outline.leave_at = None;
-            if !self.panels.outline.popover_open {
+            if !self.panels.outline.popover_open && self.outline_hover_ready() {
                 let from = self.outline_popover_progress();
                 self.panels.outline.popover_open = true;
                 self.panels.outline.popover_motion =

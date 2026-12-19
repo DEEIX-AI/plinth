@@ -14,9 +14,8 @@ use winit::window::CursorIcon;
 
 use super::App;
 use super::input::keyboard::KeyPress;
+use super::scroll::ScrollTarget;
 use crate::bench::Bench;
-#[cfg(feature = "experimental-modules")]
-use crate::layout::SettingsPage;
 
 /// 运行于浏览器 Canvas 上的无窗口 [`App`] 实例。
 pub struct WebApp {
@@ -51,11 +50,6 @@ impl WebApp {
             ThemeChoice::Light
         });
         config.language = Some(LocaleChoice::Fixed(locale));
-        #[cfg(feature = "experimental-modules")]
-        {
-            config.attribution_enabled = Some(true);
-            config.attribution_show_highlights = Some(true);
-        }
         config.ui_animations = Some(true);
 
         let editor = Editor::default();
@@ -204,12 +198,13 @@ impl WebApp {
         self.app.on_mouse_up(map_button(button));
     }
 
-    /// 转发滚轮/触控板滚动增量（物理像素）。
-    pub fn wheel(&mut self, dx: f64, dy: f64) {
-        self.app.on_wheel_event(
+    /// 转发滚轮/触控板滚动增量（物理像素），返回内部视图是否实际消费了本次滚动。
+    pub fn wheel(&mut self, dx: f64, dy: f64) -> bool {
+        wheel_with_consumed(
+            &mut self.app,
             MouseScrollDelta::PixelDelta(PhysicalPosition::new(dx, dy)),
             TouchPhase::Moved,
-        );
+        )
     }
 
     /// 转发键盘按下事件。
@@ -292,20 +287,6 @@ impl WebApp {
     /// 是否存在尚未绘制到像素缓冲区的脏状态。
     pub fn needs_redraw(&self) -> bool {
         self.app.frame.dirty || self.app.frame.next_frame.is_some()
-    }
-
-    /// 打开设置浮层并直接定位到「连接 Agent」页（仅 `experimental-modules` 开启时跳转）。
-    pub fn open_settings_agent(&mut self) {
-        #[cfg(feature = "experimental-modules")]
-        {
-            self.app.config.experimental_agent = Some(true);
-        }
-        self.app.open_settings();
-        #[cfg(feature = "experimental-modules")]
-        {
-            self.app.settings_show_page(SettingsPage::Agent);
-        }
-        self.app.request_redraw();
     }
 
     /// 关闭设置浮层。
@@ -468,5 +449,157 @@ fn map_location(code: &str) -> KeyLocation {
         KeyLocation::Numpad
     } else {
         KeyLocation::Standard
+    }
+}
+
+/// 在不改动桌面端核心滚动逻辑的前提下，转发滚轮事件并返回内部视图是否消费了滚动。
+fn wheel_with_consumed(app: &mut App, delta: MouseScrollDelta, phase: TouchPhase) -> bool {
+    let (x, y) = app.pointer.mouse;
+    if let Some(pane) = app.background_pane_at(x, y) {
+        let before = app.with_pane(pane, |p| WheelSnapshot::capture(p, (x, y)));
+        app.on_wheel_event(delta, phase);
+        let after = app.with_pane(pane, |p| WheelSnapshot::capture(p, (x, y)));
+        return before.changed(&after);
+    }
+    let before = WheelSnapshot::capture(app, (x, y));
+    app.on_wheel_event(delta, phase);
+    let after = WheelSnapshot::capture(app, (x, y));
+    before.changed(&after)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct WheelSnapshot {
+    target: ScrollTarget,
+    pane: Option<f32>,
+    editor: Option<(f64, f32)>,
+    base: (f32, f64),
+    table: Option<(f32, f32, f32, f64)>,
+    json: ((f32, f32), f32),
+    pdf: (f32, f32, f32, f32),
+    settings: (f32, f32, f32, f32),
+    picker: (f32, f32, f32),
+    popup: f32,
+    suggest: f32,
+    diagram: Option<(f32, f32)>,
+    picture: Option<(f32, f32, f32, f32)>,
+    terminal: (f64, f32),
+    line_heights: (f32, f32),
+    terminal_active_alt: bool,
+}
+
+impl WheelSnapshot {
+    fn capture(app: &App, (x, y): (f32, f32)) -> Self {
+        let target = app.scroll_target_at(x, y);
+        Self {
+            target,
+            pane: app.pane_scroll(target),
+            editor: app.editor.active().map(|d| (d.scroll_line, d.scroll_x)),
+            base: app.preview.base.active_scroll(),
+            table: app
+                .editor
+                .active()
+                .and_then(|d| d.table.as_deref())
+                .map(|t| (t.tab_scroll, t.card_scroll, t.scroll.0, t.scroll.1)),
+            json: (app.preview.json.pan, app.preview.json.zoom),
+            pdf: (
+                app.preview.pdf.scroll,
+                app.preview.pdf.scroll_x,
+                app.preview.pdf.strip_scroll,
+                app.preview.pdf.zoom,
+            ),
+            settings: (
+                app.settings.scroll,
+                app.settings.font_subpage().map_or(0.0, |s| s.chain_scroll),
+                app.settings.font_subpage().map_or(0.0, |s| s.panel_scroll),
+                app.settings
+                    .theme_studio()
+                    .map_or(0.0, |s| s.source_editor.view.scroll),
+            ),
+            picker: (
+                app.overlays.picker.scroll,
+                app.overlays.picker.folder_scroll,
+                app.overlays.picker.input.view.scroll,
+            ),
+            popup: app
+                .popup()
+                .map_or(0.0, |p| p.levels.iter().map(|l| l.scroll).sum()),
+            suggest: app.preview.markdown.suggest.scroll,
+            diagram: app.preview.markdown.diagram.as_ref().map(|d| d.pan),
+            picture: app
+                .shown_picture()
+                .and_then(|(p, area)| app.preview.picture_view.settled(p, area))
+                .map(|r| (r.x, r.y, r.w, r.h)),
+            terminal: (
+                app.terminal.tab().map_or(0.0, |t| t.scroll_position().0),
+                app.terminal.strip.scroll,
+            ),
+            line_heights: (app.fonts.line_height, app.fonts.terminal_line_height),
+            terminal_active_alt: matches!(target, ScrollTarget::Terminal)
+                && app.terminal.tab().is_some_and(|t| {
+                    t.modes.has(plinth_pty::protocol::Modes::ALT_SCREEN)
+                        || (!app.pointer.modifiers.shift_key()
+                            && t.ended.is_none()
+                            && plinth_pty::input::wants_mouse(t.modes))
+                }),
+        }
+    }
+
+    fn changed(&self, other: &Self) -> bool {
+        if self.terminal_active_alt || other.terminal_active_alt {
+            return true;
+        }
+        let ne32 = |a: f32, b: f32| (a - b).abs() > 1e-4;
+        let ne64 = |a: f64, b: f64| (a - b).abs() > 1e-6;
+        let pane_changed = match (self.pane, other.pane) {
+            (Some(a), Some(b)) => ne32(a, b),
+            _ => self.pane != other.pane,
+        };
+        let editor_changed = match (self.editor, other.editor) {
+            (Some((al, ax)), Some((bl, bx))) => ne64(al, bl) || ne32(ax, bx),
+            _ => self.editor != other.editor,
+        };
+        let table_changed = match (self.table, other.table) {
+            (Some(a), Some(b)) => {
+                ne32(a.0, b.0) || ne32(a.1, b.1) || ne32(a.2, b.2) || ne64(a.3, b.3)
+            }
+            _ => self.table != other.table,
+        };
+        let diagram_changed = match (self.diagram, other.diagram) {
+            (Some(a), Some(b)) => ne32(a.0, b.0) || ne32(a.1, b.1),
+            _ => self.diagram != other.diagram,
+        };
+        let picture_changed = match (self.picture, other.picture) {
+            (Some(a), Some(b)) => {
+                ne32(a.0, b.0) || ne32(a.1, b.1) || ne32(a.2, b.2) || ne32(a.3, b.3)
+            }
+            _ => self.picture != other.picture,
+        };
+        pane_changed
+            || editor_changed
+            || ne32(self.base.0, other.base.0)
+            || ne64(self.base.1, other.base.1)
+            || table_changed
+            || ne32(self.json.0.0, other.json.0.0)
+            || ne32(self.json.0.1, other.json.0.1)
+            || ne32(self.json.1, other.json.1)
+            || ne32(self.pdf.0, other.pdf.0)
+            || ne32(self.pdf.1, other.pdf.1)
+            || ne32(self.pdf.2, other.pdf.2)
+            || ne32(self.pdf.3, other.pdf.3)
+            || ne32(self.settings.0, other.settings.0)
+            || ne32(self.settings.1, other.settings.1)
+            || ne32(self.settings.2, other.settings.2)
+            || ne32(self.settings.3, other.settings.3)
+            || ne32(self.picker.0, other.picker.0)
+            || ne32(self.picker.1, other.picker.1)
+            || ne32(self.picker.2, other.picker.2)
+            || ne32(self.popup, other.popup)
+            || ne32(self.suggest, other.suggest)
+            || diagram_changed
+            || picture_changed
+            || ne64(self.terminal.0, other.terminal.0)
+            || ne32(self.terminal.1, other.terminal.1)
+            || ne32(self.line_heights.0, other.line_heights.0)
+            || ne32(self.line_heights.1, other.line_heights.1)
     }
 }

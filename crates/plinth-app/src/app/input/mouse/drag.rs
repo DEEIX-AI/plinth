@@ -36,16 +36,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 记录鼠标所在的 Markdown 预览代码块、图片和表格悬停控件。
+    /// 记录鼠标所在的 Markdown 预览代码块和表格悬停控件。
     pub(in crate::app) fn track_code_hover(&mut self, x: f32, y: f32) {
         let code = (self.hits.markdown_codes.iter()).position(|r| r.contains(x, y));
         if code != self.preview.markdown.code_hover {
             self.preview.markdown.code_hover = code;
-            self.request_redraw();
-        }
-        let image = self.image_hovered(x, y).map(|i| i.rect);
-        if image != self.preview.markdown.image_hover {
-            self.preview.markdown.image_hover = image;
             self.request_redraw();
         }
         let table = (self.markdown_live()
@@ -68,6 +63,7 @@ impl App {
 
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
+        self.panes.dropped_into = None;
         let prev_pointer = self.pointer.cursor_inside.then_some(self.pointer.mouse);
         let modality_flipped = self.pointer.modality != crate::ui::InputModality::Mouse;
         self.pointer.cursor_inside = true;
@@ -79,10 +75,17 @@ impl App {
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        if self.closed_header_tools_present() != prev_header_tools
-            || self.terminal_button_present() != prev_terminal_hover
-        {
+        let header_changed = self.closed_header_tools_present() != prev_header_tools
+            || self.terminal_button_present() != prev_terminal_hover;
+        if header_changed {
             self.track_modules();
+            self.pointer.header_hit = None;
+        }
+        // 指针可能先经过空白处触发动画，随后才移到按钮上。
+        if header_changed || prev_pointer != Some((x, y)) {
+            self.track_header_hit(x, y);
+        }
+        if header_changed {
             self.relayout();
             self.request_redraw();
         }
@@ -145,10 +148,6 @@ impl App {
                     self.drag_sidebar_transparency(track, x);
                     true
                 }
-                Drag::ThemeColor { part, rect } => {
-                    self.drag_theme_ink(part, rect, x, y);
-                    true
-                }
                 Drag::StudioColorPicker { channel, rect } => {
                     self.theme_studio_picker_drag(channel, rect, x, y);
                     true
@@ -167,6 +166,7 @@ impl App {
                 part
             };
             if part != self.settings.hover {
+                self.preview_colorway(part);
                 self.settings.hover = part;
                 self.request_redraw();
             }
@@ -495,7 +495,6 @@ impl App {
             | Drag::FontChain { .. }
             | Drag::SettingsCard { .. }
             | Drag::SidebarTransparency { .. }
-            | Drag::ThemeColor { .. }
             | Drag::StudioColorPicker { .. } => {}
         }
     }

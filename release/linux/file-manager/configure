@@ -1,0 +1,54 @@
+#!/bin/sh
+# Opt in for this desktop user only. Package upgrades replace the targets, never the user's files.
+set -eu
+
+usage() {
+    echo "Usage: $0 enable|disable dolphin|nemo files|folders|all" >&2
+    exit 2
+}
+
+[ "$#" -eq 3 ] || usage
+case "$1" in enable|disable) ;; *) usage ;; esac
+action=$1
+templates=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+case "$data" in /*) ;; *) echo 'XDG_DATA_HOME must be absolute' >&2; exit 2 ;; esac
+case "$2" in
+    dolphin) directory="$data/kio/servicemenus"; extension=desktop ;;
+    nemo) directory="$data/nemo/actions"; extension=nemo_action ;;
+    *) usage ;;
+esac
+case "$3" in
+    files) items=file ;;
+    folders) items=folder ;;
+    all) items='file folder' ;;
+    *) usage ;;
+esac
+if [ "$2" = nemo ] && [ "$3" != files ]; then
+    items="$items current-folder"
+fi
+
+# Check all destinations before making changes. Never overwrite a custom action with the same name.
+for item in $items; do
+    name=plinth-open-$item.$extension
+    link=$directory/$name
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$templates/$name" ]; then
+        continue
+    fi
+    if [ "$action" = enable ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
+        echo "Already exists: $link" >&2
+        exit 1
+    fi
+done
+
+for item in $items; do
+    name=plinth-open-$item.$extension
+    link=$directory/$name
+    if [ "$action" = enable ]; then
+        [ -L "$link" ] && continue
+        mkdir -p "$directory"
+        ln -s "$templates/$name" "$link"
+    elif [ -L "$link" ] && [ "$(readlink "$link")" = "$templates/$name" ]; then
+        rm "$link"
+    fi
+done

@@ -344,7 +344,6 @@ impl App {
                 self.replace_preview_tab(old_idx, index);
             }
             self.load_active_in_background();
-            self.load_document_attribution(id);
             self.make_room_for_editor();
             self.focus = Focus::Editor;
             self.note_recent_file();
@@ -356,7 +355,7 @@ impl App {
             self.announce_readonly();
             self.ensure_caret_visible();
             self.reset_blink();
-            self.remember_workspace_visit();
+            self.track_navigation();
             self.prepare_previews_after_switch(None);
             self.request_redraw();
             return true;
@@ -414,7 +413,6 @@ impl App {
             self.preview_tab = Some(id);
         }
         self.load_active_in_background();
-        self.load_document_attribution(id);
 
         self.make_room_for_editor();
         self.focus = Focus::Editor;
@@ -427,7 +425,7 @@ impl App {
         self.announce_readonly();
         self.ensure_caret_visible();
         self.reset_blink();
-        self.remember_workspace_visit();
+        self.track_navigation();
         self.prepare_previews_after_switch(None);
         self.request_redraw();
         true
@@ -527,7 +525,6 @@ impl App {
             }
         });
         self.jumps.navigation.relocate(from, to);
-        self.jumps.paths.relocate(from, to);
         self.relocate_workspace_references(from, to);
         if pin_relocated {
             self.sync_workspace_pins();
@@ -902,11 +899,9 @@ impl App {
     }
 
     /// 返回新建笔记应落入的目录：优先取当前文档所在的
-    /// 工作区子目录，最后回退到工作区根目录；无工作区时返回 `None`。
+    /// 工作区（含附加目录）子目录，最后回退到工作区根目录；无工作区时返回 `None`。
     pub(in crate::app) fn current_note_dir(&self) -> Option<PathBuf> {
-        let root = self.editor.root()?;
-        let root_canon =
-            plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let ws = self.editor.workspace.as_ref()?;
         if let Some(dir) = self
             .editor
             .active()
@@ -915,25 +910,30 @@ impl App {
         {
             let dir_canon =
                 plinth_config::files::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            if dir_canon.starts_with(&root_canon) {
+            if ws.folders().any(|folder| {
+                let canon = plinth_config::files::canonicalize(folder)
+                    .unwrap_or_else(|_| folder.to_path_buf());
+                dir_canon.starts_with(&canon)
+            }) {
                 return Some(dir_canon);
             }
         }
-        if let Some(ws) = self.editor.workspace.as_ref() {
-            let dir = ws.target_dir();
-            let dir_canon =
-                plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-            if dir_canon.starts_with(&root_canon) {
-                return Some(dir_canon);
-            }
+        let dir = ws.target_dir();
+        let dir_canon = plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if ws.folders().any(|folder| {
+            let canon =
+                plinth_config::files::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            dir_canon.starts_with(&canon)
+        }) {
+            return Some(dir_canon);
         }
-        Some(root_canon)
+        Some(plinth_config::files::canonicalize(&ws.root).unwrap_or_else(|_| ws.root.clone()))
     }
 
     /// 直接在 `dir` 中创建一篇空笔记（默认扩展名由 `files.defaultExtension` 决定）并在编辑区打开；
     /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
     pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let Some(root) = self.folder_root(&dir) else {
             return false;
         };
         let default_ext = self.default_file_extension().dot_ext();
@@ -1396,7 +1396,6 @@ impl App {
 
         match result {
             Ok(()) => {
-                self.save_document_attribution(id, lock.as_ref());
                 self.document_saved(id, &name, quiet, edited);
                 drop(lock);
                 if saved_as {

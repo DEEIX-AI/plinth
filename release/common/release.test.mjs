@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, copyFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { signUpdates, verifyStagedUpdates } from "./sign-updates.mjs";
+import { checkUpdateCompatibility, currentKey, legacyKey } from "./update-compat.mjs";
+import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
-import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
+import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -180,6 +186,11 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   const body = releaseNotes("0.2.0", { changelog: sample });
   assert.ok(body.indexOf("### ✨ Feature") < body.indexOf("### ⏬ Download"));
   assert.match(body, /Plinth-0\.2\.0-macos-arm64\.dmg/);
+  assert.match(body, /Plinth-0\.2\.0-linux-arm64\.AppImage/);
+  assert.match(body, /plinth-0\.2\.0-1-aarch64\.pkg\.tar\.zst/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64-setup\.exe/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64\.msi/);
+  assert.match(body, /Plinth-0\.2\.0-windows-arm64-portable\.zip/);
   assert.match(body, /SHA256SUMS/);
   assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 
@@ -197,6 +208,7 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   });
   assert.match(embeddedBody, /<details>\n<summary>简体中文更新日志<\/summary>/);
   assert.match(embeddedBody, /新增分组发布日志/);
+  assert.match(embeddedBody, /proprietary software governed by the `LICENSE` file.*`NOTICE`/);
   assert.doesNotMatch(embeddedBody, /blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 });
 
@@ -245,11 +257,14 @@ test("checked-in Scoop manifest passes validation", () => {
 
 test("parsePortableChecksum and updateScoopManifest validate and update version and digest", () => {
   const digest = "a".repeat(64);
+  const armDigest = "c".repeat(64);
   const checksums = [
     `${"b".repeat(64)}  Plinth-0.1.0-windows-x64.msi`,
     `${digest}  Plinth-0.1.0-windows-x64-portable.zip`,
+    `${armDigest}  Plinth-0.1.0-windows-arm64-portable.zip`,
   ].join("\n");
   assert.equal(parsePortableChecksum(checksums, "0.1.0"), digest);
+  assert.equal(parsePortableChecksum(checksums, "0.1.0", "arm64"), armDigest);
   assert.throws(() => parsePortableChecksum(checksums, "0.2.0"), /missing Plinth-0\.2\.0-windows-x64-portable\.zip/);
   assert.throws(() => parsePortableChecksum("not-a-hash  file.zip", "0.1.0"), /Invalid SHA256SUMS line/);
 
@@ -257,14 +272,61 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
   try {
     const manifestPath = join(dir, "plinth.json");
     writeFileSync(manifestPath, readFileSync(join(root, "bucket", "plinth.json"), "utf8"));
-    const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, manifestPath });
+    const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, arm64Sha256: armDigest, manifestPath });
     assert.equal(updated.version, "0.1.0");
+    assert.equal(updated.license, "Proprietary");
     assert.equal(
       updated.architecture["64bit"].url,
       "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-x64-portable.zip",
     );
     assert.equal(updated.architecture["64bit"].hash, digest);
+    assert.equal(
+      updated.architecture.arm64.url,
+      "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-arm64-portable.zip",
+    );
+    assert.equal(updated.architecture.arm64.hash, armDigest);
+    assert.equal(
+      updated.autoupdate.architecture.arm64.url,
+      "https://github.com/DEEIX-AI/plinth/releases/download/v$version/Plinth-$version-windows-arm64-portable.zip",
+    );
     validateScoopManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+
+    const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
+    assert.equal(legacy.license, "Apache-2.0");
+    assert.equal(legacy.architecture.arm64, undefined);
+    assert.equal(legacy.autoupdate.architecture.arm64, undefined);
+
+    // CLI `--checksums` requires arm64 on >= 0.1.0, allows omitting it on < 0.1.0, and rejects mixing with --arm64-sha256.
+    const scoopCli = join(root, "release", "windows", "scoop.mjs");
+    const checksums010 = join(dir, "SHA256SUMS-0.1.0");
+    writeFileSync(checksums010, `${checksums}\n`);
+    execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010, "--manifest", manifestPath]);
+    const fromChecksums = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.equal(fromChecksums.architecture["64bit"].hash, digest);
+    assert.equal(fromChecksums.architecture.arm64.hash, armDigest);
+
+    const checksums010MissingArm = join(dir, "SHA256SUMS-0.1.0-no-arm");
+    writeFileSync(checksums010MissingArm, `${digest}  Plinth-0.1.0-windows-x64-portable.zip\n`);
+    assert.throws(
+      () => execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010MissingArm, "--manifest", manifestPath], { stdio: "pipe" }),
+      /missing Plinth-0\.1\.0-windows-arm64-portable\.zip/,
+    );
+
+    assert.throws(
+      () => execFileSync(process.execPath, [scoopCli, "--version", "0.1.0", "--checksums", checksums010, "--arm64-sha256", armDigest, "--manifest", manifestPath], { stdio: "pipe" }),
+      /Do not combine --arm64-sha256 with --checksums/,
+    );
+
+    const checksums008 = join(dir, "SHA256SUMS-0.0.8");
+    writeFileSync(checksums008, `${digest}  Plinth-0.0.8-windows-x64-portable.zip\n`);
+    execFileSync(process.execPath, [scoopCli, "--version", "0.0.8", "--checksums", checksums008, "--manifest", manifestPath]);
+    const legacyFromChecksums = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.equal(legacyFromChecksums.architecture.arm64, undefined);
+
+    const packagePs1 = readFileSync(join(root, "release", "windows", "package.ps1"), "utf8");
+    const installerNsi = readFileSync(join(root, "release", "windows", "installer.nsi"), "utf8");
+    assert.match(packagePs1, /\/DTARGET=\$Target/);
+    assert.match(installerNsi, /-Target "\$\{TARGET\}" -FilePath "%1"/);
 
     assert.throws(
       () => updateScoopManifest({ version: "0.1.0-beta.1", sha256: digest, manifestPath }),
@@ -289,28 +351,38 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
   assert.throws(() => wasmBindgenVersion('[[package]]\nname = "other"\nversion = "1.0.0"\n'), /wasm-bindgen/);
 
   const assets = [
-    { name: "Plinth-0.0.7-macos-arm64.dmg", size: 9500001 },
-    { name: "Plinth-0.0.7-macos-x64.dmg", size: 10500002 },
-    { name: "Plinth-0.0.7-linux-x64.AppImage", size: 9400003 },
-    { name: "Plinth-0.0.7-linux-x64.deb", size: 7000004 },
-    { name: "Plinth-0.0.7-linux-x64.rpm", size: 7000005 },
-    { name: "plinth-0.0.7-1-x86_64.pkg.tar.zst", size: 8900006 },
-    { name: "Plinth-0.0.7-windows-x64-setup.exe", size: 6300007 },
-    { name: "Plinth-0.0.7-windows-x64.msi", size: 8900008 },
-    { name: "Plinth-0.0.7-windows-x64-portable.zip", size: 8400009 },
-    { name: "SHA256SUMS", size: 1223 },
+    { name: "Plinth-0.1.0-macos-arm64.dmg", size: 9500001 },
+    { name: "Plinth-0.1.0-macos-x64.dmg", size: 10500002 },
+    { name: "Plinth-0.1.0-linux-x64.AppImage", size: 9400003 },
+    { name: "Plinth-0.1.0-linux-x64.deb", size: 7000004 },
+    { name: "Plinth-0.1.0-linux-x64.rpm", size: 7000005 },
+    { name: "plinth-0.1.0-1-x86_64.pkg.tar.zst", size: 8900006 },
+    { name: "Plinth-0.1.0-linux-arm64.AppImage", size: 9100003 },
+    { name: "Plinth-0.1.0-linux-arm64.deb", size: 6800004 },
+    { name: "Plinth-0.1.0-linux-arm64.rpm", size: 6800005 },
+    { name: "plinth-0.1.0-1-aarch64.pkg.tar.zst", size: 8600006 },
+    { name: "Plinth-0.1.0-windows-x64-setup.exe", size: 6300007 },
+    { name: "Plinth-0.1.0-windows-x64.msi", size: 8900008 },
+    { name: "Plinth-0.1.0-windows-x64-portable.zip", size: 8400009 },
+    { name: "Plinth-0.1.0-windows-arm64-setup.exe", size: 6100007 },
+    { name: "Plinth-0.1.0-windows-arm64.msi", size: 8700008 },
+    { name: "Plinth-0.1.0-windows-arm64-portable.zip", size: 8200009 },
+    { name: "SHA256SUMS", size: 2048 },
   ];
   const sizes = extractAssetSizes(assets);
   assert.equal(sizes["macos-arm64"], 9500001);
-  assert.equal(sizes.sha256, 1223);
-  assert.throws(() => extractAssetSizes(assets.slice(0, 9)), /Missing required release asset/);
+  assert.equal(sizes["linux-arch"], 8900006);
+  assert.equal(sizes["linux-arm64-arch"], 8600006);
+  assert.equal(sizes["windows-arm64-zip"], 8200009);
+  assert.equal(sizes.sha256, 2048);
+  assert.throws(() => extractAssetSizes(assets.slice(0, 16)), /Missing required release asset/);
 
   const sampleReleasesTs = [
     'const GITHUB_RAW_BASE = "https://example.invalid";',
-    'const FALLBACK_VERSION = "0.0.6";',
-    'const FALLBACK_PUBLISHED_AT = "2026-12-08T15:32:49Z";',
+    'const FALLBACK_VERSION = "0.0.8";',
+    'const FALLBACK_PUBLISHED_AT = "2026-12-12T16:19:39Z";',
     "",
-    "const FALLBACK_SIZES: Record<AssetKey, number> = {",
+    "const FALLBACK_SIZES: Partial<Record<AssetKey, number>> = {",
     '  "macos-arm64": 1,',
     "  sha256: 2,",
     "};",
@@ -319,19 +391,38 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
   ].join("\n");
 
   const updated = updateReleasesTs(sampleReleasesTs, {
-    version: "0.0.7",
-    publishedAt: "2026-12-10T01:02:03Z",
+    version: "0.1.0",
+    publishedAt: "2026-12-20T01:02:03Z",
     sizes,
   });
-  assert.match(updated, /const FALLBACK_VERSION = "0\.0\.7";/);
-  assert.match(updated, /const FALLBACK_PUBLISHED_AT = "2026-12-10T01:02:03Z";/);
+  assert.match(updated, /const FALLBACK_VERSION = "0\.1\.0";/);
+  assert.match(updated, /const FALLBACK_PUBLISHED_AT = "2026-12-20T01:02:03Z";/);
+  assert.match(updated, /"linux-arm64-appimage": 9100003,/);
   assert.match(updated, /"windows-zip": 8400009,/);
-  assert.match(updated, /sha256: 1223,/);
+  assert.match(updated, /"windows-arm64-zip": 8200009,/);
+  assert.match(updated, /sha256: 2048,/);
   assert.match(updated, /export function keepFooter\(\) \{\}/);
   assert.throws(
-    () => updateReleasesTs("export const empty = true;", { version: "0.0.7", publishedAt: "2026-12-10T00:00:00Z", sizes }),
+    () => updateReleasesTs("export const empty = true;", { version: "0.1.0", publishedAt: "2026-12-20T00:00:00Z", sizes }),
     /FALLBACK_VERSION/,
   );
+});
+
+test("Windows shell launcher forwards desktop commands and converts absolute WSL paths", { skip: process.platform === "win32" }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "plinth launcher-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "bin"));
+  const launcher = join(dir, "bin", "plinth");
+  copyFileSync(join(root, "release/windows/plinth"), launcher);
+  writeFileSync(join(dir, "plinth.exe"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  writeFileSync(join(dir, "wslpath"), '#!/bin/sh\n[ "$1" = -w ] || exit 1\nprintf "C:%s\\n" "$2"\n', { mode: 0o755 });
+  const args = (...words) => execFileSync("sh", [launcher, ...words], {
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, WSL_DISTRO_NAME: "Test" },
+  }).trimEnd().split("\n");
+  assert.deepEqual(args("open", "/My Notes/a.md"), ["--launcher", "open", "C:/My Notes/a.md"]);
+  assert.deepEqual(args("mv", "--dry-run", "old.md", "/My Notes/new.md"),
+    ["--launcher", "mv", "--dry-run", "old.md", "C:/My Notes/new.md"]);
+  assert.deepEqual(args("workspaces", "My Notes"), ["--launcher", "workspaces", "My Notes"]);
 });
 
 test("Plinth keeps an independent MSI family and only detects the shared legacy family", () => {
@@ -348,6 +439,34 @@ test("Plinth keeps an independent MSI family and only detects the shared legacy 
   assert.match(rows[0], /\bOnlyDetect="yes"/);
   assert.match(rows[0], /\bMigrateFeatures="no"/);
   assert.doesNotMatch(rows[0], /\bProperty="WIX_UPGRADE_DETECTED"/);
+  assert.doesNotMatch(
+    source,
+    /<Package\b[^>]*\bPlatform="x64"/,
+    "installer.wxs must not hardcode Platform=x64 so candle -arch controls x64 vs arm64",
+  );
+});
+
+test("Linux glibc baseline is pinned to 2.28 for x86_64 and aarch64", () => {
+  const env = readFileSync(join(root, "release/linux/baseline.env"), "utf8");
+  assert.match(env, /^GLIBC_FLOOR=2\.28$/m);
+  assert.match(env, /^BASELINE_IMAGE_x86_64=quay\.io\/pypa\/manylinux_2_28_x86_64@sha256:[0-9a-f]{64}$/m);
+  assert.match(env, /^BASELINE_IMAGE_aarch64=quay\.io\/pypa\/manylinux_2_28_aarch64@sha256:[0-9a-f]{64}$/m);
+
+  const pkgbuild = readFileSync(join(root, "release/linux/arch/PKGBUILD"), "utf8");
+  assert.match(pkgbuild, /^arch=\('x86_64' 'aarch64'\)$/m);
+  assert.match(pkgbuild, /glibc>=2\.28/);
+
+  const spec = readFileSync(join(root, "release/linux/rpm/plinth.spec"), "utf8");
+  assert.match(spec, /^ExclusiveArch:\s+x86_64 aarch64$/m);
+
+  const debScript = readFileSync(join(root, "release/linux/package.sh"), "utf8");
+  assert.match(debScript, /libc6 \(>= \$GLIBC_FLOOR\)/);
+
+  const linuxWorkflow = readFileSync(join(root, ".github/workflows/release-linux.yml"), "utf8");
+  assert.match(linuxWorkflow, /cache-key:\s*\$\{\{\s*env\.TARGET\s*\}\}-\$\{\{\s*hashFiles\('release\/linux\/baseline\.env'\)\s*\}\}/);
+
+  const releaseReadme = readFileSync(join(root, "release/README.md"), "utf8");
+  assert.match(releaseReadme, /scoop\.mjs.*--manifest <public-worktree>\/bucket\/plinth\.json/);
 });
 
 test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
@@ -387,4 +506,176 @@ test("buildReleasePayload sets target_commitish to release-stub only for cross-r
   });
   assert.equal("target_commitish" in sameRepoStable, false);
   assert.equal(sameRepoStable.prerelease, false);
+});
+
+test("publishing a reused draft explicitly sets the channel and checks GitHub's response", () => {
+  const stable = { tag_name: "v0.0.8", prerelease: false, draft: false };
+  const beta = { tag_name: "v0.1.0-beta.6", prerelease: true, draft: false };
+  const publish = (returned, latest = stable, version = "0.1.0-beta.6") => {
+    const gh = (args, input) => {
+      if (args[1] === "--method") {
+        assert.deepEqual(args, ["api", "--method", "PATCH", "repos/owner/repo/releases/123", "--input", "-"]);
+        const expectedBeta = version !== "0.1.0";
+        assert.deepEqual(JSON.parse(input), { draft: false, prerelease: expectedBeta, make_latest: String(!expectedBeta) });
+        return JSON.stringify(returned);
+      }
+      assert.deepEqual(args, ["api", "repos/owner/repo/releases/latest"]);
+      return JSON.stringify(latest);
+    };
+    return publishDraft({ gh, repository: "owner/repo", id: 123, version, publishedReleases: [stable] });
+  };
+  assert.deepEqual(publish(beta), beta);
+  assert.throws(() => publish({ ...beta, prerelease: false }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, draft: true }), /Unexpected release state/);
+  assert.throws(() => publish({ ...beta, tag_name: "v0.1.0-beta.5" }), /Unexpected release state/);
+  assert.throws(() => publish(beta, beta), /stable channel/);
+  const final = { ...stable, tag_name: "v0.1.0" };
+  assert.deepEqual(publish(final, final, "0.1.0"), final);
+});
+
+test("sync only writes the current beta branch and leaves the legacy beta release untouched", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "plinth-channels-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const version = "0.1.0-beta.6";
+  for (const platform of releasePlatforms) {
+    const feed = releaseAssets(platform, version).find(spec => spec.feed);
+    writeFileSync(join(directory, feed.name), "test feed");
+  }
+  const calls = [];
+  const gh = (args, input) => {
+    assert.equal(args[0], "api");
+    calls.push(args[3]);
+    if (args[3].endsWith("/trees")) {
+      const entries = JSON.parse(input).tree;
+      assert.equal(entries.length, releasePlatforms.length);
+      assert.equal(entries.length, 6);
+      assert.ok(entries.every(item => item.path.startsWith("beta/appcast-")));
+    }
+    return JSON.stringify({ sha: "test-sha" });
+  };
+  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous" });
+  assert.equal(calls.at(-1), "repos/owner/repo/git/refs/heads/update-channels");
+  assert.ok(calls.every(path => path.startsWith("repos/owner/repo/git/")));
+});
+
+test("historical trust split is explicit and a third signer cannot enter either channel", () => {
+  const version = "0.1.0-beta.6";
+  assert.deepEqual(checkUpdateCompatibility(version, currentKey), ["0.0.8", "0.1.0-beta.2", "0.1.0-beta.3"]);
+  assert.throws(() => checkUpdateCompatibility(version, legacyKey), /beta\.4.*beta\.5/);
+  const unknown = publicKey(generateKeyPairSync("ed25519").privateKey);
+  assert.throws(() => checkUpdateCompatibility(version, unknown), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility("0.1.0", currentKey), /0\.0\.8/);
+  assert.throws(() => checkUpdateCompatibility("0.1.0", legacyKey), /beta\.5/);
+  for (const [file, rejected] of [["0.1.0-beta.3", currentKey], ["0.1.0-beta.4", legacyKey]]) {
+    const feed = readFileSync(new URL(`./fixtures/appcasts/${file}.xml`, import.meta.url));
+    assert.equal(verifyFeed(feed, verificationKey(rejected)), false);
+  }
+});
+
+test("publication rejects unsigned bytes, wrong keys, substituted feeds and damaged installers", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "plinth-update-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { privateKey, publicKey: key } = generateKeyPairSync("ed25519");
+  const version = "0.1.0-beta.6";
+  for (const platform of releasePlatforms) {
+    const specs = releaseAssets(platform, version);
+    const packages = specs.filter(spec => spec.update);
+    for (const spec of packages) {
+      mkdirSync(join(directory, spec.directory), { recursive: true });
+      writeFileSync(join(directory, spec.directory, spec.name), spec.name);
+      copyFileSync(join(directory, spec.directory, spec.name), join(directory, spec.name));
+    }
+    const feed = signUpdates({ platform, version, bundle: directory, key: privateKey });
+    const expectedArch = { "macos-arm64": "arm64", "linux-arm64": "aarch64", "windows-arm64": "aarch64" }[platform] ?? "x86_64";
+    assert.match(feed, new RegExp(`arch="${expectedArch}"`), `${platform} appcast must declare arch=${expectedArch}`);
+    const path = join(directory, specs.find(spec => spec.feed).name);
+    const verify = () => verifyStagedUpdates({ platform, version, key, directory });
+    writeFileSync(path, feed);
+    verify();
+    assert.throws(() => verifyStagedUpdates({ platform, version, directory, key: verificationKey(currentKey) }), /signature/);
+    for (const altered of [feed + "unsigned", feed.replace("<!-- sparkle-", "extra<!-- sparkle-")]) {
+      writeFileSync(path, altered);
+      assert.throws(verify, /signature/);
+    }
+    const xml = feed.split("<!-- sparkle-signatures:")[0];
+    writeFileSync(path, signFeed(xml.replace("github.com", "example.org"), privateKey));
+    assert.throws(verify, /contents/);
+    writeFileSync(path, feed);
+    for (const { name } of packages) {
+      writeFileSync(join(directory, name), "damaged");
+      assert.throws(verify, /payload/);
+      writeFileSync(join(directory, name), name);
+    }
+  }
+});
+
+test("repository license is pure ASCII proprietary terms and NOTICE preserves third-party texts", () => {
+  const license = readFileSync(join(root, "LICENSE"), "utf8");
+  assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(license), false, "LICENSE must stay pure ASCII for WiX RTF");
+  assert.match(license, /^Plinth Software License Agreement/m);
+  assert.doesNotMatch(license, /This product is licensed under the Apache License|TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/);
+
+  const notice = readFileSync(join(root, "NOTICE"), "utf8");
+  assert.match(notice, /Plinth \(version 0\.1\.0 and later\) is proprietary software/);
+  assert.match(notice, /MingCute Icons/);
+  assert.match(notice, /MIT License/);
+  assert.match(notice, /Apache License\s+Version 2\.0, January 2004/);
+});
+
+test("all platform release workflows and packagers bundle plinth-pty helper", () => {
+  const xtaskMain = readFileSync(join(root, "xtask/src/main.rs"), "utf8");
+  const xtaskDmg = readFileSync(join(root, "xtask/src/dmg.rs"), "utf8");
+  assert.match(xtaskMain, /"-p",\s*"plinth",\s*"-p",\s*"plinth-pty"/);
+  assert.match(xtaskDmg, /MacOS\/plinth-pty/);
+  assert.match(xtaskDmg, /\.arg\(&helper\)/);
+
+  const macosWorkflow = readFileSync(join(root, ".github/workflows/release-macos.yml"), "utf8");
+  const macosVerify = readFileSync(join(root, "release/macos/verify.sh"), "utf8");
+  assert.match(macosWorkflow, /cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(macosVerify, /Contents\/MacOS\/plinth-pty/);
+
+  const linuxWorkflow = readFileSync(join(root, ".github/workflows/release-linux.yml"), "utf8");
+  const linuxPackage = readFileSync(join(root, "release/linux/package.sh"), "utf8");
+  const archPkgbuild = readFileSync(join(root, "release/linux/arch/PKGBUILD"), "utf8");
+  const archPackage = readFileSync(join(root, "release/linux/arch/package.sh"), "utf8");
+  const rpmPackage = readFileSync(join(root, "release/linux/rpm/package.sh"), "utf8");
+  const rpmSpec = readFileSync(join(root, "release/linux/rpm/plinth.spec"), "utf8");
+  assert.match(linuxWorkflow, /baseline\.sh cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(linuxWorkflow, /verify-baseline\.sh "target\/\$TARGET\/release\/plinth" "target\/\$TARGET\/release\/plinth-pty"/);
+  assert.match(linuxWorkflow, /grep -q \.\/usr\/bin\/plinth-pty/);
+  assert.match(linuxPackage, /\$release\/plinth-pty/);
+  assert.match(linuxPackage, /--executable "\$appdir\/usr\/bin\/plinth-pty"/);
+  assert.match(archPkgbuild, /\/usr\/bin\/plinth-pty/);
+  assert.match(archPackage, /test -x \/usr\/bin\/plinth-pty/);
+  assert.match(rpmPackage, /test -x \/usr\/bin\/plinth-pty/);
+  assert.match(rpmSpec, /%\{_bindir\}\/plinth-pty/);
+
+  const windowsWorkflow = readFileSync(join(root, ".github/workflows/release-windows.yml"), "utf8");
+  const windowsConpty = readFileSync(join(root, "release/windows/conpty.ps1"), "utf8");
+  const windowsPackage = readFileSync(join(root, "release/windows/package.ps1"), "utf8");
+  const windowsSign = readFileSync(join(root, "release/windows/sign.ps1"), "utf8");
+  const windowsNsi = readFileSync(join(root, "release/windows/installer.nsi"), "utf8");
+  const windowsWxs = readFileSync(join(root, "release/windows/installer.wxs"), "utf8");
+  const windowsVerify = readFileSync(join(root, "release/windows/verify.ps1"), "utf8");
+  assert.match(windowsWorkflow, /cargo build --release --locked --target "\$TARGET" -p plinth -p plinth-pty/);
+  assert.match(windowsWorkflow, /conpty\.ps1 -Destination "target\/\$env:TARGET\/release" -Target \$env:TARGET/);
+  assert.match(windowsConpty, /win-x64\/native\/conpty\.dll/);
+  assert.match(windowsConpty, /win-arm64\/native\/conpty\.dll/);
+  for (const script of [windowsPackage, windowsNsi, windowsWxs, windowsVerify]) {
+    assert.match(script, /plinth-pty\.exe/);
+    assert.match(script, /conpty\.dll/);
+    assert.match(script, /OpenConsole\.exe/);
+  }
+  assert.match(windowsSign, /plinth-pty\.exe/);
+});
+
+test("Windows installer verification passes and checks PLINTH_UPDATE_SHA256", () => {
+  const updateScript = readFileSync(
+    join(root, "crates/plinth-app/src/updates/installer/update.ps1"),
+    "utf8",
+  );
+  const windowsVerify = readFileSync(join(root, "release/windows/verify.ps1"), "utf8");
+  assert.match(updateScript, /PLINTH_UPDATE_SHA256/);
+  assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*\(Get-FileHash/);
+  assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*'0'\s*\*\s*64/);
 });

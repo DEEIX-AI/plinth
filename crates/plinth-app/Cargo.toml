@@ -4,12 +4,12 @@ description = "plinth 桌面程序的实现：窗口、布局、圆润风格界�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
 [features]
-# Deferred post-0.1.0 UI modules (Agent / AI attribution, extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
+# Deferred post-0.1.0 UI modules (extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
 experimental-modules = []
 
 [dependencies]
@@ -38,10 +38,14 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sha2.workspace = true
+ed25519-dalek.workspace = true
 plinth-plugin.workspace = true
 plinth-lsp.workspace = true
 arboard.workspace = true
 notify.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]
@@ -67,11 +71,6 @@ x11-dl = "2.21"
 # XWayland 的 X11 剪贴板，而合成器只在 X11 窗口获得焦点时才把 Wayland 剪贴板同步过去，plinth 是原生
 # Wayland 窗口，读不到其他应用复制的内容。合成器没有该协议时 arboard 自动退回 X11。
 arboard = { workspace = true, features = ["wayland-data-control"] }
-
-# 系统文件图标按 MIME 类型查找桌面主题资源。
-[target.'cfg(target_os = "linux")'.dependencies]
-freedesktop-icons = "0.4"
-mime_guess = "2"
 
 # Windows：打开、另存为用系统的文件对话框（`IFileOpenDialog`、`IFileSaveDialog`，COM 接口）。
 # 回收站（`SHFileOperationW`）、滚轮设置（`SystemParametersInfoW`）等系统接口；版本与 `rfd` 保持
@@ -113,13 +112,12 @@ windows-sys = { workspace = true, features = [
 
 # 其他平台上读剪贴板中的图片：arboard 把图片解码成 RGBA 像素，再由 plinth-editor 编码为 PNG。
 # macOS 上直接取系统剪贴板中的 PNG（TIFF 由系统转换），不开该项，不带进图片编解码库。
-# 应用内更新（以 AppImage 运行或由安装包安装时，见 updates.rs）：核对更新包的 Ed25519 签名（与
-# macOS 的 Sparkle 同一把密钥），读 appcast。网络请求交给系统的 curl、wget，不带 TLS 实现。
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 arboard = { workspace = true, features = ["image-data"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+plinth-config = { workspace = true, features = ["test-support"] }
+ctor = { version = "0.10", default-features = false }
 plinth-backend = { workspace = true, features = ["test-support"] }
 
 [lints]

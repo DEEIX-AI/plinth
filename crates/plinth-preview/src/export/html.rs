@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{Event, Tag, html};
 
 use super::{
-    escape_html_attr, resolve_local_asset, sanitize_css_color, sanitize_css_font_stack,
-    sanitize_css_page_size, sanitize_link_url, split_front_matter,
+    MAX_EXPORT_ASSET_BYTES, MAX_INLINE_ASSET_BYTES, escape_html_attr, resolve_local_asset,
+    sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url,
+    sanitize_link_url, split_front_matter,
 };
 
 /// HTML 导出沿用的主题配色与排版指标。
@@ -55,6 +56,8 @@ pub struct HtmlExportOptions<'a> {
     pub title: &'a str,
     /// 源 Markdown 所在目录，用于解析相对图片路径。
     pub source_dir: Option<&'a Path>,
+    /// 工作区根目录边界；提供且包含 `source_dir` 时允许同工作区内相对路径，否则限制在 `source_dir` 内。
+    pub workspace_root: Option<&'a Path>,
     /// 为 `true` 时将本地图片转为 Base64 `data:` URI 内联进单个 HTML 文件；为 `false` 时
     /// 收集到 `assets` 并改写为相对路径。
     pub inline_assets: bool,
@@ -101,11 +104,15 @@ pub fn render_html(
                 }
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                if let Some(asset_path) = resolve_local_asset(options.source_dir, dest_url) {
+                if let Some(asset_path) =
+                    resolve_local_asset(options.source_dir, options.workspace_root, dest_url)
+                {
                     if options.inline_assets {
                         if let Some(data_uri) = inline_data_uri(&asset_path) {
                             *dest_url = data_uri.into();
                             inlined_images += 1;
+                        } else if !sanitize_image_url(dest_url) {
+                            *dest_url = "".into();
                         }
                     } else {
                         let name = unique_asset_name(&asset_path, &mut used_names);
@@ -113,6 +120,8 @@ pub fn render_html(
                         assets.push((rel.clone(), asset_path));
                         *dest_url = format!("./{rel}").into();
                     }
+                } else if !sanitize_image_url(dest_url) {
+                    *dest_url = "".into();
                 }
             }
             Event::SoftBreak if preserve_line_breaks => {
@@ -297,15 +306,24 @@ pub fn write_html_export(
     }
     plinth_backend::fs::write(out_path, rendered.html.as_bytes())?;
     let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
+    let mut copied = 0usize;
     for (rel, src) in &rendered.assets {
+        let meta = plinth_backend::fs::metadata(src)?;
+        if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
+            continue;
+        }
         let dest = parent.join(rel);
         if let Some(dir) = dest.parent() {
             plinth_backend::fs::create_dir_all(dir)?;
         }
         let bytes = plinth_backend::fs::read(src)?;
+        if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
+            continue;
+        }
         plinth_backend::fs::write(&dest, &bytes)?;
+        copied += 1;
     }
-    Ok(rendered.inlined_images + rendered.assets.len())
+    Ok(rendered.inlined_images + copied)
 }
 
 fn sanitize_stem(stem: &str) -> String {
@@ -363,7 +381,14 @@ fn inline_data_uri(path: &Path) -> Option<String> {
         "ico" => "image/x-icon",
         _ => return None,
     };
+    let meta = plinth_backend::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_INLINE_ASSET_BYTES {
+        return None;
+    }
     let bytes = plinth_backend::fs::read(path).ok()?;
+    if bytes.len() as u64 > MAX_INLINE_ASSET_BYTES {
+        return None;
+    }
     Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 

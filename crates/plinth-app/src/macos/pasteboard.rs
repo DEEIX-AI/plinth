@@ -16,9 +16,6 @@ const PNG: &str = "public.png";
 /// 有的程序复制图片时只提供这种格式，需要由系统转换成 PNG。
 const TIFF: &str = "public.tiff";
 
-/// 社区约定的剪贴板来源应用标识（`org.nspasteboard.source`），值为来源应用的 Bundle ID。
-const SOURCE: &str = "org.nspasteboard.source";
-
 /// 位图写成 PNG 时 `representationUsingType:` 要求的文件类型（`NSBitmapImageFileTypePNG`）。
 const BITMAP_PNG: usize = 4;
 
@@ -64,16 +61,6 @@ pub fn pasteboard_has_image() -> bool {
     // SAFETY: `general` 返回的仍是同一个共享 NSPasteboard，在进程整个生命周期内有效且不归
     // 调用方所有；它的有效指针满足 `has_image_on` 要求的前提。
     unsafe { general().is_some_and(|board| has_image_on(board)) }
-}
-
-/// 被动读取剪贴板自带的来源应用 Bundle ID（`org.nspasteboard.source`）；不存在时返回 `None`。
-///
-/// 仅在用户主动触发粘贴的瞬间读取一次，不做任何后台轮询。
-#[cfg_attr(test, allow(dead_code))]
-pub fn pasteboard_source() -> Option<String> {
-    // SAFETY: `general` 返回的是进程生命周期内有效的共享 `NSPasteboard`；`source_on` 仅读取
-    // 其中标准字符串属性并立刻拷贝为 Rust `String`。
-    unsafe { source_on(general()?) }
 }
 
 /// 读取 VS Code 与衍生编辑器的剪贴板文本模式元数据。
@@ -181,21 +168,6 @@ unsafe fn data_bytes(data: &AnyObject) -> Vec<u8> {
             return Vec::new();
         }
         std::slice::from_raw_parts(bytes.cast::<u8>(), length).to_vec()
-    }
-}
-
-/// 读取剪贴板 `board` 中的 `org.nspasteboard.source` 字符串。
-///
-/// # Safety
-///
-/// `board` 必须指向有效的 `NSPasteboard`，并在调用期间保持存活。
-unsafe fn source_on(board: &AnyObject) -> Option<String> {
-    let kind = ns_string(SOURCE)?;
-    // SAFETY: `stringForType:` 是 `NSPasteboard` 的公开方法，返回自动释放池内的 `NSString` 或
-    // `nil`；判空后立即通过 `rust_string` 拷贝内容。
-    unsafe {
-        let s: *mut AnyObject = msg_send![board, stringForType: &*kind];
-        super::files::rust_string(s.as_ref()?)
     }
 }
 

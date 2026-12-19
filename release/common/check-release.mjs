@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { channelBase, channelOf, msiVersion } from "./config.mjs";
+import { checkHistoricalFeeds } from "./update-compat.mjs";
 import { isPrerelease, root, workspaceVersion } from "./version.mjs";
 
 const PRERELEASE_PATTERN = /^\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$/;
@@ -108,6 +109,7 @@ export function checkRelease({ directory = root, version, requireChangelog = tru
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2);
+    checkHistoricalFeeds();
     const result = checkRelease({ requireChangelog: !args.includes("--skip-changelog") });
     console.log(
       `Release check passed: version=${result.version} channel=${result.channel} msi=${result.msiVersion} updateBase=${result.updateBase}`,

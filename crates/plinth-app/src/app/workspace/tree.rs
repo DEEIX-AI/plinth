@@ -30,15 +30,17 @@ pub struct NameInput {
     pub contents: Option<Vec<u8>>,
     /// 原地重命名模式的目标原路径；新建模式时为 `None`。
     pub renaming: Option<PathBuf>,
+    /// 取消编辑或完成原地重命名后应恢复的焦点目标（避免从编辑区触发重命名后抢走正文焦点）。
+    pub return_focus: Focus,
 }
 
 /// Suggest the first unused note name in the destination directory without reserving it.
-fn untitled_note_name(dir: &Path) -> String {
-    let mut name = "Untitled.md".to_owned();
+fn untitled_note_name(dir: &Path, dot_ext: &str) -> String {
+    let mut name = format!("Untitled{dot_ext}");
     let mut suffix = 1;
     // A directory or dangling symbolic link also occupies the name.
     while plinth_backend::fs::symlink_metadata(dir.join(&name)).is_ok() {
-        name = format!("Untitled {suffix}.md");
+        name = format!("Untitled {suffix}{dot_ext}");
         suffix += 1;
     }
     name
@@ -313,6 +315,16 @@ impl App {
         self.panels.sidebar.view = SidebarView::Files;
     }
 
+    /// 独立文档窗口被用作普通窗口时，恢复工作区的布局偏好。
+    pub(in crate::app) fn leave_standalone_doc(&mut self) {
+        if !self.window.standalone_doc {
+            return;
+        }
+        self.window.standalone_doc = false;
+        self.window.standalone_status_bar = false;
+        self.restore_panel_width();
+    }
+
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
         self.panels.sidebar.visible
@@ -322,6 +334,10 @@ impl App {
     ///
     /// 动画中途反向时从当前位置继续。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
+        // 独立文档没有文件导航，不能为它留出一整列空白。
+        if visible && self.window.standalone_doc && self.panels.sidebar.view == SidebarView::Files {
+            return;
+        }
         self.panels.sidebar.auto_hidden = false;
         self.panels.sidebar.focus_hidden = false;
         if visible {
@@ -365,6 +381,7 @@ impl App {
         if !self.panels.sidebar.peek {
             return;
         }
+        self.finish_name_input();
         self.panels.sidebar.peek = false;
         if matches!(
             self.focus,
@@ -982,10 +999,32 @@ impl App {
 
     /// 插入输入名字的那一行：新建 `kind`，输入框为 `field`，新文件的内容为 `contents`。
     fn open_new_entry(&mut self, kind: EntryKind, field: TextField, contents: Option<Vec<u8>>) {
+        if self.panels.name_input.is_some() {
+            self.finish_name_input();
+        }
+        let return_focus = if self.focus == Focus::Editor {
+            Focus::Editor
+        } else {
+            Focus::Tree
+        };
         self.bars.goto_input = None;
-        let notebook = self.notebook_sidebar();
-        let Some(ws) = self.editor.workspace.as_mut() else {
+        if self.editor.workspace.is_none() {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
+            return;
+        }
+        // 确保内联命名行可见：切回文件树视图、展开笔记本「文档」分组，再按窗宽展开侧栏或浮动 Sheet。
+        if self.panels.sidebar.view != crate::layout::SidebarView::Files {
+            self.panels.sidebar.view = crate::layout::SidebarView::Files;
+        }
+        if self.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList {
+            self.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
+        }
+        self.panels.sidebar.collapsed_sections[super::notebook::SidebarSection::Docs.index()] =
+            false;
+        self.ensure_sidebar_open();
+        let notebook = self.notebook_sidebar();
+        let default_ext = self.default_file_extension().dot_ext();
+        let Some(ws) = self.editor.workspace.as_mut() else {
             return;
         };
 
@@ -1005,7 +1044,7 @@ impl App {
                 ws.toggle(at);
             }
             self.panels.tree.motion = None;
-            let name = untitled_note_name(&dir);
+            let name = untitled_note_name(&dir, default_ext);
             (
                 new_file_slot(
                     ws.rows(),
@@ -1032,22 +1071,34 @@ impl App {
             error: None,
             contents,
             renaming: None,
+            return_focus,
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();
-        self.scroll_tree_to_slot(index, depth, false);
+        // 先重排以拿到切回文件树/展开侧栏后的真实 `layout.tree.h`，再滚动到新插入行。
         self.relayout();
+        self.scroll_tree_to_slot(index, depth, false);
+        self.reset_blink();
         self.request_redraw();
     }
 
     /// 关闭文件树中输入名字的那一行，不新建。
     pub(in crate::app) fn close_name_input(&mut self) {
+        let return_focus = self
+            .panels
+            .name_input
+            .take()
+            .map_or(Focus::Tree, |entry| entry.return_focus);
+        self.finish_close_name_input(return_focus);
+    }
+
+    fn finish_close_name_input(&mut self, return_focus: Focus) {
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
         // 焦点不能留在已经不存在的输入框上；跳转条同样使用 `Focus::Prompt`，
         // 跳转条打开时保持焦点不变。
         if self.focus == Focus::Prompt && self.bars.goto_input.is_none() {
-            self.focus = Focus::Tree;
+            self.focus = return_focus;
         }
         self.relayout();
         self.request_redraw();
@@ -1063,6 +1114,20 @@ impl App {
         }
         if self.panels.name_input.is_some() {
             self.close_name_input();
+        }
+    }
+
+    /// 点击内联输入框外部时：已处于错误提示态则直接放弃关闭，否则尝试提交。
+    pub(in crate::app) fn dismiss_or_submit_name_input(&mut self) {
+        if self
+            .panels
+            .name_input
+            .as_ref()
+            .is_some_and(|e| e.error.is_some())
+        {
+            self.close_name_input();
+        } else {
+            self.submit_name_input();
         }
     }
 
@@ -1083,14 +1148,15 @@ impl App {
         let input = entry.field.text().to_owned();
 
         if let Some(old_path) = entry.renaming.clone() {
+            let return_focus = entry.return_focus;
             let trimmed = input.trim();
             if trimmed.is_empty() || trimmed == plinth_editor::segment_name(&old_path) {
-                self.close_name_input();
+                self.finish_close_name_input(return_focus);
                 return;
             }
             self.wait_for_saves();
             let Some(root) = self.folder_root(&old_path) else {
-                self.close_name_input();
+                self.finish_close_name_input(return_focus);
                 return;
             };
             match plinth_editor::rename_at(&root, &old_path, &input) {
@@ -1101,7 +1167,8 @@ impl App {
                         ws.relocated(&old_path, &target);
                     }
                     self.paths_moved(&old_path, &target);
-                    self.focus = Focus::Tree;
+                    self.ime.field_preedit.clear();
+                    self.focus = return_focus;
                     if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                         self.scroll_tree_to(index, false);
                     }
@@ -1112,6 +1179,7 @@ impl App {
                     entry.error = Some(error.to_string());
                     self.panels.name_input = Some(entry);
                     self.focus = Focus::Prompt;
+                    self.reset_blink();
                     self.request_redraw();
                 }
             }
@@ -1119,26 +1187,26 @@ impl App {
         }
 
         if input.trim().is_empty() {
-            self.close_name_input();
+            self.finish_close_name_input(entry.return_focus);
             return;
         }
 
         let Some(root) = self.folder_root(&entry.dir) else {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
-            self.relayout();
-            self.request_redraw();
+            self.finish_close_name_input(entry.return_focus);
             return;
         };
         let (dir, contents) = (entry.dir.clone(), entry.contents.clone());
         let name = input.trim().trim_matches('/');
         let basename = name.rsplit('/').next().unwrap_or_default();
+        let default_ext = self.default_file_extension().dot_ext();
         let name = if self.notebook_sidebar()
             && entry.kind == EntryKind::File
             && contents.is_none()
             && !matches!(basename, "" | "." | "..")
             && Path::new(basename).extension().is_none()
         {
-            format!("{name}.md")
+            format!("{name}{default_ext}")
         } else {
             input.clone()
         };
@@ -1162,6 +1230,7 @@ impl App {
                     }
                 }
 
+                self.ime.field_preedit.clear();
                 self.focus = if entry.kind == EntryKind::Dir {
                     Focus::Tree
                 } else {
@@ -1190,6 +1259,7 @@ impl App {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
                 self.focus = Focus::Prompt;
+                self.reset_blink();
             }
         }
 
@@ -1353,8 +1423,6 @@ pub struct TreeState {
     pub(crate) motion: Option<TreeMotion>,
     /// 在文件树中按住的项；拖动该项可移动到其他目录。
     pub(crate) drag: Option<crate::app::workspace::tree_drag::TreeDrag>,
-    /// 文件树拖拽让位、灰槽与松手归位弹簧状态。
-    pub(crate) drag_fx: crate::app::workspace::tree_drag_fx::TreeDragFx,
     /// 正在后台重读的、文件树中被其他程序修改的目录。
     pub(in crate::app) scans: crate::app::workspace::watch::TreeScans,
     /// 正在后台进行的复制（拖入、粘贴）。
@@ -1378,7 +1446,6 @@ impl Default for TreeState {
             typed: None,
             motion: None,
             drag: None,
-            drag_fx: Default::default(),
             scans: Default::default(),
             copies: Default::default(),
             #[cfg(test)]

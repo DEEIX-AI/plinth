@@ -2,6 +2,7 @@
 use super::lifecycle::alert::AlertButton;
 use super::{App, Command, DocumentId, Lines, NoticeKind, Selection, UserEvent};
 use crate::extensions::registry::LocalCommand;
+use plinth_config::files::extensions_state_path;
 use plinth_config::plugin::{CommandOutput as Out, CommandStdin as Input};
 use plinth_editor::shell::{Cancel, PLUGIN_TEXT_LIMIT, Shell, capture_background};
 use plinth_i18n::t;
@@ -62,10 +63,6 @@ impl Drop for Task {
 // 不能让插件提供的参数、标签或文件名给确认框插入假字段、换行或方向控制字符。
 fn literal(s: &str) -> String {
     format!("{s:?}")
-}
-
-fn state_path(dir: &Path) -> Option<PathBuf> {
-    Some(dir.parent()?.parent()?.join("extensions-state.json"))
 }
 
 fn io_description(cmd: &plinth_config::plugin::Command) -> String {
@@ -152,7 +149,7 @@ impl App {
             }
             let mut next = self.extensions.state.clone();
             pkg.set_enabled(&mut next, grant.is_some(), grant).ok()?;
-            commands::save_state(&state_path(&entry.dir)?, &self.extensions.state, &next).ok()
+            commands::save_state(&extensions_state_path()?, &self.extensions.state, &next).ok()
         };
         if save() != Some(true) {
             self.flash(t!("plugin-changed"))
@@ -301,7 +298,7 @@ impl App {
         {
             return false;
         }
-        let Some(path) = state_path(&e.dir) else {
+        let Some(path) = extensions_state_path() else {
             return false;
         };
         let Ok(state) = commands::read_state(&path) else {

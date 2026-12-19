@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Types plinth can open, listed under Applications\plinth.exe\SupportedTypes: plinth appears in
-     "Open with" > "Choose another app" for them. Nothing is written under the types themselves
-     unless the optional FileTypes feature is installed, so Windows keeps their default program and
-     icon and does not ask which program to use. Keep this
-     list the same as ForEachFileType in installer.nsi. The types are grouped by the document
+     "Open with" > "Choose another app" for them. Only Markdown types get OpenWithProgids unless
+     the optional FileTypes feature is installed. Keep this list the same as ForEachFileType
+     in installer.nsi. The types are grouped by the document
      icon they show (release/windows/icons); FileTypes is all of them.
      Registry keys ignore case; upper case gives the "JSON File" name the shell shows for a type. -->
 <?define MarkdownTypes = MARKDOWN;MD?>
@@ -28,7 +27,7 @@
   <!-- UUIDv5(DNS, io.github.loosand.plinth); keep this product family stable across releases. -->
   <Product Id="*" Name="Plinth" Language="1033" Version="$(var.Version)" Manufacturer="Plinth"
            UpgradeCode="613AD7CC-CBDD-5750-8C4F-4BEA3E98D506">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize"/>
     <!-- The old family also belongs to Winc (#312). Never remove it or inherit its features
          wholesale. MSI compares only the first three version fields, including for betas. -->
@@ -59,10 +58,6 @@
     <?endforeach?>
     <!-- MigrateFeatureStates can miss features across UpgradeCodes. Read only Plinth's own
          per-machine markers before RemoveExistingProducts removes the previous components. -->
-    <Property Id="OLD_MARKDOWN" Secure="yes">
-      <RegistrySearch Id="OldMarkdown" Root="HKLM" Key="Software\Plinth\plinth\MSI"
-                      Name="Markdown Association" Type="raw" Win64="yes"/>
-    </Property>
     <Property Id="OLD_FILE_TYPES" Secure="yes">
       <RegistrySearch Id="OldFileTypes" Root="HKLM" Key="Software\Plinth\plinth\MSI"
                       Name="File Types" Type="raw" Win64="yes"/>
@@ -71,14 +66,22 @@
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="PlinthIcon" SourceFile="$(var.Source)\plinth.ico"/>
     <Property Id="ARPPRODUCTICON" Value="PlinthIcon"/>
-    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER"/>
     <WixVariable Id="WixUILicenseRtf" Value="$(var.Source)\license.rtf"/>
-    <UIRef Id="WixUI_InstallDir"/>
+    <UIRef Id="WixUI_FeatureTree"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="plinth">
           <Component Id="Application" Guid="*" Win64="yes">
             <File Id="PlinthExe" Source="$(var.Source)\plinth.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="TerminalHelper" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\plinth-pty.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="ConptyLibrary" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\conpty.dll" KeyPath="yes"/>
+          </Component>
+          <Component Id="ConsoleHost" Guid="*" Win64="yes">
+            <File Source="$(var.Source)\OpenConsole.exe" KeyPath="yes"/>
           </Component>
           <Component Id="InstallationKind" Guid="*" Win64="yes">
             <File Source="$(var.Source)\msi\plinth-installation" KeyPath="yes"/>
@@ -87,10 +90,7 @@
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\plinth.exe" Name="FriendlyAppName" Value="Plinth" Type="string" KeyPath="yes"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\plinth.exe\DefaultIcon" Value="[#PlinthExe],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\plinth.exe\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
-            <!-- The shell reads only the value names of SupportedTypes. An empty value means Null to
-                 Windows Installer, so these hold a placeholder. The plinth.<type> ProgID is not listed
-                 under any type; it stays for users who chose plinth as the default program while
-                 earlier versions listed it, whose choice names this ProgID. -->
+            <!-- SupportedTypes advertises capabilities without setting defaults. -->
             <?foreach Type in $(var.FileTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\Applications\plinth.exe\SupportedTypes" Name=".$(var.Type)" Value="plinth" Type="string"/>
             <?endforeach?>
@@ -175,16 +175,13 @@
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" Value="[#PlinthExe]" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" Name="Path" Value="[INSTALLFOLDER]" Type="string"/>
           </Component>
-          <!-- On by default: sets Plinth as the default handler for .md and .markdown. -->
-          <Component Id="MarkdownAssociation" Guid="*" Win64="yes">
-            <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="Markdown Association" Type="integer" Value="1" KeyPath="yes"/>
+          <!-- List Markdown candidates without writing the extension's default value. -->
+          <Component Id="MarkdownCandidates" Guid="*" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="Markdown Candidates" Type="integer" Value="1" KeyPath="yes"/>
             <?foreach Type in $(var.MarkdownTypes)?>
-            <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Type)" Value="plinth.$(var.Type)" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Type)\OpenWithProgids" Name="plinth.$(var.Type)" Value="plinth" Type="string"/>
             <?endforeach?>
           </Component>
-          <!-- Optional, off by default: lists the ProgIDs under non-Markdown types. A handler listed
-               there makes Windows ask which program to use. Install with ADDLOCAL=Main,MarkdownAssociation,FileTypes. -->
           <Component Id="FileTypeListing" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Types" Type="integer" Value="1" KeyPath="yes"/>
             <!-- The shell reads only the value names; the data is a placeholder, as above. -->
@@ -203,15 +200,21 @@
                SystemFileAssociations so their default program stays unchanged, and "Open in Plinth" on
                a folder and on the empty space inside one (also the desktop), where %V is that folder.
                Windows 11 shows these under "Show more options". -->
-          <Component Id="ContextMenu" Guid="*" Win64="yes">
+          <Component Id="FolderMenu" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Value="Open in Plinth" Type="string" KeyPath="yes"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%V&quot;" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Value="Open in Plinth" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%V&quot;" Type="string"/>
+          </Component>
+          <Component Id="FileMenu" Guid="*" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Menu" Type="integer" Value="1" KeyPath="yes"/>
             <?foreach Type in $(var.FileTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Value="Open with Plinth" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
@@ -249,21 +252,23 @@
         </Directory>
       </Directory>
     </Directory>
-    <Feature Id="Main" Title="plinth" Level="1">
-      <ComponentRef Id="Application"/><ComponentRef Id="InstallationKind"/>
-      <ComponentRef Id="FileAssociations"/><ComponentRef Id="ContextMenu"/><ComponentRef Id="UrlScheme"/>
+    <Feature Id="Main" Title="Plinth" Level="1" Absent="disallow" AllowAdvertise="no" ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentRef Id="Application"/><ComponentRef Id="TerminalHelper"/><ComponentRef Id="InstallationKind"/>
+      <ComponentRef Id="ConptyLibrary"/><ComponentRef Id="ConsoleHost"/>
+      <ComponentRef Id="FileAssociations"/><ComponentRef Id="MarkdownCandidates"/><ComponentRef Id="UrlScheme"/>
       <ComponentRef Id="CommandLine"/><ComponentRef Id="CommandLineCmd"/>
       <ComponentRef Id="License"/><ComponentRef Id="Notice"/><ComponentRef Id="StartMenu"/>
       <ComponentRef Id="Icon_markdown"/><ComponentRef Id="Icon_json"/><ComponentRef Id="Icon_config"/><ComponentRef Id="Icon_markup"/><ComponentRef Id="Icon_style"/><ComponentRef Id="Icon_script"/><ComponentRef Id="Icon_table"/><ComponentRef Id="Icon_text"/><ComponentRef Id="Icon_javascript"/><ComponentRef Id="Icon_typescript"/><ComponentRef Id="Icon_python"/><ComponentRef Id="Icon_rust"/><ComponentRef Id="Icon_go"/><ComponentRef Id="Icon_c"/><ComponentRef Id="Icon_code"/><ComponentRef Id="Icon_file"/>
     </Feature>
-    <Feature Id="MarkdownAssociation" Title="Associate Markdown files (.md, .markdown)" Level="1">
-      <!-- Markdown became a separate option in 0.0.6. Earlier versions get the default. -->
-      <Condition Level="1000"><![CDATA[NOT OLD_MARKDOWN AND (
-        LEGACY_PRODUCTS >< Plinth006 OR LEGACY_PRODUCTS >< Plinth007 OR LEGACY_PRODUCTS >< Plinth008 OR
-        LEGACY_PRODUCTS >< PlinthBeta2 OR LEGACY_PRODUCTS >< PlinthBeta3 OR LEGACY_PRODUCTS >< PlinthBeta4)]]></Condition>
-      <ComponentRef Id="MarkdownAssociation"/>
+    <!-- Fresh feature IDs keep legacy always-on verbs and default associations out of
+         MigrateFeatureStates. Future upgrades can migrate each explicit opt-in separately. -->
+    <Feature Id="FileMenu" Title="File context menu" Description="Add Open with Plinth for supported files." Level="1000" AllowAdvertise="no">
+      <ComponentRef Id="FileMenu"/>
     </Feature>
-    <Feature Id="FileTypes" Title="Associate other file types" Level="1000">
+    <Feature Id="FolderMenu" Title="Folder context menu" Description="Add Open in Plinth for folders and their backgrounds." Level="1000" AllowAdvertise="no">
+      <ComponentRef Id="FolderMenu"/>
+    </Feature>
+    <Feature Id="FileTypes" Title="Open With for other file types" Level="1000" AllowAdvertise="no">
       <Condition Level="1">LEGACY_PRODUCTS AND WIX_UPGRADE_DETECTED AND OLD_FILE_TYPES</Condition>
       <ComponentRef Id="FileTypeListing"/>
     </Feature>

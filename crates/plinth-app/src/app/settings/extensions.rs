@@ -101,9 +101,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         edit(&mut self.extensions.state);
         #[cfg(not(target_arch = "wasm32"))]
-        if !self
-            .extensions
-            .state_path()
+        if !plinth_config::files::extensions_state_path()
             .is_some_and(|path| self.extensions.update_state(&path, edit))
         {
             self.sync_extensions();

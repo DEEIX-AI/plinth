@@ -79,3 +79,79 @@ fn composition_follows_the_focus() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ime_slash_shortcut_toggles_markdown_source_mode_even_while_composing_on_macos() {
+    use crate::app::input::keyboard::KeyPress;
+    use plinth_editor::PreviewMode;
+    use winit::event::{ElementState, Ime};
+    use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
+
+    let dir = sample_folder("ime-source-mode-toggle");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nBody\n").unwrap();
+    let mut app = app_with(&note, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
+
+    let cmd = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.pointer.modifiers = cmd;
+    // 中文/日文输入法把 `/` 报告为 `、` 或 `Process`：均应触发源码模式切换。
+    let press = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Character("、".into()),
+        physical_key: PhysicalKey::Code(winit::keyboard::KeyCode::Slash),
+        location: KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&press, "、", None);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+
+    // 切回实时排版；macOS 下即便处于组字状态，`⌘/` 仍应生效并清空未提交组字。
+    if cfg!(target_os = "macos") {
+        app.on_ime(Ime::Preedit("zhong".into(), Some((5, 5))));
+        assert_eq!(app.ime.preedit, "zhong");
+    }
+    let process = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Named(NamedKey::Process),
+        physical_key: PhysicalKey::Code(winit::keyboard::KeyCode::Slash),
+        location: KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&process, "", None);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
+    assert!(app.ime.preedit.is_empty());
+
+    // 设置页中中文标点 `，` + 主修饰键（`⌘,` / `Ctrl+,`）同样能关闭设置。
+    app.open_settings();
+    assert!(app.settings.open);
+    let comma = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Character("，".into()),
+        physical_key: PhysicalKey::Code(winit::keyboard::KeyCode::Comma),
+        location: KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&comma, "，", None);
+    assert!(!app.settings.open);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

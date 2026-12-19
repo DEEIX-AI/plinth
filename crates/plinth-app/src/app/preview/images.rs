@@ -548,6 +548,7 @@ fn preview_key(kind: PreviewKind) -> &'static str {
         PreviewKind::Json => "json",
         PreviewKind::Mermaid => "mermaid",
         PreviewKind::Base => "base",
+        PreviewKind::Html => "html",
     }
 }
 

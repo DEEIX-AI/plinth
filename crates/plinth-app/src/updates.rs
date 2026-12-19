@@ -4,18 +4,23 @@
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `PLINTH_UPDATE_CHANNELS`、`PLINTH_UPDATE_PUBLIC_KEY` 给出，两者
 //! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
-//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动（[`restart`]）。
+//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动。
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::plinth::UpdateState;
+use crate::update_feed::{
+    LEGACY_PUBLIC_KEY, SPARKLE_NS as SPARKLE, allows_legacy_stable_feed, decode_base64,
+    is_beta_channel_name, is_legacy_0_0_stable, public_key, resolve_available_channel,
+};
+pub use crate::update_feed::{offer_update, signed_part};
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
 use appimage as platform;
@@ -43,10 +48,6 @@ const PROGRESS_POLL: Duration = Duration::from_millis(200);
 ///
 /// 超过该时长仍未返回时按下载失败处理；该时长按慢速网络下传输完整个安装包留出余量。
 const DOWNLOAD_TIMEOUT: u64 = 1800;
-/// appcast 中 Sparkle 扩展元素的 XML 命名空间。
-///
-/// appcast 格式来自 Sparkle，各更新项用该命名空间下的元素和属性描述。
-const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 
 /// appcast 中的一个更新包。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub struct Item {
     pub length: u64,
     /// 整个文件的 Ed25519 签名。
     pub signature: [u8; 64],
+    /// 仅提示用户去官方发布页手动覆盖安装（例如由旧密钥签名的稳定版清单）。
+    pub manual_only: bool,
 }
 
 /// 应用交给更新器的回调，可在任意线程调用。
@@ -93,15 +96,14 @@ impl ChannelFeeds {
         self.stable.is_empty() && self.beta.is_empty()
     }
 
-    fn for_channel(&self, channel: plinth_config::UpdateChannel) -> &[String] {
-        let (primary, fallback) = match channel {
-            plinth_config::UpdateChannel::Stable => (&self.stable, &self.beta),
-            plinth_config::UpdateChannel::Beta => (&self.beta, &self.stable),
-        };
-        if primary.is_empty() {
-            fallback
-        } else {
-            primary
+    fn has_both(&self) -> bool {
+        !self.stable.is_empty() && !self.beta.is_empty()
+    }
+
+    fn exact(&self, channel: plinth_config::UpdateChannel) -> &[String] {
+        match channel {
+            plinth_config::UpdateChannel::Stable => &self.stable,
+            plinth_config::UpdateChannel::Beta => &self.beta,
         }
     }
 }
@@ -120,6 +122,19 @@ struct Updater {
     hooks: Hooks,
 }
 
+/// 已通过长度与 Ed25519 签名校验、待退出后应用的更新产物。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Prepared {
+    /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
+    pub(super) path: PathBuf,
+    /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(super) staged: Option<PathBuf>,
+    /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
+    #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
+    pub(super) sha256: String,
+}
+
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
@@ -128,7 +143,7 @@ struct Work {
     /// 上次检查找到的更新包。
     item: Option<Item>,
     /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
-    ready: Option<PathBuf>,
+    ready: Option<Prepared>,
 }
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
@@ -137,12 +152,11 @@ static WORK: Mutex<Work> = Mutex::new(Work {
     item: None,
     ready: None,
 });
-/// 进程退出后是否启动新版本：由 [`restart`] 置位，由 [`cancel_restart`] 清除。
-static RELAUNCH: AtomicBool = AtomicBool::new(false);
 const CHANNEL_UNSET: u8 = u8::MAX;
 const CHANNEL_STABLE: u8 = 0;
 const CHANNEL_BETA: u8 = 1;
 static CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_UNSET);
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 fn encode_channel(channel: plinth_config::UpdateChannel) -> u8 {
     match channel {
@@ -163,24 +177,43 @@ fn current_channel() -> plinth_config::UpdateChannel {
     decode_channel(CHANNEL.load(Ordering::Relaxed))
 }
 
-/// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果。
+/// 当前构建是否同时包含稳定版与测试版两个更新源。
+pub fn has_both_channels() -> bool {
+    UPDATER.get().is_some_and(|u| u.feeds.has_both())
+}
+
+/// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果或待装包。
 pub fn set_channel(channel: plinth_config::UpdateChannel) {
     let next = encode_channel(channel);
     let prev = CHANNEL.swap(next, Ordering::Relaxed);
     if prev == CHANNEL_UNSET || decode_channel(prev) == channel {
         return;
     }
-    let clear_ui = work(|w| {
-        if w.busy || w.ready.is_some() {
-            false
-        } else {
-            w.item = None;
-            true
-        }
+    EPOCH.fetch_add(1, Ordering::AcqRel);
+    let discarded = work(|w| {
+        w.item = None;
+        w.ready.take()
     });
-    if clear_ui && let Some(updater) = UPDATER.get() {
+    discard_prepared(discarded);
+    if let Some(updater) = UPDATER.get() {
         (updater.hooks.found)(None);
         report(UpdateState::Idle);
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "只清理本机更新器暂存的安装包")]
+fn discard_prepared(prepared: Option<Prepared>) {
+    #[cfg(windows)]
+    if let Some(prepared) = prepared
+        && let Some(dir) = prepared.path.parent()
+    {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[cfg(unix)]
+    if let Some(prepared) = prepared
+        && let Some(staged) = prepared.staged
+    {
+        let _ = std::fs::remove_file(staged);
     }
 }
 
@@ -238,7 +271,23 @@ pub fn start(
 
 /// 找到新版本以后怎样取得它；没有启用更新检查时返回 `None`。
 pub fn delivery() -> Option<Delivery> {
-    UPDATER.get().map(|updater| updater.delivery)
+    let base = UPDATER.get()?.delivery;
+    Some(work(|w| effective_delivery(base, w.item.as_ref())))
+}
+
+fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
+    if let Some(item) = item {
+        if item.manual_only {
+            return Delivery::Download;
+        }
+        if matches!(base, Delivery::Pacman | Delivery::Scoop)
+            && plinth_config::UpdateChannel::for_version(&item.version)
+                == plinth_config::UpdateChannel::Beta
+        {
+            return Delivery::Download;
+        }
+    }
+    base
 }
 
 /// 是否由 Arch 的 pacman 安装：程序是 `/usr/bin/plinth`，pacman 的本地数据库里有 plinth 包。
@@ -275,17 +324,32 @@ pub fn check() {
     if !begin() {
         return;
     }
-    let channel = current_channel();
-    let feeds = updater.feeds.for_channel(channel).to_vec();
+    let epoch = EPOCH.load(Ordering::Acquire);
+    let Some(channel) = resolve_available_channel(
+        current_channel(),
+        !updater.feeds.stable.is_empty(),
+        !updater.feeds.beta.is_empty(),
+    ) else {
+        work(|w| w.busy = false);
+        return;
+    };
+    let feeds = updater.feeds.exact(channel).to_vec();
+    let allow_legacy_manual = allows_legacy_stable_feed(plinth_version::VERSION, channel);
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key).map(|xml| {
+        let newer = race(&feeds, &updater.key, allow_legacy_manual).map(|(xml, manual_only)| {
             newest(&xml, std::env::consts::ARCH)
+                .filter(|item| !manual_only || is_legacy_0_0_stable(&item.version))
                 .filter(|item| offer_update(&item.version, plinth_version::VERSION, channel))
+                .map(|mut item| {
+                    item.manual_only = manual_only;
+                    item
+                })
         });
-        if current_channel() != channel {
+        if EPOCH.load(Ordering::Acquire) != epoch {
             work(|w| w.busy = false);
+            (updater.hooks.found)(None);
             report(UpdateState::Idle);
             return;
         }
@@ -323,19 +387,32 @@ pub fn install() {
     let Some(item) = work(|w| w.item.clone()) else {
         return;
     };
+    if item.manual_only {
+        return;
+    }
     if !begin() {
         return;
     }
+    let epoch = EPOCH.load(Ordering::Acquire);
     report(UpdateState::Downloading(item.version.clone(), 0));
     std::thread::spawn(move || {
         // 百分比变了才通知应用，每次通知都会重画各个窗口。
         let shown = std::cell::Cell::new(0);
         let progress = |percent: u8| {
-            if percent != shown.replace(percent) {
+            if EPOCH.load(Ordering::Acquire) == epoch && percent != shown.replace(percent) {
                 report(UpdateState::Downloading(item.version.clone(), percent));
             }
         };
-        let result = platform::prepare(&item, target, &updater.key, &progress);
+        let result = platform::prepare_cancellable(&item, target, &updater.key, &progress, &|| {
+            EPOCH.load(Ordering::Acquire) == epoch
+        });
+        if EPOCH.load(Ordering::Acquire) != epoch {
+            discard_prepared(result.ok());
+            work(|w| w.busy = false);
+            (updater.hooks.found)(None);
+            report(UpdateState::Idle);
+            return;
+        }
         work(|w| {
             w.busy = false;
             if let Ok(program) = &result {
@@ -352,21 +429,10 @@ pub fn install() {
     });
 }
 
-/// 要求进程退出后启动新版本；调用方随后正常退出。
-pub fn restart() {
-    RELAUNCH.store(true, Ordering::Relaxed);
-}
-
-/// 清除退出后启动新版本的要求。
-pub fn cancel_restart() {
-    RELAUNCH.store(false, Ordering::Relaxed);
-}
-
-/// 事件循环结束、进程退出前调用：把准备好的更新交给 `platform::after_exit`。
-/// 该函数在要求过重新启动时于本进程结束后启动新版本。
-pub fn after_exit() {
+/// 事件循环结束后应用已准备好的更新；仅在退出流程确认重启时启动新版本。
+pub fn after_exit(relaunch: bool) {
     if let Some(program) = work(|w| w.ready.take()) {
-        platform::after_exit(&program, RELAUNCH.load(Ordering::Relaxed));
+        platform::after_exit(&program, relaunch);
     }
 }
 
@@ -385,13 +451,6 @@ fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
 /// 标记开始一项任务，返回是否成功开始；已有任务在进行时返回 `false`。
 fn begin() -> bool {
     work(|w| !std::mem::replace(&mut w.busy, true))
-}
-
-/// 通道名是否属于 Beta 预发布通道（`beta`、`beta-*` 或 `beta_*`，不区分大小写）。
-fn is_beta_channel_name(name: &str) -> bool {
-    name.get(..4)
-        .is_some_and(|p| p.eq_ignore_ascii_case("beta"))
-        && matches!(name.as_bytes().get(4), None | Some(b'-' | b'_'))
 }
 
 /// 由以空格分隔的 `名字=地址` 通道列表按发布通道分组，得出各通道 appcast 的完整地址。
@@ -416,51 +475,35 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
     ChannelFeeds { stable, beta }
 }
 
-/// 由 base64 编码的 32 字节公钥得出 [`VerifyingKey`]。
-fn public_key(base64: &str) -> Option<VerifyingKey> {
-    let bytes: [u8; 32] = decode_base64(base64)?.try_into().ok()?;
-    VerifyingKey::from_bytes(&bytes).ok()
-}
-
-/// 解码标准 base64，允许 `=` 补齐并忽略空白。
-///
-/// 出现其他字符时返回 `None`。
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => return None,
-        };
-        acc = acc << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
-/// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分。
+/// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分及是否为旧密钥清单。
 ///
 /// 内容须以 `<rss>` 为根元素；所有通道都失败时返回最先失败的原因。
-fn race(feeds: &[String], key: &VerifyingKey) -> Result<String, Failure> {
+fn race(
+    feeds: &[String],
+    key: &VerifyingKey,
+    allow_legacy_manual: bool,
+) -> Result<(String, bool), Failure> {
+    let legacy = allow_legacy_manual
+        .then(|| public_key(LEGACY_PUBLIC_KEY))
+        .flatten()
+        .filter(|k| k != key);
     let (tx, rx) = mpsc::channel();
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
         std::thread::spawn(move || {
-            let body = fetch(&feed, FEED_TIMEOUT, None).and_then(|bytes| {
-                (signed_part(&bytes, &key).map(<[u8]>::to_vec))
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .filter(|text| text.contains("<rss") && text.contains("</rss>"))
+            let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
+                let verified = signed_part(&bytes, &key).map(|b| (b, false)).or_else(|| {
+                    legacy
+                        .as_ref()
+                        .and_then(|lk| signed_part(&bytes, lk).map(|b| (b, true)))
+                });
+                verified
+                    .and_then(|(part, manual)| {
+                        String::from_utf8(part.to_vec())
+                            .ok()
+                            .map(|text| (text, manual))
+                    })
+                    .filter(|(text, _)| text.contains("<rss") && text.contains("</rss>"))
                     .ok_or(Failure::Invalid)
             });
             let _ = tx.send(body);
@@ -470,37 +513,13 @@ fn race(feeds: &[String], key: &VerifyingKey) -> Result<String, Failure> {
     let mut first = None;
     for body in rx {
         match body {
-            Ok(text) => return Ok(text),
+            Ok(found) => return Ok(found),
             Err(failure) => {
                 first.get_or_insert(failure);
             }
         }
     }
     Err(first.unwrap_or(Failure::Invalid))
-}
-
-/// appcast 末尾 Sparkle 格式的签名注释所签的内容。
-///
-/// 注释以 `<!-- sparkle-signatures:` 开头，下一行起是 `edSignature: …`、`length: …`。签名用
-/// `key` 核对通过时返回开头的 `length` 个字节；没有签名或核对失败时返回 `None`。
-pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
-    const MARK: &[u8] = b"<!-- sparkle-signatures:";
-    let at = feed.windows(MARK.len()).rposition(|w| w == MARK)?;
-    let comment = std::str::from_utf8(&feed[at + MARK.len()..]).ok()?;
-    let comment = &comment[..comment.find("-->")?];
-    let field = |name: &str| {
-        comment
-            .lines()
-            .filter_map(|line| line.trim().split_once(':'))
-            .find(|(k, _)| k.trim() == name)
-            .map(|(_, v)| v.trim())
-    };
-    let signature: [u8; 64] = decode_base64(field("edSignature")?)?.try_into().ok()?;
-    let length: usize = field("length")?.parse().ok()?;
-    let signed = feed.get(..length).filter(|_| length <= at)?;
-    key.verify_strict(signed, &Signature::from_bytes(&signature))
-        .ok()
-        .map(|()| signed)
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
@@ -511,27 +530,42 @@ pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
 /// # Errors
 ///
 /// 命令无法运行或下载失败时返回给用户看的原因。
-fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
+fn download(
+    url: &str,
+    path: &Path,
+    length: u64,
+    progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(DOWNLOAD_TIMEOUT);
     let timeout = DOWNLOAD_TIMEOUT.to_string();
+    let max_size = (length > 0).then(|| length.to_string());
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
     let proto = if cfg!(test) {
         "=http,https,file"
     } else {
-        "=http,https"
+        "=https"
     };
+    let proto_redir = if cfg!(test) { "=http,https" } else { "=https" };
+    curl.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-redirs",
+        "5",
+        "--proto",
+        proto,
+        "--proto-redir",
+        proto_redir,
+    ])
+    .args(["--max-time", &timeout]);
+    if let Some(limit) = &max_size {
+        curl.args(["--max-filesize", limit]);
+    }
     let curl = curl
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            proto,
-            "--proto-redir",
-            "=http,https",
-        ])
-        .args(["--max-time", &timeout, "--output"])
+        .arg("--output")
         .arg(path)
         .args(["--", url])
         .stdin(Stdio::null())
@@ -540,8 +574,16 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
         .spawn();
     let (child, wget) = match curl {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let child = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document"])
+            if !cfg!(test) && !url.starts_with("https://") {
+                return Err("更新下载地址必须使用 HTTPS".to_owned());
+            }
+            let mut cmd = wget();
+            cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
+            if url.starts_with("https://") {
+                cmd.arg("--https-only");
+            }
+            let child = cmd
+                .arg("--output-document")
                 .arg(path)
                 .args(["--", url])
                 .stdin(Stdio::null())
@@ -553,7 +595,8 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
         }
         result => (result.map_err(|e| format!("无法运行 curl：{e}"))?, false),
     };
-    let output = watch(child, path, length, progress).map_err(|e| e.to_string())?;
+    let output =
+        watch(child, path, length, deadline, progress, should_commit).map_err(|e| e.to_string())?;
     if output.status.success() {
         return Ok(());
     }
@@ -568,10 +611,30 @@ fn watch(
     mut child: Child,
     path: &Path,
     length: u64,
+    deadline: Instant,
     progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
 ) -> io::Result<std::process::Output> {
     while child.try_wait()?.is_none() {
+        if !should_commit() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新通道已切换"));
+        }
         let done = std::fs::metadata(path).map_or(0, |m| m.len());
+        if length > 0 && done > length {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "下载文件超过预期大小",
+            ));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "下载超时"));
+        }
         progress(percent(done, length));
         std::thread::sleep(PROGRESS_POLL);
     }
@@ -650,17 +713,10 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
             url: enclosure.attribute("url")?.to_owned(),
             length: enclosure.attribute("length")?.parse().ok()?,
             signature: decode_base64(signature)?.try_into().ok()?,
+            manual_only: false,
         })
     });
     parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
-}
-
-/// 判断在目标 `channel` 下是否应向当前版本 `current` 推送候选版本 `candidate`。
-///
-/// 切回 [`UpdateChannel::Stable`](plinth_config::UpdateChannel::Stable) 时，测试版可退回到最新正式版；
-/// 同通道内仍严格只升不降。
-pub fn offer_update(candidate: &str, current: &str, channel: plinth_config::UpdateChannel) -> bool {
-    plinth_config::compare_versions_for_channel(current, candidate, channel).is_lt()
 }
 
 #[cfg(unix)]

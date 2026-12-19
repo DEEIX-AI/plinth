@@ -25,7 +25,7 @@ const APP_NAME: &str = "Plinth";
 /// 构建 release，组成临时签名（ad-hoc）的 `target/release/bundle/plinth.app`，返回应用的路径和
 /// 版本号。
 ///
-/// 应用包里有主程序、应用内更新用的 `Sparkle.framework` 和图标。
+/// 应用包里有主程序、终端的辅助进程 `plinth-pty`、应用内更新用的 `Sparkle.framework` 和图标。
 /// `target` 是 Rust 的目标（`aarch64-apple-darwin` 或 `x86_64-apple-darwin`，在 Apple 芯片上
 /// 交叉编译 Intel 版）；为 `None` 时构建本机架构。Apple 芯片和 Intel 各出一个安装包，各有自己的
 /// appcast。appcast 的 `SUFeedURL` 由 `sparkle::UpdateConfig::plist_entries` 按架构生成；
@@ -65,7 +65,10 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     let contents = app.join("Contents");
     std::fs::create_dir_all(contents.join("MacOS")).map_err(io)?;
     std::fs::create_dir_all(contents.join("Resources")).map_err(io)?;
+    // 终端模块的辅助进程和主程序放在一起，主程序按自身旁边的位置查找它。
+    let helper = contents.join("MacOS/plinth-pty");
     std::fs::copy(built.join("plinth"), contents.join("MacOS/plinth")).map_err(io)?;
+    std::fs::copy(built.join("plinth-pty"), &helper).map_err(io)?;
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
     let updates = sparkle::UpdateConfig::load();
@@ -83,7 +86,10 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     let icon = contents.join("Resources").join(format!("{ICON_NAME}.icns"));
     app_icon(&bundle, &icon)?;
 
-    // 签名应用包；框架保留发布包自带的签名。
+    // 辅助进程先单独签，应用的签名才包含它（否则校验报未签名的子组件）。框架保留发布包自带的签名。
+    run(Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&helper))?;
     run(Command::new("codesign")
         .args(["--force", "--sign", "-"])
         .arg(&app))?;
@@ -620,8 +626,8 @@ fn write_services_menu(resources: &Path) -> Result<(), String> {
 
 /// 生成 `Info.plist`；`arch` 是应用的架构（`arm64` 或 `x86_64`），决定请求哪一份 appcast。
 ///
-/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、任意文件
-/// （`public.data`）和文件夹（`public.folder`）：有了这一项，文件和文件夹才能拖到程序坞的图标
+/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、文本文件
+/// （`public.text`）和文件夹（`public.folder`）：有了这一项，文件和文件夹才能拖到程序坞的图标
 /// 上，「打开方式」里也才列出 Plinth。等级是 `Alternate`，不占用其他应用的默认打开方式。
 ///
 /// `UTImportedTypeDeclarations` 显式导入 `net.daringfireball.markdown` 及常见 Markdown 扩展名，
@@ -657,14 +663,14 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Document</string>
+			<string>Text Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>public.data</string>
+				<string>public.text</string>
 			</array>
 		</dict>
 		<dict>

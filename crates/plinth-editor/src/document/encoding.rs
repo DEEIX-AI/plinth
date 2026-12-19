@@ -512,7 +512,7 @@ pub(crate) fn decode_as(bytes: &[u8], encoding: Encoding) -> (String, bool) {
 /// # Errors
 ///
 /// `encoding` 表示不了文本中的字符时，返回第一个这样的字符。
-pub(crate) fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>, char> {
+pub fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>, char> {
     match encoding {
         Encoding::Utf8 | Encoding::Lossy | Encoding::Binary => Ok(text.as_bytes().to_vec()),
         Encoding::Utf8Bom => {

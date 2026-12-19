@@ -13,9 +13,17 @@ const specifications = {
     ["appimage", ".AppImage", "update"], ["deb", ".deb", "download"], ["rpm", ".rpm", "download"],
     ["updates", "appcast-linux.xml", "feed"],
   ],
+  "linux-arm64": [
+    ["appimage", ".AppImage", "update"], ["deb", ".deb", "download"], ["rpm", ".rpm", "download"],
+    ["updates", "appcast-linux-arm64.xml", "feed"],
+  ],
   "windows-x64": [
     ["nsis", "-setup.exe", "update"], ["msi", ".msi", "update"], ["portable", "-portable.zip", "download"],
     ["updates", "appcast-windows.xml", "feed"],
+  ],
+  "windows-arm64": [
+    ["nsis", "-setup.exe", "update"], ["msi", ".msi", "update"], ["portable", "-portable.zip", "download"],
+    ["updates", "appcast-windows-arm64.xml", "feed"],
   ],
 };
 export const releasePlatforms = Object.keys(specifications);
@@ -27,10 +35,11 @@ export function releaseAssets(platform, version) {
     directory, extension: suffix, update: role === "update", feed: role === "feed",
     name: role === "feed" ? suffix : `Plinth-${version}-${platform}${suffix}`,
   }));
-  if (platform === "linux-x64" && /^\d+\.\d+\.\d+$/.test(version)) {
+  const archMachine = { "linux-x64": "x86_64", "linux-arm64": "aarch64" }[platform];
+  if (archMachine && /^\d+\.\d+\.\d+$/.test(version)) {
     assets.push({
       directory: "arch", extension: ".pkg.tar.zst", update: false, feed: false,
-      name: `plinth-${version}-1-x86_64.pkg.tar.zst`,
+      name: `plinth-${version}-1-${archMachine}.pkg.tar.zst`,
     });
   }
   return assets;

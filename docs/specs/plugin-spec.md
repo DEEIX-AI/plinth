@@ -4,15 +4,14 @@
 
 ## 从图标包开始
 
-在仓库根目录构建 CLI，创建一个为 Markdown 文件提供图标的示例。以下命令中的安装步骤会写入当前用户的 Plinth 扩展目录。
+在仓库根目录运行开发工具，创建一个为 Markdown 文件提供图标的示例。以下命令中的安装步骤会写入当前用户的 Plinth 扩展目录。
 
 ```sh
-cargo build -p plinth-cli
-target/debug/plinth-cli plugin new paper --id example.paper
-target/debug/plinth-cli plugin check paper --json
-target/debug/plinth-cli plugin pack paper paper.zip
-target/debug/plinth-cli plugin install paper.zip
-target/debug/plinth-cli plugin list
+cargo xtask plugin new paper --id example.paper
+cargo xtask plugin check paper --json
+cargo xtask plugin pack paper paper.zip
+cargo xtask plugin install paper.zip
+cargo xtask plugin list
 cargo run -p plinth --features plinth-app/experimental-modules
 ```
 
@@ -20,7 +19,7 @@ cargo run -p plinth --features plinth-app/experimental-modules
 
 ## 清单与兼容性
 
-`plugin.json` 允许注释和末尾逗号。字段定义见 [JSON Schema](../schemas/plugin.schema.json)，也可用 `plinth-cli plugin schema` 导出。以 Winc `d39271e33` 的清单解析、诊断和补全规则为基线。`winc` 版本范围与兼容基线 `0.3.601` 比较，独立于 Plinth 的发行版本。
+`plugin.json` 允许注释和末尾逗号。字段定义见 [JSON Schema](../schemas/plugin.schema.json)，也可用 `cargo xtask plugin schema` 导出。以 Winc `d39271e33` 的清单解析、诊断和补全规则为基线。`winc` 版本范围与兼容基线 `0.3.601` 比较，独立于 Plinth 的发行版本。
 
 ```json
 {
@@ -86,8 +85,8 @@ settings-theme-removed = Thème { $id } supprimé
 对照[内置英文消息](../../crates/plinth-i18n/locales/en-US/)保留原键名和参数。语言包只需要提供已经翻译的条目。缺失或格式化失败的消息会回退到英文。插件自身的名称、命令和说明继续通过 `locales/<语言标签>.json` 翻译，这些 JSON 文件无法覆盖应用界面。原有 TOML 语言包仍能使用。
 
 ```bash
-plinth-cli plugin check crates/plinth-app/language-packs/fr-FR
-plinth-cli plugin pack crates/plinth-app/language-packs/fr-FR french.zip
+cargo xtask plugin check crates/plinth-app/language-packs/fr-FR
+cargo xtask plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 ```
 
 检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。
@@ -96,7 +95,7 @@ plinth-cli plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 
 ## Markdown 片段与配色
 
-运行 `target/debug/plinth-cli plugin install docs/examples/plugins/notebook`，在桌面端启用扩展。这个示例不需要启动外部程序。
+运行 `cargo xtask plugin install docs/examples/plugins/notebook`，在桌面端启用扩展。这个示例不需要启动外部程序。
 
 - 打开 `周报.md`，在空行输入 `/meeting` 或 `/会议`，选择 **Meeting notes**。标题会带上文件主名和当天日期。用 Tab 前进、Shift+Tab 返回，停在 TODO 时用上下方向键切换 TODO 和 DONE。到 `$0` 结束，Esc 可提前退出。
 - 选中文字，在命令面板搜索 **Quote selection**。片段会引用选区，并选中来源占位符。未选中文字时可直接填写引文。
@@ -107,8 +106,8 @@ plinth-cli plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 ## 格式化、修复与语言服务
 
 ```sh
-target/debug/plinth-cli plugin install docs/examples/plugins/format-markdown
-target/debug/plinth-cli plugin install docs/examples/plugins/c-language
+cargo xtask plugin install docs/examples/plugins/format-markdown
+cargo xtask plugin install docs/examples/plugins/c-language
 ```
 
 这两个示例需要在本机 PATH 中分别提供 `prettier` 和 `clangd`。安装插件不会安装工具。按下文的授权步骤启用所需插件，打开有路径的对应文档，在命令面板按插件 ID 搜索。
@@ -122,17 +121,23 @@ target/debug/plinth-cli plugin install docs/examples/plugins/c-language
 桌面端仍需打开实验扩展。以下三个示例演示普通命令、终端和表单。下方命令会把示例复制到本机 Plinth 配置目录。
 
 ```sh
-target/debug/plinth-cli plugin install docs/examples/plugins/uppercase
-target/debug/plinth-cli plugin install docs/examples/plugins/git-status
-target/debug/plinth-cli plugin install docs/examples/plugins/transform
-target/debug/plinth-cli plugin list --json
+cargo xtask plugin install docs/examples/plugins/uppercase
+cargo xtask plugin install docs/examples/plugins/git-status
+cargo xtask plugin install docs/examples/plugins/transform
+cargo xtask plugin list --json
 ```
 
 1. 打开设置中的扩展页，启用示例。先检查安装位置、权限、程序、参数和文本用途。启用后仍需对每次调用单独确认。
 2. 在 macOS 或 Linux 上选中一段含英文的正文，按 ⇧⌘P 或 Ctrl+Shift+P 搜索 `example.uppercase`。确认后，宿主将选区经标准输入发送给 `tr a-z A-Z`，用成功返回的文本替换选区。撤销一次即可恢复。没有选区时不显示此命令。
 3. 打开根目录含 `.git` 的工作区并打开内置终端开关。在命令面板搜索 `example.git-status` 或点击文档右上角的分支按钮。示例沿用 Winc 脚手架的命令和按钮声明，在新的终端标签内执行 `git status --short --branch`。恢复会话不会重放命令。
 4. 在 macOS 或 Linux 上选中 `one two` 中的 `two`。右键选「映射所选字符」，或按 Ctrl+Alt+Shift+U。保留默认替换字符 `A-Z`，核对运行参数后执行，结果为 `one TWO`。若要更改原字符，可在命令面板搜索 `example.transform` 并选「配置插件」，也可在工具栏点「编辑字符映射」同时填写两组字符。
-5. 在扩展页停用，或运行 `plinth-cli plugin disable ID` 取消授权。删除命令注册项后，尚未写回的结果失效，正在运行的插件终端也会关闭。
+5. 在扩展页停用，或运行 `cargo xtask plugin disable ID` 取消授权。删除命令注册项后，尚未写回的结果失效，正在运行的插件终端也会关闭。
+
+### 在浏览器中打开 HTML
+
+Plinth 可以直接预览 `.html`、`.htm` 和 `.xhtml` 的标题、段落、列表、表格和本地图片。工具栏可切换源码、分栏和只读预览。静态预览使用 Plinth 的排版，支持常见的行内强调，加载同目录或子目录里的相对图片。完整的网页样式和脚本交给浏览器。工具栏已有「在浏览器中打开」，使用系统默认浏览器读取已保存的版本。
+
+[Safari 示例](../examples/plugins/html-browser/plugin.json) 演示如何用插件指定浏览器。macOS 上可用 `cargo xtask plugin install docs/examples/plugins/html-browser` 安装，在扩展页授权后，从命令面板运行「在 Safari 中打开已保存的 HTML 文件」。这个命令仅用于 HTML 文件，每次运行前都会确认。
 
 ### 入口与表单
 
@@ -147,7 +152,7 @@ target/debug/plinth-cli plugin list --json
 
 本机进程使用当前用户的权限运行，可访问文件和网络。只启用信任的插件和程序。程序名和参数前缀限定宿主可以启动的命令，程序启动后的行为由程序本身决定。
 
-- 桌面端的启用操作和 CLI 共用 `extensions-state.json`。用 CLI 时先在 `plugin list --json` 中查看已安装包的 `localCommands`、`permissions` 和 `grantHash`，再用 `plugin enable ID --grant HASH` 启用。普通 `enable ID` 只能启用无执行权限的包。
+- 桌面端和 `cargo xtask plugin` 共用 `extensions-state.json`。在终端中先用 `cargo xtask plugin list --json` 查看已安装包的 `localCommands`、`permissions` 和 `grantHash`，再用 `cargo xtask plugin enable ID --grant HASH` 启用。普通 `enable ID` 只能启用无执行权限的包。
 - 授权绑定本机平台、安装目录和插件包内容。安装另一份包或修改包后需要重新审阅。确认运行时会显示实际程序路径、参数数组、工作目录和文本用途。尚不支持远端工作区或远端文件。
 - 当前仅支持通过本机 PATH 直接查找的单个程序名，参数通过 `args` 逐项传入。即使清单省略 `shell`，也不拼接 shell 命令行。含 shell 表达式、额外环境变量、保存前置条件或不支持的表单字段的命令不会注册。`runOnSave` 不会触发自动执行。
 - 支持当前文件路径、目录、文件名、文件主名、行号、项目根目录、主机系统和架构变量。支持平台、语言、文件名、扩展名、设置值和无通配符的项目文件条件。只在当前工作区或有路径的文件目录下运行。
@@ -181,7 +186,7 @@ target/debug/plinth-cli plugin list --json
 
 ### 在桌面端管理插件
 
-在启用了 `plinth-app/experimental-modules` 的桌面构建中，打开「设置」→「扩展」，开启「启用扩展」。以下操作适用于 `plugin.json` 插件。旧版 `plinth-extension.toml` 扩展仍可通过「打开目录」放入文件，再点「重新加载」。
+在启用了 `plinth-app/experimental-modules` 的桌面构建中，打开「设置」→「扩展」，开启「启用扩展」。以下操作适用于 `plugin.json` 插件。旧版 `plinth-extension.toml` 扩展仍可通过「打开文件夹」放入文件，再点「重新加载」。
 
 1. 点「安装扩展…」，选择 ZIP、扩展文件夹或 HTTPS Git 仓库。文件夹或仓库根目录须有 `plugin.json`。Git 需要本机已安装 Git，地址中不能带凭据。
 2. 确认前核对名称、ID、版本、来源和权限。Git 来源还会显示提交号。取消会丢弃暂存副本。安装不会启动插件程序。
@@ -192,7 +197,7 @@ target/debug/plinth-cli plugin list --json
 
 ### 扩展商店与发布
 
-Plinth 的用户界面统一使用「扩展」（Extensions）。主题、图标、语言包、写作辅助和工具可作为同一扩展提供的不同能力。清单、命令和社区话题沿用 `plugin.json`、`plinth-cli plugin` 和 `plinth-plugin`。
+Plinth 的用户界面统一使用「扩展」（Extensions）。主题、图标、语言包、写作辅助和工具可作为同一扩展提供的不同能力。清单、命令和社区话题沿用 `plugin.json`、`cargo xtask plugin` 和 `plinth-plugin`。
 
 - 「已安装」和「扩展商店」共用搜索框。用 ⌘F（Windows 和 Linux 上用 Ctrl+F）聚焦，输入只在本机筛选。点击「已安装」可折叠或展开列表，搜索时会临时显示匹配项。商店分类只筛选商店列表，已经安装的扩展在上方管理。
 - 已安装扩展的开关独立于详情，点名称可查看权限、显示所在文件夹、更新、恢复和移除。已授权的命令扩展若声明设置，可直接点开关旁的齿轮逐项修改，确认后统一保存。此流程不会运行命令。

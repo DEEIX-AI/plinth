@@ -5,6 +5,7 @@ use super::*;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.panes.dropped_into = None;
         self.on_mouse_down_with_click_count(button, None);
     }
 
@@ -14,6 +15,7 @@ impl App {
         button: MouseButton,
         native_click_count: Option<u8>,
     ) {
+        self.panes.dropped_into = None;
         // 按屏幕上可见的位置命中行，再取消回弹，避免点中相邻文件或文字。
         let from = if button == MouseButton::Left {
             self.caret_click_origin()
@@ -22,6 +24,10 @@ impl App {
         };
         self.motion.caret_glide = None;
         self.dispatch_mouse_down(button, native_click_count);
+        // 关闭标签在松开时执行，按下与松开之间仍要跟随同一文档。
+        if self.pointer.close_pressed.is_none() {
+            self.pointer.header_hit = None;
+        }
         if let Some(from) = from {
             self.start_caret_glide(from);
         }
@@ -330,7 +336,7 @@ impl App {
                 self.focus = Focus::Prompt;
                 self.click_field(x, y);
             }
-            _ if self.panels.name_input.is_some() => self.submit_name_input(),
+            _ if self.panels.name_input.is_some() => self.dismiss_or_submit_name_input(),
             Target::Search => self.click_search(x, y),
             // 双击分隔条恢复默认宽度。
             Target::Splitter if self.click_count(x, y) == 2 => {

@@ -34,6 +34,9 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             UserEvent::UpdateState(state) => {
+                if !matches!(state, UpdateState::Ready(_)) {
+                    self.shared.restart_after_update.set(false);
+                }
                 *self.shared.update_state.borrow_mut() = state;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {
                     slot.app.request_redraw();
@@ -55,6 +58,17 @@ impl ApplicationHandler<Envelope> for Plinth {
                     if on {
                         crate::updates::check();
                     }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            UserEvent::ManualUpdatePrompt(version) => {
+                if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
+                    if app.window.hidden {
+                        app.user_event(event_loop, UserEvent::Reopen);
+                    }
+                    app.user_event(event_loop, UserEvent::ManualUpdatePrompt(version));
+                } else {
+                    let _ = crate::system::open_url(crate::release_notes::RELEASES);
                 }
             }
             #[cfg(target_os = "macos")]

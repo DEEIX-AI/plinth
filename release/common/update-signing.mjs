@@ -43,8 +43,7 @@ export function verifyFeed(feed, key) {
   const bytes = Buffer.from(feed);
   const at = bytes.lastIndexOf("<!-- sparkle-signatures:");
   const block = bytes.subarray(at).toString("utf8");
-  const length = Number(/^length: (\d+)$/m.exec(block)?.[1]);
-  const signature = /^edSignature: ([A-Za-z0-9+/=]+)$/m.exec(block)?.[1];
-  return at >= 0 && Number.isSafeInteger(length) && length >= 0 && length <= at && !!signature
-    && verify(null, bytes.subarray(0, length), key, Buffer.from(signature, "base64"));
+  const match = /^<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: (\d+)\n-->\n$/.exec(block);
+  return at > 0 && !!match && Number(match[2]) === at
+    && verify(null, bytes.subarray(0, at), key, Buffer.from(match[1], "base64"));
 }

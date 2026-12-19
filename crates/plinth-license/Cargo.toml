@@ -1,0 +1,27 @@
+[package]
+name = "plinth-license"
+description = "本地试用状态机、设备指纹摘要与 Ed25519 离线许可证验签库。无 GUI 依赖。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+plinth-config.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+plinth-config = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

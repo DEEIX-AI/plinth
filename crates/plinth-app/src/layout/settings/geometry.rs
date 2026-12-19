@@ -112,8 +112,7 @@ pub enum SettingsPart {
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
     /// 点击主题色样或自定义色盘。
-    Colorway(themes::ColorwayAction),
-    ThemePicker(themes::PickerPart),
+    Colorway(bool, themes::ColorwayAction),
     /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
     /// 「工作区」列表：重命名内置工作区。
@@ -184,7 +183,6 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
-    pub(crate) colorways: themes::ColorwayStrip,
     /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
@@ -250,8 +248,7 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 主题与排版页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
-    pub(crate) colorways: Option<themes::ColorwayParts>,
-    pub(crate) color_panel: Option<themes::ColorPanel>,
+    pub(crate) colorways: [Option<themes::ColorwayParts>; 2],
     /// 主题与排版页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
     /// 动效分组的恢复默认按钮。
@@ -342,7 +339,6 @@ impl SettingsLayout {
             scroll,
             offset: _,
             theme_mixer_active,
-            colorways: strip,
             sync_folders: sync_items,
             font_subpage,
             font_subpage_title,
@@ -432,8 +428,7 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
-        let mut color_panel = None;
-        let mut colorways = None;
+        let mut colorways = [None; 2];
         let mut typography_reset = None;
         let mut motion_reset = None;
         let mut status_bar_reset = None;
@@ -456,7 +451,11 @@ impl SettingsLayout {
         .flatten()
         .filter(|s| {
             (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                || (*s == Setting::SyncProfileForm && page == SettingsPage::Workspaces)
+                || (cfg!(all(
+                    not(target_arch = "wasm32"),
+                    feature = "experimental-modules"
+                )) && *s == Setting::SyncProfileForm
+                    && page == SettingsPage::Workspaces)
         });
         let subpage_title = if active_font_subpage.is_some() {
             font_subpage_title.map(str::to_owned)
@@ -590,21 +589,6 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                if matches!(setting, Setting::ThemeColor { .. }) {
-                    let control = control_rect(setting, row, editing, measure);
-                    if editing {
-                        color_panel = themes::ColorPanel::attached(body, control);
-                    }
-                    rows.push(SettingRow {
-                        setting,
-                        row,
-                        control,
-                        preview: None,
-                        prefer_preview_below: false,
-                    });
-                    y += row.h;
-                    continue;
-                }
                 if setting == Setting::StatusBarMode && !searching {
                     // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
                     row.h = 122.0;
@@ -635,7 +619,9 @@ impl SettingsLayout {
                     y += row.h;
                     continue;
                 }
-                if setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
+                if let Setting::ThemePalette { dark } = setting {
+                    let strip =
+                        modules.theme_colorways[dark as usize].expect("visible colorway row");
                     let parts =
                         strip.layout(row, measure(SettingsMeasure::UiText(setting.label())));
                     row.h = parts.row_height;
@@ -646,7 +632,7 @@ impl SettingsLayout {
                         prefer_preview_below: false,
                         control: parts.control,
                     });
-                    colorways = Some(parts);
+                    colorways[dark as usize] = Some(parts);
                     y += row.h;
                     continue;
                 }
@@ -723,7 +709,6 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
-            color_panel,
             colorways,
             typography_reset,
             motion_reset,
@@ -798,9 +783,6 @@ impl SettingsLayout {
             return sub.part_at(x, y);
         }
 
-        if let Some(part) = self.color_panel.and_then(|panel| panel.hit(x, y)) {
-            return Some(SettingsPart::ThemePicker(part));
-        }
         if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::MotionReset);
         }
@@ -850,8 +832,10 @@ impl SettingsLayout {
             return None;
         }
 
-        if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) {
-            return self.colorways?.at(x, y).map(SettingsPart::Colorway);
+        if let Setting::ThemePalette { dark } = row.setting {
+            return self.colorways[dark as usize]?
+                .at(x, y)
+                .map(|action| SettingsPart::Colorway(dark, action));
         }
         match row.setting.control() {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {

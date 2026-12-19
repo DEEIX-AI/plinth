@@ -194,6 +194,38 @@ impl App {
         self.track_tree_segment();
     }
 
+    /// 窗口重新获得焦点时同步指针位置与形态，防止跨窗切回后正文区停留在默认箭头。
+    pub(in crate::app) fn sync_cursor_on_focus(&mut self) {
+        self.pointer.cursor_icon_dirty = true;
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window.handle {
+            let zoom = self.zoom();
+            if self.under_cursor()
+                && let Some((raw_x, raw_y)) = crate::macos::mouse_location(window)
+            {
+                let (x, y) = (raw_x / zoom, raw_y / zoom);
+                if x >= 0.0 && y >= 0.0 && x < self.layout.window.w && y < self.layout.window.h {
+                    self.pointer.mouse = (x, y);
+                    self.pointer.cursor_inside = true;
+                } else {
+                    self.cursor_left();
+                    return;
+                }
+            } else {
+                self.cursor_left();
+                return;
+            }
+        }
+        if self.pointer.cursor_inside {
+            let (x, y) = self.pointer.mouse;
+            if !self.settings.open && self.overlays.form_dialog.is_none() {
+                let hover = self.hover_at(x, y);
+                self.set_hover(hover);
+            }
+            self.update_cursor_icon();
+        }
+    }
+
     /// `(x, y)` 是否位于编辑区右上角的卡片（冲突卡片、提示条）上。
     ///
     /// 卡片浮于文字之上，点击、右键和指针样式都不应作用于下方的文字。
@@ -249,8 +281,7 @@ impl App {
                 _ if matches!(self.pointer.drag, Drag::FontChain { .. }) => CursorIcon::Grabbing,
                 Some(SettingsPart::FontChainDrag(_)) => CursorIcon::Grab,
                 Some(SettingsPart::Field(s))
-                    if (matches!(s.control(), SettingControl::Font | SettingControl::Text)
-                        && !matches!(s, crate::layout::Setting::ThemeColor { .. }))
+                    if matches!(s.control(), SettingControl::Font | SettingControl::Text)
                         || s.stepper_editable()
                         || editing == Some(s) =>
                 {
@@ -280,14 +311,6 @@ impl App {
                 Some(SettingsPart::ThemeStudio(
                     crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
                 )) => CursorIcon::Default,
-                Some(SettingsPart::ThemePicker(part)) => {
-                    use crate::layout::settings::themes::PickerPart;
-                    match part {
-                        PickerPart::Plane | PickerPart::Hue => CursorIcon::Crosshair,
-                        PickerPart::Preset(_) | PickerPart::Reset => CursorIcon::Pointer,
-                        PickerPart::Body => CursorIcon::Default,
-                    }
-                }
                 Some(SettingsPart::PreviewBody) => CursorIcon::Default,
                 Some(SettingsPart::TypographyReset) => {
                     if self.typography_is_default() {
@@ -338,7 +361,7 @@ impl App {
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
-                    | SettingsPart::Colorway(_)
+                    | SettingsPart::Colorway(..)
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderRename(_)
@@ -414,13 +437,13 @@ impl App {
         ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
-            // 鼠标在文件树内但既不是跨目录目标也不是同目录排序时显示禁止图标；
-            // 在文件树之外松开则不移动，显示普通箭头。
-            if drag.target.is_none() && drag.reorder.is_none() && self.layout.tree.contains(x, y) {
-                CursorIcon::NotAllowed
+            if self.pointer.modifiers.alt_key() && drag.target.is_some() {
+                CursorIcon::Copy
             } else {
                 CursorIcon::Default
             }
+        } else if self.file_hover().is_some() {
+            CursorIcon::Default
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 plinth_editor::panes::Axis::Row => CursorIcon::ColResize,
@@ -532,8 +555,18 @@ impl App {
     fn set_cursor_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.cursor_icon {
             self.pointer.cursor_icon = icon;
+            self.pointer.cursor_icon_dirty = false;
 
             if let Some(window) = &self.window.handle {
+                window.set_cursor(icon);
+            }
+        } else if self.pointer.cursor_icon_dirty {
+            self.pointer.cursor_icon_dirty = false;
+
+            if let Some(window) = &self.window.handle {
+                #[cfg(target_os = "macos")]
+                crate::macos::invalidate_cursor_rects(window);
+                #[cfg(not(target_os = "macos"))]
                 window.set_cursor(icon);
             }
         }

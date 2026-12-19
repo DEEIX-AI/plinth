@@ -849,17 +849,25 @@ pub fn display_name(path: &Path) -> Cow<'_, str> {
 
 /// 返回用于显示的路径。
 ///
-/// 位于 `root` 之下时返回相对路径；位于用户主目录（环境变量 `HOME`）之下时返回 `~/…`；
-/// 其余情况返回完整路径。
+/// 位于 `root` 之下时返回相对路径；位于用户主目录（`HOME`，Windows 上兜底 `USERPROFILE`）
+/// 之下时返回 `~/…`；其余情况返回完整路径。
 pub fn display_path(path: &Path, root: Option<&Path>) -> String {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from);
+    display_path_with_home(path, root, home.as_deref())
+}
+
+fn display_path_with_home(path: &Path, root: Option<&Path>, home: Option<&Path>) -> String {
     if let Some(root) = root
         && let Ok(relative) = path.strip_prefix(root)
     {
         return relative.to_string_lossy().into_owned();
     }
 
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
-        && let Ok(relative) = path.strip_prefix(&home)
+    if let Some(home) = home
+        && let Ok(relative) = path.strip_prefix(home)
     {
         return format!("~/{}", relative.display());
     }

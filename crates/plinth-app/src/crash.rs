@@ -1,5 +1,5 @@
 //! 崩溃日志：发布版的 panic 直接中止进程，图形界面程序也没有可见的错误输出，因此把 panic 的
-//! 版本、线程、位置和信息追加写入状态目录下的 `crash.log`，反馈问题时可以附上。
+//! 版本、线程、位置和信息追加写入日志目录下的 `crash.log`，反馈问题时可以附上。
 //!
 //! 只写在本机，不上传。panic 信息可能含有路径或文字片段，发送给别人之前可以先查看。
 
@@ -19,7 +19,7 @@ const MAX_BYTES: u64 = 64 << 10;
 /// 一条 panic 信息最多保留的字符数（经验值）。
 const MAX_MESSAGE: usize = 2000;
 
-/// 安装 panic 钩子：先写日志，再执行原来的钩子；取不到状态目录时不做任何事。
+/// 安装 panic 钩子：先写日志，再执行原来的钩子；取不到日志目录时不做任何事。
 pub fn install() {
     let Some(path) = log_path() else {
         return;
@@ -31,9 +31,9 @@ pub fn install() {
     }));
 }
 
-/// 返回日志文件的路径，与状态文件在同一目录。
+/// 返回日志文件的路径，位于本机日志目录。
 fn log_path() -> Option<PathBuf> {
-    Some(plinth_config::state_path()?.parent()?.join("crash.log"))
+    Some(plinth_config::files::logs_dir()?.join("crash.log"))
 }
 
 /// 返回一次 panic 的日志内容。
@@ -77,12 +77,15 @@ fn entry(seconds: u64, thread: &str, location: &str, message: &str) -> String {
 /// 把 `text` 追加到 `path`；文件已超过 [`MAX_BYTES`] 时先把它改名为备份。
 fn append(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        plinth_config::files::ensure_private_dir(dir)?;
     }
     if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_BYTES) {
         std::fs::rename(path, path.with_extension("log.old"))?;
     }
-    std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
         .create(true)
         .append(true)
         .open(path)?

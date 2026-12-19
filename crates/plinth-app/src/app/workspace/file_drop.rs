@@ -1,7 +1,8 @@
 //! 处理从系统文件管理器等来源拖入窗口的文件和目录。
 //!
-//! 拖动经过窗口时标出松手后的落点：拖目录到笔记侧栏会切换工作区，普通文件树接收副本，落在终端上时输入转义
-//! 后的路径，落在其他位置（编辑区等）时打开。
+//! 拖动经过窗口时标出落点：文件树上标出目标目录及其已展开的子行，终端上标出终端面板，
+//! 编辑区上标出目标窗格或四条边拆分出的新窗格；目录拖入任意位置均经由 [`App::drop_folder`]
+//! 询问添加为附加目录、打开或复制。
 //!
 //! 系统只在拖入窗口、拖出窗口和松手时各通知一次（`HoveredFile`、`HoveredFileCancelled`、
 //! `DroppedFile`），拖动移动过程中既没有通知也没有鼠标移动事件。经过窗口期间按 [`POLL`] 的间隔
@@ -9,6 +10,8 @@
 
 use std::path::{Path, PathBuf};
 use web_time::{Duration, Instant};
+
+use plinth_i18n::t;
 
 use super::*;
 
@@ -20,18 +23,16 @@ const POLL: Duration = Duration::from_micros(16_667);
 /// 拖入窗口的文件或目录此刻松手时的落点。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropZone {
-    /// 文件树中的目录：文件复制进去。
+    /// 文件树中的目录：文件复制进去，目录询问添加为附加目录或复制进去。
     Tree(PathBuf),
-    /// 我的文档：打开这个目录并切换工作区，不复制。
-    NotebookSwitch,
-    /// 将图片嵌入当前正在编辑的 Markdown 笔记中。
+    /// 将图片嵌入目标窗格正在编辑的 Markdown 笔记中。
     EmbedImage,
-    /// 将非图片文件作为相对路径 Markdown 链接插入当前编辑中的笔记。
+    /// 将非图片文件作为相对路径 Markdown 链接插入目标窗格正在编辑的 Markdown 笔记中。
     InsertLink,
     /// 终端：输入转义过的路径。
     Terminal,
-    /// 其他位置：文件在编辑区打开，目录切换为工作区。落在编辑区里时记着落点所在的窗格，
-    /// 以及贴近的那条边（文件在那一侧拆出的新窗格里打开）。
+    /// 其他位置：文件在编辑区打开，目录询问添加为附加目录或打开。落在编辑区里时记着落点所在的
+    /// 窗格，以及贴近的那条边（文件在那一侧拆出的新窗格里打开）。
     Open(Option<PaneDrop>),
 }
 
@@ -45,24 +46,54 @@ pub struct PaneDrop {
 }
 
 impl App {
-    /// 当前是否可以将拖入的图片直接嵌入正在编辑的 Markdown 笔记。
-    fn can_embed_dropped_image(&self) -> bool {
-        self.editor.active().is_some_and(|doc| {
+    /// 读取此刻的修饰键状态：在 macOS 真机窗口上直接查询系统全局修饰键，确保外部拖入窗口
+    /// 尚未聚焦时也能实时响应 `⌘` / `⌥` / `Shift`。
+    pub(crate) fn live_modifiers(&self) -> winit::keyboard::ModifiersState {
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            return crate::macos::modifier_flags();
+        }
+        self.pointer.modifiers
+    }
+
+    /// 指定窗格（`None` 表示前台窗格）当前是否可以将拖入的图片或文件链接插入编辑中的 Markdown 笔记。
+    fn pane_can_embed_dropped_image(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
+        let doc = match pane {
+            Some(id) if id != self.editor.panes.focused => self
+                .editor
+                .panes
+                .others
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.active)
+                .and_then(|doc_id| self.editor.document(doc_id)),
+            _ => self.editor.active(),
+        };
+        doc.is_some_and(|doc| {
             doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
                 && doc.diff.is_none()
                 && doc.edits_text()
         })
     }
 
+    fn should_insert_dropped_file_link(&self) -> bool {
+        let mods = self.live_modifiers();
+        mods.alt_key()
+            || mods.shift_key()
+            || self.effective_drop_file_action() == plinth_config::DropFileAction::InsertLink
+    }
+
     /// 返回在 (`x`, `y`) 处松手时拖入的文件或目录的落点。
     ///
-    /// 文件树显示搜索面板或侧栏收起时，落在侧栏位置上也算打开。
+    /// 文件树显示搜索面板、平铺列表或侧栏收起时，落在侧栏位置上也算打开。
+    #[cfg(all(test, unix, feature = "experimental-modules"))]
     pub(in crate::app) fn drop_zone(&self, x: f32, y: f32) -> DropZone {
         if self.terminal_takes_drop(x, y) {
             return DropZone::Terminal;
         }
-        let on_tree =
-            self.panels.sidebar.view == SidebarView::Files && self.layout.sidebar.right() > 0.0;
+        let on_tree = self.panels.sidebar.view == SidebarView::Files
+            && !self.sidebar_flat_list()
+            && self.layout.sidebar.right() > 0.0;
         match on_tree.then(|| self.tree_dir_at(x, y)).flatten() {
             Some(dir) => DropZone::Tree(dir),
             None => DropZone::Open((self.pane_drop_at((x, y))).map(|(pane, edge)| PaneDrop {
@@ -72,38 +103,44 @@ impl App {
         }
     }
 
-    fn should_insert_dropped_file_link(&self) -> bool {
-        self.pointer.modifiers.alt_key()
-            || self.pointer.modifiers.shift_key()
-            || self.effective_drop_file_action() == plinth_config::DropFileAction::InsertLink
-    }
-
-    fn path_drop_zone(&self, x: f32, y: f32, directory: bool, image: bool) -> DropZone {
+    /// 根据待拖入的路径集合与窗口坐标 (`x`, `y`) 判定落点。
+    pub(in crate::app) fn path_drop_zone_for_paths(
+        &self,
+        paths: &[PathBuf],
+        x: f32,
+        y: f32,
+    ) -> DropZone {
         if self.terminal_takes_drop(x, y) {
             return DropZone::Terminal;
         }
-        if self.writing_workspace() {
-            if directory {
-                return DropZone::NotebookSwitch;
-            }
-            if self.can_embed_dropped_image() {
-                if image {
-                    return DropZone::EmbedImage;
-                }
-                if self.should_insert_dropped_file_link() {
-                    return DropZone::InsertLink;
-                }
-            }
+        let on_tree = self.panels.sidebar.view == SidebarView::Files
+            && !self.sidebar_flat_list()
+            && self.layout.sidebar.right() > 0.0;
+        if on_tree && let Some(dir) = self.tree_dir_at(x, y) {
+            return DropZone::Tree(dir);
+        }
+        let directory = paths.iter().any(plinth_backend::fs::is_dir);
+        if directory {
             return DropZone::Open(None);
         }
-        let zone = self.drop_zone(x, y);
-        if !directory
-            && self.can_embed_dropped_image()
-            && matches!(
-                zone,
-                DropZone::Open(Some(PaneDrop { edge: None, .. })) | DropZone::Open(None)
-            )
+        let hit = self.pane_drop_at((x, y));
+        let pane_drop = hit.map(|(pane, raw_edge)| PaneDrop {
+            pane: pane.id,
+            edge: if self.has_splittable_tab() {
+                raw_edge
+            } else {
+                None
+            },
+        });
+        let in_pane_body = hit.is_some_and(|(pane, _)| y >= pane.editor.y);
+        if in_pane_body
+            && pane_drop.is_none_or(|d| d.edge.is_none())
+            && self.pane_can_embed_dropped_image(pane_drop.map(|d| d.pane))
         {
+            let image = !paths.is_empty()
+                && paths.iter().all(|p| {
+                    plinth_backend::fs::is_file(p) && plinth_editor::paste::is_markdown_image(p)
+                });
             if image {
                 return DropZone::EmbedImage;
             }
@@ -111,7 +148,7 @@ impl App {
                 return DropZone::InsertLink;
             }
         }
-        zone
+        DropZone::Open(pane_drop)
     }
 
     /// 拖动中的落点（见 [`DropZone`]），绘制时据此铺底色；没有拖动时为 `None`。
@@ -121,23 +158,22 @@ impl App {
 
     /// 文件或目录拖入了窗口（`HoveredFile`；同时拖动多项时每项触发一次）：开始跟踪落点。
     pub(in crate::app) fn hover_file(&mut self, path: &Path) {
-        self.panels.file_hover_directory |=
-            self.writing_workspace() && plinth_backend::fs::is_dir(path);
-        self.panels.file_hover_image |=
-            plinth_backend::fs::is_file(path) && plinth_editor::paste::is_markdown_image(path);
         self.panes.dropped_into = None;
-        // 从 Plinth 拖出的文件不放回 Plinth 的窗口，不标出落点。
+        // 从 Plinth 拖出的文件不放回 Plinth 的窗口，不标出落点也不记入悬停路径。
         #[cfg(target_os = "macos")]
         if crate::macos::dragging_out() {
             return;
+        }
+        let owned = path.to_path_buf();
+        if !self.panels.file_hover_paths.contains(&owned) {
+            self.panels.file_hover_paths.push(owned);
         }
         self.update_file_hover();
     }
 
     /// 拖出了窗口或松了手：不再标出落点。
     pub(in crate::app) fn end_file_hover(&mut self) {
-        self.panels.file_hover_directory = false;
-        self.panels.file_hover_image = false;
+        self.panels.file_hover_paths.clear();
         if self.panels.file_hover.take().is_some() {
             self.request_redraw();
         }
@@ -152,14 +188,9 @@ impl App {
     }
 
     /// 按鼠标当前位置重新计算落点，落点变化时才请求重绘。
-    fn update_file_hover(&mut self) {
+    pub(in crate::app) fn update_file_hover(&mut self) {
         let (x, y) = self.drop_point();
-        let zone = Some(self.path_drop_zone(
-            x,
-            y,
-            self.panels.file_hover_directory,
-            self.panels.file_hover_image,
-        ));
+        let zone = Some(self.path_drop_zone_for_paths(&self.panels.file_hover_paths, x, y));
         if zone != self.panels.file_hover {
             self.panels.file_hover = zone;
             self.request_redraw();
@@ -186,6 +217,11 @@ impl App {
 
     /// 处理拖进窗口松手的文件或目录 `path`，规则见 [`Self::drop_file_at`]。
     pub(in crate::app) fn drop_file(&mut self, path: &Path) {
+        #[cfg(target_os = "macos")]
+        if crate::macos::dragging_out() {
+            self.end_file_hover();
+            return;
+        }
         let (x, y) = self.drop_point();
         self.drop_file_at(path, x, y);
     }
@@ -204,7 +240,6 @@ impl App {
     /// 配置为「每次询问」且向 Markdown 正文拖入普通文件时，弹窗让用户选择插入相对链接或打开文件。
     fn ask_drop_file_action(&mut self, path: &Path) {
         use crate::app::lifecycle::alert::AlertButton;
-        use plinth_i18n::t;
 
         let name = plinth_editor::display_name(path);
         let message = t!("workspace-drop-file-ask", name = name.as_ref());
@@ -243,28 +278,39 @@ impl App {
         }
     }
 
-    /// 处理在 (`x`, `y`) 处放下的外部文件或目录 `path`，按 [`Self::drop_zone`] 的结果选择处理方式。
+    /// 处理在 (`x`, `y`) 处放下的外部文件或目录 `path`，按 [`Self::path_drop_zone_for_paths`] 执行对应动作。
     ///
     /// 可以加为附加目录的目录先按设置询问或添加（见 [`App::drop_folder`]）。
     pub(in crate::app) fn drop_file_at(&mut self, path: &Path, x: f32, y: f32) {
         self.clear_markdown_trigger();
         self.end_file_hover();
         let is_dir = plinth_backend::fs::is_dir(path);
+        // 同一批外部多文件放下时，后续文件统一在首个文件落下的窗格中新建标签，避免拆分后坐标变化或原地覆盖。
+        if !is_dir
+            && plinth_backend::fs::is_file(path)
+            && let Some(into) = self.panes.dropped_into.filter(|&p| self.has_pane(p))
+        {
+            self.focus_pane(into);
+            self.open_file_with(path, false, true);
+            self.preview_dropped_markdown();
+            self.note_opened_file(path);
+            return;
+        }
         let is_image = !is_dir
             && plinth_backend::fs::is_file(path)
             && plinth_editor::paste::is_markdown_image(path);
-        let into = match self.path_drop_zone(x, y, self.writing_workspace() && is_dir, is_image) {
-            DropZone::NotebookSwitch => {
-                self.open_folder(path);
-                return;
-            }
-            DropZone::EmbedImage | DropZone::InsertLink => {
-                self.insert_dropped_file_link(path);
-                return;
-            }
+        let zone = self.path_drop_zone_for_paths(&[path.to_path_buf()], x, y);
+        let into = match zone {
             DropZone::Tree(dir) => Some(dir),
             DropZone::Terminal => {
                 self.drop_path_on_terminal(path);
+                return;
+            }
+            DropZone::EmbedImage | DropZone::InsertLink => {
+                if let Some((pane, _)) = self.pane_drop_at((x, y)) {
+                    self.focus_pane(pane.id);
+                }
+                self.insert_dropped_file_link(path);
                 return;
             }
             DropZone::Open(Some(PaneDrop {
@@ -283,7 +329,7 @@ impl App {
                     && !is_image
                     && plinth_backend::fs::is_file(path)
                     && drop.is_none_or(|d| d.edge.is_none())
-                    && self.can_embed_dropped_image()
+                    && self.pane_can_embed_dropped_image(drop.map(|d| d.pane))
                     && self.effective_drop_file_action() == plinth_config::DropFileAction::Ask
                 {
                     self.ask_drop_file_action(path);
@@ -307,8 +353,9 @@ impl App {
                     plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
                 if self
                     .editor
-                    .root()
-                    .is_none_or(|root| !canon.starts_with(root))
+                    .workspace
+                    .as_ref()
+                    .is_none_or(|ws| ws.folder_of(&canon).is_none())
                     && let Some(ws_root) = self.state.recorded_workspace_for(path)
                 {
                     if let Some(key) = self.link.shared.window_with(&ws_root, self.link.key) {
@@ -330,33 +377,38 @@ impl App {
                 }
             }
             self.open_path(path);
-            if self.writing_workspace() {
-                self.when_loaded(|app| {
-                    if app.editor.active().is_some_and(|doc| {
-                        doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                            && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                    }) {
-                        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                    }
-                });
-            }
+            self.preview_dropped_markdown();
             self.note_opened_file(path);
+            if !is_dir {
+                self.panes.dropped_into = Some(self.editor.panes.focused);
+            }
             if self.editor.workspace.is_none() && self.panels.sidebar.visible {
                 self.set_sidebar(false);
             }
             return;
         };
         // 文件树里的路径是规范化的（例如 `/private/var` 而不是 `/var`），比较之前先规范化。
-        let path = &plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-
+        let canon = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canon_dir = plinth_config::files::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if self.is_folder(&canon) && canon_dir.starts_with(&canon) && canon_dir != canon {
+            self.notify(
+                NoticeKind::Error,
+                t!(
+                    "workspace-tree-move-failed",
+                    name = plinth_editor::display_name(&canon),
+                    error = t!("workspace-tree-move-into-itself")
+                ),
+            );
+            return;
+        }
         let Some(ws) = self.editor.workspace.as_mut() else {
             return;
         };
-        if path.parent() != Some(dir.as_path()) {
-            self.copy_entries_into(vec![path.to_path_buf()], dir);
+        if canon.parent() != Some(canon_dir.as_path()) && canon != canon_dir {
+            self.copy_entries_into(vec![canon], dir);
             return;
         }
-        ws.reveal(path);
+        ws.reveal(&canon);
         self.panels.tree.motion = None;
         self.focus = Focus::Tree;
         if let Some(index) = ws.selected {

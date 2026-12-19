@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
 
+mod workspace;
+pub(crate) use workspace::dispatch;
+
 /// 命令行上要打开的一项目录或文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {

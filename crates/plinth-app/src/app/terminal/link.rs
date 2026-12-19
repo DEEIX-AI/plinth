@@ -46,9 +46,32 @@ pub(crate) struct TermLink {
 
 /// `file://主机/路径` 里的路径。
 fn file_url(url: &str) -> Option<PathBuf> {
-    let rest = url.strip_prefix("file://")?;
+    file_url_for_platform(url, cfg!(windows))
+}
+
+fn file_url_for_platform(url: &str, windows: bool) -> Option<PathBuf> {
+    let rest = url
+        .get(..7)
+        .filter(|head| head.eq_ignore_ascii_case("file://"))
+        .map(|_| &url[7..])?;
     let path = &rest[rest.find('/')?..];
-    Some(PathBuf::from(plinth_core::percent::decode_lossy(path)))
+    let decoded = plinth_core::percent::decode_lossy(path);
+    let normalized = if windows {
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+            && (bytes.len() == 3 || matches!(bytes[3], b'/' | b'\\'))
+        {
+            &decoded[1..]
+        } else {
+            &decoded
+        }
+    } else {
+        &decoded
+    };
+    Some(PathBuf::from(normalized))
 }
 
 /// 向前、向后各查看的折行数上限：128 行在 80 列时约 1 万个字符，超过常见网址的长度上限；
@@ -215,5 +238,26 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_url_strips_windows_drive_leading_slash_and_keeps_unix_root() {
+        assert_eq!(
+            file_url_for_platform("file:///C:/Users/Alice/My%20Notes/doc.md", true),
+            Some(PathBuf::from("C:/Users/Alice/My Notes/doc.md"))
+        );
+        assert_eq!(
+            file_url_for_platform("FILE://localhost/D:/work/a.md", true),
+            Some(PathBuf::from("D:/work/a.md"))
+        );
+        assert_eq!(
+            file_url_for_platform("file:///Users/alice/My%20Notes/doc.md", false),
+            Some(PathBuf::from("/Users/alice/My Notes/doc.md"))
+        );
     }
 }

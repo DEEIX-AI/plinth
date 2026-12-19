@@ -546,3 +546,168 @@ fn text_direction_rtl_and_ltr_control_alignment_indent_and_block_mirroring() {
         },
     );
 }
+
+#[test]
+fn table_inline_code_wrap_does_not_leave_orphan_background_strip() {
+    let md = "\
+| 语法 | 示例 | 说明 |
+| :--- | :--- | :--- |
+| 折叠块（Details） | `<details><summary>点击展开</summary>内容</details>` | 支持折叠详情 |
+| 行前带字 | 示例 `<details><summary>折叠块标题</summary></details>` | 不留孤立灰条 |
+| 前导空格 | 示例 `  <details><summary>前导空格折行</summary></details>` | 不切出空白行 |
+";
+    let code_bg = Colors::new(TEXT, Color::hex(0x808080), Color::hex(0x3574f0), false).code_inline;
+
+    for width in (220..=720).step_by(20) {
+        let blocks = lay(md, width as f32);
+        let out = &blocks[0].0;
+        let code_fills: Vec<_> = out
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Fill {
+                    rect,
+                    color,
+                    radius,
+                } if *color == code_bg && *radius > 0.0 && rect.h > 4.0 => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !code_fills.is_empty(),
+            "expected inline code backgrounds at width={width}"
+        );
+
+        let text_items: Vec<_> = out
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    x,
+                    baseline,
+                    text,
+                    size,
+                    ..
+                } if !text.trim().is_empty() => Some((*x, *baseline, *size, text.as_ref())),
+                _ => None,
+            })
+            .collect();
+
+        for fill in code_fills {
+            let has_code_text = text_items.iter().any(|&(tx, baseline, size, _)| {
+                let vertically_inside = baseline >= fill.y && baseline - size <= fill.bottom();
+                let horizontally_inside = tx >= fill.x - 1.0 && tx < fill.right() - 1.0;
+                vertically_inside && horizontally_inside
+            });
+            assert!(
+                has_code_text,
+                "orphan inline code background strip without text at width={width}: fill={fill:?}"
+            );
+        }
+    }
+
+    // 带前导空格的行内代码在窄容器折行时，不应在正文与代码之间切出一条空白行。
+    let blocks = lay("示例 `  super_long_identifier_without_spaces`", 140.0);
+    let mut baselines: Vec<f32> = blocks[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { baseline, text, .. } if !text.trim().is_empty() => Some(*baseline),
+            _ => None,
+        })
+        .collect();
+    baselines.sort_by(f32::total_cmp);
+    baselines.dedup_by(|a, b| (*a - *b).abs() <= 1.0);
+    assert!(
+        baselines.len() >= 2,
+        "expected wrapped lines for narrow leading-space code"
+    );
+    let step = baselines[1] - baselines[0];
+    for pair in baselines.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(
+            gap <= step * 1.5,
+            "unexpected blank line gap={gap} (step={step}) in baselines={baselines:?}"
+        );
+    }
+}
+
+#[test]
+fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
+    let samples = [
+        (
+            "Windows 安装包支持 `.msi`、便携版（`.zip`）。另外支持 $x$、以及 $\\alpha + \\beta + \\gamma$、和参考（`.msi`）说明。",
+            false,
+        ),
+        (
+            "| 平台 | 产物 |\n| :--- | :--- |\n| Windows | `.msi`、便携版（`.zip`）。 |\n",
+            true,
+        ),
+    ];
+    let forbidden_start = ['、', '。', '，', '）', '」', '；', '：', '！', '？'];
+    let forbidden_end = ['（', '「', '【', '《'];
+
+    for (md, is_table) in samples {
+        for width in (96..=440).step_by(8) {
+            let blocks = lay(md, width as f32);
+            let out = &blocks[0].0;
+            type TextSpan<'a> = (f32, f32, &'a str);
+            let mut by_line: Vec<(i32, Vec<TextSpan<'_>>)> = Vec::new();
+            for item in &out.items {
+                if let Item::Text {
+                    x,
+                    baseline,
+                    text,
+                    span,
+                    ..
+                } = item
+                    && !text.is_empty()
+                {
+                    let advance = span
+                        .as_ref()
+                        .map_or(0.0, |s| s.advances.iter().sum::<f32>());
+                    let key = (baseline * 2.0).round() as i32;
+                    if let Some((_, spans)) =
+                        by_line.iter_mut().find(|(k, _)| (*k - key).abs() <= 2)
+                    {
+                        spans.push((*x, *x + advance, text.as_ref()));
+                    } else {
+                        by_line.push((key, vec![(*x, *x + advance, text.as_ref())]));
+                    }
+                }
+            }
+            for (_, mut spans) in by_line {
+                spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut chunks: Vec<String> = Vec::new();
+                let mut prev_right: Option<f32> = None;
+                for (x, right, s) in spans {
+                    // 仅表格按单元格间距拆分同行多列；段落整行拼为一条，避免宽公式无 span 宽度时误拆。
+                    let new_chunk = chunks.is_empty()
+                        || (is_table && prev_right.is_some_and(|pr| x - pr > 20.0));
+                    if new_chunk {
+                        chunks.push(s.to_owned());
+                    } else if let Some(last) = chunks.last_mut() {
+                        last.push_str(s);
+                    }
+                    prev_right = Some(right);
+                }
+                for line in chunks {
+                    let trimmed = line.trim();
+                    if let Some(first) = trimmed.chars().next() {
+                        assert!(
+                            !forbidden_start.contains(&first),
+                            "line starts with forbidden CJK punctuation '{first}' at width={width}: line={trimmed:?} (md={md:?})"
+                        );
+                    }
+                    if let Some(last) = trimmed.chars().last() {
+                        assert!(
+                            !forbidden_end.contains(&last),
+                            "line ends with forbidden CJK opening punctuation '{last}' at width={width}: line={trimmed:?} (md={md:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

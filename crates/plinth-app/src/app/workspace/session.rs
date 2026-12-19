@@ -198,9 +198,7 @@ impl App {
         }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
-        self.disk.solo = !self.notebook_sidebar()
-            && alone
-            && session.as_ref().is_some_and(|s| !s.folders.is_empty());
+        self.disk.solo = alone && session.as_ref().is_some_and(|s| !s.folders.is_empty());
         if !self.disk.solo {
             self.restore_group(session.as_ref());
         }
@@ -257,8 +255,10 @@ impl App {
     /// 侧栏停在原来的视图上（在「搜索」里换目录还在「搜索」，查的内容不变、在新目录里重新搜），
     /// 不跳回文件树；新目录不是 Git 仓库时「提交」视图没有了，由 `git_folder_changed` 回到文件树。
     pub(super) fn folder_opened(&mut self) {
+        // 目录已成功打开。必须先切换窗口模式，侧栏布局和会话恢复才能识别这个工作区。
+        self.leave_standalone_doc();
         self.reset_folder_views();
-        self.refresh_project_attribution();
+        self.refresh_project_markdown();
         self.watch_folder();
         self.set_sidebar(true);
         if self.panels.sidebar.view == SidebarView::Search
@@ -299,7 +299,7 @@ impl App {
             self.close_documents(&placeholder_tabs);
         }
         self.editor.workspace = None;
-        self.refresh_project_attribution();
+        self.refresh_project_markdown();
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
         self.reset_folder_views();
@@ -345,7 +345,6 @@ impl App {
         self.invalidate_flat_notes();
         self.history.closed.clear();
         self.jumps.navigation.clear();
-        self.jumps.paths = Default::default();
     }
 
     /// 把当前目录移到最近列表的最前面并立即写入状态文件，避免进程异常中止后丢失。

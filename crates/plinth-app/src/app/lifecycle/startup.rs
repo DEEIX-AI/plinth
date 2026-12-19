@@ -112,9 +112,12 @@ impl App {
                 drag: Drag::None,
                 last_click: None,
                 title_click: None,
+                header_hit: None,
+                hover_tools: None,
                 close_pressed: None,
                 control_pressed: None,
                 cursor_icon: CursorIcon::Default,
+                cursor_icon_dirty: false,
                 drag_scrolled_at: None,
                 cursor_inside: false,
                 modality: crate::ui::InputModality::Mouse,
@@ -176,8 +179,7 @@ impl App {
                     ..Default::default()
                 },
                 file_hover: None,
-                file_hover_directory: false,
-                file_hover_image: false,
+                file_hover_paths: Vec::new(),
                 project_image_folder: None,
                 project_markdown: Default::default(),
                 name_input: None,
@@ -198,7 +200,6 @@ impl App {
             },
             jumps: crate::app::editor::Jumps {
                 navigation: Default::default(),
-                paths: Default::default(),
             },
             overlays: crate::app::input::Overlays {
                 form_dialog: None,
@@ -218,7 +219,6 @@ impl App {
                 prompt_kind: PromptKind::GoTo,
             },
             word_highlights: Vec::new(),
-            attribution: Default::default(),
             source_spell: Default::default(),
             #[cfg(test)]
             last_print_pdf: None,
@@ -252,7 +252,8 @@ impl App {
             auto_save_watch: Default::default(),
             notice: Default::default(),
             frame: crate::app::lifecycle::FrameState {
-                system_icons: crate::app::file_icons::SystemIcons::new(proxy.as_ref()),
+                #[cfg(target_os = "macos")]
+                system_icons: crate::app::file_icons::SystemIcons::new(),
                 renderer: None,
                 next_frame: None,
                 #[cfg(any(target_os = "macos", windows))]
@@ -287,13 +288,9 @@ impl App {
             },
             tasks: Default::default(),
         };
-        app.refresh_project_attribution();
+        app.refresh_project_markdown();
         if app.extensions_enabled() {
             app.sync_extensions();
-        }
-        let ids: Vec<DocumentId> = app.editor.documents.iter().map(|d| d.id).collect();
-        for id in ids {
-            app.load_document_attribution(id);
         }
         app
     }
@@ -377,6 +374,7 @@ impl App {
             let found = proxy.clone();
             let state = proxy.clone();
             let tick = proxy.clone();
+            let manual = proxy.clone();
             crate::macos::start_updates(
                 move |version| {
                     let _ = found.send_event(UserEvent::UpdateFound(version));
@@ -386,6 +384,9 @@ impl App {
                 },
                 move || {
                     let _ = tick.send_event(UserEvent::UpdateTick);
+                },
+                move |version| {
+                    let _ = manual.send_event(UserEvent::ManualUpdatePrompt(version));
                 },
             );
 

@@ -257,7 +257,7 @@ pub fn enter<'a>(
     before: &str,
     after: &str,
     next: NextLine,
-    above: impl Iterator<Item = &'a str>,
+    mut above: impl Iterator<Item = &'a str>,
 ) -> (Edit, &'static str) {
     let p = parse(before);
     let empty = p.rest.trim().is_empty() && after.trim().is_empty();
@@ -316,6 +316,10 @@ pub fn enter<'a>(
         }
         // 空行上：只多一行。
         None if empty => Edit::insert("\n".to_owned()),
+        // 非空行行首且上方已有空行：只多一个换行（M-1.11）。
+        None if before.trim().is_empty() && above.next().is_some_and(|l| l.trim().is_empty()) => {
+            Edit::insert("\n".to_owned())
+        }
         // 段落、标题：另起一段。光标在行尾、下一行仍属于同一段时，把这一行和下一行之间的换行
         // 也替换掉，下一行成为新的一段，光标落在它的开头。
         None => {

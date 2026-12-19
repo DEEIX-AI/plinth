@@ -3,7 +3,6 @@
 use super::*;
 
 mod about;
-pub(crate) mod agent;
 mod catalog;
 mod controls;
 pub(crate) mod extensions;
@@ -28,7 +27,9 @@ pub use catalog::{
     font_size_option_parts, letter_spacing_label, letter_spacing_option_parts, line_height_label,
     line_height_option_parts, paragraph_spacing_label, paragraph_spacing_option_parts,
 };
-pub(crate) use catalog::{OPEN_FOLDER_OPTIONS, language_label, open_folder_label};
+pub(crate) use catalog::{
+    OPEN_FOLDER_OPTIONS, drop_folder_label, language_label, open_folder_label,
+};
 pub use controls::*;
 pub use fonts::{FontPanel, FontSubpageLayout};
 #[cfg(not(target_arch = "wasm32"))]

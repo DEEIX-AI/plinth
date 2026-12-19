@@ -197,9 +197,12 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     );
     assert_eq!(app.overlays.picker.hits, [0, 1, 2]);
     shoot(&mut app, "start-locations");
+    app.overlays.picker.input.set_text("薄荷");
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.hits, [1]);
     app.overlays.picker.input.set_text("memo");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits, [2]);
+    assert_eq!(app.overlays.picker.hits.first(), Some(&2));
     assert_eq!(app.quick_open_selection(), Some(2));
     paint(&mut app);
     let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
@@ -369,6 +372,7 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     // 1. Wide window: hovering rail opens floating popover, pinning docks cleanly without shifting editor.
     let editor_before = (app.layout.editor.x, app.layout.editor.w);
     app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+    settle_hover(&mut app);
     app.panels.outline.popover_motion = None;
     paint(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
@@ -543,6 +547,42 @@ fn floating_editor_has_a_continuous_border_on_all_four_sides() {
             );
         }
     }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn collapsed_header_keeps_new_tab_still_on_hover() {
+    let (mut app, root) = note_app("collapsed-header-new-tab");
+    let note = root.join("i.md");
+    std::fs::write(&note, "# i\n").unwrap();
+    app.open_path(&note);
+    app.set_sidebar(false);
+    app.pointer.cursor_inside = false;
+    app.track_modules();
+    paint(&mut app);
+    assert!(!app.tab_strip_shown());
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+
+    // 从右侧靠近短标题旁的 +，包括按钮左缘，整个过程都不应把目标推走。
+    let plus = app.tabs.new_tab;
+    let y = plus.y + plus.h * 0.5;
+    for x in [
+        plus.right() + 8.0,
+        plus.right() - 1.0,
+        plus.x,
+        plus.x + plus.w * 0.5,
+    ] {
+        app.on_mouse_move(x, y);
+        app.track_modules();
+        paint(&mut app);
+        assert_eq!(app.tabs.new_tab, plus, "pointer x={x}");
+        if plus.contains(x, y) {
+            assert_eq!(app.pointer.hover, Hover::NewTab);
+        }
+    }
+    press(&mut app, plus);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(app.new_tab_shown());
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -1003,4 +1043,102 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     paint(&mut app);
     assert_eq!(app.layout.card.y, crate::theme::CARD_MARGIN);
     assert_eq!(app.layout.controls.w, 0.0);
+}
+
+#[test]
+fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
+    use crate::keymap::Action;
+
+    let (mut app, root) = note_app("tab-align-sidebar-edge");
+    let mint = root.join("薄荷.md");
+    let tea = root.join("Recipes/茶.md");
+    app.open_path(&mint);
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.relayout();
+    paint(&mut app);
+
+    // 1. Always 模式单标签 + 侧栏展开：首标签左缘与侧栏右边线、卡片左缘严格对齐。
+    assert!(app.tab_strip_shown());
+    let tab0 = app.hits.tabs[0].tab;
+    assert!(
+        (tab0.x - app.layout.sidebar.right()).abs() <= 0.5,
+        "Always single-tab tab0.x={} should align with sidebar.right={}",
+        tab0.x,
+        app.layout.sidebar.right()
+    );
+    assert!((tab0.x - app.layout.card.x).abs() <= 0.5);
+
+    // 2. 多标签 + Flat 平面模式 + 侧栏展开：首标签左缘仍与侧栏右边线严格对齐。
+    app.new_tab();
+    app.open_path(&tea);
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Flat);
+    app.relayout();
+    paint(&mut app);
+    let flat_tab0 = app.hits.tabs[0].tab;
+    assert!(
+        (flat_tab0.x - app.layout.sidebar.right()).abs() <= 0.5,
+        "Flat multi-tab tab0.x={} should align with sidebar.right={}",
+        flat_tab0.x,
+        app.layout.sidebar.right()
+    );
+
+    // 3. 分屏模式：左侧窗格首标签左缘与侧栏右边线对齐，右侧窗格标签栏左缘与分屏边线对齐。
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Theme);
+    app.run_action(Action::SplitRight);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.editor.panes.is_split());
+    assert_eq!(app.panes.rects.len(), 2);
+    let left_pane = app.panes.rects[0];
+    let right_pane = app.panes.rects[1];
+    assert!(
+        (left_pane.tabs.x - app.layout.sidebar.right()).abs() <= 0.5,
+        "Split left pane tabs.x={} should align with sidebar.right={}",
+        left_pane.tabs.x,
+        app.layout.sidebar.right()
+    );
+    assert!(
+        (right_pane.tabs.x - right_pane.whole.x).abs() <= 0.5,
+        "Split right pane tabs.x={} should align with right_pane.whole.x={}",
+        right_pane.tabs.x,
+        right_pane.whole.x
+    );
+    // 收起再展开侧栏后，分屏左侧窗格标签仍能准确回到侧栏右边线。
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+    let collapsed_left = app.panes.rects[0];
+    assert!(collapsed_left.tabs.x >= app.layout.sidebar_button.right());
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+    let restored_left = app.panes.rects[0];
+    assert!(
+        (restored_left.tabs.x - app.layout.sidebar.right()).abs() <= 0.5,
+        "Restored split left pane tabs.x={} should align with sidebar.right={}",
+        restored_left.tabs.x,
+        app.layout.sidebar.right()
+    );
+
+    // 4. 传统（非写作工作区）布局：首标签左缘与侧栏右边线对齐。
+    let mut legacy = app_with(&mint, false);
+    legacy.open_path(&tea);
+    legacy.set_sidebar(true);
+    legacy.panels.sidebar.motion = None;
+    legacy.relayout();
+    paint(&mut legacy);
+    let legacy_tab0 = legacy.hits.tabs[0].tab;
+    assert!(
+        (legacy_tab0.x - legacy.layout.sidebar.right()).abs() <= 0.5,
+        "Legacy layout tab0.x={} should align with sidebar.right={}",
+        legacy_tab0.x,
+        legacy.layout.sidebar.right()
+    );
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

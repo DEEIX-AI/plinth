@@ -3,7 +3,9 @@
 [简体中文](privacy.zh-CN.md)
 
 Plinth opens your existing folders. Your notes remain ordinary Markdown files on disk. The app also
-keeps settings, recent files, recovery copies and crash logs locally.
+keeps settings, recent files, recovery copies and crash logs locally. Plinth includes no built-in telemetry,
+usage analytics, or automatic crash reporting; diagnostic details are only shared when you choose to
+include them in a feedback report.
 
 ## When Plinth connects to the network
 
@@ -12,9 +14,22 @@ keeps settings, recent files, recovery copies and crash logs locally.
 - Opening an external link, importing an article, or choosing a remote Git or SSH operation can contact the relevant service. In-app release notes are bundled with the app and can be read offline.
 
 Merge these keys into your existing `config.json` so your other settings are preserved. Its usual
-location is `~/Library/Application Support/plinth` on macOS, `%APPDATA%\plinth` on Windows, or
-`~/.config/plinth` on Linux (`$XDG_CONFIG_HOME/plinth` if set). The Windows portable ZIP keeps it in
-the `data` folder beside the executable.
+location is `~/Library/Application Support/Plinth` on macOS, `%APPDATA%\Plinth` on Windows, or
+`~/.config/plinth` on Linux (`$XDG_CONFIG_HOME/plinth` if set). On a case-sensitive Mac, Plinth continues to use the old lowercase folder if it is the only one present.
+
+## Local storage
+
+| Platform | Recovery copies and local history | Image cache | Crash logs |
+| --- | --- | --- | --- |
+| macOS | `~/Library/Application Support/Plinth` | `~/Library/Caches/io.github.loosand.plinth` | `~/Library/Logs/Plinth` |
+| Windows | `%LOCALAPPDATA%\Plinth` | `%LOCALAPPDATA%\Plinth\Cache` | `%LOCALAPPDATA%\Plinth\Logs` |
+| Linux | `$XDG_STATE_HOME/plinth` | `$XDG_CACHE_HOME/plinth` | `$XDG_STATE_HOME/plinth/logs` |
+
+Linux defaults to `~/.local/state` and `~/.cache`. The Windows portable ZIP keeps these files beside the executable under `data`. New portable settings go in `data\config`. Existing flat installations keep their settings and recovery copies directly under `data`.
+
+On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/plinth/fonts` (by default `~/.local/share/plinth/fonts`). If only the older `$XDG_STATE_HOME/plinth/fonts` directory exists, Plinth continues to use it.
+
+Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [storage layout](specs/storage-spec.md) for directory overrides.
 
 ## Reporting a problem
 

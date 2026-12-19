@@ -7,8 +7,10 @@ use std::{
 };
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("plinth-plugin-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    thread_local! {
+        static STORAGE: tempfile::TempDir = tempfile::tempdir().unwrap();
+    }
+    let dir = STORAGE.with(|root| root.path().join(name));
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -383,7 +385,6 @@ fn settings_inputs_and_flags_are_typed_and_persist_selectively() {
     assert_eq!(level.get(&restored), level.get(&v));
     assert_eq!(more.get(&restored), more.get(&v));
     assert!(text.get(&restored).is_none());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -414,7 +415,6 @@ fn interface_resolves_only_own_commands_and_dialogs() {
             .any(|i| matches!(i.place, Place::Button(..)) && i.target == Target::Dialog(0))
     );
     assert!(items.iter().any(|i| i.target == Target::Settings));
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

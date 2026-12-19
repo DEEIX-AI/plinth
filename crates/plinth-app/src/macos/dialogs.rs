@@ -19,12 +19,14 @@ pub enum Panel<'a> {
         /// 允许选择的文件扩展名列表；`None` 表示不限。
         extensions: Option<&'a [&'a str]>,
     },
-    /// 保存：默认文件名和起始目录。
+    /// 保存：默认文件名、起始目录和可选说明提示。
     Save {
         /// 默认文件名。
         name: &'a str,
         /// 起始目录。
         dir: Option<&'a Path>,
+        /// 显示在保存面板顶部的说明文字（如 PDF 光栅渲染提示）。
+        message: Option<&'a str>,
     },
 }
 
@@ -93,12 +95,15 @@ pub fn show_panel(
                     let () = msg_send![&*object, setPrompt: &*prompt];
                 }
             }
-            Panel::Save { name, dir } => {
+            Panel::Save { name, dir, message } => {
                 if let Some(prompt) = ns_string(plinth_i18n::t!("common-save")) {
                     let () = msg_send![&*object, setPrompt: &*prompt];
                 }
                 if let Some(label) = ns_string(plinth_i18n::t!("common-save-as-label")) {
                     let () = msg_send![&*object, setNameFieldLabel: &*label];
+                }
+                if let Some(message) = message.and_then(ns_string) {
+                    let () = msg_send![&*object, setMessage: &*message];
                 }
                 if let Some(name) = ns_string(name) {
                     let () = msg_send![&*object, setNameFieldStringValue: &*name];

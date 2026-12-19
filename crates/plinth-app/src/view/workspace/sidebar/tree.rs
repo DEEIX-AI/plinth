@@ -45,7 +45,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
 
     let rows = ws.rows();
     let layout = app.tree_rows();
-    let row_height = layout.height;
     app.panels.tree.scroll = layout.view.metrics().offset;
 
     // 目录为空时居中显示一句提示，说明新建文件的方式，与搜索、提交视图的空列表相同；
@@ -73,15 +72,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         .filter(|m| m.parent < rows.len());
     let removed: &[Entry] = motion.map_or(&[], |m| m.removed.as_slice());
     let reveal = motion.map_or(1.0, TreeMotion::reveal);
-    let animate_drag = app.motion_on(plinth_config::Motion::Reorder);
-    app.panels.tree.drag_fx.step(
-        app.panels.tree.drag.as_ref(),
-        Some(ws),
-        tree,
-        layout.view.visual_offset(),
-        row_height,
-        animate_drag,
-    );
 
     // 返回按展开后的行序数的第 `v` 行对应的条目，以及该条目在文件树数据中的行号；正在收起的子行
     // 已不在文件树数据中，行号为 `None`。
@@ -96,13 +86,10 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 收起的子行，因此 `removed` 总是空的。
     let target = match app.file_hover() {
         Some(DropZone::Tree(dir)) => Some(dir),
-        _ => app
-            .tree_dragging()
-            .filter(|d| d.reorder.is_none())
-            .and_then(|d| d.target.as_ref()),
+        _ => app.tree_dragging().and_then(|d| d.target.as_ref()),
     };
     if let Some(dir) = target.filter(|_| removed.is_empty()) {
-        let area = if *dir == ws.root {
+        let area = if *dir == ws.root && ws.extra_folders().is_empty() {
             Some(tree.inset(8.0, 2.0))
         } else {
             // 合并显示的一行上，放进哪一级就高亮哪一级（见 `draw_chain`），这里只铺最后一级的子项。
@@ -121,40 +108,19 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                     Some(Rect::new(
                         tree.x + 8.0,
                         top.y + 1.0,
-                        tree.w - 16.0,
-                        bottom - top.y - 2.0,
+                        (tree.w - 16.0).max(0.0),
+                        (bottom - top.y - 2.0).max(0.0),
                     ))
                 })
         };
-        if let Some(area) = area {
+        if let Some(area) = area.filter(|a| a.w > 0.0 && a.h > 0.0) {
             frame.rect_clipped(area, p.drop_target, RADIUS_ROW, tree);
-            let outline = icons::rounded_outline(
-                area.x + 0.75,
-                area.y + 0.75,
-                (area.w - 1.5).max(0.0),
-                (area.h - 1.5).max(0.0),
-                (RADIUS_ROW - 0.75).max(1.0),
-            );
-            frame.stroke(&outline, 1.5, p.accent.alpha(0.55), tree);
         }
     }
 
     let notebook = app.notebook_sidebar();
-    if let Some(slot) = app.panels.tree.drag_fx.slot_rect() {
-        let slot = slot.intersect(tree);
-        if slot.w > 0.0 && slot.h > 0.0 {
-            let radius = if notebook { 5.0 } else { RADIUS_ROW };
-            frame.rect_clipped(slot, crate::view::drag_slot_fill(p), radius, tree);
-        }
-    }
-    let active_file_path = notebook
-        .then(|| {
-            app.editor
-                .active()
-                .filter(|_| !app.tree_open_pending())
-                .and_then(|d| d.path.as_deref())
-        })
-        .flatten();
+    // 按下只准备拖动。文稿实际切换前，原行继续使用同一套选中样式。
+    let active_file_path = app.editor.active().and_then(|d| d.path.as_deref());
     if notebook {
         let mut active_slot = None;
         for v in layout.visible() {
@@ -165,20 +131,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 continue;
             };
             if active_file_path.is_some_and(|p| p == entry.path.as_path()) {
-                let hidden_by_drag = app.panels.tree.drag_fx.row_hidden(&entry.path)
-                    || app
-                        .panels
-                        .tree
-                        .drag_fx
-                        .drop_glide
-                        .as_ref()
-                        .is_some_and(|g| !g.into_folder && g.path == entry.path);
-                if !hidden_by_drag {
-                    let (mut row, row_clip) = layout.row(v);
-                    let content_y = layout.view.content_y(row.y);
-                    row.y += app.panels.tree.drag_fx.row_shift(&entry.path);
-                    active_slot = Some((content_y, row, row_clip));
-                }
+                let (row, row_clip) = layout.row(v);
+                let content_y = layout.view.content_y(row.y);
+                active_slot = Some((content_y, row, row_clip));
                 break;
             }
         }
@@ -210,10 +165,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let mut segments = Vec::new();
     let mut row_actions = Vec::new();
-    let mut gliding_row: Option<(Rect, f32, Option<usize>)> = None;
 
     for v in layout.visible() {
-        let (mut row, row_clip) = layout.row(v);
+        let (row, row_clip) = layout.row(v);
 
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
@@ -228,9 +182,6 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             continue;
         };
 
-        let dy = app.panels.tree.drag_fx.row_shift(&entry.path);
-        row.y += dy;
-
         if row.bottom() <= row_clip.y || row.y >= row_clip.bottom() {
             continue;
         }
@@ -242,51 +193,16 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             _ => 0.0,
         };
 
-        let is_drop_gliding = app
-            .panels
-            .tree
-            .drag_fx
-            .drop_glide
-            .as_ref()
-            .is_some_and(|g| !g.into_folder && g.path == entry.path);
-        if app.panels.tree.drag_fx.row_hidden(&entry.path) {
-            continue;
-        }
-        if is_drop_gliding {
-            gliding_row = Some((row, open, index));
-            continue;
-        }
-
-        let is_dragged_row = app.tree_dragging().is_some_and(|d| {
-            d.paths
-                .iter()
-                .any(|p| entry.path == *p || entry.path.starts_with(p))
-        });
-
         let parts = (row, row_clip, open);
-        if is_dragged_row {
-            frame.with_opacity(0.35, |frame| {
-                draw_tree_entry(
-                    app,
-                    frame,
-                    entry,
-                    index,
-                    parts,
-                    &mut segments,
-                    &mut row_actions,
-                );
-            });
-        } else {
-            draw_tree_entry(
-                app,
-                frame,
-                entry,
-                index,
-                parts,
-                &mut segments,
-                &mut row_actions,
-            );
-        }
+        draw_tree_entry(
+            app,
+            frame,
+            entry,
+            index,
+            parts,
+            &mut segments,
+            &mut row_actions,
+        );
         if let Some(status) = app.cloud_status(&entry.path) {
             let badge = cloud_badge_rect(tree, row);
             draw_cloud_badge(app, frame, status, badge, row_clip);
@@ -296,108 +212,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
-    let active_file_path = notebook
-        .then(|| {
-            app.editor
-                .active()
-                .filter(|_| !app.tree_open_pending())
-                .and_then(|d| d.path.as_deref())
-        })
-        .flatten();
-
-    if app.panels.tree.drag_fx.slot_rect().is_none()
-        && let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref())
-    {
-        let insert_row_idx =
-            crate::app::workspace::tree_drag_fx::reorder_insert_row_index(ws, reorder);
-        let line_y = layout
-            .row(insert_row_idx)
-            .0
-            .y
-            .clamp(tree.y + 1.5, (tree.bottom() - 1.5).max(tree.y + 1.5));
-        let depth = if reorder.parent_dir == ws.root {
-            0
-        } else {
-            ws.row_of(&reorder.parent_dir)
-                .map_or(0, |d| rows[d].depth + 1)
-        };
-        let line_x =
-            (tree.x + 12.0 + depth as f32 * TREE_INDENT).min((tree.right() - 24.0).max(tree.x));
-        let bar = Rect::new(
-            line_x,
-            line_y - 1.0,
-            (tree.right() - 10.0 - line_x).max(0.0),
-            2.0,
-        );
-        frame.rect_clipped(bar, p.accent, 1.0, tree);
-        let dot = Rect::new(line_x - 3.0, line_y - 3.0, 6.0, 6.0);
-        frame.rect_clipped(dot, p.accent, 3.0, tree);
-    }
-
     draw_sidebar_scroll_edges(app, frame, layout.view);
     draw_sticky(app, frame, rows, &mut segments, &mut row_actions);
-
-    if let Some((orig_row, open, index)) = gliding_row
-        && let Some(glide) = app.panels.tree.drag_fx.drop_glide.as_ref()
-        && let Some(entry) = index.and_then(|i| rows.get(i))
-    {
-        let (dx, dy) = (glide.dx.pos, glide.dy.pos);
-        let moved_row = Rect::new(orig_row.x + dx, orig_row.y + dy, orig_row.w, orig_row.h);
-        let lift = (dx.hypot(dy) / 24.0).clamp(0.0, 1.0);
-        if lift > 0.01 {
-            let card = Rect::new(
-                moved_row.x + 8.0,
-                moved_row.y + 1.0,
-                (moved_row.w - 16.0).max(24.0),
-                (moved_row.h - 2.0).max(16.0),
-            );
-            let radius = if notebook { 6.0 } else { RADIUS_ROW };
-            // 不透明底先盖住被滑过的邻行，颜色随归位从卡片白渐回侧栏底色；阴影与描边同步淡出。
-            let side_bg = crate::view::workspace_sidebar_bg(app);
-            let base = over(side_bg, crate::view::drag_card_bg(p).alpha(lift));
-            frame.rect_clipped(card, base, radius, tree);
-            frame.with_opacity(lift, |frame| {
-                crate::view::draw_elevated_drag_card(frame, p, card, radius, 14.0, 4.0, tree);
-            });
-        }
-        if notebook && active_file_path == Some(entry.path.as_path()) {
-            draw_active_row(app, frame, moved_row.inset(0.0, 1.0), tree);
-        }
-        draw_tree_entry(
-            app,
-            frame,
-            entry,
-            index,
-            (moved_row, tree, open),
-            &mut segments,
-            &mut row_actions,
-        );
-    } else if let Some(glide) = app
-        .panels
-        .tree
-        .drag_fx
-        .drop_glide
-        .as_ref()
-        .filter(|g| g.into_folder)
-        && let Some(dir_idx) = glide.fallback_dir.as_deref().and_then(|dir| ws.row_of(dir))
-    {
-        let (dx, dy) = (glide.dx.pos, glide.dy.pos);
-        let target_x = tree.x + 8.0;
-        let target_y = layout.row(dir_idx).0.y + 1.0;
-        let alpha = (dx.hypot(dy) / 36.0).clamp(0.0, 0.85);
-        if alpha > 0.02 {
-            let card = Rect::new(
-                target_x + dx,
-                target_y + dy,
-                glide.from_card.w,
-                glide.from_card.h,
-            );
-            let radius = if notebook { 6.0 } else { RADIUS_ROW };
-            frame.with_opacity(alpha, |frame| {
-                crate::view::draw_elevated_drag_card(frame, p, card, radius, 10.0, 2.5, tree);
-            });
-        }
-    }
     app.hits.tree_segments = segments;
     app.hits.tree_row_actions = row_actions;
     app.panels.tree.labels.end_frame();
@@ -439,7 +255,7 @@ fn draw_tree_entry(
     let show_actions = notebook
         && hovered
         && entry.kind == EntryKind::Dir
-        && index.is_some()
+        && index.is_some_and(|row| app.folder_actions_visible(row))
         && app.tree_dragging().is_none()
         && !ws.is_some_and(|w| w.multi_selected());
 
@@ -513,15 +329,13 @@ fn draw_tree_entry(
     };
 
     let focused = app.focus == Focus::Tree;
-    let focused_selected = focused && selected;
-    let pending_new_file = notebook
-        && app.tree_open_pending()
-        && app.editor.active().and_then(|d| d.path.as_deref()) != Some(entry.path.as_path());
-    let focused_ring = notebook && focused && primary_selected && !pending_new_file;
-    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let active_file = notebook
-        && !app.tree_open_pending()
         && app.editor.active().and_then(|d| d.path.as_deref()) == Some(entry.path.as_path());
+    let focused_selected = focused
+        && selected
+        && !(notebook && app.tree_open_pending() && !ws.is_some_and(|w| w.multi_selected()));
+    let focused_ring = notebook && focused_selected && primary_selected && !active_file;
+    let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else if notebook {
@@ -540,48 +354,29 @@ fn draw_tree_entry(
 
     let cy = icon_center_y(app, row, app.fonts.ui);
 
-    // 被拿起的原行（变暗显示时）不画选中底色与焦点环；归位滑行中的行随浮卡淡出逐渐恢复。
-    let lifted = app.tree_dragging().is_some_and(|d| {
-        d.paths
-            .iter()
-            .any(|p| entry.path == *p || entry.path.starts_with(p))
-    });
-    let glide_lift = app
-        .panels
-        .tree
-        .drag_fx
-        .drop_glide
-        .as_ref()
-        .filter(|g| !g.into_folder && g.path == entry.path)
-        .map_or(0.0, |g| (g.dx.pos.hypot(g.dy.pos) / 24.0).clamp(0.0, 1.0));
-    let chrome_alpha = if lifted { 0.0 } else { 1.0 - glide_lift };
-    if let Some(color) = background.filter(|_| chrome_alpha > 0.01) {
+    if let Some(color) = background {
         let fill = if notebook && !crate::view::sidebar_backdrop_translucent(app) {
             over(side_bg, color)
         } else {
             color
         };
-        frame.rect_corners(pill.0, fill.alpha(fill.a * chrome_alpha), pill.1, clip);
+        frame.rect_corners(pill.0, fill, pill.1, clip);
     }
-    if focused_ring && !retracting && chrome_alpha > 0.01 {
+    if focused_ring && !retracting {
         let ring = pill.0.inset(0.625, 0.625);
         let outline =
             icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, (pill.1[0] - 0.625).max(0.0));
         let border = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.15 * chrome_alpha)
+            Color::hex(0xFFFFFF).alpha(0.15)
         } else {
-            Color::hex(0x000000).alpha(0.12 * chrome_alpha)
+            Color::hex(0x000000).alpha(0.12)
         };
         frame.stroke(&outline, 1.25, border, clip);
     }
 
     if notebook {
-        let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))
-            || app
-                .tree_dragging()
-                .filter(|d| d.reorder.is_none())
-                .and_then(|d| d.target.as_ref())
-                == Some(&entry.path);
+        let is_drop_target = matches!(app.file_hover(), Some(DropZone::Tree(dir)) if *dir == entry.path)
+            || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
         if entry.kind == EntryKind::Dir {
             let chevron_color = if is_drop_target {
                 p.accent
@@ -919,9 +714,12 @@ fn draw_name_input(
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
         frame.rect_corners(pill.inset(-1.0, -1.0), p.error, ring, row_clip);
+    } else if focused {
+        let ring = radii.map(|r| r + 1.0);
+        frame.rect_corners(pill.inset(-1.0, -1.0), p.accent.alpha(0.55), ring, row_clip);
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
-    // 先和侧栏底色混合成不透明的颜色，盖住底下的红线。
+    // 先和侧栏底色混合成不透明的颜色，盖住底下的描边环。
     let fill = over(crate::view::workspace_sidebar_bg(app), p.hover_fill());
     frame.rect_corners(pill, fill, radii, row_clip);
 
@@ -941,11 +739,24 @@ fn draw_name_input(
         draw_tree_icon(frame, app, (x, cy), target, row_clip);
     }
 
-    // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。
-    let error_room = error.as_ref().map_or(0.0, |e| {
-        frame.measure(FontKind::Ui, app.fonts.ui_small, e) + 16.0
+    // 出错时在右侧留出显示原因的位置，但至少保留输入框基础宽度并对超长错误做省略，
+    // 防止窄侧栏下错误文字反向覆盖左侧图标或把输入框挤成 0 宽。
+    let total_avail = (pill.right() - 4.0 - text_x).max(0.0);
+    let min_field = 56.0_f32.min(total_avail);
+    let max_error_w = (total_avail - min_field - 12.0).max(0.0);
+    let error_display = error.as_deref().and_then(|e| {
+        if max_error_w <= 12.0 {
+            None
+        } else {
+            let shown = ellipsize(frame, e, app.fonts.ui_small, max_error_w);
+            let measured = frame
+                .measure(FontKind::Ui, app.fonts.ui_small, &shown)
+                .min(max_error_w);
+            Some((shown, measured))
+        }
     });
-    let width = (pill.right() - 4.0 - error_room - text_x).max(0.0);
+    let error_room = error_display.as_ref().map_or(0.0, |(_, w)| *w + 12.0);
+    let width = (total_avail - error_room).max(0.0);
     let area = Rect::new(text_x, row.y, width, row.h);
     let placeholder = if entry.renaming.is_some() {
         t!("workspace-tree-rename-placeholder")
@@ -954,9 +765,9 @@ fn draw_name_input(
     };
     let caret = draw_bar_field(app, frame, area, &mut entry.field, placeholder, focused);
 
-    if let Some(error) = &error {
-        let x = pill.right() - 8.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, error);
-        ui_text_small(frame, app, x, row, error, p.error, row_clip);
+    if let Some((shown, measured)) = &error_display {
+        let x = (pill.right() - 8.0 - measured).max(area.right() + 4.0);
+        ui_text_small(frame, app, x, row, shown, p.error, row_clip);
     }
 
     *ime = caret;
@@ -984,14 +795,14 @@ pub(super) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
 /// 返回文件树中 `entry` 名称的颜色：编辑区中当前打开的文件用强调色标出（已选中时除外）；
 /// 其余有 Git 状态的用状态色，被 Git 忽略的用淡色，都没有的用正文色。
 ///
-/// 按住另一个文件、尚未松开时，当前打开的文件不用强调色：选中在按下时移走，文件在松开时才
+/// 旧版文件树按住另一个文件时，当前打开的文件不用强调色：选中在按下时移走，文件在松开时才
 /// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
 pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> Color {
     let p = &app.palette;
     let active = app.editor.active().and_then(|d| d.path.as_deref());
-    let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
+    let is_active = active == Some(entry.path.as_path());
     let color = if app.notebook_sidebar() {
         if is_active {
             p.sidebar.row.selected.foreground
@@ -1006,7 +817,7 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered
         }
     } else if hovered && !selected {
         p.controls().ghost.hover.foreground
-    } else if is_active && !selected {
+    } else if is_active && !selected && !app.tree_open_pending() {
         p.accent
     } else {
         p.text

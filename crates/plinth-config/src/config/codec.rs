@@ -31,10 +31,9 @@ impl Config {
                 (field.read)(&mut config, value, field.key, &mut problems);
             }
         }
-        for key in object
-            .keys()
-            .filter(|key| !Self::is_known(key) && key.as_str() != "$schema")
-        {
+        for key in object.keys().filter(|key| {
+            !Self::is_known(key) && !matches!(key.as_str(), "$schema" | "attribution")
+        }) {
             problems.push(t!("config-unknown-key", key = key.as_str()));
         }
 

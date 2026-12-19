@@ -3,7 +3,7 @@
 //! ```text
 //! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
 //! cargo xtask samples          生成测试样本到 target/samples/
-//! cargo xtask bench [次数] [--record 路径] [--compare 路径]
+//! cargo xtask bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件]
 //!                              构建 release，测启动、内存、滚动，对照预算并落盘趋势（默认启动测 20 次）
 //! cargo xtask app [--target 目标] [--no-build]
 //!                              构建 release，组成临时签名的 macOS 应用 plinth.app；目标是
@@ -22,15 +22,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 mod bench;
+mod commands;
 #[cfg(unix)]
 mod dev;
 mod dmg;
 #[cfg(test)]
 mod file_types;
 mod icons;
+mod import;
+mod plugin;
 mod samples;
 mod server;
 mod sparkle;
+mod theme;
 mod theme_preview;
 mod verify_updates;
 
@@ -38,6 +42,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let result = match args.first().map(String::as_str) {
+        Some(cmd @ ("plugin" | "theme" | "import")) => return commands::run(cmd, &args[1..]),
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("server") => server::build(&args[1..]).map(|_| true),
         Some("app") => app_options(&args[1..])
@@ -74,7 +79,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }
@@ -96,6 +101,12 @@ fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--terminal" => opts.terminal = true,
+            "--binary" => {
+                opts.binary = Some(PathBuf::from(
+                    args.next().ok_or("--binary 后面要跟待测程序路径")?,
+                ));
+            }
             "--record" => {
                 opts.record_path =
                     PathBuf::from(args.next().ok_or("--record 后面要跟历史文件路径")?);
@@ -154,7 +165,7 @@ fn root() -> PathBuf {
         .to_path_buf()
 }
 
-/// 构建 release 版的主程序 `plinth`。
+/// 构建 release 版的主程序 `plinth` 和终端辅助进程 `plinth-pty`。
 ///
 /// `targets` 为空时构建本机架构，否则构建列出的各个目标（如 `aarch64-apple-darwin`）。构建带
 /// `--locked`，依赖版本与 `Cargo.lock` 一致。
@@ -164,7 +175,15 @@ fn root() -> PathBuf {
 /// `cargo build` 启动失败或退出状态非零时返回错误描述。
 fn build_release(targets: &[&str]) -> Result<(), String> {
     let status = Command::new(env!("CARGO"))
-        .args(["build", "--release", "--locked", "-p", "plinth"])
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "plinth",
+            "-p",
+            "plinth-pty",
+        ])
         .args(targets.iter().flat_map(|t| ["--target", t]))
         .current_dir(root())
         .status()

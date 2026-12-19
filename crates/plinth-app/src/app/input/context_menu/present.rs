@@ -118,11 +118,11 @@ impl App {
             return;
         }
 
-        // 正在输入名字时点击了右键：先提交名字，与点击其他位置时相同。
+        // 正在输入名字时点击了右键：已报错时直接放弃关闭，否则先尝试提交，与左键一致。
         if self.panels.name_input.is_some()
             && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
         {
-            self.submit_name_input();
+            self.dismiss_or_submit_name_input();
         }
 
         let sidebar_shown = self.panels.sidebar.visible
@@ -461,7 +461,8 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
             MenuTarget::FileIconThemes => {
-                let entries = (0..plinth_config::FileIcons::ALL.len() + self.icon_pack_count())
+                let entries = (0..crate::app::file_icons::BUILTIN_FILE_ICONS.len()
+                    + self.icon_pack_count())
                     .map(|i| MenuEntry::Item(MenuCommand::FileIconTheme(i), true));
                 #[cfg(not(target_arch = "wasm32"))]
                 let entries = entries.chain(self.extensions_enabled().then(|| {
@@ -539,6 +540,9 @@ impl App {
                 .into_iter()
                 .map(|choice| MenuEntry::Item(MenuCommand::OpenFolderMode(choice), true))
                 .collect(),
+            MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
+                .collect(),
             MenuTarget::ExternalFileOpen => (0..plinth_config::ExternalFileOpen::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
                 .collect(),
@@ -603,12 +607,6 @@ impl App {
                     .bookmarks()
                     .lines()
                     .contains(&doc.text().line_of(doc.selection.head));
-                let can_mark = selected
-                    || self
-                        .attribution
-                        .last_paste
-                        .as_ref()
-                        .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
                 self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
@@ -620,14 +618,6 @@ impl App {
                             MenuEntry::Item(MenuCommand::CopyPlainText, true),
                             MenuEntry::Item(MenuCommand::CopyHtml, true),
                         ],
-                    ));
-                }
-                if is_markdown && self.agent_enabled() {
-                    menu.push(MenuEntry::Separator);
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-attribution").into(),
-                        None,
-                        attribution_submenu(editable, can_mark),
                     ));
                 }
                 menu
@@ -649,17 +639,13 @@ impl App {
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
             MenuTarget::Markdown if self.markdown_live() => {
-                let (selected, editable, can_mark) = match self.editor.active() {
+                let (selected, editable) = match self.editor.active() {
                     Some(doc) => {
                         let selected = !doc.selection.is_empty();
                         let editable = doc.readonly_reason().is_none();
-                        let can_mark = selected
-                            || self.attribution.last_paste.as_ref().is_some_and(
-                                |(pid, prev, _)| *pid == doc.id && *prev == doc.revision,
-                            );
-                        (selected, editable, can_mark)
+                        (selected, editable)
                     }
-                    None => (false, false, false),
+                    None => (false, false),
                 };
                 let copy_as = vec![
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
@@ -678,14 +664,6 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
-                if self.agent_enabled() {
-                    menu.push(MenuEntry::Separator);
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-attribution").into(),
-                        None,
-                        attribution_submenu(editable, can_mark),
-                    ));
-                }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
                 self.add_link_copy_entries(&mut menu);
                 let (picture, image) = (
@@ -1009,6 +987,7 @@ impl App {
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
+                | MenuTarget::DropFolder
                 | MenuTarget::ExternalFileOpen
                 | MenuTarget::NetworkProxy
                 | MenuTarget::DefaultShell
@@ -1040,6 +1019,7 @@ impl App {
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
+            MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
             MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
             MenuTarget::DefaultShell => Some(Setting::TerminalShell),
@@ -1324,7 +1304,6 @@ impl App {
                 Item(NotebookNameOrder(true), true),
                 Item(TreeModifiedOrder, true),
                 Item(TreeCreatedOrder, true),
-                Item(TreeManualOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),
                 Separator,
@@ -1383,18 +1362,6 @@ impl App {
             self.frame.renderer = Some(renderer);
         }
     }
-}
-
-fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
-    vec![
-        MenuEntry::Item(MenuCommand::PasteAsAi, editable),
-        MenuEntry::Item(MenuCommand::PasteEditsFromAi, editable),
-        MenuEntry::Separator,
-        MenuEntry::Item(MenuCommand::MarkSelectionAsAi, editable && can_mark),
-        MenuEntry::Item(MenuCommand::ClearSelectionAttribution, editable && can_mark),
-        MenuEntry::Separator,
-        MenuEntry::Item(MenuCommand::ToggleAttribution, true),
-    ]
 }
 
 pub(super) fn notebook_workspace_entries(

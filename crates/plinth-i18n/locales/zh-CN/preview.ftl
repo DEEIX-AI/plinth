@@ -61,7 +61,6 @@ preview-svg-missing-text-path = 沿路径排列的文字
 preview-markdown-image-alt = 图片
 preview-markdown-diagram-expand = 展开全部
 preview-markdown-diagram-collapse = 收起
-preview-markdown-code-copied = 已复制代码
 preview-markdown-code-plain = 纯文本
 preview-markdown-link-hint = 按住 { $key } 单击链接，或单击此卡片打开
 preview-markdown-heading-not-found = 未在文档中找到此标题
@@ -102,6 +101,7 @@ preview-table-sheet = 工作表 { $number }
 
 ## 在浏览器中打开
 preview-browser-open = 在浏览器中打开
+preview-html-static = 静态 HTML 预览
 preview-browser-unsaved = 已在浏览器中打开；浏览器显示上次保存的内容，不含未保存的修改
 preview-browser-failed = 无法打开浏览器：{ $error }
 

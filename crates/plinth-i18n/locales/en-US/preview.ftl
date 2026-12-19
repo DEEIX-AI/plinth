@@ -61,7 +61,6 @@ preview-svg-missing-text-path = text on paths
 preview-markdown-image-alt = Image
 preview-markdown-diagram-expand = Show All
 preview-markdown-diagram-collapse = Show Less
-preview-markdown-code-copied = Copied code
 preview-markdown-code-plain = Plain text
 preview-markdown-link-hint = { $key }-click the link, or click here to open
 preview-markdown-heading-not-found = This heading isn’t in the document
@@ -102,6 +101,7 @@ preview-table-sheet = Sheet { $number }
 
 ## Open in browser
 preview-browser-open = Open in Browser
+preview-html-static = Static HTML Preview
 preview-browser-unsaved = Opened in the browser. It shows the last saved version; you have unsaved changes.
 preview-browser-failed = Couldn’t open the browser: { $error }
 

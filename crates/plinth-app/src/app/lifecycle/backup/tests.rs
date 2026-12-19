@@ -39,3 +39,20 @@ fn stale_backups_are_removed_only_when_safe() {
     assert!(!gone.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn startup_keeps_live_backup_slots_and_reaps_released_ones() {
+    use plinth_config::files;
+
+    let root = files::backups_dir().unwrap();
+    let slot = Backups::folderless(&root, 5);
+    let held = slot.lock().unwrap();
+    let path = root.join("empty-5.lock");
+    files::maintain_storage();
+    assert!(path.is_file());
+    assert!(slot.lock().is_none());
+    drop(held);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    files::maintain_storage();
+    assert!(!path.exists());
+}

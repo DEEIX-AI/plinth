@@ -41,10 +41,10 @@ def bundle_manifest():
         "CFBundlePackageType": "APPL",
         "CFBundleDocumentTypes": [
             {
-                "CFBundleTypeName": "Document",
+                "CFBundleTypeName": "Text Document",
                 "CFBundleTypeRole": "Editor",
                 "LSHandlerRank": "Alternate",
-                "LSItemContentTypes": ["public.data"],
+                "LSItemContentTypes": ["net.daringfireball.markdown", "public.text"],
             },
             {
                 "CFBundleTypeName": "Folder",

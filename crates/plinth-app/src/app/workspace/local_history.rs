@@ -28,28 +28,10 @@ pub(crate) struct HistorySnapshot {
     pub(crate) workspace_root: Option<PathBuf>,
 }
 
-/// 将 Unix 毫秒时间戳格式化为可读的 UTC 时间字符串（`YYYY-MM-DD HH:MM:SS`）。
+/// 将 Unix 毫秒时间戳格式化为可读的本地时间字符串（`YYYY-MM-DD HH:MM:SS`）。
 pub(crate) fn format_timestamp(timestamp_ms: u64) -> String {
-    let total_secs = timestamp_ms / 1000;
-    let days = (total_secs / 86_400) as i64;
-    let secs_of_day = total_secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    // Howard Hinnant civil_from_days: 1970-01-01 corresponds to days == 0.
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+    let secs = i64::try_from(timestamp_ms / 1000).unwrap_or(i64::MAX);
+    crate::system::format_local_datetime_secs(secs)
 }
 
 pub(crate) fn format_size(bytes: u64) -> String {
@@ -108,7 +90,8 @@ pub(crate) fn record_snapshot(
     content: &[u8],
     mut now_ms: u64,
 ) -> bool {
-    if content.len() > MAX_SNAPSHOT_BYTES {
+    if content.len() > MAX_SNAPSHOT_BYTES || plinth_config::files::ensure_private_dir(root).is_err()
+    {
         return false;
     }
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
@@ -118,7 +101,7 @@ pub(crate) fn record_snapshot(
     {
         return false;
     }
-    if plinth_backend::fs::create_dir_all(&dir).is_err() {
+    if plinth_config::files::ensure_private_dir(&dir).is_err() {
         return false;
     }
     if let Some((latest, _)) = existing.first() {
@@ -192,7 +175,7 @@ impl App {
             .or_else(plinth_config::files::local_history_dir)
     }
 
-    /// 在文档保存完成后，为其写入一条本地版本历史快照（同时写入工作区 `.plinth/history/` 人类记录）。
+    /// 在文档保存完成后，为其写入一条本地版本历史快照。
     pub(in crate::app) fn record_local_history(&self, id: DocumentId) {
         let Some(doc) = self.editor.document(id) else {
             return;
@@ -203,28 +186,10 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        if rope.len_bytes() > MAX_SNAPSHOT_BYTES.max(plinth_config::MAX_HISTORY_BLOB_BYTES) {
+        if rope.len_bytes() > MAX_SNAPSHOT_BYTES {
             return;
         }
         let text = rope.to_string();
-
-        if let Some(ws_root) = self.editor.root()
-            && self.agent_enabled()
-            && self.attribution_enabled()
-        {
-            let layout = plinth_config::WorkspaceLayout::new(ws_root);
-            if let Some(rel) = layout.normalize_relative(path) {
-                let before_text = plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel)
-                    .and_then(|hash| plinth_config::WorkspaceHistory::read_blob(&layout, &hash));
-                let _ = plinth_config::WorkspaceHistory::record_edit(
-                    &layout,
-                    &rel,
-                    before_text.as_deref(),
-                    Some(&text),
-                    plinth_config::HistoryMeta::human(),
-                );
-            }
-        }
 
         if cfg!(target_arch = "wasm32") && self.history.local_history_root.is_none() {
             return;
@@ -236,52 +201,6 @@ impl App {
             .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         record_snapshot(&root, path, text.as_bytes(), now_ms);
-    }
-
-    /// 检测到工作区文档在磁盘上被外部程序修改并重载后，若内容尚未被 Hook/CLI 记入 `.plinth/history/`，
-    /// 则诚实补记一条 `external` 历史事件。
-    pub(in crate::app) fn record_external_workspace_history(
-        &self,
-        id: DocumentId,
-        before_text: Option<&str>,
-    ) {
-        if !self.agent_enabled() || !self.attribution_enabled() {
-            return;
-        }
-        let Some(ws_root) = self.editor.root() else {
-            return;
-        };
-        let Some(doc) = self.editor.document(id) else {
-            return;
-        };
-        let Some(path) = doc.path.as_deref() else {
-            return;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return;
-        };
-        let after_text = rope.to_string();
-        let layout = plinth_config::WorkspaceLayout::new(ws_root);
-        let Some(rel) = layout.normalize_relative(path) else {
-            return;
-        };
-        let after_hash = plinth_config::sha256_hex(after_text.as_bytes());
-        if plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel).as_deref()
-            == Some(after_hash.as_str())
-        {
-            return;
-        }
-        let prev = before_text.map(str::to_owned).or_else(|| {
-            plinth_config::WorkspaceHistory::latest_after_blob(&layout, &rel)
-                .and_then(|hash| plinth_config::WorkspaceHistory::read_blob(&layout, &hash))
-        });
-        let _ = plinth_config::WorkspaceHistory::record_edit(
-            &layout,
-            &rel,
-            prev.as_deref(),
-            Some(&after_text),
-            plinth_config::HistoryMeta::external(),
-        );
     }
 
     /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。

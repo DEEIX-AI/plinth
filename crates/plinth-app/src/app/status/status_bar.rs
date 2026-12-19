@@ -73,9 +73,7 @@ impl App {
             return self.open_settings();
         }
         if item == StatusItem::Update {
-            #[cfg(target_os = "macos")]
-            crate::macos::check_for_updates(true);
-            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             self.click_update();
             return;
         }
@@ -430,19 +428,22 @@ impl App {
 }
 
 impl App {
-    /// 点了状态栏上的更新提示（macOS 以外的平台）：新版本已经准备好时重新启动，正在下载时不
-    /// 处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，Arch 包和 Scoop 装的提示用各自的命令更新。
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+    /// 状态栏和设置页共用的更新动作。下载完成后，由应用逐窗处理保存和退出。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn click_update(&mut self) {
         use crate::plinth::UpdateState;
+        #[cfg(not(target_os = "macos"))]
         use crate::updates::Delivery;
         let state = self.link.shared.update_state.borrow().clone();
         match state {
             UpdateState::Ready(_) => {
-                crate::updates::restart();
-                self.request_quit();
+                self.link.shared.restart_after_update.set(true);
+                self.close_settings();
             }
             UpdateState::Downloading(..) => {}
+            #[cfg(target_os = "macos")]
+            _ => crate::macos::check_for_updates(true),
+            #[cfg(not(target_os = "macos"))]
             _ => match crate::updates::delivery() {
                 Some(Delivery::Download) => {
                     let page = crate::release_notes::RELEASES;

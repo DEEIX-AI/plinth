@@ -48,6 +48,10 @@ pub struct Navigation {
     last: Option<(DocumentId, usize, u64)>,
     /// 下一次观察到光标移动时，无论远近都算作跳转。
     forced: bool,
+    /// 正在通过后退/前进异步重开并等待恢复光标的目标文档；加载完成前暂停记录，防止覆盖前进栈。
+    replaying: Option<DocumentId>,
+    /// 正在执行 `show_spot` 同步切 tab / 打开文件；期间忽略 `track_navigation` 重入。
+    navigating: bool,
 }
 
 impl Navigation {
@@ -112,17 +116,39 @@ impl Navigation {
     }
 }
 
+enum ShowSpot {
+    Shown,
+    Missing,
+    Aborted,
+}
+
 impl App {
     /// 把光标当前位置记入后退、前进的历史，每处理完一批事件调用一次。
     pub(in crate::app) fn track_navigation(&mut self) {
-        self.remember_workspace_visit();
+        if self.jumps.navigation.navigating {
+            return;
+        }
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if !doc.edits_text() {
+        if doc.is_pending() || matches!(doc.reading, Some(plinth_editor::Reading::NewTab)) {
             return;
         }
-        let key = (doc.id, doc.selection.head, doc.revision);
+        if !doc.edits_text() && doc.path.is_none() {
+            return;
+        }
+        if let Some(replaying) = self.jumps.navigation.replaying {
+            if replaying == doc.id {
+                return;
+            }
+            self.jumps.navigation.replaying = None;
+        }
+        let head = if doc.edits_text() {
+            doc.selection.head
+        } else {
+            0
+        };
+        let key = (doc.id, head, doc.revision);
         let nav = &self.jumps.navigation;
         // 当前项仍是该文档、路径也没变（另存为不改版本号）：记下的就是现在的位置。
         let current = nav.spots.get(nav.current);
@@ -131,8 +157,13 @@ impl App {
             self.jumps.navigation.forced = false;
             return;
         }
+        let before = (nav.can_go(false), nav.can_go(true));
         self.jumps.navigation.last = Some(key);
-        let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
+        let (line, col) = if doc.edits_text() {
+            doc.text().pos_to_line_col(head)
+        } else {
+            (0, 0)
+        };
         let here = Spot {
             id: doc.id,
             path: doc.path.clone(),
@@ -141,13 +172,52 @@ impl App {
         };
         let revision = doc.revision;
         self.jumps.navigation.observe(here, revision);
+        let after = (
+            self.jumps.navigation.can_go(false),
+            self.jumps.navigation.can_go(true),
+        );
+        if after != before {
+            self.request_redraw();
+        }
+    }
+
+    fn finish_navigation_replay(&mut self, expected_id: DocumentId) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.id != expected_id {
+            return;
+        }
+        let (head, line, col) = if doc.edits_text() {
+            let head = doc.selection.head;
+            let (line, col) = doc.text().pos_to_line_col(head);
+            (head, line, col)
+        } else {
+            (0, 0, 0)
+        };
+        let id = doc.id;
+        let revision = doc.revision;
+        let current = self.jumps.navigation.current;
+        if let Some(spot) = self.jumps.navigation.spots.get_mut(current)
+            && spot.id == id
+        {
+            spot.line = line;
+            spot.col = col;
+        }
+        self.jumps.navigation.seen = Some((id, revision));
+        self.jumps.navigation.last = Some((id, head, revision));
+        if self.jumps.navigation.replaying == Some(expected_id) {
+            self.jumps.navigation.replaying = None;
+        }
     }
 
     /// 后退或前进一项（`forward` 为 `true` 时前进；macOS 上后退为 `⌃-`，前进为 `⌃⇧-`）。
     ///
     /// 目标标签已关闭时按路径重新打开；文件已不存在时跳过该项，继续向同一方向查找。
     pub(in crate::app) fn navigate(&mut self, forward: bool) {
-        self.track_navigation();
+        if self.jumps.navigation.replaying.is_none() {
+            self.track_navigation();
+        }
 
         while self.jumps.navigation.can_go(forward) {
             let target = if forward {
@@ -157,27 +227,57 @@ impl App {
             };
             let spot = self.jumps.navigation.spots[target].clone();
 
-            if !self.show_spot(&spot) {
-                self.jumps.navigation.spots.remove(target);
-                if target < self.jumps.navigation.current {
-                    self.jumps.navigation.current -= 1;
+            self.jumps.navigation.navigating = true;
+            let shown = self.show_spot(&spot);
+            self.jumps.navigation.navigating = false;
+            match shown {
+                ShowSpot::Missing => {
+                    self.jumps.navigation.spots.remove(target);
+                    if target < self.jumps.navigation.current {
+                        self.jumps.navigation.current -= 1;
+                    }
+                    continue;
                 }
-                continue;
+                ShowSpot::Aborted => {
+                    self.request_redraw();
+                    return;
+                }
+                ShowSpot::Shown => {}
             }
 
             self.jumps.navigation.current = target;
+            self.jumps.navigation.forced = false;
             if let Some(doc) = self.editor.active() {
-                self.jumps.navigation.spots[target].id = doc.id;
-                self.jumps.navigation.seen = Some((doc.id, doc.revision));
+                let id = doc.id;
+                let (head, line, col) = if doc.edits_text() {
+                    let head = doc.selection.head;
+                    let (line, col) = doc.text().pos_to_line_col(head);
+                    (head, line, col)
+                } else {
+                    (0, 0, 0)
+                };
+                let revision = doc.revision;
+                let pending = doc.is_pending();
+                self.jumps.navigation.spots[target].id = id;
+                self.jumps.navigation.seen = Some((id, revision));
+                if pending {
+                    self.jumps.navigation.replaying = Some(id);
+                } else {
+                    self.jumps.navigation.spots[target].line = line;
+                    self.jumps.navigation.spots[target].col = col;
+                    self.jumps.navigation.last = Some((id, head, revision));
+                    self.jumps.navigation.replaying = None;
+                }
             }
+            self.request_redraw();
             return;
         }
     }
 
     /// 是否已回到 `spot`：切换到对应标签（已关闭则按路径重新打开），并把光标放回该位置。
     ///
-    /// 目标行不在可见范围内时，滚动到该行位于可见区域顶部起约 1/3 处。无法回到时返回 `false`。
-    fn show_spot(&mut self, spot: &Spot) -> bool {
+    /// 目标行不在可见范围内时，滚动到该行位于可见区域顶部起约 1/3 处。无法回到时返回原因。
+    fn show_spot(&mut self, spot: &Spot) -> ShowSpot {
         let index = self.editor.index_of(spot.id).or_else(|| {
             let path = spot.path.as_ref()?;
             self.editor
@@ -188,34 +288,66 @@ impl App {
 
         match (index, &spot.path) {
             (Some(index), _) => self.activate_tab(index),
-            (None, Some(path)) if self.may_be_file(path) => self.open_path(path),
-            _ => return false,
+            (None, Some(path)) if self.may_be_file(path) => {
+                if !self.open_file(path, false) {
+                    return ShowSpot::Aborted;
+                }
+                let canonical = plinth_editor::canonical_path(path);
+                if self.editor.active().and_then(|d| d.path.as_deref()) != Some(canonical.as_path())
+                {
+                    return ShowSpot::Aborted;
+                }
+            }
+            _ => return ShowSpot::Missing,
         }
-        if self.editor.active().is_none() {
-            return false;
-        }
+        let Some(target_id) = self.editor.active().map(|d| d.id) else {
+            return ShowSpot::Missing;
+        };
         self.focus = Focus::Editor;
 
         // 标签还没读（刚重新打开、恢复现场后没去过）时，读好再放回光标（`loading.rs`）。
         let (line, col) = (spot.line, spot.col);
-        self.when_loaded(move |app| {
-            let Some(doc) = app.editor.active() else {
-                return;
-            };
-            if !doc.edits_text() {
-                return;
-            }
+        let pending = self.editor.active().is_some_and(|d| d.is_pending());
+        if pending {
+            self.jumps.navigation.replaying = Some(target_id);
+            self.when_loaded(move |app| {
+                if app.jumps.navigation.replaying != Some(target_id) {
+                    return;
+                }
+                let Some(doc) = app.editor.active() else {
+                    return;
+                };
+                if doc.id != target_id {
+                    return;
+                }
+                if doc.edits_text() {
+                    let pos = doc.text().line_col_to_pos(line, col);
+                    let line = doc.text().line_of(pos);
+                    let live = app.markdown_live();
+                    app.select(pos, pos);
+                    if live {
+                        app.ensure_caret_visible();
+                    } else {
+                        app.scroll_to_line(line, 1.0 / 3.0, true);
+                    }
+                }
+                app.finish_navigation_replay(target_id);
+            });
+        } else if let Some(doc) = self.editor.active()
+            && doc.id == target_id
+            && doc.edits_text()
+        {
             let pos = doc.text().line_col_to_pos(line, col);
             let line = doc.text().line_of(pos);
-            let live = app.markdown_live();
-            app.select(pos, pos);
+            let live = self.markdown_live();
+            self.select(pos, pos);
             if live {
-                app.ensure_caret_visible();
+                self.ensure_caret_visible();
             } else {
-                app.scroll_to_line(line, 1.0 / 3.0, true);
+                self.scroll_to_line(line, 1.0 / 3.0, true);
             }
-        });
-        true
+        }
+        ShowSpot::Shown
     }
 }
 

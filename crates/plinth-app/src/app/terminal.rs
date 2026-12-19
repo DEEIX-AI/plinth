@@ -660,9 +660,13 @@ impl App {
         if self.window.handle.is_some() {
             // macOS 上关闭最后一个窗口时窗口只是隐藏，终端继续运行：先显示窗口，确认框才可见。
             self.show_window();
-            let shown = self.show_confirm(&message, detail, button, move |ok| {
-                Some(UserEvent::TerminalQuit(ok))
-            });
+            let shown = self.show_confirm_optional_remember(
+                &message,
+                detail,
+                button,
+                true,
+                move |ok, never| Some(UserEvent::TerminalQuit(ok, never)),
+            );
             // 没有弹出时不记「正在确认」：否则退出、关窗口一直等一个不会来的回答。这次关闭
             // 不进行，与取消相同。
             if shown {
@@ -671,6 +675,20 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// 退出或关闭前终端确认框的结果；确认且勾选「不再询问」时关闭终端关闭确认设置。
+    pub(in crate::app) fn terminal_quit_confirmed(&mut self, ok: bool, never_ask: bool) {
+        let request = self.closing.confirming.take();
+        if ok && never_ask {
+            self.config.terminal_confirm_close = Some(false);
+            self.save_config();
+        }
+        if let Some(request) = request
+            && ok
+        {
+            self.request_close(request);
+        }
     }
 
     /// 是否把面板放在编辑区右边（`terminal.position` 为 `"right"`）。
@@ -911,9 +929,13 @@ impl App {
         {
             let message = t!("terminal-close-confirm", name = busy);
             let detail = t!("terminal-close-confirm-detail");
-            self.show_confirm(&message, detail, t!("common-close"), move |ok| {
-                ok.then_some(UserEvent::TerminalClose(id, whole))
-            });
+            self.show_confirm_optional_remember(
+                &message,
+                detail,
+                t!("common-close"),
+                true,
+                move |ok, never| ok.then_some(UserEvent::TerminalClose(id, whole, never)),
+            );
             return;
         }
         self.confirmed_terminal_close(id, whole);

@@ -81,6 +81,9 @@ impl Presence {
 pub struct ModuleFx {
     /// 第一帧只记下有哪些，不做动画：启动时这些元素已经存在。
     primed: bool,
+    /// 离屏测试在指定时间绘制模块动画的中间帧。
+    #[cfg(test)]
+    pub(in crate::app) test_elapsed: Option<Duration>,
     /// 状态栏右端的终端开关和设置分类栏中的「终端」一项：二者都随终端模块出现、消失。
     pub terminal: Presence,
     /// 标签栏右端「源代码 / 分栏 / 预览」三个按钮的显示状态。
@@ -121,29 +124,32 @@ impl App {
         if !self.closed_header_tools_auto_hide() {
             return true;
         }
+        if !self.pointer.cursor_inside {
+            return false;
+        }
         let (mx, my) = self.pointer.mouse;
         let sb_x = self.layout.sidebar_button.x;
-        let expanded = self.motion.module_fx.closed_header_tools.shown;
-        let hot_right = if self.tab_strip_shown() {
-            if expanded {
-                sb_x + SIDEBAR_TRIGGER_W + 10.0
-            } else {
-                sb_x + 14.0
-            }
-        } else if expanded {
-            sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
+        let tools = &self.motion.module_fx.closed_header_tools;
+        let tabbed = self.tab_strip_shown();
+        // 收起时仅在侧栏开关的中心线以左触发，避免把短标题旁的 + 推走。
+        let trigger_right = sb_x + SIDEBAR_TRIGGER_W * 0.5;
+        let hot_right = if !tools.shown {
+            trigger_right
+        } else if tabbed {
+            // 保持区要包含让位距离和整个关闭按钮。跟到 × 的另一侧也不能收回。
+            trigger_right + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP + BUTTON
         } else {
-            sb_x + SIDEBAR_TRIGGER_W + 80.0
+            sb_x + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP + 62.0 + 18.0
         };
-        let in_top_left = self.pointer.cursor_inside
-            && self.layout.top_bar.h > 0.0
+        let in_top_left = self.layout.top_bar.h > 0.0
             && my >= 0.0
             && my <= self.layout.top_bar.bottom() + 6.0
             && mx >= 0.0
             && mx <= hot_right.min(self.layout.window.right());
-        let over_tool = self.pointer.cursor_inside
+        // 重新布局时侧栏开关暂有完整宽度，完全收起后不能用这个临时矩形命中。
+        let over_tool = (tools.shown || tools.moving())
             && (self.layout.sidebar_button.contains(mx, my)
-                || (!self.tab_strip_shown()
+                || (!tabbed
                     && self
                         .hits
                         .workspace_history
@@ -207,16 +213,18 @@ impl App {
         } else {
             bar.right() - 8.0
         };
-        let left_pad = if self.motion.module_fx.terminal_hover.shown {
-            92.0
-        } else {
-            80.0
-        };
-        let hot_left = (right_anchor - left_pad).max(bar.x);
+        let mut hot_left = right_anchor - 80.0;
+        if self.motion.module_fx.terminal_hover.shown {
+            // 让位一个按钮后，还要能跟到同一按钮的最左缘（包括分段间的命中区）。
+            hot_left -= 2.0 * (BUTTON + TAB_GAP);
+        } else if self.tab_strip_shown() {
+            // 标签不会随终端按钮左移。保护 + 左侧的标签，避免将关闭按钮挤出可见区。
+            hot_left = hot_left.max(self.tabs.new_tab.x);
+        }
         let hot_right = (right_anchor + 16.0).min(self.layout.window.right());
         let (mx, my) = self.pointer.mouse;
         let in_top_right = self.pointer.cursor_inside
-            && mx >= hot_left
+            && mx >= hot_left.max(bar.x)
             && mx <= hot_right
             && my >= 0.0
             && my <= bar.bottom() + 6.0;
@@ -268,12 +276,25 @@ impl App {
         } else {
             None
         };
+        #[cfg(test)]
+        let clock = clock.or_else(|| {
+            self.motion
+                .module_fx
+                .test_elapsed
+                .map(|at| Clock::stopped(MODULE_FADE, at))
+        });
         let fx = &mut self.motion.module_fx;
         fx.terminal.track(terminal, clock);
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
         fx.closed_header_tools.track(header_tools, clock);
         fx.terminal_hover.track(terminal_hover, clock);
+        if !fx.closed_header_tools.moving()
+            && !fx.terminal_hover.moving()
+            && self.pointer.close_pressed.is_none()
+        {
+            self.pointer.header_hit = None;
+        }
         if !preview && !fx.preview.moving() {
             fx.preview_mode = None;
         }

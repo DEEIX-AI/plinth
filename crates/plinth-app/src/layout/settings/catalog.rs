@@ -25,6 +25,15 @@ pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
     }
 }
 
+pub(crate) fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
+    use plinth_config::FolderDrop;
+    match choice {
+        FolderDrop::Ask => t!("settings-drop-folder-ask"),
+        FolderDrop::Add => t!("settings-drop-folder-add"),
+        FolderDrop::Open => t!("settings-drop-folder-open"),
+    }
+}
+
 /// 主题与排版页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
 pub const FONT_SIZE_OPTIONS: [f32; 6] = [12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
 /// 主题与排版页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
@@ -295,6 +304,7 @@ pub enum Setting {
     MarkdownShortcuts,
     MarkdownTabEscape,
     OpenFolder,
+    DropFolder,
     WorkspaceImageFolder,
     ImageFolder,
     ImageName,
@@ -341,10 +351,9 @@ pub enum Setting {
     LightTheme,
     /// 深色外观使用的主题。
     DarkTheme,
-    /// 每个明暗模式独立的核心配色。
-    ThemeColor {
+    /// 主题包声明的配色。相同主题在两个模式下共享一行。
+    ThemePalette {
         dark: bool,
-        role: themes::ColorRole,
     },
     /// 当前主题在清单中提供的可选配色或阅读节奏。
     ThemeOption(plinth_theme::ThemeOption),
@@ -476,26 +485,6 @@ pub enum Setting {
     ExtensionsDirectory,
     /// 「扩展」页：重新扫描扩展目录并刷新能力。
     ExtensionsReload,
-    /// AI 内容归属与侧车记录的开关（`attribution.enabled`）。
-    AttributionEnabled,
-    /// 在编辑器和预览中展示 AI 归属视觉标记（`attribution.showHighlights`）。
-    AttributionShowHighlights,
-    /// 「连接 Agent」页：复制 `npx skills add` 安装命令。
-    AgentInstallSkill,
-    /// 「连接 Agent」页：复制完整的 Agent 安装提示词。
-    AgentSetupPrompt,
-    /// 「连接 Agent」页：打开 `docs/AGENT_INSTALL.md` 说明链接。
-    AgentInstallGuide,
-    /// 「连接 Agent」页：一键安装 `plinth-cli` 到 `~/.local/bin`。
-    AgentInstallCli,
-    /// 「连接 Agent」页：复制常用 `plinth-cli` 示例命令。
-    AgentCliExamples,
-    /// 「连接 Agent」页：复制通过 Schema 查改设置的示例命令。
-    AgentConfigPrompt,
-    /// 「连接 Agent」页：复制 Agent Hook 接入命令。
-    AgentHookCommand,
-    /// 「连接 Agent」页：重新扫描本机 CLI Agent 与 Skill 安装状态。
-    AgentRescan,
     /// 「快捷键」页顶部的搜索框。
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。
@@ -698,7 +687,9 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        has(self.label()) || self.description().is_some_and(has)
+        has(self.label())
+            || self.description().is_some_and(has)
+            || (matches!(self, Self::ThemePalette { .. }) && has(t!("settings-palette")))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
@@ -745,10 +736,12 @@ impl Setting {
                     }
                 }
             }
-            for (entry, page) in [
+            let subpages: &[(Setting, SettingsPage)] = &[
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),
-            ] {
+            ];
+            for &(entry, page) in subpages {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {
                         let previous = pages.insert(setting, page);
@@ -1081,6 +1074,7 @@ macro_rules! file_switches {
 file_switches! {
     HotExit => hot_exit, true, t!("settings-hot-exit"), t!("settings-hot-exit-desc");
     ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
+    ConfirmDragAndDrop => confirm_drag_and_drop, true, t!("settings-confirm-drag"), t!("settings-confirm-drag-desc");
     RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
     InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
 }

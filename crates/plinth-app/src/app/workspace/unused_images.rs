@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use plinth_editor::{DocumentId, Encoding, FileRevision, encoding::decode_unknown};
+use plinth_editor::{DocumentId, FileRevision};
 use plinth_i18n::t;
 use plinth_preview::note_links::extract_raw_targets;
 
@@ -48,7 +48,6 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 
 fn collect_dir(
     root: &Path,
-    collect_markdown: bool,
     visited_dirs: &mut HashSet<PathBuf>,
     md_files: &mut Vec<PathBuf>,
     images: &mut Vec<PathBuf>,
@@ -71,12 +70,13 @@ fn collect_dir(
         if metadata.is_dir() {
             let key = canonical_or_lexical(&path);
             if visited_dirs.insert(key) {
-                collect_dir(&path, collect_markdown, visited_dirs, md_files, images)?;
+                collect_dir(&path, visited_dirs, md_files, images)?;
             }
         } else if metadata.is_file() {
-            if collect_markdown && is_markdown_file(&path) {
+            if is_markdown_file(&path) {
                 md_files.push(path);
-            } else if plinth_editor::paste::is_markdown_image(&path) {
+            } else if !metadata.cloud_placeholder && plinth_editor::paste::is_markdown_image(&path)
+            {
                 images.push(path);
             }
         }
@@ -197,7 +197,7 @@ fn mark_referenced(
     }
 }
 
-// 自定义图片目录可能尚未创建，草稿可能尚未落盘。权限或连接错误不能当成文件不存在。
+// 草稿可能尚未落盘。权限或连接错误不能当成文件不存在。
 fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::Metadata>> {
     match plinth_backend::fs::metadata(path) {
         Ok(meta) => Ok(Some(meta)),
@@ -206,40 +206,118 @@ fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::
     }
 }
 
-/// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选。
-fn scan_unused_images(
-    scope_root: &Path,
-    open_docs: &[NoteSnapshot],
-    extra_image_dir: Option<&Path>,
-) -> std::io::Result<Vec<PathBuf>> {
-    let mut visited_dirs = HashSet::new();
-    let scope_canon = canonical_or_lexical(scope_root);
-    visited_dirs.insert(scope_canon.clone());
+/// 将附件目录设置解析为规范化的基础目录（去掉 `${filename}` 等模板后缀）。
+///
+/// 当 `${...}` 出现在某段路径组件内部（例如 `../ws-a/assets/note-${filename}`）时，
+/// 回退到其上级静态目录（`../ws-a/assets`），保证后续组件级 `Path::starts_with` 匹配准确。
+/// 传 `ws_root = None` 时仅解析绝对路径或 `~/…` 全局路径。
+fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<PathBuf> {
+    let trimmed = setting.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let static_part = if let Some(pos) = trimmed.find("${") {
+        let before = &trimmed[..pos];
+        if before.ends_with(['/', '\\']) {
+            before.trim_end_matches(['/', '\\'])
+        } else if let Some(sep) = before.rfind(['/', '\\']) {
+            before[..sep].trim_end_matches(['/', '\\'])
+        } else {
+            ""
+        }
+    } else {
+        trimmed
+    };
+    if static_part.is_empty() {
+        return None;
+    }
+    let expanded = if static_part == "~" {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+        PathBuf::from(home)
+    } else if let Some(rel) = static_part
+        .strip_prefix("~/")
+        .or_else(|| static_part.strip_prefix("~\\"))
+    {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+        PathBuf::from(home).join(rel)
+    } else {
+        PathBuf::from(static_part)
+    };
+    let resolved = if expanded.is_absolute() {
+        expanded
+    } else {
+        ws_root?.join(expanded)
+    };
+    Some(canonical_or_lexical(&resolved))
+}
 
-    let mut md_files = Vec::new();
-    let mut images = Vec::new();
-    collect_dir(
-        scope_root,
-        true,
-        &mut visited_dirs,
-        &mut md_files,
-        &mut images,
-    )?;
-    if let Some(dir) = extra_image_dir {
-        let dir_canon = canonical_or_lexical(dir);
-        if visited_dirs.insert(dir_canon)
-            && optional_metadata(dir)?.is_some_and(|meta| meta.is_dir())
+/// 在后台扫描线程中解析与当前范围重叠的共享附件目录（只读，不向其他工作区写入任何文件）。
+fn resolve_shared_attachment_dirs(
+    scope_canon: &Path,
+    other_roots: &[PathBuf],
+    global_image_folder: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut protected = Vec::new();
+    let mut push_if_inside = |dir: PathBuf| {
+        if dir.starts_with(scope_canon) && !protected.contains(&dir) {
+            protected.push(dir);
+        }
+    };
+
+    // 全局配置了绝对路径或 ~/… 附件目录且落入当前扫描范围时，任何工作区或草稿都可能写入其中。
+    if let Some(global) = global_image_folder
+        && let Some(dir) = resolve_attachment_base(None, global)
+    {
+        push_if_inside(dir);
+    }
+
+    // 检查其他已知工作区（最近目录、笔记本工作区、置顶目录、已打开窗口）是否将附件目录指向当前范围内。
+    let mut seen_ws = HashSet::new();
+    for raw_root in other_roots {
+        let other_canon = canonical_or_lexical(raw_root);
+        if other_canon == scope_canon
+            || other_canon.starts_with(scope_canon)
+            || !seen_ws.insert(other_canon.clone())
+            || !plinth_backend::fs::is_dir(&other_canon)
         {
-            collect_dir(dir, false, &mut visited_dirs, &mut md_files, &mut images)?;
+            continue;
+        }
+        let project_folder = plinth_config::Config::load_project_readonly(&other_canon)
+            .and_then(|(cfg, _)| cfg.markdown_image_folder);
+        let effective = project_folder.as_deref().or(global_image_folder);
+        if let Some(setting) = effective
+            && let Some(dir) = resolve_attachment_base(Some(&other_canon), setting)
+        {
+            push_if_inside(dir);
         }
     }
+    protected
+}
+
+/// 磁盘和已加载的编辑缓冲区各自都能保护图片。读取不完整时不提供清理候选；
+/// 落入 `protected_dirs`（与其他未扫描工作区共用的附件目录）的图片一律跳过保护，不列入删除清单。
+fn scan_unused_images(
+    scope_root: &Path,
+    scope_canon: &Path,
+    open_docs: &[NoteSnapshot],
+    protected_dirs: &[PathBuf],
+) -> std::io::Result<(Vec<PathBuf>, usize)> {
+    // 插入图片的目录可能由多个工作区共用。只在能同时扫描笔记引用的范围内收集候选。
+    let mut visited_dirs = HashSet::from([scope_canon.to_path_buf()]);
+    let mut md_files = Vec::new();
+    let mut images = Vec::new();
+    collect_dir(scope_root, &mut visited_dirs, &mut md_files, &mut images)?;
 
     let mut unique_images = Vec::new();
     let mut seen_imgs = HashSet::new();
     let mut image_by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for img in images {
-        let canon = canonical_or_lexical(&img);
-        if !seen_imgs.insert(canon.clone()) {
+        let canon = plinth_config::files::canonicalize(&img)?;
+        if !canon.starts_with(scope_canon) || !seen_imgs.insert(canon.clone()) {
             continue;
         }
         if let Some(name) = img.file_name().and_then(|n| n.to_str()) {
@@ -252,14 +330,14 @@ fn scan_unused_images(
     }
 
     if unique_images.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
 
     let mut referenced = HashSet::new();
     let mut mark_note = |md_dir: &Path, text: &str| {
         for target in extract_doc_image_targets(text) {
             visit_local_paths(&target, |path| {
-                mark_referenced(path, md_dir, &scope_canon, &image_by_name, &mut referenced);
+                mark_referenced(path, md_dir, scope_canon, &image_by_name, &mut referenced);
             });
         }
     };
@@ -272,9 +350,13 @@ fn scan_unused_images(
             && seen.insert(canonical_or_lexical(path))
             && optional_metadata(path)?.is_some_and(|meta| meta.is_file())
         {
-            md_files.push(path.to_path_buf());
+            let is_symlink =
+                plinth_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+            if !is_symlink || doc.text.is_none() {
+                md_files.push(path.to_path_buf());
+            }
         }
-        // Untitled notes can already contain absolute paths inserted by the file picker.
+        // Untitled notes and open symlinked notes are already scanned from their in-memory text.
         if let Some(rope) = &doc.text {
             mark_note(
                 path.and_then(Path::parent).unwrap_or(scope_root),
@@ -283,19 +365,27 @@ fn scan_unused_images(
         }
     }
     for md in md_files {
-        let bytes = plinth_backend::fs::read(&md)?;
-        let (text, encoding) = decode_unknown(&bytes);
-        if matches!(encoding, Encoding::Binary | Encoding::Lossy) {
+        let note = super::note_io::read_note_file(&md, super::note_io::MAX_NOTE_SCAN_BYTES)
+            .map_err(super::note_io::NoteReadError::into_io_error)?;
+        if note.is_lossy() {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        mark_note(md.parent().unwrap_or(scope_root), &text);
+        mark_note(md.parent().unwrap_or(scope_root), &note.text);
     }
 
-    Ok(unique_images
-        .into_iter()
-        .filter(|(canon, _)| !referenced.contains(canon))
-        .map(|(_, path)| path)
-        .collect())
+    let mut removable = Vec::new();
+    let mut skipped_shared = 0usize;
+    for (canon, path) in unique_images {
+        if referenced.contains(&canon) {
+            continue;
+        }
+        if protected_dirs.iter().any(|dir| canon.starts_with(dir)) {
+            skipped_shared += 1;
+            continue;
+        }
+        removable.push(path);
+    }
+    Ok((removable, skipped_shared))
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -345,20 +435,32 @@ impl ImageVersion {
 #[derive(Debug, PartialEq, Eq)]
 pub struct CleanupPlan {
     root: PathBuf,
-    extra: Option<PathBuf>,
+    canonical_root: PathBuf,
     images: BTreeMap<PathBuf, ImageVersion>,
+    skipped_shared: usize,
 }
 
 impl CleanupPlan {
-    fn scan(root: PathBuf, extra: Option<PathBuf>, notes: &[NoteSnapshot]) -> io::Result<Self> {
-        let images = scan_unused_images(&root, notes, extra.as_deref())?
+    fn scan(
+        root: PathBuf,
+        notes: &[NoteSnapshot],
+        other_roots: &[PathBuf],
+        global_image_folder: Option<&str>,
+    ) -> io::Result<Self> {
+        let canonical_root = plinth_config::files::canonicalize(&root)?;
+        let protected_dirs =
+            resolve_shared_attachment_dirs(&canonical_root, other_roots, global_image_folder);
+        let (unused, skipped_shared) =
+            scan_unused_images(&root, &canonical_root, notes, &protected_dirs)?;
+        let images = unused
             .into_iter()
             .map(|path| ImageVersion::read(&path).map(|version| (path, version)))
             .collect::<io::Result<_>>()?;
         Ok(Self {
             root,
-            extra,
+            canonical_root,
             images,
+            skipped_shared,
         })
     }
 }
@@ -403,13 +505,37 @@ impl App {
         })
     }
 
+    /// 收集内存中已知的其他工作区根目录（不触发磁盘 I/O，交由后台线程只读解析）。
+    fn known_other_workspace_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        let mut seen = HashSet::new();
+        for path in self
+            .state
+            .recent
+            .iter()
+            .chain(self.state.notebook_workspaces.iter())
+            .chain(self.state.pinned_folders.iter())
+            .chain(self.state.others.iter())
+            .cloned()
+            .chain(self.link.shared.open_folders())
+        {
+            if seen.insert(path.clone()) {
+                roots.push(path);
+            }
+        }
+        roots
+    }
+
     #[cfg(test)]
     pub(crate) fn image_cleanup_plan(&self) -> io::Result<Arc<CleanupPlan>> {
         let root = self.cleanup_root().ok_or(io::ErrorKind::NotFound)?;
+        let other_roots = self.known_other_workspace_roots();
+        let global_image_folder = self.config.markdown_image_folder.as_deref();
         CleanupPlan::scan(
             root,
-            self.markdown_image_folder(),
             &self.cleanup_notes().collect::<Vec<_>>(),
+            &other_roots,
+            global_image_folder,
         )
         .map(Arc::new)
     }
@@ -438,10 +564,11 @@ impl App {
             self.notify(NoticeKind::Warning, t!("workspace-unused-images-no-scope"));
             return;
         };
-        let extra = self.markdown_image_folder();
+        let other_roots = self.known_other_workspace_roots();
+        let global_image_folder = self.config.markdown_image_folder.clone();
         let notes: Vec<_> = self.cleanup_notes().collect();
         let scan = move || ScanResult {
-            result: CleanupPlan::scan(root, extra, &notes),
+            result: CleanupPlan::scan(root, &notes, &other_roots, global_image_folder.as_deref()),
             notes: notes.into_iter().map(|doc| doc.key).collect(),
             confirmed,
         };
@@ -465,7 +592,6 @@ impl App {
             return;
         };
         if self.cleanup_root().as_ref() != Some(&plan.root)
-            || self.markdown_image_folder() != plan.extra
             || self.cleanup_notes().map(|d| d.key).ne(scan.notes)
             || scan.confirmed.as_deref().is_some_and(|old| old != &plan)
         {
@@ -476,10 +602,11 @@ impl App {
             let paths: Vec<_> = plan.images.into_keys().collect();
             self.delete_entries_checked(&paths, false, move |path| {
                 let actual = plinth_backend::fs::symlink_metadata(path)?;
-                if confirmed
-                    .images
-                    .get(path)
-                    .is_none_or(|expected| expected.metadata != actual)
+                if !plinth_config::files::canonicalize(path)?.starts_with(&confirmed.canonical_root)
+                    || confirmed
+                        .images
+                        .get(path)
+                        .is_none_or(|expected| expected.metadata != actual)
                 {
                     return Err(io::Error::other(t!("workspace-unused-image-changed")));
                 }
@@ -488,7 +615,14 @@ impl App {
             return;
         }
         if plan.images.is_empty() {
-            self.flash_done(t!("workspace-unused-images-none"));
+            if plan.skipped_shared > 0 {
+                self.flash(t!(
+                    "workspace-unused-images-none-skipped-shared",
+                    count = plan.skipped_shared
+                ));
+            } else {
+                self.flash_done(t!("workspace-unused-images-none"));
+            }
             return;
         }
         let plan = Arc::new(plan);
@@ -513,11 +647,18 @@ impl App {
             ));
         }
         let title = t!("workspace-unused-images-confirm", count = unused.len());
-        let detail = t!(
+        let mut detail = t!(
             "workspace-unused-images-detail",
             size = format_bytes(total_bytes),
             list = lines.join("\n")
         );
+        if plan.skipped_shared > 0 {
+            detail.push_str("\n\n");
+            detail.push_str(&t!(
+                "workspace-unused-images-skipped-shared-note",
+                count = plan.skipped_shared
+            ));
+        }
         let button = t!("common-trash-move");
         self.show_confirm(&title, &detail, button, move |ok| {
             ok.then(|| UserEvent::ConfirmUnusedImages(plan.clone()))

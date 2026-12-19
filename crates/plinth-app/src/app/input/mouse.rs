@@ -6,6 +6,7 @@
 mod click;
 mod cursor;
 mod drag;
+pub(in crate::app) mod hover_tools;
 mod regions;
 mod scrollbar_hit;
 mod target;
@@ -68,16 +69,31 @@ impl App {
         }
 
         if matches!(button, MouseButton::Left | MouseButton::Middle)
-            && let Some(id) = self.pointer.close_pressed.take()
-            && let Some((index, _)) = self.tab_at(self.pointer.mouse.0, self.pointer.mouse.1)
-            && self
-                .editor
-                .documents
-                .get(index)
-                .is_some_and(|d| d.id == id && !d.is_pinned())
+            && let Some(id) = self.pointer.close_pressed
         {
-            self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
-            self.close_tab(index);
+            let released = match self.header_target() {
+                Some((
+                    super::HeaderAction::Tab {
+                        index, close: true, ..
+                    },
+                    _,
+                )) => Some(index),
+                _ => self
+                    .tab_at(self.pointer.mouse.0, self.pointer.mouse.1)
+                    .map(|(i, _)| i),
+            };
+            self.pointer.close_pressed = None;
+            self.pointer.header_hit = None;
+            if let Some(index) = released
+                && self
+                    .editor
+                    .documents
+                    .get(index)
+                    .is_some_and(|d| d.id == id && !d.is_pinned())
+            {
+                self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
+                self.close_tab(index);
+            }
         }
 
         if button == MouseButton::Left
@@ -181,6 +197,7 @@ impl App {
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.pointer.header_hit = None;
         let fresh = self.note_wheel_gesture(delta, phase);
         let wheel = move |app: &mut App| {
             if !app.wheel_json(delta) && !app.wheel_zoom(delta, fresh) {

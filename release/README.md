@@ -61,7 +61,11 @@ gh release view "v$version" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelea
 ### 4. Post-release steps (stable releases)
 
 - **Sync website (`Loosand/plinth-site`)**: manually dispatch `.github/workflows/release-sync-website.yml` on `origin` (`gh workflow run release-sync-website.yml -R Loosand/plinth --ref "v$version" -f "release_tag=v$version"`), or run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` locally with the `wasm-bindgen` version pinned in `Cargo.lock`.
-- **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS>`, and push with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
+- **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node <origin-repo>/release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS> --manifest <public-worktree>/bucket/plinth.json` (so it uses the latest script rather than the frozen `v0.0.8` copy on `public/main`), and push from that worktree with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
+
+## Writing performance
+
+Follow the [writing performance standard](../docs/specs/writing-performance.md) for the local release review. Compare a clean candidate with a fixed baseline from the same machine. Keep the complete JSONL and the separate stress history together.
 
 ## Versioning and Update Channels
 
@@ -83,7 +87,7 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 | `.github/workflows/ci.yml` | Manual (`workflow_dispatch`) multi-platform CI check suite |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, Apple signing setup |
-| `release/linux/` | `package.sh` (AppImage, deb, rpm), desktop entry, AppRun |
+| `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates, `scoop.mjs` |
 | `release/common/` | Shared scripts: `version.mjs`, `config.mjs`, `check-release.mjs`, `update-signing.mjs`, `collect-assets.mjs`, `publish.mjs` |
 
@@ -101,6 +105,17 @@ Configure Actions secrets in **`Loosand/plinth`** (not in `DEEIX-AI/plinth`):
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or `PLINTH_UPDATE_PRIVATE_KEY` without a coordinated migration plan.
 
+The [update signing migration plan](update-migration.md) records the incompatible signing keys shipped before and after beta.4. Release preparation checks the candidate key against installed clients. Publication verifies staged feeds and payloads using pinned public keys, sets the channel when publishing the draft and checks the returned release before syncing feeds. Beta publication leaves the legacy `releases/download/beta` assets alone. Check the actual `releases/latest` target separately from the fixed 0.0.8 release. Changing that target affects clients in both signing groups.
+
+### File managers and default apps
+
+Plinth remains available in **Open With**. Users choose the default Markdown app through the operating system. Installing Plinth no longer adds separate file or folder commands to Explorer, Dolphin or Nemo by default.
+
+- **Windows Setup** offers separate file and folder checkboxes. For silent installs, pass `/FILEMENU=1` or `/FOLDERMENU=1` before `/D=…`. Pass `0` to disable either choice. Omitted switches keep previous explicit choices. The old `/MARKDOWN` switch is retired. `/FILETYPES` still controls additional Open With listings.
+- **Windows MSI** offers the same choices in the feature tree. For example, `ADDLOCAL=Main,FileMenu` installs the app with only the file command. Use `FolderMenu` for folders and their backgrounds, and `REMOVE=FileMenu,FolderMenu` to disable both on an installed copy. The former `MarkdownAssociation` feature is retired. Both installers request bottom placement for enabled commands. Explorer controls final ordering.
+- **macOS** advertises Markdown, text and folders as alternate document types. Test dragging those items onto the Dock icon. Other data types may no longer be accepted there. The existing Finder service remains under **System Settings → Keyboard → Keyboard Shortcuts → Services**.
+- **Linux** deb, RPM and Arch packages include optional templates. Run `/usr/share/plinth/file-manager/configure enable dolphin files` as the desktop user. Choose `dolphin` or `nemo` and `files`, `folders` or `all`. Run `/usr/share/plinth/file-manager/configure disable dolphin all` before uninstalling to remove that user's Dolphin links. Otherwise the links become inactive and work again on reinstall. AppImage installs no menus.
+
 ### Windows MSI migration ([#312](https://github.com/DEEIX-AI/plinth/issues/312))
 
 The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses UUIDv5(DNS, `io.github.loosand.plinth`) for both channels. Keep the old family **detect-only**. The installer adds only known Plinth product codes to the normal major upgrade, before feature migration and transactional removal. Unknown builds and Winc stay installed.
@@ -112,7 +127,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 ## Artifacts & Failure Recovery
 
-- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.AppImage`, `linux-x64.deb`, `linux-x64.rpm`, `windows-x64-setup.exe`, `windows-x64.msi`, `windows-x64-portable.zip`, plus four `appcast-*.xml` files and `SHA256SUMS`.
+- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`.
 - **Transient runner/upload failure**: `gh run rerun <run-id> -R Loosand/plinth --failed`.
 - **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R Loosand/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and push a fresh tag rather than moving an already-built tag.

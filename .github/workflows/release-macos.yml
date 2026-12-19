@@ -56,7 +56,7 @@ jobs:
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
       - name: Compile
         run: |
-          cargo build --release --locked --target "$TARGET" -p plinth
+          cargo build --release --locked --target "$TARGET" -p plinth -p plinth-pty
           cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Bundle app
         # The external provider receives an ad-hoc app; local Apple signing is

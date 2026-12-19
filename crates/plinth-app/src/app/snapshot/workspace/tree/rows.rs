@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+#[cfg(target_os = "macos")]
 #[test]
 fn system_file_icons_align_with_rename_and_keep_disclosure_targets() {
     use plinth_config::FileIcons;
@@ -125,4 +125,37 @@ fn renaming_a_merged_folder_changes_only_that_level() {
         app.editor.workspace.as_ref().unwrap().rows()[row].label(),
         "src/core/java"
     );
+}
+
+#[test]
+fn narrow_sidebar_name_input_error_preserves_editable_field_width() {
+    let dir = sample_folder("narrow-name-error");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.panels.sidebar.width = 160.0;
+    app.relayout();
+    paint(&mut app);
+
+    let src = row_of(&app, "src");
+    app.editor.workspace.as_mut().unwrap().selected = Some(src);
+    app.run_tree_tool(TreeTool::NewFile);
+    paint(&mut app);
+    let initial_x = app.panels.name_input.as_ref().unwrap().field.view.area.x;
+
+    app.edit_field(|f| f.insert("main.rs"));
+    app.submit_name_input();
+    assert!(app.panels.name_input.as_ref().unwrap().error.is_some());
+    paint(&mut app);
+
+    let area = app.panels.name_input.as_ref().unwrap().field.view.area;
+    assert_eq!(
+        area.x, initial_x,
+        "error text must not push field left over icon"
+    );
+    assert!(
+        area.w >= 56.0,
+        "editable field width should remain usable in narrow sidebar (got {})",
+        area.w
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

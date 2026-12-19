@@ -502,7 +502,6 @@ workspace-prompt-copied = 已复制 { $count } 个文本文件
 workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
 
 workspace-tree-modified-order = 按修改时间从新到旧
-workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
 workspace-recent-cleared = 已清空最近打开的文件与目录
 workspace-local-history-placeholder = 按时间或内容片段筛选本地版本快照…
@@ -524,8 +523,11 @@ workspace-unused-images-incomplete = 无法完整读取笔记、目录或图片�
 workspace-unused-image-changed = 图片已变化，已保留该文件。
 workspace-unused-images-changed = 图片引用或清理范围已变化，本次未清理。请重新扫描。
 workspace-unused-images-none = 未发现未被引用的本地图片
+workspace-unused-images-none-skipped-shared = 未发现可安全清理的图片（已跳过共用附件目录中的 { $count } 张图片以避免误删）
+workspace-unused-images-skipped-shared-note = 已跳过共用附件目录中的 { $count } 张图片以避免误删。
 workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
-workspace-unused-images-detail = 共计 { $size }：
+workspace-unused-images-detail = 仅清理扫描目录内的图片。若其他目录的笔记也在用这些图片，请取消清理。
+    共计 { $size }
 
     { $list }
 workspace-unused-images-more = 另有 { $count } 张

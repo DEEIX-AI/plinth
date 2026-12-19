@@ -668,7 +668,7 @@ fn folderless_draft(root: &Path, file: &Path, marker: &str) -> App {
 
 #[test]
 fn explicit_file_stays_active_when_restoring_other_folderless_drafts() {
-    let dir = sample_folder("explicit-folderless").canonicalize().unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("explicit-folderless")).unwrap();
     let backup = dir.join("backups");
     let weekly = dir.join("Weekly.md");
     let notes = dir.join("Notes.md");
@@ -695,12 +695,42 @@ fn explicit_file_stays_active_when_restoring_other_folderless_drafts() {
 }
 
 #[test]
+fn folderless_draft_survives_lock_cleanup_during_restore() {
+    use plinth_config::files;
+    use plinth_editor::backup::Backups;
+
+    let root = files::backups_dir().unwrap();
+    // 只有编号槽位有内容，恢复仍然需要先取得 empty.lock。
+    let primary = Backups::folderless(&root, 0).lock().unwrap();
+    let mut app = blank_app(false);
+    app.backup.root = Some(root.clone());
+    app.new_file();
+    app.run(Command::Insert("待恢复".into()));
+    back_up_now(&mut app);
+    drop((app, primary));
+
+    let slot = root.join("empty-1.lock");
+    files::maintain_storage();
+    assert!(root.join("empty.lock").is_file() && slot.is_file());
+    // 模拟回收者已取得空锁、尚未完成第二次检查。恢复者必须等它退出后重新取锁。
+    let probe = files::lock_file(&slot, false).unwrap().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(probe);
+    });
+    let mut editor = Editor::default();
+    let _restored = crate::app::restore_at_launch(&mut editor, None, Some(&root));
+    release.join().unwrap();
+    let doc = editor.active().unwrap();
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text_range(0, usize::MAX).as_deref(), Some("待恢复"));
+}
+
+#[test]
 fn folderless_drafts_for_the_same_file_survive_two_restarts() {
     use plinth_editor::backup::Backups;
 
-    let dir = sample_folder("two-folderless-drafts")
-        .canonicalize()
-        .unwrap();
+    let dir = plinth_config::files::canonicalize(sample_folder("two-folderless-drafts")).unwrap();
     let backup = dir.join("backups");
     let file = dir.join("Notes.md");
     std::fs::write(&file, "# Notes").unwrap();

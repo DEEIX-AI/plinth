@@ -58,6 +58,7 @@ impl App {
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
                 MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
+                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
                     if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
@@ -190,6 +191,7 @@ impl App {
                     }
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
+                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
                     if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
@@ -252,15 +254,6 @@ impl App {
                         self.reveal_path(&path);
                     }
                 }
-                MenuCommand::PasteAsAi => self.paste_as_ai(),
-                MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
-                MenuCommand::MarkSelectionAsAi => {
-                    self.mark_selection_attribution(Some(
-                        plinth_core::attribution::ContributorKind::Ai,
-                    ));
-                }
-                MenuCommand::ClearSelectionAttribution => self.mark_selection_attribution(None),
-                MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
                 _ => {}
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
@@ -385,6 +378,15 @@ impl App {
             MenuTarget::OpenFolderMode => {
                 if let MenuCommand::OpenFolderMode(choice) = command {
                     self.config.open_folder_in_new_window = choice;
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::DropFolder => {
+                if let MenuCommand::DropFolder(i) = command
+                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
+                {
+                    self.config.drop_folder = Some(choice);
                     self.save_config();
                     self.request_redraw();
                 }
@@ -627,8 +629,7 @@ impl App {
                 }
                 MenuCommand::NotebookNameOrder(_)
                 | MenuCommand::TreeModifiedOrder
-                | MenuCommand::TreeCreatedOrder
-                | MenuCommand::TreeManualOrder => {
+                | MenuCommand::TreeCreatedOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
                             self.panels.sidebar.reverse_name_order = reverse;
@@ -643,17 +644,10 @@ impl App {
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        MenuCommand::TreeCreatedOrder => {
+                        _ => {
                             self.panels.sidebar.sort_by_created = true;
                             self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                        _ => {
-                            self.panels.sidebar.manual_sort = true;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
@@ -723,15 +717,6 @@ impl App {
             MenuCommand::CopyRichText => self.copy_as_rich_text(),
             MenuCommand::CopyPlainText => self.copy_as_plain_text(),
             MenuCommand::CopyHtml => self.copy_as_html(),
-            MenuCommand::PasteAsAi => self.paste_as_ai(),
-            MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
-            MenuCommand::MarkSelectionAsAi => {
-                self.mark_selection_attribution(Some(
-                    plinth_core::attribution::ContributorKind::Ai,
-                ));
-            }
-            MenuCommand::ClearSelectionAttribution => self.mark_selection_attribution(None),
-            MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
             _ => {}
         }
     }
@@ -973,6 +958,14 @@ impl App {
 
     /// 打开改名对话框：填入原来的名字，文件默认选中扩展名之前的部分；`↩` 确认，`Esc` 放弃。
     pub(in crate::app) fn start_rename(&mut self, path: &Path) {
+        if self.panels.name_input.is_some() {
+            self.finish_name_input();
+        }
+        let return_focus = if self.focus == Focus::Editor {
+            Focus::Editor
+        } else {
+            Focus::Tree
+        };
         self.bars.goto_input = None;
         let Some(ws) = &mut self.editor.workspace else {
             return;
@@ -1012,9 +1005,13 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
+        let docs_collapsed = self.notebook_sidebar()
+            && self.panels.sidebar.collapsed_sections
+                [crate::app::workspace::notebook::SidebarSection::Docs.index()];
         if self.panels.sidebar.visible
             && self.panels.sidebar.view == crate::layout::SidebarView::Files
             && !self.sidebar_flat_list()
+            && !docs_collapsed
             && let Some((index, depth)) = row_index.and_then(|i| {
                 self.editor
                     .workspace
@@ -1035,6 +1032,7 @@ impl App {
                 error: None,
                 contents: None,
                 renaming: Some(path.to_path_buf()),
+                return_focus,
             });
             self.focus = Focus::Prompt;
             self.ime.field_preedit.clear();
@@ -1120,14 +1118,33 @@ impl App {
             permanent || self.trash_destination() == plinth_config::TrashDestination::Permanent;
         if self.window.handle.is_some() && self.confirm_delete_on() {
             let (message, detail, button) = self.delete_prompt(&paths, permanent);
-            self.show_confirm(&message, &detail, &button, move |ok| {
-                ok.then(|| UserEvent::Delete(paths.clone(), permanent))
-            });
+            // 移入废纸篓或工作区 `.trash/` 可恢复，允许勾选「不再询问」；永久删除始终保持确认。
+            self.show_confirm_optional_remember(
+                &message,
+                &detail,
+                &button,
+                !permanent,
+                move |ok, never| ok.then(|| UserEvent::Delete(paths.clone(), permanent, never)),
+            );
             return;
         }
 
         // 没有窗口（测试中）或关闭「删除前确认」时直接执行删除。
         self.delete_entries(&paths, permanent);
+    }
+
+    /// 处理删除确认框的确认结果；移入废纸篓且勾选「不再询问」时关闭删除前确认设置。
+    pub(in crate::app) fn confirm_delete(
+        &mut self,
+        paths: &[PathBuf],
+        permanent: bool,
+        never_ask: bool,
+    ) {
+        if !permanent && never_ask {
+            self.config.confirm_delete = Some(false);
+            self.save_config();
+        }
+        self.delete_entries(paths, permanent);
     }
 
     /// 返回删除 `paths` 前确认框的问题、说明和按钮；`permanent` 时说明无法恢复。

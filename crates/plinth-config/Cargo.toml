@@ -4,11 +4,21 @@ description = "用户配置：各平台的配置路径、JSON 读写、字体设
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+test-support = ["dep:tempfile"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
 [dependencies]
+tempfile = { workspace = true, optional = true }
 plinth-backend.workspace = true
 plinth-core.workspace = true
 plinth-syntax.workspace = true

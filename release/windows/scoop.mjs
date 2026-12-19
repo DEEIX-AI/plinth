@@ -3,23 +3,22 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { isPrerelease, parseSemver, root } from "../common/version.mjs";
+import { compareSemver, isPrerelease, parseSemver, root } from "../common/version.mjs";
 
 const REPO_URL = "https://github.com/DEEIX-AI/plinth";
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const DEFAULT_MANIFEST = join(root, "bucket", "plinth.json");
 
-export function portableAssetName(version) {
-  return `Plinth-${version}-windows-x64-portable.zip`;
+export function portableAssetName(version, arch = "x64") {
+  return `Plinth-${version}-windows-${arch}-portable.zip`;
 }
 
-export function portableAssetUrl(version) {
-  return `${REPO_URL}/releases/download/v${version}/${portableAssetName(version)}`;
+export function portableAssetUrl(version, arch = "x64") {
+  return `${REPO_URL}/releases/download/v${version}/${portableAssetName(version, arch)}`;
 }
 
-export function parsePortableChecksum(checksumsText, version) {
-  const target = portableAssetName(version);
-  const matches = [];
+function parseChecksumsMap(checksumsText) {
+  const entries = new Map();
   for (const rawLine of String(checksumsText).split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -27,10 +26,16 @@ export function parsePortableChecksum(checksumsText, version) {
     if (!match) {
       throw new Error(`Invalid SHA256SUMS line: ${rawLine}`);
     }
-    if (match[2] === target) {
-      matches.push(match[1]);
-    }
+    const existing = entries.get(match[2]) ?? [];
+    existing.push(match[1]);
+    entries.set(match[2], existing);
   }
+  return entries;
+}
+
+export function parsePortableChecksum(checksumsText, version, arch = "x64") {
+  const target = portableAssetName(version, arch);
+  const matches = parseChecksumsMap(checksumsText).get(target) ?? [];
   if (matches.length === 0) {
     throw new Error(`SHA256SUMS is missing ${target}`);
   }
@@ -65,6 +70,20 @@ export function validateScoopManifest(manifest) {
     throw new Error(`architecture.64bit.hash must be a 64-char lowercase hex SHA-256: ${arch64.hash}`);
   }
 
+  const arm64 = manifest.architecture?.arm64;
+  if (arm64 !== undefined) {
+    if (!arm64 || typeof arm64 !== "object") {
+      throw new Error("Scoop manifest architecture.arm64 must be an object");
+    }
+    const expectedArmUrl = portableAssetUrl(manifest.version, "arm64");
+    if (arm64.url !== expectedArmUrl) {
+      throw new Error(`architecture.arm64.url must be ${expectedArmUrl}, got ${arm64.url}`);
+    }
+    if (!SHA256_RE.test(String(arm64.hash))) {
+      throw new Error(`architecture.arm64.hash must be a 64-char lowercase hex SHA-256: ${arm64.hash}`);
+    }
+  }
+
   const hasBin = Array.isArray(manifest.bin)
     && manifest.bin.some(
       (entry) => Array.isArray(entry) && entry[0] === "plinth.exe" && entry[1] === "plinth" && entry[2] === "--launcher",
@@ -91,6 +110,12 @@ export function validateScoopManifest(manifest) {
   if (manifest.autoupdate?.architecture?.["64bit"]?.url !== expectedAutoupdateUrl) {
     throw new Error(`Scoop manifest autoupdate.architecture.64bit.url must be ${expectedAutoupdateUrl}`);
   }
+  if (arm64 !== undefined) {
+    const expectedArmAutoupdateUrl = `${REPO_URL}/releases/download/v$version/Plinth-$version-windows-arm64-portable.zip`;
+    if (manifest.autoupdate?.architecture?.arm64?.url !== expectedArmAutoupdateUrl) {
+      throw new Error(`Scoop manifest autoupdate.architecture.arm64.url must be ${expectedArmAutoupdateUrl}`);
+    }
+  }
   if (manifest.autoupdate?.hash?.url !== "$baseurl/SHA256SUMS") {
     throw new Error('Scoop manifest autoupdate.hash.url must be "$baseurl/SHA256SUMS"');
   }
@@ -98,18 +123,38 @@ export function validateScoopManifest(manifest) {
   return manifest;
 }
 
-export function updateScoopManifest({ version, sha256, manifestPath = DEFAULT_MANIFEST }) {
+export function updateScoopManifest({ version, sha256, arm64Sha256 = null, manifestPath = DEFAULT_MANIFEST }) {
   assertStableSemver(version);
   if (!SHA256_RE.test(String(sha256))) {
     throw new Error(`sha256 must be a 64-char lowercase hex digest: ${sha256}`);
   }
+  if (arm64Sha256 !== null && !SHA256_RE.test(String(arm64Sha256))) {
+    throw new Error(`arm64Sha256 must be a 64-char lowercase hex digest: ${arm64Sha256}`);
+  }
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.version = version;
+  manifest.license = compareSemver(version, "0.1.0") >= 0 ? "Proprietary" : "Apache-2.0";
   manifest.architecture = manifest.architecture ?? {};
   manifest.architecture["64bit"] = {
-    url: portableAssetUrl(version),
+    url: portableAssetUrl(version, "x64"),
     hash: sha256,
   };
+  if (arm64Sha256 !== null) {
+    manifest.architecture.arm64 = {
+      url: portableAssetUrl(version, "arm64"),
+      hash: arm64Sha256,
+    };
+    manifest.autoupdate = manifest.autoupdate ?? {};
+    manifest.autoupdate.architecture = manifest.autoupdate.architecture ?? {};
+    manifest.autoupdate.architecture.arm64 = {
+      url: `${REPO_URL}/releases/download/v$version/Plinth-$version-windows-arm64-portable.zip`,
+    };
+  } else {
+    delete manifest.architecture.arm64;
+    if (manifest.autoupdate?.architecture) {
+      delete manifest.autoupdate.architecture.arm64;
+    }
+  }
   validateScoopManifest(manifest);
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 4)}\n`, "utf8");
   return manifest;
@@ -136,12 +181,26 @@ function main() {
     throw new Error("Usage: scoop.mjs --check | --version <X.Y.Z> (--sha256 <hex> | --checksums <file>) [--manifest <path>]");
   }
   const sha256Arg = cliValue(args, "--sha256");
+  const arm64Sha256Arg = cliValue(args, "--arm64-sha256");
   const checksumsPath = cliValue(args, "--checksums");
   if ((sha256Arg && checksumsPath) || (!sha256Arg && !checksumsPath)) {
     throw new Error("Provide exactly one of --sha256 or --checksums");
   }
-  const sha256 = sha256Arg ?? parsePortableChecksum(readFileSync(checksumsPath, "utf8"), version);
-  const updated = updateScoopManifest({ version, sha256, manifestPath });
+  if (arm64Sha256Arg && checksumsPath) {
+    throw new Error("Do not combine --arm64-sha256 with --checksums");
+  }
+  let sha256 = sha256Arg;
+  let arm64Sha256 = arm64Sha256Arg;
+  if (checksumsPath) {
+    const checksumsText = readFileSync(checksumsPath, "utf8");
+    sha256 = parsePortableChecksum(checksumsText, version, "x64");
+    const entries = parseChecksumsMap(checksumsText);
+    const arm64Required = compareSemver(version, "0.1.0") >= 0;
+    if (arm64Required || entries.has(portableAssetName(version, "arm64"))) {
+      arm64Sha256 = parsePortableChecksum(checksumsText, version, "arm64");
+    }
+  }
+  const updated = updateScoopManifest({ version, sha256, arm64Sha256, manifestPath });
   console.log(`Updated Scoop manifest to ${updated.version} (${updated.architecture["64bit"].hash})`);
 }
 

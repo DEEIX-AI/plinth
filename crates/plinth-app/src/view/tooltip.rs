@@ -116,6 +116,13 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 match mode {
                     Source => (source, t!("preview-mode-source").to_owned()),
                     Split => (split, t!("preview-mode-split").to_owned()),
+                    Preview
+                        if app.editor.active().is_some_and(|doc| {
+                            doc.preview_kind() == Some(plinth_editor::PreviewKind::Html)
+                        }) =>
+                    {
+                        (preview, t!("preview-html-static").to_owned())
+                    }
                     Preview => (preview, t!("preview-mode-preview").to_owned()),
                 }
             }

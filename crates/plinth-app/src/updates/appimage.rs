@@ -7,20 +7,25 @@
     reason = "只访问本机：更新包和程序本身在本机"
 )]
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ed25519_dalek::VerifyingKey;
 
-use super::{Item, download, verify};
+use super::{Item, Prepared, download, verify};
 
 /// appcast 中本平台更新包的 `sparkle:os`。
 pub const OS: &str = "linux";
 /// 各通道地址下本平台的 appcast 文件名；macOS 的 `appcast.xml` 由 Sparkle 的工具整个重新
-/// 生成，各平台分开放。
-pub const FEED_FILE: &str = "appcast-linux.xml";
+/// 生成，各平台分开放。`x86_64` 沿用 `appcast-linux.xml`，不中断旧版自动更新。
+pub const FEED_FILE: &str = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    "appcast-linux-arm64.xml"
+} else {
+    "appcast-linux.xml"
+};
 
 /// 正在运行的 AppImage 文件；不是以 AppImage 运行时返回 `None`。
 pub fn locate() -> Option<PathBuf> {
@@ -41,31 +46,82 @@ pub fn prepare(
     appimage: &Path,
     key: &VerifyingKey,
     progress: &dyn Fn(u8),
-) -> Result<PathBuf, String> {
+) -> Result<Prepared, String> {
+    let mut prepared = prepare_cancellable(item, appimage, key, progress, &|| true)?;
+    commit(&prepared)?;
+    prepared.staged = None;
+    Ok(prepared)
+}
+
+pub(super) fn prepare_cancellable(
+    item: &Item,
+    appimage: &Path,
+    key: &VerifyingKey,
+    progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
+) -> Result<Prepared, String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = appimage.parent().ok_or("AppImage 没有所在目录")?;
     let name = appimage.file_name().ok_or("AppImage 没有文件名")?;
-    let part = dir.join(format!(".{}.update", name.to_string_lossy()));
-    // 先建好文件：所在目录不能写时尽早说明，不必等下载完。
-    std::fs::File::create(&part).map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
-    let result = download(&item.url, &part, item.length, progress).and_then(|()| {
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let part = dir.join(format!(
+        ".{}.update-{}-{seq}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    // 使用 create_new + 0600 独占创建临时文件：拒绝跟随预置符号链接，并在目录不可写时尽早失败。
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&part)
+        .map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
+    let result = download(&item.url, &part, item.length, progress, should_commit).and_then(|()| {
         let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
         verify(item, &bytes, key)?;
-        let mode = std::fs::metadata(appimage).map_or(0o755, |m| m.permissions().mode()) | 0o755;
+        let sha256 = plinth_config::sha256_hex(&bytes);
+        // 保留原文件权限位且仅确保属主读写执行，绝不放宽组/其他用户权限。
+        let orig = std::fs::metadata(appimage).map_or(0o700, |m| m.permissions().mode());
+        let mode = (orig & 0o777) | 0o700;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))
             .map_err(|e| e.to_string())?;
-        std::fs::rename(&part, appimage).map_err(|e| e.to_string())
+        if !should_commit() {
+            return Err("更新通道已切换".to_owned());
+        }
+        Ok(Prepared {
+            path: appimage.to_owned(),
+            staged: Some(part.clone()),
+            sha256,
+        })
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    result.map(|()| appimage.to_owned())
+    result
 }
 
-/// 进程退出前：要求过重新启动（`relaunch`）时，交给一个 shell 等本进程结束后运行新的
-/// AppImage；否则不做什么，下次启动时即是新版本。
+/// 在进程退出前复核暂存文件的 SHA-256，再原子替换目标 AppImage。
+pub(super) fn commit(prepared: &Prepared) -> Result<(), String> {
+    if let Some(staged) = &prepared.staged {
+        let bytes = std::fs::read(staged).map_err(|e| e.to_string())?;
+        if plinth_config::sha256_hex(&bytes) != prepared.sha256 {
+            let _ = std::fs::remove_file(staged);
+            return Err("更新包校验不匹配".to_owned());
+        }
+        std::fs::rename(staged, &prepared.path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 进程退出前：先复核并原子替换暂存的 AppImage；要求过重新启动（`relaunch`）时，交给一个
+/// shell 等本进程结束后运行新的 AppImage。
 ///
 /// 等到本进程结束再启动，新版本才不会把自己交给仍在运行的旧进程（单实例，见 `instance`）。
-pub fn after_exit(appimage: &Path, relaunch: bool) {
+pub fn after_exit(prepared: &Prepared, relaunch: bool) {
+    if let Err(e) = commit(prepared) {
+        eprintln!("plinth: 无法替换 AppImage：{e}");
+        return;
+    }
     if !relaunch {
         return;
     }
@@ -73,7 +129,7 @@ pub fn after_exit(appimage: &Path, relaunch: bool) {
     let spawned = Command::new("sh")
         .args(["-c", script, "sh"])
         .arg(std::process::id().to_string())
-        .arg(appimage)
+        .arg(&prepared.path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

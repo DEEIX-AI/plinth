@@ -39,18 +39,21 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
         all_passed: true,
         metrics: vec![
             MetricSample {
+                tier: Tier::P1,
                 key: "live_typing_long_md_p95_ms".to_owned(),
                 value: 2.0,
                 unit: "ms".to_owned(),
-                budget: Some(4.0),
+                budget: None,
             },
             MetricSample {
+                tier: Tier::P1,
                 key: "preview_extreme_md_p95_ms".to_owned(),
                 value: 3.0,
                 unit: "ms".to_owned(),
                 budget: None,
             },
             MetricSample {
+                tier: Tier::P1,
                 key: "idle_long_md_mb".to_owned(),
                 value: 44.0,
                 unit: "MB".to_owned(),
@@ -75,13 +78,15 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
         metrics: vec![
             // +30% 且 +0.6ms > 噪声门限 -> 触发退化预警。
             MetricSample {
+                tier: Tier::P1,
                 key: "live_typing_long_md_p95_ms".to_owned(),
                 value: 2.6,
                 unit: "ms".to_owned(),
-                budget: Some(4.0),
+                budget: None,
             },
             // 小幅改善 -> 不预警。
             MetricSample {
+                tier: Tier::P1,
                 key: "preview_extreme_md_p95_ms".to_owned(),
                 value: 2.7,
                 unit: "ms".to_owned(),
@@ -89,6 +94,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
             },
             // +1.0MB < 2MB 噪声门限 -> 不预警。
             MetricSample {
+                tier: Tier::P1,
                 key: "idle_long_md_mb".to_owned(),
                 value: 45.0,
                 unit: "MB".to_owned(),
@@ -97,12 +103,18 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
         ],
     };
 
-    let loaded = read_latest(&path)
+    let loaded = read_latest(&path, false)
         .expect("读取历史文件成功")
         .expect("应读到刚写入的基线");
     assert_eq!(loaded, baseline);
     append_history(&path, &current).expect("应成功追加第二条记录");
-    assert_eq!(read_latest(&path).unwrap(), Some(current.clone()));
+    assert_eq!(read_latest(&path, false).unwrap(), Some(current.clone()));
+
+    let mut failed = current.clone();
+    failed.all_passed = false;
+    append_history(&path, &failed).unwrap();
+    assert_eq!(read_latest(&path, true).unwrap().as_ref(), Some(&current));
+    assert_eq!(read_latest(&path, false).unwrap(), Some(failed));
 
     let mut repeated = current.clone();
     repeated.commit.clone_from(&baseline.commit);
@@ -122,4 +134,55 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     assert!(!diffs[2].regressed, "低于噪声门限不应误报退化");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn writing_record(commit: &str, startup: f64, typing: f64, stress: f64) -> BenchRecord {
+    BenchRecord {
+        commit: commit.into(),
+        timestamp_s: 1,
+        all_passed: false,
+        metrics: vec![
+            sample(Policy::Core(200.0), "startup_article_ms", startup, "ms"),
+            sample(Policy::Heavy, "typing_formula_2k_p95_ms", typing, "ms"),
+            sample(Policy::Stress, "startup_huge_rs_ms", stress, "ms"),
+        ],
+    }
+}
+
+#[test]
+fn writing_gate_distinguishes_hard_limits_regressions_and_stress() {
+    let base = writing_record("old", 150.0, 2.0, 160.0);
+    let check = |a, b| {
+        let next = writing_record("new", a, b, 211.572);
+        passed(&next.metrics, &compare_records(&base, &next))
+    };
+    assert!(check(200.0, 2.29));
+    assert!(!check(200.1, 2.0));
+    assert!(!check(165.0, 2.4));
+    assert!(passed(&base.metrics, &[]));
+    let archive = stress_record(&base);
+    assert_eq!(archive.metrics.len(), 1);
+    assert_eq!(archive.metrics[0].budget, None);
+    assert_eq!(archive.metrics[0].key, "startup_huge_rs_ms");
+}
+
+#[test]
+fn older_records_compare_by_unit_and_current_tier() {
+    let old = BenchRecord::from_json_line(r#"{"commit":"old","timestamp_s":1,"all_passed":false,"metrics":[{"key":"startup_huge_rs_ms","value":160.0,"unit":"ms","budget":200.0}]}"#).unwrap();
+    let next = writing_record("new", 140.0, 2.0, 211.572);
+    let diffs = compare_records(&old, &next);
+    assert!(diffs[0].regressed);
+    assert_eq!(diffs[0].tier, Tier::P2);
+    assert!(passed(&next.metrics, &diffs));
+    assert_eq!(
+        BenchRecord::from_json_line(&next.to_json_line()),
+        Some(next)
+    );
+}
+
+#[test]
+fn invalid_samples_cannot_pass_as_fast_frames() {
+    for value in ["NaN", "inf", "-0.1"] {
+        assert!(FrameStats::parse(&format!("p50_ms=1 p95_ms={value}")).is_err());
+    }
 }

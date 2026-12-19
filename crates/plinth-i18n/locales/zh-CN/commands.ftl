@@ -98,11 +98,6 @@ cmd-markdown-copy-plain = 复制为纯文本
 cmd-markdown-copy-html = 复制为 HTML 代码
 cmd-markdown-copy-rich = 复制为富文本
 cmd-format-cjk-spacing = 整理文本空格
-cmd-toggle-attribution = AI 归属：切换显示或开启
-cmd-paste-as-ai = AI 归属：粘贴为 AI 生成内容
-cmd-paste-edits-from-ai = AI 归属：粘贴自 AI 的修改
-cmd-mark-selection-as-ai = AI 归属：将选区标为 AI
-cmd-clear-selection-attribution = AI 归属：清除选区归属（标为人类）
 cmd-delete-line = 删除行
 cmd-delete-all-left = 删除到行首
 cmd-indent-lines = 增加缩进
@@ -267,6 +262,11 @@ cmd-cli-usage =
       plinth                  恢复上次打开的目录
       plinth .                打开当前目录
       plinth 文件:行[:列]     打开文件并转到指定行
+      plinth open PATH[:LINE[:COL]]           打开文件并定位，或打开目录
+      plinth mv [--dry-run] SRC DST           移动文件并更新当前目录内的链接
+      plinth workspaces [ID|NAME]             列出工作区或按 ID、唯一名称打开
+      plinth config path                      显示用户配置路径
+      plinth -- PATH                          把与命令同名的参数作为路径打开
       plinth ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       plinth -                读取标准输入（例如 cargo build 2>&1 | plinth -）
@@ -274,6 +274,11 @@ cmd-cli-usage =
       -n, --new-instance    不复用正在运行的 Plinth，启动新进程（例如在 Plinth 的终端中运行开发版本）
       -h, --help            显示帮助
       -v, --version         显示版本号
+cmd-cli-no-config = 无法确定用户配置目录
+cmd-cli-missing-path = 文件或目录不可用：{ $path }
+cmd-cli-workspace-unknown = 无法唯一匹配工作区「{ $key }」，请使用 plinth workspaces 列出的 ID
+cmd-cli-invalid-path = 请提供当前目录内不经过符号链接的本地路径：{ $path }
+cmd-cli-moved-partial = 文件已移动，部分链接未能更新。
 cmd-cli-unknown-option = 无法识别的选项「{ $flag }」
 cmd-cli-bad-link = 无法打开链接「{ $link }」：应为 plinth://file/ 加绝对路径
 cmd-cli-wait-needs-file = --wait 需要指定文件
@@ -297,7 +302,6 @@ cmd-group-edit = 编辑
 cmd-group-search = 查找与导航
 cmd-group-file = 文件与工作区
 cmd-group-view = 视图与窗口
-cmd-group-agent = AI 归属
 cmd-group-terminal = 终端
 
 cmd-save-all = 保存全部

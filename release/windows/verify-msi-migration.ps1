@@ -41,6 +41,11 @@ try {
     try {
         Assert-LegacyProducts $true
         if (-not (Test-Path "$Directory/plinth.exe")) { throw 'msi migration lost plinth.exe' }
+        foreach ($path in @('Directory', 'Directory\Background', 'SystemFileAssociations\.md')) {
+            if (Test-Path -LiteralPath "HKLM:\Software\Classes\$path\shell\plinth") {
+                throw "msi: legacy menu survived migration under $path"
+            }
+        }
         $settings = Get-ItemProperty 'HKLM:\Software\Plinth\plinth\MSI'
         if ($settings.'File Types' -ne 1 -or $null -ne $settings.'Markdown Association') {
             throw 'msi migration changed the file association choices'

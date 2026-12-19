@@ -184,6 +184,7 @@ impl App {
                 .and_then(|p| p.properties.as_ref())
                 .is_some();
             if has_props {
+                self.set_property_panel_open(true);
                 self.set_active_scroll(0.0);
                 self.scroll_markdown_to(0.0);
                 self.request_redraw();

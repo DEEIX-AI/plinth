@@ -1,6 +1,8 @@
 //! Damped spring primitives ported from Quiet MD (`sidebar_drag.rs`, revision 2450b5b6).
 //! Copyright (c) 2026 s1dashu, MIT; see the repository NOTICE.
 
+#![allow(dead_code)]
+
 /// Default spring stiffness and damping (`k = 420`, `c = 31`, slightly underdamped for subtle give).
 pub(crate) const DEFAULT_STIFFNESS: f32 = 420.0;
 pub(crate) const DEFAULT_DAMPING: f32 = 31.0;

@@ -2,9 +2,9 @@
 # Verify what a macOS release ships: the .app inside the final DMG. Run after the last
 # repackaging and before anything is uploaded.
 #
-# The app binary must be built for --arch and must not require a newer macOS than
-# the bundle declares (LSMinimumSystemVersion), so the app never installs on a
-# system where it cannot start. The bundle must pass codesign; with a Developer ID
+# The app binary and the terminal helper must be built for --arch and must not
+# require a newer macOS than the bundle declares (LSMinimumSystemVersion), so
+# the app never installs on a system where either program cannot start. The bundle must pass codesign; with a Developer ID
 # (APPLE_TEAM_ID, from signing-identity.sh) the app and the DMG must also be
 # signed by that team, carry a stapled notarization ticket and pass Gatekeeper.
 #
@@ -90,11 +90,17 @@ and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate lea
 verify_app() {
   local app="$1" plist minimum executable binary archs minos
   plist="$app/Contents/Info.plist"
+  if [[ -n "${PLINTH_UPDATE_PUBLIC_KEY:-}" ]]; then
+    [[ "$(plutil -extract SUPublicEDKey raw -o - "$plist")" == "$PLINTH_UPDATE_PUBLIC_KEY" ]] || fail "unexpected Sparkle public key in final DMG"
+    for flag in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do
+      [[ "$(plutil -extract "$flag" raw -o - "$plist")" == true ]] || fail "$flag must be enabled"
+    done
+  fi
   minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" || fail "$plist has no LSMinimumSystemVersion"
   executable="$(plutil -extract CFBundleExecutable raw -o - "$plist")" || fail "$plist has no CFBundleExecutable"
 
-  # The app executable itself.
-  for binary in "$app/Contents/MacOS/$executable"; do
+  # The app itself and the terminal helper.
+  for binary in "$app/Contents/MacOS/$executable" "$app/Contents/MacOS/plinth-pty"; do
     [[ -f "$binary" ]] || fail "$binary is missing"
     archs="$(lipo -archs "$binary" 2>/dev/null)" || fail "$binary is not a Mach-O executable"
     [[ "$archs" == "$arch" ]] || fail "$binary is built for '$archs', expected $arch"

@@ -297,6 +297,7 @@ impl App {
         let (natural, pixel_size, picture, fallback) =
             viewer_image_snapshot(&md.images, &entry.path, image.rect);
         let need_load = picture.is_none();
+        self.pointer.hover_tools = None;
         self.preview.markdown.image_hover = None;
         self.preview.markdown.diagram = Some(DiagramView {
             doc,

@@ -82,6 +82,13 @@ impl App {
         } else {
             m.control_key()
         };
+        // 非英文输入法下按住主修饰键时，把空/控制字符/全角或 CJK 标点归一化回键帽字符，
+        // 让设置/弹窗/输入框里的 `cmd && base == ...` 分支与键位表保持一致。
+        let normalized_base = cmd
+            .then(|| keymap::shortcut_base(&event.logical_key, base, event.physical_key, m))
+            .flatten()
+            .map(|c| c.to_string());
+        let base = normalized_base.as_deref().unwrap_or(base);
 
         self.reset_blink();
         self.request_redraw();
@@ -288,7 +295,10 @@ impl App {
         location: KeyLocation,
     ) -> Option<Stroke> {
         let composing = !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty();
-        if composing && *key == Key::Named(NamedKey::Process) {
+        // 输入法组字期间，不抢走输入法经 `Process` 接管的按键；但 macOS 的 `⌘` 组合键
+        // 不属于输入法组字，允许继续匹配（例如中文组字期间按 `⌘/` 切换源码模式）。
+        if composing && *key == Key::Named(NamedKey::Process) && !self.pointer.modifiers.super_key()
+        {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)
@@ -599,14 +609,13 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if name_input {
                     self.close_name_input();
-                    self.focus = Focus::Tree;
                 } else {
                     self.close_prompt();
                     self.focus = Focus::Editor;
                 }
             }
             Key::Named(NamedKey::Enter) => self.submit_prompt(),
-            Key::Named(NamedKey::Tab) if name_input => self.focus = Focus::Tree,
+            Key::Named(NamedKey::Tab) if name_input => self.finish_name_input(),
             _ => self.on_key_field(event, base, cmd),
         }
     }
@@ -619,6 +628,7 @@ impl App {
     /// - 不在输入框里：`↑` `↓` 在设置项之间移动，`Tab` / `⇧Tab` 也经过预览入口，`←` `→` 改值，`↩` 或空格激活，
     ///   `Esc`、`⌘,` 或 `⌘W` 关闭浮层。
     fn on_key_settings(&mut self, event: &KeyPress, base: &str, cmd: bool) {
+        self.preview_colorway(None);
         let shift = self.pointer.modifiers.shift_key();
         if self.dismiss_hover_preview() && matches!(event.logical_key, Key::Named(NamedKey::Escape))
         {

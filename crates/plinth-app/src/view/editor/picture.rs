@@ -35,7 +35,10 @@ pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
     let active = app.split_divider_active();
     let line = if active { p.accent } else { p.border };
     frame.rect(Rect::new(area.x - 1.0, area.y, 1.0, area.h), line);
-    if kind == Some(plinth_editor::PreviewKind::Markdown) {
+    if matches!(
+        kind,
+        Some(plinth_editor::PreviewKind::Markdown | plinth_editor::PreviewKind::Html)
+    ) {
         crate::view::preview::markdown::draw(app, frame, area);
         return;
     }

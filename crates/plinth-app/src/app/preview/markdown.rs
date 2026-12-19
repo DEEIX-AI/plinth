@@ -113,8 +113,8 @@ pub(crate) struct MarkdownPreview {
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
     pub(crate) property_layout_dirty: bool,
-    pub(crate) property_collapsed: HashSet<DocumentId>,
-    pub(crate) path_property_collapsed: HashSet<PathBuf>,
+    pub(crate) property_expanded: HashSet<DocumentId>,
+    pub(crate) path_property_expanded: HashSet<PathBuf>,
     pub(crate) property_source: HashSet<DocumentId>,
     pub(crate) imported_property_types: properties::ImportedTypes,
     /// 排版缓存，见 `plinth_typeset::Memo`。
@@ -245,8 +245,6 @@ pub(crate) struct MarkdownPreview {
     search_deco_key: Option<(DocumentId, u64, u64)>,
     /// `DecorationLayer::Diagnostic` 最近一次同步时的缓存键（文档、解析指针、校验代数、主题颜色）。
     diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
-    /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
-    attribution_deco_key: Option<(DocumentId, u64, u64)>,
     /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
     pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
     /// 后台正在扫描的拼写检查键与结果通道。
@@ -326,8 +324,8 @@ impl Default for MarkdownPreview {
             scrolls: HashMap::new(),
             path_scrolls: HashMap::new(),
             property_layout_dirty: false,
-            property_collapsed: HashSet::new(),
-            path_property_collapsed: HashSet::new(),
+            property_expanded: HashSet::new(),
+            path_property_expanded: HashSet::new(),
             property_source: HashSet::new(),
             imported_property_types: properties::ImportedTypes::default(),
             last_table: None,
@@ -392,7 +390,6 @@ impl Default for MarkdownPreview {
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
-            attribution_deco_key: None,
             spell_deco_key: None,
             spell_pending_key: None,
             spell_rx: None,
@@ -411,14 +408,14 @@ impl MarkdownPreview {
         self.link_sources
             .retain(|target, source| *target != id && *source != id);
         self.scrolls.remove(&id);
-        self.property_collapsed.remove(&id);
+        self.property_expanded.remove(&id);
         self.property_source.remove(&id);
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
     }
 
-    /// 文件或目录重命名/移动后，同步迁移按路径记忆的预览滚动位置、属性折叠态和排版缓存。
+    /// 文件或目录重命名/移动后，同步迁移按路径记忆的预览滚动位置、属性展开态和排版缓存。
     pub(crate) fn relocate_paths(&mut self, from: &Path, to: &Path) {
         let to_canon = plinth_editor::canonical_path(to);
         let from_canon = plinth_editor::canonical_source(from, &to_canon);
@@ -449,13 +446,13 @@ impl MarkdownPreview {
                 self.path_scrolls.insert(new, y);
             }
         }
-        let collapsed_keys: Vec<PathBuf> = self.path_property_collapsed.iter().cloned().collect();
-        for old in collapsed_keys {
+        let expanded_keys: Vec<PathBuf> = self.path_property_expanded.iter().cloned().collect();
+        for old in expanded_keys {
             if let Some(new) = rebase_one(&old)
                 && new != old
-                && self.path_property_collapsed.remove(&old)
+                && self.path_property_expanded.remove(&old)
             {
-                self.path_property_collapsed.insert(new);
+                self.path_property_expanded.insert(new);
             }
         }
         for (path, _) in &mut self.recent_memos {
@@ -502,7 +499,6 @@ impl MarkdownPreview {
             self.decorations_revision = None;
             self.search_deco_key = None;
             self.diag_deco_key = None;
-            self.attribution_deco_key = None;
         }
     }
 
@@ -655,8 +651,10 @@ impl MarkdownPreview {
             {
                 self.scrolls.insert(id, saved);
             }
-            if self.path_property_collapsed.contains(new_path) {
-                self.property_collapsed.insert(id);
+            if self.path_property_expanded.contains(new_path) {
+                self.property_expanded.insert(id);
+            } else if self.property_expanded.contains(&id) {
+                self.path_property_expanded.insert(new_path.clone());
             }
             if let Some(pos) = self.recent_memos.iter().position(|(p, _)| p == new_path)
                 && let Some((_, memo)) = self.recent_memos.remove(pos)
@@ -697,7 +695,6 @@ impl MarkdownPreview {
         self.decorations_revision = None;
         self.search_deco_key = None;
         self.diag_deco_key = None;
-        self.attribution_deco_key = None;
     }
 }
 
@@ -712,7 +709,10 @@ impl App {
         if converted || reading {
             return Some(self.layout.editor);
         }
-        if doc.preview_kind() != Some(PreviewKind::Markdown) {
+        if !matches!(
+            doc.preview_kind(),
+            Some(PreviewKind::Markdown | PreviewKind::Html)
+        ) {
             return None;
         }
         match doc.preview_mode() {

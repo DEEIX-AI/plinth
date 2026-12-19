@@ -2,6 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::WindowFrame;
+use plinth_i18n::t;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::placement::{
@@ -42,9 +43,7 @@ impl ApplicationHandler<UserEvent> for App {
                     .as_ref()
                     .map_or(crate::layout::PRODUCT_NAME, |w| w.name.as_str())
             };
-            let saved = (!(settings || standalone_doc))
-                .then(|| self.saved_window_frame())
-                .flatten();
+            let saved = self.saved_window_frame();
             // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
             // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
             let (default_w, default_h) = if standalone_doc {
@@ -425,6 +424,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_foreground(focused);
                 // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
                 if !focused {
+                    if self.settings.open {
+                        self.preview_colorway(None);
+                        self.settings.hover = None;
+                    }
                     self.taps.clear();
                     self.cancel_elastic();
                     self.cancel_touch();
@@ -439,9 +442,12 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(path) = &self.store.state_path {
                         self.state = State::load_from(path);
                     }
+                    self.sync_cursor_on_focus();
                 } else {
+                    self.pointer.cursor_icon_dirty = true;
                     let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
                     self.auto_save(&ids);
+                    self.hand_tree_drag_out();
                     self.drop_drags();
                 }
 
@@ -467,10 +473,13 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.terminal.open {
                     self.update_terminal_link();
                 }
-                // 拖动文件树项时按下、松开 `⌥` 在移动与复制之间切换，放置目标和拖动卡片随之更新。
+                // 拖动文件树项或外部文件拖入窗口时，修饰键变化立即更新落点、动作与提示。
                 if self.tree_dragging().is_some() {
                     let (x, y) = self.pointer.mouse;
                     self.drag_tree_item(x, y);
+                }
+                if self.file_hover().is_some() {
+                    self.update_file_hover();
                 }
             }
             WindowEvent::KeyboardInput {
@@ -503,6 +512,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.under_cursor(),
                 );
             }
+            WindowEvent::CursorEntered { .. } => {
+                self.pointer.cursor_icon_dirty = true;
+            }
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             #[cfg(target_os = "macos")]
             WindowEvent::MouseInput {
@@ -532,7 +544,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::HoveredFile(path) if !self.settings.standalone => self.hover_file(&path),
-            WindowEvent::HoveredFileCancelled if !self.settings.standalone => self.end_file_hover(),
+            WindowEvent::HoveredFileCancelled if !self.settings.standalone => {
+                self.end_file_hover();
+            }
             WindowEvent::DroppedFile(path) if !self.settings.standalone => self.drop_file(&path),
             _ => {}
         }
@@ -549,11 +563,6 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
-            #[cfg(any(windows, target_os = "linux"))]
-            UserEvent::FileIconReady(key, icon) => {
-                self.frame.system_icons.finish(key, icon);
-                self.request_redraw();
-            }
             UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeFilesChanged => self.reload_themes(),
@@ -612,7 +621,13 @@ impl App {
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
-            UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
+            UserEvent::TerminalClose(id, whole, never_ask) => {
+                if never_ask {
+                    self.config.terminal_confirm_close = Some(false);
+                    self.save_config();
+                }
+                self.confirmed_terminal_close(id, whole);
+            }
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {
                 self.answered_python_environment(venv, load)
@@ -623,14 +638,8 @@ impl App {
                 self.request_redraw();
             }
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalQuit(ok) => {
-                if let Some(request) = self.closing.confirming.take()
-                    && ok
-                {
-                    self.request_close(request);
-                }
-            }
-            UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
+            UserEvent::TerminalQuit(ok, never_ask) => self.terminal_quit_confirmed(ok, never_ask),
+            UserEvent::CloseConfirmed(ok, never_ask) => self.close_confirmed(ok, never_ask),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
             #[cfg(not(target_arch = "wasm32"))]
@@ -710,7 +719,28 @@ impl App {
             }
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
-            UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
+            UserEvent::ManualUpdatePrompt(version) => {
+                self.show_action_confirm(
+                    &t!("settings-update-manual-rollback-title", version = version),
+                    t!("settings-update-manual-rollback-detail"),
+                    t!("settings-update-manual-rollback-btn"),
+                    |ok| ok.then_some(UserEvent::OpenUpdateReleases),
+                );
+            }
+            UserEvent::OpenUpdateReleases => {
+                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
+                    self.flash(t!(
+                        "preview-markdown-link-open-failed",
+                        error = e.to_string()
+                    ));
+                }
+            }
+            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
+            UserEvent::Delete(paths, permanent, never_ask) => {
+                self.confirm_delete(&paths, permanent, never_ask);
+            }
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {
                 self.finish_drop_file_choice(&path, insert_link, remember);
@@ -774,15 +804,9 @@ impl App {
             self.request_redraw();
         }
 
-        if self.settings.copied.is_some_and(|(_, until)| now >= until) {
-            self.settings.copied = None;
-            self.request_redraw();
-        }
-
         let mut wake = [
             self.status.until,
             self.notice.until,
-            self.settings.copied.map(|(_, until)| until),
             self.preview.markdown.copied_code.map(|(_, until)| until),
             self.touch_tick(now),
         ]
@@ -832,6 +856,7 @@ impl App {
                 earliest(&mut wake, tooltip_at);
             }
         }
+        earliest(&mut wake, self.hover_tools_tick(now));
         earliest(&mut wake, self.block_handle_hover_tick(now));
 
         // 后台线程唤醒界面的事件经过节流，被丢弃的最后一批结果要等到下一个有匹配的文件或搜索

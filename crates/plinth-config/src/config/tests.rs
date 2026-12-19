@@ -19,7 +19,7 @@ fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
 }
 
 #[test]
-fn project_configs_read_format_and_attribution_sections() {
+fn project_configs_apply_format_and_ignore_legacy_attribution() {
     let (config, problems) = Config::parse_project(
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
@@ -32,12 +32,10 @@ fn project_configs_read_format_and_attribution_sections() {
         config.format_commands.get("typescript").map(String::as_str),
         Some("biome format --stdin-file-path={file}")
     );
-    assert_eq!(config.attribution_enabled, Some(true));
-    assert_eq!(config.attribution_show_highlights, Some(false));
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     assert_eq!(
         problems,
-        ["项目设置仅支持 format 和 attribution，已忽略 editor"]
+        ["项目设置仅支持 format 和部分 markdown 附件设置，已忽略 editor"]
     );
     assert!(!Config::parse_project("[]").1.is_empty());
 
@@ -51,14 +49,7 @@ fn project_configs_read_format_and_attribution_sections() {
     )
     .unwrap();
     let (config, problems) = Config::load_project(&dir).unwrap();
-    assert_eq!(
-        (
-            config.format_on_save,
-            config.attribution_enabled,
-            problems.len()
-        ),
-        (Some(false), Some(false), 0)
-    );
+    assert_eq!((config.format_on_save, problems.len()), (Some(false), 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -281,9 +272,6 @@ fn round_trips_through_json() {
         )]),
         fix_on_save: Some(true),
         fix_commands: BTreeMap::from([("python".to_string(), "ruff check --fix -".to_string())]),
-        attribution_enabled: Some(true),
-        attribution_show_highlights: Some(false),
-        experimental_agent: Some(true),
         experimental_extensions: Some(true),
         import_localize_images: Some(false),
         import_open_after: Some(false),
@@ -532,129 +520,35 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
         committed, generated,
         "docs/schemas/config-v1.schema.json is out of date with Config schema"
     );
-}
 
-#[test]
-fn dot_path_get_set_and_unset_validate_and_preserve_neighbors() {
-    let dir = std::env::temp_dir().join(format!("plinth-config-dotpath-{}", std::process::id()));
-    let path = dir.join("config.json");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-
-    // dry_run does not create file
-    let dry = Config::set_value_in_file(
-        &path,
-        "markdown.firstLineIndent",
-        Some(Json::Number(4.0)),
-        true,
-    )
-    .unwrap();
-    assert!(dry.dry_run);
-    assert!(!path.exists());
-
-    // real set
-    let res = Config::set_value_in_file(
-        &path,
-        "markdown.firstLineIndent",
-        Some(Json::Number(4.0)),
-        false,
-    )
-    .unwrap();
-    assert_eq!(res.new_value, Some(Json::Number(4.0)));
-    let (cfg, problems) = Config::load_from(&path);
-    assert!(problems.is_empty(), "{problems:?}");
+    let auto_save_entry = entries
+        .iter()
+        .find(|e| e.section == Some("editor") && e.key == "autoSave")
+        .expect("editor.autoSave schema entry");
     assert_eq!(
-        cfg.get_value_at("markdown.firstLineIndent").unwrap(),
-        Some(Json::Number(4.0))
+        auto_save_entry.default_value,
+        Some(Json::String(AutoSave::AfterDelay.name().to_owned()))
     );
-
-    // invalid values rejected
-    assert!(matches!(
-        Config::set_value_in_file(
-            &path,
-            "markdown.firstLineIndent",
-            Some(Json::Number(4.5)),
-            false
-        ),
-        Err(ConfigEditError::InvalidValue(_))
-    ));
-    assert!(matches!(
-        Config::set_value_in_file(
-            &path,
-            "markdown.firstLineIndent",
-            Some(Json::Number(10.0)),
-            false
-        ),
-        Err(ConfigEditError::InvalidValue(_))
-    ));
-    assert!(matches!(
-        Config::set_value_in_file(&path, "markdown.noSuchKey", Some(Json::Bool(true)), false),
-        Err(ConfigEditError::UnknownKey(_))
-    ));
-
-    // unset cleans up section when empty
-    Config::set_value_in_file(&path, "markdown.firstLineIndent", None, false).unwrap();
-    let (cfg, _) = Config::load_from(&path);
-    assert_eq!(cfg.markdown_first_line_indent, None);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn effective_attribution_enabled_defaults_off_and_honors_global_and_project_overrides() {
-    let dir = std::env::temp_dir().join(format!(
-        "plinth-cfg-attr-eff-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    let ws = dir.join("ws");
-    std::fs::create_dir_all(&ws).unwrap();
-    let global = dir.join("global-config.json");
-
-    // 1. Default without config files is strictly false.
-    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
-
-    // 2. Enabling global config turns it on.
-    Config::set_value_in_file(
-        &global,
-        "attribution.enabled",
-        Some(Json::Bool(true)),
-        false,
-    )
-    .unwrap();
-    assert!(Config::effective_attribution_enabled(&ws, Some(&global)));
-
-    // 3. Project override can disable it even when global is true.
-    let project_cfg = ws.join(".plinth/config.json");
-    Config::set_value_in_file(
-        &project_cfg,
-        "attribution.enabled",
-        Some(Json::Bool(false)),
-        false,
-    )
-    .unwrap();
-    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
-
-    // 4. Disabling experimental.agent overrides even project true.
-    Config::set_value_in_file(
-        &project_cfg,
-        "attribution.enabled",
-        Some(Json::Bool(true)),
-        false,
-    )
-    .unwrap();
-    assert!(Config::effective_attribution_enabled(&ws, Some(&global)));
-    Config::set_value_in_file(
-        &global,
-        "experimental.agent",
-        Some(Json::Bool(false)),
-        false,
-    )
-    .unwrap();
-    assert!(!Config::effective_attribution_enabled(&ws, Some(&global)));
-
-    let _ = std::fs::remove_dir_all(&dir);
+fn legacy_agent_settings_are_inert_and_preserved_on_save() {
+    let dir = std::env::temp_dir().join(format!("plinth-legacy-config-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let text = r#"{"attribution":{"enabled":true,"showHighlights":true,"extra":1},"experimental":{"agent":true}}"#;
+    std::fs::write(&path, text).unwrap();
+    let (base, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(base, Config::default());
+    let mut config = base.clone();
+    config.format_on_save = Some(true);
+    config.save_to(&path, &base).unwrap();
+    let saved = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for (k, v) in Json::parse(text).unwrap().as_object().unwrap() {
+        assert_eq!(saved.as_object().unwrap().get(k), Some(v));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -662,4 +556,26 @@ fn legacy_perf_hud_does_not_opt_in_to_developer_mode() {
     let (config, problems) = Config::parse(r#"{"ui":{"perfHud":true}}"#);
     assert!(problems.is_empty());
     assert_eq!(config.ui_developer_mode, None);
+}
+
+#[test]
+fn project_edits_keep_legacy_keys_and_back_up_comments_only_locally() {
+    let dir = std::env::temp_dir().join(format!("plinth-project-backup-{}", std::process::id()));
+    let root = dir.join("notes");
+    let history = dir.join("history");
+    let layout = crate::WorkspaceLayout::new(&root);
+    layout.ensure_initialized().unwrap();
+    let path = layout.config_path();
+    let old = r#"{/* old */"attribution":{"enabled":true}}"#;
+    std::fs::write(&path, old).unwrap();
+    Config::save_project_image_folder_at(&root, Some("images"), Some(&history)).unwrap();
+    let backup = crate::local_history::snapshot_dir(&history, &path).join("config.json.bak");
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
+    assert_eq!(std::fs::read_dir(layout.plinth_dir()).unwrap().count(), 2);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("attribution") && saved.contains("images"));
+    std::fs::write(&path, "broken").unwrap();
+    assert!(Config::save_project_image_folder_at(&root, None, Some(&history)).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
+    std::fs::remove_dir_all(dir).unwrap();
 }

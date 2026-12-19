@@ -3,7 +3,6 @@
 //! 分类、滚动位置和控件状态来自 `app::settings`；本模块按 [`SettingsLayout`] 给出的
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
-pub(crate) mod agent;
 mod extensions;
 mod fonts;
 mod keys;
@@ -193,8 +192,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout)
-    } else if layout.page == SettingsPage::Agent && !layout.searching {
-        frame.within(layout.body, |frame| agent::draw(app, frame, layout.body))
     } else if layout.page == SettingsPage::Extensions && !layout.searching {
         frame.within(layout.body, |frame| {
             extensions::draw(app, frame, layout.body)
@@ -203,9 +200,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
     preview::draw(app, frame, layout);
-    if let Some(panel) = layout.color_panel {
-        themes::draw_picker(app, frame, panel, layout.body);
-    }
     let caret = caret.or(search_caret);
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -337,7 +331,6 @@ fn draw_nav_row(
         ),
         SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
-        SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),
         SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
@@ -543,9 +536,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, layout, row, body));
         preview::draw_trigger(app, frame, row, hovered_group, body);
     }
-    if let Some(parts) = layout.colorways {
-        themes::draw_colorways(app, frame, parts, body);
-    }
     themes::draw(app, frame, layout);
     if let Some(reset) = layout.status_bar_reset {
         widgets::reset_link(
@@ -604,8 +594,11 @@ fn draw_row(
     }
 
     let x = row.row.x + SETTINGS_INSET;
-    if let Setting::ThemeColor { dark, role } = row.setting {
-        return themes::draw_color(app, frame, row, dark, role, layout.color_panel, clip);
+    if let Setting::ThemePalette { dark } = row.setting {
+        if let Some(parts) = layout.colorways[dark as usize] {
+            themes::draw_colorways(app, frame, row, dark, parts, clip);
+        }
+        return None;
     }
     if row.setting == Setting::StatusBarMode && !layout.searching {
         status_bar::draw_styles(app, frame, layout, clip);
@@ -670,26 +663,8 @@ fn draw_row(
             .map_or(room - badge_reserve, |r| r.x - x - 4.0)
             .max(0.0)
     };
-    let title = match row.setting {
-        Setting::LightTheme | Setting::DarkTheme if !layout.searching => {
-            t!("settings-color-preset")
-        }
-        _ => row.setting.label(),
-    };
-    let label = widgets::truncate_medium_end(frame, title, app.fonts.ui, max_label_width);
-    if row.setting == Setting::ThemeOption(plinth_theme::ThemeOption::Colorway)
-        && layout.colorways.is_some()
-    {
-        let kind = plinth_theme::ThemeOption::Colorway;
-        let name = app.theme_option_name(kind, app.theme_option_index(kind));
-        let mut area = row.row;
-        area.y += (area.h - SETTINGS_ROW_TALL) * 0.5;
-        let (top, bottom) = two_lines(area);
-        widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
-        let name = ellipsize(frame, name, app.fonts.ui_small, room);
-        ui_text_small(frame, app, x, bottom, &name, widgets::desc_color(p), clip);
-        return None;
-    }
+    let label =
+        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -720,15 +695,6 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = match setting {
-                        Setting::AgentInstallCli => {
-                            if crate::shell_command::agent_cli_installed() {
-                                t!("settings-agent-install-cli-done")
-                            } else if crate::shell_command::bundled_agent_cli().is_some() {
-                                t!("settings-agent-install-cli-desc")
-                            } else {
-                                t!("settings-agent-install-cli-missing")
-                            }
-                        }
                         Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
                             t!("settings-workspace-image-folder-no-workspace")
                         }

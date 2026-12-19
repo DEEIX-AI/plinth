@@ -52,18 +52,6 @@ impl App {
         self.request_redraw();
     }
 
-    pub(crate) fn colorway_strip(&self) -> crate::layout::settings::themes::ColorwayStrip {
-        let alternatives = self
-            .active_theme
-            .options
-            .labels(ThemeOption::Colorway)
-            .len();
-        crate::layout::settings::themes::ColorwayStrip::new(
-            alternatives,
-            self.configured_accent_color().is_some(),
-        )
-    }
-
     /// 当前生效主题的选项。菜单索引 0 保留给主题默认值。
     pub(crate) fn theme_option_index(&self, kind: ThemeOption) -> usize {
         let options = match kind {
@@ -100,20 +88,38 @@ impl App {
         if self.theme_rev != rev || self.theme_preview.is_some() {
             return;
         }
-        let theme = &self.active_theme;
-        let options = match kind {
-            ThemeOption::Colorway => &mut self.config.theme_colorways,
-            ThemeOption::Rhythm => &mut self.config.theme_rhythms,
-        };
-        if index == 0 {
-            options.remove(&theme.meta.id);
+        self.apply_theme_option(&self.active_theme.clone(), kind, index);
+    }
+
+    pub(super) fn apply_theme_option(
+        &mut self,
+        theme: &plinth_theme::Theme,
+        kind: ThemeOption,
+        index: usize,
+    ) {
+        let id = &theme.meta.id;
+        let choice = if index == 0 {
+            None
         } else if let Some(label) = theme.options.labels(kind).nth(index - 1) {
-            options.insert(theme.meta.id.clone(), label.id.clone());
+            Some(label.id.clone())
         } else {
             return;
+        };
+        let options = match kind {
+            ThemeOption::Colorway => {
+                self.set_saved_inks(id, false);
+                &mut self.config.theme_colorways
+            }
+            ThemeOption::Rhythm => &mut self.config.theme_rhythms,
+        };
+        if let Some(choice) = choice {
+            options.insert(id.clone(), choice);
+        } else {
+            options.remove(id);
         }
         self.apply_theme(self.theme_choice);
         self.save_config();
+        self.request_redraw();
     }
 
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。

@@ -330,8 +330,13 @@ impl App {
                 continue;
             }
             let name = self.workspace_name(path);
-            if let Some(score) =
-                super::super::recent::folder_rank(&needle, &name, &path.to_string_lossy())
+            let own = plinth_editor::display_name(path);
+            let parent = path
+                .parent()
+                .map(|p| self.workspace_path_label(p))
+                .unwrap_or_default();
+            if let Some(score) = super::super::recent::folder_rank(&needle, &name, &parent)
+                .or_else(|| super::super::recent::folder_rank(&needle, &own, &parent))
             {
                 matches.push((score, hit));
             }

@@ -193,6 +193,8 @@ pub struct Shared {
     pub update: RefCell<Option<String>>,
     /// 应用内更新的状态。
     pub update_state: RefCell<UpdateState>,
+    /// 设置窗口不参与文档保存询问，重启请求由整个应用接收。
+    pub(crate) restart_after_update: Cell<bool>,
     /// 各非隐藏工作区窗口在屏幕物理像素坐标系下的外框矩形与标签栏区域，用于跨窗口拖放标签判定。
     pub bounds: RefCell<Vec<WindowBounds>>,
     /// 最近一次从应用内 Markdown 文档复制到剪贴板的文本及源文件路径，用于跨文档粘贴时重算相对路径。
@@ -209,6 +211,15 @@ pub struct WindowBounds {
 }
 
 impl Shared {
+    /// 返回当前所有已打开窗口的工作区根目录列表。
+    pub fn open_folders(&self) -> Vec<PathBuf> {
+        self.roots
+            .borrow()
+            .iter()
+            .map(|(_, path)| path.clone())
+            .collect()
+    }
+
     /// 除 `except` 以外开着目录 `folder`（规范化过的路径）的窗口。
     ///
     /// 窗口记着的是打开时给的路径，比较时也规范化（经过符号链接打开的、macOS 上 `/var` 和
@@ -587,7 +598,7 @@ impl Plinth {
         }
     }
 
-    /// 某个窗口更新了随机主题实时预览：同步给其他窗口。
+    /// 某个窗口更新了主题或配色的实时预览，同步给其他窗口。
     fn sync_preview_theme(&mut self) {
         let Some(from) = self
             .windows
@@ -599,8 +610,10 @@ impl Plinth {
         };
         let key = from.key;
         let preview = from.app.theme_preview.clone();
+        let colorway = from.app.settings.colorway_preview.clone();
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             if slot.key != key {
+                slot.app.settings.colorway_preview.clone_from(&colorway);
                 slot.app.adopt_theme_preview(preview.clone());
             }
             slot.preview_theme_rev = slot.app.theme_preview_rev;
@@ -625,10 +638,11 @@ impl Plinth {
     /// 进行其他询问（关闭标签时的保存确认）时，等该询问结束后再请求它退出。
     fn advance_quit(&mut self) -> bool {
         if self.quitting.is_none() {
-            if !self
-                .windows
-                .iter()
-                .any(|slot| slot.app.closing.quit_requested)
+            if !self.shared.restart_after_update.get()
+                && !self
+                    .windows
+                    .iter()
+                    .any(|slot| slot.app.closing.quit_requested)
             {
                 return false;
             }
@@ -679,8 +693,12 @@ impl Plinth {
     /// 该窗口正在进行其他询问（例如关闭标签时的保存确认）时，退出请求不会打断该询问，
     /// 记为推迟。
     fn ask_to_quit(&mut self, key: WindowKey) {
+        let restarting = self.shared.restart_after_update.get();
         let deferred = self.by_key(key).is_some_and(|app| {
             app.request_quit();
+            if restarting && app.closing_pending() {
+                app.raise();
+            }
             !app.closing.quit_requested && app.closing_pending() && !app.quit_pending()
         });
         if let Some(quitting) = &mut self.quitting {
@@ -688,12 +706,20 @@ impl Plinth {
         }
     }
 
+    /// 只有用户要求重启且所有文档窗口都已同意退出，才让安装程序启动新版本。
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+    pub(super) fn restart_after_update(&self) -> bool {
+        self.shared.restart_after_update.get()
+            && self
+                .quitting
+                .as_ref()
+                .is_some_and(|q| q.asking.is_none() && q.rest.is_empty())
+    }
+
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
         self.quitting = None;
-        // 为完成更新而发起的退出（`updates::restart`）被取消后，之后的退出不再启动新版本。
-        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        crate::updates::cancel_restart();
+        self.shared.restart_after_update.set(false);
         for slot in &mut self.windows {
             slot.app.closing.quit_requested = false;
         }

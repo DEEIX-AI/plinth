@@ -5,7 +5,6 @@
 
 mod actions;
 mod adopt;
-pub(crate) mod agent_probe;
 mod card;
 mod colors;
 pub(crate) mod export_subpage;
@@ -94,10 +93,6 @@ pub struct SettingsState {
     pub(crate) key_edit: Option<shortcuts::KeyEdit>,
     /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和时钟；展开的是 `key_edit` 的一行。
     pub key_slide: Option<(Option<keymap::Action>, super::animation::Clock)>,
-    /// 最近一次在「连接 Agent」页点复制的设置项及反馈对勾的截止时刻。
-    pub copied: Option<(Setting, Instant)>,
-    /// 本机 CLI Agent 与 Skill 环境只读探测缓存。
-    pub(crate) agent_probe: agent_probe::AgentProbe,
     /// 用户主动打开的写作示例，与真实编辑缓冲区隔离。
     pub(crate) preview: Option<preview::WritingPreview>,
     /// 鼠标所在分组、标题和待触发的预览时刻。
@@ -113,7 +108,7 @@ pub struct SettingsState {
     pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
-    pub(crate) color_picker: Option<colors::Picker>,
+    pub(crate) colorway_preview: Option<(String, crate::layout::settings::themes::ColorwayAction)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -209,12 +204,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 刷新「连接 Agent」页缓存的本机 CLI Agent 与 Skill 安装状态。
-    pub(crate) fn refresh_agent_probe(&mut self) {
-        self.settings.agent_probe = agent_probe::probe_host();
-        self.request_redraw();
-    }
-
     /// 关闭设置浮层。
     ///
     /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
@@ -223,6 +212,7 @@ impl App {
             return;
         }
 
+        self.preview_colorway(None);
         self.settings_cancel_field();
         self.cancel_key_edit();
         self.clear_theme_preview();
@@ -246,7 +236,6 @@ impl App {
             renderer.clear_preview_fonts();
         }
         self.settings.hover = None;
-        self.settings.copied = None;
         self.clear_writing_preview();
         self.ime.field_preedit.clear();
 
@@ -347,9 +336,6 @@ impl App {
         {
             return Some(part);
         }
-        if layout.page == SettingsPage::Agent && !layout.searching && layout.body.contains(x, y) {
-            return self.agent_layout(layout.body).part_at(x, y);
-        }
         if layout.page == SettingsPage::Extensions
             && !layout.searching
             && layout.body.contains(x, y)
@@ -385,12 +371,6 @@ impl App {
             }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
-            SettingsPart::Action(Setting::AgentInstallCli)
-                if crate::shell_command::agent_cli_installed()
-                    || crate::shell_command::bundled_agent_cli().is_none() =>
-            {
-                None
-            }
             SettingsPart::Action(Setting::DefaultMarkdownApp)
                 if self.settings.default_markdown_status != DefaultMarkdownStatus::Available =>
             {
@@ -529,7 +509,6 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
-            colorways: self.colorway_strip(),
             sync_folders: &sync_folders,
             font_subpage,
             font_subpage_title,
@@ -621,10 +600,25 @@ impl App {
             terminal: self.terminal_enabled(),
             theme_tools: self.config.ui_developer_mode == Some(true)
                 || self.theme_preview.is_some(),
-            theme_colorways: self.config.ui_developer_mode == Some(true)
-                && self.theme_preview.is_none(),
+            theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
+            update_channels: self.update_channels_switchable(),
+        }
+    }
+
+    fn update_channels_switchable(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::has_both_update_channels()
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            crate::updates::has_both_channels()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
         }
     }
 
@@ -653,11 +647,9 @@ impl App {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
         let terminal_on = self.terminal_enabled();
-        let agent_on = self.agent_enabled();
         let keep = |row: &keymap::Row| {
             let module_ok = match row.action.module() {
                 Some(crate::keymap::Module::Terminal) => terminal_on,
-                Some(crate::keymap::Module::Agent) => agent_on,
                 None => true,
             };
             row.action.available_in_build()
@@ -723,21 +715,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回「连接 Agent」卡片页的几何布局，供命中检测与滚动计算共用。
-    pub(crate) fn agent_layout(&self, body: Rect) -> crate::layout::settings::agent::AgentLayout {
-        let renderer = self.frame.renderer.as_ref();
-        crate::layout::settings::agent::compute(self, body, &mut |font, size, text| {
-            renderer.map_or(0.0, |r| r.measure(font, size, text))
-        })
-    }
-
     /// 处理「通用」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
     /// 检查更新，结果显示在该页和状态栏上。
     ///
     /// 当前版本不检查更新，或正在检查、下载时忽略本次点击。
     pub(in crate::app) fn settings_check_updates(&mut self) {
         self.settings.selected = Setting::Updates;
-        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         if self.settings_update_action().is_some() {
             self.click_update();
             return;
@@ -751,18 +735,16 @@ impl App {
     }
 
     pub(crate) fn settings_update_action(&self) -> Option<&'static str> {
-        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        {
-            use crate::plinth::UpdateState;
-            match &*self.link.shared.update_state.borrow() {
-                UpdateState::Found(_) => Some(t!("workspace-status-update")),
-                UpdateState::Ready(_) => Some(t!("workspace-status-update-restart")),
-                UpdateState::InstallFailed(_) => Some(t!("workspace-status-update-retry")),
-                _ => None,
-            }
+        use crate::plinth::UpdateState;
+        // Sparkle 自己处理下载和安装，不会进入 Ready。
+        match &*self.link.shared.update_state.borrow() {
+            UpdateState::Ready(_) => Some(t!("workspace-status-update-restart")),
+            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            UpdateState::Found(_) => Some(t!("workspace-status-update")),
+            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+            UpdateState::InstallFailed(_) => Some(t!("workspace-status-update-retry")),
+            _ => None,
         }
-        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-        None
     }
 
     /// 是否可以检查更新：当前版本启用了更新检查，且没有正在检查、下载或已下载完成的更新。
@@ -798,18 +780,30 @@ impl App {
         let _ = channel;
     }
 
-    /// 切换应用内更新通道（稳定版 / 测试版）并写回配置。
+    /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
     pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
         if self.config.update_channel == Some(choice) {
             return;
         }
-        self.config.update_channel = Some(choice);
-        if !matches!(
-            *self.link.shared.update_state.borrow(),
-            crate::plinth::UpdateState::Ready(_)
-        ) {
-            *self.link.shared.update.borrow_mut() = None;
+        if let Some((title, detail, button)) =
+            update_channel_switch_confirmation(self.effective_update_channel(), choice)
+            && self.window.handle.is_some()
+        {
+            self.show_action_confirm(title, detail, button, move |ok| {
+                ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
+            });
+            return;
         }
+        self.apply_update_channel(choice);
+    }
+
+    /// 实际应用更新通道变更并写回配置。
+    pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
+        if self.config.update_channel == Some(choice) {
+            return;
+        }
+        self.config.update_channel = Some(choice);
+        *self.link.shared.update.borrow_mut() = None;
         self.sync_update_channel();
         self.save_config();
         self.request_redraw();
@@ -871,5 +865,82 @@ impl App {
                 self.panels.sidebar.auto_hidden = true;
             }
         }
+    }
+}
+
+/// 仅在从 Beta 切回 Stable 时返回确认框文案（标题、详情、确认按钮），其余切换无需确认。
+fn update_channel_switch_confirmation(
+    current: plinth_config::UpdateChannel,
+    next: plinth_config::UpdateChannel,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    (current == plinth_config::UpdateChannel::Beta && next == plinth_config::UpdateChannel::Stable)
+        .then(|| {
+            (
+                t!("settings-update-channel-stable-confirm"),
+                t!("settings-update-channel-stable-confirm-detail"),
+                t!("settings-update-channel-stable-confirm-btn"),
+            )
+        })
+}
+
+#[cfg(test)]
+mod update_channel_tests {
+    use super::*;
+    use plinth_config::UpdateChannel;
+
+    #[test]
+    fn beta_to_stable_requires_confirmation_copy_while_other_transitions_do_not() {
+        let (title, detail, button) =
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Stable)
+                .expect("Beta -> Stable should require confirmation");
+        assert!(!title.trim().is_empty());
+        assert!(!detail.trim().is_empty());
+        assert!(!button.trim().is_empty());
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Beta),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Stable),
+            None
+        );
+        assert_eq!(
+            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
+            None
+        );
+    }
+
+    #[test]
+    fn headless_set_update_channel_switches_from_beta_to_stable() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.set_update_channel(UpdateChannel::Beta);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);
+
+        app.set_update_channel(UpdateChannel::Stable);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn manual_rollback_prompt_uses_non_destructive_primary_button() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.handle_event(UserEvent::ManualUpdatePrompt("0.0.11".into()));
+        let alert = app
+            .overlays
+            .alert
+            .as_ref()
+            .expect("manual rollback prompt should open in-app alert");
+        assert!(!alert.buttons[0].destructive);
     }
 }

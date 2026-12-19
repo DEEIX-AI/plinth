@@ -23,6 +23,7 @@ pub(super) mod history;
 pub(in crate::app) mod link_rewrite;
 pub(super) mod loading;
 pub(crate) mod local_history;
+pub(crate) mod note_io;
 pub(crate) mod note_links;
 pub(crate) mod note_search;
 pub(crate) mod notebook;
@@ -31,14 +32,13 @@ pub(crate) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod recent;
-pub(super) mod relocate;
+pub(crate) mod relocate;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;
 pub(super) mod tool_fold;
 pub(super) mod tree;
-pub(super) mod tree_drag;
-pub(crate) mod tree_drag_fx;
+pub(crate) mod tree_drag;
 pub(super) mod tree_label;
 pub(crate) mod unused_images;
 pub(super) mod watch;
@@ -187,8 +187,8 @@ pub(crate) struct Panels {
     pub name_input: Option<NameInput>,
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
-    pub(in crate::app) file_hover_directory: bool,
-    pub(in crate::app) file_hover_image: bool,
+    /// 从文件管理器等来源拖入窗口的路径（同时拖动多项时逐条收集）。
+    pub(in crate::app) file_hover_paths: Vec<PathBuf>,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
@@ -197,4 +197,38 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+}
+
+impl App {
+    /// 返回读写工作区 `.plinth/config.json` 所用的根目录（独立设置窗口优先取关联项目）。
+    pub(crate) fn workspace_config_root(&self) -> Option<&Path> {
+        if self.settings.standalone {
+            self.settings.project.0.as_deref()
+        } else {
+            self.editor.root()
+        }
+    }
+
+    /// 重新读取当前工作区 `.plinth/config.json` 中的项目级配置缓存（附件设置）。
+    pub(in crate::app) fn refresh_project_markdown(&mut self) {
+        let Some(root) = self.workspace_config_root() else {
+            self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
+            return;
+        };
+        if let Some((project, _)) = Config::load_project(root) {
+            self.panels.project_image_folder = project.markdown_image_folder;
+            self.panels.project_markdown = crate::app::workspace::ProjectMarkdownOverrides {
+                image_name: project.markdown_image_name,
+                image_insert_action: project.markdown_image_insert_action,
+                image_path_style: project.markdown_image_path_style,
+                escape_image_url: project.markdown_escape_image_url,
+                localize_remote_images: project.markdown_image_localize_remote,
+                drop_file_action: project.markdown_drop_file_action,
+            };
+        } else {
+            self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
+        }
+    }
 }

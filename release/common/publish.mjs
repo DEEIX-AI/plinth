@@ -1,4 +1,4 @@
-// Assemble all four verified targets, write SHA256SUMS, upload once into a draft release, and
+// Assemble all six verified targets, write SHA256SUMS, upload once into a draft release, and
 // publish it unless `--draft` is requested.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 import { extractChangelogSection } from "./check-release.mjs";
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
 import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { verifyStagedUpdates } from "./sign-updates.mjs";
+import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
+import { verificationKey } from "./update-signing.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -21,14 +24,16 @@ const RELEASE_STUB_README = `# Plinth Release Downloads
 This tag points to a minimal distribution stub generated automatically for closed-source \`v0.1.0+\` releases.
 
 - **Download compiled installers** (macOS, Linux, Windows): <https://github.com/DEEIX-AI/plinth/releases>
-- **Legacy \`v0.0.8\` open-source archive**: <https://github.com/DEEIX-AI/plinth/tree/main>
+- **License**: \`v0.1.0+\` installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices in \`NOTICE\`).
+- **Legacy \`v0.0.8\` open-source archive** (Apache-2.0): <https://github.com/DEEIX-AI/plinth/tree/main>
 
 ---
 
 此标签指向用于闭源 \`v0.1.0+\` 跨仓发布的极简分发占位分支（不包含新版本源码）。
 
 - **下载各平台正式安装包**（macOS / Linux / Windows）：<https://github.com/DEEIX-AI/plinth/releases>
-- **查看旧版 \`v0.0.8\` 开源归档代码**：<https://github.com/DEEIX-AI/plinth/tree/main>
+- **许可协议**：\`v0.1.0+\` 安装包为闭源专有软件，适用随应用分发的 \`LICENSE\` 条款（第三方开源声明见 \`NOTICE\`）。
+- **查看旧版 \`v0.0.8\` 开源归档代码**（Apache-2.0）：<https://github.com/DEEIX-AI/plinth/tree/main>
 `;
 
 function hashFile(path) {
@@ -72,6 +77,10 @@ function releaseFiles({ version, tag, directory }) {
 
 async function assembleRelease(options) {
   const files = releaseFiles(options);
+  checkUpdateCompatibility(options.version, currentKey);
+  for (const platform of releasePlatforms) {
+    verifyStagedUpdates({ ...options, platform, key: verificationKey(currentKey) });
+  }
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
   writeFileSync(join(options.directory, CHECKSUMS_FILE), formatChecksums(entries));
   return [...files, CHECKSUMS_FILE];
@@ -120,13 +129,13 @@ function betaBranchHead({ gh, repository }) {
   }
 }
 
-function syncBetaChannel({ gh, repository, directory, version, existingBetaRelease, betaBranchSha }) {
+export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha }) {
   const feeds = releasePlatforms
     .flatMap((platform) => releaseAssets(platform, version))
     .filter((asset) => asset.feed)
     .map((asset) => ({ name: asset.name, path: join(directory, asset.name) }));
 
-  // Commit the four active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
+  // Commit the active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
   const entries = feeds.map(({ name, path }) => {
     const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
       content: readFileSync(path).toString("base64"),
@@ -158,16 +167,9 @@ function syncBetaChannel({ gh, repository, directory, version, existingBetaRelea
     }));
   }
 
-  let legacyReleaseUrl = null;
-  if (existingBetaRelease && !existingBetaRelease.draft) {
-    gh(["release", "upload", "beta", ...feeds.map((feed) => feed.path), "--repo", repository, "--clobber"]);
-    legacyReleaseUrl = existingBetaRelease.html_url;
-  }
-
-  return {
-    branchUrl: `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`,
-    legacyReleaseUrl,
-  };
+  // Clients on releases/download/beta trust the legacy key. Never copy the
+  // current signer's feeds there, even if that release already exists.
+  return `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`;
 }
 
 export function ensureReleaseStubBranch({ gh, repository }) {
@@ -225,6 +227,30 @@ function existingDraft(releases, tag) {
   return matches[0];
 }
 
+export function publishDraft({ gh, repository, id, version, publishedReleases }) {
+  const prerelease = isPrerelease(version);
+  // A retry can reuse a draft whose channel was set by a different writer.
+  const release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${id}`, "--input", "-"], JSON.stringify({
+    draft: false,
+    prerelease,
+    make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
+  })));
+  if (release.tag_name !== `v${version}` || release.draft !== false || release.prerelease !== prerelease) {
+    throw new Error(`Unexpected release state after publishing v${version}. Inspect the public release before syncing update feeds.`);
+  }
+  if (prerelease && publishedReleases.some(item => !item.draft && !item.prerelease)) {
+    const latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`]));
+    if (latest.tag_name === release.tag_name) {
+      throw new Error(`v${version} reached the stable channel. Inspect releases/latest before syncing update feeds.`);
+    }
+    const stable = releaseTagSemver(latest.tag_name);
+    if (!stable || isPrerelease(stable) || latest.prerelease || latest.draft) {
+      console.warn(`::warning::Stable channel still points to ${latest.tag_name}. See release/update-migration.md.`);
+    }
+  }
+  return release;
+}
+
 const RELEASE_TAG_LINK_RE =
   /^\[[^\]]+\]\(https:\/\/github\.com\/DEEIX-AI\/plinth\/releases\/tag\/v[^)]+\)$/;
 
@@ -259,13 +285,17 @@ export function releaseNotes(version, {
   const arm = links("macos-arm64");
   const intel = links("macos-x64");
   const linux = links("linux-x64");
+  const linuxArm = links("linux-arm64");
   const windows = links("windows-x64");
+  const windowsArm = links("windows-arm64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
+  let licenseSection = "";
   if (embedZhChangelog) {
     const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
     const zhNotes = formatReleaseChangelog(zhContent, version);
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
+    licenseSection = `\nPlinth v0.1.0+ installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices are in \`NOTICE\`).\n`;
   }
   return `${notes}
 
@@ -276,12 +306,16 @@ export function releaseNotes(version, {
 | macOS · Apple silicon | ${arm.dmg} |
 | macOS · Intel | ${intel.dmg} |
 | Linux · x86_64 | ${linux.appimage}, ${linux.deb}, ${linux.rpm} |
-${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}| Windows · x86_64 | ${windows.nsis} |
+| Linux · ARM64 | ${linuxArm.appimage}, ${linuxArm.deb}, ${linuxArm.rpm} |
+${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}${linuxArm.arch ? `| Arch Linux · ARM64 | ${linuxArm.arch} |\n` : ""}| Windows · x86_64 | ${windows.nsis} |
 | Windows · x86_64 · MSI | ${windows.msi} |
 | Windows · x86_64 · Portable | ${windows.portable} |
+| Windows · ARM64 | ${windowsArm.nsis} |
+| Windows · ARM64 · MSI | ${windowsArm.msi} |
+| Windows · ARM64 · Portable | ${windowsArm.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
-
+${licenseSection}
 ${zhSection}
 `;
 }
@@ -348,23 +382,17 @@ async function main() {
   const keepDraft = args.includes("--draft");
   if (!keepDraft) {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
-    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${releaseRepo}/releases/${release.id}`, "--input", "-"], JSON.stringify({
-      draft: false,
-      make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
-    })));
+    release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     if (shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch: Boolean(betaBranchSha) })) {
-      const betaResult = syncBetaChannel({
+      const branchUrl = syncBetaChannel({
         gh,
         repository: releaseRepo,
         directory,
         version,
-        existingBetaRelease: allReleases.find((item) => item.tag_name === "beta"),
         betaBranchSha,
       });
-      const summaryLine = betaResult.legacyReleaseUrl
-        ? `Beta update channel synced: ${betaResult.branchUrl} (legacy release: ${betaResult.legacyReleaseUrl})`
-        : `Beta update channel synced: ${betaResult.branchUrl}`;
+      const summaryLine = `Beta update channel synced: ${branchUrl}`;
       console.log(summaryLine);
       if (process.env.GITHUB_STEP_SUMMARY) {
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLine}\n`);

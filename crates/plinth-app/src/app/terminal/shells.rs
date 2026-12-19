@@ -334,8 +334,11 @@ pub(super) fn integration_dir(config: &plinth_config::Config) -> Option<Vec<u8>>
     if config.terminal_shell_integration == Some(false) {
         return None;
     }
-    let config = plinth_config::config_path()?;
-    Some(os_bytes(config.parent()?.join("shell").as_os_str()))
+    Some(os_bytes(
+        plinth_config::files::config_dir()?
+            .join("shell")
+            .as_os_str(),
+    ))
 }
 
 /// 新终端的启动方式：程序、参数和工作目录。

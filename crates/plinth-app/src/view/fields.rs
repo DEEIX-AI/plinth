@@ -79,15 +79,25 @@ pub(crate) fn wrap_area_field_font(
     } else {
         ""
     };
+    let (from, to) = field.selection();
     let caret = field.caret();
     let pl = preedit.len();
-    // 排版用的文字：组字中的文字插在光标处。记下的边界都换回输入框文字里的位置。
+    let replacing = pl > 0 && from != to;
+    let insert_at = if replacing { from } else { caret };
+    let tail_from = if replacing { to } else { caret };
+    // 排版用的文字：组字中的文字替换当前选区（无选区时插在光标处），记下的边界都换回输入框文字里的位置。
     let display = {
         let text = field.text();
-        format!("{}{preedit}{}", &text[..caret], &text[caret..])
+        format!("{}{preedit}{}", &text[..insert_at], &text[tail_from..])
     };
-    let to_field = |pos: usize| if pos <= caret { pos } else { pos - pl };
-    let in_preedit = |pos: usize| pos > caret && pos <= caret + pl;
+    let to_field = |pos: usize| {
+        if pos <= insert_at {
+            pos
+        } else {
+            tail_from + (pos - insert_at - pl)
+        }
+    };
+    let in_preedit = |pos: usize| pos > insert_at && pos <= insert_at + pl;
 
     // 复用上一帧的三张表，不必每帧重新分配。
     let mut stops = std::mem::take(&mut field.view.stops);
@@ -146,7 +156,7 @@ pub(crate) fn wrap_area_field_font(
         let found = all.iter().find(|b| b.pos >= pos).or(all.last());
         found.map_or((0, 0.0), |b| (b.row, b.x))
     };
-    let (mut pre_start, mut pre_end) = (place(caret), place(caret + pl));
+    let (mut pre_start, mut pre_end) = (place(insert_at), place(insert_at + pl));
     // 光标位于折行处并显示在上一行末尾。
     if pl == 0
         && field.caret_upstream()
@@ -168,7 +178,7 @@ pub(crate) fn wrap_area_field_font(
         caret_point: if pl == 0 {
             pre_end
         } else {
-            place(caret + app.ime.prefix(preedit).len())
+            place(insert_at + app.ime.prefix(preedit).len())
         },
         stops,
         rows,
@@ -250,9 +260,9 @@ pub(crate) fn draw_area_field(
         return focused.then(|| Rect::new(area.x, area.y + 2.0, 2.0, 16.0));
     }
 
-    // 选区：逐行绘制（有选区时没有组字，边界就是输入框里的位置）。边界按行排列，逐行向下计算。
+    // 选区：逐行绘制；正在组字时选区已由组字文字替代显示，不绘制选区底色。
     let (from, to) = field.selection();
-    if from != to {
+    if from != to && pl == 0 {
         let color = if focused {
             p.selection
         } else {
@@ -311,7 +321,7 @@ pub(crate) fn draw_area_field(
 
     let line = band(caret_point.0);
     let x = area.x + caret_point.1;
-    if focused && app.blink.visible && from == to {
+    if focused && app.blink.visible && (from == to || pl > 0) {
         draw_field_caret(frame, p, x, line, area.inset(-3.0, 0.0));
     }
     focused.then(|| Rect::new(x, line.y + 2.0, 2.0, 16.0))
@@ -449,12 +459,25 @@ pub(super) fn draw_bar_field_styled(
     let width = stops.last().map_or(0.0, |&(_, x)| x);
 
     // 仅当光标（连同输入法组字中的文本）超出可见范围时才横向滚动；文本变短时滚动量相应回收。
-    let caret_x = stops[stops.partition_point(|&(pos, _)| pos < field.caret())].1;
+    let (from, to) = field.selection();
+    let replacing = !preedit.is_empty() && from != to;
+    let x_at = |pos: usize| stops[stops.partition_point(|&(p, _)| p < pos)].1;
+    let caret_x = if replacing {
+        x_at(from)
+    } else {
+        x_at(field.caret())
+    };
+    let selected_w = if replacing {
+        x_at(to) - x_at(from)
+    } else {
+        0.0
+    };
     let preedit_w = if masked {
         count(preedit) as f32 * MASK_W
     } else {
         frame.measure(font, size, preedit)
     };
+    let visual_width = (width - selected_w).max(0.0) + preedit_w;
     let room = area.w - 4.0;
     let mut scroll = field.view.scroll;
     // 滚轮滚动之后，光标和文字都未变化时不跟随光标。
@@ -471,7 +494,7 @@ pub(super) fn draw_bar_field_styled(
         scroll = scroll.min(caret_x);
     }
 
-    scroll = scroll.min((width + preedit_w - room).max(0.0)).max(0.0);
+    scroll = scroll.min((visual_width - room).max(0.0)).max(0.0);
     let origin = area.x - scroll;
     field.view = FieldView {
         area,
@@ -504,9 +527,7 @@ pub(super) fn draw_bar_field_styled(
         return focused.then(|| caret_rect(area.x));
     }
 
-    let (from, to) = field.selection();
-
-    if from != to {
+    if from != to && preedit.is_empty() {
         let (x0, x1) = (origin + field.view.x_of(from), origin + field.view.x_of(to));
         let sel_h = (caret_h + 4.0).min(area.h);
         let sel_y = (caret_y - 2.0).max(area.y);
@@ -519,9 +540,13 @@ pub(super) fn draw_bar_field_styled(
         frame.rect_clipped(rect, color, 3.0, area);
     }
 
-    // 输入法组字中的文本插在光标处，绘制在光标前后两段文本之间。
+    // 输入法组字中的文本替换当前选区（无选区时插在光标处），绘制在前后两段文本之间。
     let color = if focused { p.text } else { p.text_muted };
-    let (before, after) = text.split_at(field.caret());
+    let (before, after) = if replacing {
+        (&text[..from], &text[to..])
+    } else {
+        text.split_at(field.caret())
+    };
     let mut x = if masked {
         draw_mask(frame, origin, area, count(before), color)
     } else {
@@ -558,8 +583,8 @@ pub(super) fn draw_bar_field_styled(
         frame.text(font, size, x, baseline, after, color, area);
     }
 
-    // 有选区时不显示光标，选区本身已指示位置。
-    if focused && app.blink.visible && from == to {
+    // 有选区且不在组字时不显示光标，选区本身已指示位置。
+    if focused && app.blink.visible && (from == to || !preedit.is_empty()) {
         draw_caret(frame, caret_at);
     }
 

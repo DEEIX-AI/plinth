@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::lifecycle::alert::AlertPart;
 use crate::app::snapshot::{blank_app, click, paint, sample_folder, shoot};
+use plinth_config::files::extensions_dir;
 use std::{
     fs,
     time::{Duration, Instant},
@@ -17,7 +18,7 @@ const FORMAT: &str = r#"{
 
 fn setup(name: &str, source: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
-    let root = dir.join("extensions");
+    let root = extensions_dir().unwrap();
     let pack = root.join("test.words");
     fs::create_dir_all(&pack).unwrap();
     fs::write(pack.join("plugin.json"), source).unwrap();
@@ -40,11 +41,11 @@ fn setup(name: &str, source: &str) -> (App, PathBuf) {
             .contains("test.words")
     );
     app.alert_key(&Key::Named(NamedKey::Escape), false);
-    assert!(!state_path(&pack).unwrap().exists());
+    assert!(!extensions_state_path().unwrap().exists());
     app.review_plugin("test.words", true);
     approve(&mut app);
     // 设置窗口保存后，模拟主窗口经目录监听重新加载。
-    app.extensions.state = commands::read_state(&state_path(&pack).unwrap()).unwrap();
+    app.extensions.state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     app.extensions.scan_dir(&root);
     assert!(app.extensions.entries[0].enabled);
     app.select(4, 7);
@@ -144,16 +145,16 @@ fn switch_away_and_back_invalidates_the_original_call() {
 
 #[test]
 fn changed_package_and_revoked_permission_invalidate_pending_results() {
-    let (mut app, dir) = setup("plugin-revoke", FORMAT);
+    let (mut app, _) = setup("plugin-revoke", FORMAT);
     choose(&mut app);
-    let pack = dir.join("extensions/test.words");
+    let pack = extensions_dir().unwrap().join("test.words");
     fs::write(pack.join("extra.txt"), "changed").unwrap();
     approve(&mut app);
     assert!(app.plugin_runs.task.is_none());
     fs::remove_file(pack.join("extra.txt")).unwrap();
     choose(&mut app);
     approve(&mut app);
-    fs::remove_file(state_path(&pack).unwrap()).unwrap();
+    fs::remove_file(extensions_state_path().unwrap()).unwrap();
     finish(&mut app);
     assert_eq!(text(&app), "one two 三");
 }
@@ -258,7 +259,7 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
     submit(&mut app, "B-Z");
     assert!(app.overlays.alert.as_ref().unwrap().detail.contains("B-Z"));
     app.alert_key(&Key::Named(NamedKey::Escape), false);
-    let saved = || commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let saved = || commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert!(!saved().config.contains_key("test.words"));
     let (stroke, _) = crate::keymap::parse_spec("ctrl+alt+shift+u").unwrap();
     assert!(app.on_shortcut(stroke));
@@ -290,7 +291,7 @@ fn context_menu_shortcut_and_cancelled_or_remembered_input() {
 #[test]
 fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
     use crate::app::workspace::doc_chrome::DocActionButton;
-    let (mut app, dir) = setup("plugin-toolbar", &mapping());
+    let (mut app, _) = setup("plugin-toolbar", &mapping());
     app.relayout();
     paint(&mut app);
     let (rect, _) = app
@@ -306,7 +307,7 @@ fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
     approve(&mut app);
     finish(&mut app);
     assert_eq!(text(&app), "one TWo 三");
-    let state = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert_eq!(state.config["test.words"]["source"], "tw");
     assert_eq!(state.config["test.words"].len(), 1);
     app.run(Command::Undo);
@@ -316,7 +317,7 @@ fn toolbar_dialog_uses_current_draft_and_persists_only_approved_settings() {
 #[test]
 fn plugin_preferences_apply_cancel_and_revocation() {
     use plinth_plugin::interface::Target;
-    let (mut app, dir) = setup("plugin-preferences", &mapping());
+    let (mut app, _) = setup("plugin-preferences", &mapping());
     let i = app
         .extensions
         .items
@@ -329,7 +330,7 @@ fn plugin_preferences_apply_cancel_and_revocation() {
     app.invoke_plugin_item(i, None);
     submit(&mut app, "a-f");
     approve(&mut app);
-    let path = dir.join("extensions-state.json");
+    let path = extensions_state_path().unwrap();
     assert_eq!(
         commands::read_state(&path).unwrap().config["test.words"]["source"],
         "a-f"
@@ -403,7 +404,7 @@ fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
         "dialogs":[{"id":"settings","title":"Options","fields":["enabled",{"key":"mode","when":{"values":{"enabled":true}}}],
           "footer":{"right":[{"action":"apply"}]}}]
       }}"#;
-    let (mut app, dir) = setup("plugin-conditional", src);
+    let (mut app, _) = setup("plugin-conditional", src);
     let i = app
         .extensions
         .items
@@ -427,7 +428,7 @@ fn conditional_dialog_fields_follow_the_draft_and_cancel_as_one() {
     press_first_action(&mut app);
     press_first_action(&mut app);
     approve(&mut app);
-    let saved = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let saved = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert_eq!(saved.config["test.words"]["enabled"], true);
     assert_eq!(saved.config["test.words"]["mode"], "a");
 }
@@ -733,11 +734,10 @@ fn snippet_language_filters_palette_and_slash_and_switching_ends_mirrors() {
 
 fn manager(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
-    let root = dir.join("extensions");
+    let root = extensions_dir().unwrap();
     fs::create_dir_all(&root).unwrap();
     let mut app = blank_app(false);
     app.store.config_path = Some(dir.join("config.json"));
-    app.extensions.test_root = Some(root.clone());
     app.config.experimental_extensions = Some(true);
     app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
     app.settings.motion = None;
@@ -1003,7 +1003,6 @@ fn install_and_switch_language_packs_from_general_settings() {
     assert_eq!(app.extensions.entries.len(), 4);
     let mut reopened = blank_app(false);
     reopened.config.experimental_extensions = Some(true);
-    reopened.extensions.test_root = Some(root.clone());
     plinth_i18n::clear_external_locale();
     reopened.sync_extensions();
     assert_eq!(plinth_i18n::external_locale().as_deref(), Some("fr-FR"));
@@ -1272,8 +1271,7 @@ fn expanded_extension_options_commit_only_after_approval_without_executing() {
         "settings":[{"key":"enabled","title":"Enabled","type":"boolean","default":false}]
       }
     }"#;
-    let (mut app, dir) = setup("catalog-options", src);
-    app.extensions.test_root = Some(dir.join("extensions"));
+    let (mut app, _) = setup("catalog-options", src);
     app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
     app.settings.motion = None;
     app.settings.standalone = true;
@@ -1286,7 +1284,7 @@ fn expanded_extension_options_commit_only_after_approval_without_executing() {
     manage_click(&mut app, Options(0));
     press_first_action(&mut app);
     approve(&mut app);
-    let state = commands::read_state(&dir.join("extensions-state.json")).unwrap();
+    let state = commands::read_state(&extensions_state_path().unwrap()).unwrap();
     assert_eq!(state.config["test.words"]["enabled"], true);
     assert!(app.settings.open && app.plugin_runs.task.is_none());
     assert!(app.plugin_context(&app.extensions.commands[0]).is_none());

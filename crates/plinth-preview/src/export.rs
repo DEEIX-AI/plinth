@@ -30,43 +30,92 @@ pub(crate) fn split_front_matter(source: &str) -> (Option<String>, &str) {
     }
 }
 
-/// 将相对路径安全解析到 `base_dir` 下，拒绝 `..` 越权穿越到目录之外或绝对路径逃逸（除非本就存在且为用户工作区显式文件）。
-pub(crate) fn resolve_local_asset(base_dir: Option<&Path>, raw_url: &str) -> Option<PathBuf> {
+/// 导出单张内联图片（Base64 `data:` URI）的体积上限（16 MiB）。
+pub(crate) const MAX_INLINE_ASSET_BYTES: u64 = 16 << 20;
+/// 导出随稿复制单个本地资源的体积上限（64 MiB）。
+pub(crate) const MAX_EXPORT_ASSET_BYTES: u64 = 64 << 20;
+
+fn has_url_scheme(raw: &str) -> bool {
+    let Some((scheme, _)) = raw.split_once(':') else {
+        return false;
+    };
+    !scheme.is_empty()
+        && scheme.len() > 1
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "export boundary enforcement canonicalizes local paths to block traversal and symlink escapes"
+)]
+fn canonicalize_local(path: &Path) -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::canonicalize(path).ok()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut out = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                        return None;
+                    }
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        Some(out)
+    }
+}
+
+/// 将相对路径安全解析到允许边界内（`root_dir` 包含 `base_dir` 时以 `root_dir` 为边界，否则以
+/// `base_dir` 为边界），拒绝绝对路径、任意 URL 协议、跳出边界的 `..` 与指向边界外的符号链接。
+pub(crate) fn resolve_local_asset(
+    base_dir: Option<&Path>,
+    root_dir: Option<&Path>,
+    raw_url: &str,
+) -> Option<PathBuf> {
     let url = raw_url.trim();
-    if url.is_empty()
-        || url.starts_with('#')
-        || url.starts_with("http://")
-        || url.starts_with("https://")
-        || url.starts_with("data:")
-        || url.starts_with("mailto:")
+    if url.is_empty() || url.starts_with('#') {
+        return None;
+    }
+    let without_fragment = url.split(['?', '#']).next().unwrap_or(url).trim();
+    if without_fragment.is_empty() || has_url_scheme(without_fragment) {
+        return None;
+    }
+    let decoded = percent_decode(without_fragment);
+    if has_url_scheme(decoded.as_ref()) {
+        return None;
+    }
+    let rel = Path::new(decoded.as_ref());
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
     {
         return None;
     }
-    let without_fragment = url.split(['?', '#']).next().unwrap_or(url);
-    let decoded = percent_decode(without_fragment);
-    let rel = Path::new(decoded.as_ref());
-    if rel.is_absolute() {
-        return plinth_backend::fs::is_file(rel).then(|| rel.to_path_buf());
-    }
+
     let base = base_dir?;
-    // 禁止包含过多 `..` 逃逸出祖先之外；一般笔记相对路径允许至多 2 层以内同库引用。
-    let mut normalized = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::Normal(s) => normalized.push(s),
-            Component::ParentDir => {
-                if normalized.pop().is_none() {
-                    // 即使向上引用同工作区 sibling 目录（例如 `../assets/a.png`），仍须实际存在为普通文件。
-                    let candidate = base.join(rel);
-                    return plinth_backend::fs::is_file(&candidate).then_some(candidate);
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
+    let base_canon = canonicalize_local(base)?;
+    let boundary_canon = root_dir
+        .and_then(canonicalize_local)
+        .filter(|root| base_canon.starts_with(root))
+        .unwrap_or_else(|| base_canon.clone());
+
+    let candidate_canon = canonicalize_local(&base_canon.join(rel))?;
+    if !candidate_canon.starts_with(&boundary_canon) {
+        return None;
     }
-    let candidate = base.join(rel);
-    plinth_backend::fs::is_file(&candidate).then_some(candidate)
+    let meta = plinth_backend::fs::metadata(&candidate_canon).ok()?;
+    (meta.is_file() && !meta.cloud_placeholder && meta.len <= MAX_EXPORT_ASSET_BYTES)
+        .then_some(candidate_canon)
 }
 
 pub(crate) use plinth_core::percent::decode as percent_decode;
@@ -91,6 +140,49 @@ fn escape_html(text: &str, escape_quotes: bool) -> String {
         }
     }
     out
+}
+
+pub(crate) fn sanitize_image_url(url: &str) -> bool {
+    if url.contains(|c: char| c.is_control()) {
+        return false;
+    }
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("//") {
+        return false;
+    }
+    if let Some((scheme, rest)) = trimmed.split_once(':') {
+        let valid_scheme = scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if valid_scheme && !scheme.is_empty() {
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+                return true;
+            }
+            if scheme.eq_ignore_ascii_case("data") {
+                return rest
+                    .trim_start()
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"));
+            }
+            return false;
+        }
+    }
+    let without_fragment = trimmed.split(['?', '#']).next().unwrap_or(trimmed).trim();
+    let decoded = percent_decode(without_fragment);
+    if has_url_scheme(decoded.as_ref()) {
+        return false;
+    }
+    let rel = Path::new(decoded.as_ref());
+    !rel.is_absolute()
+        && !rel.components().any(|c| {
+            matches!(
+                c,
+                Component::RootDir | Component::Prefix(_) | Component::ParentDir
+            )
+        })
 }
 
 pub(crate) fn sanitize_link_url(url: &str) -> bool {

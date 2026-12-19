@@ -1008,10 +1008,15 @@ impl Document {
         if matches!(&loaded.text, Content::Large(_))
             && matches!(
                 PreviewKind::of(self.highlighter.language()),
-                Some(PreviewKind::Json | PreviewKind::Mermaid | PreviewKind::Base)
+                Some(
+                    PreviewKind::Json
+                        | PreviewKind::Mermaid
+                        | PreviewKind::Base
+                        | PreviewKind::Html
+                )
             )
         {
-            // 重载成分段读取的大文件后，不再提供 JSON 结构图。
+            // 重载成分段读取的大文件后，退回只能逐段显示的源码。
             self.diagram_preview = false;
             self.split = false;
         }

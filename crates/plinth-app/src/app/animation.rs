@@ -459,7 +459,6 @@ impl App {
         self.status.motion.settle();
         self.preview.markdown.blocks.fx.settle();
         self.preview.markdown.table_drag_fx.settle();
-        self.panels.tree.drag_fx.settle();
     }
 
     /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。
@@ -559,7 +558,6 @@ impl App {
             || self.preview.markdown.motion.is_some()
             || self.preview.markdown.blocks.fx.animating()
             || self.preview.markdown.table_drag_fx.animating()
-            || self.panels.tree.drag_fx.animating()
             || self.status.motion.moving()
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()

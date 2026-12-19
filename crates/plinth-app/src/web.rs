@@ -41,7 +41,8 @@ pub(crate) fn curl() -> Command {
 }
 
 /// 运行 `wget` 的命令：跟随系统的代理。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn wget() -> Command {
     let mut wget = command("wget");
     plinth_editor::proxy::apply(&mut wget);
@@ -91,7 +92,7 @@ pub enum Failure {
 
 impl Failure {
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {
         let proxy = stderr.to_ascii_lowercase().contains("proxy");
         match code {
@@ -108,7 +109,8 @@ impl Failure {
     }
 
     /// 按 `wget` 的退出码 `code` 归类。
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,
@@ -120,7 +122,7 @@ impl Failure {
     }
 
     /// 没有归类的失败：错误输出的第一行，没有输出时为退出码。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn other(stderr: &str, code: Option<i32>) -> Failure {
         let line = stderr.lines().map(str::trim).find(|line| !line.is_empty());
         let code = code.map_or_else(|| "?".to_owned(), |code| code.to_string());
@@ -143,7 +145,7 @@ impl Failure {
 }
 
 /// 去掉 `text` 中网址里的用户名和密码（`scheme://用户:密码@主机` 中的 `用户:密码@`）。
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn redact(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -170,7 +172,8 @@ pub(crate) fn redact(text: &str) -> String {
 /// # Errors
 ///
 /// 请求失败或超过上限时返回失败的原因。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
     use std::io::{self, Read};
     use std::process::Stdio;
@@ -181,22 +184,25 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .flat_map(|limit| ["--max-filesize", limit.as_str()]);
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
-    // 生产构建仅放行 HTTP(S)；单元测试使用 `file://` 模拟本地更新源。
+    // 生产构建仅放行 HTTPS；单元测试使用 `file://` 或本机 `http://` 模拟本地更新源。
     let proto = if cfg!(test) {
         "=http,https,file"
     } else {
-        "=http,https"
+        "=https"
     };
+    let proto_redir = if cfg!(test) { "=http,https" } else { "=https" };
     let output = curl
         .args([
             "--fail",
             "--silent",
             "--show-error",
             "--location",
+            "--max-redirs",
+            "5",
             "--proto",
             proto,
             "--proto-redir",
-            "=http,https",
+            proto_redir,
         ])
         .args(["--max-time", &timeout])
         .args(bound)
@@ -205,16 +211,16 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .output();
     match output {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let mut child = wget()
-                .args([
-                    "--quiet",
-                    "--timeout",
-                    &timeout,
-                    "--output-document",
-                    "-",
-                    "--",
-                    url,
-                ])
+            if !cfg!(test) && !url.starts_with("https://") {
+                return Err(Failure::Invalid);
+            }
+            let mut cmd = wget();
+            cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
+            if url.starts_with("https://") {
+                cmd.arg("--https-only");
+            }
+            let mut child = cmd
+                .args(["--output-document", "-", "--", url])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -273,7 +279,8 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见
 /// [`Failure::from_curl`]。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();
@@ -282,6 +289,365 @@ pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) 
     } else {
         Failure::from_curl(code, &stderr, proxied)
     }
+}
+
+/// 抓取远程公网资源时允许跟随的最大重定向跳数。
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_PUBLIC_REDIRECTS: usize = 5;
+
+/// 在每跳都做 SSRF 与 DNS 公网校验的前提下，使用 `curl`（禁止自动跟随重定向）将远程资源下载到 `dest`。
+///
+/// # Errors
+/// 任一跳 URL 非公网 `http(s)`、超过 5 跳重定向、超时、超过体积上限或返回非 2xx 状态时返回错误。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fetch_public_to_file(
+    url: &str,
+    dest: &std::path::Path,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+) -> Result<(), String> {
+    fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _| {
+        plinth_preview::import::validate_remote_image_url_with_dns(hop_url)
+    })
+}
+
+/// 在每跳重新做 SSRF 校验的前提下将远程公网资源读入内存（受 `max_bytes` 与 `total_timeout` 约束）。
+///
+/// # Errors
+/// 校验失败、下载失败或超限时返回错误。
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "通过应用私有缓存目录中的临时文件完成带体积上限的安全抓取"
+)]
+pub(crate) fn fetch_public_bytes(
+    url: &str,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = plinth_config::files::cache_dir()
+        .or_else(plinth_config::files::runtime_dir)
+        .map(|base| base.join("fetch-tmp"))
+        .ok_or_else(|| "Unable to resolve private cache directory".to_owned())?;
+    plinth_config::files::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("plinth-fetch-{}-{seq}.part", std::process::id()));
+    let result = fetch_public_to_file(url, &tmp, max_bytes, total_timeout)
+        .and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "写入调用方指定的本机缓存或临时文件"
+)]
+fn fetch_public_to_file_with<F>(
+    url: &str,
+    dest: &std::path::Path,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+    mut validate_hop: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, usize) -> Result<(), String>,
+{
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + total_timeout;
+    let max_bytes_arg = max_bytes.to_string();
+    let mut current = url.to_owned();
+
+    for hop in 0..=MAX_PUBLIC_REDIRECTS {
+        validate_hop(&current, hop)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let _ = std::fs::remove_file(dest);
+            return Err("Remote download timed out".to_owned());
+        }
+        let max_time_arg = remaining.as_secs().max(1).to_string();
+        let _ = std::fs::remove_file(dest);
+        // 独占预建 0600 文件，避免跟随预置符号链接并确保临时文件仅属主可读（SI-4）。
+        {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(dest)
+                .map_err(|e| format!("Failed to create download file: {e}"))?;
+        }
+
+        let mut cmd = curl();
+        #[cfg(test)]
+        if current.starts_with("http://127.0.0.1:") {
+            cmd.args(["--noproxy", "127.0.0.1"]);
+        }
+        let mut child = cmd
+            .args([
+                "--silent",
+                "--show-error",
+                "--globoff",
+                "--proto",
+                "=http,https",
+                "--max-time",
+                &max_time_arg,
+                "--max-filesize",
+                &max_bytes_arg,
+                "--write-out",
+                "%{http_code}\n%{redirect_url}",
+                "--output",
+            ])
+            .arg(dest)
+            .args(["--", &current])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+
+        let stdout_thread = child.stdout.take().map(|out| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = out.take(16 * 1024).read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_thread = child.stderr.take().map(|err| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err.take(64 * 1024).read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        // 轮询监控写入字节数与总墙钟截止时间：即使服务端走 chunked 不返回 Content-Length 也能实时熔断。
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if std::fs::metadata(dest).is_ok_and(|m| m.len() > max_bytes) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.map(std::thread::JoinHandle::join);
+                let _ = stderr_thread.map(std::thread::JoinHandle::join);
+                let _ = std::fs::remove_file(dest);
+                return Err("Remote resource exceeds size limit".to_owned());
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.map(std::thread::JoinHandle::join);
+                let _ = stderr_thread.map(std::thread::JoinHandle::join);
+                let _ = std::fs::remove_file(dest);
+                return Err("Remote download timed out".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+
+        let stdout = stdout_thread
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_thread
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
+        if !status.success() {
+            let _ = std::fs::remove_file(dest);
+            if status.code() == Some(63) {
+                return Err("Remote resource exceeds size limit".to_owned());
+            }
+            let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
+            return Err(if stderr.is_empty() {
+                "Remote download failed".to_owned()
+            } else {
+                stderr
+            });
+        }
+
+        let meta_out = String::from_utf8_lossy(&stdout);
+        let mut lines = meta_out.lines();
+        let status_code: u16 = lines
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        let redirect_url = lines.next().unwrap_or("").trim();
+
+        if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+            let _ = std::fs::remove_file(dest);
+            if hop == MAX_PUBLIC_REDIRECTS {
+                return Err("Too many redirects".to_owned());
+            }
+            if redirect_url.is_empty() {
+                return Err(format!("Redirect ({status_code}) missing Location header"));
+            }
+            current = redirect_url.to_owned();
+            continue;
+        }
+
+        if !(200..=299).contains(&status_code) {
+            let _ = std::fs::remove_file(dest);
+            return Err(format!("HTTP error {status_code}"));
+        }
+
+        let actual_len = std::fs::metadata(dest).map_or(0, |m| m.len());
+        if actual_len > max_bytes {
+            let _ = std::fs::remove_file(dest);
+            return Err("Remote resource exceeds size limit".to_owned());
+        }
+        return Ok(());
+    }
+
+    let _ = std::fs::remove_file(dest);
+    Err("Too many redirects".to_owned())
+}
+
+/// `POST JSON` 请求返回的 HTTP 状态码与响应体。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code, reason = "商业化底座预埋，待桌面端授权 UI 接入后调用")]
+pub(crate) struct HttpJsonResponse {
+    /// HTTP 状态码（如 `200`、`403`、`404`）。
+    pub status: u16,
+    /// 响应体原始字节。
+    pub body: Vec<u8>,
+}
+
+/// 向 `url` 发起 `POST` JSON 请求，经 `stdin` 传入 `json_body`（避免命令行参数暴露敏感密钥）。
+///
+/// 会保留 `4xx`/`5xx` 响应体以便上层解析稳定的 `error.code`；超出 `max_bytes` 时返回 [`Failure::Invalid`]。
+///
+/// # Errors
+///
+/// 联网失败、超时、证书错误或响应体积超过上限时返回 [`Failure`]。
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code, reason = "商业化底座预埋，待桌面端授权 UI 接入后调用")]
+pub(crate) fn post_json(
+    url: &str,
+    json_body: &[u8],
+    timeout_secs: u64,
+    max_bytes: u64,
+) -> Result<HttpJsonResponse, Failure> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    if !cfg!(test) && !url.starts_with("https://") {
+        return Err(Failure::Invalid);
+    }
+    if cfg!(test) && !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:")) {
+        return Err(Failure::Invalid);
+    }
+
+    let timeout = timeout_secs.max(1).to_string();
+    let max_bytes_arg = max_bytes.to_string();
+    let proto = if cfg!(test) { "=http,https" } else { "=https" };
+
+    let mut cmd = curl();
+    let proxied = plinth_editor::proxy::configured(&cmd);
+    #[cfg(test)]
+    if url.starts_with("http://127.0.0.1:") {
+        cmd.args(["--noproxy", "127.0.0.1"]);
+    }
+
+    let mut child = cmd
+        .args([
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-H",
+            "Accept: application/json",
+            "--silent",
+            "--show-error",
+            "--globoff",
+            "--max-redirs",
+            "0",
+            "--proto",
+            proto,
+            "--max-time",
+            &timeout,
+            "--max-filesize",
+            &max_bytes_arg,
+            "--write-out",
+            "\n%{http_code}",
+            "--data-binary",
+            "@-",
+            "--",
+            url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Failure::Other(e.to_string()))?;
+
+    let body_owned = json_body.to_vec();
+    let stdin_thread = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&body_owned);
+        })
+    });
+
+    let read_cap = usize::try_from(max_bytes.saturating_add(64)).unwrap_or(1024 * 1024);
+    let stdout_thread = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(read_cap as u64 + 1).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_thread = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(64 * 1024).read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let status = child.wait().map_err(|e| Failure::Other(e.to_string()))?;
+    if let Some(h) = stdin_thread {
+        let _ = h.join();
+    }
+    let stdout = stdout_thread
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_thread
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        if status.code() == Some(63) {
+            return Err(Failure::Invalid);
+        }
+        return Err(Failure::from_curl(
+            status.code(),
+            &String::from_utf8_lossy(&stderr),
+            proxied,
+        ));
+    }
+
+    let Some(split_pos) = stdout.iter().rposition(|&b| b == b'\n') else {
+        return Err(Failure::Invalid);
+    };
+    let body = &stdout[..split_pos];
+    if body.len() as u64 > max_bytes {
+        return Err(Failure::Invalid);
+    }
+    let code_str = std::str::from_utf8(&stdout[split_pos + 1..])
+        .map_err(|_| Failure::Invalid)?
+        .trim();
+    let http_status: u16 = code_str.parse().map_err(|_| Failure::Invalid)?;
+
+    Ok(HttpJsonResponse {
+        status: http_status,
+        body: body.to_vec(),
+    })
 }
 
 #[cfg(test)]

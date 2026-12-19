@@ -106,6 +106,19 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn settings_file_icons_are_hidden_and_ignored_outside_macos() {
+    use plinth_config::FileIcons;
+    let mut settings = blank_app(false);
+    settings.settings_show_page(SettingsPage::Interface);
+    settings.measure_fonts();
+    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+    assert!(settings.settings_layout().row(Setting::FileIcons).is_none());
+    settings.config.ui_file_icons = Some(FileIcons::System);
+    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
@@ -1118,9 +1131,12 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     app.config.ui_developer_mode = Some(true);
     app.config.ui_animations = Some(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
-    let colors = Setting::ThemeOption(Colorway);
+    let colors = Setting::ThemePalette { dark: false };
     let rhythm = Setting::ThemeOption(Rhythm);
-    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 2);
+    assert_eq!(
+        app.settings_layout().colorways[0].unwrap().buttons().len(),
+        2
+    );
     assert!(!Setting::all(app.settings_modules()).contains(&rhythm));
     let index = |id: &str| {
         ThemeRegistry::builtins()
@@ -1140,10 +1156,13 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
     use crate::layout::settings::themes::ColorwayAction;
     let press = |app: &mut App, action| {
-        click_part(app, SettingsPart::Colorway(action));
+        click_part(app, SettingsPart::Colorway(false, action));
         assert!(app.overlays.context_menu.is_none());
     };
-    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 5);
+    assert_eq!(
+        app.settings_layout().colorways[0].unwrap().buttons().len(),
+        5
+    );
     press(&mut app, ColorwayAction::Select(1));
     assert_ne!(app.theme_variant().backdrop, original);
     assert!(app.theme_rev > rev);
@@ -1161,7 +1180,10 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert_eq!(app.config.ui_accent_color, None);
     app.on_mouse_move(0.0, 0.0);
     shoot(&mut app, "pastel-settings");
-    let (x, y) = settings_point(&app, SettingsPart::Colorway(ColorwayAction::Customize));
+    let (x, y) = settings_point(
+        &app,
+        SettingsPart::Colorway(false, ColorwayAction::Customize),
+    );
     app.on_mouse_move(x, y);
     shoot(&mut app, "palette-add");
     let mint = app.theme_variant().backdrop;
@@ -1246,7 +1268,10 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
     assert!(!app.config.theme_colorways.contains_key("demo.reading"));
     assert_eq!(app.theme_option_index(Rhythm), 1);
     app.select_builtin_theme(true, 0);
-    assert_eq!(app.settings_layout().colorways.unwrap().buttons().len(), 2);
+    assert_eq!(
+        app.settings_layout().colorways[1].unwrap().buttons().len(),
+        2
+    );
     assert!(!Setting::found(rhythm.label(), app.settings_modules()).contains(&rhythm));
 }
 
@@ -1271,7 +1296,10 @@ fn settings_delete_saved_themes_without_selecting_them() {
     let mix = app.active_theme.meta.id.clone();
     assert!(mix.starts_with("custom.mix-"));
     let first = app.active_custom_theme_index(false).unwrap();
-    click_part(&mut app, SettingsPart::Colorway(ColorwayAction::Customize));
+    click_part(
+        &mut app,
+        SettingsPart::Colorway(false, ColorwayAction::Customize),
+    );
     app.theme_studio_save();
     assert!(app.close_theme_studio());
     let copy = app.active_theme.meta.id.clone();
@@ -1909,7 +1937,7 @@ templates = "templates"
     settings.settings_scroll_setting_into_view(item);
     paint_once(settings);
     settings.settings_open_menu(item);
-    let index = plinth_config::FileIcons::ALL.len();
+    let index = crate::app::file_icons::BUILTIN_FILE_ICONS.len();
     assert!(menu_commands(settings).contains(&(MenuCommand::FileIconTheme(index), true)));
     settings.run_menu_command(MenuCommand::FileIconTheme(index));
     assert_eq!(settings.settings_popup_label(item), "Ink");
@@ -1938,9 +1966,9 @@ templates = "templates"
 }
 
 #[test]
-fn appearance_pick_colors_independently_and_restore_the_preset() {
-    use crate::layout::settings::themes::ColorRole::{Accent, Background, Foreground};
-    use crate::layout::settings::themes::PickerPart;
+fn appearance_uses_only_colorways_supplied_by_each_theme() {
+    use crate::layout::settings::themes::ColorwayAction::{Saved, Select};
+    use crate::theme::registry::ThemeRegistry;
     let dir = sample_folder("appearance-palette");
     let path = dir.join("config.json");
     let mut app = blank_app(false);
@@ -1956,93 +1984,84 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
     app.relayout();
     app.open_settings_page(Some(SettingsPage::Appearance));
     app.on_mouse_move(0.0, 0.0);
-    shoot(&mut app, "appearance-light");
+    app.set_theme_choice(ThemeChoice::Light);
+    let index = |id: &str| {
+        ThemeRegistry::builtins()
+            .iter()
+            .position(|theme| theme.meta.id == id)
+            .unwrap()
+    };
+    let cloud = index("plinth.pastel");
+    let study = index("plinth.ignorance");
+    let row = |dark| Setting::ThemePalette { dark };
+    let chip = |dark, i| SettingsPart::Colorway(dark, Select(i));
+    let hover = |app: &mut App, part| {
+        let (x, y) = settings_point(app, part);
+        app.on_mouse_move(x, y);
+    };
     let layout = app.settings_layout();
     assert!(layout.row(Setting::ThemeStudio).is_none());
-    assert!(layout.colorways.is_none());
     assert_eq!(layout.theme_bar.shuffle.w, 0.0);
+    assert!(layout.colorways.iter().all(Option::is_none));
     let segments = layout.segment_rects(Setting::Theme).unwrap();
     assert_eq!(segments.len(), 3);
     assert!(segments[1].x - segments[0].x <= 32.0);
-    let bg = Setting::ThemeColor {
-        dark: false,
-        role: Background,
-    };
-    let fg = Setting::ThemeColor {
-        dark: false,
-        role: Foreground,
-    };
-    let accent = Setting::ThemeColor {
-        dark: true,
-        role: Accent,
-    };
-    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
-    assert_eq!(app.theme_choice, ThemeChoice::Light);
-    let original = app.palette.editor_bg;
-    click_part(&mut app, SettingsPart::Field(bg));
-    let opened = app.settings_layout();
-    assert_eq!(opened.content_h, layout.content_h);
+    app.select_builtin_theme(false, index("plinth.github"));
+    app.select_builtin_theme(true, index("plinth.newsprint"));
+    assert!(!Setting::all(app.settings_modules()).contains(&row(false)));
+    assert!(app.settings_layout().colorways.iter().all(Option::is_none));
+    shoot(&mut app, "native-fixed");
+
+    app.select_builtin_theme(false, cloud);
+    app.select_builtin_theme(true, study);
+    let layout = app.settings_layout();
+    for (dark, count) in [(false, 4), (true, 8)] {
+        let parts = layout.colorways[dark as usize].unwrap();
+        assert_eq!(parts.buttons().len(), count);
+        for (action, hit) in parts.buttons() {
+            assert_eq!(
+                layout.part_at(hit.x + hit.w / 2.0, hit.y + hit.h / 2.0),
+                Some(SettingsPart::Colorway(dark, action))
+            );
+        }
+    }
+    shoot(&mut app, "native-colors");
+    let original = app.palette.base;
+    let backdrop = app.theme_variant().backdrop;
+    let config = app.config.clone();
+    hover(&mut app, chip(false, 1));
+    assert_ne!(app.theme_variant().backdrop, backdrop);
+    assert_eq!(app.palette.text, original.text);
+    assert_eq!(app.palette.editor_bg, original.editor_bg);
+    assert_eq!(app.config, config);
+    shoot(&mut app, "native-hover");
+    app.cursor_left();
+    assert_eq!(app.palette.base, original);
+    assert_eq!(app.theme_variant().backdrop, backdrop);
+    hover(&mut app, chip(true, 1));
+    assert_eq!(app.palette.base, original);
+    shoot(&mut app, "native-inactive");
+    click_part(&mut app, chip(true, 1));
+    assert_eq!(app.config.theme_colorways["plinth.ignorance"], "pine");
+    assert_eq!(app.palette.base, original);
+    click_part(&mut app, chip(false, 1));
+    app.on_mouse_move(0.0, 0.0);
+    assert_eq!(app.config.theme_colorways["plinth.pastel"], "mint");
+    let mint = app.theme_variant().backdrop;
+    assert_ne!(mint, backdrop);
     assert_eq!(
-        opened.row(fg).unwrap().control,
-        layout.row(fg).unwrap().control
+        Config::load_from(&path).0.theme_colorways,
+        app.config.theme_colorways
     );
-    let panel = opened.color_panel.unwrap();
-    assert!(panel.card.y > opened.row(bg).unwrap().control.bottom());
-    shoot(&mut app, "appearance-picker");
-    // White has no hue. Moving only the hue must still affect the next plane drag.
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
-    let plane = panel.plane;
-    app.on_mouse_move(plane.x + 4.0, plane.y + 4.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(plane.x + plane.w * 0.05, plane.y + plane.h * 0.03);
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xebf7f7));
-    assert!(app.config.theme_colors.is_empty());
-    app.settings_cancel_field();
-    assert_eq!(app.palette.editor_bg, original);
-    assert!(app.settings_layout().color_panel.is_none());
-    click_part(&mut app, SettingsPart::Field(bg));
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(3)));
-    assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "#FAF7F0");
-    assert!(app.settings_layout().color_panel.is_some());
-    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
-    assert!(app.config.theme_colors.is_empty());
-    click(&mut app, (plane.x - 28.0, plane.y));
-    assert_eq!(app.palette.editor_bg, plinth_theme::Rgba::hex(0xfaf7f0));
-    click_part(&mut app, SettingsPart::Field(fg));
-    app.edit_field(|f| {
-        f.select_all();
-        f.insert("#442C1C")
-    });
-    app.settings_commit_field();
-    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
-    click_part(&mut app, SettingsPart::Field(fg));
-    app.edit_field(|f| {
-        f.select_all();
-        f.insert("ffffff")
-    });
-    app.settings_commit_field();
-    assert!(app.settings.error.is_some());
-    app.settings_cancel_field();
-    assert_eq!(app.palette.text, plinth_theme::Rgba::hex(0x442c1c));
-    click_part(&mut app, SettingsPart::Action(Setting::DarkTheme));
-    assert!(app.overlays.context_menu.is_some());
-    app.dismiss_popup();
-    let light = app.palette.base;
-    click_part(&mut app, SettingsPart::Field(accent));
-    let panel = app.settings_layout().color_panel.unwrap();
-    assert!(panel.card.bottom() < app.settings_layout().row(accent).unwrap().control.y);
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Hue));
-    let plane = panel.plane;
-    click(&mut app, (plane.x + plane.w * 0.5, plane.y + plane.h * 0.2));
-    app.settings_commit_field();
-    assert_eq!(app.palette.base, light);
-    assert_eq!(
-        Config::load_from(&path).0.theme_colors,
-        app.config.theme_colors
-    );
+    app.settings_step(true);
+    assert_eq!(app.config.theme_colorways["plinth.pastel"], "sky");
+    app.settings_step(false);
+    assert_eq!(app.theme_variant().backdrop, mint);
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
-    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
+    assert_eq!(
+        app.theme_option_index(plinth_theme::ThemeOption::Colorway),
+        1
+    );
     app.frame
         .renderer
         .as_mut()
@@ -2050,25 +2069,87 @@ fn appearance_pick_colors_independently_and_restore_the_preset() {
         .resize_offscreen(620.0, 748.0, SCALE);
     app.relayout();
     app.on_mouse_move(0.0, 0.0);
-    shoot(&mut app, "appearance-dark");
-    click_part(&mut app, SettingsPart::Field(accent));
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Preset(7)));
-    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
-    app.on_mouse_move(0.0, 0.0);
-    shoot(&mut app, "appearance-dark-picker");
-    let panel = app.settings_layout().color_panel.unwrap();
-    click(
-        &mut app,
-        (panel.plane.x + panel.plane.w * 0.4, panel.plane.y + 8.0),
+    shoot(&mut app, "native-dark");
+    app.select_builtin_theme(true, cloud);
+    assert!(app.settings_layout().colorways[1].is_none());
+    assert!(!Setting::all(app.settings_modules()).contains(&row(true)));
+    click_part(&mut app, chip(false, 3));
+    assert_eq!(
+        app.theme_option_index(plinth_theme::ThemeOption::Colorway),
+        3
     );
-    assert_ne!(app.palette.accent, plinth_theme::Rgba::hex(0x9ca5ff));
-    app.settings_cancel_field();
-    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x66cccc));
+    app.on_mouse_move(0.0, 0.0);
+    shoot(&mut app, "native-shared");
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 1));
-    assert_eq!(app.palette.base, light);
-    click_part(&mut app, SettingsPart::Field(bg));
-    click_part(&mut app, SettingsPart::ThemePicker(PickerPart::Reset));
-    assert_eq!(app.palette.editor_bg, original);
-    assert_eq!(app.config.theme_colors.len(), 2);
+    assert_eq!(
+        app.theme_option_index(plinth_theme::ThemeOption::Colorway),
+        3
+    );
+    app.select_builtin_theme(true, study);
+    assert_eq!(app.config.theme_colorways["plinth.ignorance"], "pine");
+
+    let key = "plinth.pastel.light.background";
+    app.config.theme_colors.insert(key.into(), "#FAF7F0".into());
+    app.apply_theme(ThemeChoice::Light);
+    let saved = app.palette.editor_bg;
+    let saved_backdrop = app.theme_variant().backdrop;
+    hover(&mut app, chip(false, 0));
+    assert_ne!(app.palette.editor_bg, saved);
+    assert_eq!(app.config.theme_colors[key], "#FAF7F0");
+    app.on_mouse_move(0.0, 0.0);
+    assert_eq!(app.palette.editor_bg, saved);
+    click_part(&mut app, chip(false, 0));
+    assert_eq!(app.palette.base, original);
+    assert!(!app.config.theme_colorways.contains_key("plinth.pastel"));
+    let restore = SettingsPart::Colorway(false, Saved);
+    hover(&mut app, restore);
+    assert_eq!(app.theme_variant().backdrop, saved_backdrop);
+    assert_eq!(app.palette.editor_bg, saved);
+    click_part(&mut app, restore);
+    assert_eq!(app.theme_variant().backdrop, saved_backdrop);
+    assert_eq!(app.config.theme_colorways["plinth.pastel"], "rose");
+    assert_eq!(app.palette.editor_bg, saved);
+    assert_eq!(Config::load_from(&path).0.theme_colors[key], "#FAF7F0");
+    hover(&mut app, chip(false, 1));
+    app.close_settings();
+    assert_eq!(app.palette.editor_bg, saved);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn colorway_preview_reaches_the_editor_without_writing_config() {
+    use crate::layout::settings::themes::ColorwayAction::Select;
+    let (mut plinth, main, key, path) = interface_windows("colorway-windows");
+    let settings = plinth.app(key);
+    settings.open_settings_page(Some(SettingsPage::Appearance));
+    settings.set_theme_choice(ThemeChoice::Light);
+    let cloud = crate::theme::registry::ThemeRegistry::builtins()
+        .iter()
+        .position(|theme| theme.meta.id == "plinth.pastel")
+        .unwrap();
+    settings.select_builtin_theme(false, cloud);
+    plinth.settle_for_test();
+
+    let backdrop = plinth.app(main).theme_variant().backdrop;
+    let persisted = std::fs::read(&path).unwrap();
+    let chip = SettingsPart::Colorway(false, Select(1));
+    let (x, y) = settings_point(plinth.app(key), chip);
+    plinth.app(key).on_mouse_move(x, y);
+    plinth.settle_for_test();
+    let mint = plinth.app(main).theme_variant().backdrop;
+    assert_ne!(mint, backdrop);
+    assert_eq!(std::fs::read(&path).unwrap(), persisted);
+
+    plinth.app(key).cursor_left();
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).theme_variant().backdrop, backdrop);
+    plinth.app(key).on_mouse_move(x, y);
+    click_part(plinth.app(key), chip);
+    plinth.settle_for_test();
+    assert_eq!(plinth.app(main).theme_variant().backdrop, mint);
+    assert_eq!(
+        Config::load_from(&path).0.theme_colorways["plinth.pastel"],
+        "mint"
+    );
 }

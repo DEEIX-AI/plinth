@@ -134,3 +134,25 @@ fn pending_tabs_read_the_file_only_when_loaded() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn display_path_abbreviates_workspace_and_home_prefixes() {
+    let home = PathBuf::from("/Users/alice");
+    let root = home.join("vault");
+    assert_eq!(
+        display_path_with_home(&root.join("notes/a.md"), Some(&root), Some(&home)),
+        "notes/a.md"
+    );
+    assert_eq!(
+        display_path_with_home(&home.join("docs/b.md"), Some(&root), Some(&home)),
+        "~/docs/b.md"
+    );
+    assert_eq!(
+        display_path_with_home(&home.join("docs/b.md"), None, Some(&home)),
+        "~/docs/b.md"
+    );
+    assert_eq!(
+        display_path_with_home(Path::new("/opt/shared/c.md"), Some(&root), Some(&home)),
+        "/opt/shared/c.md"
+    );
+}

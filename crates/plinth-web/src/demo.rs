@@ -19,7 +19,6 @@ pub fn seed_demo_workspace(locale: &str) -> (&'static str, &'static str) {
             "乐理与和声",
             "合成器与 DSP",
             ".assets",
-            ".plinth",
         ]
     } else {
         &[
@@ -28,7 +27,6 @@ pub fn seed_demo_workspace(locale: &str) -> (&'static str, &'static str) {
             "Music Theory",
             "Synthesis DSP",
             ".assets",
-            ".plinth",
         ]
     };
 
@@ -36,18 +34,6 @@ pub fn seed_demo_workspace(locale: &str) -> (&'static str, &'static str) {
     for folder in folders {
         plinth_backend::vfs::seed_dir(format!("{root}/{folder}"));
     }
-
-    plinth_backend::vfs::seed_file(
-        format!("{root}/.plinth/config.json"),
-        br#"{
-  "version": 1,
-  "attribution": {
-    "enabled": false,
-    "showHighlights": false
-  }
-}
-"#,
-    );
 
     let files: &[(&str, &[u8])] = if zh {
         &[

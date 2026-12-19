@@ -165,3 +165,185 @@ fn note_pinning_floats_in_tree_and_flat_list_relocates_prunes_and_persists_local
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn standalone_window_regains_sidebar_when_opening_a_workspace() {
+    let dir = sample_folder("standalone-workspace");
+    let root = dir.join("写作笔记");
+    std::fs::create_dir_all(root.join("随笔")).unwrap();
+    let note = root.join("春日散步.md");
+    std::fs::write(&note, "# 春日散步\n\n午后沿河走，桥下停着几只白鹭。\n\n## 途中所见\n\n- 河边的新柳\n- 石桥上的光影\n\n## 明天\n\n带上相机，去看看河的另一面。\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.state.panel_width = Some(248.0);
+    app.config.ui_animations = Some(true);
+    app.config.terminal_enabled = Some(false);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900.0, 1050.0, SCALE);
+    app.init_standalone_doc();
+    app.open_path(&note);
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+    assert!(!app.sidebar_button_shown());
+
+    // 从独立文档窗口切换到目录，再打开其中的笔记并切回前台。
+    app.switch_folder(&root);
+    app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.hide_window();
+    app.show_window();
+    shoot(&mut app, "sidebar-workspace");
+    assert!(app.editor.root().is_some());
+    assert_eq!(app.layout.sidebar.right(), 248.0);
+    assert!(app.layout.tree.h > 0.0);
+    assert!(app.notebook_sidebar());
+    assert!(app.sidebar_button_shown());
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+    assert!(app.run_action(Action::ShowFiles));
+    app.remember_session();
+    assert!(app.state.session_for(app.editor.root().unwrap()).is_some());
+}
+
+#[test]
+fn standalone_window_stays_minimal_until_reused() {
+    let dir = sample_folder("standalone-reuse");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.init_standalone_doc();
+    app.open_path(&note);
+    app.open_folder_now(&dir.join("missing"));
+    app.set_sidebar(true);
+    app.hide_window();
+    app.show_window();
+    paint(&mut app);
+    assert!(app.window.standalone_doc);
+    assert!(!app.sidebar_open());
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+
+    // 关闭最后一个独立窗口后，从程序坞重新打开，开始页应能作为普通窗口使用。
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+    app.reopen_window();
+    assert!(!app.window.standalone_doc);
+    assert!(app.is_start_home());
+    app.open_path(&note);
+    assert!(app.run_action(Action::ShowFiles));
+    paint(&mut app);
+    assert!(app.sidebar_button_shown());
+    assert!(app.panels.sidebar.navigation.open_folder.h > 0.0);
+}
+
+#[test]
+fn reused_standalone_window_honors_hidden_workspace_sidebar() {
+    let root = plinth_config::files::canonicalize(sample_folder("standalone-hidden")).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.init_standalone_doc();
+    app.open_path(&note);
+    app.request_close(CloseRequest::CloseWindow);
+    assert!(app.window.hidden);
+
+    // 从外部直接打开目录时，先在隐藏的窗口里恢复目录，再把窗口带回前台。
+    app.state.set_session(plinth_config::Session {
+        folder: root.clone(),
+        sidebar_hidden: true,
+        ..Default::default()
+    });
+    app.open_folder_now(&root);
+    app.raise();
+    paint(&mut app);
+    assert!(app.notebook_sidebar());
+    assert!(app.sidebar_button_shown());
+    assert_eq!(app.layout.sidebar.right(), 0.0);
+    assert!(app.run_action(Action::ToggleSidebar));
+    paint(&mut app);
+    assert!(app.layout.tree.h > 0.0);
+    assert!(app.panels.sidebar.navigation.settings.w > 0.0);
+}
+
+#[test]
+fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
+    use crate::app::input::context_menu::{MenuEntry, MenuTarget};
+    use crate::layout::Setting;
+    use plinth_config::TextWidth;
+
+    let mut app = blank_app(false);
+    paint(&mut app);
+
+    let entries = app.doc_more_menu_entries();
+    let submenu = entries
+        .iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Submenu(title, _, children)
+                if title == plinth_i18n::t!("menu-text-width") =>
+            {
+                Some(children.as_slice())
+            }
+            _ => None,
+        })
+        .expect("document more menu should contain text-width submenu");
+
+    let commands: Vec<MenuCommand> = submenu
+        .iter()
+        .map(|entry| match entry {
+            MenuEntry::Item(cmd, enabled) => {
+                assert!(*enabled);
+                *cmd
+            }
+            other => panic!("unexpected text-width submenu entry: {other:?}"),
+        })
+        .collect();
+
+    assert_eq!(
+        commands,
+        [
+            MenuCommand::TextWidth(TextWidth::Narrow),
+            MenuCommand::TextWidth(TextWidth::Standard),
+            MenuCommand::TextWidth(TextWidth::Wide),
+            MenuCommand::TextWidth(TextWidth::Full),
+        ]
+    );
+
+    let setting_labels: Vec<&str> = Setting::ContentWidth
+        .segmented_labels()
+        .expect("ContentWidth should be segmented")
+        .iter()
+        .map(|label| label())
+        .collect();
+    let menu_labels: Vec<&str> = commands.iter().map(|cmd| cmd.label()).collect();
+    assert_eq!(menu_labels, setting_labels);
+
+    // 默认（标准）状态下勾选与设置页分段一致。
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
+
+    // 通过设置页切换到「窄」时，⋯ 菜单勾选同步更新。
+    app.set_segmented_choice(Setting::ContentWidth, 0);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
+    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
+
+    // 通过 ⋯ 菜单切换到「宽」时，设置页分段与实际内容宽度同步更新。
+    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
+    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Wide));
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 2);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
+    assert_eq!(app.markdown_content_width(), plinth_richtext::WIDE_WIDTH);
+
+    // 通过 ⋯ 菜单切换到「全宽」时，设置页分段切至第 4 项。
+    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
+    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Full));
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 3);
+    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
+    assert_eq!(app.markdown_content_width(), f32::MAX);
+}

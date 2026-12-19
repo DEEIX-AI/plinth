@@ -47,10 +47,18 @@ enum Mode {
     Typing,
     /// 首帧呈现后切换到只显示预览（可编辑的 Markdown 预览），之后与 [`Mode::Typing`] 相同。
     LiveTyping,
+    /// 按帧回放中文组字与提交，计时范围从应用收到输入法事件开始。
+    LiveIme,
+    /// 排版完成后输入首字或粘贴长文，等编辑后的排版呈现再退出。
+    LiveEdit { paste: bool },
     /// 在长列表中间连续键入，保持列表结构。
     LiveListTyping,
     /// 首帧呈现后切换到可编辑的 Markdown 预览，之后每 10 帧按一次 ↓ 或 ↑，统计每一帧的耗时。
     LiveMoves,
+    /// 每帧都发方向键，避免空闲帧稀释按键耗时。
+    LiveCursor,
+    /// 等待首次排版完成再采集滚动帧。
+    LiveScroll,
     /// 首帧呈现后切换到只显示预览（Markdown、SVG），之后与 [`Mode::Scroll`] 相同。
     Preview,
     /// 首帧呈现后打开终端面板并运行给定的命令，统计此后 [`SCROLL_FRAMES`] 帧的耗时后退出。
@@ -61,6 +69,8 @@ enum Mode {
     Wheel { preview: bool },
     /// 首帧呈现后在打开的目录里搜索给定的内容，之后保持运行。
     Search(String),
+    /// 从发起工作区检索到首批结果出帧。
+    FirstSearch(String),
     /// 首帧呈现后打开快速打开面板，之后保持运行。
     QuickOpen,
     /// 首帧呈现后在打开的文件里查找给定的内容，搜到末尾后退出。
@@ -84,10 +94,16 @@ pub enum Next {
         /// 是否保持同一列表项。
         list_item: bool,
     },
+    /// 回放一帧输入法事件。
+    Ime(usize),
+    /// 直接向编辑器粘贴合成文本，避开系统剪贴板。
+    Paste,
     /// 移动光标的测量：调用方按已采集的帧数 `step` 决定是否按方向键，并请求下一帧。
     Move {
         /// 已采集的帧数。
         step: usize,
+        /// 是否每帧移动一次。
+        continuous: bool,
     },
     /// 把当前标签切换到只显示预览。
     Preview,
@@ -116,6 +132,8 @@ pub struct Bench {
     key_time: Duration,
     /// 请求切到可编辑预览的时间。首个完整排版单独计时，随后才发送第一键。
     live_wait: Option<Instant>,
+    /// 一次性编辑的计时起点，与首次排版等待分开。
+    edit_start: Option<Instant>,
     /// 查找、高亮测量开始的时刻，当时进程已用的 CPU 时间，以及此后绘制的帧数。
     progress: Option<(Instant, Duration, usize)>,
     /// 滚轮测量的进度；只在 [`Mode::Wheel`] 下、首帧呈现之后存在。
@@ -151,6 +169,7 @@ impl Bench {
             frame_times: Vec::new(),
             key_time: Duration::ZERO,
             live_wait: None,
+            edit_start: None,
             progress: None,
             wheel: None,
             command: None,
@@ -173,8 +192,16 @@ impl Bench {
             Ok("scroll") => Mode::Scroll,
             Ok("typing") => Mode::Typing,
             Ok("live-typing") => Mode::LiveTyping,
+            Ok("live-ime") => Mode::LiveIme,
+            Ok("live-first-key") => Mode::LiveEdit { paste: false },
+            Ok("live-paste") => Mode::LiveEdit { paste: true },
+            Ok(value) if value.starts_with("first-search:") => {
+                Mode::FirstSearch(value["first-search:".len()..].to_owned())
+            }
             Ok("live-list-typing") => Mode::LiveListTyping,
             Ok("live-moves") => Mode::LiveMoves,
+            Ok("live-cursor") => Mode::LiveCursor,
+            Ok("live-scroll") => Mode::LiveScroll,
             Ok("preview") => Mode::Preview,
             Ok("wheel") => Mode::Wheel { preview: false },
             Ok("wheel-preview") => Mode::Wheel { preview: true },
@@ -234,6 +261,10 @@ impl Bench {
             match &self.mode {
                 Mode::Startup => return Next::Exit,
                 Mode::Search(query) => return Next::Search(query.clone()),
+                Mode::FirstSearch(query) => {
+                    self.progress = Some((Instant::now(), cpu_time(), 0));
+                    return Next::Search(query.clone());
+                }
                 Mode::QuickOpen => return Next::QuickOpen,
                 Mode::Find(query) => {
                     self.progress = Some((Instant::now(), cpu_time(), 0));
@@ -257,7 +288,13 @@ impl Bench {
                     }
                 }
                 Mode::Preview => return Next::Preview,
-                Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves => {
+                Mode::LiveTyping
+                | Mode::LiveListTyping
+                | Mode::LiveMoves
+                | Mode::LiveCursor
+                | Mode::LiveScroll
+                | Mode::LiveIme
+                | Mode::LiveEdit { .. } => {
                     self.live_wait = Some(Instant::now());
                     return Next::Preview;
                 }
@@ -269,13 +306,31 @@ impl Bench {
             }
         }
 
+        if let Some(start) = self.edit_start {
+            if live_ready {
+                println!(
+                    "PLINTH edit_present_epoch_ms={:.3} edit_ms={:.3}",
+                    epoch_ms(),
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
+                return Next::Exit;
+            }
+            return Next::Redraw;
+        }
         let terminal = matches!(self.mode, Mode::Terminal(_));
         let keys = matches!(
             self.mode,
-            Mode::Typing | Mode::LiveTyping | Mode::LiveListTyping
+            Mode::Typing
+                | Mode::LiveTyping
+                | Mode::LiveListTyping
+                | Mode::LiveIme
+                | Mode::LiveEdit { .. }
         );
-        let moves = self.mode == Mode::LiveMoves;
-        let timed = terminal || keys || moves || matches!(self.mode, Mode::Scroll | Mode::Preview);
+        let moves = matches!(self.mode, Mode::LiveMoves | Mode::LiveCursor);
+        let timed = terminal
+            || keys
+            || moves
+            || matches!(self.mode, Mode::Scroll | Mode::Preview | Mode::LiveScroll);
         // 终端测量只统计命令写入终端之后的帧。
         if !timed || presented < 2 || self.command.is_some() {
             return Next::Continue;
@@ -295,6 +350,17 @@ impl Bench {
                 start.elapsed().as_secs_f64() * 1000.0,
             );
             self.live_wait = None;
+            if let Mode::LiveEdit { paste } = self.mode {
+                self.edit_start = Some(Instant::now());
+                return if paste {
+                    Next::Paste
+                } else {
+                    Next::Key {
+                        step: 0,
+                        list_item: false,
+                    }
+                };
+            }
         } else if presented > 2 {
             phases.total += std::mem::take(&mut self.key_time);
             self.frame_times.push(phases);
@@ -306,7 +372,10 @@ impl Bench {
             } else if moves {
                 Next::Move {
                     step: self.frame_times.len(),
+                    continuous: self.mode == Mode::LiveCursor,
                 }
+            } else if self.mode == Mode::LiveIme {
+                Next::Ime(self.frame_times.len())
             } else if keys {
                 Next::Key {
                     step: self.frame_times.len(),
@@ -334,6 +403,14 @@ impl Bench {
             pick(|p| p.draw, 0.95),
             pick(|p| p.present, 0.95),
         );
+        if self.mode == Mode::LiveIme {
+            let slow = self
+                .frame_times
+                .iter()
+                .filter(|p| p.total.as_secs_f64() > 1.0 / 120.0)
+                .count();
+            println!("PLINTH ime_over_120hz_frames={slow}");
+        }
         // 单独报告最慢一帧的组成，避免拿各阶段不同帧的 P95 猜尖峰来源。
         if let Some((index, frame)) = self
             .frame_times
@@ -472,15 +549,20 @@ impl Bench {
 
     /// 记录一帧进度，返回测量是否已完成。
     ///
-    /// 查找、高亮测量中每绘制完一帧调用；`done` 表示目标动作是否完成。完成时输出从开始到当前的
+    /// 查找、高亮测量使用 `done`，工作区首批命中使用 `has_results`。完成时输出从开始到当前的
     /// 耗时、累计帧数和期间进程消耗的 CPU 时间，返回 `true`，调用方应退出事件循环。
-    pub fn on_progress(&mut self, done: bool) -> bool {
+    pub fn on_progress(&mut self, done: bool, has_results: bool) -> bool {
         let Some((started, cpu, frames)) = &mut self.progress else {
             return false;
         };
         *frames += 1;
         // 开始测量的一帧中刚发出查找或跳转，`done` 仍是上一帧的结果，不作为完成的依据。
-        if *frames == 1 || !done {
+        let ready = if matches!(self.mode, Mode::FirstSearch(_)) {
+            has_results
+        } else {
+            done
+        };
+        if *frames == 1 || !ready {
             return false;
         }
         println!(
@@ -534,4 +616,39 @@ fn live_typing_waits_for_layout_before_sending_or_timing_keys() {
         bench.on_present(18, frame, false),
         Next::Key { step: 1, .. }
     ));
+}
+
+#[test]
+fn first_edit_requires_layout_both_before_and_after_input() {
+    for paste in [false, true] {
+        let mut bench = Bench {
+            mode: Mode::LiveEdit { paste },
+            ..Bench::off()
+        };
+        let frame = FramePhases::default();
+        assert!(matches!(bench.on_present(2, frame, false), Next::Preview));
+        assert!(matches!(bench.on_present(3, frame, false), Next::Redraw));
+        let action = bench.on_present(4, frame, true);
+        assert!(matches!(
+            (paste, action),
+            (true, Next::Paste) | (false, Next::Key { step: 0, .. })
+        ));
+        assert!(matches!(bench.on_present(5, frame, false), Next::Redraw));
+        assert!(matches!(bench.on_present(6, frame, true), Next::Exit));
+    }
+}
+
+#[test]
+fn first_search_ignores_find_completion_and_waits_for_matches() {
+    let mut bench = Bench {
+        mode: Mode::FirstSearch("Plinth".into()),
+        ..Bench::off()
+    };
+    assert!(matches!(
+        bench.on_present(2, FramePhases::default(), false),
+        Next::Search(_)
+    ));
+    assert!(!bench.on_progress(true, true));
+    assert!(!bench.on_progress(true, false));
+    assert!(bench.on_progress(false, true));
 }

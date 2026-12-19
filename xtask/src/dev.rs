@@ -29,26 +29,15 @@ struct Member {
 const LAYERS: &[(&str, &[&str])] = &[
     ("plinth", &["plinth-app"]),
     (
-        "plinth-cli",
-        &[
-            "plinth-config",
-            "plinth-core",
-            "plinth-editor",
-            "plinth-ext",
-            "plinth-plugin",
-            "plinth-preview",
-            "plinth-theme",
-        ],
-    ),
-    (
         "plinth-server",
         &["plinth-backend", "plinth-search", "plinth-watch"],
     ),
     ("plinth-search", &["plinth-backend", "plinth-core"]),
     ("plinth-watch", &["plinth-backend", "plinth-config"]),
+    ("plinth-license", &["plinth-config"]),
     ("plinth-theme", &[]),
     ("plinth-ext", &[]),
-    // 保持扩展协议可独立用于排版层，桌面与 CLI 共享读取、校验和安装插件包的实现。
+    // 保持扩展协议可独立用于排版层，桌面与开发工具共享读取、校验和安装插件包的实现。
     (
         "plinth-plugin",
         &[
@@ -57,6 +46,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-i18n",
             "plinth-preview",
             "plinth-theme",
+            "plinth-version",
         ],
     ),
     ("plinth-lsp", &[]),
@@ -157,6 +147,9 @@ const LAYERS: &[(&str, &[&str])] = &[
         "xtask",
         &[
             "plinth-config",
+            "plinth-editor",
+            "plinth-ext",
+            "plinth-plugin",
             "plinth-preview",
             "plinth-render",
             "plinth-syntax",
@@ -429,6 +422,13 @@ pub fn test(args: &[String]) -> Result<bool, String> {
     println!("测试：{}", packages.join("、"));
 
     let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    let storage = tempfile::tempdir().map_err(|e| format!("无法创建测试数据目录：{e}"))?;
+    for key in plinth_config::files::STORAGE_OVERRIDES {
+        command.env_remove(key);
+    }
+    command
+        .env_remove("PLINTH_CONFIG_PATH")
+        .env("PLINTH_DATA_ROOT", storage.path());
     command.current_dir(&root).args(["test", "--no-fail-fast"]);
     for p in &packages {
         command.args(["-p", p]);

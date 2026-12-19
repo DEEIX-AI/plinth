@@ -114,24 +114,20 @@ impl App {
             } else {
                 8.0
             };
+            // 在查询展开比例之前就固定开关位置，让热区与绘制使用同一坐标。
+            self.layout.sidebar_button.x = fixed_x;
             let auto_hide = self.closed_header_tools_auto_hide();
             let share = self.closed_header_tools_share();
+            let tabs_inset = if self.tab_strip_shown() { 0.0 } else { 8.0 };
             let l = &mut self.layout;
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-            // 侧栏开关永久固定在红绿灯右侧，无论是展开、收起还是悬停预览都不横向跳动；
-            // 单文档收起侧栏时随悬停显隐从 `0..SIDEBAR_TRIGGER_W` 平滑展开。
-            l.sidebar_button.x = fixed_x;
-            l.sidebar_button.w = if auto_hide {
-                SIDEBAR_TRIGGER_W * share
-            } else {
-                SIDEBAR_TRIGGER_W
-            };
-            let gap = if auto_hide { 6.0 * share } else { 6.0 };
+            l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
+            let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
             l.tabs.x = if auto_hide {
                 fixed_x + l.sidebar_button.w + gap
             } else {
-                (l.top_bar.x + 8.0).max(l.sidebar_button.right() + gap)
+                (l.top_bar.x + tabs_inset).max(l.sidebar_button.right() + gap)
             };
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
@@ -313,7 +309,7 @@ impl App {
         } else {
             top_bar.x + inset
         };
-        let gap = if auto_hide { 6.0 * share } else { 6.0 };
+        let gap = SIDEBAR_TRIGGER_GAP * share;
         if top_bar.y < TOP_BAR_END && self.layout.sidebar_button.x < top_bar.right() {
             tabs_x = tabs_x.max(self.layout.sidebar_button.right() + gap);
         }
@@ -329,6 +325,11 @@ impl App {
     fn place_app_menu_button(&mut self) {
         let show = self.window.app_menu && self.app_menu_button_shown();
         let show_sidebar = self.sidebar_button_shown();
+        let tabs_inset = if self.tab_strip_shown() {
+            0.0
+        } else {
+            TAB_INSET
+        };
         let l = &mut self.layout;
         l.app_menu_button = Rect::default();
         if !show {
@@ -343,7 +344,7 @@ impl App {
             l.app_menu_button.right() + TAB_GAP
         };
         let right = l.tabs.right();
-        l.tabs.x = (l.top_bar.x + TAB_INSET).max(left_clear);
+        l.tabs.x = (l.top_bar.x + tabs_inset).max(left_clear);
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
@@ -454,13 +455,8 @@ impl App {
         if share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }
-        let (tabs, w) = (l.tabs, full * share);
-        l.preview = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - TAB_HEIGHT) / 2.0,
-            w,
-            TAB_HEIGHT,
-        );
+        let (tabs, w, h) = (l.tabs, full * share, BUTTON * share);
+        l.preview = Rect::new(tabs.right() - w, tabs.y + (tabs.h - h) / 2.0, w, h);
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 

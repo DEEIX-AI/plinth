@@ -49,6 +49,7 @@ fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
             &HtmlExportOptions {
                 title: "",
                 source_dir: None,
+                workspace_root: None,
                 inline_assets: false,
                 preserve_line_breaks: false,
                 parse_options,
@@ -80,6 +81,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
         &HtmlExportOptions {
             title: "Fallback",
             source_dir: Some(&dir),
+            workspace_root: None,
             inline_assets: true,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -100,6 +102,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
         &HtmlExportOptions {
             title: "Fallback",
             source_dir: Some(&dir),
+            workspace_root: None,
             inline_assets: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -127,6 +130,7 @@ fn markdown_bundle_rewrites_wikilinks_strips_yaml_and_copies_assets() {
         source,
         &MarkdownExportOptions {
             source_dir: Some(&dir),
+            workspace_root: None,
             strip_front_matter: true,
             rewrite_wikilinks: true,
             assets_dir_name: "note.assets",
@@ -144,6 +148,7 @@ fn markdown_bundle_rewrites_wikilinks_strips_yaml_and_copies_assets() {
         &out_md,
         &MarkdownExportOptions {
             source_dir: Some(&dir),
+            workspace_root: None,
             strip_front_matter: false,
             rewrite_wikilinks: true,
             assets_dir_name: "note.assets",
@@ -210,6 +215,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         &HtmlExportOptions {
             title: "Safe",
             source_dir: None,
+            workspace_root: None,
             inline_assets: true,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -257,6 +263,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         &HtmlExportOptions {
             title: "Indent",
             source_dir: None,
+            workspace_root: None,
             inline_assets: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
@@ -343,6 +350,7 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
             &HtmlExportOptions {
                 title: "",
                 source_dir: None,
+                workspace_root: None,
                 inline_assets: false,
                 preserve_line_breaks: false,
                 parse_options: Default::default(),
@@ -360,4 +368,200 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
+    let base = std::env::temp_dir().join(format!("plinth-export-sec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let outside = base.join("outside.png");
+    let ws = base.join("ws");
+    let notes = ws.join("notes");
+    let assets = ws.join("assets");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&assets).unwrap();
+
+    let png_stub = [137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0];
+    std::fs::write(&outside, png_stub).unwrap();
+    std::fs::write(assets.join("ok.png"), png_stub).unwrap();
+
+    #[cfg(unix)]
+    let _ = std::os::unix::fs::symlink(&outside, notes.join("escape-link.png"));
+
+    let outside_abs = outside.to_string_lossy().replace('\\', "/");
+    let source = format!(
+        "![Abs]({outside_abs})\n![File](file://{outside_abs})\n![Up](../../outside.png)\n![Js](javascript:alert(1))\n![Link](escape-link.png)\n![Ok](../assets/ok.png)\n![Remote](https://example.com/a.png)\n"
+    );
+
+    // 1. With workspace_root = Some(&ws): sibling ../assets/ok.png is allowed; absolute / traversal / escaping symlink / unsafe schemes are blocked and stripped from HTML.
+    let html_inline = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            inline_assets: true,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert_eq!(html_inline.inlined_images, 1);
+    assert!(html_inline.assets.is_empty());
+    assert!(
+        !html_inline.html.contains("outside.png"),
+        "{}",
+        html_inline.html
+    );
+    assert!(
+        !html_inline.html.contains("file://"),
+        "{}",
+        html_inline.html
+    );
+    assert!(
+        !html_inline.html.contains("javascript:"),
+        "{}",
+        html_inline.html
+    );
+    assert!(html_inline.html.contains("https://example.com/a.png"));
+
+    let html_ext = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            inline_assets: false,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert_eq!(html_ext.assets.len(), 1);
+    assert!(html_ext.assets[0].0.ends_with("ok.png"));
+    assert!(!html_ext.html.contains("outside.png"), "{}", html_ext.html);
+    assert!(!html_ext.html.contains("file://"), "{}", html_ext.html);
+    assert!(!html_ext.html.contains("javascript:"), "{}", html_ext.html);
+
+    let md_bundle = bundle_markdown(
+        &source,
+        &MarkdownExportOptions {
+            source_dir: Some(&notes),
+            workspace_root: Some(&ws),
+            strip_front_matter: false,
+            rewrite_wikilinks: true,
+            assets_dir_name: "sec.assets",
+        },
+    );
+    assert_eq!(md_bundle.copied_assets.len(), 1);
+    assert!(md_bundle.copied_assets[0].0.ends_with("ok.png"));
+
+    // 2. Without workspace_root (standalone file): even ../assets/ok.png is blocked.
+    let standalone = render_html(
+        &source,
+        "sec",
+        &HtmlExportOptions {
+            title: "Sec",
+            source_dir: Some(&notes),
+            workspace_root: None,
+            inline_assets: false,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert!(standalone.assets.is_empty());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn markdown_bundle_encodes_spaces_in_image_links_and_resolves_cross_dir_wikilinks() {
+    let base = std::env::temp_dir().join(format!(
+        "plinth-export-md-spaces-wiki-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let site_dir = base.join("现场");
+    let task_dir = base.join("任务");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::create_dir_all(&task_dir).unwrap();
+    std::fs::write(site_dir.join("南桥 示意图.png"), [137u8, 80, 78, 71]).unwrap();
+    std::fs::write(site_dir.join("同目录.md"), "# 同目录\n").unwrap();
+    std::fs::write(task_dir.join("印刷清单.md"), "# 印刷清单\n").unwrap();
+    std::fs::write(task_dir.join("带 空格.md"), "# 带空格\n").unwrap();
+
+    let source = "\
+![图](南桥%20示意图.png)
+![[南桥 示意图.png|内嵌]]
+行内代码 `![不要改](南桥 示意图.png)`。
+```markdown
+![围栏内不要改](南桥 示意图.png)
+```
+参见 [[印刷清单]]、[[任务/印刷清单#准备|准备清单]]、[[带 空格]] 与 [[同目录]]。
+";
+    let out_md = site_dir.join("guide.md");
+    let opts = MarkdownExportOptions {
+        source_dir: Some(&site_dir),
+        workspace_root: Some(&base),
+        strip_front_matter: false,
+        rewrite_wikilinks: true,
+        assets_dir_name: "guide.assets",
+    };
+    let written = write_markdown_bundle(source, &out_md, &opts).unwrap();
+
+    // 磁盘文件名保留真实空格，Markdown 链接路径编码为 `%20`。
+    assert!(site_dir.join("guide.assets/南桥 示意图.png").is_file());
+    assert!(
+        written
+            .markdown
+            .contains("![图](./guide.assets/南桥%20示意图.png)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written
+            .markdown
+            .contains("![内嵌](./guide.assets/南桥%20示意图.png)"),
+        "{}",
+        written.markdown
+    );
+    // 行内代码与围栏代码块中的图片语法不被改写。
+    assert!(written.markdown.contains("`![不要改](南桥 示意图.png)`"));
+    assert!(
+        written
+            .markdown
+            .contains("```markdown\n![围栏内不要改](南桥 示意图.png)\n```")
+    );
+    // 同目录二次覆盖导出不得把第 1 步生成的 `./guide.assets/...` 重复打包成 `-2.png`。
+    let second = write_markdown_bundle(source, &out_md, &opts).unwrap();
+    assert!(!site_dir.join("guide.assets/南桥 示意图-2.png").exists());
+    assert_eq!(second.markdown, written.markdown);
+    // 跨目录双链准确计算相对路径。
+    assert!(
+        written.markdown.contains("[印刷清单](../任务/印刷清单.md)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written
+            .markdown
+            .contains("[准备清单](../任务/印刷清单.md#准备)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written.markdown.contains("[带 空格](../任务/带%20空格.md)"),
+        "{}",
+        written.markdown
+    );
+    assert!(
+        written.markdown.contains("[同目录](./同目录.md)"),
+        "{}",
+        written.markdown
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

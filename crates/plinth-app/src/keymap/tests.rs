@@ -3,6 +3,19 @@
 
 use super::*;
 
+#[test]
+fn retired_shortcuts_are_inert_even_with_experimental_modules() {
+    let (custom, problems) = Custom::from_config(
+        &[
+            ("pasteAsAi".to_owned(), vec!["ctrl+v".to_owned()]),
+            ("toggleAttribution".to_owned(), vec![]),
+        ]
+        .into(),
+    );
+    assert!(problems.is_empty());
+    assert!(custom.is_empty());
+}
+
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
 fn bindings(os: Os) -> Vec<Binding> {
@@ -161,4 +174,69 @@ fn custom_keys_replace_the_default_and_take_the_key() {
         assert_eq!(Action::from_id(&action.id()), Some(*action));
         assert!(!ACTIONS[i + 1..].iter().any(|a| a.id() == action.id()));
     }
+}
+
+#[test]
+fn ime_punctuation_and_source_mode_shortcuts_resolve_across_platforms() {
+    use winit::keyboard::{KeyCode as WinitCode, NativeKey, NativeKeyCode};
+
+    let slash_phys = PhysicalKey::Code(WinitCode::Slash);
+    let jis_slash = PhysicalKey::Code(WinitCode::IntlRo);
+    let unid_phys = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+
+    for (os, mods, expected_mods) in [
+        (Os::Mac, ModifiersState::SUPER, Mods::META),
+        (Os::Windows, ModifiersState::CONTROL, Mods::CTRL),
+        (Os::Linux, ModifiersState::CONTROL, Mods::CTRL),
+    ] {
+        let table = bindings(os);
+        let expected = Stroke {
+            key: KeyCode::Char('/'),
+            mods: expected_mods,
+        };
+        let cases: Vec<(Key, &str, PhysicalKey)> = vec![
+            (Key::Character("、".into()), "、", slash_phys),
+            (Key::Character("／".into()), "／", slash_phys),
+            (Key::Character("・".into()), "・", jis_slash),
+            (Key::Character("／".into()), "／", unid_phys),
+            (Key::Character("、".into()), "、", unid_phys),
+            (Key::Character("・".into()), "・", unid_phys),
+            (Key::Named(NamedKey::Process), "", slash_phys),
+            (Key::Dead(None), "", slash_phys),
+            (Key::Unidentified(NativeKey::Unidentified), "", slash_phys),
+            (Key::Character("/".into()), "", unid_phys),
+            (Key::Character("\u{1f}".into()), "\u{1f}", slash_phys),
+        ];
+        for (key, base, phys) in cases {
+            let stroke = Stroke::from_event(&key, base, phys, KeyLocation::Standard, mods);
+            assert_eq!(
+                stroke,
+                Some(expected),
+                "{os:?}: failed for key={key:?}, base={base:?}, phys={phys:?}"
+            );
+            assert!(
+                matches!(
+                    lookup(&table, expected, None, Context::Markdown),
+                    Lookup::Run(actions) if actions.first() == Some(&Action::MarkdownSourceMode)
+                ),
+                "{os:?}: MarkdownSourceMode should bind to {expected:?}"
+            );
+        }
+    }
+
+    // 多字符中文标点（如 `……`、`——`）在按住主修饰键时也应回退到物理键。
+    let ellipsis = Stroke::from_event(
+        &Key::Character("……".into()),
+        "……",
+        PhysicalKey::Code(WinitCode::Digit6),
+        KeyLocation::Standard,
+        ModifiersState::SUPER | ModifiersState::SHIFT,
+    );
+    assert_eq!(
+        ellipsis,
+        Some(Stroke {
+            key: KeyCode::Char('6'),
+            mods: Mods::META | Mods::SHIFT,
+        })
+    );
 }

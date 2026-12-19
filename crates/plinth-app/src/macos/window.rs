@@ -32,6 +32,26 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
     }
 }
 
+/// 查询当前全局修饰键状态（用于外部拖入窗口时即时响应 `⌘` / `⌥` / `Shift` 切换）。
+pub fn modifier_flags() -> winit::keyboard::ModifiersState {
+    // SAFETY: `+[NSEvent modifierFlags]` is a public read-only class method returning a bitmask.
+    let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+    let mut state = winit::keyboard::ModifiersState::empty();
+    if flags & (1 << 17) != 0 {
+        state |= winit::keyboard::ModifiersState::SHIFT;
+    }
+    if flags & (1 << 18) != 0 {
+        state |= winit::keyboard::ModifiersState::CONTROL;
+    }
+    if flags & (1 << 19) != 0 {
+        state |= winit::keyboard::ModifiersState::ALT;
+    }
+    if flags & (1 << 20) != 0 {
+        state |= winit::keyboard::ModifiersState::SUPER;
+    }
+    state
+}
+
 /// 是否为光标所在位置最上层的窗口；按住鼠标按键期间、取不到窗口时为是。
 ///
 /// 鼠标移动事件不保证只发给光标下最上层的窗口：窗口在被其他窗口遮挡的位置仍可能收到。
@@ -58,6 +78,22 @@ pub fn under_cursor(window: &Window) -> bool {
         ];
         let own: isize = msg_send![ns_window, windowNumber];
         top == own
+    }
+}
+
+/// 通知 `AppKit` 重新计算内容视图的光标矩形，使跨窗切回后指针立即恢复为当前图标。
+pub fn invalidate_cursor_rects(window: &Window) {
+    let Some(ns_window) = ns_window(window) else {
+        return;
+    };
+
+    // SAFETY: `ns_window` 来自仍然存活的 winit 窗口，调用方在主线程调用；
+    // `contentView` 和 `invalidateCursorRectsForView:` 为 NSWindow 的公开方法，先判空再调用。
+    unsafe {
+        let content: *mut AnyObject = msg_send![ns_window, contentView];
+        if !content.is_null() {
+            let () = msg_send![ns_window, invalidateCursorRectsForView: content];
+        }
     }
 }
 

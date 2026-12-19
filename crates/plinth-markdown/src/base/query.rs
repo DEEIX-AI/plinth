@@ -342,7 +342,7 @@ pub fn format_summary_value(op: SummaryOp, values: &[&CellValue]) -> String {
             if nums.is_empty() {
                 return "—".to_owned();
             }
-            nums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+            nums.sort_by(f64::total_cmp);
             let val = match op {
                 SummaryOp::Sum => nums.iter().sum(),
                 SummaryOp::Average => nums.iter().sum::<f64>() / nums.len() as f64,

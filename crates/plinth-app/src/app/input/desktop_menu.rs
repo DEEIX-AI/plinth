@@ -28,7 +28,6 @@ impl App {
         let modal = self.settings.open || self.overlays.form_dialog.is_some();
         let hidden = !action.available_in_build()
             || match action.module() {
-                Some(Module::Agent) => !self.agent_enabled(),
                 Some(Module::Terminal) => !self.terminal_enabled(),
                 None => action == EnableTerminal && self.terminal_enabled(),
             };
@@ -55,7 +54,7 @@ impl App {
                         && self.markdown_writing()
                         && self.markdown_link_at_caret().is_some()
                 }
-                action if action.markdown_only() && action != ToggleAttribution => {
+                action if action.markdown_only() => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }
                 CheckSpellingNow => self.focus == Focus::Editor && self.spell_checkable_document(),
@@ -188,7 +187,6 @@ impl App {
             ToggleSpellCheck => self.switch_on(crate::layout::Setting::SpellCheck),
             ToggleAutoCorrectSpelling => self.spell_auto_correct(),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
-            ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
             AlwaysOnTop => self.window.always_on_top,
             _ => false,
         };

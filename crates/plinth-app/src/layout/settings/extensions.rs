@@ -1,5 +1,4 @@
 //! Shared geometry for the settings search field, installed rows and store.
-use super::agent::CARD_GAP;
 #[cfg(not(target_arch = "wasm32"))]
 use super::{PluginAction, SETTINGS_CONTROL_H};
 use super::{
@@ -17,6 +16,7 @@ use plinth_render::{FontKind, Rect};
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 
+const CARD_GAP: f32 = 16.;
 const ACTION_H: f32 = 24.;
 const GAP: f32 = 6.;
 const PAD: f32 = 16.;

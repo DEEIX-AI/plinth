@@ -11,6 +11,21 @@ fn target(path: &str, line: Option<usize>, col: Option<usize>) -> Target {
 }
 
 #[test]
+fn windows_pipe_identity_follows_the_runtime_directory() {
+    let pipe = app_pipe_name().unwrap();
+    assert_eq!(app_pipe_name().unwrap(), pipe);
+    // 测试线程各有独立的 PLINTH_DATA_ROOT，用户名和可执行文件保持不变。
+    let other = std::thread::spawn(|| app_pipe_name().unwrap())
+        .join()
+        .unwrap();
+    assert_ne!(pipe, other);
+    assert_eq!(
+        path_tag(Path::new(r"C:\Data")),
+        path_tag(Path::new(r"c:\data"))
+    );
+}
+
+#[test]
 fn messages_round_trip() {
     let targets = vec![
         target("/p/a b.rs", Some(9), Some(2)),

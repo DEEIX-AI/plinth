@@ -10,7 +10,11 @@ impl App {
                 .iter()
                 .position(|(c, _)| *c == self.theme_choice)
                 .unwrap_or(0),
-            Setting::ContentWidth => match self.config.markdown_text_width {
+            Setting::ContentWidth => match self
+                .config
+                .markdown_text_width
+                .filter(|_| self.config.markdown_content_width.is_none())
+            {
                 Some(plinth_config::TextWidth::Narrow) => 0,
                 Some(plinth_config::TextWidth::Standard) => 1,
                 Some(plinth_config::TextWidth::Wide) => 2,
@@ -220,10 +224,7 @@ impl App {
         match setting {
             Setting::ContentWidth => {
                 if let Some(&width) = plinth_config::TextWidth::ALL.get(index) {
-                    self.config.markdown_content_width = None;
-                    self.config.markdown_text_width = Some(width);
-                    self.save_config();
-                    self.request_redraw();
+                    self.set_markdown_text_width(width);
                 }
             }
             Setting::LayoutPreset => {

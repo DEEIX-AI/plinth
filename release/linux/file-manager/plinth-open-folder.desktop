@@ -1,10 +1,9 @@
-# Dolphin service menu, installed to /usr/share/kio/servicemenus. Applies to a selected folder and to
+# Dolphin service menu, enabled per user. Applies to a selected folder and to
 # the empty space of the folder being viewed.
 [Desktop Entry]
 Type=Service
 MimeType=inode/directory;
 Actions=openInPlinth;
-X-KDE-Priority=TopLevel
 
 [Desktop Action openInPlinth]
 Name=Open in Plinth

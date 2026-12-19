@@ -10,6 +10,16 @@ fn notebook_properties_panel_edits_one_field_and_saves_portable_yaml() {
     let source = "---\nkind: 文章 # 原注释\nauthor:\n  - Dan Abramov\ntags:\n  - 技术\ncomplex: {a: 2} # 别动\n---\n\n正文 **保留**\n";
     let (mut app, dir) = live_doc("md-properties-form", source);
 
+    assert!(
+        !app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, target)| target == &format!("{PROPERTY}type:0")),
+        "property panel should default to collapsed on initial open"
+    );
+    app.toggle_property_panel();
+    settle(&mut app);
+
     // Clicking any top-level property type icon opens the unified 6-type YAML menu
     // grouped under `Convert to` / `Reset to` plus `Insert above` / `Insert below`.
     let hit = app
@@ -112,4 +122,61 @@ fn yaml_fence_paste_into_a_note_without_properties_is_atomic() {
     app.run(plinth_editor::Command::Undo);
     assert_eq!(doc_text(&app), original);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn property_panel_defaults_collapsed_remembers_expansion_by_path_and_auto_expands_on_command() {
+    use plinth_preview::markdown::properties::PROPERTY;
+
+    let dir = sample_folder("md-properties-collapsed-default");
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    std::fs::write(&first, "---\ntitle: First\n---\n\nBody\n").unwrap();
+    std::fs::write(&second, "---\ntitle: Second\n---\n\nBody\n").unwrap();
+
+    let mut app = app_with(&first, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let has_expanded_field = |app: &App| {
+        app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, target)| target == &format!("{PROPERTY}type:0"))
+    };
+
+    assert!(!has_expanded_field(&app));
+
+    // Expanding remembers the state per file path across close/reopen.
+    app.toggle_property_panel();
+    settle(&mut app);
+    assert!(has_expanded_field(&app));
+
+    app.open_path(&second);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(!has_expanded_field(&app));
+
+    let second_tab = app.editor.active().unwrap().id;
+    app.open_path(&first);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let first_tab = app.editor.active().unwrap().id;
+    app.close_tabs(vec![first_tab]);
+    assert_eq!(app.editor.active().unwrap().id, second_tab);
+
+    app.open_path(&first);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(has_expanded_field(&app));
+
+    // Invoking the frontmatter command on a collapsed note expands it.
+    app.open_path(&second);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(!has_expanded_field(&app));
+    app.markdown_front_matter();
+    settle(&mut app);
+    assert!(has_expanded_field(&app));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

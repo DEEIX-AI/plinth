@@ -283,8 +283,11 @@ fn empty_markdown_does_not_steal_focus_from_the_new_file_name_input() {
     assert_eq!(app.panels.name_input.as_ref().unwrap().field.text(), "bug");
     assert_eq!(doc_text(&app), "");
 
-    // 焦点移到文件树本身同样保持。
+    // 取消新建回到触发前的编辑区焦点；主动将焦点移到文件树本身时，空白笔记同样不会抢焦点。
     app.close_name_input();
+    frame(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    app.focus = Focus::Tree;
     frame(&mut app);
     assert_eq!(app.focus, Focus::Tree);
 
@@ -506,6 +509,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     // 1. 悬停第一张图片出现完整四个操作按钮：Edit / Replace / Preview / Delete。
     let center = |r: plinth_render::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    settle_hover(&mut app);
     paint(&mut app);
     assert_eq!(app.preview.markdown.image_hover, Some(first.rect));
     let overlay = first
@@ -577,6 +581,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
 
     // 点击底部胶囊里的眼睛预览按钮同样打开灯箱，Esc 关闭。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    settle_hover(&mut app);
     paint(&mut app);
     let preview_btn = overlay
         .pill_buttons
@@ -592,6 +597,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
 
     // 3. 点击编辑按钮展开图片源码编辑。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    settle_hover(&mut app);
     paint(&mut app);
     let edit_btn = overlay
         .pill_buttons
@@ -628,6 +634,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     // 5. 点击右上角删除按钮移除第一张图片，不留三连空行，一步撤销恢复。
     let first_now = app.hits.markdown_images[0];
     app.on_mouse_move(first_now.rect.x + 12.0, first_now.rect.y + 12.0);
+    settle_hover(&mut app);
     paint(&mut app);
     let del_btn = first_now
         .overlay_layout(app.preview.markdown.area)
@@ -659,4 +666,48 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     assert!(split_overlay.delete.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clicking_image_corner_before_hover_cannot_delete_the_image() {
+    use crate::app::preview::markdown::resize::ImageAction;
+    let dir = sample_folder("hover-image");
+    let png = plinth_editor::paste::encode_png(220, 140, &[80; 220 * 140 * 4]).unwrap();
+    std::fs::write(dir.join("sample.png"), png).unwrap();
+    let path = dir.join("sample.md");
+    let text = "Title\n\n![sample](sample.png)\n\nNext\n";
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let image = app.hits.markdown_images[0];
+    let del = image
+        .overlay_layout(app.preview.markdown.area)
+        .unwrap()
+        .delete
+        .unwrap();
+    let pt = (del.right() - 1.0, del.y + 1.0);
+    app.on_mouse_move(pt.0, pt.1);
+    paint(&mut app);
+    assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+    click(&mut app, pt);
+    assert!(app.preview.markdown.diagram.is_some());
+    settle_hover(&mut app);
+    assert!(app.preview.markdown.image_hover.is_none());
+    assert_eq!(doc_text(&app), text);
+    assert!(app.diagram_view_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        "",
+        false
+    ));
+    app.cursor_left();
+    app.on_mouse_move(pt.0, pt.1);
+    assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert_eq!(app.pointer.hover, Hover::ImageAction(ImageAction::Delete));
+    click(&mut app, pt);
+    assert!(!doc_text(&app).contains("sample.png"));
+    let _ = std::fs::remove_dir_all(dir);
 }

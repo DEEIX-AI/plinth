@@ -56,6 +56,7 @@ pub use input::context_menu::{
 };
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
+pub(crate) use lifecycle::BackdropLayer;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
@@ -78,6 +79,7 @@ pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, indent_label};
+#[allow(unused_imports)]
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
@@ -186,9 +188,6 @@ pub enum UserEvent {
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
-    /// 后台完成一个文件类型的系统图标查询。
-    #[cfg(any(windows, target_os = "linux"))]
-    FileIconReady(String, Option<plinth_preview::image::Pixels>),
     /// 快速打开的文件索引已建好。
     Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
@@ -235,12 +234,23 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
-    Delete(Vec<PathBuf>, bool),
+    /// 删除确认框中确认了删除，参数是要删除的各个路径、是否不经废纸篓直接删除，以及是否勾选了「不再询问」。
+    Delete(Vec<PathBuf>, bool, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
     UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
+    /// 用户确认切换更新通道（如从测试版切回稳定版）。
+    ConfirmUpdateChannel(plinth_config::UpdateChannel),
+    /// macOS 检测到需要手动覆盖安装的正式版退回目标。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ManualUpdatePrompt(String),
+    /// 打开官方发布页以手动下载安装包。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    OpenUpdateReleases,
+    /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
+    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+    ConfirmExportPdf(workspace::files::Pick),
     /// 重命名确认框中确认了跨笔记内部链接改写计划。
     ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
@@ -295,8 +305,9 @@ pub enum UserEvent {
     Outline,
     /// 终端的辅助进程发来了消息。
     Terminal,
-    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：为真时关掉它所在的整个标签。
-    TerminalClose(u16, bool),
+    /// 确认框中确认关闭参数所指的终端（其中仍有程序在运行）：第二个参数为真时关掉它所在的
+    /// 整个标签；勾选「不再询问」时第三个参数为 `true`。
+    TerminalClose(u16, bool, bool),
     /// 确认框中确认重新启动参数所指的终端标签（伪终端已断开，其中的程序可能仍在运行）。
     TerminalRestart(u16),
     /// 提示框中回答了是否为终端加载第一个参数所指的 Python 环境。
@@ -307,10 +318,12 @@ pub enum UserEvent {
     /// 本机可用 shell 的检测已完成。
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     TerminalShells(Vec<terminal::shells::ShellChoice>),
-    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时为真，取消时为假。
-    TerminalQuit(bool),
-    /// 关闭前确认（`confirm_close`）的结果：用户确认时为真，取消时为假。
-    CloseConfirmed(bool),
+    /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时第一个参数为真，
+    /// 勾选「不再询问」时第二个参数为真。
+    TerminalQuit(bool, bool),
+    /// 关闭前确认（`confirm_close`）的结果：用户确认时第一个参数为真，勾选「不再询问」时
+    /// 第二个参数为真。
+    CloseConfirmed(bool, bool),
     /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
     #[cfg(not(target_arch = "wasm32"))]
     ReplaceTheme(PathBuf),
@@ -799,11 +812,6 @@ enum Drag {
         track: Rect,
         value: u8,
     },
-    /// 在外观页拖动选色，允许指针越过边缘精确选到端点。
-    ThemeColor {
-        part: crate::layout::settings::themes::PickerPart,
-        rect: Rect,
-    },
     /// 在主题工作室的拾色器色域面或滑条内拖动选色。
     StudioColorPicker {
         channel: crate::app::settings::theme_studio::StudioColorChannel,
@@ -977,8 +985,6 @@ pub struct App {
     pub(crate) bars: editor::InputBars,
     /// 阅读时固定的词或短选区及其颜色编号，按标记时间从早到晚排列。
     pub(crate) word_highlights: Vec<(usize, WordHighlight)>,
-    /// AI 内容归属的窗口级开关缓存与近期粘贴上下文。
-    pub(crate) attribution: editor::attribution::AttributionState,
     /// 源码模式下的英文拼写检查问题缓存与可见文档。
     pub(crate) source_spell: editor::spell::SourceSpellState,
     /// 测试中记录最近一次触发「打印…」生成的临时 PDF 路径。

@@ -62,6 +62,7 @@ fn tree_tools_created_order_dir_hover_actions_non_active_export_and_merge_notes(
     }
     let center = tree_row_center(&app, folder_row);
     app.on_mouse_move(center.0, center.1);
+    settle_hover(&mut app);
     paint(&mut app);
     let plus = app
         .hits

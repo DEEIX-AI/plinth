@@ -2,22 +2,22 @@ pkgname=plinth
 pkgver=${PLINTH_ARCH_VERSION:?PLINTH_ARCH_VERSION is required}
 pkgrel=1
 pkgdesc='A local-first Markdown writing app'
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url='https://github.com/DEEIX-AI/plinth'
-license=('Apache-2.0')
-depends=('glibc>=2.39' 'libgcc' 'fontconfig' 'ttf-dejavu' 'libxkbcommon'
+license=('LicenseRef-Plinth-Proprietary')
+depends=('glibc>=2.28' 'libgcc' 'fontconfig' 'ttf-dejavu' 'libxkbcommon'
          'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
 options=('!strip' '!debug')
 
 package() {
   install -Dm755 "$startdir/plinth" "$pkgdir/usr/bin/plinth"
+  install -Dm755 "$startdir/plinth-pty" "$pkgdir/usr/bin/plinth-pty"
   install -Dm644 "$startdir/plinth.desktop" "$pkgdir/usr/share/applications/plinth.desktop"
   # Opens plinth:// links; hidden from application menus.
   install -Dm644 "$startdir/plinth-url-handler.desktop" "$pkgdir/usr/share/applications/plinth-url-handler.desktop"
   install -Dm644 "$startdir/plinth.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/plinth.png"
-  # Context menus of the Dolphin and Nemo file managers.
-  install -Dm644 "$startdir/plinth-open-file.desktop" "$startdir/plinth-open-folder.desktop" \
-    -t "$pkgdir/usr/share/kio/servicemenus"
-  install -Dm644 "$startdir"/plinth-open-*.nemo_action -t "$pkgdir/usr/share/nemo/actions"
+  # Inactive templates for optional per-user file manager actions.
+  install -Dm755 "$startdir"/configure "$startdir"/plinth-open-*.desktop -t "$pkgdir/usr/share/plinth/file-manager"
+  install -Dm644 "$startdir"/plinth-open-*.nemo_action -t "$pkgdir/usr/share/plinth/file-manager"
   install -Dm644 "$startdir/LICENSE" "$startdir/NOTICE" -t "$pkgdir/usr/share/licenses/plinth"
 }

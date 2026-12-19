@@ -23,6 +23,8 @@ pub struct LinkRewritePlan {
 pub(crate) struct LinkRewriteFile {
     pub(crate) path: PathBuf,
     pub(crate) original: FileRevision,
+    pub(crate) original_text: String,
+    pub(crate) encoding: plinth_editor::Encoding,
     pub(crate) next_text: String,
     pub(crate) replacements: usize,
 }
@@ -133,6 +135,8 @@ impl App {
         let mut updated_files = 0usize;
         let mut updated_links = 0usize;
 
+        let mut open_edits = Vec::new();
+        let mut closed_edits = Vec::new();
         for edit in plan.edits {
             let norm_edit = normalize_lexical(&edit.path);
             let doc_id = self
@@ -147,63 +151,87 @@ impl App {
                     })
                 })
                 .map(|d| d.id);
-
             if let Some(id) = doc_id {
-                let Some(doc) = self.editor.document_mut(id) else {
-                    continue;
-                };
-                if doc.is_pending()
-                    || doc.readonly
-                    || !doc.text_editable()
-                    || doc.deleted_on_disk()
-                    || doc.check_overwrite()
-                {
-                    continue;
-                }
-                let was_dirty = doc.is_dirty();
-                let Some(current_text) = doc.text().rope().map(ToString::to_string) else {
-                    continue;
-                };
-                if FileRevision::of(current_text.as_bytes()) != edit.original {
-                    continue;
-                }
-                if let Some((start, removed, inserted)) =
-                    minimal_char_diff(&current_text, &edit.next_text)
-                {
-                    let inserted_chars = inserted.chars().count();
-                    let end = start + removed.chars().count();
-                    let map = |pos| {
-                        if pos >= end {
-                            pos + inserted_chars - (end - start)
-                        } else if pos >= start {
-                            start + inserted_chars
-                        } else {
-                            pos
-                        }
-                    };
-                    let before = doc.selection;
-                    let after = Selection::new(map(before.anchor), map(before.head));
-                    let change = Change {
-                        start,
-                        removed,
-                        inserted,
-                    };
-                    doc.collapse_selections();
-                    doc.apply(Transaction::new(
-                        vec![change],
-                        before,
-                        after,
-                        EditKind::Other,
-                    ));
-                    if !was_dirty && !self.save_document(id, None) {
-                        continue;
+                open_edits.push((id, edit));
+            } else {
+                closed_edits.push(edit);
+            }
+        }
+
+        for (id, edit) in open_edits {
+            let Some(doc) = self.editor.document_mut(id) else {
+                continue;
+            };
+            if doc.is_pending()
+                || doc.readonly
+                || !doc.text_editable()
+                || doc.deleted_on_disk()
+                || doc.check_overwrite()
+            {
+                continue;
+            }
+            let was_dirty = doc.is_dirty();
+            let Some(current_text) = doc.text().rope().map(ToString::to_string) else {
+                continue;
+            };
+            if current_text != edit.original_text {
+                continue;
+            }
+            if let Some((start, removed, inserted)) =
+                minimal_char_diff(&current_text, &edit.next_text)
+            {
+                let inserted_chars = inserted.chars().count();
+                let end = start + removed.chars().count();
+                let map = |pos| {
+                    if pos >= end {
+                        pos + inserted_chars - (end - start)
+                    } else if pos >= start {
+                        start + inserted_chars
+                    } else {
+                        pos
                     }
-                    updated_files += 1;
-                    updated_links += edit.replacements;
+                };
+                let before = doc.selection;
+                let after = Selection::new(map(before.anchor), map(before.head));
+                let change = Change {
+                    start,
+                    removed,
+                    inserted,
+                };
+                doc.collapse_selections();
+                doc.apply(Transaction::new(
+                    vec![change],
+                    before,
+                    after,
+                    EditKind::Other,
+                ));
+                if !was_dirty && !self.save_document(id, None) {
+                    continue;
                 }
-            } else if edit.write_if_unchanged().is_ok() {
                 updated_files += 1;
                 updated_links += edit.replacements;
+            }
+        }
+
+        let mut locked_out = false;
+        if !closed_edits.is_empty() {
+            let history_root = self.local_history_root();
+            match super::note_io::acquire_workspace_write_lock(self.editor.root()) {
+                Ok(_lock) => {
+                    for edit in closed_edits {
+                        if edit
+                            .write_if_unchanged(history_root.as_deref(), |_| Ok(()))
+                            .is_ok()
+                        {
+                            updated_files += 1;
+                            updated_links += edit.replacements;
+                        }
+                    }
+                }
+                Err(error) => {
+                    locked_out = true;
+                    self.notify(NoticeKind::Warning, error);
+                }
             }
         }
 
@@ -219,7 +247,7 @@ impl App {
             }
             self.request_redraw();
         }
-        if updated_files < total {
+        if !locked_out && updated_files < total {
             self.notify(
                 NoticeKind::Warning,
                 t!("workspace-links-skipped", files = total - updated_files),
@@ -229,24 +257,41 @@ impl App {
 }
 
 impl LinkRewriteFile {
-    fn write_if_unchanged(&self) -> std::io::Result<()> {
+    pub(crate) fn write_if_unchanged(
+        &self,
+        history_root: Option<&Path>,
+        check_path: impl Fn(&Path) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         use plinth_backend::fs::{self, SaveOptions};
+        if matches!(
+            self.encoding,
+            plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
+        ) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let encoded =
+            plinth_editor::encoding::encode(&self.next_text, self.encoding).map_err(|ch| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("encoding cannot represent {ch:?}"),
+                )
+            })?;
         let validate = |path: &Path| {
+            check_path(path)?;
             if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {
                 return Err(std::io::Error::other(t!("editor-original-changed")));
             }
             Ok(())
         };
         validate(&self.path)?;
+        super::note_io::record_pre_write_snapshot(history_root, &self.path, &self.original_text);
         let options = SaveOptions {
             before_publish: Some(&validate),
             ..SaveOptions::default()
         };
-        fs::save(&self.path, &options, |out| {
-            out.write_all(self.next_text.as_bytes())
-        })
-        .map(drop)
-        .map_err(std::io::Error::other)
+        fs::save(&self.path, &options, |out| out.write_all(&encoded))
+            .map(drop)
+            .map_err(std::io::Error::other)
     }
 }
 
@@ -343,5 +388,74 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relocate_preserves_gbk_and_utf16_encoding_records_history_and_respects_lock() {
+        let root =
+            std::env::temp_dir().join(format!("plinth-link-encoding-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("ws");
+        let history = root.join("history");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = plinth_config::files::canonicalize(&dir).unwrap();
+        let old_note = dir.join("Old.md");
+        let new_note = dir.join("New.md");
+        let gbk_note = dir.join("gbk.md");
+        let utf16_note = dir.join("utf16.md");
+        std::fs::write(&new_note, "# New\n").unwrap();
+
+        let gbk = plinth_editor::encoding::CHOICES[5].0;
+        let gbk_before = "中文正文引用 [[Old]] 与上下文，确保编码探测器准确识别中文编码\n";
+        let gbk_bytes = plinth_editor::encoding::encode(gbk_before, gbk).unwrap();
+        std::fs::write(&gbk_note, &gbk_bytes).unwrap();
+
+        let utf16_before = "# 标题\nSee [[Old]]\n";
+        let utf16_bytes =
+            plinth_editor::encoding::encode(utf16_before, plinth_editor::Encoding::Utf16Le)
+                .unwrap();
+        std::fs::write(&utf16_note, &utf16_bytes).unwrap();
+
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.history.local_history_root = Some(history.clone());
+        app.open_path(&dir);
+        app.config.auto_update_links_on_rename = Some(plinth_config::LinkUpdatePolicy::Always);
+
+        let layout = plinth_config::WorkspaceLayout::new(&dir);
+        let held = layout.try_acquire_lock().unwrap().unwrap();
+        app.relocate_workspace_references(&old_note, &new_note);
+        assert_eq!(std::fs::read(&gbk_note).unwrap(), gbk_bytes);
+        assert_eq!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
+        drop(held);
+
+        app.relocate_workspace_references(&old_note, &new_note);
+
+        let gbk_after_bytes = std::fs::read(&gbk_note).unwrap();
+        let (gbk_after, gbk_enc) = plinth_editor::encoding::decode_unknown(&gbk_after_bytes);
+        assert!(matches!(gbk_enc, plinth_editor::Encoding::Legacy(_)));
+        assert!(gbk_after.contains("[[New]]"));
+        assert!(!gbk_after.contains("[[Old]]"));
+
+        let utf16_after_bytes = std::fs::read(&utf16_note).unwrap();
+        assert!(utf16_after_bytes.starts_with(&[0xFF, 0xFE]));
+        let (utf16_after, utf16_enc) = plinth_editor::encoding::decode_unknown(&utf16_after_bytes);
+        assert_eq!(utf16_enc, plinth_editor::Encoding::Utf16Le);
+        assert_eq!(utf16_after, "# 标题\nSee [[New]]\n");
+
+        let gbk_snaps = crate::app::workspace::local_history::list_snapshots(&history, &gbk_note);
+        assert_eq!(gbk_snaps.len(), 1);
+        assert_eq!(
+            crate::app::workspace::local_history::read_snapshot(&gbk_snaps[0]).as_deref(),
+            Some(gbk_before)
+        );
+        let utf16_snaps =
+            crate::app::workspace::local_history::list_snapshots(&history, &utf16_note);
+        assert_eq!(utf16_snaps.len(), 1);
+        assert_eq!(
+            crate::app::workspace::local_history::read_snapshot(&utf16_snaps[0]).as_deref(),
+            Some(utf16_before)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

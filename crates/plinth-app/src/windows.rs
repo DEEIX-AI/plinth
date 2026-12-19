@@ -2,8 +2,6 @@
 //! 以及文件拖进拖出时的鼠标位置和系统拖放。
 
 mod display_link;
-mod file_icons;
-pub(crate) use file_icons::file_icon;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
@@ -29,6 +27,20 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
+
+/// 原子移动本地文件，目标在扫描期间被其他程序创建时拒绝覆盖。
+#[allow(unsafe_code)] // MoveFileW
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (src, dst) = (wide(from), wide(to));
+    // SAFETY: 两个以 NUL 结尾的 UTF-16 缓冲区在调用期间有效。
+    let ok =
+        unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(src.as_ptr(), dst.as_ptr()) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///

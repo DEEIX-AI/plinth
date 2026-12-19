@@ -20,8 +20,6 @@ pub enum SettingsPage {
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
-    /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
-    Agent,
     /// 扩展与插件（Beta）：管理本地 L0/L1 扩展包与目录。
     Extensions,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
@@ -37,9 +35,10 @@ pub enum SettingsPage {
 pub struct Modules {
     pub terminal: bool,
     pub theme_tools: bool,
-    pub theme_colorways: bool,
+    pub(crate) theme_colorways: [Option<themes::ColorwayStrip>; 2],
     pub theme_rhythms: bool,
     pub icon_packs: bool,
+    pub update_channels: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -53,7 +52,7 @@ pub struct Section {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 14] = [
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Interface,
@@ -64,7 +63,6 @@ impl SettingsPage {
         SettingsPage::Images,
         SettingsPage::ImportExport,
         SettingsPage::Keys,
-        SettingsPage::Agent,
         SettingsPage::Extensions,
         SettingsPage::Terminal,
         SettingsPage::About,
@@ -72,16 +70,15 @@ impl SettingsPage {
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
-        matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+        matches!(self, SettingsPage::Extensions)
     }
 
     /// 返回该设置页在当前构建配置下是否对外展示。
     ///
-    /// `v0.1.0` 默认构建暂不考虑外部 Agent / AI 归属与扩展模块，隐藏对应设置页；
+    /// `v0.1.0` 默认构建暂不考虑扩展模块，隐藏对应设置页；
     /// 开启 `experimental-modules` 编译特性后恢复展示。
     pub fn available_in_build(self) -> bool {
-        cfg!(feature = "experimental-modules")
-            || !matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+        cfg!(feature = "experimental-modules") || !matches!(self, SettingsPage::Extensions)
     }
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；「终端」按开关动态显隐。
@@ -99,7 +96,6 @@ impl SettingsPage {
             SettingsPage::Interface => t!("settings-page-interface"),
             SettingsPage::Editor => t!("settings-page-editor"),
             SettingsPage::Markdown => t!("settings-page-markdown"),
-            SettingsPage::Agent => t!("settings-page-agent"),
             SettingsPage::Extensions => t!("settings-page-extensions"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Keys => t!("settings-page-keys"),
@@ -123,18 +119,30 @@ impl SettingsPage {
     /// 控件、搜索结果与键盘导航共用实际可见分组。
     pub fn visible_sections(self, modules: Modules) -> Vec<Section> {
         let mut sections = self.sections();
+        if self == Self::General && !modules.update_channels {
+            for section in &mut sections {
+                section
+                    .items
+                    .retain(|&setting| setting != Setting::UpdateChannel);
+            }
+        }
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
-                if modules.icon_packs
-                    && let Some(setting) =
+                if modules.icon_packs {
+                    if let Some(setting) =
                         section.items.iter_mut().find(|s| **s == Setting::FileIcons)
-                {
-                    *setting = Setting::FileIconThemes;
+                    {
+                        *setting = Setting::FileIconThemes;
+                    } else if cfg!(not(target_arch = "wasm32"))
+                        && section.items.contains(&Setting::IconStyle)
+                    {
+                        section.items.push(Setting::FileIconThemes);
+                    }
                 }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
-                    Setting::ThemeOption(plinth_theme::ThemeOption::Colorway) => {
-                        modules.theme_colorways
+                    Setting::ThemePalette { dark } => {
+                        modules.theme_colorways[*dark as usize].is_some()
                     }
                     Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                         modules.theme_rhythms
@@ -148,22 +156,6 @@ impl SettingsPage {
     }
 
     pub(crate) fn sections_for_platform(self, macos: bool) -> Vec<Section> {
-        let palette = |dark| {
-            use themes::ColorRole::*;
-            let preset = if dark {
-                Setting::DarkTheme
-            } else {
-                Setting::LightTheme
-            };
-            let mut items = vec![preset];
-            items.extend(
-                [Background, Foreground, Accent].map(|role| Setting::ThemeColor { dark, role }),
-            );
-            Section {
-                title: Some(preset.label()),
-                items,
-            }
-        };
         let group = |title, items| Section {
             title: Some(title),
             items,
@@ -224,12 +216,13 @@ impl SettingsPage {
                     t!("settings-section-theme"),
                     vec![
                         Setting::Theme,
-                        Setting::ThemeOption(plinth_theme::ThemeOption::Colorway),
+                        Setting::LightTheme,
+                        Setting::ThemePalette { dark: false },
+                        Setting::DarkTheme,
+                        Setting::ThemePalette { dark: true },
                         Setting::ThemeStudio,
                     ],
                 ),
-                palette(false),
-                palette(true),
                 group(
                     t!("settings-section-fonts"),
                     vec![
@@ -273,18 +266,16 @@ impl SettingsPage {
                 } else {
                     window.push(Setting::AppMenuButton);
                 }
+                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+                let mut tabs_icons =
+                    vec![Setting::TabBarMode, Setting::TabStyle, Setting::IconStyle];
+                #[cfg(not(target_arch = "wasm32"))]
+                if macos {
+                    tabs_icons.push(Setting::FileIcons);
+                }
                 vec![
                     group(t!("settings-section-interface"), window),
-                    group(
-                        t!("settings-section-tabs-icons"),
-                        vec![
-                            Setting::TabBarMode,
-                            Setting::TabStyle,
-                            Setting::IconStyle,
-                            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-                            Setting::FileIcons,
-                        ],
-                    ),
+                    group(t!("settings-section-tabs-icons"), tabs_icons),
                     group(
                         t!("settings-section-status-bar"),
                         vec![
@@ -440,6 +431,7 @@ impl SettingsPage {
                         Setting::StartupBehavior,
                         Setting::DefaultFileLocation,
                         Setting::OpenFolder,
+                        Setting::DropFolder,
                         Setting::FileSwitch(FileSwitch::RememberRecentFiles),
                         Setting::ClearRecentFiles,
                     ],
@@ -467,6 +459,7 @@ impl SettingsPage {
                     t!("settings-section-workspace-safety"),
                     vec![
                         Setting::ConfirmDelete,
+                        Setting::FileSwitch(FileSwitch::ConfirmDragAndDrop),
                         Setting::TrashDestination,
                         Setting::AutoUpdateLinksOnRename,
                     ],
@@ -509,14 +502,11 @@ impl SettingsPage {
                     }
                 }
                 folder_items.push(Setting::WorkspaceConfig);
-                let mut channel_items = Vec::new();
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                {
-                    channel_items.push(Setting::SyncNow);
-                    channel_items.push(Setting::SyncProfilesFile);
-                }
-                channel_items.push(Setting::SyncProfileForm);
-                vec![
+                #[cfg_attr(
+                    not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
+                    allow(unused_mut)
+                )]
+                let mut sections = vec![
                     group(t!("settings-section-sync-folders"), folder_items),
                     group(
                         t!("settings-section-tree-filters"),
@@ -541,8 +531,17 @@ impl SettingsPage {
                         t!("settings-section-sync-policy"),
                         vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
                     ),
-                    group(t!("settings-section-sync-status"), channel_items),
-                ]
+                ];
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
+                sections.push(group(
+                    t!("settings-section-sync-status"),
+                    vec![
+                        Setting::SyncNow,
+                        Setting::SyncProfilesFile,
+                        Setting::SyncProfileForm,
+                    ],
+                ));
+                sections
             }
             SettingsPage::ImportExport => {
                 #[cfg_attr(
@@ -587,36 +586,6 @@ impl SettingsPage {
                 ));
                 sections
             }
-            SettingsPage::Agent => vec![
-                Section {
-                    title: Some(t!("settings-section-agent-env")),
-                    items: vec![Setting::AgentRescan],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-skill")),
-                    items: vec![Setting::AgentInstallSkill],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-prompt")),
-                    items: vec![Setting::AgentSetupPrompt, Setting::AgentInstallGuide],
-                },
-                Section {
-                    title: Some(t!("settings-section-agent-cli")),
-                    items: vec![
-                        Setting::AgentInstallCli,
-                        Setting::AgentCliExamples,
-                        Setting::AgentConfigPrompt,
-                    ],
-                },
-                Section {
-                    title: Some(t!("settings-section-attribution")),
-                    items: vec![
-                        Setting::AttributionEnabled,
-                        Setting::AttributionShowHighlights,
-                        Setting::AgentHookCommand,
-                    ],
-                },
-            ],
             SettingsPage::Extensions => vec![Section {
                 title: Some(t!("settings-section-extensions-manage")),
                 items: vec![
@@ -775,4 +744,78 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         }
     }
     found
+}
+
+#[cfg(all(test, not(feature = "experimental-modules")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_profile_form_is_hidden_in_default_builds() {
+        for macos in [true, false] {
+            let sections = SettingsPage::Workspaces.sections_for_platform(macos);
+            assert!(
+                !sections
+                    .iter()
+                    .flat_map(|s| &s.items)
+                    .any(|&s| s == Setting::SyncProfileForm),
+                "SyncProfileForm must be hidden in default builds"
+            );
+            assert!(
+                sections
+                    .iter()
+                    .all(|s| s.title != Some(t!("settings-section-sync-status"))),
+                "Remote Sync section must not appear when empty in default builds"
+            );
+        }
+        assert_eq!(Setting::SyncProfileForm.page(), None);
+        assert_eq!(Setting::SyncFormEnabled.page(), None);
+    }
+
+    #[test]
+    fn file_icons_setting_is_only_shown_on_macos() {
+        let macos_items: Vec<Setting> = SettingsPage::Interface
+            .sections_for_platform(true)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        let other_items: Vec<Setting> = SettingsPage::Interface
+            .sections_for_platform(false)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert_eq!(
+            macos_items.contains(&Setting::FileIcons),
+            cfg!(not(target_arch = "wasm32"))
+        );
+        assert!(!other_items.contains(&Setting::FileIcons));
+    }
+
+    #[test]
+    fn update_channel_setting_is_hidden_in_single_channel_builds() {
+        let mut modules = Modules {
+            terminal: false,
+            theme_tools: false,
+            theme_colorways: [None, None],
+            theme_rhythms: false,
+            icon_packs: false,
+            update_channels: false,
+        };
+        let hidden: Vec<Setting> = SettingsPage::General
+            .visible_sections(modules)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert!(!hidden.contains(&Setting::UpdateChannel));
+        assert!(!Setting::all(modules).contains(&Setting::UpdateChannel));
+
+        modules.update_channels = true;
+        let shown: Vec<Setting> = SettingsPage::General
+            .visible_sections(modules)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert!(shown.contains(&Setting::UpdateChannel));
+        assert!(Setting::all(modules).contains(&Setting::UpdateChannel));
+    }
 }

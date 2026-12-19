@@ -151,8 +151,6 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) backups: Vec<plinth_plugin::Backup>,
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) test_root: Option<PathBuf>,
     pub(crate) themes: Vec<Arc<Theme>>,
     pub(crate) localizations: Vec<LoadedLocalizationEntry>,
     automatic_locale: Option<usize>,
@@ -170,10 +168,6 @@ impl ExtensionRegistry {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
-        #[cfg(test)]
-        if let Some(root) = &self.test_root {
-            return Some(root.clone());
-        }
         plinth_config::files::extensions_dir()
     }
 
@@ -223,19 +217,10 @@ impl ExtensionRegistry {
         self._watcher = watch(root, proxy.clone());
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn state_path(&self) -> Option<PathBuf> {
-        #[cfg(test)]
-        if let Some(root) = &self.test_root {
-            return Some(root.parent()?.join("extensions-state.json"));
-        }
-        plinth_config::files::extensions_state_path()
-    }
-
     /// 从磁盘读取 `extensions-state.json`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn load_state(&mut self) {
-        let Some(path) = self.state_path() else {
+        let Some(path) = plinth_config::files::extensions_state_path() else {
             self.state = ExtensionsState::default();
             return;
         };

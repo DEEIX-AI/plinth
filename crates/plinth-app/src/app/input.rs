@@ -3,6 +3,7 @@
 //! 快捷键与命令面板的内容都来自键位表；鼠标事件按绘制时记下的可点击区域找到目标。
 
 use super::*;
+use workspace::doc_chrome::DocActionButton;
 
 pub(super) mod context_menu;
 pub(crate) mod desktop_menu;
@@ -26,6 +27,10 @@ pub(crate) struct Pointer {
     pub(in crate::app) mouse: (f32, f32),
     /// 正在进行的鼠标拖动。
     pub(in crate::app) drag: Drag,
+    /// 顶栏按钮让位时暂时保留的鼠标落点和操作。
+    pub(in crate::app) header_hit: Option<HeaderHit>,
+    /// 当前悬停的行、图片或大纲，以及附加操作的显示时间。
+    pub(in crate::app) hover_tools: Option<mouse::hover_tools::HoverTools>,
     /// 上一次鼠标按下，用于识别连击。
     pub(in crate::app) last_click: Option<Click>,
     /// 上一次在顶栏空白处的按下，用于识别双击。
@@ -39,6 +44,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) control_pressed: Option<WindowControl>,
     /// 当前的鼠标指针形状。
     pub(in crate::app) cursor_icon: CursorIcon,
+    /// 系统侧光标形态可能已因窗口失焦/切窗被重置，下次同步时强制向窗口重设。
+    pub(in crate::app) cursor_icon_dirty: bool,
     /// 拖选时最近一次因鼠标超出编辑区上下边缘而滚动的时刻，用于按经过的时间计算滚动量
     /// （见 `scroll_while_dragging`）；鼠标不在边缘之外时为 `None`。
     pub(in crate::app) drag_scrolled_at: Option<Instant>,
@@ -46,6 +53,28 @@ pub(crate) struct Pointer {
     pub(in crate::app) cursor_inside: bool,
     /// 最近一次输入设备的交互模态。
     pub(in crate::app) modality: crate::ui::InputModality,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct HeaderHit {
+    origin: (f32, f32),
+    action: HeaderAction,
+}
+
+/// 只有会被悬停动画移走的操作才能保留。标签索引可能在动画途中被另一个文档复用。
+#[derive(Clone, Copy)]
+enum HeaderAction {
+    NewTab,
+    TabList,
+    Preview(DocumentId, PreviewMode),
+    Browser(DocumentId),
+    DocAction(DocumentId, DocActionButton),
+    Tab {
+        index: usize,
+        id: DocumentId,
+        offset: f32,
+        close: bool,
+    },
 }
 
 /// 覆盖在界面之上的浮层：右键菜单、快速打开、对话框、提示框和悬停提示。
@@ -123,6 +152,53 @@ impl App {
             .with_modality(self.pointer.modality)
     }
 
+    /// 命中和高亮共用同一份校验。文档或目标消失后立刻恢复按当前位置判断。
+    fn header_target(&self) -> Option<(HeaderAction, (f32, f32))> {
+        let action = self.pointer.header_hit?.action;
+        let fx = &self.motion.module_fx;
+        let left = fx.closed_header_tools.moving();
+        let right = fx.terminal_hover.moving();
+        let same_doc = |id| right && self.editor.active().is_some_and(|d| d.id == id);
+        let rect = match action {
+            HeaderAction::NewTab if left || right => self.tabs.new_tab,
+            HeaderAction::TabList if right => self.tabs.list?,
+            HeaderAction::Preview(id, mode) if same_doc(id) && self.preview_switch_available() => {
+                let [source, split, preview] = crate::layout::preview_segments(self.layout.preview);
+                match mode {
+                    PreviewMode::Source => source,
+                    PreviewMode::Split => split,
+                    PreviewMode::Preview => preview,
+                }
+            }
+            HeaderAction::Browser(id) if same_doc(id) && self.browser_page().is_some() => {
+                self.layout.browser
+            }
+            HeaderAction::DocAction(id, button) if same_doc(id) => {
+                self.doc_action_positions().find(|(_, b)| *b == button)?.0
+            }
+            HeaderAction::Tab {
+                index,
+                id,
+                close,
+                offset,
+            } if (left || (close && self.pointer.close_pressed == Some(id)))
+                && self.tabs.view.w > 0.0
+                && self.editor.documents.get(index).is_some_and(|d| d.id == id) =>
+            {
+                return Some((action, (self.tabs.view.x + offset, self.pointer.mouse.1)));
+            }
+            _ => return None,
+        };
+        let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        (rect.w > 0.0 && rect.h > 0.0).then_some((action, center))
+    }
+
+    /// 只让绘制用的指针跟随原按钮。真实坐标仍驱动工具显隐，避免动画中途反向。
+    fn shell_pointer(&self) -> (f32, f32) {
+        self.header_target()
+            .map_or(self.pointer.mouse, |(_, pos)| pos)
+    }
+
     /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。
     ///
     /// 当对话框、应用内提示、右键菜单、快速打开面板或设置遮罩打开时自动屏蔽下层悬停。
@@ -135,7 +211,9 @@ impl App {
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
         } else {
-            self.ui_input()
+            let mut input = self.ui_input();
+            input.pointer = input.pointer.map(|_| self.shell_pointer());
+            input
         }
     }
 
@@ -162,7 +240,7 @@ impl App {
     /// 限定指针必须落在 `clip` 内且未被浮动侧栏遮挡才会生效的工作区外壳输入快照。
     pub(crate) fn shell_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         let mut input = self.shell_ui_input();
-        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        if input.pointer.is_some_and(|(x, y)| !clip.contains(x, y))
             || self.peek_sheet_blocks(clip, None)
         {
             input.pointer = None;
@@ -181,7 +259,7 @@ impl App {
     /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层/浮动侧栏遮挡约束）。
     pub(crate) fn shell_hovered(&self, rect: Rect, clip: Rect) -> bool {
         let mut input = self.shell_ui_input::<()>();
-        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        if input.pointer.is_some_and(|(x, y)| !clip.contains(x, y))
             || self.peek_sheet_blocks(clip, Some(rect))
         {
             input.pointer = None;
@@ -266,7 +344,7 @@ impl App {
     }
 
     /// 坐标 `(x, y)` 是否落在文件树溢出全名的矩形内。
-    pub(in crate::app) fn in_tree_overflow(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn in_tree_overflow(&self, x: f32, y: f32) -> bool {
         self.panels
             .tree
             .overflow
@@ -650,15 +728,6 @@ impl App {
             MarkdownCopyHtml => self.copy_as_html(),
             MarkdownCopyRich => self.copy_as_rich_text(),
             FormatCjkSpacing => self.format_cjk_spacing(),
-            ToggleAttribution => self.toggle_attribution_display(),
-            PasteAsAi => self.paste_as_ai(),
-            PasteEditsFromAi => self.paste_edits_from_ai(),
-            MarkSelectionAsAi => {
-                self.mark_selection_attribution(Some(
-                    plinth_core::attribution::ContributorKind::Ai,
-                ));
-            }
-            ClearSelectionAttribution => self.mark_selection_attribution(None),
             MarkdownTypewriterMode => {
                 self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             }
@@ -832,6 +901,8 @@ impl App {
             ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
+                self.ime.preedit.clear();
+                self.ime.preedit_cursor = None;
                 let mode = if self
                     .editor
                     .active()
@@ -932,9 +1003,8 @@ impl App {
             {
                 return false;
             }
-            Action::AddFolder if self.writing_workspace() => return false,
             Action::TogglePreview if !self.preview_switch_available() => return false,
-            Action::MarkdownSourceMode | Action::ToggleAttribution
+            Action::MarkdownSourceMode
                 if !self
                     .editor
                     .active()
@@ -942,20 +1012,15 @@ impl App {
             {
                 return false;
             }
-            Action::ToggleAttribution => {}
             Action::ChangeLanguageMode if !self.can_change_language() => return false,
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
-            // 与 AI 归属标注不受 `markdown.shortcuts` 影响。
+            // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode
             | Action::MarkdownFocusParagraph
             | Action::MarkdownFocusSentence
             | Action::MarkdownTypewriterMode
             | Action::ToggleHideMarkdownSyntax
-            | Action::FormatCjkSpacing
-            | Action::PasteAsAi
-            | Action::PasteEditsFromAi
-            | Action::MarkSelectionAsAi
-            | Action::ClearSelectionAttribution => {
+            | Action::FormatCjkSpacing => {
                 if !self.markdown_writing() {
                     return false;
                 }
@@ -1028,7 +1093,6 @@ impl App {
         }
         match action.module() {
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
-            Some(crate::keymap::Module::Agent) => self.agent_enabled(),
             None => true,
         }
     }

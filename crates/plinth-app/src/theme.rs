@@ -400,6 +400,8 @@ pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
 /// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
 pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
+/// 写作顶栏中侧栏开关与标签栏之间的间距，随开关一起展开。
+pub const SIDEBAR_TRIGGER_GAP: f32 = 6.0;
 /// 状态栏高度（为写作模式右下角悬浮微胶囊保留上下呼吸留白）。
 pub const STATUS_HEIGHT: f32 = 28.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。
@@ -543,7 +545,7 @@ pub const SETTINGS_DESC_LINE: f32 = 18.0;
 /// 说明文字最多折成的行数；更窄时最后一行在末尾截短。
 pub const SETTINGS_DESC_LINES: usize = 3;
 
-/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys、Agent 与扩展卡片。
+/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys 与扩展卡片。
 pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 28.0;
