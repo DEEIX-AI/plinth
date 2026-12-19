@@ -285,6 +285,18 @@ pub fn enter<'a>(
                 text,
             }
         }
+        // 空的顶层项且位于列表中间（下方紧跟另一个块/列表项）：上下各留 1 个分隔空行，
+        // 光标落在中间独立空段上，直接打字即可干净拆开两段列表（对标 Typora）。
+        Some(_) if empty && p.quote.is_empty() && matches!(next, NextLine::Block) => {
+            return (
+                Edit {
+                    before: before.len(),
+                    after: after.len(),
+                    text: "\n".to_owned(),
+                },
+                "\n",
+            );
+        }
         // 空的项：结束列表，另起一段。
         Some(_) if empty => Edit {
             before: before.len(),

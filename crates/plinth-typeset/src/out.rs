@@ -42,8 +42,8 @@ pub struct Out {
     pub anchors: Vec<(String, f32)>,
     /// 比正文宽、可以横向滚动的表格与代码块。
     pub scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
-    pub list_blanks: Vec<(f32, f32)>,
+    /// Intra-list blank gaps `(top, height, indent_x)` relative to block top, in document order.
+    pub list_blanks: Vec<(f32, f32, f32)>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
     pub preview: Option<(u32, f32)>,
     /// 超大单块的原位修补索引（小块为 `None`）。

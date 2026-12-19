@@ -295,3 +295,125 @@ fn apply_tx(rope: &Rope, tx: &plinth_core::Transaction) -> String {
     }
     r.to_string()
 }
+
+#[test]
+fn m8_7_table_paste_even_backslashes_do_not_add_extra_space() {
+    let src = "| a | b |\n| --- | --- |\n|  | c |";
+    let rope = Rope::from_str(src);
+    let parsed = markdown::parse(src);
+    let caret = rope.byte_to_char(src.find("|  |").unwrap() + 3);
+    let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(caret));
+    assert_eq!(
+        plan_table_paste(&rope, leaf.as_ref(), Selection::point(caret), "foo\\\\"),
+        Some("foo\\\\".to_owned())
+    );
+    assert_eq!(
+        plan_table_paste(&rope, leaf.as_ref(), Selection::point(caret), "foo\\"),
+        Some("foo\\ ".to_owned())
+    );
+}
+
+#[test]
+fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() {
+    for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
+        // 序列 A（Typora 图 1–6）：- 一|\n- 二 -> Enter -> - 一\n- |\n- 二 -> Enter -> - 一\n\n|\n\n- 二 -> Backspace -> - 一|\n- 二
+        let start = format!("- 一{eol}- 二");
+        let caret0 = Rope::from_str(&start).byte_to_char(start.find(eol).unwrap());
+        let rope = Rope::from_str(&start);
+        let parsed = markdown::parse(&start);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(caret0));
+        let e1 = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret0),
+            None,
+            false,
+            ending,
+        )
+        .expect("enter 1");
+        let tx1 = e1.into_transaction(&rope, Selection::point(caret0), ending);
+        let doc1 = apply_tx(&rope, &tx1);
+        assert_eq!(doc1, format!("- 一{eol}- {eol}- 二"));
+        let caret1 = tx1.after.head;
+
+        let rope = Rope::from_str(&doc1);
+        let parsed = markdown::parse(&doc1);
+        let leaf = SourceBridge::new(&rope, &parsed, 2, Some(2)).leaf_at(rope.char_to_byte(caret1));
+        let e2 = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret1),
+            None,
+            false,
+            ending,
+        )
+        .expect("enter 2");
+        let tx2 = e2.into_transaction(&rope, Selection::point(caret1), ending);
+        let doc2 = apply_tx(&rope, &tx2);
+        assert_eq!(doc2, format!("- 一{eol}{eol}{eol}{eol}- 二"));
+        let caret2 = tx2.after.head;
+        assert_eq!(caret2, caret0 + 2 * eol.len());
+
+        let rope = Rope::from_str(&doc2);
+        let parsed = markdown::parse(&doc2);
+        let leaf = SourceBridge::new(&rope, &parsed, 3, Some(3)).leaf_at(rope.char_to_byte(caret2));
+        let bs = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret2, 3, Some(3))
+            .expect("collapse split list");
+        match bs {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                assert_eq!(r.to_string(), format!("- 一{eol}- 二"));
+                assert_eq!(next_caret, Some(caret0));
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+
+        // 序列 B（Typora 图 7–8）：- 一\n- |\n- 二 -> Backspace -> - 一\n|\n- 二 -> Backspace -> - 一|\n- 二
+        let rope = Rope::from_str(&doc1);
+        let parsed = markdown::parse(&doc1);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(caret1));
+        let bs1 = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret1, 1, Some(1))
+            .expect("strip bullet");
+        let (doc_b1, caret_b1) = match bs1 {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                (r.to_string(), next_caret.unwrap_or(range.start))
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        };
+        assert_eq!(doc_b1, format!("- 一{eol}{eol}- 二"));
+
+        let rope = Rope::from_str(&doc_b1);
+        let parsed = markdown::parse(&doc_b1);
+        let leaf =
+            SourceBridge::new(&rope, &parsed, 2, Some(2)).leaf_at(rope.char_to_byte(caret_b1));
+        let bs2 = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret_b1, 2, Some(2))
+            .expect("remove single intra-list blank");
+        match bs2 {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                assert_eq!(r.to_string(), format!("- 一{eol}- 二"));
+                assert_eq!(next_caret, Some(caret0));
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+    }
+}

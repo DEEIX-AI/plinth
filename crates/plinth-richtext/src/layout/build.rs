@@ -239,14 +239,15 @@ impl Laid {
             };
             let mut space = below.map_or(0.0, |below: f32| below.max(margin)) + gap;
             if already == 0.0 && has_blank_gap {
-                // 无论后台解析是否追上当前版本，保持完全一致的空行高度，避免异步解析完成时
-                // 上方间距跳变导致页面持续下滚。
-                space = space.max(blank_row);
+                // 无论后台解析是否追上当前版本，保证每一条可编辑空行至少拥有完整行高，
+                // 既避免异步解析完成时高度跳变，也杜绝多空行均分导致的「半截行」。
+                let count = offsets.len().saturating_sub(1).max(1);
+                space = space.max(count as f32 * blank_row);
             }
             if already == 0.0
                 && let Some(offsets) = mapped_gap
             {
-                blanks.push(offsets, rope, y, space, GapOwner::BeforeBlock(i));
+                blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
             }
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -295,8 +296,15 @@ impl Laid {
                 let slots = laid.list_blank_slots();
                 let in_gaps: Vec<_> = blank.in_block(i).collect();
                 if slots.len() == in_gaps.len() {
-                    for (offsets, &(slot_top, slot_h)) in in_gaps.into_iter().zip(slots) {
-                        blanks.push(offsets, rope, top + slot_top, slot_h, GapOwner::InBlock(i));
+                    for (offsets, &(slot_top, slot_h, indent_x)) in in_gaps.into_iter().zip(slots) {
+                        blanks.push(
+                            offsets,
+                            rope,
+                            top + slot_top,
+                            slot_h,
+                            indent_x,
+                            GapOwner::InBlock(i),
+                        );
                     }
                 }
             }
@@ -318,12 +326,14 @@ impl Laid {
                 .map_or(blocks.len() - 1, |(i, _)| i);
             let already = blocks[last_block].1.editing_blank_height();
             let extra = if blank_after {
-                below.unwrap_or(0.0) + after.len().saturating_sub(2) as f32 * blank_row
+                let count = after.len().saturating_sub(1).max(1);
+                (below.unwrap_or(0.0) + after.len().saturating_sub(2) as f32 * blank_row)
+                    .max(count as f32 * blank_row)
             } else {
                 0.0
             };
             if already == 0.0 && blank_after {
-                blanks.push(after, rope, y, extra, GapOwner::Trailing);
+                blanks.push(after, rope, y, extra, 0.0, GapOwner::Trailing);
                 y += extra;
             } else {
                 y += (extra - already).max(0.0);

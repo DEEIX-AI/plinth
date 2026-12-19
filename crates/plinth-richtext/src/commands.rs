@@ -551,15 +551,15 @@ pub fn plan_table_paste(
         .count()
         % 2
         != 0;
-    let mut encoded = encode_table_text(content, escaped);
-    if encoded.ends_with('\\') && line[to..].starts_with('|') {
-        // Keep a pasted backslash from escaping the existing cell separator.
+    let (mut encoded, trailing_escape) = encode_table_text(content, escaped);
+    if trailing_escape && line[to..].starts_with('|') {
+        // Keep an unescaped trailing backslash from escaping the existing cell separator.
         encoded.push(' ');
     }
     Some(encoded)
 }
 
-fn encode_table_text(content: &str, mut escaped: bool) -> String {
+fn encode_table_text(content: &str, mut escaped: bool) -> (String, bool) {
     let content = content.replace("\r\n", "\n").replace('\r', "\n");
     let mut encoded = String::with_capacity(content.len());
     for ch in content.chars() {
@@ -570,7 +570,7 @@ fn encode_table_text(content: &str, mut escaped: bool) -> String {
         }
         escaped = ch == '\\' && !escaped;
     }
-    encoded
+    (encoded, escaped)
 }
 
 fn table_edit_context(
@@ -635,6 +635,8 @@ pub fn plan_enter(
             || rope.line(next_line).chars().all(char::is_whitespace)
         {
             NextLine::BlankOrEnd
+        } else if enter::list_prefix(&line_text(rope, next_line)).is_some() {
+            NextLine::Block
         } else if leaf.is_some_and(|leaf| {
             leaf.leaf.contains(&to) && rope.line_to_byte(next_line) < leaf.leaf.end
         }) {
@@ -1095,6 +1097,38 @@ pub fn plan_backspace(
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if before.is_empty() && blank(line) {
         if is_intra_list_blank(rope, parsed, revision, checked, caret, line) {
+            // 情况 1：列表中间退出形成的独立空段（前一项 / 空 / 光标空 / 空 / 后一项），
+            // 一次退格收回全部 3 个拆列表空行，光标一步回到前一项行尾（对标 Typora）。
+            if line >= 2
+                && !blank(line - 2)
+                && blank(line - 1)
+                && line + 2 < rope.len_lines()
+                && blank(line + 1)
+                && !blank(line + 2)
+            {
+                let delete_from = line_end(rope, line - 2);
+                let delete_to = line_end(rope, line + 1);
+                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
+                    range: delete_from..delete_to,
+                    insert: String::new(),
+                    caret: Some(delete_from),
+                });
+            }
+            // 情况 2：恰好 2 个连续列表空行且光标在第 2 个空行，一次收回回到前一项行尾。
+            if line >= 2
+                && !blank(line - 2)
+                && blank(line - 1)
+                && (line + 1 == rope.len_lines() || !blank(line + 1))
+            {
+                let delete_from = line_end(rope, line - 2);
+                let delete_to = line_end(rope, line);
+                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
+                    range: delete_from..delete_to,
+                    insert: String::new(),
+                    caret: Some(delete_from),
+                });
+            }
+            // 情况 3（单空行）与情况 4（更多空行）：删除紧邻上方的一个换行。
             let delete_from = line_end(rope, line - 1);
             let delete_to = line_end(rope, line);
             return (delete_from < delete_to).then_some(BackspaceAction::Replace {

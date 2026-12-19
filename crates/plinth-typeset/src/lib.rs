@@ -1109,10 +1109,10 @@ impl Cx<'_, '_> {
                 if item.blank_lines_before > 0 {
                     let blank_row_h =
                         blank_row_height_with(base, self.line_height, self.paragraph_gap);
-                    let blank_h =
-                        (f32::from(item.blank_lines_before) * blank_row_h).max(list_gap_px);
-                    out.list_blanks.push((top, blank_h));
-                    top += blank_h;
+                    let blank_h = f32::from(item.blank_lines_before) * blank_row_h;
+                    let pad_y = (list_gap_px * 0.5).round();
+                    out.list_blanks.push((top + pad_y, blank_h, content_x));
+                    top += blank_h + pad_y * 2.0;
                 } else {
                     top += list_gap_px;
                 }
@@ -1243,10 +1243,11 @@ impl Cx<'_, '_> {
             return 0.0;
         };
         let gap = if before.is_empty() {
-            (size * 0.25).round()
+            (size * self.paragraph_gap)
+                .round()
+                .max((size * 0.5).round())
         } else {
-            size + (before.len() - 1) as f32
-                * blank_row_height_with(size, self.line_height, self.paragraph_gap)
+            before.len() as f32 * blank_row_height_with(size, self.line_height, self.paragraph_gap)
         };
         let line_text = self
             .raw
@@ -1373,9 +1374,9 @@ pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 pub const PARAGRAPH_GAP: f32 = plinth_theme::TypesetStyle::BUILTIN.paragraph_gap;
 const LIST_GAP: f32 = 0.5;
 
-/// Editable Markdown 视图中额外源码空行的高度，使用自定义行高倍数与段落间距（em）。
-pub fn blank_row_height_with(base: f32, line_height: f32, paragraph_gap: f32) -> f32 {
-    ((base * line_height).round() + base * paragraph_gap) / 2.0
+/// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
+pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
+    (base * line_height).round().max((base * 1.4).ceil() + 2.0)
 }
 
 /// 块上下的外边距（逻辑像素）。
