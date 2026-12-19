@@ -80,10 +80,17 @@ impl App {
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        if self.closed_header_tools_present() != prev_header_tools
-            || self.terminal_button_present() != prev_terminal_hover
-        {
+        let header_changed = self.closed_header_tools_present() != prev_header_tools
+            || self.terminal_button_present() != prev_terminal_hover;
+        if header_changed {
             self.track_modules();
+            self.pointer.header_hit = None;
+        }
+        // 指针可能先经过空白处触发动画，随后才移到按钮上。
+        if header_changed || prev_pointer != Some((x, y)) {
+            self.track_header_hit(x, y);
+        }
+        if header_changed {
             self.relayout();
             self.request_redraw();
         }

@@ -1,8 +1,50 @@
 //! 鼠标位置的目标判断：点击与悬停共用的目标判断、悬停高亮和指针样式。
 
 use super::*;
+use crate::app::input::{HeaderAction, HeaderHit};
+use plinth_editor::PreviewMode;
 
 impl App {
+    /// 在重排之前取原来的命中。保留期间，新移到指针下方的按钮不能抢走悬停和点击。
+    pub(super) fn track_header_hit(&mut self, x: f32, y: f32) {
+        if let Some(hit) = self.pointer.header_hit {
+            if (x - hit.origin.0).hypot(y - hit.origin.1) <= self.repeat_slop() {
+                return;
+            }
+            self.pointer.header_hit = None;
+        }
+        let fx = &self.motion.module_fx;
+        let left = fx.closed_header_tools.moving();
+        let right = fx.terminal_hover.moving();
+        if !(left || right)
+            || self.has_active_drag()
+            || self.settings.open
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.picker.open
+        {
+            return;
+        }
+        let action = match self.hover_at(x, y) {
+            Hover::NewTab if left => Some(HeaderAction::NewTab),
+            Hover::Preview(PreviewMode::Split) if right => {
+                self.editor.active().map(|doc| HeaderAction::Split(doc.id))
+            }
+            Hover::Tab(i, false) if left => {
+                self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
+                    index: i,
+                    id: doc.id,
+                    offset: x - self.tabs.view.x,
+                })
+            }
+            _ => None,
+        };
+        self.pointer.header_hit = action.map(|action| HeaderHit {
+            origin: (x, y),
+            action,
+        });
+    }
+
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处最上层的可交互目标。
     ///
     /// 悬停（[`App::hover_at`]）与左键按下（[`App::on_mouse_down`]）都以此为准。判断顺序与绘制
@@ -138,6 +180,15 @@ impl App {
         }
         if l.app_menu_button.contains(x, y) {
             return Target::AppMenuButton;
+        }
+        if (x, y) == self.pointer.mouse
+            && let Some(action) = self.header_action()
+        {
+            return match action {
+                HeaderAction::NewTab => Target::NewTab,
+                HeaderAction::Split(_) => Target::Preview(PreviewMode::Split),
+                HeaderAction::Tab { index, .. } => Target::Tab(index, false),
+            };
         }
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;

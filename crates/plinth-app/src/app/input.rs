@@ -26,6 +26,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) mouse: (f32, f32),
     /// 正在进行的鼠标拖动。
     pub(in crate::app) drag: Drag,
+    /// 顶栏按钮让位时暂时保留的鼠标落点和操作。
+    pub(in crate::app) header_hit: Option<HeaderHit>,
     /// 上一次鼠标按下，用于识别连击。
     pub(in crate::app) last_click: Option<Click>,
     /// 上一次在顶栏空白处的按下，用于识别双击。
@@ -48,6 +50,24 @@ pub(crate) struct Pointer {
     pub(in crate::app) cursor_inside: bool,
     /// 最近一次输入设备的交互模态。
     pub(in crate::app) modality: crate::ui::InputModality,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct HeaderHit {
+    origin: (f32, f32),
+    action: HeaderAction,
+}
+
+/// 只有会被悬停动画移走的操作才能保留。标签索引可能在动画途中被另一个文档复用。
+#[derive(Clone, Copy)]
+enum HeaderAction {
+    NewTab,
+    Split(DocumentId),
+    Tab {
+        index: usize,
+        id: DocumentId,
+        offset: f32,
+    },
 }
 
 /// 覆盖在界面之上的浮层：右键菜单、快速打开、对话框、提示框和悬停提示。
@@ -125,6 +145,39 @@ impl App {
             .with_modality(self.pointer.modality)
     }
 
+    /// 命中和高亮共用同一份校验。文档或目标消失后立刻恢复按当前位置判断。
+    fn header_action(&self) -> Option<HeaderAction> {
+        let action = self.pointer.header_hit?.action;
+        let fx = &self.motion.module_fx;
+        let valid = match action {
+            HeaderAction::NewTab => fx.closed_header_tools.moving() && self.tabs.new_tab.w > 0.0,
+            HeaderAction::Split(id) => {
+                fx.terminal_hover.moving()
+                    && self.editor.active().is_some_and(|d| d.id == id)
+                    && self.preview_switch_available()
+            }
+            HeaderAction::Tab { index, id, .. } => {
+                fx.closed_header_tools.moving()
+                    && self.tabs.view.w > 0.0
+                    && self.editor.documents.get(index).is_some_and(|d| d.id == id)
+            }
+        };
+        valid.then_some(action)
+    }
+
+    /// 只让绘制用的指针跟随原按钮。真实坐标仍驱动工具显隐，避免动画中途反向。
+    fn shell_pointer(&self) -> (f32, f32) {
+        let rect = match self.header_action() {
+            Some(HeaderAction::NewTab) => self.tabs.new_tab,
+            Some(HeaderAction::Split(_)) => crate::layout::preview_segments(self.layout.preview)[1],
+            Some(HeaderAction::Tab { offset, .. }) => {
+                return (self.tabs.view.x + offset, self.pointer.mouse.1);
+            }
+            None => return self.pointer.mouse,
+        };
+        (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+    }
+
     /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。
     ///
     /// 当对话框、应用内提示、右键菜单、快速打开面板或设置遮罩打开时自动屏蔽下层悬停。
@@ -137,7 +190,9 @@ impl App {
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
         } else {
-            self.ui_input()
+            let mut input = self.ui_input();
+            input.pointer = input.pointer.map(|_| self.shell_pointer());
+            input
         }
     }
 
@@ -164,7 +219,7 @@ impl App {
     /// 限定指针必须落在 `clip` 内且未被浮动侧栏遮挡才会生效的工作区外壳输入快照。
     pub(crate) fn shell_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         let mut input = self.shell_ui_input();
-        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        if input.pointer.is_some_and(|(x, y)| !clip.contains(x, y))
             || self.peek_sheet_blocks(clip, None)
         {
             input.pointer = None;
@@ -183,7 +238,7 @@ impl App {
     /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层/浮动侧栏遮挡约束）。
     pub(crate) fn shell_hovered(&self, rect: Rect, clip: Rect) -> bool {
         let mut input = self.shell_ui_input::<()>();
-        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        if input.pointer.is_some_and(|(x, y)| !clip.contains(x, y))
             || self.peek_sheet_blocks(clip, Some(rect))
         {
             input.pointer = None;

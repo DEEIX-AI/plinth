@@ -81,6 +81,9 @@ impl Presence {
 pub struct ModuleFx {
     /// 第一帧只记下有哪些，不做动画：启动时这些元素已经存在。
     primed: bool,
+    /// 离屏测试在指定时间绘制模块动画的中间帧。
+    #[cfg(test)]
+    pub(in crate::app) test_elapsed: Option<Duration>,
     /// 状态栏右端的终端开关和设置分类栏中的「终端」一项：二者都随终端模块出现、消失。
     pub terminal: Presence,
     /// 标签栏右端「源代码 / 分栏 / 预览」三个按钮的显示状态。
@@ -273,12 +276,22 @@ impl App {
         } else {
             None
         };
+        #[cfg(test)]
+        let clock = clock.or_else(|| {
+            self.motion
+                .module_fx
+                .test_elapsed
+                .map(|at| Clock::stopped(MODULE_FADE, at))
+        });
         let fx = &mut self.motion.module_fx;
         fx.terminal.track(terminal, clock);
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
         fx.closed_header_tools.track(header_tools, clock);
         fx.terminal_hover.track(terminal_hover, clock);
+        if !fx.closed_header_tools.moving() && !fx.terminal_hover.moving() {
+            self.pointer.header_hit = None;
+        }
         if !preview && !fx.preview.moving() {
             fx.preview_mode = None;
         }

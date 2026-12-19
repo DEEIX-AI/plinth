@@ -24,6 +24,7 @@ impl App {
         };
         self.motion.caret_glide = None;
         self.dispatch_mouse_down(button, native_click_count);
+        self.pointer.header_hit = None;
         if let Some(from) = from {
             self.start_caret_glide(from);
         }
