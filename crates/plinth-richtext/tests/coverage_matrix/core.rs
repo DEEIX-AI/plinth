@@ -77,8 +77,8 @@ fn m1_list_shift_indents_and_outdents_with_children() {
 fn m1_backspace_strips_heading_list_and_quote_markers() {
     for (doc, caret, expected) in [
         ("## 标题", 3, "标题"),
-        ("- 列表", 2, "  列表"),
-        ("1. 序号", 3, "   序号"),
+        ("- 列表", 2, "列表"),
+        ("1. 序号", 3, "序号"),
         ("- [ ] 任务", 6, "- 任务"),
         ("> 引用", 2, "引用"),
         ("> > 双层", 4, "> 双层"),

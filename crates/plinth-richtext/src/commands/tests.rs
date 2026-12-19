@@ -507,3 +507,66 @@ fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
     let (q1, _) = run_bs(quoted, q_caret, 1);
     assert_eq!(q1, "> - 外\n>   - 内\n> \n>   - 后");
 }
+
+#[test]
+fn non_empty_list_item_backspace_merges_into_prev_item_and_strips_cleanly_at_start() {
+    let run_bs = |doc: &str, caret_marker_pos: usize| {
+        let rope = Rope::from_str(doc);
+        let parsed = markdown::parse(doc);
+        let caret = rope.byte_to_char(caret_marker_pos);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(caret_marker_pos);
+        let action = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret, 1, Some(1))
+            .expect("plan_backspace");
+        match action {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                let out_caret = next_caret.unwrap_or(range.start + insert.chars().count());
+                let mut out = r.to_string();
+                let byte = r.char_to_byte(out_caret);
+                out.insert(byte, '|');
+                out
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+    };
+
+    // 1. 拆分闭合反引号后的非空列表项退格：一步合并回上一项，不留缩进续行。
+    let split =
+        "- 任务/\n  - `任务/待处理/`：`status: Todo\n  - `\n  - `任务/已完成/`：`status: Done`\n";
+    let pos = split.find("\n  - `\n").unwrap() + "\n  - ".len();
+    assert_eq!(
+        run_bs(split, pos),
+        "- 任务/\n  - `任务/待处理/`：`status: Todo|`\n  - `任务/已完成/`：`status: Done`\n"
+    );
+
+    // 2. 有序列表非空项合并并重排后续编号。
+    let ordered = "1. 一\n2. 二\n3. 三\n";
+    let pos = ordered.find("2. 二").unwrap() + "2. ".len();
+    assert_eq!(run_bs(ordered, pos), "1. 一|二\n2. 三\n");
+
+    // 3. CRLF 换行下合并。
+    let crlf = "  - foo\r\n  - bar\r\n";
+    let pos = crlf.find("  - bar").unwrap() + "  - ".len();
+    assert_eq!(run_bs(crlf, pos), "  - foo|bar\r\n");
+
+    // 4. 空行之后的松散列表项退格：剥离缩进与记号，不残留前导空格。
+    let loose = "- 甲\n\n  - 乙\n";
+    let pos = loose.find("  - 乙").unwrap() + "  - ".len();
+    assert_eq!(run_bs(loose, pos), "- 甲\n\n|乙\n");
+
+    // 5. 引用内同层级列表项退格合并。
+    let quoted = "> - 甲\n> - 乙\n";
+    let pos = quoted.find("> - 乙").unwrap() + "> - ".len();
+    assert_eq!(run_bs(quoted, pos), "> - 甲|乙\n");
+
+    // 6. 代码块之后紧跟的列表项退格：仅剥离记号，不并入闭围栏。
+    let after_fence = "- 甲\n  ```\n  x\n  ```\n- 乙\n";
+    let pos = after_fence.find("- 乙").unwrap() + "- ".len();
+    assert_eq!(run_bs(after_fence, pos), "- 甲\n  ```\n  x\n  ```\n|乙\n");
+}

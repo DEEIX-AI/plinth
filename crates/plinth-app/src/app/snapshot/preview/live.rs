@@ -147,7 +147,7 @@ fn backspace_after_a_marker_removes_it() {
     put_caret(&mut app, "乙", false);
     assert!(app.markdown_key(&backspace, false));
     assert!(
-        with_caret(&app).contains("\n  |乙\n"),
+        with_caret(&app).starts_with("- 甲|乙\n"),
         "{}",
         with_caret(&app)
     );
@@ -930,6 +930,54 @@ fn vertical_move_and_deep_nested_list_snap_folded_trailing_inline_code() {
     assert!(
         after_revealed_click.contains("`status: Done|`\n"),
         "Clicking before revealed closing backtick should keep caret before backtick: {after_revealed_click:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backspace_on_split_trailing_backtick_list_item_restores_clean_source() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = concat!(
+        "- `任务/` — 可执行动作清单\n",
+        "  - `任务/待处理/`：`status: Todo`\n",
+        "  - `任务/已完成/`：`status: Done`\n",
+    );
+    let (mut app, dir) = live_doc("md-split-backtick-backspace", source);
+
+    put_caret(&mut app, "status: Todo", true);
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo|`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
+    );
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo\n",
+            "  - |`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
+    );
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        concat!(
+            "- `任务/` — 可执行动作清单\n",
+            "  - `任务/待处理/`：`status: Todo|`\n",
+            "  - `任务/已完成/`：`status: Done`\n",
+        )
     );
 
     let _ = std::fs::remove_dir_all(&dir);

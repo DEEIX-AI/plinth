@@ -1015,68 +1015,75 @@ pub fn plan_backspace(
         let b_byte = caret + edit.after;
         let a = rope.byte_to_char(a_byte);
         let b = rope.byte_to_char(b_byte);
-        if after.trim().is_empty() {
-            let mut stripped = before[..before.len() - edit.before].to_owned();
-            stripped.push_str(&edit.text);
-            if enter::list_prefix(&stripped).is_none() {
-                if enter::list_prefix(before).is_some() {
-                    let (quote_len, _) = enter::margins(before);
-                    let strip_start = if keeps_indent {
-                        a
-                    } else {
-                        rope.byte_to_char(start + quote_len)
-                    };
-                    let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                    let changes = enter::renumber_after_removal(before, below);
-                    if !changes.is_empty() {
-                        let mut combined = String::new();
-                        let mut end_byte = b_byte;
-                        for (i, range, replacement) in changes {
-                            let line_start = rope.line_to_byte(line + 1 + i);
-                            combined.push_str(
-                                &rope
-                                    .byte_slice(end_byte..line_start + range.start)
-                                    .to_string(),
-                            );
-                            combined.push_str(&replacement);
-                            end_byte = line_start + range.end;
-                        }
-                        let end = rope.byte_to_char(end_byte);
-                        return Some(BackspaceAction::Replace {
-                            range: strip_start..end,
-                            insert: combined,
-                            caret: Some(strip_start),
-                        });
-                    }
-                    return Some(BackspaceAction::Replace {
-                        range: strip_start..b,
-                        insert: String::new(),
-                        caret: Some(strip_start),
-                    });
+        let mut stripped = before[..before.len() - edit.before].to_owned();
+        stripped.push_str(&edit.text);
+        if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
+            let (quote_len, _) = enter::margins(before);
+            let quote_depth = before[..quote_len].bytes().filter(|&ch| ch == b'>').count();
+            let delete_start = if after.trim().is_empty() {
+                if keeps_indent {
+                    a
+                } else {
+                    rope.byte_to_char(start + quote_len)
                 }
-                let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                let changes = enter::renumber_after_removal(before, below);
-                if !changes.is_empty() {
-                    let mut combined = edit.text.clone();
-                    let mut end_byte = b_byte;
-                    for (i, range, replacement) in changes {
-                        let line_start = rope.line_to_byte(line + 1 + i);
-                        combined.push_str(
-                            &rope
-                                .byte_slice(end_byte..line_start + range.start)
-                                .to_string(),
-                        );
-                        combined.push_str(&replacement);
-                        end_byte = line_start + range.end;
-                    }
-                    let end = rope.byte_to_char(end_byte);
-                    let new_caret = a + edit.text.chars().count();
-                    return Some(BackspaceAction::Replace {
-                        range: a..end,
-                        insert: combined,
-                        caret: Some(new_caret),
-                    });
+            } else if prev_line_in_same_list(rope, parsed, revision, checked, line, quote_depth) {
+                line_end(rope, line - 1)
+            } else if keeps_indent {
+                a
+            } else {
+                rope.byte_to_char(start + quote_len)
+            };
+            let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+            let changes = enter::renumber_after_removal(before, below);
+            if !changes.is_empty() {
+                let mut combined = String::new();
+                let mut end_byte = b_byte;
+                for (i, range, replacement) in changes {
+                    let line_start = rope.line_to_byte(line + 1 + i);
+                    combined.push_str(
+                        &rope
+                            .byte_slice(end_byte..line_start + range.start)
+                            .to_string(),
+                    );
+                    combined.push_str(&replacement);
+                    end_byte = line_start + range.end;
                 }
+                let end = rope.byte_to_char(end_byte);
+                return Some(BackspaceAction::Replace {
+                    range: delete_start..end,
+                    insert: combined,
+                    caret: Some(delete_start),
+                });
+            }
+            return Some(BackspaceAction::Replace {
+                range: delete_start..b,
+                insert: String::new(),
+                caret: Some(delete_start),
+            });
+        }
+        if after.trim().is_empty() && enter::list_prefix(&stripped).is_none() {
+            let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+            let changes = enter::renumber_after_removal(before, below);
+            if !changes.is_empty() {
+                let mut combined = edit.text.clone();
+                let mut end_byte = b_byte;
+                for (i, range, replacement) in changes {
+                    let line_start = rope.line_to_byte(line + 1 + i);
+                    combined.push_str(
+                        &rope
+                            .byte_slice(end_byte..line_start + range.start)
+                            .to_string(),
+                    );
+                    combined.push_str(&replacement);
+                    end_byte = line_start + range.end;
+                }
+                let end = rope.byte_to_char(end_byte);
+                let new_caret = a + edit.text.chars().count();
+                return Some(BackspaceAction::Replace {
+                    range: a..end,
+                    insert: combined,
+                    caret: Some(new_caret),
+                });
             }
         }
         return Some(BackspaceAction::Replace {
@@ -1228,6 +1235,53 @@ pub fn plan_backspace(
         insert: String::new(),
         caret: None,
     })
+}
+
+fn prev_line_in_same_list(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    revision: u64,
+    checked: Option<u64>,
+    line: usize,
+    quote_depth: usize,
+) -> bool {
+    if line == 0 {
+        return false;
+    }
+    let prev_end_char = line_end(rope, line - 1);
+    if let Some(md) = parsed.filter(|_| checked == Some(revision))
+        && SourceBridge::new(rope, md, revision, checked).prose_at(rope.char_to_byte(prev_end_char))
+            == Some(false)
+    {
+        return false;
+    }
+    let mut cur = line - 1;
+    loop {
+        let text = line_text(rope, cur);
+        let (q_len, _) = enter::margins(&text);
+        let q_depth = text[..q_len].bytes().filter(|&ch| ch == b'>').count();
+        if q_depth != quote_depth {
+            return false;
+        }
+        let body = text[q_len..].trim();
+        if body.is_empty() {
+            return false;
+        }
+        if enter::list_prefix(&text).is_some() {
+            return true;
+        }
+        if enter::atx_heading_prefix_len(&text[q_len..]).is_some()
+            || body.starts_with("```")
+            || body.starts_with("~~~")
+            || body.starts_with('|')
+        {
+            return false;
+        }
+        if cur == 0 {
+            return false;
+        }
+        cur -= 1;
+    }
 }
 
 fn is_intra_list_blank(
