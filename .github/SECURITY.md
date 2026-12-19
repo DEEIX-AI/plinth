@@ -4,12 +4,16 @@
 
 Please do not report security vulnerabilities in public issues, pull requests, or discussions.
 
-Report them privately through the repository's GitHub Private Vulnerability Reporting feature. Please include:
+Use **Report a vulnerability** on the [public repository's Security page](https://github.com/DEEIX-AI/plinth/security) when available.
+If the button is missing, use the [project contact](mailto:contact@plinthwrite.com) to request a private reporting channel.
+Keep exploit details, credentials and personal files out of that initial message.
+
+In your private report, include the following details.
 
 - a description of the problem and its impact
 - the affected version and platform
 - steps to reproduce it, or a proof of concept
-- any relevant logs or screenshots
+- relevant logs or screenshots with secrets and personal data removed
 
 We will confirm receipt, keep you informed while we work on a fix, and credit you in the release
 notes unless you prefer otherwise. Please give us a reasonable time to release a fix before
@@ -35,4 +39,4 @@ Out of scope:
 
 ## Supported Versions
 
-Security fixes go into the latest release. Update to the newest version from the repository releases or by rebuilding from source.
+Security fixes go into the latest release. Install the newest version from [Plinth releases](https://github.com/DEEIX-AI/plinth/releases).

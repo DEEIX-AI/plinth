@@ -35,7 +35,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo xtask test --all
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 node release/common/check-release.mjs
-node --test release/common/release.test.mjs
+node --test release/common/*.test.mjs
 ```
 
 已安装 WebAssembly 目标时可加跑 `cargo check -p plinth-web --target wasm32-unknown-unknown --locked`。涉及启动、内存或滚动性能时加跑 `cargo xtask bench`。
@@ -46,6 +46,8 @@ node --test release/common/release.test.mjs
 
 小改动通过本地检查后可直接合入 `dev` 并推送到 `origin/dev`。需要审阅的改动可在 `origin` 开轻量 PR，按需合并或压缩提交，无需先建 Issue 或按行数拆分。
 
+[PR 模板](pull_request_template.md)按需填写。涉及用户数据时说明操作失败后留下什么、如何恢复、哪些入口共享这段逻辑。附上能在旧实现上失败的用例，列明实际检查的平台、跳过项和阻塞项。跨模块约束见[安全与平台不变量](../docs/specs/safety-and-platform-invariants.md)。
+
 1. 更新 `origin` 后，用 `git branch --merged dev` 和 `git worktree list` 核对分支与工作树。保留 `dev`、`main`、发布维护线和有意保留的存档。压缩合并需另核对差异，远端分支消失不能证明已合入。
 2. 用 `git -C <工作树路径> status --short --ignored` 检查本地内容。保留未提交改动、未跟踪文件和仍在使用的数据。只移除已确认不用的干净工作树。
 3. 在 `dev` 上用 `git branch -d <分支>` 删除已合并分支。清理私有远端时，先确认远端分支最新提交已进 `origin/dev`，仅删除已核对的目标。
@@ -54,6 +56,7 @@ node --test release/common/release.test.mjs
 
 - 版本号只写入根目录 [VERSION](../VERSION)，不要为各 crate 单独设版本。同步更新 [英文日志](../CHANGELOG.md)和[中文日志](../CHANGELOG.zh-CN.md)，按功能、优化、修复分类。[发布检查脚本](../release/common/check-release.mjs)校验两种语言的分类标题。
 - 没有明确的迁移方案时，保留 macOS 包标识和 Sparkle 账户 `io.github.loosand.plinth`、iCloud 容器 `iCloud.io.github.loosand.plinth`、Windows MSI 的 `UpgradeCode` 及签名密钥 `PLINTH_UPDATE_PRIVATE_KEY`，确保旧版本可以继续更新。
+- 公开正式版前，先在 `origin` 对候选提交手动运行全量 CI。标签和分支指向同一个提交时共用证据。发布后用 `node release/common/verify-published.mjs --tag "v$(node release/common/version.mjs)"` 从公开入口复核。已公开版本只补同步落后的通道。
 - 按[发布手册](../release/README.md)核对版本和标签。向 `origin` 推送 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 标签会触发 [release.yml](workflows/release.yml)。私有仓库构建 macOS、Linux 和 Windows 安装包，[发布脚本](../release/common/publish.mjs)使用 `PUBLIC_RELEASE_TOKEN` 将安装包、校验和及 `update-channels` 更新清单发布到公开仓库，随后同步发布产物到 Cloudflare R2。
 - 跨仓发布时，`target_commitish` 指向仅含双语下载说明的孤立分支 `release-stub`，避免自动生成的源码包包含旧归档。`releaseNotes()` 将中文日志内嵌到 `<details>`，无需链接私有源码。
 - 官网独立维护在 [Loosand/plinth-site](https://github.com/Loosand/plinth-site)。发布后按需手动运行 [release-sync-website.yml](workflows/release-sync-website.yml)。正式版和预发布版都能同步 WASM，只有正式版更新备用发布信息。本地构建可运行 `bash scripts/build-web.sh <官网路径>/public/wasm`。
