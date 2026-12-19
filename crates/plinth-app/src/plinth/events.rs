@@ -34,6 +34,9 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             UserEvent::UpdateState(state) => {
+                if !matches!(state, UpdateState::Ready(_)) {
+                    self.shared.restart_after_update.set(false);
+                }
                 *self.shared.update_state.borrow_mut() = state;
                 for slot in self.windows.iter_mut().chain(&mut self.settings) {
                     slot.app.request_redraw();

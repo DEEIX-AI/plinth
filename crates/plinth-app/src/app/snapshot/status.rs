@@ -5,6 +5,34 @@ use std::time::Duration;
 use super::*;
 
 #[test]
+fn status_restart_waits_for_save_approval() {
+    use crate::plinth::{Plinth, UpdateState};
+    let dir = sample_folder("status-restart");
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(app_with(&dir.join("short.rs"), false));
+    let editor = plinth.app(main);
+    editor.config.hot_exit = Some(false);
+    editor.run(Command::Insert("unsaved".into()));
+    let version = "9.9.9".to_owned();
+    *editor.link.shared.update.borrow_mut() = Some(version.clone());
+    *editor.link.shared.update_state.borrow_mut() = UpdateState::Ready(version);
+    paint(editor);
+    let (rect, _) = *editor
+        .hits
+        .status
+        .iter()
+        .find(|(_, i)| *i == StatusItem::Update)
+        .unwrap();
+    click(editor, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(!plinth.settle_for_test().1);
+    assert!(plinth.app(main).quit_pending());
+    assert!(!plinth.restart_after_update());
+    plinth.app(main).answer_save_prompt(SaveChoice::Discard);
+    assert!(plinth.settle_for_test().1);
+    assert!(plinth.restart_after_update());
+}
+
+#[test]
 fn a_found_update_shows_in_the_status_bar_and_the_setting_turns_checks_off() {
     let dir = sample_folder("status-update");
     let mut app = app_with(&dir.join("short.rs"), false);

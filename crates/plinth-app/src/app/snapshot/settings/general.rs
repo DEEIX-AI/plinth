@@ -177,6 +177,81 @@ fn external_file_open_choice_and_plan_route_correctly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn click_settings_restart(plinth: &mut Plinth, main: crate::plinth::WindowKey) {
+    use crate::plinth::UpdateState;
+    let settings = plinth.settings_for_test(main, SettingsPage::General);
+    let side = crate::theme::SETTINGS_W;
+    settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        side,
+        side,
+        SCALE,
+        settings.palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    settings.measure_fonts();
+    let version = "9.9.9".to_owned();
+    *settings.link.shared.update_state.borrow_mut() = UpdateState::Downloading(version.clone(), 90);
+    paint(settings);
+    settings.settings_scroll_setting_into_view(Setting::Updates);
+    let action = SettingsPart::Action(Setting::Updates);
+    let (x, y) = settings_point(settings, action);
+    assert_eq!(settings.settings_part_at(x, y), None);
+    assert!(
+        !settings
+            .settings_button_spec(Setting::Updates)
+            .unwrap()
+            .enabled
+    );
+    *settings.link.shared.update_state.borrow_mut() = UpdateState::Ready(version);
+    paint(settings);
+    let button = settings.settings_button_spec(Setting::Updates).unwrap();
+    assert!(button.enabled);
+    assert_eq!(button.label, t!("workspace-status-update-restart"));
+    let (x, y) = settings_point(settings, action);
+    assert_eq!(
+        settings.settings_part_at(x, y),
+        Some(action),
+        "{x}, {y} {:?}",
+        settings.settings_layout().body
+    );
+    click(settings, (x, y));
+    assert!(settings.link.shared.restart_after_update.get());
+}
+
+#[test]
+fn settings_restart_exits_the_document_windows() {
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(blank_app(false));
+    let other = plinth.add_detached(blank_app(false));
+    click_settings_restart(&mut plinth, main);
+    assert!(plinth.settle_for_test().1);
+    assert!(plinth.app(main).closing.quit_requested);
+    assert!(plinth.app(other).closing.quit_requested);
+    assert!(plinth.restart_after_update());
+}
+
+#[test]
+fn cancelling_settings_restart_does_not_relaunch_on_a_later_quit() {
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(blank_app(false));
+    let editor = plinth.app(main);
+    editor.config.hot_exit = Some(false);
+    editor.new_file();
+    editor.run(Command::Insert("unsaved".into()));
+    click_settings_restart(&mut plinth, main);
+    assert!(!plinth.settle_for_test().1);
+    assert!(plinth.app(main).quit_pending());
+    assert!(!plinth.restart_after_update());
+    plinth.app(main).answer_save_prompt(SaveChoice::Cancel);
+    assert!(!plinth.settle_for_test().1);
+    assert!(plinth.app(main).editor.active().unwrap().is_dirty());
+
+    plinth.app(main).request_quit();
+    plinth.app(main).answer_save_prompt(SaveChoice::Discard);
+    assert!(plinth.settle_for_test().1);
+    assert!(!plinth.restart_after_update());
+}
+
 #[test]
 fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     let dir = sample_folder("developer-mode-toggle");

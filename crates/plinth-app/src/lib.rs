@@ -285,7 +285,7 @@ pub fn run() {
         std::process::exit(1);
     }
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    updates::after_exit();
+    updates::after_exit(plinth.restart_after_update());
 }
 
 pub(crate) fn open_launch_targets(

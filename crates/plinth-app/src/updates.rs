@@ -4,12 +4,12 @@
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `PLINTH_UPDATE_CHANNELS`、`PLINTH_UPDATE_PUBLIC_KEY` 给出，两者
 //! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
-//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动（[`restart`]）。
+//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动。
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -152,8 +152,6 @@ static WORK: Mutex<Work> = Mutex::new(Work {
     item: None,
     ready: None,
 });
-/// 进程退出后是否启动新版本：由 [`restart`] 置位，由 [`cancel_restart`] 清除。
-static RELAUNCH: AtomicBool = AtomicBool::new(false);
 const CHANNEL_UNSET: u8 = u8::MAX;
 const CHANNEL_STABLE: u8 = 0;
 const CHANNEL_BETA: u8 = 1;
@@ -192,7 +190,6 @@ pub fn set_channel(channel: plinth_config::UpdateChannel) {
         return;
     }
     EPOCH.fetch_add(1, Ordering::AcqRel);
-    cancel_restart();
     let discarded = work(|w| {
         w.item = None;
         w.ready.take()
@@ -204,6 +201,7 @@ pub fn set_channel(channel: plinth_config::UpdateChannel) {
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "只清理本机更新器暂存的安装包")]
 fn discard_prepared(prepared: Option<Prepared>) {
     #[cfg(windows)]
     if let Some(prepared) = prepared
@@ -431,21 +429,10 @@ pub fn install() {
     });
 }
 
-/// 要求进程退出后启动新版本；调用方随后正常退出。
-pub fn restart() {
-    RELAUNCH.store(true, Ordering::Relaxed);
-}
-
-/// 清除退出后启动新版本的要求。
-pub fn cancel_restart() {
-    RELAUNCH.store(false, Ordering::Relaxed);
-}
-
-/// 事件循环结束、进程退出前调用：把准备好的更新交给 `platform::after_exit`。
-/// 该函数在要求过重新启动时于本进程结束后启动新版本。
-pub fn after_exit() {
+/// 事件循环结束后应用已准备好的更新；仅在退出流程确认重启时启动新版本。
+pub fn after_exit(relaunch: bool) {
     if let Some(program) = work(|w| w.ready.take()) {
-        platform::after_exit(&program, RELAUNCH.load(Ordering::Relaxed));
+        platform::after_exit(&program, relaunch);
     }
 }
 
