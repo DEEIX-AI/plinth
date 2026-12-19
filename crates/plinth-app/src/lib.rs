@@ -38,6 +38,8 @@ mod theme;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+mod update_feed;
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 mod updates;
 #[cfg(target_arch = "wasm32")]

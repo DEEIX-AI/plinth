@@ -372,6 +372,7 @@ impl App {
             let found = proxy.clone();
             let state = proxy.clone();
             let tick = proxy.clone();
+            let manual = proxy.clone();
             crate::macos::start_updates(
                 move |version| {
                     let _ = found.send_event(UserEvent::UpdateFound(version));
@@ -381,6 +382,9 @@ impl App {
                 },
                 move || {
                     let _ = tick.send_event(UserEvent::UpdateTick);
+                },
+                move |version| {
+                    let _ = manual.send_event(UserEvent::ManualUpdatePrompt(version));
                 },
             );
 

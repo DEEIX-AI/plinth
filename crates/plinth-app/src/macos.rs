@@ -68,7 +68,8 @@ pub(crate) use spell::{
 };
 pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{
-    check as check_for_updates, set_channel as set_update_channel, start as start_updates,
+    check as check_for_updates, has_both_channels as has_both_update_channels,
+    set_channel as set_update_channel, start as start_updates,
 };
 pub(crate) use vibrancy::SidebarVibrancy;
 pub(crate) use window::WindowObserver;

@@ -601,6 +601,22 @@ impl App {
             theme_colorways: self.colorway_strips(),
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
+            update_channels: self.update_channels_switchable(),
+        }
+    }
+
+    fn update_channels_switchable(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::has_both_update_channels()
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            crate::updates::has_both_channels()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
         }
     }
 
@@ -787,12 +803,7 @@ impl App {
             return;
         }
         self.config.update_channel = Some(choice);
-        if !matches!(
-            *self.link.shared.update_state.borrow(),
-            crate::plinth::UpdateState::Ready(_)
-        ) {
-            *self.link.shared.update.borrow_mut() = None;
-        }
+        *self.link.shared.update.borrow_mut() = None;
         self.sync_update_channel();
         self.save_config();
         self.request_redraw();

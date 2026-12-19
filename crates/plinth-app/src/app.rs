@@ -220,6 +220,12 @@ pub enum UserEvent {
     UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
     /// 用户确认切换更新通道（如从测试版切回稳定版）。
     ConfirmUpdateChannel(plinth_config::UpdateChannel),
+    /// macOS 检测到需要手动覆盖安装的正式版退回目标。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ManualUpdatePrompt(String),
+    /// 打开官方发布页以手动下载安装包。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    OpenUpdateReleases,
     /// 非 macOS 平台在弹出系统保存面板前确认光栅 PDF 导出提示。
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
     ConfirmExportPdf(workspace::files::Pick),

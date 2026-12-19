@@ -2,6 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::WindowFrame;
+use plinth_i18n::t;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::placement::{
@@ -701,6 +702,22 @@ impl App {
             UserEvent::ConfirmUnusedImages(plan) => self.confirm_unused_images(plan),
             UserEvent::UnusedImagesScanned(result) => self.finish_image_scan(*result),
             UserEvent::ConfirmUpdateChannel(channel) => self.apply_update_channel(channel),
+            UserEvent::ManualUpdatePrompt(version) => {
+                self.show_confirm(
+                    &t!("settings-update-manual-rollback-title", version = version),
+                    t!("settings-update-manual-rollback-detail"),
+                    t!("settings-update-manual-rollback-btn"),
+                    |ok| ok.then_some(UserEvent::OpenUpdateReleases),
+                );
+            }
+            UserEvent::OpenUpdateReleases => {
+                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
+                    self.flash(t!(
+                        "preview-markdown-link-open-failed",
+                        error = e.to_string()
+                    ));
+                }
+            }
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
             UserEvent::Delete(paths, permanent, never_ask) => {

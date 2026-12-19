@@ -81,11 +81,12 @@ pub fn locate() -> Option<PathBuf> {
 ///
 /// # Errors
 /// 安装类型不明、无法创建私有目录、下载或签名核对失败时返回原因。
-pub fn prepare(
+pub fn prepare_cancellable(
     item: &Item,
     exe: &Path,
     key: &VerifyingKey,
     progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
 ) -> Result<Prepared, String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let kind = kind_at(exe).ok_or("无法识别安装类型")?;
@@ -104,7 +105,14 @@ pub fn prepare(
     }
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = root.join(format!("run-{}-{seq}", std::process::id()));
-    prepare_in(&dir, item, key, kind, progress)
+    prepare_in(&dir, item, key, kind, progress).and_then(|prepared| {
+        if should_commit() {
+            Ok(prepared)
+        } else {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err("更新通道已切换".to_owned())
+        }
+    })
 }
 
 /// [`prepare`]，显式指定输出目录和安装类型，供隔离测试使用。
