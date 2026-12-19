@@ -112,10 +112,7 @@ fn crate_clippy_configs_repeat_the_root_settings() {
 
 mod source_rules;
 
-/// 跨平台更新器安全不变量静态守卫（SI-4 / SI-7）：
-/// 1. Windows 更新脚本必须在提权/启动安装程序之前按 `PLINTH_UPDATE_SHA256` 复核 SHA-256；
-/// 2. Windows 更新器不得把安装包暂存到共享 `temp_dir().join("plinth-update")`；
-/// 3. Linux AppImage 更新器必须使用 `create_new(true)` 且不得用 `| 0o755` 放宽权限。
+/// Windows 的验证、持锁和启动顺序。Rust 调用点由 `source_rules` 检查。
 #[test]
 fn updater_security_invariants_hold() {
     let updates = root().join("crates/plinth-app/src/updates");
@@ -126,39 +123,25 @@ fn updater_security_invariants_hold() {
         .collect::<Vec<_>>()
         .join("\n");
     let env_pos = ps1
-        .find("PLINTH_UPDATE_SHA256")
+        .find("$env:PLINTH_UPDATE_SHA256")
         .expect("update.ps1 must read PLINTH_UPDATE_SHA256");
     let lock_pos = ps1.find("[System.IO.FileShare]::Read").expect(
         "update.ps1 must hold a read-only FileShare::Read handle across verification and launch",
     );
     let hash_pos = ps1
-        .find("ComputeHash(")
+        .find("ComputeHash($setupLock)")
         .expect("update.ps1 must verify installer hash over the locked FileStream");
+    let compare_pos = ps1
+        .find("$actualHash -ne $ExpectedSha256")
+        .expect("update.ps1 must compare the actual and expected digests");
     let launch_pos = ps1
         .find("Start-Process")
         .expect("update.ps1 must launch installer with Start-Process");
     assert!(
-        env_pos < lock_pos && lock_pos < hash_pos && hash_pos < launch_pos,
+        env_pos < lock_pos
+            && lock_pos < hash_pos
+            && hash_pos < compare_pos
+            && compare_pos < launch_pos,
         "update.ps1 must capture PLINTH_UPDATE_SHA256, lock $Setup read-only, and verify SHA-256 before Start-Process"
-    );
-
-    let installer = std::fs::read_to_string(updates.join("installer.rs")).unwrap();
-    assert!(
-        !installer.contains("temp_dir().join(\"plinth-update\")"),
-        "Windows updater must stage in per-user private dir, not shared temp_dir"
-    );
-    assert!(
-        installer.contains("PLINTH_UPDATE_SHA256"),
-        "Windows updater must pass verified SHA-256 via PLINTH_UPDATE_SHA256"
-    );
-
-    let appimage = std::fs::read_to_string(updates.join("appimage.rs")).unwrap();
-    assert!(
-        appimage.contains("create_new(true)"),
-        "AppImage updater must create temp file with create_new(true)"
-    );
-    assert!(
-        !appimage.contains("| 0o755"),
-        "AppImage updater must not widen permissions with | 0o755"
     );
 }

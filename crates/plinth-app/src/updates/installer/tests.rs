@@ -2,21 +2,15 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 
-use super::super::tests::{file_url, has_curl};
+use super::super::tests::file_url;
 use super::*;
 
 /// 验证通过后安装包留在目录中，签名不对时删除整个目录。
-///
-/// 没有 `curl` 时（下载命令不可用）跳过这个测试。
 #[test]
 fn a_verified_installer_is_kept_for_exit() {
-    if !has_curl() {
-        return;
-    }
-    let root = std::env::temp_dir().join(format!("plinth-installer-{}", std::process::id()));
-    let dir = root.join("update");
-    std::fs::create_dir_all(&root).unwrap();
-    let served = root.join("served.exe");
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("update");
+    let served = root.path().join("served.exe");
     let bytes = b"new installer".to_vec();
     std::fs::write(&served, &bytes).unwrap();
     let key = SigningKey::from_bytes(&[7; 32]);
@@ -29,7 +23,8 @@ fn a_verified_installer_is_kept_for_exit() {
     };
 
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    assert!(prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}, &|| true).is_err());
+    let error = prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}, &|| true).unwrap_err();
+    assert_eq!(error, "签名不对");
     assert!(!dir.exists());
 
     let setup = prepare_in(
@@ -56,5 +51,4 @@ fn a_verified_installer_is_kept_for_exit() {
     assert_eq!(setup.path.extension().unwrap(), "msi");
     assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
     assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
-    let _ = std::fs::remove_dir_all(&root);
 }

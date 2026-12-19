@@ -53,11 +53,21 @@ fn partial_cmp(expr: &Expr) -> bool {
     }
 }
 
+const INSTALLER: &str = "plinth-app/src/updates/installer.rs";
+const APPIMAGE: &str = "plinth-app/src/updates/appimage.rs";
+
+#[derive(Default)]
+struct Updater {
+    passes_hash: bool,
+    exclusive_create: bool,
+}
+
 struct Rules<'a> {
     file: &'a Path,
     logic: bool,
     check_scroll: bool,
     check_redirect: bool,
+    updater: Updater,
     found: &'a mut Vec<String>,
 }
 
@@ -143,6 +153,25 @@ impl<'ast> Visit<'ast> for Rules<'_> {
         self.check_redirect = previous;
     }
 
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if !test_only(&local.attrs) {
+            visit::visit_local(self, local);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let attrs = match stmt {
+            syn::Stmt::Macro(m) => &m.attrs,
+            syn::Stmt::Expr(Expr::MethodCall(m), _) => &m.attrs,
+            syn::Stmt::Expr(Expr::Call(c), _) => &c.attrs,
+            syn::Stmt::Expr(Expr::Block(b), _) => &b.attrs,
+            _ => return visit::visit_stmt(self, stmt),
+        };
+        if !test_only(attrs) {
+            visit::visit_stmt(self, stmt);
+        }
+    }
+
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
 
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
@@ -155,6 +184,37 @@ impl<'ast> Visit<'ast> for Rules<'_> {
         }
     }
 
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if self.file.starts_with("plinth-app/src")
+            && !self.file.ends_with("src/web.rs")
+            && let Expr::Path(func) = unparen(&call.func)
+            && func
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "new" || s.ident == "command")
+            && let Some(Expr::Lit(lit)) = call.args.first().map(unparen)
+            && let syn::Lit::Str(program) = &lit.lit
+            && matches!(
+                program.value().to_ascii_lowercase().as_str(),
+                "curl" | "curl.exe"
+            )
+        {
+            self.report(program.span(), "construct curl with crate::web::curl");
+        }
+        if self.file == Path::new(INSTALLER)
+            && let Expr::Path(func) = unparen(&call.func)
+            && let Some(segment) = func.path.segments.last()
+            && segment.ident == "temp_dir"
+        {
+            self.report(
+                segment.ident.span(),
+                "stage the installer in a per-user private directory",
+            );
+        }
+        visit::visit_expr_call(self, call);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         if matches!(
             call.method.to_string().as_str(),
@@ -165,6 +225,21 @@ impl<'ast> Visit<'ast> for Rules<'_> {
                 call.method.span(),
                 "use a total order instead of partial_cmp with a fallback",
             );
+        }
+        if let Some(Expr::Lit(literal)) = call.args.first().map(unparen) {
+            match &literal.lit {
+                syn::Lit::Str(value)
+                    if call.method == "env"
+                        && value.value() == "PLINTH_UPDATE_SHA256"
+                        && call.args.len() == 2 =>
+                {
+                    self.updater.passes_hash = true
+                }
+                syn::Lit::Bool(value) if call.method == "create_new" && value.value => {
+                    self.updater.exclusive_create = true;
+                }
+                _ => {}
+            }
         }
         visit::visit_expr_method_call(self, call);
     }
@@ -190,6 +265,19 @@ impl<'ast> Visit<'ast> for Rules<'_> {
                 | ShrAssign(_)
         ) {
             self.write(&expr.left);
+        }
+        if matches!(expr.op, BitOr(_) | BitOrAssign(_)) && self.file == Path::new(APPIMAGE) {
+            for operand in [&expr.left, &expr.right] {
+                if let Expr::Lit(lit) = unparen(operand)
+                    && let syn::Lit::Int(mask) = &lit.lit
+                    && mask.base10_parse::<u32>().is_ok_and(|m| m & 0o077 != 0)
+                {
+                    self.report(
+                        mask.span(),
+                        "do not widen group or other AppImage permissions",
+                    );
+                }
+            }
         }
         visit::visit_expr_binary(self, expr);
     }
@@ -245,22 +333,32 @@ fn check(file: &Path, text: &str, found: &mut Vec<String>) {
     let check_scroll = app.is_some_and(|p| !p.starts_with("app/scroll"));
     let check_redirect =
         logic || app.is_some_and(|p| p.starts_with("web") || p == Path::new("web.rs"));
-    if !check_redirect
-        && !(check_scroll && text.contains("scroll_line"))
-        && !text.contains("partial_cmp")
-    {
+    if app.is_none() && !text.contains("partial_cmp") {
         return;
     }
     let syntax = syn::parse_file(text).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let mut rules = Rules {
+        file,
+        logic,
+        check_scroll,
+        check_redirect,
+        updater: Updater::default(),
+        found,
+    };
     if !test_only(&syntax.attrs) {
-        Rules {
-            file,
-            logic,
-            check_scroll,
-            check_redirect,
-            found,
-        }
-        .visit_file(&syntax);
+        rules.visit_file(&syntax);
+    }
+    if file == Path::new(INSTALLER) && !rules.updater.passes_hash {
+        rules.found.push(format!(
+            "{}: missing installer hash environment variable",
+            file.display()
+        ));
+    }
+    if file == Path::new(APPIMAGE) && !rules.updater.exclusive_create {
+        rules.found.push(format!(
+            "{}: missing exclusive AppImage creation",
+            file.display()
+        ));
     }
 }
 
@@ -316,6 +414,10 @@ fn test_items_do_not_hide_later_production_code() {
                 r"--location", "-f\x4c", "--location-trusted"
             ]);
             let flags = vec!["-fsSL"];
+            Command::new(
+                "curl"
+            );
+            web::command("curl.exe");
         }
         fn tail() {
             doc.scroll_line
@@ -331,6 +433,7 @@ fn test_items_do_not_hide_later_production_code() {
     );
     let count = |pattern: &str| found.iter().filter(|s| s.contains(pattern)).count();
     assert_eq!(count("partial_cmp"), 2, "{found:?}");
+    assert_eq!(count("construct curl"), 2, "{found:?}");
     assert_eq!(count("auto-redirect"), 4, "{found:?}");
     assert_eq!(count("scroll_line"), 2, "{found:?}");
     assert_eq!(count("view"), 2, "{found:?}");
@@ -371,4 +474,48 @@ fn rules_ignore_comments_unrelated_calls_and_authorized_paths() {
         &mut found,
     );
     assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn updater_checks_use_production_calls_and_ignore_comments() {
+    let mut found = Vec::new();
+    check(
+        Path::new(INSTALLER),
+        r#"
+        // cmd.env("PLINTH_UPDATE_SHA256", hash);
+        fn stage() {
+            #[cfg(test)] cmd.env("PLINTH_UPDATE_SHA256", hash);
+            std::env::temp_dir()
+                .join("plinth-update");
+        }
+    "#,
+        &mut found,
+    );
+    check(
+        Path::new(APPIMAGE),
+        r#"
+        #[cfg(test)] fn sample() { opts.create_new(true); }
+        fn stage() {
+            let _ = "create_new(true)";
+            let mode = original
+                | (0o755);
+        }
+    "#,
+        &mut found,
+    );
+    assert_eq!(found.len(), 4, "{found:?}");
+    found.clear();
+    check(
+        Path::new(INSTALLER),
+        r#"fn stage() { cmd.env(
+        "PLINTH_UPDATE_SHA256", &prepared.sha256,
+    ); }"#,
+        &mut found,
+    );
+    check(
+        Path::new(APPIMAGE),
+        "fn stage() { opts.create_new(\ntrue); mode |= 0o700; }",
+        &mut found,
+    );
+    assert!(found.is_empty(), "{found:?}");
 }
