@@ -28,20 +28,28 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
     let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
-    let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
 
     let switcher = nav.folder_menu;
     if switcher.w > 0.0 && switcher.h > 0.0 {
         let hovered = app.shell_hovered(switcher, clip);
         draw_button(frame, p, switcher, clip, hovered, folders_open);
-        if switching {
-            frame.rect_clipped(switcher, p.accent.alpha(0.13), RADIUS_ROW, clip);
-        }
-        let raw_name = app
+        let base_name = app
             .workspaces
             .find_by_path(root)
             .map(|w| w.name.clone())
             .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
+        let raw_name = match app.editor.workspace.as_ref() {
+            Some(ws) if !ws.extra_folders().is_empty() => {
+                ws.alias().map(str::to_owned).unwrap_or_else(|| {
+                    t!(
+                        "workspace-group-count",
+                        name = base_name,
+                        count = ws.extra_folders().len()
+                    )
+                })
+            }
+            _ => base_name,
+        };
         let cy = center(switcher).1;
         let kind_icon = match app.workspace_menu_icon_kind(root) {
             crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Bookmark, p.accent),

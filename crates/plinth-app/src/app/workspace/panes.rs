@@ -491,6 +491,25 @@ impl App {
         Some((pane, (near < DROP_EDGE).then_some((axis, before))))
     }
 
+    /// 编辑区整张卡片的区域：写作工作区浮起卡片时取 `layout.card`，否则取 `panes.area`。
+    pub(crate) fn editor_card(&self) -> Rect {
+        if self.layout.card.w > 0.0 && self.layout.card.h > 0.0 {
+            self.layout.card
+        } else {
+            self.panes.area
+        }
+    }
+
+    /// 当前是否已有可供拆分的标签页（已分屏，或存在非「新标签页」占位的标签）。
+    pub(in crate::app) fn has_splittable_tab(&self) -> bool {
+        self.editor.panes.is_split()
+            || self
+                .editor
+                .tabs()
+                .iter()
+                .any(|d| d.reading != Some(plinth_editor::Reading::NewTab))
+    }
+
     /// 放下时标出的区域：窗格 `pane` 整个（含标签栏那一行），拆分时是新窗格那一半。
     pub(crate) fn drop_area(&self, pane: PaneId, edge: Option<(Axis, bool)>) -> Option<Rect> {
         let area = (self.pane_areas().into_iter())
@@ -579,6 +598,16 @@ impl App {
         else {
             return;
         };
+        if self.writing_workspace() {
+            self.when_loaded(|app| {
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+                }) {
+                    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                }
+            });
+        }
         self.settle_editor_glide();
         if self.editor.split_with(axis, before, doc, pane).is_none() {
             return;
@@ -597,7 +626,7 @@ impl App {
 
     /// 在窗格 `pane` 的标签栏上横坐标 `x` 处插入标签：插在第几个标签的位置，以及标出插入处的
     /// 竖线。
-    fn tab_slot_at(&self, pane: PaneRects, x: f32) -> (usize, Rect) {
+    pub(in crate::app) fn tab_slot_at(&self, pane: PaneRects, x: f32) -> (usize, Rect) {
         let hits = match self.panes.parked.iter().find(|p| p.id == pane.id) {
             Some(parked) => &parked.hits[..],
             None => &self.hits.tabs[..],

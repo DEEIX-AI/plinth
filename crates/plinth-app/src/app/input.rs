@@ -927,7 +927,6 @@ impl App {
             {
                 return false;
             }
-            Action::AddFolder if self.writing_workspace() => return false,
             Action::TogglePreview if !self.preview_switch_available() => return false,
             Action::MarkdownSourceMode
                 if !self

@@ -510,6 +510,9 @@ impl App {
                 .into_iter()
                 .map(|choice| MenuEntry::Item(MenuCommand::OpenFolderMode(choice), true))
                 .collect(),
+            MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
+                .collect(),
             MenuTarget::ExternalFileOpen => (0..plinth_config::ExternalFileOpen::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
                 .collect(),
@@ -954,6 +957,7 @@ impl App {
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
+                | MenuTarget::DropFolder
                 | MenuTarget::ExternalFileOpen
                 | MenuTarget::NetworkProxy
                 | MenuTarget::DefaultShell
@@ -985,6 +989,7 @@ impl App {
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
+            MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
             MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
             MenuTarget::DefaultShell => Some(Setting::TerminalShell),
@@ -1269,7 +1274,6 @@ impl App {
                 Item(NotebookNameOrder(true), true),
                 Item(TreeModifiedOrder, true),
                 Item(TreeCreatedOrder, true),
-                Item(TreeManualOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),
                 Separator,

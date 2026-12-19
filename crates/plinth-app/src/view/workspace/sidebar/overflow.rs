@@ -343,7 +343,7 @@ pub(super) fn draw_chain(
     let ws = app.editor.workspace.as_ref();
     let chain = entry.chain();
     let dropping = match app.file_hover() {
-        Some(crate::app::DropZone::Tree(dir, _)) => Some(dir.as_path()),
+        Some(crate::app::DropZone::Tree(dir)) => Some(dir.as_path()),
         _ => app.tree_dragging().and_then(|d| d.target.as_deref()),
     }
     .filter(|target| chain.iter().any(|path| path == target));

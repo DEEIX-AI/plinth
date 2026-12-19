@@ -375,6 +375,15 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::DropFolder => {
+                if let MenuCommand::DropFolder(i) = command
+                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
+                {
+                    self.config.drop_folder = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::ExternalFileOpen => {
                 if let MenuCommand::ExternalFileOpen(i) = command
                     && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
@@ -613,8 +622,7 @@ impl App {
                 }
                 MenuCommand::NotebookNameOrder(_)
                 | MenuCommand::TreeModifiedOrder
-                | MenuCommand::TreeCreatedOrder
-                | MenuCommand::TreeManualOrder => {
+                | MenuCommand::TreeCreatedOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
                             self.panels.sidebar.reverse_name_order = reverse;
@@ -629,17 +637,10 @@ impl App {
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
-                        MenuCommand::TreeCreatedOrder => {
+                        _ => {
                             self.panels.sidebar.sort_by_created = true;
                             self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.manual_sort = false;
-                            self.panels.sidebar.file_mode =
-                                crate::app::workspace::SidebarFileMode::Tree;
-                        }
-                        _ => {
-                            self.panels.sidebar.manual_sort = true;
-                            self.panels.sidebar.sort_by_modified = false;
-                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }

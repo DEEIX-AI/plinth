@@ -432,26 +432,13 @@ impl App {
         ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
-            if drag.forbidden.is_some() {
-                CursorIcon::NotAllowed
-            } else if drag.on_origin {
-                CursorIcon::Default
-            } else if self.pointer.modifiers.alt_key() && drag.target.is_some() {
+            if self.pointer.modifiers.alt_key() && drag.target.is_some() {
                 CursorIcon::Copy
-            } else if drag.target.is_none()
-                && drag.reorder.is_none()
-                && self.layout.tree.contains(x, y)
-            {
-                CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
             }
-        } else if let Some(hover) = self.file_hover() {
-            match hover {
-                crate::app::DropZone::Forbidden(_) => CursorIcon::NotAllowed,
-                crate::app::DropZone::Tree(_, crate::app::TreeDropOp::Copy) => CursorIcon::Copy,
-                _ => CursorIcon::Default,
-            }
+        } else if self.file_hover().is_some() {
+            CursorIcon::Default
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 plinth_editor::panes::Axis::Row => CursorIcon::ColResize,

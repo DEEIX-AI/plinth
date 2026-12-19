@@ -177,8 +177,7 @@ impl App {
                     ..Default::default()
                 },
                 file_hover: None,
-                file_hover_state: Default::default(),
-                pending_external_move: None,
+                file_hover_paths: Vec::new(),
                 project_image_folder: None,
                 project_markdown: Default::default(),
                 name_input: None,

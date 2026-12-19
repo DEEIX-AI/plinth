@@ -56,21 +56,6 @@ workspace-tree-drag-items = { $count ->
        *[other] { $count } items
     }
 workspace-tree-drag-copy = Copy { $name }
-workspace-tree-drag-move-to = Move to { $target }
-workspace-tree-drag-move-many-to = { $count ->
-        [one] Move { $count } item to { $target }
-       *[other] Move { $count } items to { $target }
-    }
-workspace-tree-drag-copy-to = + Copy to { $target }
-workspace-tree-drag-copy-many-to = { $count ->
-        [one] + Copy { $count } item to { $target }
-       *[other] + Copy { $count } items to { $target }
-    }
-workspace-tree-drag-locate = Reveal in sidebar
-workspace-tree-drag-cancel = Release to cancel
-workspace-tree-drag-open-workspace = Open workspace
-workspace-tree-drag-forbidden-self = Can’t drop into itself or a subfolder
-workspace-tree-drag-forbidden-protected = Can’t drop into { $name }
 
 ## Open folder
 
@@ -624,7 +609,6 @@ workspace-prompt-copied = Copied { $count } text files
 workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
 
 workspace-tree-modified-order = Modified Time (Newest First)
-workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…

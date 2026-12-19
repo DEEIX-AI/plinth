@@ -356,6 +356,7 @@ impl App {
             Setting::ThemeOption(kind) => MenuTarget::ThemeOption(kind, self.theme_rev),
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
+            Setting::DropFolder => MenuTarget::DropFolder,
             Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,
             Setting::WordCountUnit => MenuTarget::WordCountUnit,
             Setting::MarkdownFontSize => MenuTarget::MarkdownFontSize,

@@ -995,9 +995,6 @@ impl App {
         if command == MenuCommand::TreeCreatedOrder {
             return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_created;
         }
-        if command == MenuCommand::TreeManualOrder {
-            return self.panels.sidebar.manual_sort;
-        }
         if command == MenuCommand::NotebookShowHidden {
             return self.switch_on(crate::layout::Setting::ShowHiddenFiles);
         }
@@ -1173,6 +1170,10 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
+            MenuCommand::DropFolder(i) => {
+                plinth_config::FolderDrop::ALL.get(i)
+                    == Some(&self.config.drop_folder.unwrap_or_default())
+            }
             MenuCommand::ExternalFileOpen(i) => {
                 plinth_config::ExternalFileOpen::ALL.get(i)
                     == Some(&self.config.external_file_open.unwrap_or_default())

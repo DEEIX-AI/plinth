@@ -124,7 +124,6 @@ pub enum MenuCommand {
     TreeModifiedOrder,
     /// 按创建时间降序排列文件树。
     TreeCreatedOrder,
-    TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
@@ -250,6 +249,7 @@ pub enum MenuCommand {
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
+    DropFolder(usize),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
     ExternalFileOpen(usize),
     /// 设置通用页中「网络代理」菜单：跟随系统。
@@ -514,7 +514,6 @@ impl MenuCommand {
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
             MenuCommand::TreeCreatedOrder => t!("workspace-tree-created-order"),
-            MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
             MenuCommand::TreeExport(format) => {
                 use crate::app::export::ExportFormat::*;
                 match format {
@@ -659,6 +658,9 @@ impl MenuCommand {
             MenuCommand::Plugin(_) => "",
             MenuCommand::SettingsExternalLocale(_) | MenuCommand::FileIconTheme(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
+            MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
+                .get(i)
+                .map_or("", |&c| crate::layout::drop_folder_label(c)),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::FontTag(tag, _) => FontFilter::Tag(tag).label(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -976,6 +978,7 @@ pub enum MenuTarget {
     #[cfg(not(target_arch = "wasm32"))]
     FontTags(String, Vec<plinth_theme::font_catalog::FontTag>),
     OpenFolderMode,
+    DropFolder,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,
     /// 设置通用页中的「网络代理」。

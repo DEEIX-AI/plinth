@@ -38,8 +38,7 @@ pub(super) mod tab_drag;
 pub(crate) mod tab_names;
 pub(super) mod tool_fold;
 pub(super) mod tree;
-pub(super) mod tree_drag;
-pub(crate) mod tree_drag_fx;
+pub(crate) mod tree_drag;
 pub(super) mod tree_label;
 pub(crate) mod unused_images;
 pub(super) mod watch;
@@ -188,9 +187,8 @@ pub(crate) struct Panels {
     pub name_input: Option<NameInput>,
     /// 从文件管理器等来源拖动文件经过窗口时的放置位置；未在拖动时为 `None`。
     pub(in crate::app) file_hover: Option<DropZone>,
-    pub(in crate::app) file_hover_state: workspace::file_drop::FileHoverState,
-    /// 外部拖入触发移动时收集同一次落点的全部条目，待系统拖放回调结束后合并确认。
-    pub(in crate::app) pending_external_move: Option<workspace::file_drop::PendingExternalMove>,
+    /// 从文件管理器等来源拖入窗口的路径（同时拖动多项时逐条收集）。
+    pub(in crate::app) file_hover_paths: Vec<PathBuf>,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。

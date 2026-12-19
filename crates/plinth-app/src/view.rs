@@ -18,7 +18,7 @@ use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::file_icons::{FileIcon, IconTarget};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
-    App, BackdropLayer, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, TreeDropOp,
+    App, BackdropLayer, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook,
     WORD_HIGHLIGHT_COUNT,
 };
 use crate::field::{FieldView, TextField};
@@ -212,10 +212,11 @@ fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 拖动标签时标出松开后放进的窗格或拆出的那一半，底色同拖入文件的放置目标；拖到另一个窗格的
-/// 标签栏上时画出插入处的竖线。
+/// 拖动标签或从侧栏拖出文件时，标出松开后放进的窗格或拆出的那一半，底色同拖入文件的放置目标；
+/// 拖到窗格的标签栏上时画出插入处的竖线。
 fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     use crate::app::workspace::panes::TabDrop;
+    use crate::app::workspace::tree_drag::TreeEditorDrop;
     match app.panes.drop {
         Some((TabDrop::Into { at: Some(_), .. }, line)) => {
             frame.rect(line, app.palette.accent);
@@ -226,18 +227,17 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         }
         None => {}
     }
-    if let Some((_, area)) = app.tree_dragging().and_then(|d| d.editor_drop) {
-        let area = area.inset(6.0, 6.0);
-        let radius = RADIUS_ISLAND - 4.0;
-        frame.rect_clipped(area, app.palette.drop_target, radius, area);
-        let outline = icons::rounded_outline(
-            area.x + 0.75,
-            area.y + 0.75,
-            (area.w - 1.5).max(0.0),
-            (area.h - 1.5).max(0.0),
-            (radius - 0.75).max(1.0),
-        );
-        frame.stroke(&outline, 1.5, app.palette.accent.alpha(0.55), area);
+    match app.tree_dragging().and_then(|d| d.editor_drop) {
+        Some(TreeEditorDrop::Into {
+            area, line: true, ..
+        }) => {
+            frame.rect(area, app.palette.accent);
+        }
+        Some(TreeEditorDrop::Into { area, .. }) | Some(TreeEditorDrop::Split { area, .. }) => {
+            let area = area.inset(6.0, 6.0);
+            frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
+        }
+        None => {}
     }
 }
 
@@ -1038,356 +1038,55 @@ pub(crate) fn draw_window_frame(app: &App, frame: &mut Frame<'_>) {
     frame.window_frame(radius / zoom, 1.0 / zoom, border, transparent_corners);
 }
 
-/// 将拖放目标目录格式化为紧凑可辨识的相对路径（最多保留末两级目录名）。
-fn drag_target_label(app: &App, dir: &std::path::Path) -> String {
-    if let Some(ws) = app.editor.workspace.as_ref() {
-        if dir == ws.root {
-            return ws.name.clone();
-        }
-        if let Ok(rel) = dir.strip_prefix(&ws.root) {
-            let parts: Vec<String> = rel
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect();
-            if parts.len() <= 2 {
-                return parts.join("/");
-            }
-            return format!("…/{}/{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-        }
-    }
-    plinth_editor::display_name(dir).into_owned()
-}
-
-/// 在指针附近绘制紧凑的拖放动作与目标路径提示药丸（禁放时以错误色边框提示原因）。
-fn draw_drag_action_pill(
-    app: &App,
-    frame: &mut Frame<'_>,
-    anchor: (f32, f32),
-    text: &str,
-    forbidden: bool,
-    muted: bool,
-) {
-    let p = &app.palette;
-    let window = app.layout.window;
-    let size = (app.fonts.ui_small + 0.5).max(11.0);
-    let label = ellipsize(frame, text, size, 240.0);
-    let tw = frame.measure(FontKind::Ui, size, &label);
-    let w = (tw + 18.0).max(52.0);
-    let h = 24.0;
-    let x = anchor.0.clamp(
-        window.x + 6.0,
-        (window.right() - w - 6.0).max(window.x + 6.0),
-    );
-    let y = anchor.1.clamp(
-        window.y + 4.0,
-        (window.bottom() - h - 4.0).max(window.y + 4.0),
-    );
-    let pill = Rect::new(x, y, w, h);
-    let radius = 6.0;
-    frame.shadow(
-        pill,
-        radius,
-        10.0,
-        2.0,
-        p.shadow.alpha(if p.dark { 0.34 } else { 0.14 }),
-        None,
-    );
-    frame.rect_clipped(pill, drag_card_bg(p), radius, window);
-    let border = if forbidden {
-        p.error.alpha(0.75)
-    } else if muted {
-        p.border
-    } else {
-        p.accent.alpha(0.5)
-    };
-    let outline = icons::rounded_outline(
-        pill.x + 0.5,
-        pill.y + 0.5,
-        (pill.w - 1.0).max(0.0),
-        (pill.h - 1.0).max(0.0),
-        (radius - 0.5).max(1.0),
-    );
-    frame.stroke(&outline, 1.0, border, window);
-    let ink = if forbidden {
-        p.error
-    } else if muted {
-        p.text_muted
-    } else {
-        p.text
-    };
-    let tx = pill.x + 9.0;
-    let ty = ui_baseline(app, pill, size);
-    frame.text(FontKind::Ui, size, tx, ty, &label, ink, pill);
-}
-
-/// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色，
-/// 并在指针旁绘制清晰的动作与目标路径提示药丸。
+/// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
+///
+/// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
-    let l = &app.layout;
-    let Some(hover) = app.file_hover() else {
-        return;
-    };
-    let area = match hover {
-        DropZone::Terminal => Some(l.terminal),
-        DropZone::Open(Some(drop)) => app.drop_area(drop.pane, drop.edge),
-        DropZone::EmbedImage | DropZone::InsertLink => Some(l.editor),
-        DropZone::Open(None) | DropZone::NotebookSwitch => Some(Rect::new(
-            l.top_bar.x,
-            l.top_bar.y,
-            l.top_bar.w,
-            l.editor.bottom() - l.top_bar.y,
-        )),
-        DropZone::Tree(..) | DropZone::Locate(_) | DropZone::Forbidden(_) => None,
-    };
-    if let Some(area) = area {
-        let area = area.inset(6.0, 6.0);
-        frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
-    }
-
-    let (mx, my) = app.file_hover_point();
-    let count = app.file_hover_count();
-    let pill = match hover {
-        DropZone::Tree(dir, op) => {
-            let target = drag_target_label(app, dir);
-            let text = match (op, count) {
-                (TreeDropOp::Copy, 1) => t!("workspace-tree-drag-copy-to", target = target),
-                (TreeDropOp::Copy, n) => {
-                    t!(
-                        "workspace-tree-drag-copy-many-to",
-                        count = n,
-                        target = target
-                    )
-                }
-                (TreeDropOp::Move, 1) => t!("workspace-tree-drag-move-to", target = target),
-                (TreeDropOp::Move, n) => {
-                    t!(
-                        "workspace-tree-drag-move-many-to",
-                        count = n,
-                        target = target
-                    )
-                }
+    let area = match app.file_hover() {
+        Some(DropZone::Terminal) => app.layout.terminal,
+        Some(DropZone::Open(Some(drop))) => {
+            let Some(area) = app.drop_area(drop.pane, drop.edge) else {
+                return;
             };
-            Some((text, false, false))
+            area
         }
-        DropZone::Locate(_) => Some((t!("workspace-tree-drag-locate").to_owned(), false, true)),
-        DropZone::Forbidden(reason) => Some((reason.message(), true, false)),
-        DropZone::NotebookSwitch => Some((
-            t!("workspace-tree-drag-open-workspace").to_owned(),
-            false,
-            false,
-        )),
-        _ => None,
+        Some(DropZone::EmbedImage | DropZone::InsertLink | DropZone::Open(None)) => {
+            app.editor_card()
+        }
+        Some(DropZone::Tree(_)) | None => return,
     };
-    if let Some((text, forbidden, muted)) = pill {
-        draw_drag_action_pill(app, frame, (mx + 14.0, my + 16.0), &text, forbidden, muted);
-    }
+    let area = area.inset(6.0, 6.0);
+    frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
 }
 
-/// 绘制拖动文件树条目时跟随鼠标的浮起卡片：在侧栏内拖动期间始终保持半透明、等高的原行预览，
-/// 纵轴 1:1 对准按下时的抓握偏移（不走滞后弹簧）；拖出侧栏到编辑区或终端时收拢为指针右下方
-/// 的紧凑药丸。移入目录、复制、回原位取消或禁放时在卡片旁给出简短动作与目标提示。
-fn draw_tree_drag(app: &mut App, frame: &mut Frame<'_>) {
+/// 绘制拖动文件树条目时跟随鼠标的小卡片，位于鼠标右下方，内容为被拖动条目的图标和名称。
+///
+/// 拖动多项时名称显示为「N 项」，图标取按下的那一项的图标。名称最多占 240 逻辑像素，超出时
+/// 从中间截短；卡片宽度按图标与内边距（逻辑像素）算出。
+fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     let Some(drag) = app.tree_dragging() else {
         return;
     };
-    let count = drag.paths.len();
-    let kind = drag.kind;
-    let raw_name = drag.name.clone();
-    let origin = drag.origin;
-    let grab_y = drag.grab_y;
-    let on_origin = drag.on_origin;
-    let drag_target = drag.target.clone();
-    let forbidden = drag.forbidden.clone();
-    let editor_drop = drag.editor_drop.is_some();
-    let (depth, expanded) = app
-        .editor
-        .workspace
-        .as_ref()
-        .and_then(|ws| {
-            let i = ws.row_of(&drag.from)?;
-            let e = &ws.rows()[i];
-            Some((e.depth, e.expanded))
-        })
-        .unwrap_or((0, false));
-    let depth = depth + app.tree_depth_offset();
-
-    let p = app.palette.clone();
-    let window = app.layout.window;
-    let tree = app.layout.tree;
-    let (mx, my) = app.mouse();
-    let in_sidebar = app.layout.sidebar.contains(mx, my) || app.in_tree_overflow(mx, my);
-    let row_mode = in_sidebar && !editor_drop && !app.layout.terminal.contains(mx, my);
-    let notebook = app.notebook_sidebar();
-    let copy = app.pointer.modifiers.alt_key() && !on_origin;
-
-    let name: String = if notebook && kind == EntryKind::File {
-        app.note_display_name(&raw_name).to_owned()
+    let display = if app.notebook_sidebar() && drag.kind == EntryKind::File {
+        app.note_display_name(&drag.name)
     } else {
-        raw_name.clone()
+        &drag.name
     };
-    let display_base = if count > 1 && !row_mode {
-        t!("workspace-tree-drag-items", count = count)
-    } else {
-        name
+    let name = match drag.paths.len() {
+        1 => ellipsize(frame, display, app.fonts.ui, 240.0),
+        n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let display_text: Cow<'_, str> = if copy && !row_mode {
-        Cow::Owned(t!("workspace-tree-drag-copy", name = display_base.as_str()))
-    } else {
-        Cow::Owned(display_base)
-    };
-
-    let count_badge = (count > 1 && row_mode).then(|| format!("{count}"));
-    let badge_size = (app.fonts.ui_small - 0.5).max(10.0);
-    let badge_reserve = count_badge.as_ref().map_or(0.0, |badge| {
-        (frame.measure(FontKind::Ui, badge_size, badge) + 12.0).max(20.0) + 8.0
-    });
-    let row_h = app.tree_row_height();
-    let pill_icon = !row_mode && (count == 1 || !notebook);
-
-    let target_rect = if row_mode {
-        // 与 `draw_tree_entry` 的行底色完全同形：横向留 8 逻辑像素、上下各留 1。
-        let drift_x = ((mx - origin.0) * 0.16).clamp(-16.0, 16.0);
-        let row_y = (my - grab_y).clamp(
-            window.y + 4.0,
-            (window.bottom() - row_h - 4.0).max(window.y + 4.0),
+    let (card, icon_x, cy) = draw_drag_card(app, frame, name);
+    if drag.kind == EntryKind::Dir {
+        icons::folder(
+            frame,
+            (icon_x, (cy - 6.0).round()),
+            false,
+            app.palette.folder,
+            card,
         );
-        Rect::new(
-            tree.x + 8.0 + drift_x,
-            row_y + 1.0,
-            (tree.w - 16.0).max(48.0),
-            (row_h - 2.0).max(16.0),
-        )
     } else {
-        let icon_space = if pill_icon { 20.0 } else { 0.0 };
-        let compact = ellipsize(frame, &display_text, app.fonts.ui, 220.0);
-        let measured = frame.measure(FontKind::Ui, app.fonts.ui, &compact);
-        let w = (10.0 + icon_space + measured + 12.0).max(56.0);
-        let h = 28.0;
-        let card_x = (mx + 12.0).clamp(
-            window.x + 6.0,
-            (window.right() - w - 6.0).max(window.x + 6.0),
-        );
-        let card_y = (my + 10.0).clamp(
-            window.y + 4.0,
-            (window.bottom() - h - 4.0).max(window.y + 4.0),
-        );
-        Rect::new(card_x, card_y, w, h)
-    };
-
-    let animate = app.motion_on(plinth_config::Motion::Reorder);
-    let card = app
-        .panels
-        .tree
-        .drag_fx
-        .step_card_rect(target_rect, row_mode, animate);
-    let radius = if notebook { 6.0 } else { RADIUS_ROW };
-    let preview_opacity = if row_mode { 0.88 } else { 1.0 };
-    frame.with_opacity(preview_opacity, |frame| {
-        draw_elevated_drag_card(frame, &p, card, radius, 14.0, 4.0, window);
-
-        let (text_x, text_row) = if row_mode {
-            // 还原原行的横坐标体系：行左边 = 卡片左边 - 8。
-            let rx = card.x - 8.0;
-            let row = Rect::new(rx, card.y - 1.0, tree.w, row_h);
-            let cy = icon_center_y(app, row, app.fonts.ui);
-            let open = if expanded { FRAC_PI_2 } else { 0.0 };
-            let columns = app.tree_columns(rx, depth);
-            if kind == EntryKind::Dir {
-                let ink = if notebook { p.text_muted } else { p.text_dim };
-                icons::chevron_turned(
-                    frame,
-                    (columns.disclosure_x, cy),
-                    columns.disclosure_size,
-                    open,
-                    ink,
-                    card,
-                );
-            }
-            if let Some(x) = columns.icon_x {
-                let target = IconTarget::entry(kind, &raw_name, expanded);
-                draw_tree_icon(frame, app, (x, cy), target, card);
-            }
-            (columns.label_x, row)
-        } else {
-            let cy = center(card).1;
-            if pill_icon {
-                if notebook && kind == EntryKind::Dir && !app.file_icons().prefers_icons() {
-                    icons::ui(
-                        frame,
-                        icons::UiIcon::Folder,
-                        (card.x + 17.0, cy),
-                        14.0,
-                        p.folder,
-                        card,
-                    );
-                } else {
-                    let target = IconTarget::entry(kind, &raw_name, false);
-                    draw_tree_icon(frame, app, (card.x + 10.0, cy), target, card);
-                }
-                (card.x + 30.0, card)
-            } else {
-                (card.x + 12.0, card)
-            }
-        };
-
-        let text_max = (card.right() - 10.0 - badge_reserve - text_x).max(0.0);
-        let label = ellipsize(frame, &display_text, app.fonts.ui, text_max);
-        ui_text(frame, app, text_x, text_row, &label, p.text, card);
-
-        if let Some(badge) = count_badge {
-            let tw = frame.measure(FontKind::Ui, badge_size, &badge);
-            let pill_w = (tw + 12.0).max(20.0);
-            let pill_h = 18.0;
-            let pill = Rect::new(
-                card.right() - pill_w - 6.0,
-                card.y + (card.h - pill_h) * 0.5,
-                pill_w,
-                pill_h,
-            );
-            frame.rect_clipped(pill, p.accent, pill_h * 0.5, card);
-            let tx = pill.x + (pill.w - tw) * 0.5;
-            let ty = ui_baseline(app, pill, badge_size);
-            frame.text(
-                FontKind::Ui,
-                badge_size,
-                tx,
-                ty,
-                &badge,
-                p.text_on_accent,
-                card,
-            );
-        }
-    });
-
-    // 在卡片下方展示动作、数量与可辨识目标路径或禁放/取消提示。
-    let action_pill = if let Some(reason) = forbidden {
-        Some((reason.message(), true, false))
-    } else if on_origin {
-        Some((t!("workspace-tree-drag-cancel").to_owned(), false, true))
-    } else if let Some(dir) = drag_target {
-        let target = drag_target_label(app, &dir);
-        let text = match (copy, count) {
-            (true, 1) => t!("workspace-tree-drag-copy-to", target = target),
-            (true, n) => t!(
-                "workspace-tree-drag-copy-many-to",
-                count = n,
-                target = target
-            ),
-            (false, 1) => t!("workspace-tree-drag-move-to", target = target),
-            (false, n) => t!(
-                "workspace-tree-drag-move-many-to",
-                count = n,
-                target = target
-            ),
-        };
-        Some((text, false, false))
-    } else {
-        None
-    };
-    if let Some((text, is_forbidden, muted)) = action_pill {
-        let anchor_x = (mx + 12.0).max(card.x);
-        let anchor_y = card.bottom() + 6.0;
-        draw_drag_action_pill(app, frame, (anchor_x, anchor_y), &text, is_forbidden, muted);
+        draw_file_icon(frame, app, (icon_x + 1.5, cy), &drag.name, card);
     }
 }
 
@@ -1421,7 +1120,7 @@ fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect
     let w = frame.measure(FontKind::Ui, app.fonts.ui, &name) + 40.0;
     let card = Rect::new(
         (x + 14.0).min(window.right() - w - 4.0),
-        y + 10.0,
+        (y + 10.0).min(window.bottom() - TREE_ROW - 4.0),
         w,
         TREE_ROW,
     );

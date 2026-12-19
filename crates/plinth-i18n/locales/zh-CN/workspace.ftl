@@ -50,15 +50,6 @@ workspace-tree-dont-ask = 不再询问
 workspace-tree-move-failed = 无法移动「{ $name }」：{ $error }
 workspace-tree-drag-items = { $count } 项
 workspace-tree-drag-copy = 复制 { $name }
-workspace-tree-drag-move-to = 移动到 { $target }
-workspace-tree-drag-move-many-to = 移动 { $count } 项到 { $target }
-workspace-tree-drag-copy-to = + 复制到 { $target }
-workspace-tree-drag-copy-many-to = + 复制 { $count } 项到 { $target }
-workspace-tree-drag-locate = 在侧栏定位
-workspace-tree-drag-cancel = 松手取消
-workspace-tree-drag-open-workspace = 打开工作区
-workspace-tree-drag-forbidden-self = 无法放入自身子目录
-workspace-tree-drag-forbidden-protected = 不可放入 { $name } 目录
 
 ## 打开目录
 
@@ -511,7 +502,6 @@ workspace-prompt-copied = 已复制 { $count } 个文本文件
 workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
 
 workspace-tree-modified-order = 按修改时间从新到旧
-workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
 workspace-recent-cleared = 已清空最近打开的文件与目录
 workspace-local-history-placeholder = 按时间或内容片段筛选本地版本快照…

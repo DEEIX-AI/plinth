@@ -198,9 +198,7 @@ impl App {
         }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
-        self.disk.solo = !self.notebook_sidebar()
-            && alone
-            && session.as_ref().is_some_and(|s| !s.folders.is_empty());
+        self.disk.solo = alone && session.as_ref().is_some_and(|s| !s.folders.is_empty());
         if !self.disk.solo {
             self.restore_group(session.as_ref());
         }

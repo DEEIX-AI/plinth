@@ -25,6 +25,15 @@ pub(crate) fn open_folder_label(choice: Option<bool>) -> &'static str {
     }
 }
 
+pub(crate) fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
+    use plinth_config::FolderDrop;
+    match choice {
+        FolderDrop::Ask => t!("settings-drop-folder-ask"),
+        FolderDrop::Add => t!("settings-drop-folder-add"),
+        FolderDrop::Open => t!("settings-drop-folder-open"),
+    }
+}
+
 /// 主题与排版页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
 pub const FONT_SIZE_OPTIONS: [f32; 6] = [12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
 /// 主题与排版页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
@@ -295,6 +304,7 @@ pub enum Setting {
     MarkdownShortcuts,
     MarkdownTabEscape,
     OpenFolder,
+    DropFolder,
     WorkspaceImageFolder,
     ImageFolder,
     ImageName,
@@ -1064,6 +1074,7 @@ macro_rules! file_switches {
 file_switches! {
     HotExit => hot_exit, true, t!("settings-hot-exit"), t!("settings-hot-exit-desc");
     ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
+    ConfirmDragAndDrop => confirm_drag_and_drop, true, t!("settings-confirm-drag"), t!("settings-confirm-drag-desc");
     RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
     InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
 }

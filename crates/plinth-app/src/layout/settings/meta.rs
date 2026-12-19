@@ -42,6 +42,7 @@ impl Setting {
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
+            Setting::DropFolder => t!("settings-drop-folder"),
             Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
@@ -276,6 +277,7 @@ impl Setting {
                 Some(t!("settings-markdown-preserve-line-breaks-desc"))
             }
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
+            Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
@@ -673,6 +675,7 @@ impl Setting {
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
+            | Setting::DropFolder
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,

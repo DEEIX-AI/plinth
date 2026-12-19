@@ -85,7 +85,7 @@ impl App {
         } else {
             tree_menu(kind, can_paste)
         };
-        if kind.is_none() && !self.notebook_sidebar() {
+        if kind.is_none() {
             menu.extend(self.folder_items(folder));
         }
         #[cfg(not(target_arch = "wasm32"))]

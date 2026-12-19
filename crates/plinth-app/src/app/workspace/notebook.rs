@@ -168,7 +168,10 @@ impl App {
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
-        self.editor.root().is_some_and(|root| note_in(root, path))
+        self.editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folders().any(|root| note_in(root, path)))
     }
 
     pub(crate) fn tree_depth_offset(&self) -> usize {
@@ -352,21 +355,24 @@ impl App {
         )
     }
 
-    /// 写作侧栏「置顶」分组要列出的条目（目录与文件，均在当前工作区内，路径归一化到根目录）。
+    /// 写作侧栏「置顶」分组要列出的条目（目录与文件，均在当前工作区或其附加目录内，路径归一化到对应根目录）。
     pub(crate) fn sidebar_pinned_items(&self) -> Vec<(PathBuf, bool)> {
-        let Some(root) = self.editor.root() else {
+        let Some(ws) = self.editor.workspace.as_ref() else {
             return Vec::new();
         };
-        let canon_root = plinth_config::files::canonicalize(root).ok();
+        let folders: Vec<(PathBuf, Option<PathBuf>)> = ws
+            .folders()
+            .map(|root| {
+                let canon = plinth_config::files::canonicalize(root).ok();
+                (root.to_path_buf(), canon)
+            })
+            .collect();
         let mut pinned: Vec<(PathBuf, bool)> = Vec::new();
-        for path in self
-            .editor
-            .workspace
-            .as_ref()
-            .map(plinth_editor::Workspace::pinned_notes)
-            .unwrap_or_default()
-        {
-            if let Some(norm) = normalize_library_entry(root, canon_root.as_deref(), &path)
+        for path in ws.pinned_notes() {
+            let norm = folders
+                .iter()
+                .find_map(|(root, canon)| normalize_library_entry(root, canon.as_deref(), &path));
+            if let Some(norm) = norm
                 && !pinned.iter().any(|(existing, _)| existing == &norm)
                 && let Ok(meta) = plinth_backend::fs::metadata(&norm)
             {
@@ -393,8 +399,8 @@ impl App {
     }
 
     /// 打开侧栏快捷行（置顶 / 最近）对应的笔记；双击在独立窗口中打开。
-    fn open_sidebar_note(&mut self, path: PathBuf) {
-        if self.click_count(self.pointer.mouse.0, self.pointer.mouse.1) == 2 {
+    pub(in crate::app) fn open_sidebar_note(&mut self, path: PathBuf, keep: bool) {
+        if keep {
             self.link
                 .shared
                 .request(crate::plinth::Request::OpenStandaloneFile(path));
@@ -471,21 +477,17 @@ impl App {
     }
 
     pub(crate) fn sync_flat_notes(&mut self) {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let Some(ws) = self.editor.workspace.as_ref() else {
             return;
         };
+        let folders: Vec<PathBuf> = ws.folders().map(Path::to_path_buf).collect();
         let show_hidden = self.config.files_show_hidden == Some(true);
         let reverse = self.panels.sidebar.reverse_name_order;
-        let pinned_notes = self
-            .editor
-            .workspace
-            .as_ref()
-            .map(plinth_editor::Workspace::pinned_notes)
-            .unwrap_or_default();
+        let pinned_notes = ws.pinned_notes();
         self.panels
             .sidebar
             .flat_notes
-            .sync(&root, show_hidden, reverse, &pinned_notes);
+            .sync(&folders, show_hidden, reverse, &pinned_notes);
     }
 
     pub(in crate::app) fn invalidate_flat_notes(&mut self) {
@@ -659,20 +661,10 @@ impl App {
                 else {
                     return;
                 };
-                if self.click_count(self.pointer.mouse.0, self.pointer.mouse.1) == 2 {
-                    self.link
-                        .shared
-                        .request(crate::plinth::Request::OpenStandaloneFile(path));
-                } else {
-                    let already_active = self.editor.active().and_then(|d| d.path.as_deref())
-                        == Some(path.as_path());
-                    if already_active {
-                        self.focus = Focus::Tree;
-                    } else {
-                        self.open_path(&path);
-                        self.focus = Focus::Editor;
-                    }
-                }
+                let (x, y) = self.pointer.mouse;
+                let keep = self.click_count(x, y) == 2;
+                self.panels.tree.drag =
+                    Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
             }
             SidebarTarget::TreeMenu => {
                 let menu = self.panels.sidebar.navigation.tree_menu;
@@ -707,7 +699,10 @@ impl App {
                     return;
                 };
                 if !is_dir {
-                    self.open_sidebar_note(path);
+                    let (x, y) = self.pointer.mouse;
+                    let keep = self.click_count(x, y) == 2;
+                    self.panels.tree.drag =
+                        Some(super::tree_drag::TreeDrag::from_note(path, (x, y), keep));
                     return;
                 }
                 if self.click_count(self.pointer.mouse.0, self.pointer.mouse.1) == 2 {
@@ -753,24 +748,6 @@ impl App {
                 self.request_redraw();
             }
         }
-    }
-
-    pub(crate) fn apply_manual_reorder(&mut self, dir: &Path, names: Vec<String>) {
-        self.panels
-            .sidebar
-            .manual_orders
-            .insert(dir.to_path_buf(), names.clone());
-        self.panels.sidebar.manual_sort = true;
-        self.panels.sidebar.sort_by_modified = false;
-        self.panels.sidebar.sort_by_created = false;
-        let notebook = self.notebook_sidebar();
-        if let Some(ws) = &mut self.editor.workspace {
-            ws.set_dir_manual_order(dir.to_path_buf(), names);
-            ws.set_manual_sort(notebook);
-        }
-        self.remember_session();
-        self.relayout();
-        self.request_redraw();
     }
 
     pub(super) fn note_edit_saved(&mut self, id: DocumentId, edited: bool) {

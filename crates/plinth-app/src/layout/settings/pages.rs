@@ -423,6 +423,7 @@ impl SettingsPage {
                         Setting::StartupBehavior,
                         Setting::DefaultFileLocation,
                         Setting::OpenFolder,
+                        Setting::DropFolder,
                         Setting::FileSwitch(FileSwitch::RememberRecentFiles),
                         Setting::ClearRecentFiles,
                     ],
@@ -450,6 +451,7 @@ impl SettingsPage {
                     t!("settings-section-workspace-safety"),
                     vec![
                         Setting::ConfirmDelete,
+                        Setting::FileSwitch(FileSwitch::ConfirmDragAndDrop),
                         Setting::TrashDestination,
                         Setting::AutoUpdateLinksOnRename,
                     ],

@@ -448,6 +448,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.pointer.cursor_icon_dirty = true;
                     let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
                     self.auto_save(&ids);
+                    self.hand_tree_drag_out();
                     self.drop_drags();
                 }
 
@@ -545,7 +546,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::HoveredFile(path) if !self.settings.standalone => self.hover_file(&path),
             WindowEvent::HoveredFileCancelled if !self.settings.standalone => {
-                self.cancel_file_hover();
+                self.end_file_hover();
             }
             WindowEvent::DroppedFile(path) if !self.settings.standalone => self.drop_file(&path),
             _ => {}
@@ -625,8 +626,6 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::RemoveTheme(index, expected) => self.remove_custom_theme(index, &expected),
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
-            UserEvent::ExternalMoveAsk => self.flush_pending_external_move(),
-            UserEvent::MoveCanceled(restore) => self.cancel_move_restore(restore),
             UserEvent::FolderDropped(path, into, add, remember) => {
                 self.folder_drop_chosen(&path, into, add, remember);
             }
