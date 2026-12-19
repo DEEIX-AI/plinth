@@ -783,5 +783,31 @@ fn click_with_drag_wobble_right_of_folded_inline_code_keeps_caret_visible() {
         "zero-width hidden closing syntax drag must collapse to a point caret"
     );
 
+    // 3. 折叠态直接点击末字 `e` 右半侧（x - 1.0）：仍落到闭合 ` 外侧，回车不劈开反引号。
+    put_caret(&mut app, "信息/", false);
+    settle(&mut app);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(done_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(x - 1.0, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "selection must stay empty when clicking right edge of folded pill"
+    );
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`|\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n  - |\n"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

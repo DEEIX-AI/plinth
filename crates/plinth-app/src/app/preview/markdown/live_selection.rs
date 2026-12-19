@@ -164,7 +164,7 @@ impl App {
             return;
         };
         let source = if count == 1 && !tail && clicked_cell.is_none() {
-            self.snap_trailing_inline_click(x, source)
+            self.snap_trailing_inline_click(source)
         } else {
             source
         };
@@ -363,7 +363,7 @@ impl App {
             return;
         };
         let source = if drag.unit == SelectionUnit::Character {
-            self.snap_trailing_inline_click(x, source)
+            self.snap_trailing_inline_click(source)
         } else {
             source
         };
@@ -449,9 +449,9 @@ impl App {
         ))
     }
 
-    /// 单击落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）右侧空白处时，
+    /// 单击或拖选落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）末字右半侧或右侧空白时，
     /// 将落点修正到闭合符号之外；若闭合符号已展开可见（占正向宽度），保持原落点不动。
-    fn snap_trailing_inline_click(&self, x: f32, source: usize) -> usize {
+    fn snap_trailing_inline_click(&self, source: usize) -> usize {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return source;
         };
@@ -477,10 +477,6 @@ impl App {
         let Some((caret_x, caret_y, _)) = laid.caret_point(source) else {
             return source;
         };
-        let click_x = x - laid.left();
-        if click_x <= caret_x + 1.0 {
-            return source;
-        }
         if let Some((end_x, end_y, _)) = laid.caret_point(target)
             && ((end_x - caret_x).abs() > 0.5 || (end_y - caret_y).abs() > 0.5)
         {
