@@ -111,8 +111,9 @@ impl Before {
                 break;
             }
             match (old[j].1.preview_split(), new[i].1.preview_split()) {
-                (None, Some((first, top))) => inner.push((i, first, -top)),
-                (Some((first, top)), None) => {
+                // 预览位于上方时不会平移，也不能用预览上沿裁掉下方的源码。
+                (None, Some((first, top))) if top > 0.0 => inner.push((i, first, -top)),
+                (Some((first, top)), None) if top > 0.0 => {
                     leaving.push(Leaving {
                         block: i,
                         old: Arc::clone(&old[j].1),

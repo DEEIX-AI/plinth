@@ -353,6 +353,7 @@ impl App {
         self.preview.markdown.scroll_to(y);
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
             self.preview.markdown.code_hover = None;
+            self.preview.markdown.source_hover = None;
             self.preview.markdown.image_hover = None;
             self.preview.markdown.link_hover = None;
             self.preview.markdown.table_hover = None;

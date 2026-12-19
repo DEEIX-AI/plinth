@@ -277,6 +277,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
                 .as_ref()
                 .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
             base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
+            source_drawer: None,
         };
         let (_, need) = Laid::build(
             input,
@@ -350,6 +351,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
                 .as_ref()
                 .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
             base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
+            source_drawer: None,
         };
         let (laid, _) = Laid::build(
             input,

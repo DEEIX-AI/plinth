@@ -169,6 +169,12 @@ impl App {
             return;
         }
         let text = self.clipboard_text();
+        if self.caret_in_source_drawer()
+            && let Some(content) = text.as_ref().filter(|s| !s.is_empty())
+        {
+            self.run(Command::Paste(content.clone()));
+            return;
+        }
         let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
             && self.clipboard.has_markdown_source();
         let html_table_tsv = (!raw_markdown)

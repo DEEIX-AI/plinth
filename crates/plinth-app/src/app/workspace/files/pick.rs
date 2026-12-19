@@ -38,7 +38,6 @@ impl App {
             | Pick::OpenFolder
             | Pick::AddFolder
             | Pick::InsertImage(_)
-            | Pick::ReplaceImage(..)
             | Pick::AttachFile(_) => None,
         };
 
@@ -81,9 +80,6 @@ impl App {
                 if self.markdown_live() {
                     self.finish_live_edit();
                 }
-            }
-            Pick::ReplaceImage(id, expected_rev, start, end) => {
-                self.replace_picked_image(id, expected_rev, start, end, &path);
             }
             Pick::SaveAs(id) => {
                 let saved = self.save_document(id, Some(path));

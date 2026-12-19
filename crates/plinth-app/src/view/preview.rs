@@ -9,7 +9,7 @@
 
 pub(in crate::view) mod base;
 pub(in crate::view) mod json;
-pub(crate) mod markdown;
+pub(in crate::view) mod markdown;
 pub(in crate::view) mod pdf;
 pub(crate) mod table;
 

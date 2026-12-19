@@ -373,13 +373,9 @@ impl App {
         {
             return Target::Gutter;
         }
-        // 图片悬停操作浮条优先于调整把手和正文。
-        if let Some((image, action)) = self.image_action_at(x, y) {
-            return Target::ImageAction(image, action);
-        }
-        // 图片的把手优先于图片上的链接。
-        if self.image_handle_at(x, y).is_some() {
-            return Target::ImageHandle;
+        // 悬停或已展开顶部源码抽屉的右上角按钮优先于调整把手、表格边缘热区和正文。
+        if let Some(btn) = self.source_button_at(x, y) {
+            return Target::SourceButton(btn.button);
         }
         // 表格边缘按钮与 `+` 插入热区优先于表格列分隔线拖拽。
         if let Some(link) = self.markdown_link_at(x, y)
@@ -703,15 +699,10 @@ pub(super) enum Target {
     /// Markdown 预览中可以选择文字的区域；参数为鼠标下的链接（可编辑的预览中单击链接放置
     /// 光标，不打开它）。
     MarkdownText(Option<usize>),
-    /// 可编辑的预览中图片的把手。
-    ImageHandle,
+    /// 顶部源码抽屉或悬停目标右上角的快捷按钮。
+    SourceButton(crate::app::hits::SourceButtonKind),
     /// Markdown 表格列的右边界分隔线（块序号，列序号）。
     TableColResize(usize, usize),
-    /// Markdown 预览中悬停图片的操作按钮。
-    ImageAction(
-        crate::app::preview::markdown::resize::ImageAt,
-        crate::app::preview::markdown::resize::ImageAction,
-    ),
     /// Markdown 预览中的图片主体。
     MarkdownImage(crate::app::preview::markdown::resize::ImageAt),
     /// 可编辑的预览中左侧块级手柄，参数为本帧 `blocks.hits` 下标。

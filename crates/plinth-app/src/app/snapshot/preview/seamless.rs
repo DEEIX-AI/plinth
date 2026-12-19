@@ -1,10 +1,8 @@
 //! 无语法标记（纯净写作）模式的端到端应用层快照测试。
 
 use super::*;
-use crate::app::input::keyboard::KeyPress;
 use crate::keymap::Action;
-use winit::event::ElementState;
-use winit::keyboard::{Key, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+use winit::keyboard::NamedKey;
 
 fn click_raw(app: &mut App, raw_byte: usize) {
     let area = app.preview.markdown.area;
@@ -17,18 +15,6 @@ fn click_raw(app: &mut App, raw_byte: usize) {
     let origin_y = area.y - scroll;
     super::click(app, (left + cx + 1.0, origin_y + cy + ch / 2.0));
 }
-fn named_key(app: &mut App, key: NamedKey) {
-    let press = KeyPress {
-        state: ElementState::Pressed,
-        logical_key: Key::Named(key),
-        physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-        location: KeyLocation::Standard,
-        text: None,
-        repeat: false,
-    };
-    app.on_key_press(&press, "", None);
-}
-
 #[test]
 fn toggle_hide_syntax_hides_markers_and_preserves_lossless_markdown() {
     let source = "# 标题\n\n正文有 **粗体** 和 [官网](https://example.com)。\n";

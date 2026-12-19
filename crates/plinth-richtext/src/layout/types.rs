@@ -229,6 +229,8 @@ pub struct LayoutInput<'a> {
     pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
     /// Revision for embedded Base data (`0` when absent).
     pub base_embeds_rev: u64,
+    /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型）；为空时无抽屉展开。
+    pub source_drawer: Option<(std::ops::Range<usize>, plinth_typeset::SourceBlockKind)>,
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -366,6 +368,8 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         text: String::new(),
         chars: 0,
         raw: None,
+        drawer: None,
+        in_property_panel: false,
         cell: None,
         preedit: false,
         line_numbers: key.numbers,
@@ -418,6 +422,8 @@ pub(super) fn build_cx<'a, 'f>(
         text: String::new(),
         chars: 0,
         raw: None,
+        drawer: None,
+        in_property_panel: false,
         cell: None,
         preedit: false,
         line_numbers: key.numbers,

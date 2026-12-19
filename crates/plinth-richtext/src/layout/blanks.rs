@@ -20,6 +20,7 @@ pub(super) enum GapOwner {
 struct BlankGap {
     top: f32,
     row: f32,
+    indent_x: f32,
     offsets: Range<usize>,
     /// 各空行在换行符之前已有的水平空白字节数（用于支持空行上键入空格）。
     row_cols: Vec<usize>,
@@ -34,6 +35,7 @@ impl BlankGap {
         rope: Option<&ropey::Rope>,
         top: f32,
         height: f32,
+        indent_x: f32,
         owner: GapOwner,
     ) -> Self {
         let count = offsets.len() - 1;
@@ -57,6 +59,7 @@ impl BlankGap {
         Self {
             top,
             row,
+            indent_x,
             offsets,
             row_cols,
             owner,
@@ -65,6 +68,17 @@ impl BlankGap {
 
     fn bottom(&self) -> f32 {
         self.top + self.row * (self.offsets.len() - 1) as f32
+    }
+
+    /// 列表内单空行（例如空项退格剥离 `- ` 后）对齐到列表内容列；
+    /// 退出列表形成的上下分隔多空行或普通顶层空行回到正文最左列。
+    fn row_indent_x(&self) -> f32 {
+        let count = self.offsets.len().saturating_sub(1);
+        if matches!(self.owner, GapOwner::InBlock(_)) && count == 1 {
+            self.indent_x
+        } else {
+            0.0
+        }
     }
 }
 
@@ -102,14 +116,16 @@ impl BlankGaps {
         rope: Option<&ropey::Rope>,
         top: f32,
         height: f32,
+        indent_x: f32,
         owner: GapOwner,
     ) {
         let all = match owner {
             GapOwner::InBlock(_) => &*self.in_offsets,
             GapOwner::BeforeBlock(_) | GapOwner::Trailing => &*self.offsets,
         };
-        self.gaps
-            .push(BlankGap::new(offsets, all, rope, top, height, owner));
+        self.gaps.push(BlankGap::new(
+            offsets, all, rope, top, height, indent_x, owner,
+        ));
     }
 
     /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
@@ -193,8 +209,9 @@ impl BlankGaps {
         let slice = self.slice_for(gap);
         let start = *slice[..slice.len().saturating_sub(1)].get(row)?;
         let max_col = gap.row_cols.get(row).copied().unwrap_or(0);
-        let col = if max_col > 0 && x > 0.0 {
-            ((x / self.space_width).round() as usize).min(max_col)
+        let rel_x = x - gap.row_indent_x();
+        let col = if max_col > 0 && rel_x > 0.0 {
+            ((rel_x / self.space_width).round() as usize).min(max_col)
         } else {
             0
         };
@@ -217,7 +234,7 @@ impl BlankGaps {
         let col = source
             .saturating_sub(starts[row])
             .min(gap.row_cols.get(row).copied().unwrap_or(0));
-        let x = col as f32 * self.space_width;
+        let x = gap.row_indent_x() + col as f32 * self.space_width;
         let slot_top = gap.top + row as f32 * gap.row;
         let (_, body_height) = line_box(0.0, base);
         // 空行光标与正文光标保持一致高度；在整段空行槽内居中并留出上下 1px 间隙，
@@ -275,11 +292,12 @@ impl BlankGaps {
                 let a = from.saturating_sub(row_start).min(cols);
                 let b = to.saturating_sub(row_start).min(cols);
                 let continues = to > text_end;
-                let x0 = a as f32 * self.space_width;
+                let indent = gap.row_indent_x();
+                let x0 = indent + a as f32 * self.space_width;
                 let x1 = if continues {
                     width
                 } else {
-                    b as f32 * self.space_width
+                    indent + b as f32 * self.space_width
                 };
                 if x1 <= x0 {
                     continue;
@@ -370,7 +388,7 @@ mod tests {
         let offsets: Arc<[usize]> = Arc::from([10_usize, 11, 12]);
         let mut gaps = BlankGaps::new(offsets, Arc::from([]), 8.0);
         // 两行空行总高 36px（每行 18px < body_height 24px），以前会导致两行光标被夹到同侧并锁死。
-        gaps.push(0..3, None, 100.0, 36.0, GapOwner::BeforeBlock(1));
+        gaps.push(0..3, None, 100.0, 36.0, 0.0, GapOwner::BeforeBlock(1));
         let pad = 24.0;
         let (_, y0, h0) = gaps.point(10, 16.0, pad).unwrap();
         let (_, y1, h1) = gaps.point(11, 16.0, pad).unwrap();
@@ -389,5 +407,32 @@ mod tests {
         assert!((down_from_0 - (pad + 127.0)).abs() < 0.01);
         let up_from_1 = gaps.limit_step(c1, c1 - 24.0, pad);
         assert!((up_from_1 - (pad + 109.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn full_height_blank_rows_align_single_list_blank_and_outdent_split_gap() {
+        let row_h = plinth_typeset::blank_row_height_with(16.0, 1.65, 0.8);
+        let (_, body_h) = line_box(0.0, 16.0);
+        assert!(row_h >= body_h + 2.0, "row_h={row_h}, body_h={body_h}");
+
+        // 列表内单空行（如 `- |` 退格删 `- ` 后）：满高度且对齐内容列 `indent_x`。
+        let mut single = BlankGaps::new(Arc::from([]), Arc::from([10_usize, 11]), 8.0);
+        single.push(0..2, None, 40.0, row_h, 24.0, GapOwner::InBlock(0));
+        let (x, _, h) = single.point(10, 16.0, 20.0).unwrap();
+        assert!((x - 24.0).abs() < 0.01, "expected indent_x=24.0, got {x}");
+        assert!(
+            (h - body_h).abs() < 0.01,
+            "expected full body_h={body_h}, got {h}"
+        );
+
+        // 列表中间退出产生的 3 行空行：每行满高度且光标回到最左正文列 `0.0`。
+        let mut split = BlankGaps::new(Arc::from([]), Arc::from([10_usize, 11, 12, 13]), 8.0);
+        split.push(0..4, None, 40.0, 3.0 * row_h, 24.0, GapOwner::InBlock(0));
+        let (x_mid, _, h_mid) = split.point(11, 16.0, 20.0).unwrap();
+        assert!(x_mid.abs() < 0.01, "expected x=0.0, got {x_mid}");
+        assert!(
+            (h_mid - body_h).abs() < 0.01,
+            "expected full body_h={body_h}, got {h_mid}"
+        );
     }
 }

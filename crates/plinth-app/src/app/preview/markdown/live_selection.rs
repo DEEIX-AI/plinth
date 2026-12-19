@@ -120,6 +120,31 @@ impl App {
                     let preview = &self.preview.markdown;
                     y >= preview.drawn.screen_y(layout.body_bottom())
                 });
+        if count == 1
+            && !shift
+            && !tail
+            && clicked_cell.is_none()
+            && self.hits.markdown_source_targets.iter().any(|t| {
+                !t.drawer_open
+                    && matches!(
+                        t.kind,
+                        plinth_typeset::SourceBlockKind::Math
+                            | plinth_typeset::SourceBlockKind::Mermaid
+                            | plinth_typeset::SourceBlockKind::Image
+                            | plinth_typeset::SourceBlockKind::Base
+                            | plinth_typeset::SourceBlockKind::Html
+                    )
+                    && t.rect.contains(x, y)
+            })
+        {
+            if let Some(doc) = self.editor.active_mut()
+                && !doc.selection.is_empty()
+            {
+                doc.selection = Selection::point(doc.selection.head);
+            }
+            self.focus = crate::app::Focus::Editor;
+            return;
+        }
         let mut source = if tail {
             self.editor
                 .active()
@@ -162,6 +187,11 @@ impl App {
         let Some(source) = source else {
             self.start_live_editing();
             return;
+        };
+        let source = if count == 1 && !tail && clicked_cell.is_none() {
+            self.snap_trailing_inline_click(source)
+        } else {
+            source
         };
         let slop = self.repeat_slop();
         let source = if let Some(doc) = self.editor.active() {
@@ -357,12 +387,22 @@ impl App {
         let Some(source) = self.preview.markdown.source_at(x, y) else {
             return;
         };
+        let source = if drag.unit == SelectionUnit::Character {
+            self.snap_trailing_inline_click(source)
+        } else {
+            source
+        };
         let Some(target) = self.selection_target(source, drag.unit) else {
             return;
         };
         let upstream = drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
 
         let next = drag.extend_to(target);
+        let next = if drag.unit == SelectionUnit::Character && !next.is_empty() {
+            self.collapse_hidden_trailing_syntax_drag(drag.origin, next)
+        } else {
+            next
+        };
         if !next.is_empty() {
             self.preview.markdown.session.live.clear_virtual_tail();
         }
@@ -408,6 +448,9 @@ impl App {
 
     /// 编辑和复制时补齐隐藏的语法。已展开的标记可以按实际选区单独编辑。
     pub(in crate::app) fn markdown_operation_range(&self) -> Option<std::ops::Range<usize>> {
+        if self.caret_in_source_drawer() {
+            return None;
+        }
         let doc = self.editor.active()?;
         let selection = doc.selection;
         if !self.markdown_live() || selection.is_empty() || doc.has_cursors() {
@@ -432,6 +475,51 @@ impl App {
             fresh,
             revealed_at,
         ))
+    }
+
+    /// 单击或拖选落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）末字右半侧或右侧空白时，
+    /// 将落点修正到闭合符号之外；若闭合符号已展开可见（占正向宽度），保持原落点不动。
+    fn snap_trailing_inline_click(&self, source: usize) -> usize {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            return source;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return source;
+        };
+        plinth_richtext::snap_folded_trailing_syntax(
+            rope,
+            laid,
+            source,
+            self.markdown_parse_options(),
+        )
+    }
+
+    /// 拖选范围若恰好只覆盖了折叠不可见（零宽）的行尾闭合语法定界符（如右反引号），
+    /// 收敛回 `origin`，避免产生「光标消失且无高亮」的不可见选区并在回车时误删定界符。
+    fn collapse_hidden_trailing_syntax_drag(
+        &self,
+        origin: Selection,
+        next: Selection,
+    ) -> Selection {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            return next;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return next;
+        };
+        let chars = rope.len_chars();
+        let from_byte = rope.char_to_byte(next.from().min(chars));
+        let to_byte = rope.char_to_byte(next.to().min(chars));
+        if plinth_richtext::is_folded_trailing_syntax_range(
+            rope,
+            laid,
+            from_byte,
+            to_byte,
+            self.markdown_parse_options(),
+        ) {
+            return origin;
+        }
+        next
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。

@@ -197,10 +197,11 @@ fn live_fenced_code_block_preserves_line_numbers_and_divider() {
                         text,
                         span: Some(_),
                         ..
-                    } if text.contains("```rust") => Some(*x),
+                    } if text.as_ref() == "```" => Some(*x),
                     _ => None,
                 })
                 .unwrap();
+            assert!(live_at_fence.text().contains("```rust"));
             assert!((fence_x - preview_code_x).abs() < 0.01);
 
             let numbers: Vec<&str> = live_at_fence
@@ -361,9 +362,23 @@ fn focused_code_keeps_content_position_and_copy_without_container_indent() {
                     }
                 }
                 assert_eq!(spans.len(), 2, "{source}");
-                spans
+                (laid.height, spans)
             };
-            assert_eq!(snapshot(None), snapshot(Some(&raw)), "{source}");
+            let (uh, unfocused) = snapshot(None);
+            let (fh, focused) = snapshot(Some(&raw));
+            assert!(
+                (fh - uh).abs() < 0.01,
+                "code card height must stay unchanged on focus: {uh} vs {fh} ({source})"
+            );
+            assert_eq!(unfocused.len(), focused.len(), "{source}");
+            for ((ux, uy, uc), (fx, fy, fc)) in unfocused.into_iter().zip(focused) {
+                assert_eq!(ux, fx, "{source}");
+                assert_eq!(uc, fc, "{source}");
+                assert!(
+                    (fy - uy).abs() < 0.01,
+                    "focused code body must stay zero-shift: {uy} vs {fy} ({source})"
+                );
+            }
         });
     }
 }
@@ -388,48 +403,199 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
         );
         crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
             cx.line_numbers = true;
-            for active in [None, Some(&raw)] {
-                let laid = cx.layout_block_with_options(
-                    &parsed.blocks[0],
-                    220.0,
-                    env,
-                    active,
-                    BlockLayoutOptions {
-                        code_toolbar: true,
-                        ..Default::default()
-                    },
-                );
-                let toolbar = laid
+            // Unfocused: static top-right language label is emitted inside the code card.
+            let unfocused = cx.layout_block_with_options(
+                &parsed.blocks[0],
+                220.0,
+                env,
+                None,
+                BlockLayoutOptions {
+                    code_toolbar: true,
+                    ..Default::default()
+                },
+            );
+            let expected_lang = if source.contains("```txt") {
+                "txt"
+            } else {
+                "html"
+            };
+            assert!(
+                unfocused
                     .items
                     .iter()
-                    .find_map(|item| match item {
-                        Item::Code { rect, .. } => Some(code_copy_button(*rect)),
-                        _ => None,
-                    })
-                    .unwrap();
-                let first = laid
+                    .any(|item| matches!(item, Item::Text { text, span: None, .. } if &**text == expected_lang)),
+                "expected static top-right label {expected_lang}"
+            );
+            // Focused: both opening and closing fence lines are shown and static label is omitted.
+            let focused = cx.layout_block_with_options(
+                &parsed.blocks[0],
+                220.0,
+                env,
+                Some(&raw),
+                BlockLayoutOptions {
+                    code_toolbar: true,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                focused.text().contains(&format!("```{expected_lang}")),
+                "expected opening fence in focused code card: {}",
+                focused.text()
+            );
+            assert!(
+                !focused
                     .items
                     .iter()
-                    .filter_map(|item| match item {
-                        Item::Text { baseline, size, .. } if *baseline >= toolbar.y => {
-                            Some(baseline - size)
-                        }
-                        _ => None,
-                    })
-                    .min_by(f32::total_cmp)
-                    .unwrap();
-                assert!(first >= toolbar.bottom(), "{first} vs {}", toolbar.bottom());
-                if source.starts_with('>') {
-                    let expected = if source.starts_with("> >") {
-                        "> color"
-                    } else {
-                        r#"<span style="color:red">正文</span>"#
-                    };
-                    assert_eq!(laid.text().trim(), expected);
-                }
-            }
+                    .any(|item| matches!(item, Item::Text { text, span: None, .. } if &**text == expected_lang)),
+                "static label should be hidden while focused"
+            );
         });
     }
+}
+
+#[test]
+fn inline_code_capsule_coalesces_revealed_backticks_into_one_fill() {
+    let source = "前 `alpha` 后";
+    let parsed = plinth_markdown::parse(source);
+    let caret = source.find("alpha").unwrap();
+    let raw = Raw::new(
+        source.into(),
+        0..source.len(),
+        source.len(),
+        caret,
+        true,
+        None,
+    );
+    crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let closed = cx.layout_block(&parsed.blocks[0], 400.0, env, None);
+        let opened = cx.layout_block(&parsed.blocks[0], 400.0, env, Some(&raw));
+        let bg = cx.colors.code_inline;
+        let closed_fills: Vec<Rect> = closed
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fill { rect, color, .. } if *color == bg => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let opened_fills: Vec<Rect> = opened
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fill { rect, color, .. } if *color == bg => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let text_x = |laid: &LaidBlock, needle: &str| {
+            laid.items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Text { x, text, .. } if text.as_ref() == needle => Some(*x),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing text {needle:?} in {:?}", laid.text()))
+        };
+        assert!(
+            (text_x(&opened, "alpha") - text_x(&closed, "alpha")).abs() < 0.01,
+            "inner inline code text must stay zero-shift"
+        );
+        assert!(
+            (text_x(&opened, " 后") - text_x(&closed, " 后")).abs() < 0.01,
+            "trailing prose must stay zero-shift"
+        );
+        assert_eq!(closed_fills.len(), 1);
+        assert_eq!(
+            opened_fills.len(),
+            1,
+            "revealed backticks must share one capsule"
+        );
+        assert!(
+            opened_fills[0].x < closed_fills[0].x,
+            "capsule must expand outward to the left: {:?} vs {:?}",
+            opened_fills[0],
+            closed_fills[0]
+        );
+        assert!(
+            opened_fills[0].right() > closed_fills[0].right(),
+            "capsule must expand outward to the right: {:?} vs {:?}",
+            opened_fills[0],
+            closed_fills[0]
+        );
+        assert!(opened.text().contains("`alpha`"));
+    });
+}
+
+#[test]
+fn adjacent_distinct_inline_code_runs_keep_separate_capsules() {
+    let source = "**`a`**`b`";
+    let parsed = plinth_markdown::parse(source);
+    crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&parsed.blocks[0], 400.0, env, None);
+        let bg = cx.colors.code_inline;
+        let fills: Vec<Rect> = laid
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Fill { rect, color, .. } if *color == bg => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            fills.len(),
+            2,
+            "distinct adjacent code spans must not merge: {fills:?}"
+        );
+    });
+}
+
+#[test]
+fn wrapped_fenced_code_first_line_clears_static_language_label() {
+    let source =
+        "```rust\nlet very_long_identifier_line = \"alpha beta gamma delta epsilon zeta\";\n```\n";
+    let parsed = plinth_markdown::parse(source);
+    crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block_with_options(
+            &parsed.blocks[0],
+            260.0,
+            env,
+            None,
+            BlockLayoutOptions {
+                code_toolbar: true,
+                code_word_wrap: true,
+                ..Default::default()
+            },
+        );
+        let (_, label_baseline) = laid
+            .items
+            .iter()
+            .find_map(|it| match it {
+                Item::Text {
+                    x,
+                    baseline,
+                    text,
+                    span: None,
+                    ..
+                } if text.as_ref() == "rust" => Some((*x, *baseline)),
+                _ => None,
+            })
+            .expect("static language label must be emitted");
+        let first_code_baseline = laid
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Text {
+                    baseline,
+                    span: Some(_),
+                    ..
+                } => Some(*baseline),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            label_baseline < first_code_baseline - 8.0,
+            "static label ({label_baseline}) must sit in top fence slot above first code line ({first_code_baseline})"
+        );
+    });
 }
 
 #[test]

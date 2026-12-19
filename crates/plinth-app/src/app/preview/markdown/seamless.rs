@@ -168,6 +168,9 @@ impl App {
 
     /// 隐藏语法开关变化后清理瞬态、作废排版缓存，并在启用时把光标落定到可见位置。
     pub(in crate::app) fn on_markdown_hide_syntax_changed(&mut self) {
+        if self.markdown_hide_syntax() {
+            self.close_source_drawer();
+        }
         self.preview.markdown.seamless.clear();
         self.preview.markdown.link_hover = None;
         self.preview.markdown.link_popover = None;
@@ -490,7 +493,6 @@ impl App {
         self.parse_markdown_inline();
         let extend = self.pointer.modifiers.shift_key();
         let body_start = self.property_body_start().unwrap_or(0);
-        let leaf = self.live_leaf();
         let opts = self.markdown_parse_options();
         let target = {
             let Some(doc) = self.editor.active() else {
@@ -499,17 +501,12 @@ impl App {
             if !doc.extra_selections().is_empty() {
                 return false;
             }
-            let Some(rope) = doc.text().rope() else {
+            let Some(bridge) = self.live_source() else {
                 return false;
             };
-            let preview = &self.preview.markdown;
-            let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
             plan_horizontal_move(
-                rope,
-                preview.session.parsed.as_deref(),
-                preview.session.layout.as_ref(),
-                fresh,
-                leaf.as_ref(),
+                &bridge,
+                self.preview.markdown.session.layout.as_ref(),
                 doc.selection,
                 right,
                 extend,
@@ -542,7 +539,6 @@ impl App {
         }
         self.parse_markdown_inline();
         let body_start = self.property_body_start().unwrap_or(0);
-        let leaf = self.live_leaf();
         let opts = self.markdown_parse_options();
         let (doc_id, doc_rev, current_sel, settled) = {
             let Some(doc) = self.editor.active() else {
@@ -551,17 +547,12 @@ impl App {
             if !doc.extra_selections().is_empty() {
                 return true;
             }
-            let Some(rope) = doc.text().rope() else {
+            let Some(bridge) = self.live_source() else {
                 return true;
             };
-            let preview = &self.preview.markdown;
-            let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
             let settled = plan_settle_caret(
-                rope,
-                preview.session.parsed.as_deref(),
-                preview.session.layout.as_ref(),
-                fresh,
-                leaf.as_ref(),
+                &bridge,
+                self.preview.markdown.session.layout.as_ref(),
                 before,
                 doc.selection,
                 body_start,

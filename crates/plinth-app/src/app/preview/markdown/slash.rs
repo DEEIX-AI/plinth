@@ -343,44 +343,4 @@ impl App {
         }
         true
     }
-
-    /// 可编辑预览中当前聚焦的空正文行是否应显示 `Type [/] for commands...` 占位提示。
-    pub(crate) fn slash_hint_visible(&self) -> bool {
-        if !self.window.focused
-            || !self.markdown_live()
-            || !self.live_caret_shown()
-            || self.focus != Focus::Editor
-            || !self.preview.markdown.session.overlays.is_none()
-            || self.preview.markdown.suggest.at.is_some()
-            || !self.preedit_at(Focus::Editor).is_empty()
-        {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if doc.readonly_reason().is_some()
-            || !doc.selection.is_empty()
-            || !doc.extra_selections().is_empty()
-        {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let caret = doc.selection.head.min(rope.len_chars());
-        if let Some(body_start) = self.property_body_start()
-            && caret < body_start
-        {
-            return false;
-        }
-        let line = rope.char_to_line(caret);
-        if rope.line(line).chars().any(|c| c != '\n' && c != '\r') {
-            return false;
-        }
-        self.live_fenced().is_none()
-            && self
-                .live_leaf()
-                .is_none_or(|leaf| leaf.prose && !leaf.table)
-    }
 }

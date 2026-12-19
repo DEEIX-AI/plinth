@@ -242,13 +242,33 @@ impl App {
         let Some(live_key) = live_key else {
             return false;
         };
+        if live_key == LiveKey::Escape && self.escape_source_drawer() {
+            return true;
+        }
+        // 抽屉显示原文，保留显示行导航，其余按键走普通文本编辑路径。
+        let in_drawer = self.caret_in_source_drawer();
+        if in_drawer
+            && !matches!(
+                live_key,
+                LiveKey::ArrowLeft
+                    | LiveKey::ArrowRight
+                    | LiveKey::ArrowUp
+                    | LiveKey::ArrowDown
+                    | LiveKey::Home
+                    | LiveKey::End
+                    | LiveKey::PageUp
+                    | LiveKey::PageDown
+            )
+        {
+            return false;
+        }
         let mods = LiveKeyModifiers {
             cmd,
             shift: self.pointer.modifiers.shift_key(),
             alt: self.pointer.modifiers.alt_key(),
             macos: cfg!(target_os = "macos"),
         };
-        let in_table = self.live_leaf().is_some_and(|l| l.table);
+        let in_table = !in_drawer && self.live_leaf().is_some_and(|l| l.table);
         let Some(plinth_richtext::SessionEffect::LiveKey(action)) = self
             .preview
             .markdown

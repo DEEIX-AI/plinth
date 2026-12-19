@@ -3,11 +3,11 @@
 use std::ops::Range;
 
 use plinth_core::Selection;
-use plinth_markdown::{Markdown, ParseOptions};
+use plinth_markdown::ParseOptions;
 use ropey::Rope;
 
 use crate::layout::Laid;
-use crate::mapping::LiveLeaf;
+use crate::mapping::{LiveLeaf, SourceBridge};
 use crate::session::visible_position;
 
 use super::spans::{LeafAnalysis, analyze_leaf};
@@ -99,23 +99,22 @@ impl<D: Copy + Eq> SeamlessState<D> {
 }
 
 /// 纯净写作模式下按左/右方向键（加 `Shift` 扩选）移动光标：一键跨越隐藏定界符与前缀，单步越过公式与图片。
-#[allow(clippy::too_many_arguments)]
 pub fn plan_horizontal_move(
-    rope: &Rope,
-    parsed: Option<&Markdown>,
+    bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
-    fresh: bool,
-    leaf: Option<&LiveLeaf>,
     selection: Selection,
     right: bool,
     extend: bool,
     body_start: usize,
     opts: ParseOptions,
 ) -> Option<Selection> {
+    let rope = bridge.rope;
+    let leaf = bridge.leaf_at(rope.char_to_byte(selection.head));
+    let parsed = bridge.is_fresh().then_some(bridge.parsed);
     if !selection.is_empty() && !extend {
         return None;
     }
-    if let Some(leaf) = leaf
+    if let Some(leaf) = &leaf
         && leaf.prose
         && let Some(target_char) = step_within_leaf(rope, leaf, selection.head, right, opts)
     {
@@ -127,8 +126,8 @@ pub fn plan_horizontal_move(
     } else {
         plinth_core::movement::prev_grapheme(rope, selection.head)
     };
-    let settled = visible_position(rope, parsed, laid, fresh, next, right, body_start);
-    let adjusted = if let Some(parsed) = parsed.filter(|_| fresh)
+    let settled = visible_position(bridge, laid, next, right, body_start);
+    let adjusted = if let Some(parsed) = parsed
         && let Some(target_leaf) = crate::mapping::leaf_at_or_before(
             parsed,
             rope.char_to_byte(settled.min(rope.len_chars())),
@@ -143,30 +142,26 @@ pub fn plan_horizontal_move(
 }
 
 /// 在常规移动命令（上下行、点击、Home/End）后，把落入隐藏语法中的光标吸附到最近可见位置。
-#[allow(clippy::too_many_arguments)]
 pub fn plan_settle_caret(
-    rope: &Rope,
-    parsed: Option<&Markdown>,
+    bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
-    fresh: bool,
-    leaf: Option<&LiveLeaf>,
     before: usize,
     selection: Selection,
     body_start: usize,
     opts: ParseOptions,
 ) -> Option<Selection> {
+    let rope = bridge.rope;
+    let leaf = bridge.leaf_at(rope.char_to_byte(selection.head));
+    let parsed = bridge.is_fresh().then_some(bridge.parsed);
     let forward = selection.head >= before;
-    let base = crate::session::settle_caret_target(
-        rope, parsed, laid, fresh, before, selection, body_start,
-    )
-    .unwrap_or(selection);
+    let base = crate::session::settle_caret_target(bridge, laid, before, selection, body_start)
+        .unwrap_or(selection);
     let head_byte = rope.char_to_byte(base.head.min(rope.len_chars()));
     let active_range = leaf
         .filter(|l| l.prose && l.leaf.start <= head_byte && head_byte <= l.leaf.end)
         .map(|l| l.leaf.clone())
         .or_else(|| {
             parsed
-                .filter(|_| fresh)
                 .and_then(|p| crate::mapping::leaf_at_or_before(p, head_byte))
                 .filter(|l| l.prose)
                 .map(|l| l.range.clone())

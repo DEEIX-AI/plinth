@@ -69,6 +69,32 @@ pub(super) fn hit_content(
     let visible = i.saturating_sub(1)..(i + 2).min(blocks.len());
     let table = table_cell(blocks, tops, visible.clone(), x, y, shift);
     let mut inside: Option<((f32, f32), Hit)> = None;
+    let mut row_bands: Vec<(f32, f32, f32)> = Vec::new();
+    for block in visible.clone() {
+        let top = tops[block];
+        for item in blocks[block].1.items() {
+            let Item::Text {
+                baseline,
+                size,
+                span: Some(_),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let base_y = top + *baseline;
+            let (y0, h) = line_box(base_y, *size);
+            let y1 = y0 + h;
+            if y0 <= y + 48.0 && y1 >= y - 48.0 {
+                if let Some(band) = row_bands.iter_mut().find(|b| (b.0 - base_y).abs() <= 0.5) {
+                    band.1 = band.1.min(y0);
+                    band.2 = band.2.max(y1);
+                } else {
+                    row_bands.push((base_y, y0, y1));
+                }
+            }
+        }
+    }
     for block in visible.clone() {
         let top = tops[block];
         for (k, item) in blocks[block].1.items().iter().enumerate() {
@@ -85,9 +111,14 @@ pub(super) fn hit_content(
             };
             let start = starts[block] + span.start;
             let ix = *ix_raw - shift(block, k).0;
-            let (y0, h) = line_box(top + *baseline, *size);
+            let base_y = top + *baseline;
+            let (y0, h) = line_box(base_y, *size);
+            let (hit_y0, hit_y1) = row_bands
+                .iter()
+                .find(|&&(b, _, _)| (b - base_y).abs() <= 0.5)
+                .map_or((y0, y0 + h), |&(_, ry0, ry1)| (ry0, ry1));
             let width: f32 = span.advances.iter().sum();
-            let dy = (y0 - y).max(y - (y0 + h)).max(0.0);
+            let dy = (hit_y0 - y).max(y - hit_y1).max(0.0);
             let dx = (ix - x).max(x - (ix + width)).max(0.0);
             let here = table
                 .as_ref()
@@ -319,6 +350,23 @@ pub(super) fn source_lines_in_view(
 }
 
 impl Laid {
+    /// 从排版项给出的块内偏移取出单张图片的原文字节范围。
+    pub fn image_range_from(
+        &self,
+        rope: &ropey::Rope,
+        block: usize,
+        source: u32,
+    ) -> Option<Range<usize>> {
+        let range = self.block_range(block)?;
+        let start = range.start + source as usize;
+        let tail = rope.get_byte_slice(start..range.end)?;
+        if !matches!(tail.get_byte(0), Some(b'!' | b'<')) {
+            return None;
+        }
+        let span = plinth_markdown::resize::image_span(&std::borrow::Cow::<str>::from(tail))?;
+        Some(start + span.start..start + span.end)
+    }
+
     /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
     pub fn block_at_source(&self, source: usize) -> Option<usize> {
         self.ranges

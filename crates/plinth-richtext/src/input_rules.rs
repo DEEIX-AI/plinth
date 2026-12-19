@@ -90,6 +90,9 @@ pub fn plan_space_input_rule_with(
     } else {
         return None;
     };
+    if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
+        return None;
+    }
     let after_raw_caret = caret_char + 1;
     let raw = Transaction::new(
         vec![Change {
@@ -773,5 +776,26 @@ mod tests {
 
         let escaped = Rope::from_str("\\**");
         assert!(plan_inline_pair_backspace(&escaped, Selection::point(2), None, true).is_none());
+    }
+
+    #[test]
+    fn space_input_rule_skips_table_cells() {
+        let doc = "[] | b\n---|---";
+        let rope = Rope::from_str(doc);
+        let parsed = plinth_markdown::parse(doc);
+        let leaf = crate::mapping::SourceBridge::new(&rope, &parsed, 1, Some(1))
+            .leaf_at(2)
+            .expect("table leaf");
+        assert!(leaf.table);
+        assert!(
+            plan_space_input_rule_with(
+                &rope,
+                Selection::point(2),
+                Some(&leaf),
+                LineEnding::Lf,
+                true,
+            )
+            .is_none()
+        );
     }
 }

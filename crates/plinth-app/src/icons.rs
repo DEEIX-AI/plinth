@@ -475,6 +475,24 @@ pub fn expand(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     ui(frame, UiIcon::Fullscreen, center, 14.0, color, clip);
 }
 
+/// 绘制「对角放大」图标（↙↗），用于 Mermaid 图表与图片的悬浮放大按钮。
+pub fn diagonal_expand(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let d = 4.2;
+    let arm = 2.8;
+    let gap = 1.2;
+    let shapes = [
+        // ↗ 右上箭头
+        Stroke::Line(cx + gap, cy - gap, cx + d, cy - d),
+        Stroke::Line(cx + d - arm, cy - d, cx + d, cy - d),
+        Stroke::Line(cx + d, cy - d + arm, cx + d, cy - d),
+        // ↙ 左下箭头
+        Stroke::Line(cx - gap, cy + gap, cx - d, cy + d),
+        Stroke::Line(cx - d + arm, cy + d, cx - d, cy + d),
+        Stroke::Line(cx - d, cy + d - arm, cx - d, cy + d),
+    ];
+    frame.stroke(&shapes, 1.3, color, clip);
+}
+
 /// 绘制「退出全屏」图标（MingCute `fullscreen_exit_2`）。
 pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::FullscreenExit, center, 14.0, color, clip);
@@ -488,11 +506,6 @@ pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
 /// 绘制「编辑」铅笔图标（MingCute `pencil`）。
 pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Pencil, center, 14.0, color, clip);
-}
-
-/// 绘制「替换」双箭头图标（MingCute `transfer`）。
-pub fn swap(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::ArrowLeftRight, center, 14.0, color, clip);
 }
 
 /// 绘制「删除」垃圾桶图标（MingCute `delete_2`）。

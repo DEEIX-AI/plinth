@@ -514,10 +514,8 @@ pub enum Hover {
     SelectionTool(crate::app::preview::markdown::toolbar::Tool),
     /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
     MarkdownLinkText(usize),
-    /// 可编辑的 Markdown 预览中图片的把手。
-    ImageHandle,
-    /// Markdown 预览中悬停图片的操作按钮（编辑 / 替换 / 预览 / 删除）。
-    ImageAction(crate::app::preview::markdown::resize::ImageAction),
+    /// 顶部源码抽屉或悬停目标右上角的快捷按钮。
+    SourceButton(crate::app::hits::SourceButtonKind),
     /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
     MarkdownImage,
     /// 悬停在 Markdown 表格列的右边界分隔线上（块序号，列序号）。
@@ -633,7 +631,7 @@ impl Hover {
                 | Hover::Outline(OutlineTarget::Pin)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
-                | Hover::ImageAction(_)
+                | Hover::SourceButton(_)
                 | Hover::Search(_)
                 | Hover::Panel(
                     PanelButton::Tool(_)
@@ -657,7 +655,7 @@ impl Hover {
 }
 
 /// 正在进行的鼠标拖动。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Drag {
     None,
     /// 已选字体列表右侧的排序手柄。
@@ -695,7 +693,8 @@ enum Drag {
     MarkdownText,
     /// 按下可跳转链接，抬手时触发跳转；移动超过阈值则转为文字拖选。
     MarkdownLink {
-        index: usize,
+        version: Option<preview::markdown::MarkdownVersion>,
+        url: String,
         start: (f32, f32),
         click_count: Option<u8>,
     },
@@ -709,8 +708,6 @@ enum Drag {
     Json {
         at: (f32, f32),
     },
-    /// 拖动预览中图片的把手调整大小（`App::drag_image_resize`）。
-    ImageResize,
     /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
     TableColResize,
     /// 拖动 `.base` 数据库表格列分隔线调整列宽。

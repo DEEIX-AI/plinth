@@ -310,7 +310,7 @@ fn settle_markdown_images(app: &mut App) {
             && images.as_typeset_map().values().all(|slot| match slot {
                 crate::app::preview::markdown::ImageSlot::Ready {
                     pixels, drawing, ..
-                } => !pixels.is_empty() && drawing.is_empty(),
+                } => !pixels.is_empty() && drawing.is_none(),
                 crate::app::preview::markdown::ImageSlot::Failed => true,
                 crate::app::preview::markdown::ImageSlot::Loading => false,
             });

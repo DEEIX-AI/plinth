@@ -10,7 +10,7 @@ use plinth_render::{Color, FontKind, Rect, Stroke};
 
 use super::math::polyline;
 use super::memo::Piece;
-use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller, TextDirection};
+use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller, SourceBlockKind, TextDirection};
 use plinth_render::rounded_outline;
 
 mod class;
@@ -58,6 +58,11 @@ const TOGGLE_ROW: f32 = 40.0;
 /// 解析一张图；无法识别或不支持绘制的图返回 `None`。
 fn supported(source: &str) -> Option<Diagram> {
     mermaid::parse(source).filter(|d| !matches!(d, Diagram::Unsupported(_)))
+}
+
+/// 判断源码是否能渲染为受支持的 Mermaid 图表。
+pub(super) fn is_supported(source: &str) -> bool {
+    supported(source).is_some()
 }
 
 /// 节点矩形的圆角半径（逻辑像素）。
@@ -254,6 +259,12 @@ impl Cx<'_, '_> {
         let clipped = !open && h > tall;
         let toggle = h > tall;
         let w = bounds.1 - bounds.0;
+        let v_pad = if out.options.code_toolbar {
+            (self.base * 1.0).round()
+        } else {
+            0.0
+        };
+        let inner_y = y + v_pad;
         let dx = x + ((width - w) / 2.0).max(0.0) - bounds.0;
         // 收起时只保留完全位于截断线以上的项。
         let keep = |item: &Item| !clipped || item.span_y().1 <= tall;
@@ -261,14 +272,14 @@ impl Cx<'_, '_> {
             items
                 .iter()
                 .filter(|i| keep(i))
-                .map(|item| item.moved(dx, y, 0)),
+                .map(|item| item.moved(dx, inner_y, 0)),
         );
         let h = if clipped { tall } else { h };
         let h = if self.horizontal_scroll && w > width + 0.5 {
             let h = h + super::SCROLL_BAR_ROOM;
             out.scrolls.push(Scroller {
                 items: first_item as u32..out.items.len() as u32,
-                rect: Rect::new(x, y, width, h),
+                rect: Rect::new(x, y, width, h + v_pad * 2.0),
                 content: w,
                 clip_to_rect: false,
             });
@@ -280,7 +291,7 @@ impl Cx<'_, '_> {
             let band = FADE / FADE_STEPS as f32;
             for k in 0..FADE_STEPS {
                 let alpha = (k + 1) as f32 / FADE_STEPS as f32;
-                let top = y + h - FADE + band * k as f32;
+                let top = inner_y + h - FADE + band * k as f32;
                 out.items.push(Item::Fill {
                     rect: Rect::new(x, top, width, band + 0.5),
                     color: self.surface.alpha(alpha),
@@ -299,7 +310,7 @@ impl Cx<'_, '_> {
             let (arrow, gap, pad) = (size * 0.32, size * 0.4, size * 0.9);
             let pill_w = (pad * 2.0 + text_w + gap + arrow * 2.0).round();
             let pill_h = (size * 1.9).round();
-            let row_y = y + h + (TOGGLE_ROW - pill_h) / 2.0;
+            let row_y = inner_y + h + (TOGGLE_ROW - pill_h) / 2.0;
             let pill = Rect::new(
                 (x + (width - pill_w) / 2.0).round(),
                 row_y.round(),
@@ -342,17 +353,32 @@ impl Cx<'_, '_> {
         } else {
             h
         };
-        // 记录图所在的一栏：鼠标悬停时，栏的右上角显示全屏按钮和复制源码按钮。
+        let total_h = h + v_pad * 2.0;
+        // 记录图所在的一栏：鼠标悬停时显示柔和外框与右上角 [放大预览] [</>] 按钮。
+        let diagram_rect = Rect::new(x, y, width, total_h);
         out.items.push(Item::Code {
-            rect: Rect::new(x, y, width, h),
+            rect: diagram_rect,
             text: source.into(),
             lang: "mermaid".into(),
             fence,
             diagram: true,
         });
+        let rel_range = if env.depth == 0 {
+            0..u32::MAX
+        } else {
+            let s = fence.unwrap_or(0);
+            s..s
+        };
+        self.push_source_target(
+            out,
+            diagram_rect,
+            rel_range,
+            SourceBlockKind::Mermaid,
+            source.into(),
+        );
         self.end_paragraph();
         Some(Laid {
-            height: h,
+            height: total_h,
             ..Laid::default()
         })
     }

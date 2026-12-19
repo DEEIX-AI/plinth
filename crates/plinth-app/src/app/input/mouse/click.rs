@@ -372,7 +372,8 @@ impl App {
             }
             Target::MarkdownLink(link) => {
                 self.pointer.drag = Drag::MarkdownLink {
-                    index: link,
+                    version: self.hits.markdown_version,
+                    url: self.hits.markdown_links[link].1.clone(),
                     start: (x, y),
                     click_count: native_click_count,
                 };
@@ -391,9 +392,13 @@ impl App {
                 }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
-            Target::ImageAction(image, action) => self.run_image_action(image, action),
+            Target::SourceButton(_) => {
+                if let Some(btn) = self.source_button_at(x, y) {
+                    self.run_source_button(btn);
+                }
+            }
             Target::MarkdownImage(image) => {
-                if self.markdown_live() && self.pointer.modifiers.shift_key() {
+                if self.markdown_live() {
                     self.click_markdown(x, y, native_click_count);
                 } else {
                     self.pointer.drag = Drag::MarkdownImage {
@@ -401,11 +406,6 @@ impl App {
                         start: (x, y),
                         click_count: native_click_count,
                     };
-                }
-            }
-            Target::ImageHandle => {
-                if let Some(image) = self.image_handle_at(x, y) {
-                    self.start_image_resize(image, x);
                 }
             }
             Target::BlockHandle(idx) => {

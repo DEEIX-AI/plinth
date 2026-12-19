@@ -23,9 +23,7 @@ pub(super) enum Done {
     /// 图片（解析后的本地路径）、探测或读取结果。
     Loaded(PathBuf, Result<images::LoadedImage, String>),
     /// 图片、按显示大小（物理像素）绘制的像素。
-    Drawn(PathBuf, Arc<Pixels>),
-    /// 图片、未能绘制的大小（物理像素）以及是否因读取或解码文件体失败而中止。
-    Undrawn(PathBuf, (u32, u32), bool),
+    Drawn(PathBuf, Arc<ImageTarget>, Option<(Arc<Picture>, Pixels)>),
     /// 全屏查看器读取原图完成。
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
     /// 全屏查看器生成缩略图完成。
@@ -322,6 +320,10 @@ impl App {
             }
             if md.parse_options != opts {
                 md.parse_options = opts;
+                // 同一修订按新选项解析，旧块下标也可能指向另一张表。
+                md.table_drag = None;
+                md.table_drag_fx.clear();
+                md.table_col_resize = None;
                 md.session.set_parse_options(opts);
                 md.session.parsed = None;
                 md.session.invalidate_parsed();
@@ -463,6 +465,10 @@ impl App {
         if md.checked == Some(revision) {
             return true;
         }
+        #[cfg(test)]
+        if md.background_only {
+            return false;
+        }
         let Some(rope) = doc.text().rope() else {
             return false;
         };
@@ -557,13 +563,10 @@ impl App {
                         continue;
                     }
                 }
-                Done::Drawn(path, drawn) => {
-                    if !md.images.finish_draw(&path, drawn) {
+                Done::Drawn(path, target, result) => {
+                    if !md.images.finish_request(&path, &target, result) {
                         continue;
                     }
-                }
-                Done::Undrawn(path, size, read_failed) => {
-                    md.images.cancel_draw(&path, size, read_failed);
                 }
                 Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
                 Done::ViewerThumbLoaded(path, edge, result) => {

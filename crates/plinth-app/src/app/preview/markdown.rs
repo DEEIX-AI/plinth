@@ -30,9 +30,9 @@ mod book;
 mod decorations;
 mod images;
 pub(crate) mod table_drag_fx;
-pub(crate) use images::image_path;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
+pub(crate) use images::{ImageTarget, image_path};
 mod interaction;
 pub(crate) mod laid;
 pub(crate) mod links;
@@ -52,6 +52,7 @@ pub(crate) mod resize;
 mod scroll;
 pub(crate) mod seamless;
 pub(crate) mod slash;
+pub(crate) mod source_drawer;
 pub(crate) mod spell;
 pub(crate) mod suggest;
 pub(crate) mod table;
@@ -63,10 +64,10 @@ pub(crate) use laid::{Fading, LiveLeaf, Moves};
 use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
-    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
-    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
-    image_stage, reveal_thumb_scroll, thumb_max_scroll,
+    DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, ViewerContent,
+    build_thumbnail_from_picture, build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll,
+    thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
@@ -78,6 +79,14 @@ const RECENT_MEMOS: usize = 3;
 
 #[cfg(test)]
 pub(crate) use images::ImageSlot;
+
+/// 预览操作依赖的文档与解析结果。切换解析选项时文本版本可能不变。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MarkdownVersion {
+    doc: DocumentId,
+    revision: u64,
+    parse_serial: usize,
+}
 
 /// 当前标签的 Markdown 预览。
 pub(crate) struct MarkdownPreview {
@@ -98,6 +107,9 @@ pub(crate) struct MarkdownPreview {
     parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
+    /// 时序回放用真实后台队列，直到测试主动轮询才接收结果。
+    #[cfg(test)]
+    pub(crate) background_only: bool,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
     /// [`App::holding_frame`] 保留上一帧，避免大文档切换时闪出一帧空白。
     pub(crate) first_parse_since: Option<(DocumentId, web_time::Instant)>,
@@ -160,6 +172,12 @@ pub(crate) struct MarkdownPreview {
     pub(crate) copied_code: Option<(usize, web_time::Instant)>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
+    /// 当前打开的源码抽屉（锚定到文档 UTF-8 字节范围）。
+    pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
+    /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
+    pub(crate) source_hover: Option<std::ops::Range<usize>>,
+    /// 开关源码抽屉后跳过一帧旧光标锚定，下方源码只在插入点出界时滚动。
+    pub(crate) suppress_caret_scroll_once: bool,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
     pub(crate) table_hover: Option<TableHover>,
     /// 正在拖动重排表格行/列的状态。
@@ -230,8 +248,6 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_spell: Option<spell::SpellContextMenu>,
     /// 拼写检查单词缓存（小写词形 → 是否正确）。
     pub(crate) spell_cache: spell::SpellCache,
-    /// 正在拖动把手的图片。
-    pub(crate) resizing: Option<resize::Resizing>,
     /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
     pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
     /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
@@ -318,6 +334,8 @@ impl Default for MarkdownPreview {
             checked: None,
             parse_options: markdown::ParseOptions::default(),
             pending: None,
+            #[cfg(test)]
+            background_only: false,
             first_parse_since: None,
             auto_focus_seen: None,
             cost: None,
@@ -349,6 +367,9 @@ impl Default for MarkdownPreview {
             code_hover: None,
             copied_code: None,
             image_hover: None,
+            source_drawer: None,
+            source_hover: None,
+            suppress_caret_scroll_once: false,
             table_hover: None,
             table_drag: None,
             table_drag_fx: table_drag_fx::TableDragFx::default(),
@@ -383,7 +404,6 @@ impl Default for MarkdownPreview {
             menu_image: None,
             menu_spell: None,
             spell_cache: Default::default(),
-            resizing: None,
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
             table_col_resize: None,
@@ -400,6 +420,14 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    pub(crate) fn parsed_version(&self) -> Option<MarkdownVersion> {
+        Some(MarkdownVersion {
+            doc: self.doc?,
+            revision: self.checked?,
+            parse_serial: self.parse_serial,
+        })
+    }
+
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
@@ -672,8 +700,12 @@ impl MarkdownPreview {
         self.code_hover = None;
         self.copied_code = None;
         self.image_hover = None;
+        self.source_drawer = None;
+        self.source_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.table_drag = None;
+        self.table_drag_fx.clear();
         self.table_col_resize = None;
         self.blocks.clear();
         self.live_drag = None;
@@ -699,6 +731,25 @@ impl MarkdownPreview {
 }
 
 impl App {
+    /// 校验动作创建时的版本，不能只比较当前解析和编辑器，二者可能已经一起领先了命中区。
+    pub(in crate::app) fn markdown_version_matches(
+        &self,
+        version: Option<MarkdownVersion>,
+    ) -> bool {
+        let Some(version) = version else {
+            return false;
+        };
+        self.preview.markdown.parsed_version() == Some(version)
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.id == version.doc && doc.revision == version.revision)
+    }
+
+    pub(in crate::app) fn markdown_hits_current(&self) -> bool {
+        self.markdown_version_matches(self.hits.markdown_version)
+    }
+
     /// 返回当前标签显示 Markdown 预览的区域（分栏的右半边或整个编辑区）；不显示时返回 `None`。
     pub(crate) fn markdown_shown_area(&self) -> Option<plinth_render::Rect> {
         let doc = self.editor.active()?;

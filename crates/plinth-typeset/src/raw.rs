@@ -27,6 +27,7 @@ pub struct Raw {
     pub preedit: Option<Arc<str>>,
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
+    pub(crate) in_callout: bool,
     pub(crate) blank_quote_x: Option<f32>,
     /// Whether ordinary single newlines render as visible breaks when revealing prose.
     pub preserve_line_breaks: bool,
@@ -72,6 +73,7 @@ impl Raw {
             kind: RawKind::Plain,
             preedit,
             quote_depth: 0,
+            in_callout: false,
             blank_quote_x: None,
             preserve_line_breaks: false,
             parse_options: plinth_markdown::ParseOptions::default(),
@@ -325,12 +327,13 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
             raw.parse_options,
         )
     } else {
-        plinth_markdown::reveal::reveal_blocks_with_options(
+        plinth_markdown::reveal::reveal_blocks_with_quote_reveal(
             &body_text[..content],
             at,
             preedit,
             leading_quote,
             raw.parse_options,
+            !raw.in_callout,
         )
     };
     for block in &mut blocks {
@@ -357,7 +360,7 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
 
 impl Cx<'_, '_> {
     /// `block` 是否在光标所在的叶子块里（按块里第一处有原文对照的位置判断）。
-    pub(super) fn raw_state(&mut self, block: &Block) -> RawState {
+    pub(super) fn raw_state(&mut self, block: &Block, mermaid_enabled: bool) -> RawState {
         let Some(raw) = &mut self.raw else {
             return RawState::Laid;
         };
@@ -365,6 +368,7 @@ impl Cx<'_, '_> {
             Block::Paragraph(inline) => (!inline.map.is_empty()).then_some(inline.source),
             Block::Heading(_, inline) => Some(inline.source),
             Block::Code { map, .. } => map.source(0),
+            Block::Math(_, source) => Some(*source),
             Block::Rule(at) => *at,
             Block::Table(_, rows, _) => rows
                 .iter()
@@ -376,9 +380,13 @@ impl Cx<'_, '_> {
         };
         match start {
             Some(start) if raw.leaf.start <= start && start <= raw.parsed_end => {
-                if raw.hide_syntax
-                    && (matches!(block, Block::Math(..))
-                        || matches!(block, Block::Code { lang, .. } if matches!(lang.as_str(), "latex" | "math")))
+                // 非正文抽屉类块（独立公式、Mermaid 图、Base 嵌入、HTML 块）点击时不自动展开源码。
+                if raw.kind == RawKind::Html
+                    || source_drawer::is_source_drawer_block(
+                        block,
+                        mermaid_enabled,
+                        self.base_embeds.is_some(),
+                    )
                 {
                     let _ = std::mem::replace(&mut raw.done, true);
                     return RawState::Laid;
@@ -847,15 +855,16 @@ impl Cx<'_, '_> {
             0.0
         };
         let code_x = x + pad + gutter;
+        let line_h = (size * self.style.code_line_height).round();
         let row = Row {
             room: (width - pad * 2.0 - gutter).max(size),
             size,
-            line_h: (size * self.style.code_line_height).round(),
+            line_h,
             ascent: m.ascent,
             descent: m.descent,
         };
+        let (outer_pad_y, fence_slot) = code::code_vertical_pads(pad, line_h, fenced);
         let language = plinth_syntax::resolve_fence(lang);
-        let markdown = plinth_syntax::find("markdown");
         let mut state = plinth_syntax::LineState::default();
         let bg_at = out.items.len();
         // 先占位底色矩形，避免排完数万行后 `Vec::insert(0, ...)` 整体搬移所有项。
@@ -865,8 +874,10 @@ impl Cx<'_, '_> {
             radius: self.style.code_radius,
         });
         let has_tools = fenced && !matches!(lang, "mermaid" | "latex");
-        let first_row = y + code::top_padding(pad, has_tools && out.options.code_toolbar);
+        let first_row = y + outer_pad_y;
         let (mut top, mut first_baseline) = (first_row, None);
+        let mut body_top: Option<f32> = None;
+        let mut body_bottom: Option<f32> = None;
         let mut start = leaf.start;
         let record = record_patch
             && self.style.code == plinth_theme::CodeStyle::Flat
@@ -880,7 +891,6 @@ impl Cx<'_, '_> {
         } else {
             Vec::new()
         };
-        let caret = raw.caret;
         let hide_fence = raw.hide_syntax;
         let mut body_line_num: u32 = 0;
         let number_color = self.colors.muted.alpha(self.colors.muted.a * 0.6);
@@ -889,7 +899,6 @@ impl Cx<'_, '_> {
             let skip = if i == 0 { 0 } else { prefix(line) };
             let source = u32::try_from(start + skip).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
-            let here = (start..=start + line.len()).contains(&caret);
             start += line.len() + 1;
             let line = &line[skip..];
             let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && has_close));
@@ -903,7 +912,9 @@ impl Cx<'_, '_> {
             let item_start = out.items.len() as u32;
             let tb_start = self.text.len();
             let ch_start = self.chars;
-            if fence && (hide_fence || !here) {
+            if fence && hide_fence {
+                let slot_h = if fenced { line_h } else { 0.0 };
+                top += slot_h;
                 if record {
                     line_spans.push(block::CodeLineSpan {
                         items: item_start..item_start,
@@ -912,7 +923,7 @@ impl Cx<'_, '_> {
                         source_start: source,
                         source_end,
                         top: line_top,
-                        height: 0.0,
+                        height: slot_h,
                         end_state: state,
                         fence,
                         shown: false,
@@ -921,40 +932,35 @@ impl Cx<'_, '_> {
                 }
                 continue;
             }
-            let piece = if fence {
-                let mut fence_state = plinth_syntax::LineState::default();
-                self.code_piece(line, source, "markdown", markdown, &mut fence_state, row)
+            let (line_height, line_first_baseline) = if fence {
+                let flow = self.layout_fence_line(line, source, row, code_x, top, &mut out.items);
+                first_baseline.get_or_insert(top + flow.first_baseline.unwrap_or(0.0));
+                (flow.height, flow.first_baseline)
             } else {
-                self.code_piece(line, source, lang, language, &mut state, row)
-            };
-            let baseline = top + piece.first_baseline.unwrap_or(0.0);
-            first_baseline.get_or_insert(baseline);
-            if show_numbers && body_line > 0 {
-                let number = body_line.to_string();
-                let w = number.len() as f32 * m.cell;
-                out.items.push(Item::Text {
-                    x: code_x - m.cell - w,
-                    baseline,
-                    text: number.into(),
-                    font: FontKind::Mono,
-                    faux: Faux::default(),
-                    size,
-                    color: number_color,
-                    span: None,
-                });
-            }
-            let at = out.items.len();
-            self.paste(&piece, code_x, top, source, &mut out.items);
-            if fence {
-                // 围栏只是标记，以较淡的颜色绘制。
-                let muted = self.colors.muted;
-                for item in &mut out.items[at..] {
-                    if let Item::Text { color, .. } = item {
-                        *color = muted;
-                    }
+                let piece = self.code_piece(line, source, lang, language, &mut state, row);
+                let baseline = top + piece.first_baseline.unwrap_or(0.0);
+                first_baseline.get_or_insert(baseline);
+                body_top.get_or_insert(line_top);
+                body_bottom = Some(line_top + piece.height);
+                if show_numbers && body_line > 0 {
+                    let number = body_line.to_string();
+                    let w = number.len() as f32 * m.cell;
+                    out.items.push(Item::Text {
+                        x: code_x - m.cell - w,
+                        baseline,
+                        text: number.into(),
+                        font: FontKind::Mono,
+                        faux: Faux::default(),
+                        size,
+                        color: number_color,
+                        span: None,
+                    });
                 }
-            }
-            top += piece.height;
+                self.paste(&piece, code_x, top, source, &mut out.items);
+                (piece.height, piece.first_baseline)
+            };
+            let _ = line_first_baseline;
+            top += line_height;
             if record {
                 line_spans.push(block::CodeLineSpan {
                     items: item_start..out.items.len() as u32,
@@ -963,7 +969,7 @@ impl Cx<'_, '_> {
                     source_start: source,
                     source_end,
                     top: line_top,
-                    height: piece.height,
+                    height: line_height,
                     end_state: state,
                     fence,
                     shown: true,
@@ -974,8 +980,10 @@ impl Cx<'_, '_> {
         let divider_item = if show_numbers {
             let divider = code_x - m.cell * 0.5;
             let idx = out.items.len() as u32;
+            let d_top = body_top.unwrap_or(first_row);
+            let d_bottom = body_bottom.unwrap_or(top);
             out.items.push(Item::path(
-                vec![Stroke::Line(divider, first_row, divider, top)],
+                vec![Stroke::Line(divider, d_top, divider, d_bottom)],
                 1.0,
                 self.colors.border,
             ));
@@ -983,7 +991,12 @@ impl Cx<'_, '_> {
         } else {
             None
         };
-        let height = top + pad - y;
+        let bottom_fence = if fenced && !has_close {
+            fence_slot
+        } else {
+            0.0
+        };
+        let height = top + bottom_fence + outer_pad_y - y;
         let rect = Rect::new(x, y, width, height);
         out.items[bg_at] = Item::Fill {
             rect,

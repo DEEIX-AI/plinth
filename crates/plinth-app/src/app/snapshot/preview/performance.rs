@@ -27,9 +27,8 @@ fn invariant_18_showcase_document_format_coverage_and_stability() {
 
     let showcase = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata/markdown/epidemic-modeling/index.md");
-    let Ok(content) = std::fs::read_to_string(&showcase) else {
-        return;
-    };
+    let content = std::fs::read_to_string(&showcase)
+        .unwrap_or_else(|err| panic!("无法读取回归样稿 {}: {err}", showcase.display()));
 
     let parsed = parse(&content);
     assert!(

@@ -146,6 +146,91 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// 文字截图有大量连续同色像素。首次逐行解码时按行记录色段，
+/// 回滚或放大时可以直接定位到原图行。照片等压不小的内容继续按需读文件。
+type ColorRun = (u16, [u8; 4]);
+#[derive(Debug, Default)]
+pub(crate) struct ScreenRows {
+    lines: Vec<Box<[ColorRun]>>,
+    bytes: usize,
+}
+
+impl ScreenRows {
+    fn push(&mut self, data: &[u8], budget: usize) -> bool {
+        let mut runs = Vec::new();
+        for run in data.as_chunks::<4>().0.chunk_by(|a, b| a == b) {
+            runs.push((run.len() as u16, run[0]));
+        }
+        self.bytes +=
+            std::mem::size_of_val(runs.as_slice()) + std::mem::size_of::<Box<[ColorRun]>>();
+        if self.bytes > budget {
+            return false;
+        }
+        self.lines.push(runs.into_boxed_slice());
+        true
+    }
+
+    pub(crate) fn render(&self, width: u32, size: (u32, u32), region: [u32; 4]) -> Pixels {
+        let mut sampler = Shrinker::region(width, self.lines.len() as u32, size, region);
+        let mut row = vec![[0; 4]; width as usize];
+        for runs in &self.lines[sampler.row..] {
+            let mut x = 0;
+            for &(count, pixel) in runs {
+                let end = x + usize::from(count);
+                row[x..end].fill(pixel);
+                x = end;
+            }
+            sampler.push(row.as_flattened());
+            if sampler.complete() {
+                break;
+            }
+        }
+        sampler.out
+    }
+}
+
+/// 按整图的目标坐标取样，避免平移后分组变化导致文字抖动。
+pub(crate) fn decode_region(
+    format: &str,
+    bytes: &[u8],
+    size: (u32, u32),
+    region: [u32; 4],
+) -> Result<Pixels, String> {
+    if format == "PNG" {
+        let mut decoder = png::Decoder::new(Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+        let info = reader.info();
+        let (width, height) = (info.width, info.height);
+        check_size(width, height)?;
+        if !info.interlaced {
+            let sampler = Shrinker::region(width, height, size, region);
+            return read_png_rows(&mut reader, sampler, &mut None);
+        }
+        // 隔行 PNG 按原尺寸解码，避免为放大后的每个像素分配累加器。
+        let (pixels, _) = decode_png(bytes, width.max(height))?;
+        return Ok(resize_region(&pixels, size, region));
+    }
+    // 其余解码器以整帧输出，只在后台临时持有该帧。
+    let (pixels, _) = decode_fitted(format, bytes, size.0.max(size.1))?;
+    Ok(resize_region(&pixels, size, region))
+}
+
+pub(crate) fn resize_region(src: &Pixels, size: (u32, u32), region: [u32; 4]) -> Pixels {
+    let mut sampler = Shrinker::region(src.width, src.height, size, region);
+    for line in src
+        .rgba
+        .chunks_exact(src.width as usize * 4)
+        .skip(sampler.row)
+    {
+        sampler.push(line);
+        if sampler.complete() {
+            break;
+        }
+    }
+    sampler.out
+}
+
 /// 解码 PNG：长边缩到不超过 [`KEEP_MAX`]，返回缩小后的图和原图的大小。
 ///
 /// 需要缩小时逐行解码、边解码边缩小，内存只需缩小后的图加一行原图。若先解出整张图再缩小，
@@ -153,6 +238,15 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
 /// 隔行扫描（Adam7）的行不按顺序到达：按各遍的位置把每个像素累加进新图对应的一格
 /// （[`Scatter`]），内存是新图每格 16 字节，2560 × 2560 时约 100 MB。
 pub(crate) fn decode_png(bytes: &[u8], edge: u32) -> Result<(Pixels, (u32, u32)), String> {
+    decode_png_cached(bytes, edge, &mut None)
+}
+
+/// 仅在加载图片预览时尝试为长截图建立索引，缩略图和 SVG 内嵌位图无需保留。
+pub(crate) fn decode_png_cached(
+    bytes: &[u8],
+    edge: u32,
+    rows: &mut Option<ScreenRows>,
+) -> Result<(Pixels, (u32, u32)), String> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     // 调色板展开为 RGB(A)，低位深灰度扩展为 8 位，16 位降为 8 位，tRNS 展开为透明通道。
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -162,6 +256,13 @@ pub(crate) fn decode_png(bytes: &[u8], edge: u32) -> Result<(Pixels, (u32, u32))
     check_size(width, height)?;
     let (color, _) = reader.output_color_type();
     let kept = kept_size(width, height, edge);
+    if info.interlaced || height <= KEEP_MAX || height < width.saturating_mul(3) || height > 100_000
+    {
+        *rows = None;
+    } else if let Some(cache) = rows {
+        // 长宽比与像素数上限保证每行少于 65536 个像素。
+        cache.lines.reserve_exact(height as usize);
+    }
 
     if info.interlaced && kept != (width, height) {
         let mut scatter = Scatter::new(width, height, kept);
@@ -210,17 +311,51 @@ pub(crate) fn decode_png(bytes: &[u8], edge: u32) -> Result<(Pixels, (u32, u32))
         return Ok((pixels, (width, height)));
     }
 
-    let mut shrinker = Shrinker::new(width, height, kept);
-    let mut row = Vec::with_capacity(width as usize * 4);
-    while let Some(line) = reader.next_row().map_err(|e| e.to_string())? {
-        row.clear();
-        extend_rgba(color, line.data(), &mut row)?;
-        if row.len() != width as usize * 4 {
+    let pixels = read_png_rows(&mut reader, Shrinker::new(width, height, kept), rows)?;
+    Ok((pixels, (width, height)))
+}
+
+/// PNG 从头顺序解压。跳过视口前的行，收齐最后一行就停止。
+fn read_png_rows(
+    reader: &mut png::Reader<Cursor<&[u8]>>,
+    mut sampler: Shrinker,
+    rows: &mut Option<ScreenRows>,
+) -> Result<Pixels, String> {
+    let width = reader.info().width as usize;
+    let (color, _) = reader.output_color_type();
+    let mut row = Vec::new();
+    let skip = sampler.row;
+    // 色段连同行索引不超过原始 RGBA 的一半，单图最多 16 MiB。
+    let budget = (width * sampler.height * 2).min(16 << 20);
+    for y in 0..sampler.height {
+        let line = reader
+            .next_row()
+            .map_err(|e| e.to_string())?
+            .ok_or(plinth_i18n::t!("preview-image-truncated"))?;
+        if y < skip {
+            continue;
+        }
+        let data = if color == png::ColorType::Rgba {
+            line.data()
+        } else {
+            row.clear();
+            extend_rgba(color, line.data(), &mut row)?;
+            &row
+        };
+        if data.len() != width * 4 {
             return Err(plinth_i18n::t!("preview-image-size-mismatch").to_owned());
         }
-        shrinker.push(&row);
+        if let Some(cache) = rows
+            && !cache.push(data, budget)
+        {
+            *rows = None;
+        }
+        sampler.push(data);
+        if sampler.complete() {
+            break;
+        }
     }
-    Ok((shrinker.finish()?, (width, height)))
+    sampler.finish()
 }
 
 /// 把一段 8 位像素按 `color` 转换为 RGBA，追加到 `out`；WebP 解出的 RGB 也经这里转换。
@@ -262,55 +397,94 @@ struct Shrinker {
     sums: Vec<[u64; 4]>,
     /// 已收到的原图行数。
     row: usize,
-    /// 正在累加的新图行号（从 0 起）。
+    /// 完整目标图的高度。
+    full_height: usize,
+    /// 两边都在放大或保持原大小时直接复制原像素。
+    direct: bool,
+    /// 下一行的全局行号。
     target: usize,
 }
 
 impl Shrinker {
     /// 创建缩小到 `kept`（宽、高，像素）的收集器；`kept` 的宽、高都不能大于原图。
     fn new(width: u32, height: u32, kept: (u32, u32)) -> Shrinker {
-        let (width, height) = (width as usize, height as usize);
-        let (w, h) = (kept.0 as usize, kept.1 as usize);
-        Shrinker {
-            height,
+        Self::region(width, height, kept, [0, 0, kept.0, kept.1])
+    }
+
+    fn region(width: u32, height: u32, size: (u32, u32), [x, y, w, h]: [u32; 4]) -> Self {
+        let full_height = size.1 as usize;
+        Self {
+            height: height as usize,
             out: Pixels {
-                width: kept.0,
-                height: kept.1,
-                rgba: Vec::with_capacity(w * h * 4),
+                width: w,
+                height: h,
+                rgba: Vec::with_capacity(w as usize * h as usize * 4),
             },
-            columns: spans(w, width),
-            sums: vec![[0; 4]; w],
-            row: 0,
-            target: 0,
+            columns: (x..x + w)
+                .map(|i| span(i as usize, size.0 as usize, width as usize))
+                .collect(),
+            sums: vec![[0; 4]; w as usize],
+            row: span(y as usize, full_height, height as usize).0,
+            full_height,
+            direct: size.0 >= width && size.1 >= height,
+            target: y as usize,
         }
+    }
+
+    fn complete(&self) -> bool {
+        self.out.rgba.len() == self.out.width as usize * self.out.height as usize * 4
     }
 
     /// 接收下一行原图（RGBA）。
     fn push(&mut self, line: &[u8]) {
-        let h = self.out.height as usize;
-        if self.target >= h {
+        if self.complete() {
             return;
         }
-        for (sum, &(x0, x1)) in self.sums.iter_mut().zip(&self.columns) {
-            accumulate(sum, &line[x0 * 4..x1 * 4]);
-        }
-        self.row += 1;
-
-        // 新图当前行覆盖的原图行已收齐：输出该行，并开始累加下一行。
-        let (y0, y1) = span(self.target, h, self.height);
-        if self.row == y1 {
-            for (sum, &(x0, x1)) in self.sums.iter_mut().zip(&self.columns) {
-                let n = ((y1 - y0) * (x1 - x0)) as u64;
-                self.out.rgba.extend_from_slice(&average(*sum, n));
-                *sum = [0; 4];
+        let h = self.full_height;
+        let start = self.out.rgba.len();
+        if self.direct {
+            let row_bytes = self.columns.len() * 4;
+            self.out.rgba.resize(start + row_bytes, 0);
+            for (out, &(x, _)) in self.out.rgba[start..]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(&self.columns)
+            {
+                out.copy_from_slice(&line[x * 4..x * 4 + 4]);
             }
+            self.row += 1;
             self.target += 1;
+        } else {
+            for (sum, &(x0, x1)) in self.sums.iter_mut().zip(&self.columns) {
+                accumulate(sum, &line[x0 * 4..x1 * 4]);
+            }
+            self.row += 1;
+
+            // 新图当前行覆盖的原图行已收齐：输出该行，并开始累加下一行。
+            let (y0, y1) = span(self.target, h, self.height);
+            if self.row == y1 {
+                for (sum, &(x0, x1)) in self.sums.iter_mut().zip(&self.columns) {
+                    let n = ((y1 - y0) * (x1 - x0)) as u64;
+                    self.out.rgba.extend_from_slice(&average(*sum, n));
+                    *sum = [0; 4];
+                }
+                self.target += 1;
+            }
+        }
+        // 放大时若多个目标行对应同一原图行，直接复制刚生成的行。
+        if h > self.height {
+            let end = self.out.rgba.len();
+            while !self.complete() && span(self.target, h, self.height).0 < self.row {
+                self.out.rgba.extend_from_within(start..end);
+                self.target += 1;
+            }
         }
     }
 
     /// 返回缩小后的图；收到的原图行数不足（文件不完整）时返回错误。
     fn finish(self) -> Result<Pixels, String> {
-        if self.target < self.out.height as usize {
+        if !self.complete() {
             return Err(plinth_i18n::t!("preview-image-truncated").to_owned());
         }
         Ok(self.out)

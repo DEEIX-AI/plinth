@@ -1,4 +1,4 @@
-//! 改写图片原文中写明的大小：`![alt](src)` 改为带宽度的 `<img>`，`<img>` 改写宽度属性。
+//! 改写图片大小。Wiki 图片只改尺寸后缀，`![alt](src)` 改为带宽度的 `<img>`，`<img>` 改写宽度属性。
 
 use std::ops::Range;
 
@@ -6,7 +6,7 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::convert::html_attr;
 
-/// 写入 `<img>` 的宽度。
+/// 图片宽度。Wiki 图片仅支持逻辑像素。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Width {
     /// 逻辑像素（等于 CSS 像素）。
@@ -25,15 +25,33 @@ pub fn resize(
     width: Option<Width>,
     standalone: bool,
 ) -> Option<(Range<usize>, String)> {
+    resize_in_column(text, width, standalone, None)
+}
+
+/// 同 resize。Wiki 图片写入百分比时需要提供正文栏的逻辑宽度，其他图片保留百分比。
+pub fn resize_in_column(
+    text: &str,
+    width: Option<Width>,
+    standalone: bool,
+    column_width: Option<f32>,
+) -> Option<(Range<usize>, String)> {
     if text.starts_with("![") {
-        return markdown(text, width);
+        return markdown(text, width, column_width);
     }
     let at = img_tags(text).next().filter(|at| at.start == 0)?;
     html(text, at, width, standalone)
 }
 
-/// 返回从 `text` 开头起算的第一张图片源码的字节范围（`![alt](src)` 或 `<img ...>`）。
+/// 返回从 `text` 开头起算的第一张图片源码的字节范围（`![alt](src)`、`![[img]]`、`<picture>...</picture>` 或 `<img ...>`）。
 pub fn image_span(text: &str) -> Option<Range<usize>> {
+    if let Some(rest) = text.strip_prefix("![[") {
+        let close = rest.find("]]")?;
+        let inner = &rest[..close];
+        if inner.contains(['\n', '\r']) {
+            return None;
+        }
+        return Some(0..(3 + close + 2));
+    }
     if text.starts_with("![") {
         let mut range = None;
         for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
@@ -45,6 +63,15 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
             }
         }
         return None;
+    }
+    if text
+        .get(..8)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("<picture"))
+    {
+        let lower = text.to_ascii_lowercase();
+        if let Some(end) = lower.find("</picture>") {
+            return Some(0..(end + "</picture>".len()));
+        }
     }
     img_tags(text).next().filter(|at| at.start == 0)
 }
@@ -273,11 +300,39 @@ fn single_image_p_wrapper(
     Some((p_line_start, p_line_end))
 }
 
+/// 仅改写 Wiki 图片末尾的尺寸。路径、别名和相邻正文保留原始字节。
+fn wiki(image: &str, pixels: Option<u32>) -> Option<(Range<usize>, String)> {
+    let body = image.strip_suffix("]]")?;
+    let start = body
+        .rsplit_once('|')
+        .filter(|(_, size)| dimensions(size).is_some())
+        .map_or(body.len(), |(prefix, _)| prefix.len());
+    let suffix = pixels.map_or_else(String::new, |px| format!("|{px}"));
+    (body[start..] != suffix).then_some((start..body.len(), suffix))
+}
+
 /// 改写 `![alt](src "title")`：写宽度时改为 `<img>`，去掉大小时只去掉替代文字末尾的 `|W`。
-fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> {
+fn markdown(
+    text: &str,
+    width: Option<Width>,
+    column_width: Option<f32>,
+) -> Option<(Range<usize>, String)> {
     let (mut alt, mut range, mut found) = (String::new(), 0..0, None);
     for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
         match event {
+            Event::Start(Tag::Image {
+                link_type: pulldown_cmark::LinkType::WikiLink { .. },
+                ..
+            }) if at.start == 0 => {
+                let pixels = match width {
+                    Some(Width::Percent(p)) => {
+                        Some((column_width? * p as f32 / 100.0).round().max(1.0) as u32)
+                    }
+                    Some(Width::Px(px)) => Some(px),
+                    None => None,
+                };
+                return wiki(&text[at], pixels);
+            }
             Event::Start(Tag::Image {
                 dest_url, title, ..
             }) if at.start == 0 => {
@@ -523,7 +578,14 @@ fn image_markdown(alt: &str, src: &str, title: Option<&str>) -> String {
 
 /// 取出替代文字末尾的尺寸（`|300`、`|300x200`），并从替代文字中去掉。
 pub(super) fn alt_size(image: &mut super::Image) {
-    if let Some((alt, w, h)) = split_alt_size(&image.alt) {
+    // Wiki 事件中的 alt 已经去掉文件名和第一根竖线。普通图片的纯数字 alt 仍是文字。
+    let size = split_alt_size(&image.alt).or_else(|| {
+        if !image.wiki || image.alt == image.url {
+            return None;
+        }
+        dimensions(&image.alt).map(|(w, h)| ("", w, h))
+    });
+    if let Some((alt, w, h)) = size {
         image.width = Some(super::Length::Px(w));
         image.height = h;
         image.alt = alt.to_owned();
@@ -534,6 +596,11 @@ pub(super) fn alt_size(image: &mut super::Image) {
 /// 没有尺寸或宽、高为 0 时返回 `None`。
 pub(super) fn split_alt_size(alt: &str) -> Option<(&str, u32, Option<u32>)> {
     let (alt, size) = alt.rsplit_once('|')?;
+    let (w, h) = dimensions(size)?;
+    Some((alt.trim_end(), w, h))
+}
+
+fn dimensions(size: &str) -> Option<(u32, Option<u32>)> {
     let (w, h) = match size.split_once('x') {
         Some((w, h)) => (w, Some(h)),
         None => (size, None),
@@ -544,7 +611,7 @@ pub(super) fn split_alt_size(alt: &str) -> Option<(&str, u32, Option<u32>)> {
         Some(_) => return None,
         None => None,
     };
-    Some((alt.trim_end(), w, h))
+    Some((w, h))
 }
 
 #[cfg(test)]

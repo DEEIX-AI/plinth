@@ -14,6 +14,7 @@
 pub mod cjk;
 pub mod clipboard;
 pub mod commands;
+pub mod context;
 pub mod coords;
 pub mod decorations;
 pub mod input_rules;
@@ -40,6 +41,7 @@ pub use commands::{
     plan_accept_callout, plan_accept_code_language, plan_select_all, plan_table_line_break,
     plan_table_paste, route_virtual_tail_key,
 };
+pub use context::inline_context;
 pub use coords::{ByteOffset, ByteRange, CharOffset, CharRange, VisualOffset};
 pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
@@ -66,8 +68,9 @@ pub use selection::{
 };
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
-    settle_caret_target, vertical_move_target, visible_position,
+    horizontal_move_target, is_folded_trailing_syntax_range, line_edge_target,
+    resolve_vertical_position, row_affinity, settle_caret_target, snap_folded_trailing_syntax,
+    vertical_move_target, visible_position,
 };
 pub use table::{
     BlockSelectionKeyAction, TableBar, TableColResize, TableHandleDrag, TableHit, TableHover,

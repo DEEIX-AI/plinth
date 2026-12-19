@@ -385,3 +385,39 @@ fn snap_char_boundary(s: &str, mut at: usize) -> usize {
     }
     at
 }
+
+/// 若单行 `line` 中字节偏移 `at` 之后直到行尾只剩连续的闭合行内语法定界符
+/// （如 `` ` ``、`**`、`*`、`~~`、`==`、`](url)`），返回行尾字节偏移 `line.len()`。
+pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) -> Option<usize> {
+    if at >= line.len() || !line.is_char_boundary(at) {
+        return None;
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (scan_line, shift) =
+        if (indent >= 4 || line.starts_with('\t')) && list_prefix_end(&line[indent..]).is_some() {
+            (&line[indent..], indent)
+        } else {
+            (line, 0)
+        };
+    if at < shift {
+        return None;
+    }
+    let analysis = analyze_leaf(scan_line, opts);
+    let mut cur = at - shift;
+    let mut advanced = false;
+    loop {
+        let next = analysis
+            .hidden
+            .iter()
+            .filter(|h| matches!(h.kind, HiddenKind::MarkClose | HiddenKind::LinkSuffix))
+            .filter(|h| h.range.start <= cur && cur < h.range.end)
+            .map(|h| h.range.end)
+            .max();
+        let Some(end) = next else {
+            break;
+        };
+        cur = end;
+        advanced = true;
+    }
+    (advanced && cur == scan_line.len()).then_some(line.len())
+}

@@ -11,179 +11,14 @@ pub(crate) fn is_protected_typing_position(
     caret_char: usize,
     leaf: Option<&LiveLeaf>,
 ) -> bool {
-    if leaf.is_some_and(|l| !l.prose && !l.table) {
-        return true;
-    }
-    let caret_char = caret_char.min(rope.len_chars());
-    let caret = rope.char_to_byte(caret_char);
-    let line = rope.byte_to_line(caret);
-
-    // YAML 属性头内（含首行与结束分隔行）跳过智能替换。
-    let mut body_start_line = 0usize;
-    if rope.len_lines() > 1 && line_text(rope, 0).trim() == "---" {
-        for idx in 1..rope.len_lines() {
-            if matches!(line_text(rope, idx).trim(), "---" | "...") {
-                if line <= idx {
-                    return true;
-                }
-                body_start_line = idx + 1;
-                break;
-            }
-        }
-    }
-
-    // 围栏代码块与公式块内跳过。
-    let mut fence: Option<(char, usize)> = None;
-    for idx in body_start_line..=line {
-        let cur = line_text(rope, idx);
-        let trimmed = cur.trim_start_matches(' ');
-        let indent = cur.len() - trimmed.len();
-        if let Some((mark, open_len)) = fence {
-            if idx == line {
-                return true;
-            }
-            if indent <= 3 {
-                let is_close = if mark == '$' {
-                    trimmed.trim_end() == "$$"
-                } else {
-                    let count = trimmed.chars().take_while(|&c| c == mark).count();
-                    count >= open_len && trimmed.trim_end().len() == count * mark.len_utf8()
-                };
-                if is_close {
-                    fence = None;
-                }
-            }
-        } else if indent <= 3 {
-            let trimmed_end = trimmed.trim_end();
-            if trimmed_end == "$$" {
-                if idx == line {
-                    return true;
-                }
-                fence = Some(('$', 2));
-            } else if let Some(first @ ('`' | '~')) = trimmed_end.chars().next() {
-                let count = trimmed_end.chars().take_while(|&c| c == first).count();
-                if count >= 3 && (first != '`' || !trimmed_end[count..].contains('`')) {
-                    if idx == line {
-                        return true;
-                    }
-                    fence = Some((first, count));
-                }
-            }
-        }
-    }
-
-    let text = line_text(rope, line);
-    let at = (caret - rope.line_to_byte(line)).min(text.len());
-    is_protected_inline_prefix(&text[..at])
+    !crate::context::cursor_context(rope, caret_char, leaf).is_prose()
 }
 
-/// Checks whether the current line prefix ends inside unclosed inline code, math, link destination,
-/// HTML tag, or bare URL token.
+/// Checks whether the current line prefix ends inside unclosed inline code, link destination,
+/// HTML tag, or bare URL token. Full-line callers should prefer [`crate::context::inline_context`]
+/// so paired inline `$...$` / `$$...$$` math closing delimiters after the caret are visible.
 pub fn is_protected_inline_prefix(before: &str) -> bool {
-    let bytes = before.as_bytes();
-    let mut i = 0usize;
-    let mut code_ticks: Option<usize> = None;
-    let mut in_math = false;
-    let mut link_dest_depth = 0usize;
-    let mut in_html_tag = false;
-    let mut escaped = false;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(open_len) = code_ticks {
-            if b == b'`' {
-                let mut end = i + 1;
-                while end < bytes.len() && bytes[end] == b'`' {
-                    end += 1;
-                }
-                if end - i == open_len {
-                    code_ticks = None;
-                }
-                i = end;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if in_html_tag {
-            if b == b'>' {
-                in_html_tag = false;
-            }
-            i += 1;
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if link_dest_depth > 0 {
-            if b == b'(' {
-                link_dest_depth += 1;
-            } else if b == b')' {
-                link_dest_depth -= 1;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'`' {
-            let mut end = i + 1;
-            while end < bytes.len() && bytes[end] == b'`' {
-                end += 1;
-            }
-            code_ticks = Some(end - i);
-            i = end;
-            continue;
-        }
-        if b == b'$' {
-            if !in_math {
-                let after = bytes.get(i + 1).copied();
-                if after.is_some_and(|n| !n.is_ascii_whitespace() && n != b'$') {
-                    in_math = true;
-                }
-            } else {
-                let prev = before[..i].chars().next_back();
-                if prev.is_some_and(|c| !c.is_whitespace()) {
-                    in_math = false;
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if !in_math && b == b']' && bytes.get(i + 1) == Some(&b'(') {
-            link_dest_depth = 1;
-            i += 2;
-            continue;
-        }
-        if !in_math
-            && b == b'<'
-            && bytes
-                .get(i + 1)
-                .is_some_and(|&n| n.is_ascii_alphabetic() || n == b'/' || n == b'!')
-        {
-            in_html_tag = true;
-            i += 1;
-            continue;
-        }
-        i += 1;
-    }
-
-    if code_ticks.is_some() || in_math || link_dest_depth > 0 || in_html_tag {
-        return true;
-    }
-
-    let token = before
-        .rsplit(|c: char| {
-            c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\'' | '<' | '（' | '【' | '「')
-        })
-        .next()
-        .unwrap_or("");
-    token.starts_with("https://") || token.starts_with("http://") || token.starts_with("www.")
+    !crate::context::inline_context(before, before.len()).is_prose()
 }
 
 /// 当启用智能引号与括号自动配对、且光标紧贴自动补全的右弯引号左侧时，再次输入直引号直接向右跳过。
@@ -318,11 +153,7 @@ pub fn plan_smart_dash_rule(
     inserted: &str,
     enabled: bool,
 ) -> Option<InputRulePlan> {
-    if !enabled
-        || !selection.is_empty()
-        || inserted != "-"
-        || is_protected_typing_position(rope, selection.head, leaf)
-    {
+    if !enabled || !selection.is_empty() || inserted != "-" {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -357,6 +188,9 @@ pub fn plan_smart_dash_rule(
         (1, "–")
     };
 
+    if is_protected_typing_position(rope, caret_char, leaf) {
+        return None;
+    }
     let start_char = rope.byte_to_char(caret - trigger_bytes);
     let removed = format!("{}{inserted}", &before[before.len() - trigger_bytes..]);
     let after_raw = caret_char + 1;
@@ -412,7 +246,9 @@ pub fn plan_text_replacement_rule(
         || !selection.is_empty()
         || inserted.is_empty()
         || inserted.contains(['\n', '\r'])
-        || is_protected_typing_position(rope, selection.head, leaf)
+        || !TABLE
+            .iter()
+            .any(|(pat, _)| pat.as_bytes().last() == inserted.as_bytes().last())
     {
         return None;
     }
@@ -425,6 +261,9 @@ pub fn plan_text_replacement_rule(
     let combined = format!("{before}{inserted}");
 
     let &(pattern, replacement) = TABLE.iter().find(|&&(pat, _)| combined.ends_with(pat))?;
+    if is_protected_typing_position(rope, caret_char, leaf) {
+        return None;
+    }
     if pattern == "->" && (before.ends_with("--") || before.ends_with("<!-")) {
         return None;
     }

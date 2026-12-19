@@ -611,6 +611,7 @@ impl App {
         use plinth_richtext::input_rules;
 
         if self.virtual_tail_active()
+            || self.caret_in_source_drawer()
             || self.selected_missing_cell().is_some()
             || text.is_empty()
             || !self.preedit_at(Focus::Editor).is_empty()
@@ -799,6 +800,8 @@ impl App {
         }
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
+            && !self.virtual_tail_active()
+            && !self.caret_in_source_drawer()
             && let Command::Insert(ref text) = command
         {
             if self.seamless_insert(text) {

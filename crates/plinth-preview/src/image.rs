@@ -5,7 +5,7 @@
 //! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。PNG 边解码边缩小；macOS
 //! 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见 `raster/imageio.rs`）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::raster::{FILE_MAX, KEEP_MAX, decode, decode_fitted, probe_dimensions, sniff};
@@ -13,6 +13,9 @@ pub use crate::raster::{Pixels, decode_bytes, resize};
 #[cfg(test)]
 use crate::raster::{decode_png, shrink};
 use crate::svg::{Drawing, Glyphs};
+
+/// 整图预览的长边上限（物理像素）。超过时，正文按视口绘制。
+pub const PREVIEW_EDGE: u32 = KEEP_MAX;
 
 /// 图片内容：位图像素，或 SVG 图形（按显示大小现场绘制，任意缩放都保持清晰）。
 #[derive(Debug, Clone)]
@@ -40,6 +43,15 @@ pub struct Picture {
     pub transparent: bool,
     /// 每个逻辑像素对应的像素数（见 [`density`]）。
     pub density: u32,
+    /// 仅在保留的位图已缩小时，按需取回原始数据。
+    original: Option<Original>,
+}
+
+#[derive(Debug, Clone)]
+enum Original {
+    File(PathBuf, Option<plinth_backend::fs::Stamp>),
+    Embedded(Arc<[u8]>),
+    Rows(Arc<crate::raster::ScreenRows>),
 }
 
 impl Picture {
@@ -49,6 +61,38 @@ impl Picture {
             Source::Raster(pixels) => resize(pixels, width, height),
             Source::Vector(drawing) => drawing.render(width, height),
         }
+    }
+
+    /// 当前显示尺寸是否需要回到原图取样。
+    pub fn needs_detail(&self, size: (u32, u32)) -> bool {
+        matches!(&self.source, Source::Raster(px) if self.original.is_some()
+            && (size.0 > px.width || size.1 > px.height))
+    }
+
+    /// 在后台渲染整图目标尺寸中的一块（左、上、宽、高，物理像素）。
+    /// 本地文件已替换或读取失败时沿用旧预览，避免同一帧混合两个文件的内容。
+    pub fn render_region(&self, size: (u32, u32), region: [u32; 4]) -> Pixels {
+        let px = match &self.source {
+            Source::Vector(drawing) => return drawing.render_region(size, region),
+            Source::Raster(px) => px,
+        };
+        let decode =
+            |bytes: &[u8]| crate::raster::decode_region(self.format, bytes, size, region).ok();
+        if self.needs_detail(size)
+            && let Some(detail) = match self.original.as_ref() {
+                Some(Original::Rows(rows)) => Some(rows.render(self.width, size, region)),
+                Some(Original::Embedded(bytes)) => decode(bytes),
+                Some(Original::File(path, stamp)) => plinth_backend::fs::metadata(path)
+                    .ok()
+                    .filter(|m| m.is_file() && m.len == self.file_size && m.modified == *stamp)
+                    .and_then(|_| plinth_backend::fs::read(path).ok())
+                    .and_then(|bytes| decode(&bytes)),
+                None => None,
+            }
+        {
+            return detail;
+        }
+        crate::raster::resize_region(px, size, region)
     }
 
     /// 返回 SVG 中未能绘制的内容的名称（如文字、滤镜，用于状态栏提示）；位图返回空切片。
@@ -192,18 +236,35 @@ pub fn load(path: &Path) -> Result<Picture, String> {
     let bytes = plinth_backend::fs::read(path).map_err(|e| e.to_string())?;
     // 扩展名与内容不符（`.png` 实为 JPEG）时，以内容识别的格式为准。
     let format = sniff(&bytes).unwrap_or(named);
-    let (pixels, (width, height)) = decode(format, &bytes)
-        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
-    // 在缩小后的像素上检查透明度，需要检查的像素少得多。
+    load_raster(format, &bytes, Some(path), || {
+        Original::File(path.to_owned(), metadata.modified)
+    })
+}
+
+fn load_raster(
+    format: &'static str,
+    bytes: &[u8],
+    path: Option<&Path>,
+    original: impl FnOnce() -> Original,
+) -> Result<Picture, String> {
+    let mut rows = (format == "PNG").then(crate::raster::ScreenRows::default);
+    let (pixels, (width, height)) = if format == "PNG" {
+        crate::raster::decode_png_cached(bytes, KEEP_MAX, &mut rows)
+    } else {
+        decode(format, bytes)
+    }
+    .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
     let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
     Ok(Picture {
         width,
         height,
         format,
-        file_size,
+        file_size: bytes.len() as u64,
+        original: ((width, height) != (pixels.width, pixels.height))
+            .then(|| rows.map_or_else(original, |rows| Original::Rows(Arc::new(rows)))),
         source: Source::Raster(pixels),
         transparent,
-        density: density(Some(path), &bytes),
+        density: density(path, bytes),
     })
 }
 
@@ -226,6 +287,7 @@ pub fn load_svg(
         height: drawing.height.round().max(1.0) as u32,
         format: "SVG",
         file_size: text.len() as u64,
+        original: None,
         source: Source::Vector(Arc::new(drawing)),
         transparent: true,
         density: 1,
@@ -280,18 +342,7 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 /// 无法识别格式或解码失败时返回原因。
 pub fn load_bytes(bytes: &[u8]) -> Result<Picture, String> {
     let format = sniff(bytes).ok_or(plinth_i18n::t!("preview-image-format-unknown"))?;
-    let (pixels, (width, height)) = decode(format, bytes)
-        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
-    let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
-    Ok(Picture {
-        width,
-        height,
-        format,
-        file_size: bytes.len() as u64,
-        source: Source::Raster(pixels),
-        transparent,
-        density: density(None, bytes),
-    })
+    load_raster(format, bytes, None, || Original::Embedded(Arc::from(bytes)))
 }
 
 /// Decode a thumbnail with a bounded long edge, preserving the image's proportions.

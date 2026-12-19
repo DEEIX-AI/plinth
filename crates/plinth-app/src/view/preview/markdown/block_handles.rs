@@ -784,11 +784,7 @@ fn draw_floating_drag_card(
                     }
                     Item::Image { rect, path, .. } => {
                         let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
-                        let scale = frame.scale();
-                        let size = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
-                        if let Some(px) = md.images.pixels_for(path, size) {
-                            frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, content_clip);
-                        }
+                        super::items::draw_cached_image(frame, md, path, r, content_clip, true);
                     }
                     Item::Text { .. } | Item::Fill { .. } | Item::Corners { .. } => {
                         owned_items.push(item.clone());

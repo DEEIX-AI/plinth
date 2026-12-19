@@ -153,6 +153,10 @@ impl App {
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
+        if !self.markdown_hits_current() {
+            self.request_redraw();
+            return;
+        }
         let Some((rect, url)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };

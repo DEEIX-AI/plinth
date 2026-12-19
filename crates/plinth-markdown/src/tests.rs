@@ -32,6 +32,30 @@ fn paragraph(block: &Block) -> &Inline {
 }
 
 #[test]
+fn image_source_window_distinguishes_wiki_dimensions_from_alts() {
+    for (source, wiki, expected_alt, width, height) in [
+        (
+            "![[attack-rate-heatmap.png|300]]",
+            true,
+            "",
+            Some(300),
+            None,
+        ),
+        ("![[图.png|300x100]]", true, "", Some(300), Some(100)),
+        ("![[图.png|热力图]]", true, "热力图", None, None),
+        ("![300](图.png)", false, "300", None, None),
+        ("![说明|120](图.png)", false, "说明", Some(120), None),
+    ] {
+        let doc = parse(source);
+        let image = &paragraph(&doc.blocks[0]).images[0];
+        assert_eq!(image.wiki, wiki, "{source}");
+        assert_eq!(image.alt, expected_alt, "{source}");
+        assert_eq!(image.width, width.map(Length::Px), "{source}");
+        assert_eq!(image.height, height, "{source}");
+    }
+}
+
+#[test]
 fn currency_ranges_preserve_dollar_signs_in_preview_and_copy() {
     for source in ["从 $5–$10 美元", "$100-$200", "价格 $5 到 $10 元"] {
         let doc = parse(source);
@@ -261,4 +285,36 @@ fn deep_containers_are_flattened() {
         blocks = inner;
     }
     assert_eq!(paragraph(&blocks[0]).text, "deep");
+}
+
+#[test]
+fn image_source_window_uses_real_markers_in_nested_inline_content() {
+    let text = "> - 文字![一](a) 和 ![二](b)\n";
+    let doc = parse(text);
+    let block = &doc.blocks[0];
+    for expected in ["![一](a)", "![二](b)"] {
+        let at = text.find(expected).unwrap() - doc.ranges[0].start;
+        let window = block
+            .image_source_window(at + 1, doc.ranges[0].len())
+            .unwrap();
+        assert_eq!(window.start, at);
+        let candidate = &text[doc.ranges[0].clone()][window];
+        let image = crate::resize::image_span(candidate).unwrap();
+        assert_eq!(&candidate[image], expected);
+    }
+    let sample = parse(r"\![转义](a) `![代码](b)`");
+    assert_eq!(sample.blocks[0].image_source_window(2, sample.len), None);
+}
+
+#[test]
+fn image_source_window_excludes_following_prose() {
+    let image = "![图](a.png)";
+    let text = format!("{image}{}", "后文".repeat(10_000));
+    let parsed = parse(&text);
+    let block = &parsed.blocks[0];
+    assert_eq!(
+        block.image_source_window(1, text.len()),
+        Some(0..image.len())
+    );
+    assert_eq!(block.image_source_window(image.len(), text.len()), None);
 }

@@ -321,47 +321,26 @@ fn picked_media_and_files_insert_relative_markdown_links() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn open_code_language_badge(app: &mut App) {
-    use crate::app::preview::markdown::laid::CODE_LANG;
-    let code = *app.hits.markdown_codes.first().expect("code block drawn");
-    app.on_mouse_move(code.x + 20.0, code.y + 10.0);
-    paint(app);
-    let (badge, _) = app
-        .hits
-        .markdown_links
-        .iter()
-        .find(|(_, u)| u.starts_with(CODE_LANG))
-        .cloned()
-        .expect("code block offers clickable language badge on hover");
-    super::click(app, (badge.x + badge.w / 2.0, badge.y + badge.h / 2.0));
-    paint(app);
-    assert!(app.hits.suggest_card.is_some());
-}
-
-fn choose_code_language(app: &mut App, language: &str) {
-    use crate::app::preview::markdown::suggest::Hit;
-    use winit::keyboard::{Key, NamedKey};
-    let selected = app
-        .preview
-        .markdown
-        .suggest
-        .hits
-        .iter()
-        .position(|h| matches!(h, Hit::Language { id, .. } if id == language))
-        .expect("language present in suggestion list");
-    app.preview.markdown.suggest.selected = selected;
-    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
-    settle(app);
-}
-
 #[test]
 fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
-    use crate::app::preview::markdown::laid::COPY;
-    use winit::keyboard::{Key, NamedKey};
-
+    use plinth_typeset::Item;
     let source = "# 工作台脚本\n\n4. 先检查变更，再应用到工作区。\n\n    ```bash\n    python3 工作台/flow_router.py --check\n    python3 工作台/flow_router.py --apply\n    ```\n\n### 处理结果\n\n```python\ndef report(count):\n    if count > 0:\n        print(\"Updated\", count)\n```\n";
     let (mut app, dir) = live_doc("md-code-tools", source);
     let block = app.hits.markdown_codes[0];
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let code_block_idx = laid
+        .iter_blocks()
+        .find(|(_, _, b)| b.items().iter().any(|it| matches!(it, Item::Code { .. })))
+        .map(|(i, _, _)| i)
+        .expect("fenced code block present");
+    // Unfocused: static top-right language label is rendered inside the card, no overhanging toolbar.
+    assert!(
+        laid.block_at(code_block_idx)
+            .unwrap()
+            .items()
+            .iter()
+            .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
+    );
     let point = |app: &App| {
         app.preview
             .markdown
@@ -375,123 +354,73 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
     let start = point(&app);
     super::click(&mut app, (block.x + 56.0, block.y + block.h / 2.0));
     settle(&mut app);
-    assert_eq!(start, point(&app));
-    let selection = app.editor.active().unwrap().selection;
-    let scroll = app.preview.markdown.scroll();
-    shoot(&mut app, "code-hover");
-    open_code_language_badge(&mut app);
-    assert_eq!(app.editor.active().unwrap().selection, selection);
-    assert_eq!(block, app.hits.markdown_codes[0]);
-    assert_eq!(scroll, app.preview.markdown.scroll());
-    assert_eq!(start, point(&app));
-    let card = app.hits.suggest_card.unwrap();
-    let anchor = app.preview.markdown.suggest.anchor.unwrap();
-    assert!(card.y >= anchor.bottom() || card.bottom() <= anchor.y);
-    shoot(&mut app, "code-menu");
-    let before = app.preview.markdown.suggest.scroll;
-    let dy = if before > 5.0 { 5.0 } else { -5.0 };
-    app.on_mouse_move(card.x + 20.0, card.y + 40.0);
-    paint(&mut app);
-    let scale = app.frame.renderer.as_ref().unwrap().scale_factor();
-    let reuses = app.frame.backdrop.reuses();
-    app.scroll_by_wheel(
-        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
-            0.,
-            f64::from(dy * scale),
-        )),
-        true,
-    );
-    paint(&mut app);
-    assert!(
-        app.frame.backdrop.reuses() > reuses,
-        "menu scroll should reuse the editor"
-    );
-    assert_eq!(app.preview.markdown.suggest.scroll, before - dy);
-    assert_eq!(app.preview.markdown.scroll(), scroll);
-    assert_eq!(app.hits.suggest_card, Some(card));
-    assert!(app.suggest_key(&Key::Character("p".into())));
-    assert!(app.suggest_key(&Key::Named(NamedKey::Backspace)));
-    assert!(app.suggest_key(&Key::Character("py".into())));
-    assert!(
-        matches!(&app.preview.markdown.suggest.hits[app.preview.markdown.suggest.selected],
-        crate::app::preview::markdown::suggest::Hit::Language { id, .. } if id == "python")
-    );
-    assert_eq!(doc_text(&app), source);
-    assert!(app.suggest_key(&Key::Named(NamedKey::Escape)));
-    paint(&mut app);
-    assert!(app.hits.suggest_card.is_none());
-    assert_eq!(app.editor.active().unwrap().selection, selection);
-    open_code_language_badge(&mut app);
-    let copy = app
-        .hits
-        .markdown_links
-        .iter()
-        .find(|(_, u)| u == COPY)
+    // Focused: opening and closing fences are revealed inside the card without shifting body horizontally.
+    let focused_text = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
         .unwrap()
-        .0;
-    let center = (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5);
-    super::click(&mut app, center);
-    shoot(&mut app, "code-copied");
-    assert!(app.hits.suggest_card.is_none());
-    assert_eq!(
-        app.clipboard.copied.as_deref(),
-        Some("python3 工作台/flow_router.py --check\npython3 工作台/flow_router.py --apply")
-    );
-    let (key, _) = app.preview.markdown.copied_code.unwrap();
-    app.preview.markdown.copied_code = Some((key, web_time::Instant::now()));
-    let _ = app.tick();
-    assert!(app.preview.markdown.copied_code.is_none());
-    app.clipboard.unavailable = true;
-    super::click(&mut app, center);
-    assert!(app.preview.markdown.copied_code.is_none());
-    assert_eq!(doc_text(&app), source);
-    open_code_language_badge(&mut app);
-    assert!(app.suggest_key(&Key::Character("py".into())));
-    paint(&mut app);
-    let selected = app.preview.markdown.suggest.selected;
-    let row = app
-        .hits
-        .suggest
-        .iter()
-        .find(|(_, i)| *i == selected)
+        .block_at(code_block_idx)
         .unwrap()
-        .0;
-    super::click(&mut app, (row.x + 40.0, row.y + row.h / 2.0));
-    settle(&mut app);
-    assert!(app.hits.suggest_card.is_none());
-    assert_eq!(doc_text(&app), source.replacen("bash", "python", 1));
-    assert_eq!(
-        app.editor.active().unwrap().selection.head,
-        selection.head + 2
+        .text()
+        .to_owned();
+    assert!(focused_text.contains("```bash"), "{focused_text}");
+    assert!(focused_text.contains("```"), "{focused_text}");
+    assert_eq!(start.0, point(&app).0);
+    // Static language label is hidden while focused.
+    assert!(
+        !app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .block_at(code_block_idx)
+            .unwrap()
+            .items()
+            .iter()
+            .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
     );
-    assert_eq!(app.hits.markdown_codes[0], block);
+    assert!(app.hits.suggest_card.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn code_language_badge_keeps_attributes_on_an_empty_code_block() {
     let (mut app, dir) = live_doc("md-code-lang-empty-badge", "```rust {1}\n```\n");
-    open_code_language_badge(&mut app);
-    choose_code_language(&mut app, "python");
-    assert_eq!(doc_text(&app), "```python {1}\n```\n");
+    let block = app.hits.markdown_codes[0];
+    super::click(&mut app, (block.x + 24.0, block.y + block.h / 2.0));
+    settle(&mut app);
+    let text = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .block_at(0)
+        .unwrap()
+        .text();
+    assert!(text.contains("```rust {1}"), "{text}");
+    assert_eq!(doc_text(&app), "```rust {1}\n```\n");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn markdown_image_hover_actions_and_lightbox_preview() {
+    use crate::app::hits::SourceButtonKind;
     use crate::app::preview::markdown::ViewerContent;
-    use crate::app::preview::markdown::resize::ImageAction;
+    use plinth_typeset::SourceBlockKind;
     use winit::keyboard::{Key, NamedKey};
 
     let dir = sample_folder("md-image-hover-lightbox");
     let first_png = plinth_editor::paste::encode_png(220, 140, &[80; 220 * 140 * 4]).unwrap();
     let second_png = plinth_editor::paste::encode_png(200, 120, &[120; 200 * 120 * 4]).unwrap();
-    let third_png = plinth_editor::paste::encode_png(240, 120, &[160; 240 * 120 * 4]).unwrap();
     std::fs::write(dir.join("first.png"), first_png).unwrap();
     std::fs::write(dir.join("second.png"), second_png).unwrap();
-    let third_path = dir.join("third.png");
-    std::fs::write(&third_path, third_png).unwrap();
 
     let md_path = dir.join("LIVE.md");
     let text = "前文\n\n![主图](first.png)\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n";
@@ -502,39 +431,73 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
 
-    let area = app.preview.markdown.area;
     let first = app.hits.markdown_images[0];
-    let second = app.hits.markdown_images[1];
-
-    // 1. 悬停第一张图片出现完整四个操作按钮：Edit / Replace / Preview / Delete。
     let center = |r: plinth_render::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+
+    // 1. 悬停第一张图片出现右上角 [放大预览] 与 [</>] 按钮（不再显示旧底部胶囊与删除按钮）。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
     settle_hover(&mut app);
     paint(&mut app);
-    assert_eq!(app.preview.markdown.image_hover, Some(first.rect));
-    let overlay = first
-        .overlay_layout(area)
-        .expect("悬停图片应当生成操作浮条");
-    let actions: Vec<ImageAction> = overlay.pill_buttons.iter().map(|(_, a)| *a).collect();
+    let btns: Vec<SourceButtonKind> = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .filter(|b| b.target.kind == SourceBlockKind::Image)
+        .map(|b| b.button)
+        .collect();
     assert_eq!(
-        actions,
-        vec![
-            ImageAction::Edit,
-            ImageAction::Replace,
-            ImageAction::Preview,
-        ]
+        btns,
+        vec![SourceButtonKind::Zoom, SourceButtonKind::ToggleSource]
     );
-    assert!(overlay.delete.is_some());
 
-    // 2. 直接点击图片打开灯箱，支持缩放、1:1、左右切换图库以及点击背景或 Esc 关闭。
+    // 离开后立即点击角落，即使上一帧的按钮还在，也不能触发源码或放大。
+    let corners: Vec<_> = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .filter(|b| b.target.kind == SourceBlockKind::Image)
+        .map(|b| center(b.rect))
+        .collect();
+    for pt in corners {
+        app.cursor_left();
+        app.on_mouse_move(pt.0, pt.1);
+        assert_eq!(app.pointer.hover, Hover::MarkdownImage);
+        super::click(&mut app, pt);
+        assert!(app.preview.markdown.diagram.is_none());
+        assert!(app.preview.markdown.source_drawer.is_none());
+        assert_eq!(doc_text(&app), text);
+        paint(&mut app);
+        assert!(app.source_button_at(pt.0, pt.1).is_none());
+        settle_hover(&mut app);
+        paint(&mut app);
+        assert!(app.source_button_at(pt.0, pt.1).is_some());
+    }
+
+    // 2. 实时可编辑模式下单击图片主体不直接弹出灯箱也不展开源码。
     super::click(&mut app, center(first.rect));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_none());
+    assert!(app.preview.markdown.source_drawer.is_none());
+
+    // 3. 点击右上角 [放大预览] 打开灯箱，支持缩放、1:1、左右切换图库以及点击背景或 Esc 关闭。
+    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+    settle_hover(&mut app);
+    paint(&mut app);
+    let zoom_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.target.kind == SourceBlockKind::Image && b.button == SourceButtonKind::Zoom)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(zoom_btn));
     paint(&mut app);
     let view = app
         .preview
         .markdown
         .diagram
         .as_ref()
-        .expect("点击图片打开灯箱");
+        .expect("点击放大预览按钮打开灯箱");
     let shown_rect = match &view.content {
         ViewerContent::Image(img) => {
             assert_eq!(img.gallery.len(), 2);
@@ -546,10 +509,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     let initial_scale = view.scale();
     assert!(app.diagram_view_key(&Key::Character("+".into()), "+", false));
     paint(&mut app);
-    assert!(
-        app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale,
-        "放大后倍数增加"
-    );
+    assert!(app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale);
     assert!(app.diagram_view_key(&Key::Character("1".into()), "1", false));
     paint(&mut app);
     assert_eq!(
@@ -568,146 +528,88 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         ViewerContent::Image(img) => assert_eq!(img.index, 0),
         ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
     }
-
-    // 点击遮罩空白处关闭灯箱。
     let area_view = app.preview.markdown.diagram.as_ref().unwrap().area;
     let backdrop = (
         area_view.x + 8.0,
         (shown_rect.y - 12.0).max(area_view.y + 8.0),
     );
-    assert!(!shown_rect.contains(backdrop.0, backdrop.1));
     super::click(&mut app, backdrop);
     assert!(app.preview.markdown.diagram.is_none());
 
-    // 点击底部胶囊里的眼睛预览按钮同样打开灯箱，Esc 关闭。
+    // 4. 点击右上角 [</>] 在图片下方打开源码抽屉，右上角显示 [分栏]、[复制] 和 [×]，点击 [×] 关闭。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
     settle_hover(&mut app);
     paint(&mut app);
-    let preview_btn = overlay
-        .pill_buttons
+    let src_btn = app
+        .hits
+        .markdown_source_buttons
         .iter()
-        .find(|(_, a)| *a == ImageAction::Preview)
+        .find(|b| {
+            b.target.kind == SourceBlockKind::Image && b.button == SourceButtonKind::ToggleSource
+        })
         .unwrap()
-        .0;
-    super::click(&mut app, center(preview_btn));
-    paint(&mut app);
-    assert!(app.preview.markdown.diagram.is_some());
-    assert!(app.diagram_view_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(app.preview.markdown.diagram.is_none());
-
-    // 3. 点击编辑按钮展开图片源码编辑。
-    app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
+        .rect;
+    super::click(&mut app, center(src_btn));
+    settle(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_some());
+    let copy_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy)
+        .expect("展开抽屉应显示复制按钮")
+        .rect;
+    let close_btn = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Close)
+        .expect("展开抽屉应显示关闭按钮")
+        .rect;
+    super::click(&mut app, center(copy_btn));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("![主图](first.png)"));
+    // 展开抽屉时，悬停上方图片预览仍应显示 [放大预览] 按钮。
+    let open_img = app
+        .hits
+        .markdown_source_targets
+        .iter()
+        .find(|t| t.drawer_open && t.kind == SourceBlockKind::Image)
+        .expect("展开态图片目标应存在");
+    let preview_rect = open_img
+        .preview_rect
+        .expect("展开态图片目标应记录 preview_rect");
+    assert!((preview_rect.y - first.rect.y).abs() <= 1.0);
+    assert!(open_img.rect.y >= preview_rect.bottom());
+    app.on_mouse_move(preview_rect.x + 16.0, preview_rect.y + 16.0);
     settle_hover(&mut app);
     paint(&mut app);
-    let edit_btn = overlay
-        .pill_buttons
-        .iter()
-        .find(|(_, a)| *a == ImageAction::Edit)
-        .unwrap()
-        .0;
-    super::click(&mut app, center(edit_btn));
-    paint(&mut app);
-    assert!(app.live_caret_shown());
-
-    // 将光标移出后恢复渲染视图。
-    put_caret(&mut app, "中段", true);
-    settle(&mut app);
-
-    // 4. 触发替换图片：仅改写 HTML <img> 的 src，完整保留 alt 与 width，支持一步撤销。
-    let doc = app.editor.active().unwrap();
-    let (id, rev) = (doc.id, doc.revision);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
-    let second_now = app.hits.markdown_images[1];
-    let (s_start, s_end, _) = laid
-        .image_source_at(second_now.block, second_now.item)
-        .unwrap();
-    app.on_picked(
-        crate::app::Pick::ReplaceImage(id, rev, s_start, s_end),
-        Some(third_path),
+    assert!(
+        app.hits
+            .markdown_source_buttons
+            .iter()
+            .any(|b| b.button == SourceButtonKind::Zoom && b.target.kind == SourceBlockKind::Image),
+        "展开图片抽屉时悬停上方预览应显示放大按钮"
     );
-    assert!(doc_text(&app).contains("<img src=\"third.png\" alt=\"副图\" width=\"200\">"));
-    app.run(plinth_editor::Command::Undo);
-    assert!(doc_text(&app).contains("<img src=\"second.png\" alt=\"副图\" width=\"200\">"));
+    super::click(&mut app, center(close_btn));
     settle(&mut app);
-    let _ = second;
+    assert!(app.preview.markdown.source_drawer.is_none());
 
-    // 5. 点击右上角删除按钮移除第一张图片，不留三连空行，一步撤销恢复。
-    let first_now = app.hits.markdown_images[0];
-    app.on_mouse_move(first_now.rect.x + 12.0, first_now.rect.y + 12.0);
-    settle_hover(&mut app);
-    paint(&mut app);
-    let del_btn = first_now
-        .overlay_layout(app.preview.markdown.area)
-        .unwrap()
-        .delete
-        .unwrap();
-    super::click(&mut app, center(del_btn));
-    assert_eq!(
-        doc_text(&app),
-        "前文\n\n中段\n\n<img src=\"second.png\" alt=\"副图\" width=\"200\">\n\n后文\n"
-    );
-    app.run(plinth_editor::Command::Undo);
-    assert!(doc_text(&app).contains("![主图](first.png)"));
-
-    // 6. 分栏只读预览模式下只提供预览按钮，不显示编辑/替换/删除。
+    // 5. 分栏只读预览模式下只提供 [放大预览] 按钮，不显示 [</>]。
     app.set_preview_mode(PreviewMode::Split);
     settle(&mut app);
     let split_img = app.hits.markdown_images[0];
     assert!(!split_img.editable);
-    let split_overlay = split_img.overlay_layout(app.preview.markdown.area).unwrap();
-    assert_eq!(
-        split_overlay
-            .pill_buttons
-            .iter()
-            .map(|(_, a)| *a)
-            .collect::<Vec<_>>(),
-        vec![ImageAction::Preview]
-    );
-    assert!(split_overlay.delete.is_none());
+    app.on_mouse_move(split_img.rect.x + 12.0, split_img.rect.y + 12.0);
+    settle_hover(&mut app);
+    paint(&mut app);
+    let split_btns: Vec<SourceButtonKind> = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .filter(|b| b.target.kind == SourceBlockKind::Image)
+        .map(|b| b.button)
+        .collect();
+    assert_eq!(split_btns, vec![SourceButtonKind::Zoom]);
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn clicking_image_corner_before_hover_cannot_delete_the_image() {
-    use crate::app::preview::markdown::resize::ImageAction;
-    let dir = sample_folder("hover-image");
-    let png = plinth_editor::paste::encode_png(220, 140, &[80; 220 * 140 * 4]).unwrap();
-    std::fs::write(dir.join("sample.png"), png).unwrap();
-    let path = dir.join("sample.md");
-    let text = "Title\n\n![sample](sample.png)\n\nNext\n";
-    std::fs::write(&path, text).unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    app.set_preview_mode(PreviewMode::Preview);
-    settle(&mut app);
-    let image = app.hits.markdown_images[0];
-    let del = image
-        .overlay_layout(app.preview.markdown.area)
-        .unwrap()
-        .delete
-        .unwrap();
-    let pt = (del.right() - 1.0, del.y + 1.0);
-    app.on_mouse_move(pt.0, pt.1);
-    paint(&mut app);
-    assert_eq!(app.pointer.hover, Hover::MarkdownImage);
-    click(&mut app, pt);
-    assert!(app.preview.markdown.diagram.is_some());
-    settle_hover(&mut app);
-    assert!(app.preview.markdown.image_hover.is_none());
-    assert_eq!(doc_text(&app), text);
-    assert!(app.diagram_view_key(
-        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
-        "",
-        false
-    ));
-    app.cursor_left();
-    app.on_mouse_move(pt.0, pt.1);
-    assert_eq!(app.pointer.hover, Hover::MarkdownImage);
-    settle_hover(&mut app);
-    paint(&mut app);
-    assert_eq!(app.pointer.hover, Hover::ImageAction(ImageAction::Delete));
-    click(&mut app, pt);
-    assert!(!doc_text(&app).contains("sample.png"));
-    let _ = std::fs::remove_dir_all(dir);
 }

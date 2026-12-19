@@ -3,6 +3,28 @@
 use super::*;
 
 impl MarkdownPreview {
+    /// 按指定顺序投递解析结果，测试真正的接收路径而不依赖线程完成的时机。
+    pub(in crate::app) fn queue_parse_result(
+        &self,
+        doc: DocumentId,
+        revision: u64,
+        opts: markdown::ParseOptions,
+        source: &str,
+    ) {
+        let parsed = markdown::parse_with_options(source, opts);
+        assert!(
+            self.sender
+                .send(Done::Parsed(
+                    doc,
+                    revision,
+                    opts,
+                    parsed,
+                    std::time::Duration::ZERO
+                ))
+                .is_ok()
+        );
+    }
+
     /// The revision whose parsed Markdown has been applied to the preview.
     pub(crate) fn parsed_revision(&self) -> Option<u64> {
         self.checked
@@ -175,7 +197,7 @@ fn probed_image_with_corrupt_body_transitions_to_failed_on_draw() {
     ));
     assert_eq!(pool.begin_layout(t0, false).1, vec![p.clone()]);
 
-    pool.cancel_draw(&p, (32, 32), true);
+    pool.cancel_draw(&p);
     assert!(matches!(pool.get(&p), Some(ImageSlot::Failed)));
     let (_, loaded) = pool.begin_layout(t0, false);
     assert_eq!(loaded, vec![p]);
@@ -199,4 +221,36 @@ fn svg_sniffer_handles_case_bom_whitespace_and_rejects_binary_headers() {
     assert!(!images::looks_like_svg(b"\xFF\xD8\xFF\xE0<svg ></svg>"));
     assert!(!images::looks_like_svg(b"GIF89a<svg ></svg>"));
     assert!(!images::looks_like_svg(b"RIFF\x12\x34\x56\x78WEBP<svg />"));
+}
+
+#[test]
+fn an_old_region_request_cannot_clear_a_new_request_at_the_same_path() {
+    use super::images::{ImagePool, ImageSlot, ImageTarget};
+    let path = PathBuf::from("screenshot.png");
+    let mut pool = ImagePool::default();
+    let target = ImageTarget {
+        size: (400, 10000),
+        region: Some([0, 100, 400, 900]),
+    };
+    let current = Arc::new(target);
+    let stale = Arc::new(target);
+    pool.insert_for_test(
+        path.clone(),
+        ImageSlot::Ready {
+            width: 400,
+            height: 10000,
+            density: 1,
+            stamp: None,
+            picture: None,
+            pixels: Vec::new(),
+            regions: Vec::new(),
+            drawing: Some(Arc::clone(&current)),
+            last_used: 0,
+        },
+    );
+    pool.set_visible_missing(HashSet::from([path.clone()]));
+    assert!(!pool.finish_request(&path, &stale, None));
+    assert!(pool.is_busy());
+    assert!(pool.finish_request(&path, &current, None));
+    assert!(matches!(pool.get(&path), Some(ImageSlot::Failed)));
 }

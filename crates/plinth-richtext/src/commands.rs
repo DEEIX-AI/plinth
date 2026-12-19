@@ -551,15 +551,15 @@ pub fn plan_table_paste(
         .count()
         % 2
         != 0;
-    let mut encoded = encode_table_text(content, escaped);
-    if encoded.ends_with('\\') && line[to..].starts_with('|') {
-        // Keep a pasted backslash from escaping the existing cell separator.
+    let (mut encoded, trailing_escape) = encode_table_text(content, escaped);
+    if trailing_escape && line[to..].starts_with('|') {
+        // Keep an unescaped trailing backslash from escaping the existing cell separator.
         encoded.push(' ');
     }
     Some(encoded)
 }
 
-fn encode_table_text(content: &str, mut escaped: bool) -> String {
+fn encode_table_text(content: &str, mut escaped: bool) -> (String, bool) {
     let content = content.replace("\r\n", "\n").replace('\r', "\n");
     let mut encoded = String::with_capacity(content.len());
     for ch in content.chars() {
@@ -570,7 +570,7 @@ fn encode_table_text(content: &str, mut escaped: bool) -> String {
         }
         escaped = ch == '\\' && !escaped;
     }
-    encoded
+    (encoded, escaped)
 }
 
 fn table_edit_context(
@@ -635,6 +635,8 @@ pub fn plan_enter(
             || rope.line(next_line).chars().all(char::is_whitespace)
         {
             NextLine::BlankOrEnd
+        } else if enter::list_prefix(&line_text(rope, next_line)).is_some() {
+            NextLine::Block
         } else if leaf.is_some_and(|leaf| {
             leaf.leaf.contains(&to) && rope.line_to_byte(next_line) < leaf.leaf.end
         }) {
@@ -1013,74 +1015,74 @@ pub fn plan_backspace(
         let b_byte = caret + edit.after;
         let a = rope.byte_to_char(a_byte);
         let b = rope.byte_to_char(b_byte);
-        if after.trim().is_empty() {
-            let mut stripped = before[..before.len() - edit.before].to_owned();
-            stripped.push_str(&edit.text);
-            if enter::list_prefix(&stripped).is_none() {
-                if enter::list_prefix(before).is_some() {
-                    let (_, indent_len) = enter::margins(before);
-                    if !keeps_indent
-                        && indent_len > 0
-                        && let Some(Some(plan)) =
-                            plan_list_shift(rope, Selection::point(caret_char), leaf, true)
-                    {
-                        return Some(BackspaceAction::Replace {
-                            range: plan.replace,
-                            insert: plan.insert,
-                            caret: Some(plan.selection.head),
-                        });
-                    }
-                    let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                    let changes = enter::renumber_after_removal(before, below);
-                    if !changes.is_empty() {
-                        let mut combined = String::new();
-                        let mut end_byte = b_byte;
-                        for (i, range, replacement) in changes {
-                            let line_start = rope.line_to_byte(line + 1 + i);
-                            combined.push_str(
-                                &rope
-                                    .byte_slice(end_byte..line_start + range.start)
-                                    .to_string(),
-                            );
-                            combined.push_str(&replacement);
-                            end_byte = line_start + range.end;
-                        }
-                        let end = rope.byte_to_char(end_byte);
-                        return Some(BackspaceAction::Replace {
-                            range: a..end,
-                            insert: combined,
-                            caret: Some(a),
-                        });
-                    }
-                    return Some(BackspaceAction::Replace {
-                        range: a..b,
-                        insert: String::new(),
-                        caret: Some(a),
-                    });
+        let mut stripped = before[..before.len() - edit.before].to_owned();
+        stripped.push_str(&edit.text);
+        if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
+            let (quote_len, _) = enter::margins(before);
+            let delete_start = if after.trim().is_empty() {
+                if keeps_indent {
+                    a
+                } else {
+                    rope.byte_to_char(start + quote_len)
                 }
-                let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-                let changes = enter::renumber_after_removal(before, below);
-                if !changes.is_empty() {
-                    let mut combined = edit.text.clone();
-                    let mut end_byte = b_byte;
-                    for (i, range, replacement) in changes {
-                        let line_start = rope.line_to_byte(line + 1 + i);
-                        combined.push_str(
-                            &rope
-                                .byte_slice(end_byte..line_start + range.start)
-                                .to_string(),
-                        );
-                        combined.push_str(&replacement);
-                        end_byte = line_start + range.end;
-                    }
-                    let end = rope.byte_to_char(end_byte);
-                    let new_caret = a + edit.text.chars().count();
-                    return Some(BackspaceAction::Replace {
-                        range: a..end,
-                        insert: combined,
-                        caret: Some(new_caret),
-                    });
+            } else if prev_line_in_same_list(rope, parsed, revision, checked, line, before) {
+                line_end(rope, line - 1)
+            } else if keeps_indent {
+                a
+            } else {
+                rope.byte_to_char(start + quote_len)
+            };
+            let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+            let changes = enter::renumber_after_removal(before, below);
+            if !changes.is_empty() {
+                let mut combined = String::new();
+                let mut end_byte = b_byte;
+                for (i, range, replacement) in changes {
+                    let line_start = rope.line_to_byte(line + 1 + i);
+                    combined.push_str(
+                        &rope
+                            .byte_slice(end_byte..line_start + range.start)
+                            .to_string(),
+                    );
+                    combined.push_str(&replacement);
+                    end_byte = line_start + range.end;
                 }
+                let end = rope.byte_to_char(end_byte);
+                return Some(BackspaceAction::Replace {
+                    range: delete_start..end,
+                    insert: combined,
+                    caret: Some(delete_start),
+                });
+            }
+            return Some(BackspaceAction::Replace {
+                range: delete_start..b,
+                insert: String::new(),
+                caret: Some(delete_start),
+            });
+        }
+        if after.trim().is_empty() && enter::list_prefix(&stripped).is_none() {
+            let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+            let changes = enter::renumber_after_removal(before, below);
+            if !changes.is_empty() {
+                let mut combined = edit.text.clone();
+                let mut end_byte = b_byte;
+                for (i, range, replacement) in changes {
+                    let line_start = rope.line_to_byte(line + 1 + i);
+                    combined.push_str(
+                        &rope
+                            .byte_slice(end_byte..line_start + range.start)
+                            .to_string(),
+                    );
+                    combined.push_str(&replacement);
+                    end_byte = line_start + range.end;
+                }
+                let end = rope.byte_to_char(end_byte);
+                let new_caret = a + edit.text.chars().count();
+                return Some(BackspaceAction::Replace {
+                    range: a..end,
+                    insert: combined,
+                    caret: Some(new_caret),
+                });
             }
         }
         return Some(BackspaceAction::Replace {
@@ -1095,6 +1097,38 @@ pub fn plan_backspace(
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if before.is_empty() && blank(line) {
         if is_intra_list_blank(rope, parsed, revision, checked, caret, line) {
+            // 情况 1：列表中间退出形成的独立空段（前一项 / 空 / 光标空 / 空 / 后一项），
+            // 一次退格收回全部 3 个拆列表空行，光标一步回到前一项行尾（对标 Typora）。
+            if line >= 2
+                && !blank(line - 2)
+                && blank(line - 1)
+                && line + 2 < rope.len_lines()
+                && blank(line + 1)
+                && !blank(line + 2)
+            {
+                let delete_from = line_end(rope, line - 2);
+                let delete_to = line_end(rope, line + 1);
+                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
+                    range: delete_from..delete_to,
+                    insert: String::new(),
+                    caret: Some(delete_from),
+                });
+            }
+            // 情况 2：恰好 2 个连续列表空行且光标在第 2 个空行，一次收回回到前一项行尾。
+            if line >= 2
+                && !blank(line - 2)
+                && blank(line - 1)
+                && (line + 1 == rope.len_lines() || !blank(line + 1))
+            {
+                let delete_from = line_end(rope, line - 2);
+                let delete_to = line_end(rope, line);
+                return (delete_from < delete_to).then_some(BackspaceAction::Replace {
+                    range: delete_from..delete_to,
+                    insert: String::new(),
+                    caret: Some(delete_from),
+                });
+            }
+            // 情况 3（单空行）与情况 4（更多空行）：删除紧邻上方的一个换行。
             let delete_from = line_end(rope, line - 1);
             let delete_to = line_end(rope, line);
             return (delete_from < delete_to).then_some(BackspaceAction::Replace {
@@ -1164,34 +1198,9 @@ pub fn plan_backspace(
             }
         }
         let from = line_end(rope, above);
-        let prose = parsed.and_then(|md| {
-            SourceBridge::new(rope, md, revision, checked).prose_at(rope.char_to_byte(from))
-        })?;
-        if !prose && !blank(line) {
-            let leaf_above = parsed.and_then(|md| {
-                let end = rope.char_to_byte(from);
-                leaf_at_or_before(md, end)
-            });
-            let target = if let Some(fence) =
-                leaf_above.filter(|l| !l.prose && !l.table).and_then(|l| {
-                    fenced_lines(rope, l.range.clone()).filter(|f| f.closed && f.last == above)
-                }) {
-                line_end(rope, fence.last - 1)
-            } else if leaf_above.is_some_and(|l| l.table) {
-                let mut target_line = above;
-                if cells::is_delimiter(&line_text(rope, target_line)) && target_line > 0 {
-                    target_line -= 1;
-                }
-                let row_text = line_text(rope, target_line);
-                if let Some(last_cell) = cells::cells(parsed?.parse_options, &row_text).last() {
-                    rope.byte_to_char(rope.line_to_byte(target_line) + last_cell.content.end)
-                } else {
-                    line_end(rope, target_line)
-                }
-            } else {
-                from
-            };
-            return Some(BackspaceAction::MoveCaret(target));
+        let edge = gap_edge(rope, parsed?, leaf, checked == Some(revision), above, true)?;
+        if !edge.prose && !blank(line) {
+            return Some(BackspaceAction::MoveCaret(edge.pos));
         }
         from
     };
@@ -1200,6 +1209,58 @@ pub fn plan_backspace(
         insert: String::new(),
         caret: None,
     })
+}
+
+fn prev_line_in_same_list(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    revision: u64,
+    checked: Option<u64>,
+    line: usize,
+    before: &str,
+) -> bool {
+    let Some(level) = enter::list_level(before) else {
+        return false;
+    };
+    let Some(prev) = line.checked_sub(1) else {
+        return false;
+    };
+    let mut first = line.saturating_sub(200);
+    if let Some(md) = parsed.filter(|_| checked == Some(revision)) {
+        let bridge = SourceBridge::new(rope, md, revision, checked);
+        let Some(above) = bridge.leaf_at(rope.char_to_byte(line_end(rope, prev))) else {
+            return false;
+        };
+        let at = rope.line_to_byte(line) + before.len();
+        if !above.prose
+            || bridge
+                .leaf_at(at)
+                .is_none_or(|current| current.block != above.block)
+        {
+            return false;
+        }
+        // 仅沿上一段的续行回溯，不跨越分隔线、代码块或另一段正文。
+        first = first.max(rope.byte_to_line(above.leaf.start));
+    }
+    for cur in (first..line).rev() {
+        let text = line_text(rope, cur);
+        if let Some(previous) = enter::list_level(&text) {
+            return previous == level;
+        }
+        let (quote, indent) = enter::margin_columns(&text);
+        let body = text[quote..].trim();
+        if text[..quote].bytes().filter(|&ch| ch == b'>').count() != level.0
+            || indent <= level.1
+            || body.is_empty()
+            || enter::atx_heading_prefix_len(body).is_some()
+            || body.starts_with("```")
+            || body.starts_with("~~~")
+            || body.starts_with('|')
+        {
+            return false;
+        }
+    }
+    false
 }
 
 fn is_intra_list_blank(
@@ -1276,21 +1337,80 @@ pub fn plan_delete(
         return (head < delete_to).then_some(DeleteAction::Delete(head..delete_to));
     }
     let below = (line + 1..rope.len_lines()).find(|&l| !blank(l))?;
-    let bridge = parsed.map(|md| SourceBridge::new(rope, md, revision, checked))?;
-    let hidden = bridge.hidden_prefix_chars(below);
-    let mut to = rope.line_to_char(below) + hidden;
-    let to_byte = rope.char_to_byte(to);
-    let prose = bridge.prose_at(to_byte)?;
-    if !prose {
-        if bridge.leaf_at(to_byte).is_some_and(|l| l.table) {
-            let row_text = line_text(rope, below);
-            if let Some(first_cell) = cells::cells(parsed?.parse_options, &row_text).first() {
-                to = rope.byte_to_char(rope.line_to_byte(below) + first_cell.content.start);
-            }
-        }
-        return Some(DeleteAction::MoveCaret(to));
+    let edge = gap_edge(rope, parsed?, leaf, checked == Some(revision), below, false)?;
+    if !edge.prose {
+        return Some(DeleteAction::MoveCaret(edge.pos));
     }
-    Some(DeleteAction::Delete(head..to))
+    Some(DeleteAction::Delete(head..edge.pos))
+}
+
+/// 跨空行编辑时正文可以合并，表格、代码等结构只允许移入光标。
+struct GapEdge {
+    prose: bool,
+    pos: usize,
+}
+
+fn gap_edge(
+    rope: &Rope,
+    parsed: &Markdown,
+    leaf: Option<&LiveLeaf>,
+    fresh: bool,
+    line: usize,
+    above: bool,
+) -> Option<GapEdge> {
+    let window;
+    let (rope, parsed, line, base) = if fresh {
+        (rope, parsed, line, 0)
+    } else {
+        window = SourceBridge::new(rope, parsed, 0, None).navigation_window(leaf?)?;
+        let (start, local, md) = &window;
+        let offset = rope.line_to_byte(line).checked_sub(*start)?;
+        if offset >= local.len_bytes() {
+            return None;
+        }
+        (
+            local,
+            md,
+            local.byte_to_line(offset),
+            rope.byte_to_char(*start),
+        )
+    };
+    let bridge = SourceBridge::current(rope, parsed);
+    let mut pos = if above {
+        line_end(rope, line)
+    } else {
+        rope.line_to_char(line) + bridge.hidden_prefix_chars(line)
+    };
+    let byte = rope.char_to_byte(pos);
+    let prose = bridge.prose_at(byte)?;
+    if !prose && let Some(leaf) = leaf_at_or_before(parsed, byte) {
+        if leaf.table {
+            let row = if above && cells::is_delimiter(&line_text(rope, line)) {
+                line.saturating_sub(1)
+            } else {
+                line
+            };
+            let cells = cells::cells(parsed.parse_options, &line_text(rope, row));
+            let target = if above {
+                cells.last().map(|cell| cell.content.end)
+            } else {
+                cells.first().map(|cell| cell.content.start)
+            };
+            if let Some(at) = target {
+                pos = rope.byte_to_char(rope.line_to_byte(row) + at);
+            }
+        } else if above
+            && let Some(fence) = fenced_lines(rope, leaf.range.clone())
+            && fence.closed
+            && fence.last == line
+        {
+            pos = line_end(rope, fence.last - 1);
+        }
+    }
+    Some(GapEdge {
+        prose,
+        pos: pos + base,
+    })
 }
 
 /// 规划实时 Markdown 模式下的两段式全选：首次全选当前所在块（段落、表格单元格内容或

@@ -936,3 +936,72 @@ fn finish_card_with_translucent_outer_bg_preserves_premultiplied_corners_and_opa
         assert!((p & 0xff) <= a, "{p:08x}");
     }
 }
+
+#[test]
+fn clipped_rgba_rows_match_blending_inside_a_band() {
+    let (width, height, stride) = (117, 19, 123);
+    let mut data = Vec::new();
+    for y in 0..4 {
+        for x in 0..97 {
+            let alpha = if y == 1 && x == 22 { 128 } else { 255 };
+            data.extend_from_slice(&[x, 17 * y, 231 - x, alpha]);
+        }
+    }
+    // 行带从非零位置开始，头尾都被裁剪，底色每行不同，透明行不能直接复制。
+    for factor in [1, 3] {
+        for opacity in [255, 180] {
+            let mut buf: Vec<_> = (0..height * stride)
+                .map(|i| 0xff003300 + i as u32)
+                .collect();
+            let mut expected = buf.clone();
+            let mut canvas = Canvas::band(
+                &mut buf[3 * stride..15 * stride],
+                3,
+                (width, height, stride),
+            );
+            let area = IRect::new(-3, 3, 97 * factor, 4 * factor);
+            let clip = IRect::new(6, 3, 85, 11);
+            if factor == 1 {
+                canvas.rgba(area, &data, opacity, clip);
+            } else {
+                canvas.rgba_scaled(area, (97, 4), &data, opacity, clip);
+            }
+            for y in 3..(3 + 4 * factor).min(14) {
+                for x in 6..91 {
+                    let i = (((y - 3) / factor * 97 + (x + 3) / factor) * 4) as usize;
+                    let src = u32::from_be_bytes([data[i + 3], data[i], data[i + 1], data[i + 2]]);
+                    let pixel = &mut expected[y as usize * stride + x as usize];
+                    *pixel = blend(*pixel, src, opacity);
+                }
+            }
+            assert_eq!(buf, expected);
+        }
+    }
+}
+
+#[test]
+fn downscaled_solid_areas_preserve_alpha_and_edges() {
+    let blue = [10, 20, 230, 255];
+    let clear = [5, 50, 100, 0];
+    let row = [blue, blue, clear, clear, blue, clear];
+    let rgba = row.repeat(2);
+    let mut buf = [0xff454545; 3];
+    for opacity in [255, 127] {
+        buf.fill(0xff454545);
+        canvas(&mut buf, 3, 1).rgba_scaled(
+            IRect::new(0, 0, 3, 1),
+            (6, 2),
+            rgba.as_flattened(),
+            opacity,
+            ALL,
+        );
+        assert_eq!(
+            buf,
+            [
+                blend(0xff454545, 0xff0a14e6, opacity),
+                0xff454545,
+                blend(0xff454545, 0x800a14e6, opacity)
+            ]
+        );
+    }
+}

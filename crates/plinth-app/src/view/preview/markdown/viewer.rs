@@ -12,14 +12,16 @@ use plinth_preview::image::Source;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
 use crate::app::App;
+use crate::app::preview::images::Raster;
 use crate::app::preview::markdown::{
-    DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
-    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
-    image_stage, reveal_thumb_scroll, thumb_max_scroll,
+    DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, ViewerContent,
+    build_thumbnail_from_picture, build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll,
+    thumb_max_scroll,
 };
 use crate::icons;
 use crate::theme::{Palette, RADIUS_POPUP};
+use crate::view::editor::Placed;
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
 /// 工具栏按钮的边长（逻辑像素），与预览中代码块的复制按钮相同。
@@ -95,14 +97,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
                 draw_toolbar(app, frame, p, &mut view, area);
             }
             ViewerContent::Image(_) => {
-                let scrim = Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: if p.dark { 0.82 } else { 0.72 },
-                };
-                frame.rect(area, scrim);
-                draw_image_content(frame, p, &mut view, area);
+                draw_image_content(app, frame, p, &mut view, area);
                 draw_toolbar(app, frame, p, &mut view, area);
                 draw_image_footer(app, frame, p, &mut view, area);
                 let thumbs = draw_image_thumbnails(app, frame, p, &mut view, area);
@@ -121,15 +116,20 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 在全屏遮罩中居中绘制图片灯箱的主体（含阴影、透明棋盘格和当前缩放像素）。
-fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView, area: Rect) {
+fn draw_image_content(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    view: &mut DiagramView,
+    area: Rect,
+) {
     let ViewerContent::Image(img) = &mut view.content else {
         return;
     };
     let stage = image_stage(area, img.gallery.len() > 1);
     view.fit = (stage.w / img.natural.0.max(1.0))
         .min(stage.h / img.natural.1.max(1.0))
-        .min(1.0)
-        .clamp(IMAGE_MIN_ZOOM, IMAGE_MAX_ZOOM);
+        .min(1.0);
     let s = view.zoom.unwrap_or(view.fit);
     let w = (img.natural.0 * s).round().max(1.0);
     let h = (img.natural.1 * s).round().max(1.0);
@@ -138,9 +138,22 @@ fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView
     let shown = Rect::new(left, top, w, h);
     img.shown_rect = shown;
 
+    let scrim = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: if p.dark { 0.82 } else { 0.72 },
+    };
+    // 载入后主图（或其下的棋盘格）会完全盖住底色，无需逐像素计算内部阴影。
+    let covered = img.picture.as_ref().map(|_| frame.covered(shown, 0.0));
+    if let Some(covered) = covered {
+        frame.rect_except(area, scrim, 0.0, covered);
+    } else {
+        frame.rect(area, scrim);
+    }
     let visible = shown.intersect(area);
     if visible.w > 0.0 && visible.h > 0.0 {
-        frame.shadow(shown, 4.0, 20.0, 6.0, p.shadow, None);
+        frame.shadow(shown, 4.0, 20.0, 6.0, p.shadow, covered);
     }
 
     if img.picture.as_ref().is_some_and(|pic| pic.transparent) {
@@ -155,45 +168,58 @@ fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView
         frame.checker(shown, CHECKER, (tinted, base_c), area);
     }
 
-    draw_lightbox_pixels(frame, img, shown, area);
+    draw_lightbox_pixels(app, view.doc, frame, img, shown, area);
 }
 
-fn draw_lightbox_pixels(frame: &mut Frame<'_>, img: &mut ImageLightbox, shown: Rect, area: Rect) {
+fn draw_lightbox_pixels(
+    app: &mut App,
+    id: plinth_editor::DocumentId,
+    frame: &mut Frame<'_>,
+    img: &mut ImageLightbox,
+    shown: Rect,
+    area: Rect,
+) {
     let scale = frame.scale();
     let target = (
         (shown.w * scale).round().max(1.0) as u32,
         (shown.h * scale).round().max(1.0) as u32,
     );
     if let Some(pic) = img.picture.clone() {
-        if let Source::Raster(px) = &pic.source
-            && target.0 >= px.width
-            && target.1 >= px.height
-        {
-            if (px.width, px.height) == target {
-                frame.pixels((shown.x, shown.y), px.width, px.height, &px.rgba, area);
-            } else {
-                frame.pixels_scaled(shown, px.width, px.height, &px.rgba, area);
+        let placed = Placed::new(shown, scale, area);
+        if let Source::Raster(px) = &pic.source {
+            if pic.needs_detail(target) {
+                let sharp = img.rendered.as_ref();
+                placed.draw_region(frame, sharp, Some(px));
+                if let Some((size, region)) = placed.missing_detail(&pic, sharp) {
+                    app.render_picture(id, &pic, size, region, false);
+                }
+                return;
             }
-            return;
+            if target.0 >= px.width && target.1 >= px.height {
+                frame.pixels_scaled(shown, px.width, px.height, &px.rgba, area);
+                return;
+            }
         }
-        let cap = (MAX_VIEWER_EDGE as f32 / target.0.max(target.1).max(1) as f32).min(1.0);
-        let rw = (target.0 as f32 * cap).round().max(1.0) as u32;
-        let rh = (target.1 as f32 * cap).round().max(1.0) as u32;
-        if img
+        let size = match &pic.source {
+            Source::Raster(_) => target,
+            Source::Vector(_) => {
+                let cap = (MAX_VIEWER_EDGE as f32 / target.0.max(target.1) as f32).min(1.0);
+                let side = |s: u32| (s as f32 * cap).round().max(1.0) as u32;
+                (side(target.0), side(target.1))
+            }
+        };
+        if !img
             .rendered
             .as_ref()
-            .is_none_or(|(w, h, _)| *w != rw || *h != rh)
+            .is_some_and(|r| r.covers(size, [0, 0, size.0, size.1]))
         {
-            let pixels = Arc::new(pic.render(rw, rh));
-            img.rendered = Some((rw, rh, pixels));
+            img.rendered = Some(Raster {
+                pixels: pic.render(size.0, size.1),
+                size,
+                origin: (0, 0),
+            });
         }
-        if let Some((_, _, px)) = &img.rendered {
-            if (px.width, px.height) == target {
-                frame.pixels((shown.x, shown.y), px.width, px.height, &px.rgba, area);
-            } else {
-                frame.pixels_scaled(shown, px.width, px.height, &px.rgba, area);
-            }
-        }
+        placed.draw_region(frame, img.rendered.as_ref(), None);
         return;
     }
     if let Some(fb) = &img.fallback {
@@ -596,6 +622,8 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         text: String::new(),
         chars: 0,
         raw: None,
+        drawer: None,
+        in_property_panel: false,
         cell: None,
         preedit: false,
         line_numbers: false,
@@ -655,7 +683,12 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
             DiagramTool::Close => icons::close(frame, center, 9.0, color, area),
             DiagramTool::Fit => {
                 let size = app.fonts.ui_small;
-                let label = format!("{:.0}%", view.scale() * 100.0);
+                let percent = view.scale() * 100.0;
+                let label = if percent < 0.5 {
+                    "<1%".to_owned()
+                } else {
+                    format!("{percent:.0}%")
+                };
                 let tw = frame.measure(FontKind::Ui, size, &label);
                 let baseline = crate::view::ui_baseline(app, r, size);
                 frame.text(
