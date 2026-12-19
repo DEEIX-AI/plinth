@@ -29,14 +29,30 @@ fn a_verified_installer_is_kept_for_exit() {
     };
 
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    assert!(prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}).is_err());
+    assert!(prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}, &|| true).is_err());
     assert!(!dir.exists());
 
-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Nsis, &|_| {}).unwrap();
+    let setup = prepare_in(
+        &dir,
+        &item,
+        &key.verifying_key(),
+        Kind::Nsis,
+        &|_| {},
+        &|| true,
+    )
+    .unwrap();
     assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
     assert_eq!(setup.path.extension().unwrap(), "exe");
     assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Msi, &|_| {}).unwrap();
+    let setup = prepare_in(
+        &dir,
+        &item,
+        &key.verifying_key(),
+        Kind::Msi,
+        &|_| {},
+        &|| true,
+    )
+    .unwrap();
     assert_eq!(setup.path.extension().unwrap(), "msi");
     assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
     assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));

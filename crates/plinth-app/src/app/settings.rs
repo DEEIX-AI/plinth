@@ -789,7 +789,7 @@ impl App {
             update_channel_switch_confirmation(self.effective_update_channel(), choice)
             && self.window.handle.is_some()
         {
-            self.show_confirm(title, detail, button, move |ok| {
+            self.show_action_confirm(title, detail, button, move |ok| {
                 ok.then_some(UserEvent::ConfirmUpdateChannel(choice))
             });
             return;
@@ -925,5 +925,22 @@ mod update_channel_tests {
         app.set_update_channel(UpdateChannel::Stable);
         assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
         assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn manual_rollback_prompt_uses_non_destructive_primary_button() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.handle_event(UserEvent::ManualUpdatePrompt("0.0.11".into()));
+        let alert = app
+            .overlays
+            .alert
+            .as_ref()
+            .expect("manual rollback prompt should open in-app alert");
+        assert!(!alert.buttons[0].destructive);
     }
 }

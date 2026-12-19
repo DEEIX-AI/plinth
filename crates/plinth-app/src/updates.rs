@@ -17,8 +17,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::plinth::UpdateState;
 use crate::update_feed::{
-    LEGACY_PUBLIC_KEY, SPARKLE_NS as SPARKLE, decode_base64, is_beta_channel_name, public_key,
-    resolve_available_channel,
+    LEGACY_PUBLIC_KEY, SPARKLE_NS as SPARKLE, allows_legacy_stable_feed, decode_base64,
+    is_beta_channel_name, is_legacy_0_0_stable, public_key, resolve_available_channel,
 };
 pub use crate::update_feed::{offer_update, signed_part};
 use crate::web::{Failure, curl, fetch, wget};
@@ -125,10 +125,13 @@ struct Updater {
 /// 已通过长度与 Ed25519 签名校验、待退出后应用的更新产物。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Prepared {
-    /// 已核对的本地路径：替换完成的 AppImage 或下载完成的安装包。
+    /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
     pub(super) path: PathBuf,
-    /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（Windows 提权前复核用）。
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(super) staged: Option<PathBuf>,
+    /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
+    #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
     pub(super) sha256: String,
 }
 
@@ -190,12 +193,12 @@ pub fn set_channel(channel: plinth_config::UpdateChannel) {
     }
     EPOCH.fetch_add(1, Ordering::AcqRel);
     cancel_restart();
-    let (busy, discarded) = work(|w| {
+    let discarded = work(|w| {
         w.item = None;
-        (w.busy, w.ready.take())
+        w.ready.take()
     });
     discard_prepared(discarded);
-    if !busy && let Some(updater) = UPDATER.get() {
+    if let Some(updater) = UPDATER.get() {
         (updater.hooks.found)(None);
         report(UpdateState::Idle);
     }
@@ -208,8 +211,12 @@ fn discard_prepared(prepared: Option<Prepared>) {
     {
         let _ = std::fs::remove_dir_all(dir);
     }
-    #[cfg(not(windows))]
-    let _ = prepared;
+    #[cfg(unix)]
+    if let Some(prepared) = prepared
+        && let Some(staged) = prepared.staged
+    {
+        let _ = std::fs::remove_file(staged);
+    }
 }
 
 /// 返回是否启用了更新检查。
@@ -329,12 +336,13 @@ pub fn check() {
         return;
     };
     let feeds = updater.feeds.exact(channel).to_vec();
-    let allow_legacy_manual = channel == plinth_config::UpdateChannel::Stable;
+    let allow_legacy_manual = allows_legacy_stable_feed(plinth_version::VERSION, channel);
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
         let newer = race(&feeds, &updater.key, allow_legacy_manual).map(|(xml, manual_only)| {
             newest(&xml, std::env::consts::ARCH)
+                .filter(|item| !manual_only || is_legacy_0_0_stable(&item.version))
                 .filter(|item| offer_update(&item.version, plinth_version::VERSION, channel))
                 .map(|mut item| {
                     item.manual_only = manual_only;
@@ -393,7 +401,7 @@ pub fn install() {
         // 百分比变了才通知应用，每次通知都会重画各个窗口。
         let shown = std::cell::Cell::new(0);
         let progress = |percent: u8| {
-            if percent != shown.replace(percent) {
+            if EPOCH.load(Ordering::Acquire) == epoch && percent != shown.replace(percent) {
                 report(UpdateState::Downloading(item.version.clone(), percent));
             }
         };
@@ -535,7 +543,13 @@ fn race(
 /// # Errors
 ///
 /// 命令无法运行或下载失败时返回给用户看的原因。
-fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
+fn download(
+    url: &str,
+    path: &Path,
+    length: u64,
+    progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(DOWNLOAD_TIMEOUT);
     let timeout = DOWNLOAD_TIMEOUT.to_string();
     let max_size = (length > 0).then(|| length.to_string());
@@ -594,7 +608,8 @@ fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Resul
         }
         result => (result.map_err(|e| format!("无法运行 curl：{e}"))?, false),
     };
-    let output = watch(child, path, length, deadline, progress).map_err(|e| e.to_string())?;
+    let output =
+        watch(child, path, length, deadline, progress, should_commit).map_err(|e| e.to_string())?;
     if output.status.success() {
         return Ok(());
     }
@@ -611,8 +626,14 @@ fn watch(
     length: u64,
     deadline: Instant,
     progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
 ) -> io::Result<std::process::Output> {
     while child.try_wait()?.is_none() {
+        if !should_commit() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新通道已切换"));
+        }
         let done = std::fs::metadata(path).map_or(0, |m| m.len());
         if length > 0 && done > length {
             let _ = child.kill();

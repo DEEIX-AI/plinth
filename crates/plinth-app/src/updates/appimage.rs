@@ -47,7 +47,10 @@ pub fn prepare(
     key: &VerifyingKey,
     progress: &dyn Fn(u8),
 ) -> Result<Prepared, String> {
-    prepare_cancellable(item, appimage, key, progress, &|| true)
+    let mut prepared = prepare_cancellable(item, appimage, key, progress, &|| true)?;
+    commit(&prepared)?;
+    prepared.staged = None;
+    Ok(prepared)
 }
 
 pub(super) fn prepare_cancellable(
@@ -73,7 +76,7 @@ pub(super) fn prepare_cancellable(
         .mode(0o600)
         .open(&part)
         .map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
-    let result = download(&item.url, &part, item.length, progress).and_then(|()| {
+    let result = download(&item.url, &part, item.length, progress, should_commit).and_then(|()| {
         let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
         verify(item, &bytes, key)?;
         let sha256 = plinth_config::sha256_hex(&bytes);
@@ -85,9 +88,9 @@ pub(super) fn prepare_cancellable(
         if !should_commit() {
             return Err("更新通道已切换".to_owned());
         }
-        std::fs::rename(&part, appimage).map_err(|e| e.to_string())?;
         Ok(Prepared {
             path: appimage.to_owned(),
+            staged: Some(part.clone()),
             sha256,
         })
     });
@@ -97,11 +100,28 @@ pub(super) fn prepare_cancellable(
     result
 }
 
-/// 进程退出前：要求过重新启动（`relaunch`）时，交给一个 shell 等本进程结束后运行新的
-/// AppImage；否则不做什么，下次启动时即是新版本。
+/// 在进程退出前复核暂存文件的 SHA-256，再原子替换目标 AppImage。
+pub(super) fn commit(prepared: &Prepared) -> Result<(), String> {
+    if let Some(staged) = &prepared.staged {
+        let bytes = std::fs::read(staged).map_err(|e| e.to_string())?;
+        if plinth_config::sha256_hex(&bytes) != prepared.sha256 {
+            let _ = std::fs::remove_file(staged);
+            return Err("更新包校验不匹配".to_owned());
+        }
+        std::fs::rename(staged, &prepared.path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 进程退出前：先复核并原子替换暂存的 AppImage；要求过重新启动（`relaunch`）时，交给一个
+/// shell 等本进程结束后运行新的 AppImage。
 ///
 /// 等到本进程结束再启动，新版本才不会把自己交给仍在运行的旧进程（单实例，见 `instance`）。
 pub fn after_exit(prepared: &Prepared, relaunch: bool) {
+    if let Err(e) = commit(prepared) {
+        eprintln!("plinth: 无法替换 AppImage：{e}");
+        return;
+    }
     if !relaunch {
         return;
     }

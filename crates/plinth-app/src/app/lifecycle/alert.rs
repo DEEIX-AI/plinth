@@ -242,6 +242,21 @@ impl App {
         self.show_confirm_optional_remember(message, detail, action, false, move |ok, _| done(ok))
     }
 
+    /// 弹出非破坏性操作的确认提示框（主按钮为常规强调色默认按钮，不使用红字危险样式）。
+    pub(in crate::app) fn show_action_confirm(
+        &mut self,
+        message: &str,
+        detail: &str,
+        action: &str,
+        done: impl Fn(bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
+        let buttons = vec![
+            AlertButton::new(action),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
+    }
+
     /// 弹出确认危险操作的提示框，可选带「不再询问」复选框。
     ///
     /// `remember` 为 `true` 时显示「不再询问」勾选框；选择后以 `(是否确认, 是否不再询问)`

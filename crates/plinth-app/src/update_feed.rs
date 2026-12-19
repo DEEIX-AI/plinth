@@ -27,6 +27,20 @@ pub fn resolve_available_channel(
     }
 }
 
+/// Transitional legacy-key fallback is active only while running a `0.1.0-*` prerelease
+/// checking the `Stable` channel (auto-sunsets once `VERSION` reaches `0.1.0` or later).
+pub fn allows_legacy_stable_feed(current_version: &str, channel: UpdateChannel) -> bool {
+    channel == UpdateChannel::Stable
+        && UpdateChannel::for_version(current_version) == UpdateChannel::Beta
+        && plinth_config::compare_versions(current_version, "0.1.0").is_lt()
+}
+
+/// A `LEGACY_PUBLIC_KEY`-signed feed may only advertise `0.0.x` maintenance releases.
+pub fn is_legacy_0_0_stable(candidate: &str) -> bool {
+    UpdateChannel::for_version(candidate) == UpdateChannel::Stable
+        && plinth_config::compare_versions(candidate, "0.1.0-alpha.0").is_lt()
+}
+
 /// Returns whether installing `candidate` over `current` lowers the `SemVer` core version.
 ///
 /// Sparkle's out-of-process `Autoupdate` helper refuses core-version downgrades with
@@ -235,5 +249,28 @@ mod tests {
         assert_eq!(signed_part(signed.as_bytes(), &other), None);
         assert_eq!(signed_part(body, &key.verifying_key()), None);
         assert!(public_key(LEGACY_PUBLIC_KEY).is_some());
+    }
+
+    #[test]
+    fn legacy_stable_fallback_sunsets_at_0_1_0_and_only_accepts_0_0_x_stable() {
+        assert!(allows_legacy_stable_feed(
+            "0.1.0-beta.7",
+            UpdateChannel::Stable
+        ));
+        assert!(!allows_legacy_stable_feed(
+            "0.1.0-beta.7",
+            UpdateChannel::Beta
+        ));
+        assert!(!allows_legacy_stable_feed("0.1.0", UpdateChannel::Stable));
+        assert!(!allows_legacy_stable_feed(
+            "0.2.0-beta.1",
+            UpdateChannel::Stable
+        ));
+        assert!(!allows_legacy_stable_feed("0.0.11", UpdateChannel::Stable));
+
+        assert!(is_legacy_0_0_stable("0.0.11"));
+        assert!(!is_legacy_0_0_stable("0.1.0-alpha.1"));
+        assert!(!is_legacy_0_0_stable("0.1.0"));
+        assert!(!is_legacy_0_0_stable("0.1.0-beta.7"));
     }
 }
