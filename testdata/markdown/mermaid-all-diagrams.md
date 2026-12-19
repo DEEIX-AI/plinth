@@ -1,6 +1,6 @@
 # Plinth 原生 Mermaid 全图谱实景示例
 
-本文档覆盖 **Plinth 当前原生支持的全部 16 种 Mermaid 图表**，全部采用真实工程结构、今日实测性能对比数据与标准协议定义编写，可直接用于预览渲染与全屏缩放核验。
+本文档覆盖 **Plinth 当前原生支持的全部 17 种 Mermaid 图表**，全部采用真实工程结构、今日实测性能对比数据与标准协议定义编写，可直接用于预览渲染与全屏缩放核验。
 
 ---
 
@@ -320,4 +320,16 @@ packet-beta
   112-127: "Window Size (窗口大小)"
   128-143: "Checksum (校验和)"
   144-159: "Urgent Pointer (紧急指针)"
+```
+
+## 17. C4 系统上下文图（`C4Context`）
+
+```mermaid
+C4Context
+  title Plinth 本地优先架构上下文
+  Person(writer, "写作者", "使用 Plinth 编辑本地 Markdown 笔记")
+  System(plinth, "Plinth", "纯 Rust 原生实时排版编辑器")
+  System_Ext(fs, "本地文件系统", "纯文本 .md 与 .base 文件")
+  Rel(writer, plinth, "输入与排版")
+  Rel(plinth, fs, "原子读写")
 ```

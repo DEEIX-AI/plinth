@@ -108,3 +108,63 @@ fn flowchart_statement_separators_respect_headers_shapes_and_labels() {
     assert_eq!(f.nodes[1].label, "甲\u{a0}乙");
     assert_eq!(f.nodes[2].label, "甲\"乙");
 }
+
+#[test]
+fn subgraph_id_and_direction_survive_forward_references() {
+    let f = flow(
+        "flowchart TD\nStart --> Cache\nsubgraph Cache[缓存]\ndirection RL\nA --> B\nend\nCache --> End",
+    );
+    let g = &f.groups[0];
+    assert_eq!(g.dir, Some(Dir::Left));
+    assert_eq!(g.id.as_deref(), Some("Cache"));
+    assert_eq!(g.title, "缓存");
+    assert_eq!(g.members.len(), 2);
+    assert_eq!(f.dir, Dir::Down);
+}
+
+#[test]
+fn context_keeps_roles_boundaries_and_relationships_and_rejects_incomplete_graphs() {
+    let source = r#"C4Context
+title 资料库
+Person(p, "作者", "Smith, Joe (JR)")
+Enterprise_Boundary(org, "团队") {
+System(s, "库")
+}
+System_Ext(fs, "磁盘")
+Rel(p, s, "写, 读")
+Rel(s, fs, "存储", "HTTPS")"#;
+    let Some(Diagram::Context(c)) = parse(source) else {
+        panic!()
+    };
+    assert_eq!(c.title.as_deref(), Some("资料库"));
+    assert_eq!(c.flow.nodes[0].label, "作者\nSmith, Joe (JR)");
+    assert_eq!(
+        c.roles,
+        [
+            (Role::Person, false),
+            (Role::System, false),
+            (Role::System, true)
+        ]
+    );
+    assert_eq!(c.flow.groups[0].members, [1]);
+    assert_eq!(c.flow.edges[0].label, "写, 读");
+    assert_eq!(c.flow.edges[1].label, "存储\n[HTTPS]");
+    assert_eq!(
+        c.flow
+            .edges
+            .iter()
+            .map(|e| (e.from, e.to, e.head))
+            .collect::<Vec<_>>(),
+        [(0, 1, Head::Arrow), (1, 2, Head::Arrow)]
+    );
+    for tail in [
+        "Rel(p, missing, \"x\")",
+        "Unknown(v, \"x\")",
+        "Person(p, \"二\")",
+        "System(s2, \"x)",
+        "}",
+        "Boundary(d,\"test\"){",
+    ] {
+        assert!(parse(&format!("{source}\n{tail}")).is_none(), "{tail}");
+    }
+}

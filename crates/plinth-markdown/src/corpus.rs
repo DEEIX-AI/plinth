@@ -224,6 +224,9 @@ fn real_sample_epidemic_modeling_covers_all_supported_syntax() {
                             Some(mermaid::Diagram::Packet(_)) => {
                                 cov.mermaid_kinds.insert("packet");
                             }
+                            Some(mermaid::Diagram::Context(_)) => {
+                                cov.mermaid_kinds.insert("C4Context");
+                            }
                             Some(mermaid::Diagram::Unsupported(kind)) => {
                                 cov.unsupported_mermaid.push(kind);
                             }

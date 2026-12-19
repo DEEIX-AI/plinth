@@ -13,7 +13,9 @@ use super::memo::Piece;
 use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller, SourceBlockKind, TextDirection};
 use plinth_render::rounded_outline;
 
+mod c4;
 mod class;
+mod compound;
 mod gantt;
 mod git;
 mod kanban;
@@ -228,7 +230,7 @@ impl Cx<'_, '_> {
             if wrap > NARROW_WRAP
                 && matches!(
                     diagram,
-                    Diagram::Flow(_) | Diagram::Class(_) | Diagram::Er(_)
+                    Diagram::Flow(_) | Diagram::Context(_) | Diagram::Class(_) | Diagram::Er(_)
                 )
             {
                 wrap = NARROW_WRAP;
@@ -415,6 +417,7 @@ impl Cx<'_, '_> {
         items: &mut Vec<Item>,
     ) -> ((f32, f32), f32) {
         let laid = match diagram {
+            Diagram::Context(c) => self.context(c, size, wrap, look, items),
             Diagram::Flow(flow) => self.flowchart(flow, size, wrap, look, items),
             Diagram::Sequence(seq) => self.sequence(seq, size, look, items),
             Diagram::Pie(pie) => self.pie(pie, size, look, items),
@@ -679,13 +682,14 @@ impl Cx<'_, '_> {
 
     /// 排版流程图，返回宽高（逻辑像素）；`wrap` 为文字折行宽度相对默认宽度的比例（见
     /// `NARROW_WRAP`）。
-    fn flowchart(
+    fn flow_layer(
         &mut self,
         f: &Flow,
         s: f32,
         wrap: f32,
         look: Look,
         out: &mut Vec<Item>,
+        mut layer: compound::Layer<'_>,
     ) -> (f32, f32) {
         let vertical = matches!(f.dir, Dir::Down | Dir::Up);
         let labels: Vec<Label> = f
@@ -693,12 +697,20 @@ impl Cx<'_, '_> {
             .iter()
             .map(|n| self.label(&n.label, s, look.text, s * 14.0 * wrap))
             .collect();
-        let sizes: Vec<(f32, f32)> = f
+        let mut sizes: Vec<(f32, f32)> = f
             .nodes
             .iter()
             .zip(&labels)
             .map(|(n, l)| shape_size(n.shape, l.w, l.h, s, vertical))
             .collect();
+        let ports = if layer.children.is_empty() {
+            Ports::Shared
+        } else {
+            Ports::Spread
+        };
+        for (&i, child) in &layer.children {
+            sizes[i] = child.size;
+        }
         let edge_labels: Vec<Label> = f
             .edges
             .iter()
@@ -711,10 +723,10 @@ impl Cx<'_, '_> {
             .collect();
         let heights: Vec<f32> = titles.iter().map(|t| t.h).collect();
         let mut plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &[]);
-        let (mut squared, room) = square_routes(&plan, f, &sizes, s, Ports::Shared);
+        let (mut squared, room) = square_routes(&plan, f, &sizes, s, ports);
         if room.iter().any(|&more| more > 0.5) {
             plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &room);
-            squared = square_routes(&plan, f, &sizes, s, Ports::Shared).0;
+            squared = square_routes(&plan, f, &sizes, s, ports).0;
         }
         let place = |p: (f32, f32)| plan.place(p, f.dir);
         let (w, h) = if vertical {
@@ -722,24 +734,28 @@ impl Cx<'_, '_> {
         } else {
             (plan.along, plan.cross)
         };
-        let rect_of = |i: usize| {
-            let (cx, cy) = place(plan.centers[i]);
-            let (nw, nh) = sizes[i];
-            Rect::new(cx - nw / 2.0, cy - nh / 2.0, nw, nh)
-        };
+        let mut rects: Vec<_> = (0..f.nodes.len())
+            .map(|i| {
+                let (cx, cy) = place(plan.centers[i]);
+                let (nw, nh) = sizes[i];
+                Rect::new(cx - nw / 2.0, cy - nh / 2.0, nw, nh)
+            })
+            .collect();
 
         // 子图的框，外面的先画；标题等连线画完再写，不被线压住。
         let (boxes, outer_first) = group_frames(&plan, f.dir, look, out);
+        layer.place(|i| rects[i], out);
         let mut placed = Vec::new();
         for (k, edge) in f.edges.iter().enumerate() {
             let Some(route) = plan.routes[k].as_ref() else {
                 continue;
             };
-            let ends = [edge.from, edge.to].map(|i| (f.nodes[i].shape, rect_of(i)));
-            let (points, label_at) = match &squared[k] {
+            let ends = [edge.from, edge.to].map(|i| (f.nodes[i].shape, rects[i]));
+            let (mut points, label_at) = match &squared[k] {
                 Some(squared) => squared.clone(),
                 None => curve(&plan, route, f.dir, ends, edge.from == edge.to, s),
             };
+            layer.connect(k, f, &mut rects, &mut points, s);
             self.edge(edge, &points, s, look, out);
             if !edge.label.is_empty() {
                 let at = label_at.unwrap_or(points[points.len() / 2]);
@@ -751,7 +767,10 @@ impl Cx<'_, '_> {
 
         // 节点画在连线上面。
         for (i, node) in f.nodes.iter().enumerate() {
-            let r = rect_of(i);
+            if layer.children.contains_key(&i) {
+                continue;
+            }
+            let r = rects[i];
             draw_shape(node.shape, r, look, out);
             let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
             let dy = if node.shape == Shape::Cylinder {
@@ -761,7 +780,9 @@ impl Cx<'_, '_> {
             };
             self.put_label(&labels[i], cx, cy + dy, out);
         }
-        bounds(out, w, h)
+        let (w, h, dx, dy) = bounds_shift(out, w, h);
+        layer.finish(|i| rects[i], dx, dy);
+        (w, h)
     }
 
     /// 画一条连线 `points`（已经平滑过）和两头的线头。
@@ -897,6 +918,11 @@ fn curve(
 ///
 /// 外框四周各留 2 逻辑像素，避免线宽被裁掉一半。
 fn bounds(items: &mut [Item], w: f32, h: f32) -> (f32, f32) {
+    let (w, h, _, _) = bounds_shift(items, w, h);
+    (w, h)
+}
+
+fn bounds_shift(items: &mut [Item], w: f32, h: f32) -> (f32, f32, f32, f32) {
     let (mut x0, mut y0, mut x1, mut y1) = (0f32, 0f32, w, h);
     for item in items.iter() {
         let r = match item {
@@ -928,7 +954,7 @@ fn bounds(items: &mut [Item], w: f32, h: f32) -> (f32, f32) {
     for item in items.iter_mut() {
         *item = item.moved(pad - x0, pad - y0, 0);
     }
-    (x1 - x0 + pad * 2.0, y1 - y0 + pad * 2.0)
+    (x1 - x0 + pad * 2.0, y1 - y0 + pad * 2.0, pad - x0, pad - y0)
 }
 
 /// 返回装下 `tw × th` 的文字（逻辑像素）所需的形状大小（宽、高）。

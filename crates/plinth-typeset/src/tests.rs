@@ -713,3 +713,102 @@ fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
         }
     }
 }
+
+#[test]
+fn mermaid_preview_matrix_renders_all_examples() {
+    let mut n = 0;
+    for text in [
+        include_str!("../../../testdata/markdown/mermaid-all-diagrams.md"),
+        include_str!("../../../testdata/markdown/mermaid-variants.md"),
+    ] {
+        for block in text.split("```mermaid\n").skip(1) {
+            let src = block.split_once("```").unwrap().0;
+            let laid = lay(&format!("```mermaid\n{src}```\n"), 720.);
+            let (out, h) = &laid[0];
+            assert!(
+                h.is_finite()
+                    && *h > 0.
+                    && out
+                        .source_targets
+                        .iter()
+                        .any(|t| t.kind == SourceBlockKind::Mermaid),
+                "{src}"
+            );
+            n += 1;
+        }
+    }
+    assert_eq!(n, 51);
+}
+
+#[test]
+fn mermaid_edges_to_subgraphs_never_produce_duplicate_nodes() {
+    let source = "```mermaid\nflowchart LR\nStart --> Cache\nsubgraph Cache[缓存]\ndirection TB\nA --> B\nend\nB --> End\n```\n";
+    let laid = lay(source, 800.);
+    let labels = laid[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                text, x, baseline, ..
+            } => Some((text.as_ref(), (*x, *baseline))),
+            _ => None,
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    assert!(!labels.contains_key("Cache"));
+    assert!(
+        labels["Start"].0 < labels["A"].0
+            && labels["A"].1 < labels["B"].1
+            && labels["B"].0 < labels["End"].0
+    );
+}
+
+#[test]
+fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
+    for code in [
+        "C4Context\nPerson(p, \"作者\")\nRel(p, missing, \"保存\")",
+        "C4Container\nContainer(app, \"App\")",
+        "journey\n  title Example",
+    ] {
+        let source = format!("```mermaid\n{code}\n```");
+        let parsed = plinth_markdown::parse(&source);
+        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let raw = Raw::new(
+            source.clone().into(),
+            leaf.range.clone(),
+            leaf.range.end,
+            source.find(code).unwrap(),
+            false,
+            None,
+        );
+        draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+            for active in [None, Some(&raw)] {
+                let laid = cx.layout_block_with_options(
+                    &parsed.blocks[0],
+                    640.,
+                    env,
+                    active,
+                    BlockLayoutOptions {
+                        code_toolbar: true,
+                        ..Default::default()
+                    },
+                );
+                if active.is_some() {
+                    // 编辑时使用带围栏的原文，复制工具栏只在预览态绘制。
+                    assert_eq!(laid.text().trim_end_matches('\n'), source);
+                } else {
+                    let copy = laid.items.iter().find_map(|item| match item {
+                        Item::Code {
+                            text,
+                            diagram: false,
+                            ..
+                        } => Some(text.as_ref()),
+                        _ => None,
+                    });
+                    assert_eq!(copy, Some(code));
+                    assert_eq!(laid.text().trim_end_matches('\n'), code);
+                }
+            }
+        });
+    }
+}
