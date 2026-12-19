@@ -199,6 +199,10 @@ pub(crate) fn replace_in_closed_file(
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, String> {
+    // 搜索允许浏览文件链接，批量写回不能借链接越过原搜索目录和锁。
+    if plinth_backend::fs::is_symlink(path) || plinth_editor::canonical_path(path) != path {
+        return Err(t!("editor-original-changed").to_owned());
+    }
     let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
         .map_err(|e| Into::<Unsupported>::into(e).to_string())?;
     let before_rope = doc.text().rope().cloned();
@@ -237,7 +241,7 @@ mod tests {
             std::env::temp_dir().join(format!("plinth-note-io-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        plinth_config::files::canonicalize(dir).unwrap()
     }
 
     #[test]

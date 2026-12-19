@@ -517,6 +517,7 @@ workspace-scan-large = { $count } 篇笔记过大，包括 { $path }。
 workspace-scan-cloud = { $count } 篇笔记尚未从云端下载，包括 { $path }。
 workspace-scan-decode = { $count } 篇笔记无法无损解码，包括 { $path }。
 workspace-scan-permission = 没有权限读取 { $count } 项，包括 { $path }。
+workspace-search-incomplete = 部分目录或文件无法搜索，请检查权限、文件大小及云端下载状态后重新搜索。
 workspace-scan-read = { $count } 项无法读取，包括 { $path }。
 workspace-local-history-move-failed = 文件已移动，部分历史记录未能迁移。恢复版本前请核对文件。{ $error }
 workspace-local-history-no-file = 请先保存文档，再查看本地版本历史

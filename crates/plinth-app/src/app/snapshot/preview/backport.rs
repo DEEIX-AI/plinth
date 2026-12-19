@@ -115,7 +115,7 @@ fn search_without_workspace_does_not_offer_or_execute_disk_replacements() {
         .unwrap();
     app.press_row_action(index, RowAction::Replace);
     app.ask_replace_all();
-    app.replace_all_global();
+    assert!(app.overlays.alert.is_none());
     assert_eq!(app.panels.global.engine.total(), 1);
     let doc = app.editor.document(draft).unwrap();
     assert_eq!(doc.text().rope().unwrap().to_string(), "needle in a draft");

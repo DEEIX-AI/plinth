@@ -195,7 +195,13 @@ impl App {
             self.focus = Focus::Tree;
             MenuTarget::Tree(row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone())))
         } else if let Some((path, m)) = self.search_context_target(x, y) {
-            MenuTarget::SearchResult(path, m)
+            let global = &self.panels.global;
+            MenuTarget::SearchResult(
+                path,
+                m,
+                global.engine.version(),
+                global.replace.text().to_owned(),
+            )
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
         } else if !self.notebook_sidebar()
@@ -866,7 +872,7 @@ impl App {
                 let has_keys = !self.current_keys(action).is_empty();
                 shortcut_menu(has_keys, self.shortcut_customized(action))
             }
-            MenuTarget::SearchResult(_, m) => {
+            MenuTarget::SearchResult(_, m, ..) => {
                 search_result_menu(m.is_none(), self.panels.global.replace_open)
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),

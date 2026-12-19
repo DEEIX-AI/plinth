@@ -154,7 +154,16 @@ impl App {
                 _ => {}
             },
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
-            MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
+            MenuTarget::SearchResult(path, m, version, replacement) => {
+                let global = &self.panels.global;
+                if matches!(command, MenuCommand::ReplaceResult(_))
+                    && (global.engine.version() != version || global.replace.text() != replacement)
+                {
+                    self.flash(t!("workspace-replace-all-changed"));
+                    return;
+                }
+                self.run_search_result_command(command, path, m);
+            }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Markdown => match command {
                 MenuCommand::SpellReplace(i) => {

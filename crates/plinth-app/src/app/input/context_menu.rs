@@ -1061,7 +1061,8 @@ pub enum MenuTarget {
     Terminal(Option<u32>),
     /// 全局搜索结果里的一行：文件的路径和该文件中第几处匹配（`None` 是文件行），和
     /// `GlobalSearch::selected` 的记法相同。
-    SearchResult(PathBuf, Option<usize>),
+    /// 替换还须复核弹出时的搜索版本与替换文本。
+    SearchResult(PathBuf, Option<usize>, u64, String),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
     /// 文档右上角「⋮」更多操作下拉菜单。

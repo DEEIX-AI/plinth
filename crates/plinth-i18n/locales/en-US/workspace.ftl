@@ -624,6 +624,7 @@ workspace-scan-large = { $count } notes exceeded the size limit, including { $pa
 workspace-scan-cloud = { $count } notes need downloading, including { $path }.
 workspace-scan-decode = { $count } notes could not be decoded without loss, including { $path }.
 workspace-scan-permission = Access denied for { $count } entries, including { $path }.
+workspace-search-incomplete = Some folders or files could not be searched. Check permissions, file sizes and offline files, then search again.
 workspace-scan-read = { $count } entries could not be read, including { $path }.
 workspace-local-history-move-failed = The item moved, but some version history could not be moved. Check the file before restoring a version. { $error }
 workspace-local-history-no-file = Save the document before viewing local version history

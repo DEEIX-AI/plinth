@@ -179,6 +179,7 @@ struct Job {
     remote: Arc<RemoteRun>,
     cancel: Arc<AtomicBool>,
     truncated: Arc<AtomicBool>,
+    incomplete: Arc<AtomicBool>,
     receiver: Receiver<Message>,
     /// 后台重新搜索一批文件时的请求；为 `None` 时是从头开始的整体搜索。
     refresh: Option<Refresh>,
@@ -227,6 +228,7 @@ pub struct ProjectSearch {
     error: Option<SearchError>,
     job: Option<Job>,
     remote_failed: bool,
+    incomplete: bool,
     remote_gave_up: bool,
     /// 结果每变化一次加 1，界面据此判断是否需要重新排列结果列表。
     version: u64,
@@ -294,6 +296,7 @@ impl ProjectSearch {
             remote: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             truncated: Arc::new(AtomicBool::new(false)),
+            incomplete: Arc::default(),
             receiver,
             refresh: None,
         };
@@ -303,10 +306,10 @@ impl ProjectSearch {
         crate::background::spawn(move || {
             let mut remaining = MAX_RESULTS;
             for (id, path, name, text) in docs {
-                if cancel.load(Relaxed) || remaining == 0 {
+                if cancel.load(Relaxed) {
                     break;
                 }
-                let (matches, found) = if file_names {
+                let (mut matches, found) = if file_names {
                     (
                         Vec::new(),
                         matcher
@@ -314,12 +317,19 @@ impl ProjectSearch {
                             .is_break(),
                     )
                 } else {
-                    let matches = matches::search_lines(&matcher, &text, remaining);
+                    let matches = matches::search_lines(&matcher, &text, remaining + 1);
                     let found = !matches.is_empty();
                     (matches, found)
                 };
                 if found {
-                    remaining = remaining.saturating_sub(matches.len().max(1));
+                    if matches.len().max(1) > remaining {
+                        truncated.store(true, Relaxed);
+                        if remaining == 0 {
+                            break;
+                        }
+                        matches.truncate(remaining);
+                    }
+                    remaining -= matches.len().max(1);
                     let path = path.unwrap_or_else(|| PathBuf::from(format!("./draft-{}", id.0)));
                     if sender
                         .send(Message::File(FileResult {
@@ -334,9 +344,11 @@ impl ProjectSearch {
                         return;
                     }
                     wake();
+                    if truncated.load(Relaxed) {
+                        break;
+                    }
                 }
             }
-            truncated.store(remaining == 0, Relaxed);
             let _ = sender.send(Message::Done);
             wake();
         });
@@ -400,6 +412,7 @@ impl ProjectSearch {
         self.total = 0;
         self.truncated = false;
         self.remote_failed = false;
+        self.incomplete = false;
         self.remote_gave_up = false;
         self.error = None;
     }
@@ -448,6 +461,9 @@ impl ProjectSearch {
     ///
     /// 重新搜索一批文件时，送来的结果先存起来，搜完时才替换这些文件原有的结果（见 [`Refresh`]）。
     fn finish(&mut self, batch: Vec<FileResult>, done: bool) -> bool {
+        if done && let Some(job) = &self.job {
+            self.incomplete |= job.incomplete.load(Relaxed);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if done && let Some(job) = &self.job {
             self.remote_failed |= job.remote.failed.load(Relaxed);
@@ -503,6 +519,12 @@ impl ProjectSearch {
         self.version
     }
 
+    /// 搜索启动时的目录范围，不受下次搜索配置的影响。
+    pub fn searched_folders(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.root.as_path())
+            .chain(self.labelled.iter().map(|(_, path)| path.as_path()))
+    }
+
     /// 是否还有搜索在进行中：整体搜索，或后台重新搜索一批文件（见 [`Self::refresh_files`]）。
     pub fn is_running(&self) -> bool {
         self.job.is_some()
@@ -533,6 +555,11 @@ impl ProjectSearch {
     /// 当前查询是否有远端目录因连接或协议错误未搜索完。
     pub fn remote_failed(&self) -> bool {
         self.remote_failed
+    }
+
+    /// 目录遍历或内容读取失败时，当前命中无法代表整个搜索范围。完整重搜后重置。
+    pub fn incomplete(&self) -> bool {
+        self.remote_failed || self.incomplete
     }
 
     /// 返回正则表达式或 glob 有误时的说明；没有错误时返回 `None`。
@@ -587,15 +614,16 @@ impl ProjectSearch {
             name_result(roots, matcher, path)
         } else {
             let found = match rope {
-                Some(rope) => Some((search_lines(matcher, rope, MAX_RESULTS), false)),
+                Some(rope) => Some((search_lines(matcher, rope, MAX_RESULTS + 1), false)),
                 None => search_disk(
                     matcher,
                     &mut Vec::new(),
                     path,
-                    MAX_RESULTS,
+                    MAX_RESULTS + 1,
                     &AtomicBool::new(false),
                 ),
             };
+            self.incomplete |= found.is_none();
             let content =
                 found.and_then(|(matches, lossy)| file_result(roots, path, matches, lossy));
             if self.query.as_ref().is_some_and(|query| query.hybrid) {
@@ -662,6 +690,18 @@ impl ProjectSearch {
         });
 
         if self.results.len() != before || !fresh.is_empty() {
+            // 增量刷新还要扣除其他文件已经占用的额度。
+            let mut remaining = MAX_RESULTS
+                .saturating_sub(self.results.iter().map(|f| f.matches.len().max(1)).sum());
+            let mut fresh = fresh;
+            fresh.retain_mut(|file| {
+                let count = file.matches.len().max(1);
+                self.truncated |= count > remaining;
+                let keep = remaining != 0;
+                file.matches.truncate(remaining);
+                remaining = remaining.saturating_sub(count);
+                keep
+            });
             let rank = self
                 .query
                 .as_ref()

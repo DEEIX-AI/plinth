@@ -17,6 +17,31 @@ pub fn replace_in_document(
     matches: &[LineMatch],
 ) -> Result<usize, &'static str> {
     let text = doc.text();
+    // 文件监视事件可能还在路上。即使相同位置仍能匹配（例如正则分组变了），
+    // 预览内容已变化的文件也不能套用旧确认。每行只物化一次。
+    if let Some(rope) = text.rope() {
+        let mut cached = None;
+        for m in matches {
+            if m.line >= rope.len_lines() {
+                return Ok(0);
+            }
+            let line = plinth_core::text::line_slice(rope, m.line);
+            if m.cols.start > line.len_chars() || m.cols.start > m.cols.end {
+                return Ok(0);
+            }
+            let start = line.char_to_byte(m.cols.start);
+            let end = line.char_to_byte(m.cols.end.min(line.len_chars()));
+            if cached.as_ref().is_none_or(|(n, _)| *n != m.line) {
+                cached = Some((m.line, line.to_string()));
+            }
+            if let Some((_, value)) = &cached {
+                let (current, highlight) = preview(value, start, end);
+                if current != m.preview || highlight != m.highlight {
+                    return Ok(0);
+                }
+            }
+        }
+    }
     // 跨行匹配的结尾可以超出起始行，只需不超出文档范围；替换前还会核对该范围是否仍是匹配。
     let mut ranges: Vec<(usize, usize)> = matches
         .iter()

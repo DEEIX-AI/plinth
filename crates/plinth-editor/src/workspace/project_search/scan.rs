@@ -7,7 +7,7 @@
 
 use super::*;
 
-/// 读磁盘文件并搜索，最多收 `limit` 处，`cancel` 置位时停止；二进制或无法读取的文件返回 `None`，
+/// 读磁盘文件并搜索，最多收 `limit` 处，`cancel` 置位时停止；二进制文件不参与搜索，无法完整读取时返回 `None`，
 /// 返回值的第二项表示是否有字节按 U+FFFD 替换字符解码。
 ///
 /// 判断规则与打开文件时相同，因此搜出的行号和列与打开后一致：开头 `BINARY_SNIFF` 字节含 NUL
@@ -21,8 +21,15 @@ pub(super) fn search_disk(
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
     // 仅在线的云盘占位文件跳过内容读取，防止全库搜索触发云盘客户端批量回源下载。
-    if plinth_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.cloud_placeholder) {
-        return None;
+    match plinth_backend::fs::symlink_metadata(path) {
+        Ok(meta) if meta.cloud_placeholder => return None,
+        // 增量搜索时文件可能已删除，目录本身也不属于正文搜索范围。
+        Ok(meta) if meta.is_dir() => return Some((Vec::new(), false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some((Vec::new(), false));
+        }
+        Err(_) => return None,
+        Ok(_) => {}
     }
     // 经后端打开：远端主机上的文件由连接读取，小文件连同文件信息一次往返取回。
     let mut opened = plinth_backend::fs::open(path, 0).ok()?;
@@ -37,7 +44,10 @@ pub(super) fn search_disk(
     buffer.clear();
     let mut left = size;
     read_chunk(&mut file, buffer, &mut left, CHUNK.max(BINARY_SNIFF)).ok()?;
-    if looks_binary(buffer) || (large && utf16_text(buffer)) {
+    if looks_binary(buffer) {
+        return Some((Vec::new(), false));
+    }
+    if large && utf16_text(buffer) {
         return None;
     }
 
