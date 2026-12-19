@@ -155,7 +155,7 @@ pub(super) fn install(root: &Path, source: &Path) -> Result<Vec<FontFamily>, Fai
                 if dest.try_exists()? {
                     continue;
                 }
-                fs::rename(path, &dest)?;
+                plinth_backend::fs::rename_no_replace(path, &dest)?;
                 written.push(dest.clone());
                 added.push(read_application_font(&dest).ok_or(Failure::Unsupported)?);
             }

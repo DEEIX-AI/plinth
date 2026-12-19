@@ -30,6 +30,8 @@ fn install_creates_the_directory_and_replaces_its_own_link() {
     );
     assert!(!placement.link.with_file_name(".plinth.tmp").exists());
 
+    let unrelated = placement.link.with_file_name(".plinth.tmp");
+    std::fs::write(&unrelated, "other").unwrap();
     // 应用移动后再次安装：指向旧位置的链接被替换。
     std::fs::remove_file(&placement.link).unwrap();
     let old = dir.join("Old.app/Contents/MacOS/plinth");
@@ -39,6 +41,7 @@ fn install_creates_the_directory_and_replaces_its_own_link() {
         std::fs::read_link(&placement.link).unwrap(),
         placement.target
     );
+    assert_eq!(std::fs::read(&unrelated).unwrap(), b"other");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
