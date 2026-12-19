@@ -21,6 +21,16 @@ pub fn palette() -> &'static [Action] {
     })
 }
 
+pub(in crate::app) fn action_rank(
+    query: &mut plinth_editor::QuickQuery,
+    action: Action,
+) -> Option<plinth_editor::MatchRank> {
+    [action.title(), action.english()]
+        .into_iter()
+        .filter_map(|name| query.score(name))
+        .min()
+}
+
 /// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
 ///
 /// 匹配本地化标题和英文名，沿用快速搜索的拼音、分词和容错规则。`query` 为空时按原顺序返回全部命令。
@@ -33,13 +43,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
     let mut scored: Vec<_> = palette()
         .iter()
         .enumerate()
-        .filter_map(|(i, action)| {
-            let best = [action.title(), action.english()]
-                .into_iter()
-                .filter_map(|text| matcher.score(text))
-                .min()?;
-            Some((best, i))
-        })
+        .filter_map(|(i, &action)| action_rank(&mut matcher, action).map(|rank| (rank, i)))
         .collect();
     scored.sort();
     scored.into_iter().map(|(_, i)| i).collect()

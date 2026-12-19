@@ -352,11 +352,7 @@ pub(super) fn draw_indexed_file_label(
             }
         }
     }
-    let picker = &app.overlays.picker;
-    if let Some(snippet) = picker
-        .quick_file(row_index)
-        .and_then(|i| picker.body_snippets.get(&i))
-    {
+    if let Some(snippet) = app.overlays.picker.quick_snippet(row_index) {
         path.clone_from(&snippet.text);
         marks.clone_from(&snippet.marks);
     }

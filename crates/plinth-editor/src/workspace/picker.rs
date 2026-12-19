@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
 
 use crate::background;
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,7 +63,7 @@ struct Files {
     /// 与 `paths` 一一对应：文件名在路径中的起始字节偏移。
     names: Vec<u32>,
     /// 每 64 条路径共用一组字符位图，在查找前筛掉必然不匹配的文件。
-    letters: Vec<fuzzy::LetterBlock>,
+    letters: fuzzy::LetterIndex,
     /// 文件太多、只收录了浅层目录时，收录的层数（从 1 起）；全部收录时为 `None`。
     layers: Option<usize>,
     /// 遍历过的目录（相对路径，不含根目录）。
@@ -207,18 +206,14 @@ impl Files {
         Files {
             paths: Packed::with_capacity(bytes, len),
             names: Vec::with_capacity(len),
-            letters: Vec::with_capacity(len.div_ceil(64)),
+            letters: fuzzy::LetterIndex::with_capacity(len),
             ..Files::default()
         }
     }
 
     fn push(&mut self, path: &str) {
         let offset = path.rfind('/').map_or(0, |i| i + 1);
-        let i = self.names.len();
-        if i.is_multiple_of(64) {
-            self.letters.push(fuzzy::LetterBlock::default());
-        }
-        self.letters[i / 64].insert(i % 64, path, offset);
+        self.letters.push(self.names.len(), path, offset);
         self.names.push(offset as u32);
         self.paths.push(path);
     }

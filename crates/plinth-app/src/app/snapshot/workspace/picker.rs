@@ -180,14 +180,9 @@ fn quick_open_finds_settings_but_dangerous_commands_require_explicit_mode_and_co
     app.open_picker();
     app.overlays.picker.input.set_text("word wrap");
     app.picker_refresh();
-    assert!(
-        app.overlays
-            .picker
-            .quick
-            .contains(&crate::app::workspace::picker::QuickHit::Setting(
-                crate::layout::Setting::WordWrap
-            ))
-    );
+    let word_wrap =
+        crate::app::workspace::picker::QuickHit::Setting(crate::layout::Setting::WordWrap);
+    assert!(app.overlays.picker.quick_hits().any(|hit| hit == word_wrap));
     for query in ["Clear Recent", "Close All", "Replace All in Files"] {
         app.overlays.picker.input.set_text(query);
         app.picker_refresh();
@@ -256,18 +251,16 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     app.overlays.picker.input.set_text("nebula_magic");
     app.picker_refresh();
     paint(&mut app);
-    let setup_hit = app.overlays.picker.hits.iter().position(|idx| {
-        app.overlays
-            .picker
-            .index
-            .file(app.overlays.picker.quick_file(*idx).unwrap())
-            .is_some_and(|f| f.path == "guides/setup.md")
-    });
-    assert!(
-        setup_hit.is_some(),
-        "body keyword match should include setup.md"
-    );
-    assert!(!app.overlays.picker.body_snippets.is_empty());
+    let picker = &app.overlays.picker;
+    let setup_row = (0..picker.hits.len())
+        .find(|&row| {
+            picker
+                .quick_file(row)
+                .and_then(|i| picker.index.file(i))
+                .is_some_and(|file| file.path == "guides/setup.md")
+        })
+        .expect("body keyword match should include setup.md");
+    assert!(picker.quick_snippet(setup_row).is_some());
 
     // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
     app.press_picker_part(PickerPart::ToggleTitleOnly);
@@ -453,7 +446,12 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
     app.config.remember_recent_files = Some(true);
     app.open_path(&root.join("薄荷.md"));
     app.open_picker();
-    assert!(app.overlays.picker.quick.contains(&QuickHit::Location(0)));
+    assert!(
+        app.overlays
+            .picker
+            .quick_hits()
+            .any(|hit| hit == QuickHit::Location(0))
+    );
     for (text, expected) in [
         ("grzsk", QuickHit::Location(0)),
         ("行距", QuickHit::Setting(Setting::LineHeight)),
@@ -469,10 +467,10 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
             app.quick_open_selection(),
             Some(expected),
             "{text}: {:?}",
-            app.overlays.picker.quick
+            app.overlays.picker.quick_hits().collect::<Vec<_>>()
         );
         app.press_picker_part(PickerPart::ToggleTitleOnly);
-        assert!(app.overlays.picker.quick.is_empty());
+        assert!(app.overlays.picker.hits.is_empty());
         app.press_picker_part(PickerPart::ToggleTitleOnly);
     }
     app.overlays.picker.input.set_text("自动保存");
@@ -527,8 +525,8 @@ fn quick_search_file_wins_ties_and_commands_run_only_when_selected() {
         Some(QuickHit::File(_))
     ));
     assert_eq!(
-        app.overlays.picker.quick.get(1),
-        Some(&QuickHit::Setting(Setting::AutoSave))
+        app.overlays.picker.quick_hit(1),
+        Some(QuickHit::Setting(Setting::AutoSave))
     );
     app.picker_accept();
     assert_eq!(app.editor.active().unwrap().name(), "自动保存.md");
@@ -570,15 +568,16 @@ fn quick_search_prefers_body_phrases_and_highlights_late_matches_over_directory_
     let p = &app.overlays.picker;
     let idx = p.quick_file(0).unwrap();
     assert_eq!(p.index.file(idx).unwrap().name, "b.md");
-    let snippet = &p.body_snippets[&idx];
+    let snippet = p.quick_snippet(0).unwrap();
+    assert!(app.picker_matched(0).is_empty());
     assert!(snippet.text.contains("nebula comet"));
     assert_eq!(snippet.marks.len(), 11);
-    assert_eq!(p.quick.len(), 2);
+    assert_eq!(p.quick_hits().len(), 2);
     app.overlays.picker.input.set_text("nebula");
     app.picker_refresh();
     shoot(&mut app, "quick-body-and-path");
     let p = &app.overlays.picker;
-    assert_eq!(p.quick.len(), 4);
+    assert_eq!(p.quick_hits().len(), 4);
     assert_eq!(
         p.index.file(p.quick_file(3).unwrap()).unwrap().name,
         "other.md"
@@ -608,14 +607,16 @@ fn quick_search_keeps_writes_in_the_palette_and_names_ahead_of_commands() {
             p.index.file(p.quick_file(0).unwrap()).unwrap().name,
             expected
         );
-        assert!(!p.quick.contains(&QuickHit::Command(Action::Save)));
+        assert!(
+            !p.quick_hits()
+                .any(|hit| hit == QuickHit::Command(Action::Save))
+        );
     }
     let pos = app
         .overlays
         .picker
-        .quick
-        .iter()
-        .position(|&hit| hit == QuickHit::Command(Action::NewFile))
+        .quick_hits()
+        .position(|hit| hit == QuickHit::Command(Action::NewFile))
         .unwrap();
     app.overlays.picker.selected = pos;
     app.picker_accept_in_new_tab();
@@ -647,4 +648,44 @@ fn quick_search_promotes_recent_files_before_truncating_equal_matches() {
     app.picker_refresh();
     let p = &app.overlays.picker;
     assert_eq!(p.index.absolute(p.quick_file(0).unwrap()), Some(last));
+}
+
+#[test]
+fn quick_search_recent_rows_keep_their_target_and_clear_marks_on_refresh() {
+    let root = sample_folder("quick-recent-rows");
+    for name in ["会议纪要.md", "Plinth.md", "未打开.md"] {
+        std::fs::write(root.join(name), "first\nsecond\n").unwrap();
+    }
+    let mut app = app_with(&root, false);
+    app.open_path(&root.join("会议纪要.md"));
+    app.open_path(&root.join("Plinth.md"));
+    app.open_recent_files();
+    let first_file = |app: &App| {
+        let p = &app.overlays.picker;
+        let i = p.quick_file(0)?;
+        Some(p.index.file(i)?.name.to_owned())
+    };
+    assert_eq!(first_file(&app).as_deref(), Some("Plinth.md"));
+    app.overlays.picker.input.set_text("hyjy");
+    app.picker_refresh();
+    assert_eq!(first_file(&app).as_deref(), Some("会议纪要.md"));
+    assert_eq!(app.picker_matched(0), [0, 1, 2, 3]);
+    app.overlays.picker.input.set_text("");
+    app.picker_refresh();
+    assert_eq!(first_file(&app).as_deref(), Some("Plinth.md"));
+    assert!(app.picker_matched(0).is_empty());
+    app.overlays.picker.input.set_text("未打开:2");
+    app.picker_refresh();
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.goto.is_none());
+    app.close_picker();
+    app.open_picker();
+    app.overlays.picker.input.set_text("未打开:2");
+    app.picker_refresh();
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.name(), "未打开.md");
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 0));
+    let _ = std::fs::remove_dir_all(root);
 }

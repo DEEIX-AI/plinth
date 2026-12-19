@@ -163,15 +163,6 @@ fn absolute_picker_path(input: &str) -> Option<PathBuf> {
 }
 
 impl App {
-    /// 高亮位置均为原文字符下标，文件相对于完整相对路径。
-    pub(crate) fn picker_matched(&self, row: usize) -> &[usize] {
-        self.overlays
-            .picker
-            .quick_marks
-            .get(row)
-            .map_or(&[], Vec::as_slice)
-    }
-
     /// 打开快速打开面板；没有目录时从工作区列表与最近文件中检索。
     ///
     /// 文件表由 `picker_refresh` 在需要时建立；通常已在打开目录时由 `index_folder` 预先建好。
@@ -222,7 +213,6 @@ impl App {
             return;
         }
         self.start_picker(None, None);
-        self.overlays.picker.recent_only = true;
         self.overlays.picker.filter = PickerFilter::Recent;
         self.picker_refresh();
     }
@@ -258,10 +248,8 @@ impl App {
         picker.input = TextField::default();
         picker.hits.clear();
         picker.quick.clear();
-        picker.quick_marks.clear();
         picker.default = None;
         picker.goto = None;
-        picker.recent_only = false;
         picker.filter = PickerFilter::All;
         picker.heading_hits.clear();
         picker.folder_hits.clear();
@@ -274,7 +262,6 @@ impl App {
         picker.folder_options.clear();
         picker.folder_selected = 0;
         picker.folder_scroll = 0.0;
-        picker.body_snippets.clear();
     }
 
     pub(in crate::app) fn enter_picker(&mut self, mode: PickerMode) {
@@ -580,9 +567,7 @@ impl App {
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
-        self.overlays.picker.body_snippets.clear();
         self.overlays.picker.quick.clear();
-        self.overlays.picker.quick_marks.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
             return;
@@ -649,7 +634,6 @@ impl App {
 
         let input_text = self.overlays.picker.input.text().to_owned();
         let (query, goto) = split_goto(&input_text);
-        let query = query.to_owned();
         self.overlays.picker.goto = goto.map(str::to_owned);
 
         // 只写了 `:行` 时在当前文件内跳转，不列出结果。
@@ -663,36 +647,15 @@ impl App {
             let excludes = self.effective_file_filters().1.to_vec();
             self.overlays.picker.index.set_excludes(&excludes);
             if self.overlays.picker.filter == PickerFilter::Folders {
-                let folders = headings::collect_workspace_folders(self, &query);
+                let folders = headings::collect_workspace_folders(self, query);
                 let len = folders.len();
                 self.overlays.picker.folder_hits = folders;
                 self.overlays.picker.hits = (0..len).collect();
                 return;
             }
-            if self.overlays.picker.recent_only
-                || self.overlays.picker.filter == PickerFilter::Recent
-            {
-                let picker = &mut self.overlays.picker;
-                let mut matcher = plinth_editor::QuickQuery::new(&query);
-                picker.hits = self
-                    .history
-                    .files
-                    .iter()
-                    .filter_map(|path| {
-                        let i = picker.index.position_of(path)?;
-                        if !query.trim().is_empty() {
-                            matcher.score_file(picker.index.file(i)?, picker.title_only)?;
-                            picker.quick_marks.push(matcher.positions().to_vec());
-                        }
-                        Some(i)
-                    })
-                    .collect();
-                picker.recent = picker.hits.len();
-                return;
-            }
         }
 
-        self.refresh_quick_open(&query);
+        self.refresh_quick_open(query);
     }
 
     /// 是否应显示「正在索引文件…」：首次建立文件表且还没有可列出的文件时为 `true`。
@@ -773,10 +736,13 @@ impl App {
         let moved = picker.selected > 0;
         let scroll = picker.scroll;
         self.picker_refresh();
-        let p = &self.overlays.picker;
         if moved
-            && let Some(target) = wanted
-            && let Some(at) = (0..p.hits.len()).position(|row| p.quick_hit(row) == Some(target))
+            && let Some(at) = wanted.and_then(|target| {
+                self.overlays
+                    .picker
+                    .quick_hits()
+                    .position(|hit| hit == target)
+            })
         {
             self.overlays.picker.selected = at;
             self.overlays.picker.scroll = scroll;
@@ -921,7 +887,7 @@ impl App {
             return;
         }
         let input = self.overlays.picker.input.text().trim();
-        if !self.overlays.picker.recent_only {
+        if self.overlays.picker.filter != PickerFilter::Recent {
             let (path, goto) = split_goto(input);
             let direct = absolute_picker_path(input)
                 .filter(|p| self.may_be_file(p))
@@ -1111,9 +1077,7 @@ pub struct Picker {
     pub(crate) property: Option<PropertyPopup>,
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
-    pub(crate) quick: Vec<QuickHit>,
-    /// 只缓存当前可见结果的高亮，重绘无需重新编译拼音和模糊查询。
-    quick_marks: Vec<Vec<usize>>,
+    quick: Vec<quick::QuickRow>,
     /// 本次搜索的最近项目快照。
     pub(crate) locations: Vec<Recent<PathBuf>>,
     /// 危险操作二次回车确认已解锁的行号。
@@ -1132,8 +1096,6 @@ pub struct Picker {
     pub(crate) folder_selected: usize,
     /// 产品化搜索对话框：下拉列表滚动偏移量（逻辑像素）。
     pub(crate) folder_scroll: f32,
-    /// 产品化搜索对话框：正文全文检索命中的文件下标 -> 摘要片段。
-    pub(crate) body_snippets: std::collections::HashMap<usize, dialog::BodySnippet>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -1143,7 +1105,6 @@ pub struct Picker {
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
-    pub(crate) recent_only: bool,
     pub(crate) filter: PickerFilter,
     pub(crate) heading_hits: Vec<HeadingHit>,
     pub(crate) folder_hits: Vec<(PathBuf, String)>,
@@ -1189,7 +1150,6 @@ impl Default for Picker {
             property: None,
             hits: Vec::new(),
             quick: Vec::new(),
-            quick_marks: Vec::new(),
             locations: Vec::new(),
             armed_confirm: None,
             title_only: false,
@@ -1199,11 +1159,9 @@ impl Default for Picker {
             folder_options: Vec::new(),
             folder_selected: 0,
             folder_scroll: 0.0,
-            body_snippets: std::collections::HashMap::new(),
             selected: 0,
             default: None,
             recent: 0,
-            recent_only: false,
             filter: PickerFilter::All,
             heading_hits: Vec::new(),
             folder_hits: Vec::new(),

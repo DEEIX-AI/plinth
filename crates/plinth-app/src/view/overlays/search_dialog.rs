@@ -110,7 +110,7 @@ fn draw_search_bar(
         t!("workspace-search-dialog-placeholder-home").to_owned()
     } else if app.overlays.picker.title_only
         || app.overlays.picker.scope_folder.is_some()
-        || app.overlays.picker.recent_only
+        || app.overlays.picker.filter == PickerFilter::Recent
     {
         t!("workspace-search-dialog-placeholder-empty").to_owned()
     } else if let Some(ws) = app.workspace_display_name() {
