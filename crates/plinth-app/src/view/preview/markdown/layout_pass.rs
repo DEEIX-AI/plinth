@@ -6,6 +6,7 @@ use plinth_render::{Frame, Rect};
 use plinth_richtext::LiveLeaf;
 
 use crate::app::{App, Focus};
+use crate::frame_log::time_layout;
 use crate::layout::drawn_scroll;
 
 use crate::app::preview::markdown::laid::*;
@@ -21,7 +22,6 @@ pub(super) struct LayoutOutcome {
     pub(super) before: Option<(Before, bool)>,
     pub(super) key: Key,
     pub(super) pad: f32,
-    pub(super) pad_x: f32,
     pub(super) left: f32,
     pub(super) blank: bool,
 }
@@ -213,7 +213,7 @@ pub(super) fn resolve_layout(
         .session
         .decorations
         .block_widget_fingerprint();
-    let laid = crate::frame_log::time_layout(|| match app.preview.markdown.session.layout.take() {
+    let mut laid = time_layout(|| match app.preview.markdown.session.layout.take() {
         Some(laid)
             if laid.matches_frame(
                 key,
@@ -481,13 +481,30 @@ pub(super) fn resolve_layout(
     {
         app.preview.markdown.source_drawer = None;
     }
+    time_layout(|| {
+        laid.place(left, pad, app.live_upstream());
+        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
+    });
+    let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
+        36.0
+    } else {
+        0.0
+    };
+    app.preview.markdown.height = laid.height + pad * 2.0 + floating_clearance;
+    if app.markdown_live() && app.virtual_tail_active() {
+        let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
+        app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
+    }
+    // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
+    if app.markdown_live() && app.preview.markdown.height > area.h {
+        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
+    }
     LayoutOutcome {
         laid,
         still,
         before,
         key,
         pad,
-        pad_x,
         left,
         blank,
     }

@@ -79,14 +79,12 @@ pub type ByteChangeMap = ChangeMap<ByteOffset>;
 /// 原文 Unicode 标量变更。
 pub type CharChangeMap = ChangeMap<CharOffset>;
 
-/// 一组已应用的原子编辑（按原文本偏移升序且互不重叠），用于把旧位置精确映射到新文本。
-///
-/// 借鉴 `CodeMirror` 6 的 `ChangeDesc` 思想，支持按顺序组合多步变更；坐标单位由调用方统一
-/// （UTF-8 字节偏移或字符偏移均可，只要构图与查询口径一致）。
+/// 一次原子替换。多处编辑按实际应用顺序保存在 [`ChangeSeq`] 中。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ChangeMap<U: CoordUnit = ByteOffset> {
-    /// 各处编辑按原文本起点升序排列：`(old_start, old_len, new_len)`。
-    edits: Vec<(U, usize, usize)>,
+    start: U,
+    old_len: usize,
+    new_len: usize,
 }
 
 impl<U: CoordUnit> ChangeMap<U> {
@@ -101,58 +99,37 @@ impl<U: CoordUnit> ChangeMap<U> {
             return Self::empty();
         }
         Self {
-            edits: vec![(start, old_len, new_len)],
+            start,
+            old_len,
+            new_len,
         }
     }
 
     /// 是否不包含任何有效变更。
     pub fn is_empty(&self) -> bool {
-        self.edits.is_empty()
+        self.old_len == 0 && self.new_len == 0
     }
 
-    /// 新旧文本的总长度差（`new_len - old_len`）。
+    /// 新旧文本的总长度差。
     pub fn len_delta(&self) -> isize {
-        self.edits
-            .iter()
-            .map(|&(_, old_len, new_len)| new_len as isize - old_len as isize)
-            .sum()
+        self.new_len as isize - self.old_len as isize
     }
 
-    /// 将旧文本中的位置 `pos` 映射到新文本。
+    /// 将旧文本中的位置 `pos` 映射到新文本。替换区间的两端保持各自的方向，
+    /// 仅在纯插入点或替换区间内部使用边界倾向。
     pub fn map_pos(&self, pos: U, assoc: Assoc) -> U {
-        let pos = pos.offset();
-        let mut delta: isize = 0;
-        for &(start, old_len, new_len) in &self.edits {
-            let start = start.offset();
-            let end = start + old_len;
-            if pos < start {
-                break;
-            }
-            if pos > end {
-                delta += new_len as isize - old_len as isize;
-                continue;
-            }
-            // `pos` 落在 `start..=end` 内。
-            let mapped = if old_len == 0 {
-                // 纯插入点 `pos == start`：按倾向决定留在插入前还是跳到插入后。
-                match assoc {
-                    Assoc::Before => start as isize + delta,
-                    Assoc::After => start as isize + delta + new_len as isize,
-                }
-            } else if pos == start {
-                start as isize + delta
-            } else if pos == end {
-                start as isize + delta + new_len as isize
-            } else {
-                // 严格落在被替换/删除的区间内部。
-                match assoc {
-                    Assoc::Before => start as isize + delta,
-                    Assoc::After => start as isize + delta + new_len as isize,
-                }
-            };
-            return U::from_offset(mapped.max(0) as usize);
+        if pos < self.start || (pos == self.start && self.old_len != 0) {
+            return pos;
         }
-        U::from_offset((pos as isize + delta).max(0) as usize)
+        let start = self.start.offset();
+        let end = start + self.old_len;
+        if pos.offset() >= end && (self.old_len != 0 || pos > self.start) {
+            return U::from_offset(pos.offset() - self.old_len + self.new_len);
+        }
+        match assoc {
+            Assoc::Before => self.start,
+            Assoc::After => U::from_offset(start + self.new_len),
+        }
     }
 
     /// 将旧文本中的左闭右开区间 `range` 映射到新文本。
@@ -177,6 +154,30 @@ impl<U: CoordUnit> ChangeMap<U> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ChangeSeq<U: CoordUnit = ByteOffset> {
     steps: Vec<ChangeMap<U>>,
+}
+
+impl ChangeSeq<ByteOffset> {
+    /// 编辑器按实际应用顺序记录的字节替换，每一步相对上一步的结果。
+    pub fn from_byte_changes(steps: Vec<(usize, usize, usize)>) -> Self {
+        let mut changes = Self {
+            steps: Vec::with_capacity(steps.len()),
+        };
+        for (start, old, new) in steps {
+            changes.push(ChangeMap::single(ByteOffset(start), old, new));
+        }
+        changes
+    }
+
+    /// 将当前光标映回旧语法树。删除后相接的两个边界优先取后一个块。
+    fn parsed_caret(&self, caret: usize) -> usize {
+        self.steps
+            .iter()
+            .rev()
+            .fold(ByteOffset(caret), |pos, step| {
+                ChangeMap::single(step.start, step.new_len, step.old_len).map_pos(pos, Assoc::After)
+            })
+            .0
+    }
 }
 
 impl<U: CoordUnit> ChangeSeq<U> {
@@ -249,10 +250,11 @@ pub struct Fenced {
 /// 统一处理字符偏移 ↔ UTF-8 字节偏移 ↔ 上一版解析范围的位移对齐，以及叶子块定位、
 /// 正文判定、隐藏块前缀长度与围栏边界查询。
 pub struct SourceBridge<'a> {
-    rope: &'a Rope,
-    parsed: &'a Markdown,
+    pub(crate) rope: &'a Rope,
+    pub(crate) parsed: &'a Markdown,
     revision: u64,
     checked: Option<u64>,
+    changes: Option<ChangeSeq>,
 }
 
 impl<'a> SourceBridge<'a> {
@@ -263,12 +265,104 @@ impl<'a> SourceBridge<'a> {
             parsed,
             revision,
             checked,
+            changes: None,
         }
+    }
+
+    /// 只读查询当前原文和由它直接解析得到的语法树。
+    pub fn current(rope: &'a Rope, parsed: &'a Markdown) -> Self {
+        Self::new(rope, parsed, 0, Some(0))
+    }
+
+    /// 编辑日志可用时，按各次替换实际发生的位置映射解析边界。
+    /// 例如刚在围栏下方的段首插入中文又向左移动，不能把光标映回上一块。
+    pub fn with_byte_changes(mut self, steps: Vec<(usize, usize, usize)>) -> Self {
+        self.changes = Some(ChangeSeq::from_byte_changes(steps));
+        self
+    }
+
+    fn mapped_start(&self, start: usize) -> usize {
+        self.changes.as_ref().map_or(start, |changes| {
+            changes.map_pos(ByteOffset(start), Assoc::Before).0
+        })
     }
 
     /// 解析结果是否与当前文档版本一致。
     pub fn is_fresh(&self) -> bool {
         self.checked == Some(self.revision)
+    }
+
+    /// 解析未追平时，只给导航临时解析光标所在的正文及相邻行。保留行首标记与
+    /// 段间空行，不把临时结果提交给会话，也不在键盘事件里重解析长篇文档。
+    pub(crate) fn navigation_window(&self, leaf: &LiveLeaf) -> Option<(usize, Rope, Markdown)> {
+        const MAX_BYTES: usize = 16 * 1024;
+        if self.is_fresh() || (!leaf.prose && !leaf.table) {
+            return None;
+        }
+        // 相邻块按完整叶子取，固定向前或向后读取两行会把闭围栏误判为
+        // 新围栏，也可能只拿到表头而缺少分隔行。旧叶子只用来确定窗口边界。
+        let leaves = &self.parsed.leaves;
+        let index = leaves.partition_point(|l| l.range.end < leaf.parsed_end);
+        let prev = index.checked_sub(1).and_then(|i| leaves.get(i));
+        let next = leaves.get(index + 1);
+        let len = self.rope.len_bytes();
+        let line_start = |byte: usize| {
+            self.rope
+                .line_to_byte(self.rope.byte_to_line(byte.min(len)))
+        };
+        let line_end = |byte: usize| {
+            let line = self.rope.byte_to_line(byte.min(len).saturating_sub(1));
+            self.rope.line_to_byte(line + 1)
+        };
+        let mut start = line_start(leaf.leaf.start.min(leaf.at));
+        let mut end = line_end(leaf.leaf.end.max(leaf.at));
+        if end.checked_sub(start)? > MAX_BYTES {
+            return None;
+        }
+        // 相邻的长代码块或表格不应让当前短段丢失图片和行内标记。
+        if let Some(prev) = prev {
+            let first = line_start(self.mapped_start(prev.range.start)).min(start);
+            if end - first <= MAX_BYTES {
+                start = first;
+            }
+        }
+        if let Some(next) = next {
+            let last = line_end(self.shift_parsed(next.range.end)).max(end);
+            if last - start <= MAX_BYTES {
+                end = last;
+            }
+        }
+        let slice = self.rope.byte_slice(start..end);
+        let parsed = markdown::parse_with_options(&Cow::<str>::from(slice), leaf.parse_options);
+        Some((start, Rope::from(slice), parsed))
+    }
+
+    /// 按当前语法树定位图片。快速输入后，上一帧显示项中的块号和图片偏移都可能已失效。
+    pub fn image_range_at(&self, leaf: &LiveLeaf, byte: usize) -> Option<Range<usize>> {
+        if leaf.revision != self.revision {
+            return None;
+        }
+        if !self.is_fresh() {
+            let (start, rope, parsed) = self.navigation_window(leaf)?;
+            let local = SourceBridge::current(&rope, &parsed);
+            let at = byte.checked_sub(start)?;
+            let image = local.image_range_at(&local.leaf_at(at)?, at)?;
+            return Some(start + image.start..start + image.end);
+        }
+        if !leaf.fresh {
+            return None;
+        }
+        let block = self.parsed.blocks.get(leaf.block)?;
+        let base = leaf.range.start;
+        let candidate =
+            block.image_source_window(byte.checked_sub(base)?, leaf.leaf.end.checked_sub(base)?)?;
+        let start = base + candidate.start;
+        if !leaf.leaf.contains(&start) {
+            return None;
+        }
+        let tail = self.rope.get_byte_slice(start..base + candidate.end)?;
+        let image = markdown::resize::image_span(&Cow::<str>::from(tail))?;
+        (byte < start + image.end).then_some(start..start + image.end)
     }
 
     /// 将字符偏移安全转换为 UTF-8 字节偏移（超出文档长度时钳制到末尾）。
@@ -299,6 +393,12 @@ impl<'a> SourceBridge<'a> {
     /// 当输入领先于后台解析时，将上一版解析结果中的字节位置按当前文档长度差平移。
     pub fn shift_parsed(&self, parsed_byte: usize) -> usize {
         let len = self.rope.len_bytes();
+        if let Some(changes) = &self.changes {
+            return changes
+                .map_pos(ByteOffset(parsed_byte), Assoc::After)
+                .0
+                .min(len);
+        }
         let delta = len as i64 - self.parsed.len as i64;
         usize::try_from(parsed_byte as i64 + delta)
             .unwrap_or(0)
@@ -309,14 +409,12 @@ impl<'a> SourceBridge<'a> {
     pub fn leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
         let len = self.rope.len_bytes();
         let caret = self.snap_byte(caret);
-        let delta = len as i64 - self.parsed.len as i64;
-        // 输入领先于异步解析时，先将当前光标还原到上一版解析坐标系，再在旧 `leaves` / `ranges`
-        // 中查找归属块，避免刚输入的多字节字符（如中文）越过未平移的下一块起点而跳块。
-        let parsed_caret = if delta > 0 {
-            caret.saturating_sub(delta as usize)
-        } else {
-            caret
-        };
+        // 先将光标映回旧语法树，叶子和顶层块必须用同一个坐标查找。
+        // 日志过期才退回文档长度差的估算。
+        let parsed_caret = self.changes.as_ref().map_or_else(
+            || caret.saturating_sub(len.saturating_sub(self.parsed.len)),
+            |changes| changes.parsed_caret(caret),
+        );
         let i = self
             .parsed
             .leaves
@@ -354,10 +452,15 @@ impl<'a> SourceBridge<'a> {
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
         let (found, leaf, gap) = match (prev, next) {
-            (Some(leaf), _) if caret <= self.shift_parsed(leaf.range.end).max(leaf.range.start) => {
+            (Some(leaf), _)
+                if caret
+                    <= self
+                        .shift_parsed(leaf.range.end)
+                        .max(self.mapped_start(leaf.range.start)) =>
+            {
                 (
                     leaf,
-                    leaf.range.start..self.shift_parsed(leaf.range.end),
+                    self.mapped_start(leaf.range.start)..self.shift_parsed(leaf.range.end),
                     false,
                 )
             }
@@ -372,10 +475,12 @@ impl<'a> SourceBridge<'a> {
                                 block_of(p.range.start) != block_of(leaf.range.start)
                             }))) =>
             {
-                let start = leaf.range.start;
+                let start = self.mapped_start(leaf.range.start);
                 let raw_start = if row_is_quote_blank() {
                     block_of(leaf.range.start).map_or(start, |block| {
-                        self.parsed.ranges[block].start.min(line_start).min(start)
+                        self.mapped_start(self.parsed.ranges[block].start)
+                            .min(line_start)
+                            .min(start)
                     })
                 } else if leaf.prose
                     && (line_start..=line_end).contains(&start)
@@ -395,9 +500,9 @@ impl<'a> SourceBridge<'a> {
                 )
             }
             // 光标在叶子块之后的空行上：范围延伸到光标所在行，使光标在原文的空行上有位置。
-            (Some(leaf), _) => (leaf, leaf.range.start..line_end, true),
+            (Some(leaf), _) => (leaf, self.mapped_start(leaf.range.start)..line_end, true),
             (None, Some(leaf)) => {
-                let start = leaf.range.start;
+                let start = self.mapped_start(leaf.range.start);
                 (
                     leaf,
                     start..self.shift_parsed(leaf.range.end).max(start),
@@ -410,11 +515,11 @@ impl<'a> SourceBridge<'a> {
         let prose = gap || found.prose;
         let table = !gap && found.table;
         let before = self.rope.byte_slice(line_start..caret.max(line_start));
-        let blank = line_start > found.range.start
+        let blank = line_start > self.mapped_start(found.range.start)
             && found.prose
             && before.chars().all(char::is_whitespace);
         let block = block_of(found.range.start)?;
-        let range = self.parsed.ranges[block].start
+        let range = self.mapped_start(self.parsed.ranges[block].start)
             ..self
                 .shift_parsed(self.parsed.ranges[block].end)
                 .max(leaf.end);
@@ -908,6 +1013,86 @@ mod tests {
         assert!(leaf.leaf.end >= caret);
         assert!(typed.is_char_boundary(leaf.leaf.start));
         assert!(typed.is_char_boundary(leaf.leaf.end));
+    }
+
+    #[test]
+    fn navigation_window_ignores_later_edits_when_locating_a_list_prefix() {
+        let before = "前文\n\n- 项目\n\n后文";
+        let parsed = markdown::parse(before);
+        let rope = Rope::from_str(&format!("{before}新增"));
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            before.len(),
+            0,
+            "新增".len(),
+        )]);
+        let at = before.find("- ").unwrap();
+        let leaf = bridge.leaf_at(at).unwrap();
+        assert_eq!(leaf.range.start, at);
+        assert_eq!(leaf.leaf.start, at);
+    }
+
+    #[test]
+    fn navigation_window_tracks_edits_on_both_sides_of_the_caret() {
+        let before = "首段\n\n~~~md\n示例\n~~~\n\n正文\n\n末段";
+        let parsed = markdown::parse(before);
+        let text = "首段甲\n\n~~~md\n示例\n~~~\n\n🚀正文\n\n末段乙";
+        let rope = Rope::from_str(text);
+        let at = text.find('🚀').unwrap();
+        let bridge = SourceBridge::new(&rope, &parsed, 4, Some(1)).with_byte_changes(vec![
+            ("首段".len(), 0, "甲".len()),
+            (at, 0, "🚀".len()),
+            (text.len() - "乙".len(), 0, "乙".len()),
+        ]);
+        let leaf = bridge.leaf_at(at).unwrap();
+        assert!(leaf.prose);
+        assert_eq!(leaf.leaf.start, at);
+        assert!(!bridge.leaf_at(text.find("示例").unwrap()).unwrap().prose);
+        let (start, slice, local) = bridge.navigation_window(&leaf).unwrap();
+        assert_eq!(start, text.find("~~~").unwrap());
+        assert_eq!(slice.to_string(), text[start..]);
+        assert_eq!(local, markdown::parse(&text[start..]));
+    }
+
+    #[test]
+    fn navigation_window_keeps_the_current_image_next_to_large_blocks() {
+        let long = "字".repeat(6000);
+        for old in [
+            format!("{long}\n\n正文 ![图](a.png)"),
+            format!("正文 ![图](a.png)\n\n{long}"),
+        ] {
+            let parsed = markdown::parse(&old);
+            let text = old.replace("正文", "正文中");
+            let rope = Rope::from_str(&text);
+            let at = text.find('!').unwrap();
+            let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+                text.find('中').unwrap(),
+                0,
+                "中".len(),
+            )]);
+            let leaf = bridge.leaf_at(at).unwrap();
+            assert_eq!(
+                bridge.image_range_at(&leaf, at),
+                Some(at..at + "![图](a.png)".len())
+            );
+        }
+    }
+
+    #[test]
+    fn navigation_window_stays_local_in_a_long_document() {
+        let prefix = "正文\n\n".repeat(5000);
+        let old = format!("{prefix}最后一段 ![图](a.png)");
+        let parsed = markdown::parse(&old);
+        let text = old.replace("最后", "最后新增");
+        let rope = Rope::from_str(&text);
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1));
+        let at = text.find('!').unwrap();
+        let leaf = bridge.leaf_at(at).unwrap();
+        let (_, slice, _) = bridge.navigation_window(&leaf).unwrap();
+        assert!(slice.len_bytes() < 128);
+        assert_eq!(
+            &text[bridge.image_range_at(&leaf, at).unwrap()],
+            "![图](a.png)"
+        );
     }
 
     #[test]

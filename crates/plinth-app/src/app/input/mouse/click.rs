@@ -366,7 +366,8 @@ impl App {
             }
             Target::MarkdownLink(link) => {
                 self.pointer.drag = Drag::MarkdownLink {
-                    index: link,
+                    version: self.hits.markdown_version,
+                    url: self.hits.markdown_links[link].1.clone(),
                     start: (x, y),
                     click_count: native_click_count,
                 };

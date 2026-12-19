@@ -322,6 +322,10 @@ impl App {
             }
             if md.parse_options != opts {
                 md.parse_options = opts;
+                // 同一修订按新选项解析，旧块下标也可能指向另一张表。
+                md.table_drag = None;
+                md.table_drag_fx.clear();
+                md.table_col_resize = None;
                 md.session.set_parse_options(opts);
                 md.session.parsed = None;
                 md.session.invalidate_parsed();
@@ -462,6 +466,10 @@ impl App {
         }
         if md.checked == Some(revision) {
             return true;
+        }
+        #[cfg(test)]
+        if md.background_only {
+            return false;
         }
         let Some(rope) = doc.text().rope() else {
             return false;

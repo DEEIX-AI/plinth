@@ -187,3 +187,54 @@ fn byte_matches_are_found_across_rope_chunks() {
         }
     }
 }
+
+#[test]
+fn markdown_byte_steps_replay_multicursor_edits_and_history() {
+    let initial = "甲\r\n乙\r\n丙";
+    let insert = "👩‍💻e\u{301}";
+    let mut d = doc(initial, &[1, 4, 7]);
+    let mut replay = initial.to_owned();
+    for (command, replacement) in [
+        (Command::Insert(insert.into()), insert),
+        (Command::Undo, ""),
+        (Command::Redo, insert),
+    ] {
+        let rev = d.revision;
+        run(&mut d, command);
+        // 多光标或撤销不提供局部重解析的单一包络。装饰层仍须能按顺序映射每一处改动。
+        assert!(d.byte_edit_since(rev).is_none());
+        let steps = d.byte_changes_since(rev).unwrap();
+        assert_eq!(steps.len(), 3);
+        for (start, old_len, new_len) in steps {
+            assert_eq!(new_len, replacement.len());
+            let range = start..start + old_len;
+            assert_eq!(
+                &replay[range.clone()],
+                if replacement.is_empty() { insert } else { "" }
+            );
+            replay.replace_range(range, replacement);
+        }
+        assert_eq!(replay, text(&d));
+    }
+}
+
+#[test]
+fn markdown_byte_edit_envelope_reconstructs_each_revision() {
+    let initial = "头\r\n**粗体** 尾";
+    let mut d = doc(initial, &[5]);
+    let mut snapshots = Vec::new();
+    // 在上一次新增的区域之中、之前、之后分别编辑。
+    for (head, value) in [(5, "👩‍💻"), (6, "中"), (1, "e\u{301}"), (14, "🎵")] {
+        snapshots.push((d.revision, text(&d)));
+        d.selection = Selection::point(head);
+        run(&mut d, Command::Insert(value.into()));
+        let current = text(&d);
+        for (rev, before) in &snapshots {
+            let (old, new) = d.byte_edit_since(*rev).unwrap();
+            assert_eq!(old.start, new.start);
+            let mut replay = before.clone();
+            replay.replace_range(old, &current[new]);
+            assert_eq!(replay, current, "revision={rev}");
+        }
+    }
+}

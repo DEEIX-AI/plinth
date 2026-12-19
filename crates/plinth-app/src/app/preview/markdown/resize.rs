@@ -12,11 +12,13 @@ pub(crate) const PRESETS: [u32; 5] = [25, 50, 75, 100, 0];
 /// 上一帧绘制的图片及其原文索引。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ImageAt {
+    pub(crate) version: Option<super::MarkdownVersion>,
     /// 在窗口中的范围。
     pub(crate) rect: Rect,
     /// 所在的顶层块。
     pub(crate) block: usize,
-    /// 在块的各项中的序号。
+    /// 重排会改变显示项序号。有源码的图片按块内字节偏移定位。
+    pub(crate) source: Option<u32>,
     pub(crate) item: usize,
     /// 原文是否可改写（实时可编辑预览且非只读图片块）。
     pub(crate) editable: bool,
@@ -74,8 +76,10 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let end = end.min(rope.len_bytes());
-        let text = rope.byte_slice(start.min(end)..end).to_string();
+        let Some(text) = rope.get_byte_slice(start..end) else {
+            return false;
+        };
+        let text = std::borrow::Cow::<str>::from(text);
         let Some((range, new)) = resize::resize(&text, width, standalone) else {
             return false;
         };
@@ -135,19 +139,15 @@ impl App {
         true
     }
 
-    /// 返回图片原文的开头（字节偏移）、所在顶层块的结尾，以及图片是否位于顶层块开头；排版
-    /// 落后于文字时为 `None`。
+    /// 从点击时记录的源码锚点取图片开头、块结尾，以及图片是否位于块开头。
     fn image_source(&self, image: ImageAt) -> Option<(usize, usize, bool)> {
         let md = &self.preview.markdown;
-        let revision = self.editor.active()?.revision;
-        let laid = md
-            .session
-            .layout
-            .as_ref()
-            .filter(|l| md.session.parsed.is_some() && l.source == md.parse_serial)?;
-        if md.checked != Some(revision) {
+        if !image.editable || !self.markdown_live() || !self.markdown_version_matches(image.version)
+        {
             return None;
         }
-        laid.image_source_at(image.block, image.item)
+        let offset = image.source? as usize;
+        let range = md.session.parsed.as_ref()?.ranges.get(image.block)?;
+        Some((range.start + offset, range.end, offset == 0))
     }
 }

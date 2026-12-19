@@ -261,6 +261,9 @@ impl App {
 
     /// 打开图片灯箱，收集当前排版文档中的全部图片以便前后切换。
     pub(crate) fn open_image_view(&mut self, image: super::resize::ImageAt) {
+        if !self.markdown_version_matches(image.version) {
+            return;
+        }
         let (Some(doc), Some(laid)) = (
             self.editor.active().map(|d| d.id),
             self.preview.markdown.session.layout.as_ref(),
@@ -272,14 +275,18 @@ impl App {
         let mut start_index = None;
         for (block_idx, _, block) in laid.iter_blocks() {
             for (item_idx, item) in block.items().iter().enumerate() {
-                if let Item::Image { path, .. } = item {
+                if let Item::Image { path, at, .. } = item {
                     let url = md.images.url_for(path).unwrap_or_default().to_owned();
                     let label = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| url.clone());
-                    if block_idx == image.block && item_idx == image.item {
+                    let source = at.map(|(_, source)| source);
+                    if block_idx == image.block
+                        && source == image.source
+                        && (source.is_some() || item_idx == image.item)
+                    {
                         start_index = Some(gallery.len());
                     }
                     gallery.push(GalleryImage {

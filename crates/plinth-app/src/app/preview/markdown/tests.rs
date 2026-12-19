@@ -3,6 +3,28 @@
 use super::*;
 
 impl MarkdownPreview {
+    /// 按指定顺序投递解析结果，测试真正的接收路径而不依赖线程完成的时机。
+    pub(in crate::app) fn queue_parse_result(
+        &self,
+        doc: DocumentId,
+        revision: u64,
+        opts: markdown::ParseOptions,
+        source: &str,
+    ) {
+        let parsed = markdown::parse_with_options(source, opts);
+        assert!(
+            self.sender
+                .send(Done::Parsed(
+                    doc,
+                    revision,
+                    opts,
+                    parsed,
+                    std::time::Duration::ZERO
+                ))
+                .is_ok()
+        );
+    }
+
     /// The revision whose parsed Markdown has been applied to the preview.
     pub(crate) fn parsed_revision(&self) -> Option<u64> {
         self.checked

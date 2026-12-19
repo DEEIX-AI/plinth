@@ -203,8 +203,16 @@ pub(crate) fn frontmatter_end_byte(source: &str) -> Option<usize> {
     None
 }
 
+#[cfg(test)]
+thread_local! {
+    // 性能回归按本测试线程进入前缀扫描的次数判断，避免机器速度影响结果。
+    static PREFIX_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// 同步扫描块级保护上下文（YAML 属性头、容器内围栏代码块与公式块），不依赖异步解析结果。
 pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
+    #[cfg(test)]
+    PREFIX_SCANS.set(PREFIX_SCANS.get() + 1);
     let line = line.min(rope.len_lines().saturating_sub(1));
     let mut body_start_line = 0usize;
     if let Some(end) = frontmatter_end_line(rope) {
@@ -475,6 +483,25 @@ mod tests {
     use super::*;
     use crate::mapping::SourceBridge;
     use plinth_markdown as markdown;
+
+    #[test]
+    fn ordinary_typing_without_parse_skips_prefix_scans() {
+        use crate::cjk::{CjkInsertOptions, plan_cjk_insert_rule};
+        let rope = Rope::from_str(&("正文\n".repeat(10_000) + "~~~rust\nlet x = "));
+        let caret = plinth_core::Selection::point(rope.len_chars());
+        let opts = CjkInsertOptions {
+            auto_pair_cjk: true,
+            ..Default::default()
+        };
+        PREFIX_SCANS.set(0);
+        for input in ["a", "中", "👩‍💻", " ", "."] {
+            assert!(plan_cjk_insert_rule(&rope, caret, None, input, opts).is_none());
+        }
+        assert_eq!(PREFIX_SCANS.get(), 0);
+        // 会触发配对的输入仍需检查围栏，不能因为走快路径就改写代码。
+        assert!(plan_cjk_insert_rule(&rope, caret, None, "（", opts).is_none());
+        assert_eq!(PREFIX_SCANS.get(), 1);
+    }
 
     fn ctx_at(src: &str, marker: &str, use_leaf: bool) -> CursorContext {
         let at_byte = src.find(marker).expect("marker must exist");

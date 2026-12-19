@@ -241,16 +241,12 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return false;
         };
-        let preview = &self.preview.markdown;
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
         let Some(target) = horizontal_move_target(
-            rope,
-            preview.session.parsed.as_deref(),
-            preview.session.layout.as_ref(),
-            fresh,
+            &bridge,
+            self.preview.markdown.session.layout.as_ref(),
             doc.selection,
             right,
             extend,
@@ -285,16 +281,12 @@ impl App {
         if !doc.extra_selections().is_empty() {
             return;
         }
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return;
         };
-        let preview = &self.preview.markdown;
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
         let Some(settled) = settle_caret_target(
-            rope,
-            preview.session.parsed.as_deref(),
-            preview.session.layout.as_ref(),
-            fresh,
+            &bridge,
+            self.preview.markdown.session.layout.as_ref(),
             before,
             doc.selection,
             body_start,
@@ -307,11 +299,39 @@ impl App {
         self.request_redraw();
     }
 
+    /// 输入后还没画下一帧时，行首尾和上下移动需要新几何。借用窗口的字体缓存
+    /// 量字，不提交画面，也不等待后台线程。
+    fn prepare_navigation_layout(&mut self) {
+        let md = &self.preview.markdown;
+        let (Some(doc), Some(laid), Some(renderer)) = (
+            self.editor.active(),
+            md.session.layout.as_ref(),
+            self.frame.renderer.as_ref(),
+        ) else {
+            return;
+        };
+        if md.doc != Some(doc.id)
+            || (laid.source == md.parse_serial
+                && (md.is_checked(doc.revision) || laid.live_revision() == Some(doc.revision)))
+        {
+            return;
+        }
+        let mut measure = plinth_render::Renderer::offscreen_with_font_system(
+            1.0,
+            1.0,
+            renderer.scale_factor(),
+            self.palette.editor_bg,
+            renderer.font_system(),
+        );
+        measure.draw(|frame| crate::view::preview::markdown::layout_for_navigation(self, frame));
+    }
+
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
     pub(super) fn live_line_edge(&mut self, end: bool) -> bool {
         if self.live_leaf().is_none_or(|l| !l.prose && !l.table) {
             return false;
         }
+        self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
             return false;
@@ -383,6 +403,7 @@ impl App {
     /// 将光标向下（`down`）或向上移动一个显示行，或 `by` 逻辑像素；移出第一行、最后一行时
     /// 移到文档的开头、末尾。
     pub(super) fn live_vertical(&mut self, down: bool, by: Option<f32>) {
+        self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
             return;

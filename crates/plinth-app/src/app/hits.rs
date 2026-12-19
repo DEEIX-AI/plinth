@@ -67,7 +67,9 @@ pub struct Hits {
     pub(crate) notice_card: Option<Rect>,
     /// 提示条上按钮的位置，绘制时记录。
     pub(crate) notice_button: Option<Rect>,
-    /// 上一帧绘制的链接（区域和地址），点击时据此查找。
+    /// 生成本帧命中区的 Markdown 快照。后台解析可以先于下一帧完成。
+    pub(crate) markdown_version: Option<preview::markdown::MarkdownVersion>,
+    /// 预览内的结构化控件，键为链接下标。
     pub(crate) markdown_controls:
         std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
     /// 上一帧绘制的可展开源码抽屉 / 悬停按钮目标。
@@ -188,6 +190,7 @@ impl Hits {
             terminal,
             notice_card,
             notice_button,
+            markdown_version,
             markdown_links,
             markdown_direct_links,
             markdown_controls,
@@ -242,6 +245,7 @@ impl Hits {
         terminal.clear();
         *notice_card = None;
         *notice_button = None;
+        *markdown_version = None;
         markdown_links.clear();
         markdown_direct_links.clear();
         markdown_controls.clear();
@@ -268,7 +272,7 @@ impl Hits {
 /// 可展开顶部源码抽屉 / 悬停按钮的命中目标。
 #[derive(Debug, Clone)]
 pub(crate) struct SourceTargetHit {
-    pub(crate) version: Option<(plinth_editor::DocumentId, u64)>,
+    pub(crate) version: Option<preview::markdown::MarkdownVersion>,
     pub(crate) block: usize,
     pub(crate) rect: Rect,
     pub(crate) preview_rect: Option<Rect>,

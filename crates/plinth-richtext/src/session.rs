@@ -672,22 +672,38 @@ pub fn caret_outside_block(
 ///
 /// 向后（`forward`）时取该行内容的开头；向前时优先停在上方可编辑的空行，否则取上一行文字的末尾。
 pub fn visible_position(
-    rope: &Rope,
-    parsed: Option<&Markdown>,
+    bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
-    fresh: bool,
     pos: usize,
     forward: bool,
     body_start: usize,
 ) -> usize {
+    let rope = bridge.rope;
+    let md = bridge.parsed;
     let mut pos = plinth_core::movement::snap_rope_to_grapheme(
         rope,
         pos.max(body_start).min(rope.len_chars()),
     );
-    if fresh
-        && let Some(separator) =
-            parsed.and_then(|md| md.collapsed_separator_at(rope.char_to_byte(pos)))
-    {
+    if !bridge.is_fresh() {
+        if let Some(leaf) = bridge.leaf_at(rope.char_to_byte(pos))
+            && !laid
+                .and_then(|l| l.block_at(leaf.block))
+                .is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open))
+            && let Some((start, local, parsed)) = bridge.navigation_window(&leaf)
+        {
+            let base = rope.byte_to_char(start);
+            return base
+                + visible_position(
+                    &SourceBridge::current(&local, &parsed),
+                    None,
+                    pos - base,
+                    forward,
+                    body_start.saturating_sub(base),
+                );
+        }
+        return pos;
+    }
+    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
         if !forward {
             match rope.byte_to_line(separator.start).checked_sub(1) {
                 Some(above) => {
@@ -705,18 +721,22 @@ pub fn visible_position(
             );
         }
     }
-    if fresh
-        && let (Some(md), Some(laid)) = (parsed, laid)
-        && let byte = rope.char_to_byte(pos)
-        && let Some(leaf) = SourceBridge::new(rope, md, 0, Some(0)).leaf_at(byte)
-        && let Some(block) = laid.block_at(leaf.block)
-    {
-        if block.source_targets().iter().any(|t| t.drawer_open) {
+    let byte = rope.char_to_byte(pos);
+    let leaf = bridge.leaf_at(byte);
+    if let Some(leaf) = &leaf {
+        let block = laid.and_then(|laid| laid.block_at(leaf.block));
+        if block.is_some_and(|b| b.source_targets().iter().any(|t| t.drawer_open)) {
             return pos;
+        }
+        if let Some(image) = bridge.image_range_at(leaf, byte)
+            && image.start < byte
+        {
+            return rope.byte_to_char(if forward { image.end } else { image.start });
         }
         // 换行处没有字形，不能据此判定普通代码行被隐藏。只有闭合的嵌入块需要跨越。
         if !leaf.prose
             && !leaf.table
+            && let (Some(laid), Some(block)) = (laid, block)
             && (block.source_targets().iter().any(|target| {
                 use plinth_typeset::SourceBlockKind;
                 let start = leaf.range.start + target.rel_range.start as usize;
@@ -733,21 +753,13 @@ pub fn visible_position(
                 .find(|c| !c.is_whitespace())
                 == Some('<'))
         {
-            return caret_outside_block(rope, md, laid, leaf.leaf, forward, body_start)
+            return caret_outside_block(rope, md, laid, leaf.leaf.clone(), forward, body_start)
                 .unwrap_or(body_start);
-        }
-        if let Some(image) = laid.image_range_at(rope, leaf.block, byte)
-            && image.start < byte
-            && byte < image.end
-        {
-            return rope.byte_to_char(if forward { image.end } else { image.start });
         }
     }
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
-    if fresh
-        && let Some(md) = parsed
-        && let line = rope.char_to_line(pos)
-        && let Some(leaf) = SourceBridge::new(rope, md, 0, Some(0)).leaf_at(rope.char_to_byte(pos))
+    let line = rope.char_to_line(pos);
+    if let Some(leaf) = leaf
         && leaf.table
         && plinth_markdown::cells::is_delimiter(&crate::mapping::line_text(rope, line))
     {
@@ -798,19 +810,14 @@ pub fn visible_position(
         }
     }
     let line = rope.char_to_line(pos);
-    let mapped = |line| {
-        fresh && laid.is_some_and(|laid| laid.blank_point(rope.line_to_byte(line)).is_some())
-    };
+    let mapped =
+        |line| laid.is_some_and(|laid| laid.blank_point(rope.line_to_byte(line)).is_some());
     if mapped(line) {
         return pos;
     }
     let start = rope.line_to_char(line);
-    let hidden = parsed.map_or(0, |md| {
-        SourceBridge::new(rope, md, 0, fresh.then_some(0)).hidden_prefix_chars(line)
-    });
-    if pos - start >= hidden
-        || (fresh && laid.is_some_and(|laid| laid.shows_source(rope.char_to_byte(pos))))
-    {
+    let hidden = bridge.hidden_prefix_chars(line);
+    if pos - start >= hidden || laid.is_some_and(|laid| laid.shows_source(rope.char_to_byte(pos))) {
         return pos;
     }
     if !forward {
@@ -893,12 +900,9 @@ pub fn vertical_move_target(
 }
 
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
-#[allow(clippy::too_many_arguments)]
 pub fn horizontal_move_target(
-    rope: &Rope,
-    parsed: Option<&Markdown>,
+    bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
-    fresh: bool,
     selection: Selection,
     right: bool,
     extend: bool,
@@ -907,21 +911,38 @@ pub fn horizontal_move_target(
     if !selection.is_empty() && !extend {
         return None;
     }
+    let rope = bridge.rope;
     let next = if right {
         plinth_core::movement::next_grapheme(rope, selection.head)
     } else {
         plinth_core::movement::prev_grapheme(rope, selection.head)
     };
-    let target = visible_position(rope, parsed, laid, fresh, next, right, body_start);
-    (target != next && next != selection.head).then_some(target)
+    let target = visible_position(bridge, laid, next, right, body_start);
+    if target == next || next == selection.head {
+        return None;
+    }
+    // 已在列表标记的空格中编辑时原文会显露。尚未重绘的上一帧可能
+    // 没有这个字形，此时扩选仍应逐字移动，不能跳到上一行。
+    if laid.is_some_and(|l| !l.key.hide_syntax)
+        && matches!(rope.get_char(selection.head), Some(' ' | '\t'))
+        && let line = rope.char_to_line(selection.head)
+        && line == rope.char_to_line(next)
+        && let text = crate::mapping::line_text(rope, line)
+        && let Some(prefix) = plinth_markdown::enter::list_prefix(&text)
+        && plinth_markdown::enter::task_body_start(&text).is_none()
+        && let start = rope.line_to_byte(line)
+        && prefix.contains(&(rope.char_to_byte(selection.head) - start))
+        && prefix.contains(&(rope.char_to_byte(next) - start))
+    {
+        return Some(next);
+    }
+    Some(target)
 }
 
 /// 在常规移动命令执行后，将落入隐藏块前缀或分隔行中的光标吸附到移动方向上的最近可见位置。
 pub fn settle_caret_target(
-    rope: &Rope,
-    parsed: Option<&Markdown>,
+    bridge: &SourceBridge<'_>,
     laid: Option<&Laid>,
-    fresh: bool,
     before: usize,
     selection: Selection,
     body_start: usize,
@@ -930,10 +951,8 @@ pub fn settle_caret_target(
         return None;
     }
     let head = visible_position(
-        rope,
-        parsed,
+        bridge,
         laid,
-        fresh,
         selection.head,
         selection.head > before,
         body_start,
@@ -1061,7 +1080,23 @@ pub fn resolve_vertical_position(
         }
         None if down => (rope.len_chars().max(body_start), false),
         None => (
-            visible_position(rope, parsed, laid, fresh, body_start, true, body_start),
+            parsed.map_or_else(
+                || {
+                    plinth_core::movement::snap_rope_to_grapheme(
+                        rope,
+                        body_start.min(rope.len_chars()),
+                    )
+                },
+                |md| {
+                    visible_position(
+                        &SourceBridge::new(rope, md, 0, fresh.then_some(0)),
+                        laid,
+                        body_start,
+                        true,
+                        body_start,
+                    )
+                },
+            ),
             false,
         ),
     }

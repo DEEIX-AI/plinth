@@ -38,7 +38,9 @@ fn markdown_link_with_a_line_returns_to_the_source_on_close() {
     app.open_path(&target);
     settle(&mut app);
     app.activate_tab(app.editor.index_of(source).unwrap());
-    app.hits.markdown_links = vec![(plinth_render::Rect::default(), "target.md:3".into())];
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_links[0].1, "target.md:3");
     app.open_markdown_link(0);
     settle(&mut app);
     let doc = app.editor.active().unwrap();

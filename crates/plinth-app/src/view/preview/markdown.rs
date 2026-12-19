@@ -49,6 +49,29 @@ pub(super) type Point = (f32, f32, f32);
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
 
+/// 仅更新键盘导航需要的排版坐标，保留上次绘制生成的命中区。
+pub(crate) fn layout_for_navigation(app: &mut App, frame: &mut Frame<'_>) {
+    let md = &app.preview.markdown;
+    let Some(parsed) = md.session.parsed.clone() else {
+        return;
+    };
+    let area = md.area;
+    let scroll = md.scroll().min(md.max_scroll());
+    app.sync_markdown_decorations();
+    let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+        app,
+        frame,
+        area,
+        &parsed,
+        scroll,
+        app.active_block_selection().is_some(),
+    );
+    if !app.preview.markdown.suppress_caret_scroll_once {
+        app.keep_markdown_caret_still(still, &laid);
+    }
+    app.preview.markdown.session.mount_view(laid);
+}
+
 /// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
 /// 是整个编辑区。
 ///
@@ -76,34 +99,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let block_selected = app.active_block_selection().is_some();
     let layout_pass::LayoutOutcome {
-        mut laid,
+        laid,
         still,
         before,
         key,
         pad,
-        pad_x,
         left,
         blank,
     } = layout_pass::resolve_layout(app, frame, area, &parsed, prev_scroll, block_selected);
 
-    crate::frame_log::time_layout(|| {
-        laid.place(left, pad, app.live_upstream());
-        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
-    });
-    let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
-        36.0
-    } else {
-        0.0
-    };
-    app.preview.markdown.height = laid.height + pad * 2.0 + floating_clearance;
-    if app.markdown_live() && app.virtual_tail_active() {
-        let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
-        app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);
-    }
-    // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
-    if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
-    }
     let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
     if !suppress_scroll {
         app.keep_markdown_caret_still(still, &laid);
@@ -272,6 +276,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             property_hover,
             active_property,
         };
+        app.hits.markdown_version = md.parsed_version();
         items::draw_blocks(frame, &ctx, &mut app.hits)
     };
 

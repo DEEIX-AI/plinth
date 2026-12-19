@@ -620,36 +620,27 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
 
 #[test]
 fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
-    use plinth_richtext::{commands, horizontal_move_target, visible_position};
+    use plinth_richtext::{SourceBridge, commands, horizontal_move_target, visible_position};
 
     let with_after = "| A | B |\n| --- | --- |\n\nAfter\n";
     let rope = Rope::from_str(with_after);
     let parsed = markdown::parse(with_after);
+    let bridge = SourceBridge::current(&rope, &parsed);
     let header_end = "| A | B |".chars().count();
     let after_start = with_after.find("After").unwrap();
     let after_start_char = rope.byte_to_char(after_start);
 
     // Moving right from the end of header row must skip the hidden delimiter row and blank gap.
-    let forward = horizontal_move_target(
-        &rope,
-        Some(&parsed),
-        None,
-        true,
-        Selection::point(header_end),
-        true,
-        false,
-        0,
-    )
-    .expect("moving right across delimiter row should resolve a visible target");
+    let forward =
+        horizontal_move_target(&bridge, None, Selection::point(header_end), true, false, 0)
+            .expect("moving right across delimiter row should resolve a visible target");
     assert_eq!(forward, after_start_char);
 
     // Moving left from the start of "After" must skip both the separator and the hidden delimiter
     // row, landing on the header's last cell content end.
     let backward = horizontal_move_target(
-        &rope,
-        Some(&parsed),
+        &bridge,
         None,
-        true,
         Selection::point(after_start_char),
         false,
         false,
@@ -663,7 +654,7 @@ fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
         let r = Rope::from_str(eof_src);
         let p = markdown::parse(eof_src);
         let delim_start = eof_src.find("| ---").unwrap();
-        let vis = visible_position(&r, Some(&p), None, true, delim_start, true, 0);
+        let vis = visible_position(&SourceBridge::current(&r, &p), None, delim_start, true, 0);
         assert_eq!(
             vis,
             "| A | B".chars().count(),

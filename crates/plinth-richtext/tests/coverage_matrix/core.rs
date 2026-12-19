@@ -155,7 +155,7 @@ fn m3_visible_position_does_not_underflow_if_separator_on_line_zero() {
     let doc = "\n\n第一段\n";
     let rope = Rope::from_str(doc);
     let parsed = markdown::parse(doc);
-    let pos = visible_position(&rope, Some(&parsed), None, true, 0, false, 0);
+    let pos = visible_position(&SourceBridge::current(&rope, &parsed), None, 0, false, 0);
     assert!(pos <= rope.len_chars());
 }
 

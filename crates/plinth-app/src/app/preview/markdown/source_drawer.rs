@@ -64,11 +64,7 @@ impl App {
     /// 执行悬停或展开抽屉上的操作按钮。
     pub(crate) fn run_source_button(&mut self, btn: crate::app::hits::SourceButtonHit) {
         // 命中区来自上次排版，输入或切换文档后可能还没有重绘。
-        if !self
-            .editor
-            .active()
-            .is_some_and(|doc| btn.target.version == Some((doc.id, doc.revision)))
-        {
+        if !self.markdown_version_matches(btn.target.version) {
             self.request_redraw();
             return;
         }

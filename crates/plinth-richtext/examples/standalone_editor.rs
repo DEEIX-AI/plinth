@@ -302,28 +302,13 @@ fn main() {
     let upstream = row_affinity(laid, intro_at + 5, caret_y + caret_h * 0.5);
     let _down = vertical_move_target(laid, 0.0, host.scroll, caret_y, caret_h, 20.0, true, None);
     // Landing on the collapsed blank separator line jumps across to the next visible block.
+    let bridge = SourceBridge::current(&host.rope, host.session.parsed.as_deref().unwrap());
     let collapsed_blank = host.rope.line_to_char(1);
-    let snapped_blank = visible_position(
-        &host.rope,
-        host.session.parsed.as_deref(),
-        None,
-        true,
-        collapsed_blank,
-        true,
-        0,
-    );
+    let snapped_blank = visible_position(&bridge, None, collapsed_blank, true, 0);
     assert_eq!(snapped_blank, host.rope.line_to_char(2));
     // Landing on a visible character inside prose keeps the position stable.
     assert_eq!(
-        visible_position(
-            &host.rope,
-            host.session.parsed.as_deref(),
-            None,
-            true,
-            intro_char,
-            true,
-            0,
-        ),
+        visible_position(&bridge, None, intro_char, true, 0),
         intro_char
     );
     assert_eq!(

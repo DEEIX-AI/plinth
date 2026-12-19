@@ -110,7 +110,13 @@ fn m6_1_zwj_emoji_grapheme_boundaries_never_split_across_movement_and_editing() 
     let bw_rope = Rope::from_str(bold_zwj);
     let bw_parsed = markdown::parse(bold_zwj);
     let mid_zwj = 2 + 3; // `**` 之后落入 👨‍👩‍👧‍👦 内部
-    let settled = visible_position(&bw_rope, Some(&bw_parsed), None, true, mid_zwj, true, 0);
+    let settled = visible_position(
+        &SourceBridge::current(&bw_rope, &bw_parsed),
+        None,
+        mid_zwj,
+        true,
+        0,
+    );
     assert_eq!(settled, 2, "不应落在 ZWJ 内部: {settled}");
 
     // 退格与向前删除整簇原子删去，不残留零宽连接符 `\u{200D}`。

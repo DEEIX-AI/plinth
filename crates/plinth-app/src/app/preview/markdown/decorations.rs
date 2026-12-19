@@ -40,14 +40,7 @@ impl App {
                 .is_some_and(|d| d.doc == doc_id);
             if has_decos || has_drawer {
                 if let Some(steps) = doc.byte_changes_since(prev_rev) {
-                    let mut seq = plinth_richtext::ChangeSeq::default();
-                    for (start, old_len, new_len) in steps {
-                        seq.push(plinth_richtext::ChangeMap::single(
-                            plinth_richtext::ByteOffset(start),
-                            old_len,
-                            new_len,
-                        ));
-                    }
+                    let seq = plinth_richtext::ChangeSeq::from_byte_changes(steps);
                     if has_decos {
                         self.preview.markdown.session.decorations.map_seq(&seq);
                     }

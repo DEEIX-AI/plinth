@@ -200,26 +200,11 @@ fn standalone_host_opens_decorates_and_navigates_without_app_layer() {
     assert!(!row_affinity(laid, target_byte, cy + ch * 0.5));
     let _moved = vertical_move_target(laid, 0.0, 0.0, cy, ch, cx, true, None);
     // Collapsed separator line between `# Heading` and `First **bold** line` snaps forward.
+    let bridge = SourceBridge::current(&host.rope, host.session.parsed.as_deref().unwrap());
     let collapsed_blank = host.rope.line_to_char(1);
-    let after_blank = visible_position(
-        &host.rope,
-        host.session.parsed.as_deref(),
-        None,
-        true,
-        collapsed_blank,
-        true,
-        0,
-    );
+    let after_blank = visible_position(&bridge, None, collapsed_blank, true, 0);
     assert_eq!(after_blank, host.rope.line_to_char(2));
-    let visible_at = visible_position(
-        &host.rope,
-        host.session.parsed.as_deref(),
-        None,
-        true,
-        host.rope.byte_to_char(target_byte),
-        true,
-        0,
-    );
+    let visible_at = visible_position(&bridge, None, host.rope.byte_to_char(target_byte), true, 0);
     assert_eq!(visible_at, host.rope.byte_to_char(target_byte));
     assert!(follow_caret_scroll(600.0, 20.0, 0.0, 400.0, false, true).is_some());
 }

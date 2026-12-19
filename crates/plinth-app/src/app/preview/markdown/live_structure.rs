@@ -12,13 +12,19 @@ impl App {
     pub(super) fn live_source(&self) -> Option<SourceBridge<'_>> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        let parsed = self.preview.markdown.session.parsed.as_ref()?;
-        let checked = self
-            .preview
-            .markdown
-            .checked
-            .filter(|_| self.preview.markdown.doc == Some(doc.id));
-        Some(SourceBridge::new(rope, parsed, doc.revision, checked))
+        let preview = &self.preview.markdown;
+        if preview.doc != Some(doc.id) {
+            return None;
+        }
+        let parsed = preview.session.parsed.as_ref()?;
+        let checked = preview.checked;
+        let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked);
+        if let Some(revision) = checked.filter(|&v| v != doc.revision)
+            && let Some(steps) = doc.byte_changes_since(revision)
+        {
+            bridge = bridge.with_byte_changes(steps);
+        }
+        Some(bridge)
     }
 
     /// 可编辑的预览中文字光标的原文位置（字节偏移，按当前文字计算）。

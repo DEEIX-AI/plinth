@@ -59,22 +59,15 @@ fn goal_x_and_caret_navigation_helpers_guard_revision_and_hidden_prefixes() {
         (rope.len_chars(), false)
     );
 
+    let bridge = SourceBridge::current(&rope, &parsed);
     // 水平左移跨过隐藏的 `- ` 前缀或块间空行时返回跳过后的目标。
     let body_char = rope.line_to_char(2);
-    let after_sep = horizontal_move_target(
-        &rope,
-        Some(&parsed),
-        None,
-        true,
-        Selection::point(body_char),
-        false,
-        false,
-        0,
-    );
+    let after_sep =
+        horizontal_move_target(&bridge, None, Selection::point(body_char), false, false, 0);
     assert_eq!(after_sep, Some(line_end(&rope, 0)));
 
     // settle_caret_target 在移动落入 `- ` 前缀内部时自动修正到正文开头。
-    let settled = settle_caret_target(&rope, Some(&parsed), None, true, 0, Selection::point(1), 0);
+    let settled = settle_caret_target(&bridge, None, 0, Selection::point(1), 0);
     assert_eq!(settled, Some(Selection::point(2)));
 }
 
@@ -120,24 +113,15 @@ fn heading_prefix_is_skipped_by_caret_navigation_and_stripped_by_backspace() {
     let heading_text_char = rope.byte_to_char(text.find("标题").unwrap());
     let heading_line_start = rope.line_to_char(2);
 
+    let bridge = SourceBridge::current(&rope, &parsed);
     // Settling inside `## ` snaps to content start (`## |标题`).
-    let settled = settle_caret_target(
-        &rope,
-        Some(&parsed),
-        None,
-        true,
-        0,
-        Selection::point(heading_line_start),
-        0,
-    );
+    let settled = settle_caret_target(&bridge, None, 0, Selection::point(heading_line_start), 0);
     assert_eq!(settled, Some(Selection::point(heading_text_char)));
 
     // Moving left from `## |标题` jumps straight over `## ` and the collapsed separator to end of line 0.
     let left_target = horizontal_move_target(
-        &rope,
-        Some(&parsed),
+        &bridge,
         None,
-        true,
         Selection::point(heading_text_char),
         false,
         false,
@@ -147,10 +131,8 @@ fn heading_prefix_is_skipped_by_caret_navigation_and_stripped_by_backspace() {
 
     // Moving right from end of line 0 skips `## ` and lands directly at `## |标题`.
     let right_target = horizontal_move_target(
-        &rope,
-        Some(&parsed),
+        &bridge,
         None,
-        true,
         Selection::point(line_end(&rope, 0)),
         true,
         false,

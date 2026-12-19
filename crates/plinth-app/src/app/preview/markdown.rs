@@ -80,6 +80,14 @@ const RECENT_MEMOS: usize = 3;
 #[cfg(test)]
 pub(crate) use images::ImageSlot;
 
+/// 预览操作依赖的文档与解析结果。切换解析选项时文本版本可能不变。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MarkdownVersion {
+    doc: DocumentId,
+    revision: u64,
+    parse_serial: usize,
+}
+
 /// 当前标签的 Markdown 预览。
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
@@ -99,6 +107,9 @@ pub(crate) struct MarkdownPreview {
     parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
+    /// 时序回放用真实后台队列，直到测试主动轮询才接收结果。
+    #[cfg(test)]
+    pub(crate) background_only: bool,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
     /// [`App::holding_frame`] 保留上一帧，避免大文档切换时闪出一帧空白。
     pub(crate) first_parse_since: Option<(DocumentId, web_time::Instant)>,
@@ -323,6 +334,8 @@ impl Default for MarkdownPreview {
             checked: None,
             parse_options: markdown::ParseOptions::default(),
             pending: None,
+            #[cfg(test)]
+            background_only: false,
             first_parse_since: None,
             auto_focus_seen: None,
             cost: None,
@@ -407,6 +420,14 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    pub(crate) fn parsed_version(&self) -> Option<MarkdownVersion> {
+        Some(MarkdownVersion {
+            doc: self.doc?,
+            revision: self.checked?,
+            parse_serial: self.parse_serial,
+        })
+    }
+
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
@@ -683,6 +704,8 @@ impl MarkdownPreview {
         self.source_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.table_drag = None;
+        self.table_drag_fx.clear();
         self.table_col_resize = None;
         self.blocks.clear();
         self.live_drag = None;
@@ -708,6 +731,25 @@ impl MarkdownPreview {
 }
 
 impl App {
+    /// 校验动作创建时的版本，不能只比较当前解析和编辑器，二者可能已经一起领先了命中区。
+    pub(in crate::app) fn markdown_version_matches(
+        &self,
+        version: Option<MarkdownVersion>,
+    ) -> bool {
+        let Some(version) = version else {
+            return false;
+        };
+        self.preview.markdown.parsed_version() == Some(version)
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.id == version.doc && doc.revision == version.revision)
+    }
+
+    pub(in crate::app) fn markdown_hits_current(&self) -> bool {
+        self.markdown_version_matches(self.hits.markdown_version)
+    }
+
     /// 返回当前标签显示 Markdown 预览的区域（分栏的右半边或整个编辑区）；不显示时返回 `None`。
     pub(crate) fn markdown_shown_area(&self) -> Option<plinth_render::Rect> {
         let doc = self.editor.active()?;

@@ -138,49 +138,9 @@ impl Markdown {
             flush(active, out);
         }
 
-        fn collect_block<'a>(
-            block: &'a Block,
-            block_start: usize,
-            out: &mut Vec<(Range<usize>, &'a str, &'a str)>,
-        ) {
-            match block {
-                Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                    collect_inline(inline, block_start, out);
-                }
-                Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
-                    for b in blocks {
-                        collect_block(b, block_start, out);
-                    }
-                }
-                Block::List(_, items) => {
-                    for item in items {
-                        for b in &item.blocks {
-                            collect_block(b, block_start, out);
-                        }
-                    }
-                }
-                Block::Table(_, rows, _) => {
-                    for row in rows {
-                        for cell in row {
-                            collect_inline(cell, block_start, out);
-                        }
-                    }
-                }
-                Block::Details {
-                    summary, blocks, ..
-                } => {
-                    collect_inline(summary, block_start, out);
-                    for b in blocks {
-                        collect_block(b, block_start, out);
-                    }
-                }
-                Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
-            }
-        }
-
         let mut out = Vec::new();
         for (block, range) in self.blocks.iter().zip(&self.ranges) {
-            collect_block(block, range.start, &mut out);
+            block.visit_inlines(&mut |inline| collect_inline(inline, range.start, &mut out));
         }
         out
     }
@@ -252,6 +212,73 @@ pub enum Block {
         /// 展开时显示的内容。
         blocks: Vec<Block>,
     },
+}
+
+impl Block {
+    fn visit_inlines<'a>(&'a self, visit: &mut impl FnMut(&'a Inline)) {
+        match self {
+            Block::Paragraph(inline) | Block::Heading(_, inline) => {
+                visit(inline);
+            }
+            Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+                for b in blocks {
+                    b.visit_inlines(visit);
+                }
+            }
+            Block::List(_, items) => {
+                for item in items {
+                    for b in &item.blocks {
+                        b.visit_inlines(visit);
+                    }
+                }
+            }
+            Block::Table(_, rows, _) => {
+                for row in rows {
+                    for cell in row {
+                        visit(cell);
+                    }
+                }
+            }
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                visit(summary);
+                for b in blocks {
+                    b.visit_inlines(visit);
+                }
+            }
+            Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
+        }
+    }
+
+    /// 包含指定字节的候选图片原文，位置相对顶层块。止于下一个原文锚点或叶子末尾，
+    /// 避免光标在图片后的正文里移动时反复解析整段文字。
+    pub fn image_source_window(&self, byte: usize, leaf_end: usize) -> Option<Range<usize>> {
+        let mut found = None;
+        self.visit_inlines(&mut |inline| {
+            if inline.images.is_empty() || inline.source > byte {
+                return;
+            }
+            for (at, _) in inline.text.match_indices(IMAGE_MARK) {
+                // 紧邻正文的零长度图片锚点可能合并到上一段的终点。
+                let Some(start) = inline.source_of(at) else {
+                    continue;
+                };
+                if start > byte {
+                    break;
+                }
+                let end = inline
+                    .source_of(at + IMAGE_MARK.len_utf8())
+                    .filter(|&end| end > start)
+                    .unwrap_or(leaf_end)
+                    .min(leaf_end);
+                if byte < end {
+                    found = Some(start..end);
+                }
+            }
+        });
+        found
+    }
 }
 
 /// 真实列表项的原文范围和源文本指纹。

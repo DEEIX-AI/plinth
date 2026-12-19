@@ -653,7 +653,7 @@ impl Hover {
 }
 
 /// 正在进行的鼠标拖动。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Drag {
     None,
     /// 已选字体列表右侧的排序手柄。
@@ -691,7 +691,8 @@ enum Drag {
     MarkdownText,
     /// 按下可跳转链接，抬手时触发跳转；移动超过阈值则转为文字拖选。
     MarkdownLink {
-        index: usize,
+        version: Option<preview::markdown::MarkdownVersion>,
+        url: String,
         start: (f32, f32),
         click_count: Option<u8>,
     },

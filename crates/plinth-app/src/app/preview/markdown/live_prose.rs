@@ -142,20 +142,27 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let md = &self.preview.markdown;
-        if !doc.selection.is_empty() || doc.has_cursors() || !md.is_checked(doc.revision) {
+        if !doc.selection.is_empty() || doc.has_cursors() {
             return false;
         }
         let Some(rope) = doc.text().rope() else {
             return false;
         };
         let at = rope.char_to_byte(doc.selection.head);
-        let probe = if forward { at } else { at.saturating_sub(1) };
-        let Some(image) = md
-            .session
-            .layout
-            .as_ref()
-            .and_then(|laid| laid.image_range_at(rope, laid.block_at_source(probe)?, probe))
+        let probe = if forward {
+            at
+        } else {
+            rope.char_to_byte(doc.selection.head.saturating_sub(1))
+        };
+        if !matches!(
+            (forward, rope.get_byte(probe)),
+            (true, Some(b'!' | b'<')) | (false, Some(b')' | b']' | b'>'))
+        ) {
+            return false;
+        }
+        let Some(image) = self
+            .live_source()
+            .and_then(|bridge| bridge.image_range_at(&bridge.leaf_at(probe)?, probe))
         else {
             return false;
         };

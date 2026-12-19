@@ -262,3 +262,35 @@ fn deep_containers_are_flattened() {
     }
     assert_eq!(paragraph(&blocks[0]).text, "deep");
 }
+
+#[test]
+fn image_source_window_uses_real_markers_in_nested_inline_content() {
+    let text = "> - 文字![一](a) 和 ![二](b)\n";
+    let doc = parse(text);
+    let block = &doc.blocks[0];
+    for expected in ["![一](a)", "![二](b)"] {
+        let at = text.find(expected).unwrap() - doc.ranges[0].start;
+        let window = block
+            .image_source_window(at + 1, doc.ranges[0].len())
+            .unwrap();
+        assert_eq!(window.start, at);
+        let candidate = &text[doc.ranges[0].clone()][window];
+        let image = crate::resize::image_span(candidate).unwrap();
+        assert_eq!(&candidate[image], expected);
+    }
+    let sample = parse(r"\![转义](a) `![代码](b)`");
+    assert_eq!(sample.blocks[0].image_source_window(2, sample.len), None);
+}
+
+#[test]
+fn image_source_window_excludes_following_prose() {
+    let image = "![图](a.png)";
+    let text = format!("{image}{}", "后文".repeat(10_000));
+    let parsed = parse(&text);
+    let block = &parsed.blocks[0];
+    assert_eq!(
+        block.image_source_window(1, text.len()),
+        Some(0..image.len())
+    );
+    assert_eq!(block.image_source_window(image.len(), text.len()), None);
+}

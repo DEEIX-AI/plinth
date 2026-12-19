@@ -3,7 +3,13 @@
 
 use super::*;
 
-fn assert_parsed_matches_full(app: &App) {
+pub(super) fn assert_parsed_matches_full(app: &App) {
+    assert!(
+        app.preview
+            .markdown
+            .is_checked(app.editor.active().unwrap().revision),
+        "尚未追平当前原文"
+    );
     let text = doc_text(app);
     let parsed = app
         .preview
@@ -12,10 +18,7 @@ fn assert_parsed_matches_full(app: &App) {
         .parsed
         .as_deref()
         .expect("live session parsed AST must exist");
-    let full = plinth_preview::markdown::parse_with_line_breaks(
-        &text,
-        app.markdown_preserve_line_breaks(),
-    );
+    let full = plinth_preview::markdown::parse_with_options(&text, app.markdown_parse_options());
     assert_eq!(
         parsed, &full,
         "incremental AST drifted from full parse for {text:?}"

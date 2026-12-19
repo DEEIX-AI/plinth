@@ -33,7 +33,7 @@ pub(super) fn collect_source_targets(
     area: Rect,
     out: &mut Vec<SourceTargetHit>,
 ) {
-    let version = md.doc.zip(md.session.checked_revision);
+    let version = md.parsed_version();
     let open_range = md.source_drawer.as_ref().map(|d| d.range.clone());
     let parsed = md.session.parsed.as_ref();
     let mut covered_blocks: Vec<usize> = Vec::new();
@@ -132,10 +132,7 @@ pub(super) fn collect_source_targets(
         if img.rect.w <= 0.0 || img.rect.h <= 0.0 {
             continue;
         }
-        let Some(source) = laid
-            .block_at(img.block)
-            .and_then(|b| b.image_source(img.item))
-        else {
+        let Some(source) = img.source else {
             continue;
         };
         let Some(range) = rope.and_then(|r| laid.image_range_from(r, img.block, source)) else {

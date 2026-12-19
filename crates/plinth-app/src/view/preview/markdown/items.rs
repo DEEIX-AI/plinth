@@ -351,9 +351,11 @@ pub(super) fn draw_blocks(
                     } => {
                         let r = at(rect);
                         let image = ImageAt {
+                            version: hits.markdown_version,
                             rect: r,
                             block: i,
                             item: k,
+                            source: spot.map(|(_, source)| source),
                             editable: spot.is_some() && ctx.live,
                         };
                         hits.markdown_images.push(image);

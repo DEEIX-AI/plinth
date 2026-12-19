@@ -350,23 +350,6 @@ pub(super) fn source_lines_in_view(
 }
 
 impl Laid {
-    /// 从实际排版的图片或加载失败占位符恢复原文范围，避开代码中的图片示例。
-    pub fn image_range_at(
-        &self,
-        rope: &ropey::Rope,
-        block: usize,
-        byte: usize,
-    ) -> Option<Range<usize>> {
-        let range = self.block_range(block)?;
-        let (_, _, (_, source)) = self
-            .block_at(block)?
-            .source_spots()
-            .filter(|(_, _, (_, source))| range.start + *source as usize <= byte)
-            .max_by_key(|(_, _, (_, source))| *source)?;
-        let image = self.image_range_from(rope, block, source)?;
-        (byte <= image.end).then_some(image)
-    }
-
     /// 从排版项给出的块内偏移取出单张图片的原文字节范围。
     pub fn image_range_from(
         &self,
