@@ -882,6 +882,9 @@ impl App {
             }
         }
         match &event.logical_key {
+            Key::Named(NamedKey::Escape) if self.settings_searching() => {
+                self.cancel_settings_search();
+            }
             Key::Named(NamedKey::Escape) => {
                 if !self.close_settings_subpage() {
                     self.close_settings();
@@ -907,7 +910,11 @@ impl App {
             _ if cmd && base == "f" => self.focus_settings_search(),
             // 直接打字即开始搜索：焦点移到搜索框，这个字写进去。
             Key::Character(_) if !cmd && !self.pointer.modifiers.control_key() => {
-                self.focus = Focus::SettingsSearch;
+                if self.settings_searching() {
+                    self.focus = Focus::SettingsSearch;
+                } else {
+                    self.focus_settings_search();
+                }
                 self.on_key_field(event, base, cmd);
             }
             _ => {}
@@ -924,13 +931,12 @@ impl App {
                     self.settings_open_result(self.settings.selected);
                 }
             }
-            Key::Named(NamedKey::Escape) if self.settings.search.text().is_empty() => {
+            Key::Named(NamedKey::Escape)
+                if self.settings.search.text().is_empty() && self.settings.subpage.is_none() =>
+            {
                 self.close_settings();
             }
-            Key::Named(NamedKey::Escape) => self.edit_field(|f| {
-                f.set_text("");
-                true
-            }),
+            Key::Named(NamedKey::Escape) => self.cancel_settings_search(),
             _ if cmd && matches!(base, "," | "w") => self.close_settings(),
             _ if cmd && base == "v" => self.paste(),
             _ => self.on_key_field(event, base, cmd),

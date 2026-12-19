@@ -22,11 +22,7 @@ impl ActiveSubpage {
             Self::ThemeStudio(sub) => {
                 (sub.return_scroll, sub.return_selected, Setting::ThemeStudio)
             }
-            Self::Export(sub) => (
-                sub.return_scroll,
-                sub.return_selected,
-                Setting::ExportPresetsManager,
-            ),
+            Self::Export(sub) => (sub.return_scroll, None, Setting::ExportPresetsManager),
             Self::Sync(sub) => (
                 sub.return_scroll,
                 sub.return_selected,
@@ -105,12 +101,19 @@ impl SettingsState {
 impl App {
     /// 清除所有二级详情页状态。
     pub(super) fn clear_settings_subpages(&mut self) {
-        if matches!(self.settings.subpage, Some(ActiveSubpage::Font(_)))
-            && let Some(renderer) = &mut self.frame.renderer
-        {
-            renderer.clear_preview_fonts();
+        let suspended = self.settings.search_origin.take().and_then(|s| s.subpage);
+        match self.settings.subpage.take().or(suspended) {
+            Some(ActiveSubpage::Font(font)) => {
+                if let Some(renderer) = &mut self.frame.renderer {
+                    renderer.clear_preview_fonts();
+                }
+                if font.return_studio.is_some() {
+                    self.clear_theme_preview();
+                }
+            }
+            Some(ActiveSubpage::ThemeStudio(_)) => self.clear_theme_preview(),
+            _ => {}
         }
-        self.settings.subpage = None;
     }
 
     /// 返回当前打开的通用二级详情页入口设置项。
@@ -125,6 +128,15 @@ impl App {
     /// 退出当前打开的任意设置二级详情页。
     pub(crate) fn close_settings_subpage(&mut self) -> bool {
         self.exit_settings_subpage()
+    }
+
+    /// 从搜索结果打开详情页时，先定位到真实入口，再记录返回位置。
+    pub(super) fn prepare_settings_subpage(&mut self, entry: Setting) {
+        self.overlays.context_menu = None;
+        self.settings_leave_field();
+        if self.settings_searching() {
+            self.settings_open_result(entry);
+        }
     }
 
     /// 统一的进入设置二级页前序/收尾清理。
@@ -184,7 +196,7 @@ impl App {
         self.settings.selected = return_selected.unwrap_or(fallback);
         self.settings.hover = None;
         if !is_font {
-            self.settings.keyboard = false;
+            self.settings.keyboard = matches!(state, ActiveSubpage::Export(_));
             self.settings.error = None;
         }
         self.focus = Focus::Settings;

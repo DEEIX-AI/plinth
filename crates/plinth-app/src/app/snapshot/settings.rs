@@ -8,6 +8,22 @@ mod startup;
 mod writing_preview;
 
 use super::*;
+use winit::keyboard::{Key, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
+
+fn press(app: &mut App, key: NamedKey) {
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            state: winit::event::ElementState::Pressed,
+            logical_key: Key::Named(key),
+            physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            location: KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "",
+        None,
+    );
+}
 
 #[test]
 fn workspace_cards_keep_long_paths_clear_of_actions_when_resized() {

@@ -75,6 +75,14 @@ impl ExtensionsLayout {
     pub(crate) fn max_scroll(&self) -> f32 {
         (self.content_h - self.body.h).max(0.)
     }
+    /// 扩展页使用独立布局，键盘滚动和焦点指示应指向同一控件。
+    pub(crate) fn setting_rect(&self, setting: Setting) -> Option<Rect> {
+        self.parts.iter().find_map(|&(rect, part)| match part {
+            SettingsPart::Switch(s) | SettingsPart::Action(s) if s == setting => Some(rect),
+            _ => None,
+        })
+    }
+
     pub(crate) fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         self.body
             .contains(x, y)
@@ -314,14 +322,10 @@ pub(crate) fn compute(
         Row {
             title: t!("settings-extensions-enable").into(),
             meta: String::new(),
-            description: if !app.extensions_enabled() {
-                t!("plugin-off-detail")
-            } else if crate::extensions::RESOURCES_ONLY {
-                plinth_i18n::trusted!("plugin-resource-mode")
-            } else {
-                plinth_i18n::trusted!("settings-extensions-beta-notice")
-            }
-            .into(),
+            description: Setting::ExperimentalExtensions
+                .description(app.extensions_enabled())
+                .unwrap_or_default()
+                .into(),
             toggle: Some((
                 SettingsPart::Switch(Setting::ExperimentalExtensions),
                 app.extensions_enabled(),

@@ -988,8 +988,12 @@ impl Renderer {
     /// 返回一段文字按字体 `kind`、字号 `size` 排版后的宽度（逻辑像素），与绘制时
     /// [`Frame::measure`] 的结果相同；布局在绘制之前据此折行。
     pub fn measure(&self, kind: FontKind, size: f32, text: &str) -> f32 {
-        let mut glyphs = self.glyphs.borrow_mut();
-        glyphs.measure(kind, Faux::default(), size, text)
+        self.measure_faux(kind, Faux::default(), size, text)
+    }
+
+    /// 在绘制前按指定字重和字形量宽，与 [`Frame::measure_faux`] 一致。
+    pub fn measure_faux(&self, kind: FontKind, faux: Faux, size: f32, text: &str) -> f32 {
+        self.glyphs.borrow_mut().measure(kind, faux, size, text)
     }
 
     /// 返回字体 `kind` 在字号 `size`（逻辑像素）下的度量。

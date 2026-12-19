@@ -28,7 +28,9 @@ use plinth_i18n::t;
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
 fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
-    app.settings_layout_with(&mut |size, text| frame.measure(FontKind::Ui, size, text))
+    app.settings_layout_with(&mut |style, size, text| {
+        frame.measure_faux(FontKind::Ui, style, size, text)
+    })
 }
 
 /// 绘制设置浮层：遮罩、卡片、分类栏、标题和当前页的内容。
@@ -648,7 +650,7 @@ fn draw_row(
         widgets::title_color(p)
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    let room = crate::layout::description_room(row.row, row.control).max(0.0);
+    let room = row.text.w;
     let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
     let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
@@ -670,10 +672,10 @@ fn draw_row(
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
         _ => None,
     };
-    let tall = row.row.h >= SETTINGS_ROW_TALL;
+    let tall = row.text.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         _ if tall => {
-            let (top, bottom) = two_lines(row.row);
+            let (top, bottom) = two_lines(row.text);
             let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
             if is_beta_setting {
                 draw_beta_badge(app, &app.palette, frame, end + 8.0, top, clip);
@@ -729,7 +731,9 @@ fn draw_row(
                             }
                             None => t!("settings-shell-command-managed"),
                         },
-                        _ => setting.description().unwrap_or_default(),
+                        _ => setting
+                            .description(app.extensions_enabled())
+                            .unwrap_or_default(),
                     };
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
@@ -750,7 +754,7 @@ fn draw_row(
             }
         }
         _ => {
-            let end = widgets::ui_text_medium(frame, app, x, row.row, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
             if let Some(error) = error {
                 let right_edge = row.control.x - 12.0;
                 let room = (right_edge - end - 16.0).max(0.0);

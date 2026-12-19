@@ -134,3 +134,206 @@ fn deferred_extensions_page_is_hidden_from_settings() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn settings_search_ranks_labels_before_descriptions_and_opens_the_first_match() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    search(&mut app, "代码块");
+    let (rows, _) = listed(&app);
+    assert!(rows.starts_with(&[
+        Setting::MarkdownCodeLineNumbers,
+        Setting::MarkdownCodeWordWrap
+    ]));
+    assert!(rows.contains(&Setting::MarkdownMermaidEnabled));
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.settings.selected, Setting::MarkdownCodeLineNumbers);
+    search(&mut app, "图片");
+    assert_ne!(app.settings.selected, Setting::NetworkProxy);
+    search(&mut app, " Markdown 代码块行号 ");
+    assert_eq!(listed(&app).0, [Setting::MarkdownCodeLineNumbers]);
+}
+
+#[test]
+fn settings_search_uses_results_scroll_bounds_until_entering_shortcuts() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    search(&mut app, Setting::KeySearch.label());
+    assert_eq!(listed(&app).0, [Setting::KeySearch]);
+    app.settings_scroll_by(-280.);
+    assert_eq!(app.settings.scroll, 0.);
+    assert_eq!(app.settings_scroll_area().1, 0.);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.focus, Focus::KeySearch);
+    assert!(app.settings_scroll_area().1 > 0.);
+}
+
+#[test]
+fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Workspaces));
+    let origin = app.settings.selected;
+    app.settings_scroll_by(-220.);
+    let scroll = app.settings.scroll;
+    assert!(scroll > 0.);
+    search(&mut app, "代码块");
+    search(&mut app, "不存在的设置");
+    click_part(&mut app, SettingsPart::SearchClear);
+    assert_eq!(
+        (app.settings.selected, app.settings.scroll),
+        (origin, scroll)
+    );
+    search(&mut app, Setting::MarkdownShortcuts.label());
+    press(&mut app, NamedKey::Enter);
+    let target = app.settings.scroll;
+    assert!(target > 0.);
+    search(&mut app, "代码块");
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Escape);
+    assert_eq!(
+        (app.settings.selected, app.settings.scroll),
+        (Setting::MarkdownShortcuts, target)
+    );
+    assert!(!app.settings_searching() && app.settings.open);
+}
+
+#[cfg(feature = "resource-extensions")]
+#[test]
+fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    for query in ["插件", "扩展目录", "重新加载"] {
+        search(&mut app, query);
+        let (rows, _) = listed(&app);
+        assert!(rows.contains(&Setting::ExperimentalExtensions));
+        assert!(!rows.contains(&Setting::ExtensionsDirectory));
+        assert!(!rows.contains(&Setting::ExtensionsReload));
+    }
+    search(&mut app, "扩展目录");
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.settings.selected, Setting::ExperimentalExtensions);
+    assert!(!app.extensions_enabled());
+    press(&mut app, NamedKey::Tab);
+    assert_ne!(app.settings_layout().page, SettingsPage::Extensions);
+    app.config.experimental_extensions = Some(true);
+    search(&mut app, "扩展目录");
+    assert_eq!(app.settings.selected, Setting::ExtensionsDirectory);
+    assert!(!listed(&app).0.contains(&Setting::ExperimentalExtensions));
+    search(&mut app, "插件");
+    let enabled = app.extensions_enabled();
+    assert_ne!(
+        Setting::ExperimentalExtensions.description(enabled),
+        Setting::ExperimentalExtensions.description(false)
+    );
+    shoot(&mut app, "search-extensions-on");
+    search(&mut app, "扩展目录");
+    press(&mut app, NamedKey::Enter);
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.settings.selected, Setting::ExtensionsReload);
+}
+
+#[test]
+fn search_keeps_unsaved_theme_edits_and_restores_the_detail_page() {
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+
+    let mut app = blank_app(false);
+    app.settings.test_theme_tools = true;
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_theme_studio();
+    app.theme_studio_set_tab(ThemeStudioTab::Colors);
+    app.theme_studio_start_field(ThemeStudioField::PaletteAccent);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#752632")
+    });
+    app.theme_studio_commit_field();
+    app.settings_scroll_by(-120.);
+    let scroll = app.settings.scroll;
+    click_part(&mut app, SettingsPart::SearchField);
+    assert!(app.settings.theme_studio().is_some());
+    press(&mut app, NamedKey::Escape);
+    assert!(app.settings.open && app.settings.theme_studio().is_some());
+    for clear in [true, false] {
+        search(&mut app, "代码块");
+        assert!(app.settings.theme_studio().is_none());
+        press(&mut app, NamedKey::ArrowDown);
+        press(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.settings.selected, Setting::MarkdownCodeWordWrap);
+        if clear {
+            click_part(&mut app, SettingsPart::SearchClear);
+        } else {
+            press(&mut app, NamedKey::Escape);
+        }
+        let studio = app.settings.theme_studio().unwrap();
+        assert_eq!(studio.draft.accent, "#752632");
+        assert_eq!(studio.tab, ThemeStudioTab::Colors);
+        assert_eq!(app.settings.scroll, scroll);
+        assert_eq!(app.focus, Focus::Settings);
+    }
+    search(&mut app, "代码块");
+    press(&mut app, NamedKey::Enter);
+    assert!(app.settings.subpage.is_none() && app.theme_preview.is_none());
+    assert_eq!(app.settings.selected, Setting::MarkdownCodeLineNumbers);
+}
+
+#[test]
+fn result_buttons_show_their_detail_page_and_release_keyboard_on_return() {
+    let mut app = blank_app(false);
+    app.settings.test_theme_tools = true;
+    app.open_settings();
+    for entry in [
+        Setting::BodyFont,
+        Setting::ThemeStudio,
+        Setting::ExportPresetsManager,
+    ] {
+        app.settings_show_page(SettingsPage::Workspaces);
+        search(&mut app, entry.label());
+        click_part(&mut app, SettingsPart::Action(entry));
+        let layout = app.settings_layout();
+        assert!(
+            !layout.searching && layout.subpage_back.is_some(),
+            "{entry:?}"
+        );
+        assert_eq!(Some(layout.page), entry.page());
+        let scroll = app.settings.scroll;
+        search(&mut app, "代码块");
+        click_part(&mut app, SettingsPart::SearchClear);
+        assert!(app.settings_layout().subpage_back.is_some());
+        assert_eq!(app.settings.scroll, scroll);
+        press(&mut app, NamedKey::Escape);
+        assert_eq!(app.settings.selected, entry);
+        assert!(app.settings.subpage.is_none());
+        search(&mut app, "代码块");
+        press(&mut app, NamedKey::ArrowDown);
+        press(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.settings.selected, Setting::MarkdownCodeWordWrap);
+    }
+}
+
+#[test]
+fn normal_settings_never_offer_theme_editing_from_search_or_navigation() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.config.ui_developer_mode = Some(!cfg!(feature = "experimental-modules"));
+    for preview in [false, true] {
+        if preview {
+            app.theme_preview = Some(app.active_theme.clone());
+        }
+        let modules = app.settings_modules();
+        assert!(!Setting::all(modules).contains(&Setting::ThemeStudio));
+        assert!(
+            !Setting::found(Setting::ThemeStudio.label(), modules).contains(&Setting::ThemeStudio)
+        );
+        assert!(app.settings_layout().row(Setting::ThemeStudio).is_none());
+        assert!(app.settings_button_spec(Setting::ThemeStudio).is_none());
+        assert!(
+            modules
+                .theme_colorways
+                .iter()
+                .flatten()
+                .all(|strip| !strip.customize)
+        );
+        app.settings_open_menu(Setting::ThemeStudio);
+        assert!(app.settings.theme_studio().is_none());
+    }
+}

@@ -152,7 +152,14 @@ fn draw_panel(
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
         Scene::Toolbar => document::selection(app, frame, card, &moment),
         Scene::Task => document::tasks(app, frame, card, &moment),
-        Scene::Markdown(page) => document::markdown(app, frame, card, page, &moment),
+        Scene::Markdown(page) => {
+            let scale = page.fit_scale(card.h, app.fonts.ui);
+            frame.within_scaled(card, scale, |frame, area| {
+                // 保持示例排版时的列宽，缩小时让整列在浮层内居中。
+                let centered = area.inset((area.w - card.w) / 2.0, 0.0);
+                document::markdown(app, frame, centered, page, &moment);
+            });
+        }
         Scene::Focus { paragraph } => {
             draw_prose(app, frame, card, &moment, false, Some(*paragraph))
         }

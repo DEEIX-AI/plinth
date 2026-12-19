@@ -220,8 +220,7 @@ impl App {
         if !setting.opens_font_subpage() {
             return;
         }
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
+        self.prepare_settings_subpage(setting);
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let subpage = super::ActiveSubpage::Font(Box::new(FontSubpageState::new(

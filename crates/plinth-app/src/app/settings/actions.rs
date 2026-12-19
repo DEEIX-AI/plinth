@@ -26,7 +26,9 @@ impl App {
             Setting::ThemesDirectory => normal(t!("settings-themes-open"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => normal(t!("settings-install-theme"), true),
-            Setting::ThemeStudio => normal(t!("settings-theme-studio-btn"), true),
+            Setting::ThemeStudio if self.theme_tools_enabled() => {
+                normal(t!("settings-theme-studio-btn"), true)
+            }
             Setting::Updates => {
                 if !self.updates_supported() {
                     return None;
@@ -165,8 +167,10 @@ impl App {
                 return;
             }
             Setting::ThemeStudio => {
-                self.settings.selected = setting;
-                self.open_theme_studio();
+                if self.theme_tools_enabled() {
+                    self.settings.selected = setting;
+                    self.open_theme_studio();
+                }
                 return;
             }
             Setting::CopyDiagnostics => {

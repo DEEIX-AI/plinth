@@ -27,6 +27,13 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         self.reset_plugin_runs();
         if !self.extensions_enabled() {
+            if matches!(
+                self.settings.selected,
+                Setting::ExtensionsDirectory | Setting::ExtensionsReload
+            ) {
+                self.settings.selected = Setting::ExperimentalExtensions;
+                self.settings.scroll = 0.0;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             self.reset_catalog();
             self.extensions.deactivate();

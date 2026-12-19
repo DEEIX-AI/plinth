@@ -197,6 +197,21 @@ impl<'a> Frame<'a> {
         result
     }
 
+    /// 在 `area` 中按 `factor` 绘制，将同一块物理区域换算成缩放后的逻辑坐标交给调用方。
+    /// 字形与矢量直接以目标分辨率栅格化，外层裁剪不变。
+    pub fn within_scaled(&mut self, area: Rect, factor: f32, paint: impl FnOnce(&mut Self, Rect)) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let logical = |r: Rect| Rect::new(r.x / factor, r.y / factor, r.w / factor, r.h / factor);
+        let (scale, bounds, limit) = (self.scale, self.bounds, self.limit);
+        self.scale *= factor;
+        self.bounds = logical(bounds);
+        self.limit = logical(limit.intersect(area));
+        paint(self, logical(area));
+        (self.scale, self.bounds, self.limit) = (scale, bounds, limit);
+    }
+
     /// 返回 `clip` 受当前裁剪框与绘制脏区约束后的物理像素裁剪范围；若基线明显落在脏区上下之外则
     /// 返回空矩形，便于整行直接跳过字形查找与整形。
     #[inline]

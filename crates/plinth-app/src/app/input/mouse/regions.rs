@@ -363,18 +363,13 @@ impl App {
                 self.reset_blink();
             }
             Some(SettingsPart::SearchField) => {
-                self.settings_leave_field();
-                self.set_recording(false);
-                self.focus = Focus::SettingsSearch;
+                self.focus_settings_search();
                 self.click_field(x, y);
             }
             Some(SettingsPart::SearchClear) => {
                 self.settings_leave_field();
                 self.set_recording(false);
-                self.settings.search.set_text("");
-                self.settings_search_changed();
-                self.focus = Focus::SettingsSearch;
-                self.reset_blink();
+                self.cancel_settings_search();
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),

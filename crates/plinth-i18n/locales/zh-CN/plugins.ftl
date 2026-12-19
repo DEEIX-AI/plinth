@@ -275,7 +275,7 @@ plugin-removed = 已移除 { $id }，本机备份已保留
 plugin-awaits-grant = 已安装 { $id }，请在启用时审阅权限
 plugin-installed = 已安装 { $id }
 plugin-removed-note = 已移除 · 可从本机备份重新安装
-plugin-off-detail = 启用后可以安装扩展，管理本机已有的扩展。
+plugin-off-detail = 启用后可打开扩展目录、安装或重新加载扩展。
 plugin-install-language = 添加 { $name }（预览）
 plugin-preview-language = { $name }（预览）
 

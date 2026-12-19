@@ -294,3 +294,116 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         }
     }
 }
+
+#[test]
+fn export_preset_navigation_stays_in_the_detail_page_and_returns_to_its_button() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::ImportExport));
+    app.settings_scroll_by(-24.);
+    let scroll = app.settings.scroll;
+    for key in [NamedKey::Tab, NamedKey::ArrowDown] {
+        click_part(
+            &mut app,
+            SettingsPart::Action(Setting::ExportPresetsManager),
+        );
+        assert_eq!(app.settings.selected, Setting::ExportSubpagePreset);
+        press(&mut app, key);
+        assert_eq!(app.settings.selected, Setting::ExportSubpageName);
+        for _ in 0..15 {
+            press(&mut app, key);
+            assert_ne!(app.settings.selected, Setting::ExportSubpageDelete);
+            assert!(app.settings_layout().row(app.settings.selected).is_some());
+        }
+        assert_eq!(
+            app.settings.selected,
+            Setting::ExportSubpageMarkdownWikilinks
+        );
+        press(&mut app, NamedKey::Escape);
+        assert_eq!(app.settings.selected, Setting::ExportPresetsManager);
+        assert_eq!(app.settings.scroll, scroll);
+    }
+}
+
+#[test]
+fn automatic_updates_are_hidden_only_when_updates_are_unsupported() {
+    use crate::plinth::UpdateState;
+    let mut app = blank_app(false);
+    app.open_settings();
+    for (state, available) in [
+        (UpdateState::Off, false),
+        (UpdateState::Checking, true),
+        (UpdateState::Idle, true),
+    ] {
+        *app.link.shared.update_state.borrow_mut() = state;
+        let layout = app.settings_layout();
+        assert!(layout.row(Setting::Updates).is_some());
+        assert_eq!(layout.row(Setting::CheckUpdates).is_some(), available);
+        assert_eq!(
+            Setting::found(Setting::CheckUpdates.label(), app.settings_modules())
+                .contains(&Setting::CheckUpdates),
+            available
+        );
+    }
+}
+
+#[test]
+fn compact_settings_reserve_medium_titles_and_stack_wide_segments_with_their_hits() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(620., 410., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Markdown));
+    let setting = Setting::MarkdownFrontMatterView;
+    let layout = app.settings_layout();
+    app.settings.scroll = (layout.row(setting).unwrap().row.y - layout.body.y - 80.).max(0.);
+    // 模拟翻译后更宽的中等字重标题，不更改其他测试线程使用的全局语言。
+    let layout = app.settings_layout_with(&mut |style, size, text| {
+        if text == setting.label() && style.weight == Some(500) {
+            250.
+        } else {
+            app.frame.renderer.as_ref().unwrap().measure_faux(
+                plinth_render::FontKind::Ui,
+                style,
+                size,
+                text,
+            )
+        }
+    });
+    let row = layout.row(setting).unwrap();
+    assert!(row.preview.unwrap().x >= row.text.x + 250.);
+    assert!(row.control.y >= row.text.bottom());
+    assert!(row.control.bottom() <= row.row.bottom());
+    let (_, segments) = layout.segments.iter().find(|(s, _)| *s == setting).unwrap();
+    for (index, rect) in segments.iter().enumerate() {
+        assert_eq!(
+            layout.part_at(rect.x + rect.w / 2., rect.y + rect.h / 2.),
+            Some(SettingsPart::Segment(setting, index))
+        );
+    }
+}
+
+#[test]
+fn deleting_a_preset_leaves_the_next_tab_at_pdf_settings() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::ImportExport));
+    app.open_export_subpage();
+    for _ in 0..3 {
+        press(&mut app, NamedKey::Tab);
+    }
+    assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
+    press(&mut app, NamedKey::Enter);
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.settings.selected, Setting::ExportSubpageDelete);
+    press(&mut app, NamedKey::Enter);
+    assert!(!app.export_subpage_can_delete());
+    assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.settings.selected, Setting::ExportSubpagePdfPageSize);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    press(&mut app, NamedKey::Tab);
+    assert_eq!(app.settings.selected, Setting::ExportSubpageDuplicate);
+}

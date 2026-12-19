@@ -1,22 +1,7 @@
 //! 写作预览应只操作示例，所有输入路径共用布局和焦点状态。
 
 use super::*;
-use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
-
-fn press(app: &mut App, key: NamedKey) {
-    app.on_key_press(
-        &crate::app::input::keyboard::KeyPress {
-            state: winit::event::ElementState::Pressed,
-            logical_key: Key::Named(key),
-            physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-            location: KeyLocation::Standard,
-            text: None,
-            repeat: false,
-        },
-        "",
-        None,
-    );
-}
+use winit::keyboard::{ModifiersState, NamedKey};
 
 fn show(app: &mut App, setting: Setting) {
     let layout = app.settings_layout();
@@ -862,4 +847,93 @@ fn writing_preview_flips_in_a_short_window_and_preserves_keyboard_order() {
     press(&mut app, NamedKey::ArrowRight);
     assert!(app.settings.preview_focus);
     assert_eq!(app.config, config);
+}
+
+#[test]
+fn compact_window_keeps_preview_triggers_clear_and_clickable() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(620., 410., SCALE);
+    app.relayout();
+    app.open_settings();
+    for setting in [
+        Setting::MarkdownFrontMatterView,
+        Setting::FilesExclude,
+        Setting::MarkdownTableHorizontalScroll,
+        Setting::Outline,
+    ] {
+        app.settings_show_page(setting.page().unwrap());
+        let layout = app.settings_layout();
+        let scroll =
+            (app.settings.scroll + layout.row(setting).unwrap().row.y - layout.body.y - 160.)
+                .clamp(0., layout.max_scroll());
+        app.settings.scroll = scroll;
+        let layout = app.settings_layout();
+        let trigger = layout.row(setting).unwrap().preview.unwrap();
+        let point = (trigger.x + trigger.w / 2., trigger.y + trigger.h / 2.);
+        app.on_mouse_move(point.0, point.1);
+        let panel = layout.preview(setting).unwrap();
+        assert!(app.settings.preview.is_some());
+        assert_eq!(panel.intersect(layout.body), panel);
+        for part in [trigger, layout.row(setting).unwrap().control] {
+            let overlap = panel.intersect(part);
+            assert!(overlap.w == 0. || overlap.h == 0., "{setting:?} {part:?}");
+        }
+        assert_eq!(
+            app.settings_part_at(point.0, point.1),
+            Some(SettingsPart::Preview(setting))
+        );
+        press(&mut app, NamedKey::Escape);
+        assert!(app.settings.preview.is_none());
+        assert_eq!(app.settings.scroll, scroll);
+    }
+}
+
+#[test]
+fn centered_markdown_samples_fit_the_short_window_in_full() {
+    use crate::app::settings::preview::Scene;
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(620., 410., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Markdown));
+    for setting in [
+        Setting::MarkdownFrontMatterView,
+        Setting::MarkdownTableHorizontalScroll,
+    ] {
+        let layout = app.settings_layout();
+        let row = layout.row(setting).unwrap().row;
+        app.settings.scroll =
+            (app.settings.scroll + row.y - layout.body.y - (layout.body.h - row.h) / 2.)
+                .clamp(0., layout.max_scroll());
+        let layout = app.settings_layout();
+        let panel = layout.preview(setting).unwrap();
+        let row = layout.row(setting).unwrap();
+        for part in [row.control, row.preview.unwrap()] {
+            let overlap = part.intersect(panel);
+            assert!(overlap.w == 0. || overlap.h == 0.);
+        }
+        click_part(&mut app, SettingsPart::Preview(setting));
+        let preview = app.settings.preview.as_mut().unwrap();
+        preview.fixed_ms = Some(2350);
+        preview.transition = None;
+        shoot(&mut app, &format!("centered-{setting:?}"));
+        let Scene::Markdown(page) = &app.settings.preview.as_ref().unwrap().scene else {
+            panic!("expected a Markdown example");
+        };
+        let sheet = page.layout.as_ref().unwrap();
+        let scale = page.fit_scale(panel.h, app.fonts.ui);
+        assert!(scale > 0. && scale <= 1.);
+        assert!((sheet.height() + 20.) * scale <= panel.h + 0.01);
+        assert_eq!(page.fit_scale(240., app.fonts.ui), 1.);
+        press(&mut app, NamedKey::Escape);
+    }
 }
