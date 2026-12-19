@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::app::preview::images::Raster;
+use plinth_preview::links::wiki_embed_name;
 
 /// 整图的显示尺寸，或大图本次需要绘制的区域（左、上、宽、高，物理像素）。
 #[derive(Clone, Copy)]
@@ -982,11 +983,11 @@ impl App {
         let mut notes = HashMap::new();
         if urls
             .iter()
-            .any(|(url, wiki)| *wiki && note_name(url).is_some())
+            .any(|(url, wiki)| *wiki && wiki_embed_name(url).is_some())
         {
             self.ensure_note_links();
             urls.retain(|(url, wiki)| {
-                if *wiki && let Some(name) = note_name(url) {
+                if *wiki && let Some(name) = wiki_embed_name(url) {
                     notes
                         .entry(url.clone())
                         .or_insert_with(|| self.note_embed(name));
@@ -1212,18 +1213,6 @@ impl App {
         }
         (version, loaded)
     }
-}
-
-fn note_name(url: &str) -> Option<&str> {
-    use crate::app::workspace::note_links::{Wiki, wiki_target};
-    let Wiki::Note(name, _) = wiki_target(url) else {
-        return None;
-    };
-    let path = Path::new(name);
-    (!name.contains([':', '?'])
-        && !path.is_absolute()
-        && (path.extension().is_none() || markdown::is_markdown(path)))
-    .then_some(name)
 }
 
 /// 先沿用文档相对路径。只有含目录的 Wiki 才允许在当前工作区根下精确再试一次。

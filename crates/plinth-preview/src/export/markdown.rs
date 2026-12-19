@@ -1,13 +1,16 @@
 //! 洁净标准 Markdown 打包导出器：支持 Front Matter 保留/剥离、`[[WikiLink]]` 转换与本地资源打包。
 
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use plinth_core::percent::encode_link_path;
 
 use super::{MAX_EXPORT_ASSET_BYTES, resolve_local_asset};
+use crate::links::{
+    WikiNames, WikiResult, normalize_path, path_to_posix, relative_path, wiki_path, with_md_ext,
+};
 use crate::markdown::properties::{self, Header};
-use crate::relocate::{WikiNames, WikiResult};
+use crate::note_links::ReferenceKind;
 
 /// 洁净标准 Markdown 导出选项。
 #[derive(Debug, Clone)]
@@ -51,7 +54,6 @@ struct WorkspaceWikiIndex {
     source_dir: PathBuf,
     link_base_dir: PathBuf,
     names: WikiNames,
-    notes: HashSet<PathBuf>,
 }
 
 impl WorkspaceWikiIndex {
@@ -93,7 +95,7 @@ impl WorkspaceWikiIndex {
                     {
                         stack.push(canon);
                     }
-                } else if meta.is_file() && is_markdown_note(&path) {
+                } else if meta.is_file() && crate::markdown::is_markdown(&path) {
                     let canon = super::canonicalize_local(&path).unwrap_or(path);
                     if canon.starts_with(&root_canon) && notes.insert(canon.clone()) {
                         names.insert(&canon);
@@ -106,43 +108,28 @@ impl WorkspaceWikiIndex {
             source_dir: src_canon,
             link_base_dir,
             names,
-            notes,
         })
     }
 
     fn resolve_relative(&self, note: &str) -> Option<String> {
         let normalized_input = note.replace('\\', "/");
-        if normalized_input.starts_with('/') || Path::new(&normalized_input).is_absolute() {
-            return None;
-        }
-        let target = if normalized_input.contains('/') {
-            let base = if normalized_input.starts_with("./") || normalized_input.starts_with("../")
-            {
-                &self.source_dir
-            } else {
-                &self.root
-            };
-            let joined = normalize_lexical(&base.join(&normalized_input))?;
-            if !joined.starts_with(&self.root) {
-                return None;
-            }
-            if self.notes.contains(&joined) {
-                joined
-            } else {
-                let with_md = append_md_extension(&joined);
-                if self.notes.contains(&with_md) {
-                    with_md
-                } else if has_file_extension(&joined) {
-                    joined
+        let target = match self.names.resolve_reference(
+            &self.root,
+            &self.source_dir,
+            &normalized_input,
+            ReferenceKind::Link,
+        ) {
+            WikiResult::Found(path) => path.to_path_buf(),
+            // 导出保留缺失的显式路径，未带后缀时按原有规则补 .md。
+            WikiResult::Missing => {
+                let path = wiki_path(&self.root, &self.source_dir, &normalized_input)?;
+                if has_file_extension(&path) {
+                    path
                 } else {
-                    with_md
+                    with_md_ext(&path)
                 }
             }
-        } else {
-            match self.names.resolve(&self.source_dir, &normalized_input) {
-                WikiResult::Found(found) => found.to_path_buf(),
-                WikiResult::Ambiguous(_) | WikiResult::Missing => return None,
-            }
+            WikiResult::Ambiguous(_) => return None,
         };
         let rel = relative_path(&self.link_base_dir, &target);
         let rel_str = path_to_posix(&rel);
@@ -535,7 +522,7 @@ fn canonicalize_existing_or_parent(dir: &Path) -> Option<PathBuf> {
             for part in suffix.into_iter().rev() {
                 full.push(part);
             }
-            return normalize_lexical(&full);
+            return normalize_path(&full);
         }
         let name = cur.file_name()?;
         suffix.push(name.to_os_string());
@@ -543,67 +530,8 @@ fn canonicalize_existing_or_parent(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-fn is_markdown_note(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        e.eq_ignore_ascii_case("md")
-            || e.eq_ignore_ascii_case("markdown")
-            || e.eq_ignore_ascii_case("mdown")
-            || e.eq_ignore_ascii_case("mkd")
-            || e.eq_ignore_ascii_case("mkdn")
-    })
-}
-
 fn has_file_extension(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.contains('.'))
-}
-
-fn append_md_extension(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".md");
-    PathBuf::from(os)
-}
-
-fn normalize_lexical(path: &Path) -> Option<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir if !normalized.pop() => return None,
-            Component::ParentDir => {}
-            part => normalized.push(part.as_os_str()),
-        }
-    }
-    Some(normalized)
-}
-
-fn relative_path(from_dir: &Path, to_path: &Path) -> PathBuf {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_path.components().collect();
-    let common = from_parts
-        .iter()
-        .zip(&to_parts)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut out = PathBuf::new();
-    for _ in common..from_parts.len() {
-        out.push("..");
-    }
-    for part in &to_parts[common..] {
-        out.push(part.as_os_str());
-    }
-    out
-}
-
-fn path_to_posix(path: &Path) -> String {
-    path.components()
-        .filter_map(|c| match c {
-            Component::CurDir => None,
-            Component::ParentDir => Some("..".to_owned()),
-            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }

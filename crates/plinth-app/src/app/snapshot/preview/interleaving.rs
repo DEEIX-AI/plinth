@@ -583,6 +583,54 @@ fn wiki_root_images_use_exact_directories_after_document_relative_paths() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn indexed_note_preview(path: &std::path::Path) -> App {
+    let mut app = app_with(path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    for _ in 0..200 {
+        app.poll_note_links();
+        if app.note_links.index.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle(&mut app);
+    assert!(app.note_links.index.is_some());
+    app
+}
+
+#[test]
+fn wiki_relocation_opens_the_moved_note_from_its_rewritten_embed() {
+    use crate::app::workspace::relocate::{disk_note, plan_links};
+    use plinth_typeset::NOTE_EMBED_OPEN;
+    let dir = plinth_editor::canonical_path(&sample_folder("md-relocated-embed"));
+    std::fs::create_dir(dir.join("A")).unwrap();
+    let source = dir.join("Home.md");
+    let from = dir.join("Draft.md");
+    let to = dir.join("A/Plan.v2.md");
+    std::fs::write(&source, "![[Draft#章节|计划]]\n").unwrap();
+    std::fs::write(&from, "# 章节").unwrap();
+    std::fs::write(dir.join("Plan.v2.md"), "# Other").unwrap();
+    std::fs::rename(&from, &to).unwrap();
+    let edits = plan_links(&dir, &from, &to, false, disk_note);
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].path, source);
+    std::fs::write(&source, &edits[0].next_text).unwrap();
+    let mut app = indexed_note_preview(&source);
+    let card = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url)| url.strip_prefix(NOTE_EMBED_OPEN) == Some("A/Plan.v2.md#章节"))
+        .expect("rewritten reference should still render as a note card")
+        .0;
+    super::click(&mut app, center(card));
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&to));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
     use plinth_typeset::NOTE_EMBED_OPEN;
@@ -596,18 +644,7 @@ fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
     let src = "[[目标]] 与 [标准链接](资料/目标.md)\n\n![[目标]]\n\n句中 ![[资料/目标.md#章节|别名]] 继续。\n\n![[同名]]\n\n![[不存在]]\n";
     let path = dir.join("首页.md");
     std::fs::write(&path, src).unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    app.set_preview_mode(PreviewMode::Preview);
-    settle(&mut app);
-    for _ in 0..200 {
-        app.poll_note_links();
-        if app.note_links.index.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    settle(&mut app);
+    let mut app = indexed_note_preview(&path);
     let links = &app.hits.markdown_links;
     let embeds = links
         .iter()

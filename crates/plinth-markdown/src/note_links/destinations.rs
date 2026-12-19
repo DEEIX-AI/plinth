@@ -218,11 +218,25 @@ fn collect(text: &str, scope: RewriteScope, mut observe: impl FnMut(&str)) -> Ve
                     }
                     LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => {}
                     LinkType::WikiLink { .. } => {
+                        // 只替换源码里的名称，不从解析后的目标长度推算字节范围。
+                        let prefix = match r.kind {
+                            ReferenceKind::Link => "[[",
+                            ReferenceKind::Image => "![[",
+                        };
+                        let Some(inner) = text[span.clone()]
+                            .strip_prefix(prefix)
+                            .and_then(|s| s.strip_suffix("]]"))
+                        else {
+                            continue;
+                        };
+                        let name = inner.split(['#', '|']).next().unwrap_or_default();
+                        let start =
+                            span.start + prefix.len() + name.len() - name.trim_start().len();
                         out.push(Destination {
                             kind: r.kind,
                             syntax: DestinationSyntax::Wiki,
                             target: r.target,
-                            path: span.clone(),
+                            path: start..start + name.trim().len(),
                             source: span,
                         });
                         continue;

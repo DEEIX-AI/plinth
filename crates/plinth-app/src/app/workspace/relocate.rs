@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
+use plinth_preview::markdown::is_markdown;
 use plinth_preview::relocate::Relocation;
 
 use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
@@ -137,19 +138,23 @@ pub(crate) fn plan_links(
     dir_move: bool,
     mut read: impl FnMut(&Path) -> Option<LoadedNote>,
 ) -> Vec<LinkRewriteFile> {
-    let moving_markdown = !dir_move && is_markdown_file(to);
+    let moving_markdown = !dir_move && is_markdown(to);
     let paths = collect_markdown_notes(root);
     let mut relocation = Relocation::new(root, from, to, moving_markdown);
     for path in &paths {
         relocation.add_note(path);
     }
     let mut edits = Vec::new();
+    // 所有预览可见的笔记名参与消歧。正文扫描和写回仍限于工作区约定的两种后缀。
     for path in paths {
+        if !is_rewrite_source(&path) {
+            continue;
+        }
         let Some(note) = read(&path) else { continue };
-        let dest = if path == from { to } else { &path };
-        if let Some((next_text, replacements)) = relocation.rewrite(&note.text, dest) {
+        let dest = relocation.destination(&path);
+        if let Some((next_text, replacements)) = relocation.rewrite(&note.text, &dest) {
             edits.push(LinkRewriteFile {
-                path: dest.to_owned(),
+                path: dest,
                 original: note.revision,
                 original_text: note.text,
                 encoding: note.encoding,
@@ -194,7 +199,7 @@ fn collect_markdown_notes(root: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             if entry.kind == plinth_backend::fs::Kind::Dir {
                 stack.push(path);
-            } else if entry.kind == plinth_backend::fs::Kind::File && is_markdown_file(&path) {
+            } else if entry.kind == plinth_backend::fs::Kind::File && is_markdown(&path) {
                 notes.push(path);
             }
         }
@@ -203,7 +208,7 @@ fn collect_markdown_notes(root: &Path) -> Vec<PathBuf> {
     notes
 }
 
-fn is_markdown_file(path: &Path) -> bool {
+fn is_rewrite_source(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))

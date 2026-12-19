@@ -252,15 +252,16 @@ fn move_disambiguates_old_and_new_wiki_names() {
     }
     fs::write(
         root.join("A/link.md"),
-        "[[Old]] ![[Old.md#s|alias]] [[New]]",
+        "[[Old]] ![[Old.md#s|alias]] [[New]] ![[A/Old.md#s|alias]]",
     )
     .unwrap();
     fs::write(root.join("B/link.md"), "[[Old|B]] [[Old.md]]").unwrap();
     fs::write(root.join("root.md"), "[[Old]] [[A/Old]]").unwrap();
     run(root, &["mv", "A/Old.md", "C/New.md"], true);
+    // 普通链接就近绑定。嵌入的短名在移动前已有歧义，只有写明路径的那处跟随移动。
     assert_eq!(
         fs::read_to_string(root.join("A/link.md")).unwrap(),
-        "[[C/New]] ![[C/New.md#s|alias]] [[New]]"
+        "[[C/New]] ![[Old.md#s|alias]] [[New]] ![[C/New.md#s|alias]]"
     );
     assert_eq!(
         fs::read_to_string(root.join("B/link.md")).unwrap(),
