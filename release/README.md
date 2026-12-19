@@ -129,6 +129,12 @@ Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCl
 
 Follow the [upgrade matrix](update-migration.md) for the two signing groups. Preparation checks every required signer against the pinned public keys. Each native job builds with its public configuration, receives only its own update secret at signing time and checks the packaged configuration before staging. The publisher validates both groups before uploading and checks GitHub’s latest release before syncing Beta. Use the normal filenames for manual downloads, Scoop and the website.
 
+### Local Apple signing
+
+For Developer ID signing, provide a base64-encoded P12 in `APPLE_CERTIFICATE` or set `APPLE_CERTIFICATE_PATH` locally. The file takes precedence for identity detection, app signing and DMG signing. Keep it outside the build directory. Set `APPLE_CERTIFICATE_PASSWORD` if the P12 needs one. Notarization uses `APPLE_ID` and `APPLE_PASSWORD`.
+
+For local iCloud builds, pass a base64-encoded `APPLE_PROVISIONING_PROFILE` to the `app` phase. Only the outer app receives the profile and iCloud entitlements. Run `node --test release/common/macos-signing.test.mjs` to exercise both paths offline. The tests use stand-ins for the keychain, signing and notarization tools. Verify the final signed DMG separately with `release/macos/verify.sh` and `APPLE_TEAM_ID` set to the expected team.
+
 ### File managers and default apps
 
 Plinth remains available in **Open With**. Users choose the default Markdown app through the operating system. Installing Plinth no longer adds separate file or folder commands to Explorer, Dolphin or Nemo by default.

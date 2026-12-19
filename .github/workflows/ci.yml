@@ -251,6 +251,10 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Test Apple signing with the system Bash
+        if: runner.os == 'macOS'
+        run: node --test release/common/macos-signing.test.mjs
+
       - name: Test Intel Mac platform bindings under Rosetta
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
