@@ -20,14 +20,14 @@ fn credentials_in_addresses_are_hidden() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod http {
+pub(crate) mod http {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
     // 一直监听到客户端结束，记录所有连接。即使客户端提前失败或 panic，也不会卡在 accept。
-    fn serve<T>(
+    pub(crate) fn serve<T>(
         respond: impl Fn(&mut TcpStream) + Send,
         client: impl FnOnce(&str) -> T,
     ) -> (T, usize) {
@@ -150,6 +150,33 @@ mod http {
                 assert_eq!(std::fs::read(&dest).unwrap(), b"secret");
             }
         }
+    }
+
+    #[test]
+    fn download_never_unlinks_an_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("image");
+        std::fs::write(&dest, b"keep").unwrap();
+        let (result, requests) = serve(
+            |_| panic!("destination collision must prevent the request"),
+            |url| fetch_public_to_file_with(url, &dest, 1024, Duration::ZERO, |_, _| Ok(())),
+        );
+        assert_eq!(requests, 0);
+        assert_eq!(result, Err("Remote download timed out".to_owned()));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
+        let (result, requests) = serve(
+            |_| panic!("destination collision must prevent the request"),
+            |url| {
+                fetch_public_to_file_with(url, &dest, 1024, Duration::from_secs(5), |_, _| Ok(()))
+            },
+        );
+        assert_eq!(requests, 0);
+        assert!(
+            result
+                .unwrap_err()
+                .starts_with("Failed to create download file")
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
     }
 
     #[test]

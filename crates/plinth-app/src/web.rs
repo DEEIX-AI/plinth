@@ -298,7 +298,7 @@ const MAX_PUBLIC_REDIRECTS: usize = 5;
 /// 在每跳都做 SSRF 与 DNS 公网校验的前提下，使用 `curl`（禁止自动跟随重定向）将远程资源下载到 `dest`。
 ///
 /// # Errors
-/// 任一跳 URL 非公网 `http(s)`、超过 5 跳重定向、超时、超过体积上限或返回非 2xx 状态时返回错误。
+/// 目标文件已经存在、任一跳 URL 非公网 `http(s)`、超过 5 跳重定向、超时、超过体积上限或返回非 2xx 状态时返回错误。
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fetch_public_to_file(
     url: &str,
@@ -333,8 +333,8 @@ pub(crate) fn fetch_public_bytes(
         .ok_or_else(|| "Unable to resolve private cache directory".to_owned())?;
     plinth_config::files::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("plinth-fetch-{}-{seq}.part", std::process::id()));
-    let result = fetch_public_to_file(url, &tmp, max_bytes, total_timeout)
-        .and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
+    fetch_public_to_file(url, &tmp, max_bytes, total_timeout)?;
+    let result = std::fs::read(&tmp).map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&tmp);
     result
 }
@@ -358,6 +358,17 @@ where
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
+    // 只清理本次独占创建的文件。拒绝目标或提前超时时，同名文件可能属于其他下载。
+    struct PartialDownload<'a>(Option<&'a std::path::Path>);
+
+    impl Drop for PartialDownload<'_> {
+        fn drop(&mut self) {
+            if let Some(path) = self.0 {
+                let _ = plinth_backend::fs::remove_file(path);
+            }
+        }
+    }
+
     let deadline = Instant::now() + total_timeout;
     let max_bytes_arg = max_bytes.to_string();
     let mut current = url.to_owned();
@@ -366,11 +377,9 @@ where
         validate_hop(&current, hop)?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            let _ = std::fs::remove_file(dest);
             return Err("Remote download timed out".to_owned());
         }
         let max_time_arg = remaining.as_secs().max(1).to_string();
-        let _ = std::fs::remove_file(dest);
         // 独占预建 0600 文件，避免跟随预置符号链接并确保临时文件仅属主可读（SI-4）。
         {
             let mut opts = std::fs::OpenOptions::new();
@@ -384,6 +393,7 @@ where
                 .map_err(|e| format!("Failed to create download file: {e}"))?;
         }
 
+        let mut partial = PartialDownload(Some(dest));
         let mut cmd = curl();
         #[cfg(test)]
         if current.starts_with("http://127.0.0.1:") {
@@ -437,7 +447,6 @@ where
                 let _ = child.wait();
                 let _ = stdout_thread.map(std::thread::JoinHandle::join);
                 let _ = stderr_thread.map(std::thread::JoinHandle::join);
-                let _ = std::fs::remove_file(dest);
                 return Err("Remote resource exceeds size limit".to_owned());
             }
             if Instant::now() >= deadline {
@@ -445,7 +454,6 @@ where
                 let _ = child.wait();
                 let _ = stdout_thread.map(std::thread::JoinHandle::join);
                 let _ = stderr_thread.map(std::thread::JoinHandle::join);
-                let _ = std::fs::remove_file(dest);
                 return Err("Remote download timed out".to_owned());
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -459,7 +467,6 @@ where
             .unwrap_or_default();
 
         if !status.success() {
-            let _ = std::fs::remove_file(dest);
             if status.code() == Some(63) {
                 return Err("Remote resource exceeds size limit".to_owned());
             }
@@ -467,7 +474,7 @@ where
             return Err(if stderr.is_empty() {
                 "Remote download failed".to_owned()
             } else {
-                stderr
+                redact(&stderr)
             });
         }
 
@@ -480,7 +487,6 @@ where
         let redirect_url = lines.next().unwrap_or("").trim();
 
         if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-            let _ = std::fs::remove_file(dest);
             if hop == MAX_PUBLIC_REDIRECTS {
                 return Err("Too many redirects".to_owned());
             }
@@ -492,19 +498,17 @@ where
         }
 
         if !(200..=299).contains(&status_code) {
-            let _ = std::fs::remove_file(dest);
             return Err(format!("HTTP error {status_code}"));
         }
 
-        let actual_len = std::fs::metadata(dest).map_or(0, |m| m.len());
+        let actual_len = std::fs::metadata(dest).map_err(|e| e.to_string())?.len();
         if actual_len > max_bytes {
-            let _ = std::fs::remove_file(dest);
             return Err("Remote resource exceeds size limit".to_owned());
         }
+        partial.0 = None;
         return Ok(());
     }
 
-    let _ = std::fs::remove_file(dest);
     Err("Too many redirects".to_owned())
 }
 
@@ -652,3 +656,5 @@ pub(crate) fn post_json(
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tests::http::serve;
