@@ -27,7 +27,7 @@ fn find_target(app: &App, kind: SourceBlockKind) -> SourceTargetHit {
         })
 }
 
-fn hover_and_click_source(app: &mut App, target: &SourceTargetHit) {
+fn hover_and_click_source(app: &mut App, target: &SourceTargetHit) -> plinth_render::Rect {
     app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
     settle_hover(app);
     paint(app);
@@ -40,6 +40,24 @@ fn hover_and_click_source(app: &mut App, target: &SourceTargetHit) {
         .rect;
     super::click(app, center(btn));
     settle(app);
+    btn
+}
+
+fn assert_close_at(app: &App, rect: plinth_render::Rect) {
+    let (x, y) = center(rect);
+    let hit = app
+        .source_button_at(x, y)
+        .expect("original source button must stay clickable");
+    assert_eq!(hit.button, SourceButtonKind::Close);
+    assert_eq!(hit.rect, rect);
+    let lower: Vec<_> = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .filter(|b| b.target.drawer_open && b.rect.y >= hit.target.rect.y)
+        .map(|b| b.button)
+        .collect();
+    assert_eq!(lower, [SourceButtonKind::Copy, SourceButtonKind::Close]);
 }
 
 #[test]
@@ -111,7 +129,7 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
             );
         }
         let target = find_target(&app, kind);
-        hover_and_click_source(&mut app, &target);
+        let source_btn = hover_and_click_source(&mut app, &target);
         assert_eq!(
             app.preview.markdown.source_drawer.as_ref().map(|d| d.kind),
             Some(kind),
@@ -120,8 +138,12 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let drawer_block = laid.block_at(target.block).unwrap();
         let (_, preview_y) = drawer_block.preview_split().unwrap();
-        if matches!(kind, SourceBlockKind::Math | SourceBlockKind::Mermaid) {
+        if matches!(
+            kind,
+            SourceBlockKind::Math | SourceBlockKind::Mermaid | SourceBlockKind::Table
+        ) {
             assert_eq!(preview_y, 0.0);
+            assert_close_at(&app, source_btn);
             let open = app
                 .hits
                 .markdown_source_targets
@@ -137,12 +159,6 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
             );
         } else {
             assert!(preview_y > 0.0);
-            assert!(
-                !app.hits
-                    .markdown_source_buttons
-                    .iter()
-                    .any(|b| b.button == SourceButtonKind::Split)
-            );
         }
         // 抽屉内实时编辑后仍保持展开态并同步更新预览。
         if kind == SourceBlockKind::Math {
@@ -214,10 +230,10 @@ fn source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_pla
 }
 
 #[test]
-fn source_below_preview_scrolls_only_to_the_caret_and_splits_on_request() {
+fn source_below_preview_scrolls_only_to_the_caret_and_closes_from_the_drawer() {
     let prefix = "前文\n\n".repeat(40);
     let source = format!("{prefix}$$\nx+y\n$$\n\n{}", "后文\n\n".repeat(40));
-    let (mut app, dir) = live_doc("md-drawer-split", &source);
+    let (mut app, dir) = live_doc("md-drawer-scroll", &source);
     let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let top = laid.top(laid.block_at_source(prefix.len() + 3).unwrap());
     app.scroll_markdown_to(top - app.preview.markdown.area.h + 55.0);
@@ -236,28 +252,16 @@ fn source_below_preview_scrolls_only_to_the_caret_and_splits_on_request() {
         .unwrap();
     assert!(md.scroll() > before);
     assert!((md.scroll() - (y + h - md.area.h)).abs() <= 1.0);
-    // 把工具栏滚进可见区后手动分栏，源码编辑器应定位到同一个插入点。
-    app.scroll_markdown_to(top - 40.0);
-    settle(&mut app);
-    let split = app
+    let close = app
         .hits
         .markdown_source_buttons
         .iter()
-        .find(|b| b.button == SourceButtonKind::Split)
+        .find(|b| b.button == SourceButtonKind::Close && b.rect.y >= b.target.rect.y)
         .unwrap()
-        .clone();
-    let head = app.editor.active().unwrap().selection.head;
-    super::click(&mut app, center(split.rect));
+        .rect;
+    super::click(&mut app, center(close));
     settle(&mut app);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.preview_mode(), PreviewMode::Split);
-    assert_eq!(doc.selection.head, head);
-    assert!(doc.scroll_line > 0.0 && doc.scroll_line <= doc.text().line_of(head) as f64);
-    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
-    settle(&mut app);
-    assert!(app.markdown_live());
     assert!(app.preview.markdown.source_drawer.is_none());
-    app.run_source_button(split);
     assert!(app.markdown_live());
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
@@ -516,7 +520,15 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
         .rect;
     super::click(&mut app, center(zoom_btn));
     paint(&mut app);
-    assert!(app.preview.markdown.diagram.is_some());
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    let close = view
+        .buttons
+        .iter()
+        .find(|(_, tool)| *tool == crate::app::preview::markdown::DiagramTool::Close)
+        .unwrap()
+        .0;
+    super::click(&mut app, center(close));
+    assert!(app.preview.markdown.diagram.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -691,9 +703,11 @@ fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
             .find(|t| t.kind == SourceBlockKind::Image && &source[t.range.clone()] == syntax)
             .unwrap_or_else(|| panic!("missing source controls for {syntax}"))
             .clone();
-        hover_and_click_source(&mut app, &target);
+        let rect = hover_and_click_source(&mut app, &target);
         assert!(app.caret_in_source_drawer());
-        app.close_source_drawer();
+        assert_close_at(&app, rect);
+        super::click(&mut app, center(rect));
+        assert!(app.preview.markdown.source_drawer.is_none());
         settle(&mut app);
     }
     put_caret(&mut app, "before ", true);
@@ -722,4 +736,57 @@ fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
     );
     assert!(!doc_text(&app).contains("bad.png"));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn same_point_toggles_source_without_opening_the_viewer() {
+    let dir = sample_folder("md-source-same-point");
+    let png = plinth_editor::paste::encode_png(128, 80, &[120; 128 * 80 * 4]).unwrap();
+    std::fs::write(dir.join("photo.png"), png).unwrap();
+    let source = concat!(
+        "起\n\n![左](photo.png) ![右](photo.png)\n\n",
+        "```mermaid\nflowchart LR\nA --> B\n```\n\n",
+        "$$\nx + y\n$$\n\n",
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n尾",
+    );
+    let path = dir.join("TEST.md");
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    for kind in [
+        SourceBlockKind::Image,
+        SourceBlockKind::Mermaid,
+        SourceBlockKind::Math,
+        SourceBlockKind::Table,
+    ] {
+        let target = app
+            .hits
+            .markdown_source_targets
+            .iter()
+            .filter(|t| t.kind == kind && !t.drawer_open)
+            .max_by_key(|t| t.range.start)
+            .unwrap()
+            .clone();
+        let before = app.preview.markdown.scroll();
+        let rect = hover_and_click_source(&mut app, &target);
+        assert_eq!(before, app.preview.markdown.scroll(), "{kind:?}");
+        assert_close_at(&app, rect);
+        if kind.has_preview_zoom() {
+            let zoom = app
+                .hits
+                .markdown_source_buttons
+                .iter()
+                .find(|b| b.button == SourceButtonKind::Zoom)
+                .unwrap();
+            assert!(zoom.rect.right() < rect.x);
+        }
+        super::click(&mut app, center(rect));
+        settle(&mut app);
+        assert!(app.preview.markdown.source_drawer.is_none(), "{kind:?}");
+        assert!(app.preview.markdown.diagram.is_none());
+        assert_eq!(doc_text(&app), source);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

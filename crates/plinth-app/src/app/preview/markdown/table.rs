@@ -69,13 +69,17 @@ impl App {
     ) {
         use crate::app::input::context_menu::{MenuTarget, TableMenuKind};
         use plinth_richtext::overlay::TableControl;
-        let Some((doc_id, revision, readonly)) = self
-            .editor
-            .active()
-            .map(|doc| (doc.id, doc.revision, doc.readonly_reason().is_some()))
+        let Some(version) = self
+            .hits
+            .markdown_version
+            .filter(|_| self.markdown_hits_current())
         else {
             return;
         };
+        let readonly = self
+            .editor
+            .active()
+            .is_none_or(|doc| doc.readonly_reason().is_some());
         let Some(hit) = self
             .hits
             .markdown_tables
@@ -117,8 +121,7 @@ impl App {
         };
         self.open_context_menu(
             MenuTarget::TableHandle {
-                doc: doc_id,
-                revision,
+                version,
                 block,
                 range: hit.range,
                 kind,

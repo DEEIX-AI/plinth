@@ -369,7 +369,7 @@ impl Cx<'_, '_> {
         let baseline = y + pad + b.asc;
         out.items
             .extend(b.items.iter().map(|item| item.moved(dx, baseline, 0)));
-        // 独立数学公式不再放置点击落点 Item::Spot；改由悬停 [</>] 打开顶部源码抽屉。
+        // 独立数学公式不再放置点击落点 Item::Spot；改由悬停 [</>] 打开下方源码抽屉。
         let height = pad * 2.0 + b.asc + b.desc;
         let rel_range = if env.depth == 0 && source == 0 {
             0..u32::MAX

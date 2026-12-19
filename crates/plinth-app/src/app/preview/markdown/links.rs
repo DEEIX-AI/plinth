@@ -135,6 +135,7 @@ impl App {
                     EXPAND,
                     TABLE,
                     TASK,
+                    plinth_typeset::NOTE_EMBED_OPEN,
                     BASE_EMBED_VIEW,
                     BASE_EMBED_CHECK,
                     BASE_EMBED_OPEN,
@@ -289,8 +290,12 @@ impl App {
     }
 
     pub(in crate::app) fn open_markdown_link_target(&mut self, url: &str) {
+        if let Some(target) = url.strip_prefix(plinth_typeset::NOTE_EMBED_OPEN) {
+            self.open_wiki(target, true);
+            return;
+        }
         if let Some(target) = url.strip_prefix(WIKI_TARGET) {
-            self.open_wiki(target);
+            self.open_wiki(target, false);
             return;
         }
         if let Some(anchor) = url.strip_prefix('#') {
@@ -325,6 +330,31 @@ impl App {
         }
     }
 
+    fn embed_target(&self, name: &str) -> Option<WikiResult<'_>> {
+        let path = self.editor.active()?.path.as_deref()?;
+        Some(
+            self.note_links
+                .index
+                .as_ref()?
+                .resolve_embed(self.editor.root()?, path, name),
+        )
+    }
+
+    pub(super) fn note_embed(&self, name: &str) -> plinth_typeset::NoteEmbed {
+        use plinth_typeset::NoteEmbed;
+        match self.embed_target(name) {
+            Some(WikiResult::Found(path)) => NoteEmbed::Found(
+                path.strip_prefix(self.editor.root().unwrap_or(Path::new("")))
+                    .unwrap_or(path)
+                    .to_path_buf(),
+            ),
+            Some(WikiResult::Missing) => NoteEmbed::Missing,
+            Some(WikiResult::Ambiguous(_)) => NoteEmbed::Ambiguous,
+            None if self.editor.root().is_some() => NoteEmbed::Pending,
+            None => NoteEmbed::Missing,
+        }
+    }
+
     fn wiki_note(&self, name: &str) -> Option<WikiResult<'_>> {
         let path = self.editor.active()?.path.as_deref()?;
         let root = self.editor.root()?;
@@ -332,13 +362,18 @@ impl App {
         Some(index.resolve_wiki(root, path, name))
     }
 
-    fn open_wiki(&mut self, target: &str) {
+    fn open_wiki(&mut self, target: &str, embed: bool) {
         match wiki_target(target) {
             Wiki::Heading(heading) => self.jump_to_anchor(&plinth_preview::markdown::slug(heading)),
             Wiki::Note(name, heading) => {
                 let anchor =
                     heading.map(|heading| format!("#{}", plinth_preview::markdown::slug(heading)));
-                match self.wiki_note(name) {
+                let destination = if embed {
+                    self.embed_target(name)
+                } else {
+                    self.wiki_note(name)
+                };
+                match destination {
                     Some(WikiResult::Found(path)) => {
                         let path = path.to_path_buf();
                         self.open_markdown_file(&path, anchor.as_deref().unwrap_or_default());
@@ -347,6 +382,7 @@ impl App {
                         let paths = paths.to_vec();
                         self.choose_wiki_note(&paths, anchor);
                     }
+                    _ if embed => self.flash(t!("preview-markdown-link-file-not-found")),
                     None if self.editor.root().is_some() && self.note_links.index.is_none() => {
                         let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                         if let Some(root) = self.base_query_root(active_path) {

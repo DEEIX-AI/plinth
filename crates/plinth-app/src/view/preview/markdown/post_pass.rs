@@ -117,7 +117,7 @@ pub(super) fn draw_post_overlays(
         area,
         &mut app.hits.markdown_source_targets,
     );
-    let source_controls_plan = source_controls::prepare_source_controls(
+    let hover_outline = source_controls::prepare_source_controls(
         &app.hits.markdown_source_targets,
         live && !app.markdown_hide_syntax(),
         md.image_hover,
@@ -150,7 +150,8 @@ pub(super) fn draw_post_overlays(
     }
     source_controls::paint_source_controls(
         &app.preview.markdown,
-        &source_controls_plan,
+        &app.hits.markdown_source_buttons,
+        hover_outline,
         (area, mouse),
         p,
         frame,

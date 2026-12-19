@@ -69,6 +69,14 @@ impl Index {
         self.incoming.get(path)
     }
 
+    pub(crate) fn resolve_embed(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
+        if name.contains('/') {
+            self.resolve_wiki(root, from, name)
+        } else {
+            self.names.resolve_unique(name)
+        }
+    }
+
     pub(crate) fn resolve_wiki(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
         let path = Path::new(name);
         if path.is_absolute() {
@@ -347,6 +355,8 @@ impl App {
         {
             self.note_links.response = None;
             self.note_links.index = Some(Arc::new(index));
+            // 只有嵌入解析结果发生改变时，预探测才会使旧排版失效。
+            self.preview.markdown.preprobed_key = None;
             self.preview.markdown.links.clear();
             self.request_redraw();
             self.start_note_links();

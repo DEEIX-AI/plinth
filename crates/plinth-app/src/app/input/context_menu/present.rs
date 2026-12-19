@@ -711,16 +711,26 @@ impl App {
                 menu
             }
             MenuTarget::TableHandle {
-                doc,
-                revision,
+                version,
                 block,
                 kind,
                 ..
             } => {
-                let readonly = self.editor.active().is_none_or(|d| {
-                    d.id != *doc || d.revision != *revision || d.readonly_reason().is_some()
-                });
-                table_handle_menu(*kind, self.table_has_custom_widths(*block), readonly)
+                let readonly = !self.markdown_version_matches(Some(*version))
+                    || self
+                        .editor
+                        .active()
+                        .is_none_or(|d| d.readonly_reason().is_some());
+                let mut entries =
+                    table_handle_menu(*kind, self.table_has_custom_widths(*block), readonly);
+                if matches!(kind, TableMenuKind::Table)
+                    && !readonly
+                    && self.markdown_live()
+                    && !self.markdown_hide_syntax()
+                {
+                    entries.insert(0, MenuEntry::Item(MenuCommand::Table("source-table"), true));
+                }
+                entries
             }
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),

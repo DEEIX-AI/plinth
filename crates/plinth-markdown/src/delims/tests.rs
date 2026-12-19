@@ -30,6 +30,11 @@ fn inline_maths(text: &str) -> Vec<String> {
 
 #[test]
 fn bracket_and_paren_delimiters_are_math() {
+    assert_eq!(maths("用 [待定] 标注，继续写。"), [None]);
+    assert_eq!(
+        maths(r"用 \[待定\] 标注，继续写。"),
+        [None, Some("待定".to_owned()), None]
+    );
     assert_eq!(
         maths("\\[\na^2 + b^2 = c^2\n\\]\n"),
         [Some("a^2 + b^2 = c^2".to_owned())]

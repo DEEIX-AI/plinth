@@ -655,7 +655,13 @@ impl Cx<'_, '_> {
         });
     }
 
-    fn fit_embed_text(&mut self, font: FontKind, size: f32, text: &str, max_w: f32) -> String {
+    pub(super) fn fit_embed_text(
+        &mut self,
+        font: FontKind,
+        size: f32,
+        text: &str,
+        max_w: f32,
+    ) -> String {
         if max_w <= 0.0 || text.is_empty() {
             return String::new();
         }

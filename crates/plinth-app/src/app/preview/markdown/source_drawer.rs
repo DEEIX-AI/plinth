@@ -1,7 +1,6 @@
 //! 源码抽屉状态管理与悬停操作（`[</>]` 展开/收起、`[放大预览]`、`[复制]`、`[×]`）。
 
-use plinth_core::Lines;
-use plinth_editor::{DocumentId, PreviewMode};
+use plinth_editor::DocumentId;
 use plinth_render::Rect;
 use plinth_typeset::SourceBlockKind;
 
@@ -35,7 +34,7 @@ impl App {
             .find(|b| {
                 // 指针离开又返回时，上一帧的悬停按钮可能还没被重绘清除。
                 b.rect.contains(x, y)
-                    && (b.target.drawer_open && b.button != SourceButtonKind::Zoom
+                    && (b.target.drawer_open
                         || b.target
                             .image
                             .is_none_or(|img| self.preview.markdown.image_hover == Some(img.rect)))
@@ -137,40 +136,6 @@ impl App {
                     self.open_source_drawer(drawer_range, btn.target.kind, Some(btn.target.range));
                 }
             }
-            SourceButtonKind::Split => {
-                let Some(drawer) = self.preview.markdown.source_drawer.as_ref() else {
-                    return;
-                };
-                if !btn.target.drawer_open
-                    || !drawer.kind.preview_first()
-                    || drawer.kind != btn.target.kind
-                    || drawer.range != btn.target.range
-                {
-                    return;
-                }
-                let Some(doc) = self.editor.active_mut().filter(|doc| doc.id == drawer.doc) else {
-                    return;
-                };
-                let Some(rope) = doc.text().rope() else {
-                    return;
-                };
-                let at = rope.char_to_byte(doc.selection.head);
-                if at < drawer.range.start || at > drawer.range.end {
-                    let start = rope.byte_to_char(drawer.range.start);
-                    doc.collapse_selections();
-                    doc.selection = plinth_core::Selection::point(start);
-                }
-                let line = doc.text().line_of(doc.selection.head);
-                // 保留源码中的插入点。普通关闭会把光标移到相邻段落。
-                self.preview.markdown.source_drawer = None;
-                self.preview.markdown.property_layout_dirty = true;
-                self.preview.markdown.suppress_caret_scroll_once = false;
-                self.focus = Focus::Editor;
-                self.set_preview_mode(PreviewMode::Split);
-                self.scroll_text_to(line.saturating_sub(2) as f32);
-                self.ensure_caret_visible();
-                self.reset_blink();
-            }
             SourceButtonKind::Copy => {
                 let source = btn.target.range.start;
                 let Some(slice) = self
@@ -196,7 +161,17 @@ impl App {
                 }
             }
             SourceButtonKind::Close => {
-                self.close_source_drawer();
+                if self
+                    .preview
+                    .markdown
+                    .source_drawer
+                    .as_ref()
+                    .is_some_and(|drawer| {
+                        drawer.kind == btn.target.kind && drawer.range == btn.target.range
+                    })
+                {
+                    self.close_source_drawer();
+                }
             }
         }
     }
@@ -388,7 +363,6 @@ impl App {
         let label = match button {
             SourceButtonKind::Zoom => plinth_i18n::t!("preview-image-preview"),
             SourceButtonKind::ToggleSource => plinth_i18n::t!("preview-source-show"),
-            SourceButtonKind::Split => plinth_i18n::t!("preview-source-split"),
             SourceButtonKind::Copy => plinth_i18n::t!("preview-source-copy"),
             SourceButtonKind::Close => plinth_i18n::t!("preview-source-hide"),
         };

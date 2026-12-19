@@ -36,12 +36,20 @@ impl WikiNames {
         }
     }
 
-    /// 从引用笔记所在目录解析短名称，距离相同的候选不自动选择。
-    pub fn resolve(&self, source_dir: &Path, name: &str) -> WikiResult<'_> {
+    /// 嵌入需要唯一匹配，避免移动文档后卡片自动指向另一篇同名笔记。
+    pub fn resolve_unique(&self, name: &str) -> WikiResult<'_> {
         match self.0.get(name).map(Vec::as_slice) {
             Some([path]) => WikiResult::Found(path),
-            Some(paths) => nearest_note(source_dir, paths),
+            Some(paths) => WikiResult::Ambiguous(paths),
             None => WikiResult::Missing,
+        }
+    }
+
+    /// 从引用笔记所在目录解析短名称，距离相同的候选不自动选择。
+    pub fn resolve(&self, source_dir: &Path, name: &str) -> WikiResult<'_> {
+        match self.resolve_unique(name) {
+            WikiResult::Ambiguous(paths) => nearest_note(source_dir, paths),
+            result => result,
         }
     }
 }

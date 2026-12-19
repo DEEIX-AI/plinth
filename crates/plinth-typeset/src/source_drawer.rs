@@ -24,9 +24,9 @@ pub enum SourceBlockKind {
 }
 
 impl SourceBlockKind {
-    /// 图形与公式展开时保留原来的预览上沿，把源码放在预览下方。
+    /// 展开时保留预览上沿，在下方编辑源码。
     pub const fn preview_first(self) -> bool {
-        matches!(self, Self::Math | Self::Mermaid | Self::Image)
+        matches!(self, Self::Math | Self::Mermaid | Self::Image | Self::Table)
     }
 
     /// 该类型是否提供「放大预览」按钮（仅 Mermaid 与图片）。
@@ -414,13 +414,7 @@ impl Cx<'_, '_> {
             let source = u32::try_from(rs + byte_off).unwrap_or(0);
             byte_off += raw_line.len() + 1;
             let reserve = if top < pad_y + DRAWER_TOOLS_H {
-                // 分栏按钮宽 26，间隔 5。
                 DRAWER_TOOLS_W
-                    + if drawer.kind.preview_first() {
-                        31.0
-                    } else {
-                        0.0
-                    }
             } else {
                 0.0
             };
@@ -494,7 +488,30 @@ impl Cx<'_, '_> {
             }
             first_baseline = first_baseline.map(|y| y + drawer_rect.y);
         }
-        let preview_rect = (preview_h > 0.0).then(|| Rect::new(0.0, preview_y, width, preview_h));
+        let preview_rect = if drawer.kind == SourceBlockKind::Image {
+            // 同一段可有多幅图，定位到打开源码的那一幅。缺图占位只有 Spot。
+            out.items[first_preview..]
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Image {
+                        rect,
+                        at: Some((_, at)),
+                        ..
+                    }
+                    | Item::Spot { rect, at: (_, at) }
+                        if full
+                            .get(*at as usize..)
+                            .is_some_and(|s| s.starts_with("![") || s.starts_with('<')) =>
+                    {
+                        Some((rect, *at as usize))
+                    }
+                    _ => None,
+                })
+                .min_by_key(|(_, at)| at.abs_diff(caret.unwrap_or(rs)))
+                .map(|(r, _)| *r)
+        } else {
+            (preview_h > 0.0).then(|| Rect::new(0.0, preview_y, width, preview_h))
+        };
 
         // 预览区只做可视化渲染：剥离所有 span / spot / 图片偏移及交互项，避免 truncate(saved_chars) 后产生越界或误命中。
         let drawer_range_u32 = rs as u32..re as u32;
@@ -525,26 +542,24 @@ impl Cx<'_, '_> {
         // 抽屉打开时，光标/复制/查找文本以抽屉源码为准，避免与预览区重复拼接。
         self.text.truncate(saved_text_len);
         self.chars = saved_chars;
-        // Mermaid 抽屉展开时保留预览图的矩形与去围栏源码，供预览继续支持 [放大预览]。
-        let mermaid_preview = (drawer.kind == SourceBlockKind::Mermaid)
-            .then(|| {
-                out.source_targets[saved_targets_len..]
-                    .iter()
-                    .find(|t| t.kind == SourceBlockKind::Mermaid)
-                    .map(|t| (t.rect, Arc::clone(&t.text)))
-            })
-            .flatten();
+        // 按钮锚定原来的预览对象，避免拿整段或含滚动条的外框给表格、公式重新定位。
+        let preview = out.source_targets[saved_targets_len..]
+            .iter()
+            .find(|t| t.kind == drawer.kind);
+        let preview_rect = preview.map(|t| t.rect).or(preview_rect);
+        let text = preview
+            .filter(|t| t.kind == SourceBlockKind::Mermaid)
+            .map(|t| Arc::clone(&t.text))
+            .unwrap_or_else(|| Arc::from(src_display));
         // 丢弃预览区重新生成的所有闭合 SourceTarget，保留本抽屉的唯一展开目标。
         out.source_targets.truncate(saved_targets_len);
         out.source_targets.push(SourceTarget {
             rect: drawer_rect,
-            preview_rect: mermaid_preview.as_ref().map(|(r, _)| *r).or(preview_rect),
+            preview_rect,
             rel_range: drawer_range_u32,
             kind: drawer.kind,
             drawer_open: true,
-            text: mermaid_preview
-                .map(|(_, t)| t)
-                .unwrap_or_else(|| Arc::from(src_display)),
+            text,
         });
 
         if preview_h > 0.0 {

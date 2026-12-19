@@ -624,6 +624,7 @@ impl MenuCommand {
                 "copy-column" => t!("menu-table-copy-column"),
                 "cut-row" => t!("menu-table-cut-row"),
                 "cut-column" => t!("menu-table-cut-column"),
+                "source-table" => t!("preview-source-show"),
                 "copy-table" => t!("menu-table-copy-table"),
                 "select-table" => t!("menu-table-select-table"),
                 "delete-row" => t!("preview-table-delete-row"),
@@ -947,8 +948,7 @@ pub enum MenuTarget {
     Picture(PathBuf),
     /// 实时表格边缘控件弹出的菜单，绑定打开时的文档与版本号。
     TableHandle {
-        doc: DocumentId,
-        revision: u64,
+        version: crate::app::preview::markdown::MarkdownVersion,
         block: usize,
         range: std::ops::Range<usize>,
         kind: TableMenuKind,

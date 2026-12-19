@@ -507,6 +507,34 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         ViewerContent::Mermaid { .. } => panic!("应当打开图片灯箱"),
     };
     let initial_scale = view.scale();
+    use crate::app::preview::markdown::DiagramTool;
+    let button = |tool| view.buttons.iter().find(|(_, t)| *t == tool).unwrap().0;
+    let plus = button(DiagramTool::ZoomIn);
+    let minus = button(DiagramTool::ZoomOut);
+    let fit = button(DiagramTool::Fit);
+    let close = button(DiagramTool::Close);
+    assert!(plus.right() < close.x);
+    super::click(&mut app, ((plus.right() + close.x) / 2., center(close).1));
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    assert!(view.grab.is_none());
+    assert_eq!(view.scale(), initial_scale);
+    super::click(&mut app, center(plus));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale);
+    super::click(&mut app, center(minus));
+    paint(&mut app);
+    assert!((app.preview.markdown.diagram.as_ref().unwrap().scale() - initial_scale).abs() < 0.001);
+    super::click(&mut app, center(fit));
+    paint(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .diagram
+            .as_ref()
+            .unwrap()
+            .zoom
+            .is_none()
+    );
     assert!(app.diagram_view_key(&Key::Character("+".into()), "+", false));
     paint(&mut app);
     assert!(app.preview.markdown.diagram.as_ref().unwrap().scale() > initial_scale);
@@ -536,7 +564,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     super::click(&mut app, backdrop);
     assert!(app.preview.markdown.diagram.is_none());
 
-    // 4. 点击右上角 [</>] 在图片下方打开源码抽屉，右上角显示 [分栏]、[复制] 和 [×]，点击 [×] 关闭。
+    // 4. 点击右上角 [</>] 在图片下方打开源码抽屉，原位变 [×]，下方保留 [复制] 和 [×]。
     app.on_mouse_move(first.rect.x + 12.0, first.rect.y + 12.0);
     settle_hover(&mut app);
     paint(&mut app);
@@ -552,6 +580,11 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     super::click(&mut app, center(src_btn));
     settle(&mut app);
     assert!(app.preview.markdown.source_drawer.is_some());
+    let (x, y) = center(src_btn);
+    assert_eq!(
+        app.source_button_at(x, y).unwrap().button,
+        SourceButtonKind::Close
+    );
     let copy_btn = app
         .hits
         .markdown_source_buttons
@@ -563,7 +596,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         .hits
         .markdown_source_buttons
         .iter()
-        .find(|b| b.button == SourceButtonKind::Close)
+        .find(|b| b.button == SourceButtonKind::Close && b.rect != src_btn)
         .expect("展开抽屉应显示关闭按钮")
         .rect;
     super::click(&mut app, center(copy_btn));

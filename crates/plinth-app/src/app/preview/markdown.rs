@@ -65,9 +65,9 @@ use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
     DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
-    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, ViewerContent,
-    build_thumbnail_from_picture, build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll,
-    thumb_max_scroll,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_GAP,
+    VIEWER_INSET, VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture,
+    build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
@@ -137,8 +137,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) images: images::ImagePool,
     /// 当前文档首次进入排版预览绘制阶段，允许为首屏可见本地图片同步解码避免首帧空白。
     pub(crate) first_paint_pending: bool,
-    /// 已同步预探测过本地图片头的文档键 `(doc, parse_serial, images_version)`。
-    pub(crate) preprobed_key: Option<(Option<DocumentId>, usize, u64)>,
+    /// 已预探测的文档、解析代数、图片版本及所属工作区。
+    pub(crate) preprobed_key: Option<(Option<DocumentId>, usize, u64, Option<PathBuf>)>,
     /// docx、EPUB 读取或转换失败的原因；没有失败时为 `None`。
     pub failed: Option<String>,
     /// EPUB 的目录，在侧栏的大纲中列出；不是 EPUB 或尚未转换完时为 `None`。

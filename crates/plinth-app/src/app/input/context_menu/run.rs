@@ -253,19 +253,39 @@ impl App {
             },
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::TableHandle {
-                doc,
-                revision,
+                version,
                 block,
                 range,
                 kind,
             } => {
                 if let MenuCommand::Table(op) = command
-                    && self
-                        .editor
-                        .active()
-                        .is_some_and(|d| d.id == doc && d.revision == revision)
+                    && self.markdown_version_matches(Some(version))
                 {
-                    if op == "reset-widths" {
+                    if op == "source-table" {
+                        use crate::app::hits::{SourceButtonHit, SourceButtonKind};
+                        if matches!(kind, TableMenuKind::Table)
+                            && self.markdown_live()
+                            && !self.markdown_hide_syntax()
+                            && let Some(target) = self
+                                .hits
+                                .markdown_source_targets
+                                .iter()
+                                .find(|t| {
+                                    t.version == Some(version)
+                                        && t.kind == plinth_typeset::SourceBlockKind::Table
+                                        && !t.drawer_open
+                                        && t.block == block
+                                        && t.range == range
+                                })
+                                .cloned()
+                        {
+                            self.run_source_button(SourceButtonHit {
+                                rect: target.rect,
+                                button: SourceButtonKind::ToggleSource,
+                                target,
+                            });
+                        }
+                    } else if op == "reset-widths" {
                         self.reset_table_col_widths(block);
                     } else {
                         let (row, col) = match kind {

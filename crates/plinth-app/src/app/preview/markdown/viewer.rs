@@ -37,8 +37,10 @@ const WHEEL_ZOOM: f32 = 0.005;
 
 /// 全屏查看工具栏与查看区边缘间距（逻辑像素）。
 pub(crate) const VIEWER_INSET: f32 = 12.0;
+/// 缩放组和关闭按钮之间的间距。
+pub(crate) const VIEWER_GAP: f32 = 6.0;
 /// 右上角与底部信息条留出的四周空白（逻辑像素）。
-pub(crate) const VIEWER_MARGIN: f32 = VIEWER_INSET + 28.0 + 4.0 * 2.0;
+pub(crate) const VIEWER_MARGIN: f32 = VIEWER_INSET + crate::theme::BUTTON + 8.0;
 /// 底部图片信息胶囊的高度（逻辑像素）。
 pub(crate) const FOOTER_H: f32 = 30.0;
 /// 底部缩略图条单个缩略图的边长（逻辑像素）。
@@ -611,6 +613,15 @@ impl App {
                 return false;
             }
             let tool = view.tool_at(x, y);
+            // 两组按钮间的空隙仍属于工具栏，不能穿透到底图触发关闭或拖动。
+            if tool.is_none()
+                && view.buttons.iter().any(|(r, tool)| {
+                    *tool == DiagramTool::Close
+                        && Rect::new(r.x - VIEWER_GAP, r.y, VIEWER_GAP, r.h).contains(x, y)
+                })
+            {
+                return true;
+            }
             let (is_image, on_chrome, outside) = match &view.content {
                 ViewerContent::Image(img) => {
                     let on_chrome = img.strip_rect.contains(x, y) || img.footer_rect.contains(x, y);

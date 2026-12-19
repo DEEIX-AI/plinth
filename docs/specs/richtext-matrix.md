@@ -42,6 +42,17 @@
 
 状态图例：**已测**（核心断言明确覆盖）｜**弱覆盖**（仅零散场景提及，缺边界与组合）｜**缺口**（尚无针对性测试）。
 
+### Markdown 预览的图表、引用和源码入口
+
+| 场景 | 预览和编辑约定 | 回归 |
+| --- | --- | --- |
+| 子图与复合状态 | 标识指向外框，成员连线仍接到节点。子图方向仅作用于框内，声明次序不影响指向 | `mermaid_edges_to_subgraphs_never_produce_duplicate_nodes`、`subgraph_id_and_direction_survive_forward_references` |
+| C4 上下文 | `C4Context` 显示标题、角色、外部系统和带方向的关系。对象缺失或遇到不支持的声明时回退到完整源码 | `context_keeps_roles_boundaries_and_relationships_and_rejects_incomplete_graphs`、[基础图例](../../testdata/markdown/mermaid-all-diagrams.md)、[图表变体](../../testdata/markdown/mermaid-variants.md) |
+| Wiki 图片 | 文档相对路径优先。带目录的隐式相对路径再按所属工作区根目录精确匹配，`./`、`../` 和普通 Markdown 图片不参与。短名只复用本文中唯一、已能显示的同名本地图 | `wiki_root_images_use_exact_directories_after_document_relative_paths` |
+| 宽表 | 横滚使用实际可见边界。源码按钮放在右侧留白内，空间不足时从左上角的整表菜单选择「源码」。表头高度、单元格命中和列宽拖动不受悬停影响 | `table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_windows` |
+| 方括号 | 普通正文可写 `用 [待定] 标注，继续写。`。成对的 `\[待定\]` 即使位于句中也会生成独立公式。句中公式可用 `\(x^2\)` 或 `$x^2$`，多行可用 `\[…\]` 或 `$$…$$`。行内代码可展示定界符本身 | `bracket_and_paren_delimiters_are_math` |
+| 笔记嵌入 | `[[笔记]]` 与 `[标题](笔记.md)` 保留文字链接。`![[笔记]]` 根据索引显示标题与目录，可点击打开并返回。短名重名时选择目标，缺失时保留原名和状态。卡片不递归读取正文 | `wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links` |
+
 ### 富文本架构提纯的追加回归
 
 | 阶段 | 已接入的行为及验证边界 |
@@ -163,7 +174,7 @@
 | M-9.6 | 跨 CRLF、多字节字符、组合字符及多光标编辑后回放字节记录 | 单光标的替换范围能重建每版原文，多光标及撤销重做按实际修改顺序映射 | [编辑记录](../../crates/plinth-editor/src/document/editing/cursors/tests.rs) |
 | M-9.7 | 在万行文档末尾、尚无语法树时调用中文录入规则 | 普通输入不触发前缀扫描，可能自动配对的输入仍检查围栏 | [扫描计数](../../crates/plinth-richtext/src/context.rs) |
 | M-9.8 | 长截图滚动至中段后打开灯箱并缩放 | 正文和灯箱仅缓存可见区域及滚动余量，保留原图细节，初始适应窗口可低于 10% | [长图预览](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
-| M-9.9 | 在视口内和底部展开 Mermaid、块公式或图片源码，再手动分栏 | 源码位于预览下方。插入点可见时预览上沿不动，出界时仅滚到可见。分栏保留插入点，Esc 可返回预览 | [源码抽屉](../../crates/plinth-app/src/app/snapshot/preview/source_drawer.rs) |
+| M-9.9 | 在视口内和底部展开 Mermaid、块公式、图片或表格源码 | 源码位于预览下方。插入点可见时预览上沿不动，出界时仅滚到可见。原位按钮变为关闭，放大按钮不换位。源码区只显示复制与关闭，两个关闭入口和 Esc 均可收起 | [源码抽屉](../../crates/plinth-app/src/app/snapshot/preview/source_drawer.rs) |
 | M-9.10 | 在含同名相对路径的文档打开 Wiki 短名图片，再增删同名引用 | 优先使用原路径。仅复用本文唯一同名本地图片，重名或缺图时显示文件名和可选别名，尺寸不进入提示 | [图片定位](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
 | M-9.11 | 勾选长文中部任务，立即撤销或等重绘后撤销 | 文本还原，滚动位置与复选框纵坐标偏差均不超过 1 个逻辑像素 | [任务撤销](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |
 | M-9.12 | 用右键菜单调整 Wiki 图片宽度、恢复原始大小再撤销 | 比例按当前正文栏宽度四舍五入为逻辑像素。保留短名、别名和同名匹配，恢复原始大小只去掉尺寸，撤销还原原文 | [Wiki 图片尺寸](../../crates/plinth-app/src/app/snapshot/preview/interleaving.rs) |

@@ -15,26 +15,17 @@ use crate::app::App;
 use crate::app::preview::images::Raster;
 use crate::app::preview::markdown::{
     DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
-    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, ViewerContent,
-    build_thumbnail_from_picture, build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll,
-    thumb_max_scroll,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_GAP,
+    VIEWER_INSET, VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture,
+    build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 use crate::icons;
-use crate::theme::{Palette, RADIUS_POPUP};
+use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
 use crate::view::editor::Placed;
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
-/// 工具栏按钮的边长（逻辑像素），与预览中代码块的复制按钮相同。
-const BUTTON: f32 = 28.0;
-/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳最宽的「800%」。
-const PERCENT: f32 = 52.0;
-/// 工具栏与查看区域右边、上边的距离（逻辑像素）。
-const INSET: f32 = 12.0;
-/// 工具栏按钮与工具栏边缘、按钮与分隔线之间的间距（逻辑像素）。
+/// 图片底部信息条的内边距。
 const PAD: f32 = 4.0;
-/// 适应查看区域时图四周至少留出的空白（逻辑像素）：等于工具栏底边到查看区域上边的距离，
-/// 图按适应倍数居中显示时不被工具栏遮住。
-const MARGIN: f32 = INSET + BUTTON + PAD * 2.0;
 /// 适应查看区域的倍数上限（Mermaid）。
 ///
 /// 取自调参：只有几个节点的小图放大到 2 倍时字号约 28 逻辑像素，继续放大只增加视线移动的
@@ -267,7 +258,7 @@ fn draw_image_footer(
     let strip_h = if multi { THUMB_STRIP_H } else { 0.0 };
     let bar = Rect::new(
         (area.x + (area.w - bar_w) / 2.0).round(),
-        (area.bottom() - strip_h - INSET - bar_h).round(),
+        (area.bottom() - strip_h - VIEWER_INSET - bar_h).round(),
         bar_w,
         bar_h,
     );
@@ -520,8 +511,8 @@ fn lay_out_mermaid(
     };
     let p = &app.palette;
     let room = (
-        (area.w - MARGIN * 2.0).max(1.0),
-        (area.h - MARGIN * 2.0).max(1.0),
+        (area.w - VIEWER_MARGIN * 2.0).max(1.0),
+        (area.h - VIEWER_MARGIN * 2.0).max(1.0),
     );
     let fit_of = |(w, h): (f32, f32)| (room.0 / w.max(1.0)).min(room.1 / h.max(1.0));
     let (natural, narrow) = match laid {
@@ -646,34 +637,39 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
 /// 绘制右上角的工具栏：缩小、当前倍数（点击后恢复适应倍数）、放大、关闭；按钮位置记入
 /// `view.buttons`。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView, area: Rect) {
-    let tools = [
-        (DiagramTool::ZoomOut, BUTTON),
-        (DiagramTool::Fit, PERCENT),
-        (DiagramTool::ZoomIn, BUTTON),
-        (DiagramTool::Close, BUTTON),
-    ];
-    // 关闭按钮与缩放按钮之间以竖线分隔。
-    let gap = PAD * 2.0 + 1.0;
-    let inner: f32 = tools.iter().map(|&(_, w)| w).sum::<f32>() + gap;
-    let bar = Rect::new(
-        area.right() - INSET - inner - PAD * 2.0,
-        area.y + INSET,
-        inner + PAD * 2.0,
-        BUTTON + PAD * 2.0,
+    // 缩放共用一块底色。关闭单独放在右侧，百分比随界面字号留足宽度，变焦时按钮不移动。
+    let size = app.fonts.ui_small;
+    let percent_w = (frame.measure(FontKind::Ui, size, "800%") + 12.0)
+        .ceil()
+        .max(44.0);
+    let y = (area.y + VIEWER_INSET).round();
+    let close = Rect::new(
+        (area.right() - VIEWER_INSET - BUTTON).round(),
+        y,
+        BUTTON,
+        BUTTON,
     );
-    crate::view::preview::draw_floating_bar(frame, p, bar, area);
+    let width = BUTTON * 2.0 + percent_w;
+    let group = Rect::new(close.x - VIEWER_GAP - width, y, width, BUTTON);
+    let bg = super::overlay_button_bg(p, false);
+    frame.rect_clipped(group, bg, RADIUS_ROW, area);
+    frame.rect_clipped(close, bg, RADIUS_ROW, area);
 
     view.buttons.clear();
-    let mut x = bar.x + PAD;
-    for (tool, w) in tools {
-        if tool == DiagramTool::Close {
-            let line = Rect::new(x + PAD, bar.y + PAD * 2.0, 1.0, bar.h - PAD * 4.0);
-            frame.rect_clipped(line, p.separator, 0.0, area);
-            x += gap;
-        }
-        let r = Rect::new(x, bar.y + PAD, w, BUTTON);
+    for (tool, r) in [
+        (DiagramTool::ZoomOut, Rect::new(group.x, y, BUTTON, BUTTON)),
+        (
+            DiagramTool::Fit,
+            Rect::new(group.x + BUTTON, y, percent_w, BUTTON),
+        ),
+        (
+            DiagramTool::ZoomIn,
+            Rect::new(group.right() - BUTTON, y, BUTTON, BUTTON),
+        ),
+        (DiagramTool::Close, close),
+    ] {
         if view.hover == Some(tool) {
-            frame.rect_clipped(r, p.hover_fill(), RADIUS_POPUP - PAD, area);
+            frame.rect_clipped(r, super::overlay_button_bg(p, true), RADIUS_ROW, area);
         }
         let center = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let color = p.text_muted;
@@ -682,7 +678,6 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
             DiagramTool::ZoomIn => icons::plus(frame, center, 10.0, color, area),
             DiagramTool::Close => icons::close(frame, center, 9.0, color, area),
             DiagramTool::Fit => {
-                let size = app.fonts.ui_small;
                 let percent = view.scale() * 100.0;
                 let label = if percent < 0.5 {
                     "<1%".to_owned()
@@ -704,7 +699,6 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
             DiagramTool::Prev | DiagramTool::Next | DiagramTool::Thumb(_) => {}
         }
         view.buttons.push((r, tool));
-        x += w;
     }
 }
 

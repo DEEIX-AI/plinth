@@ -89,7 +89,7 @@ impl App {
         }
         self.preview.markdown.decorations_revision = Some(doc_rev);
 
-        // 1b. 当前解析结果已追上文档版本时，确保展开的顶部源码抽屉仍严格落在单个顶层块内，
+        // 1b. 当前解析结果已追上文档版本时，确保展开的源码抽屉仍严格落在单个顶层块内，
         // 避免拆块/删除后进入「幽灵打开态」。
         if self.preview.markdown.checked == Some(doc_rev)
             && self
