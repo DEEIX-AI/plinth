@@ -1,27 +1,36 @@
 //! 查找的核心：匹配器、按打开文件的规则解码、遍历工作区目录，以及并行地逐块搜索文件。
 //!
-//! 供远端服务进程搜索和列出文件（见 [`host`]），不依赖界面。
+//! 文档、工作区和远端服务共用匹配与扫描。原生平台还提供目录遍历与服务端协议。
 
+#[cfg(not(target_arch = "wasm32"))]
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
 mod exclude;
 mod file;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host;
 mod lines;
 mod matcher;
+#[cfg(not(target_arch = "wasm32"))]
 mod query;
 mod scan;
 pub mod text;
+#[cfg(not(target_arch = "wasm32"))]
 mod walk;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use engine::{Budget, MAX_THREADS, Scope, Searcher, search_parallel};
+#[cfg(not(target_arch = "wasm32"))]
 pub use exclude::{DEFAULT_EXCLUDE, Rules, excluded, rules_for, set_exclude};
 pub use file::{
     BINARY_SNIFF, LARGE_FILE, LINE_CAP, OPEN_LIMIT, complete_prefix, looks_binary, visible_len,
 };
 pub use lines::{LineMatch, for_each_line, search_lines};
 pub use matcher::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use query::{Filter, GlobError, Query};
-pub use scan::search_file;
+pub use scan::{search_file, search_local_file};
+#[cfg(not(target_arch = "wasm32"))]
 pub use walk::{
     DEPENDENCY_FOLDERS, MATCHER_DIRS, Probe, dependency_folders, descend, gather, is_listed_file,
     is_repository, natural_cmp, nested_repositories, probe, slashed, walker, walker_with_ignored,

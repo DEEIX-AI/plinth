@@ -12,6 +12,9 @@ pub(crate) mod extensions;
 mod fields;
 pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
+mod language;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use language::LanguageInstall;
 mod menus;
 mod navigation;
 pub(crate) mod preview;

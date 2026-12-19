@@ -52,6 +52,7 @@
 | 宽表 | 横滚使用实际可见边界。源码按钮放在右侧留白内，空间不足时从左上角的整表菜单选择「源码」。表头高度、单元格命中和列宽拖动不受悬停影响 | `table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_windows` |
 | 方括号 | 普通正文可写 `用 [待定] 标注，继续写。`。成对的 `\[待定\]` 即使位于句中也会生成独立公式。句中公式可用 `\(x^2\)` 或 `$x^2$`，多行可用 `\[…\]` 或 `$$…$$`。行内代码可展示定界符本身 | `bracket_and_paren_delimiters_are_math` |
 | 笔记嵌入 | `[[笔记]]` 与 `[标题](笔记.md)` 保留文字链接。`![[笔记]]` 根据索引显示标题与目录，可点击打开并返回。短名重名时选择目标，缺失时保留原名和状态。卡片不递归读取正文 | `wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links` |
+| 嵌入目标改名或移动 | 已有歧义的嵌入保留原文。原来唯一的嵌入遇到重名时补上路径，必要时保留 Markdown 后缀。点击卡片仍打开移动后的同一篇笔记 | `wiki_relocation_opens_the_moved_note_from_its_rewritten_embed` |
 
 ### 富文本架构提纯的追加回归
 

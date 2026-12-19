@@ -1,9 +1,173 @@
 use super::*;
+use crate::app::workspace::relocate::{disk_note, plan_links};
+use plinth_preview::note_links::extract_references;
+use std::fs;
 
 fn sample_folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("minc-{}-{name}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     dir
+}
+
+// 命令行在移动前规划，桌面在移动后规划。两边的结果都要能被真实笔记索引重新解析。
+fn move_and_reindex(root: &Path, from: &Path, to: &Path) -> Index {
+    let directory = from.is_dir();
+    let plan = || plan_links(root, from, to, directory, disk_note);
+    let before = plan();
+    fs::rename(from, to).unwrap();
+    let after = plan();
+    assert_eq!(before, after);
+    for edit in after {
+        fs::write(edit.path, edit.next_text).unwrap();
+    }
+    update(root, None, Changes::All)
+}
+
+#[test]
+fn wiki_relocation_keeps_the_embedded_note_when_its_new_name_collides() {
+    for (folder, parent, expected) in [
+        ("wiki-rename", "A", "A/Plan"),
+        ("wiki-rename-root", "", "./Plan"),
+    ] {
+        let root = sample_folder(folder);
+        let dir = root.join(parent);
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir(root.join("B")).unwrap();
+        let source = dir.join("Index.md");
+        let from = dir.join("Draft.md");
+        let to = dir.join("Plan.md");
+        fs::write(&from, "# 第一节").unwrap();
+        fs::write(root.join("B/Plan.md"), "# Other").unwrap();
+        let text = "中文 ![[Draft#第一节|别名]] [[Draft]]\r\n`![[Draft]]`\r\n\r\n~~~\r\n![[Draft]]\r\n~~~\r\n";
+        fs::write(&source, text).unwrap();
+        let old = update(&root, None, Changes::All);
+        assert_eq!(
+            old.resolve_embed(&root, &source, "Draft"),
+            WikiResult::Found(&from)
+        );
+        let index = move_and_reindex(&root, &from, &to);
+        let actual = fs::read_to_string(&source).unwrap();
+        let links: Vec<_> = extract_references(&actual).collect();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].kind, ReferenceKind::Image);
+        let Wiki::Note(name, Some("第一节")) = wiki_target(&links[0].target) else {
+            panic!("unexpected embed in {actual}");
+        };
+        assert_eq!(
+            index.resolve_embed(&root, &source, name),
+            WikiResult::Found(&to)
+        );
+        assert_eq!(
+            index.resolve_wiki(&root, &source, &links[1].target),
+            WikiResult::Found(&to)
+        );
+        assert_eq!(index.backlinks(&to).unwrap()[&source].len(), 1);
+        assert_eq!(
+            actual,
+            text.replacen("Draft", expected, 1)
+                .replacen("[[Draft]]", "[[Plan]]", 1)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn wiki_relocation_does_not_guess_which_ambiguous_embed_was_intended() {
+    let root = sample_folder("wiki-existing-ambiguity");
+    fs::create_dir(root.join("A")).unwrap();
+    fs::create_dir(root.join("B")).unwrap();
+    let source = root.join("A/Index.md");
+    let from = root.join("A/Plan.md");
+    let to = root.join("A/Next.md");
+    fs::write(&source, "![[Plan]] [[Plan]] ![[./Plan.md#Title|Caption]]").unwrap();
+    fs::write(&from, "# Title").unwrap();
+    fs::write(root.join("B/Plan.md"), "# Other").unwrap();
+    let old = update(&root, None, Changes::All);
+    assert!(matches!(
+        old.resolve_embed(&root, &source, "Plan"),
+        WikiResult::Ambiguous(_)
+    ));
+    let index = move_and_reindex(&root, &from, &to);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "![[Plan]] [[Next]] ![[./Next.md#Title|Caption]]"
+    );
+    assert_eq!(
+        index.resolve_embed(&root, &source, "./Next.md"),
+        WikiResult::Found(&to)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn wiki_relocation_rebases_links_inside_a_moved_directory() {
+    let root = sample_folder("wiki-folder");
+    let from = root.join("A/sub");
+    let to = root.join("B/sub");
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir(root.join("B")).unwrap();
+    let target = root.join("A/Note.md");
+    fs::write(&target, "# Original").unwrap();
+    fs::write(root.join("B/Note.md"), "# Other").unwrap();
+    fs::write(
+        from.join("Index.md"),
+        "[[Note]] ![[../Note]] [ref](../Note.md)",
+    )
+    .unwrap();
+    let index = move_and_reindex(&root, &from, &to);
+    let source = to.join("Index.md");
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "[[A/Note]] ![[../../A/Note]] [ref](../../A/Note.md)"
+    );
+    assert_eq!(
+        index.resolve_embed(&root, &source, "../../A/Note"),
+        WikiResult::Found(&target)
+    );
+    assert_eq!(index.backlinks(&target).unwrap()[&source].len(), 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn wiki_relocation_counts_preview_only_names_without_rewriting_those_files() {
+    let root = sample_folder("wiki-preview-only");
+    fs::create_dir(root.join("A")).unwrap();
+    let source = root.join("A/Index.md");
+    let from = root.join("A/Draft.md");
+    let to = root.join("A/Plan.md");
+    let other = root.join("Plan.mkdn");
+    fs::write(&source, "![[Draft]] [[Draft]]").unwrap();
+    fs::write(&other, "[[Draft]]").unwrap();
+    fs::write(&from, "# Title").unwrap();
+    let index = move_and_reindex(&root, &from, &to);
+    assert_eq!(fs::read_to_string(&other).unwrap(), "[[Draft]]");
+    assert_eq!(fs::read_to_string(&source).unwrap(), "![[A/Plan]] [[Plan]]");
+    assert_eq!(
+        index.resolve_embed(&root, &source, "A/Plan"),
+        WikiResult::Found(&to)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn wiki_relocation_distinguishes_attachments_from_notes_with_dotted_names() {
+    let root = sample_folder("wiki-attachment");
+    let source = root.join("Index.md");
+    let old = root.join("pic.png.md");
+    let new = root.join("Plan.v2.md");
+    fs::write(&source, "![[pic.png|200]] ![[pic.png.md]] [[pic.png]]").unwrap();
+    fs::write(&old, "# Note").unwrap();
+    fs::write(root.join("pic.png"), b"attachment").unwrap();
+    let index = move_and_reindex(&root, &old, &new);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "![[pic.png|200]] ![[Plan.v2.md]] [[Plan.v2]]"
+    );
+    assert_eq!(
+        index.resolve_embed(&root, &source, "Plan.v2.md"),
+        WikiResult::Found(&new)
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

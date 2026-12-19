@@ -8,6 +8,29 @@ use pulldown_cmark::{Event, LinkType, Options, Tag, TagEnd};
 /// Markdown input cannot supply a literal NUL to that channel.
 pub const WIKI_TARGET: &str = "\0wiki:";
 
+/// Wiki 地址的语法部分。目标是否存在、重名时如何选择由笔记索引决定。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wiki<'a> {
+    /// 当前笔记中的标题。
+    Heading(&'a str),
+    /// 笔记名或路径，以及可选标题。
+    Note(&'a str, Option<&'a str>),
+    /// 名称和标题都为空。
+    Missing,
+}
+
+/// 拆分解析器给出的 Wiki 目标。别名已由 Markdown 解析器分离。
+pub fn wiki_target(raw: &str) -> Wiki<'_> {
+    let (name, anchor) = raw.split_once('#').map_or((raw, None), |(name, anchor)| {
+        (name, Some(anchor.trim()).filter(|s| !s.is_empty()))
+    });
+    match (name.trim(), anchor) {
+        ("", Some(anchor)) => Wiki::Heading(anchor),
+        ("", None) => Wiki::Missing,
+        (name, anchor) => Wiki::Note(name, anchor),
+    }
+}
+
 /// Whether the link opens a web page outside the editor.
 pub fn is_web(target: &str) -> bool {
     target.split_once(':').is_some_and(|(scheme, _)| {
@@ -197,6 +220,27 @@ fn events_stream<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wiki_paths_exclude_markup_anchors_aliases_and_unicode_whitespace() {
+        let text = "前 ![[　目录/文稿 #第一节|别名]] [[ 文稿.md ]] [[#原地]]";
+        let links = rewrite_targets(text, RewriteScope::Document);
+        assert_eq!(links.len(), 3);
+        assert_eq!(links[0].kind, ReferenceKind::Image);
+        assert_eq!(
+            &text[links[0].source.clone()],
+            "![[　目录/文稿 #第一节|别名]]"
+        );
+        assert_eq!(&text[links[0].path.clone()], "目录/文稿");
+        assert_eq!(
+            wiki_target(&links[0].target),
+            Wiki::Note("目录/文稿", Some("第一节"))
+        );
+        assert_eq!(links[1].kind, ReferenceKind::Link);
+        assert_eq!(&text[links[1].path.clone()], "文稿.md");
+        assert!(links[2].path.is_empty());
+        assert_eq!(wiki_target(&links[2].target), Wiki::Heading("原地"));
+    }
 
     #[test]
     fn mixed_syntax_keeps_distinct_occurrences_and_utf8_ranges() {

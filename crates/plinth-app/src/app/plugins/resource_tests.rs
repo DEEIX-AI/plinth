@@ -43,14 +43,7 @@ fn resource_switch_is_independent_and_reload_rechecks_the_entire_manifest() {
 
 #[test]
 fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin() {
-    // The locale is shared by all application windows in this process.
-    if std::env::var_os("PLINTH_ISOLATED_LANGUAGE_TEST").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env("PLINTH_ISOLATED_LANGUAGE_TEST", "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
+    if !super::language_tests::isolated() {
         return;
     }
     let mut app = blank_app(false);

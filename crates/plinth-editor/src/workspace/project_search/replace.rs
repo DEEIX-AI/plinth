@@ -68,7 +68,7 @@ pub fn replace_in_file(
 /// 结果与真正替换时（按整行匹配）几乎总是相同。
 pub struct ReplacePreview {
     regex: Option<Pattern>,
-    template: String,
+    template: Replacement,
 }
 
 impl ReplacePreview {
@@ -79,9 +79,9 @@ impl ReplacePreview {
             .then(|| Pattern::new(&query.text, !query.case_sensitive, false).ok())
             .flatten();
         let template = if regex.is_some() {
-            unescape(replacement, "\n")
+            Replacement::dollar_groups(replacement, "\n")
         } else {
-            replacement.to_owned()
+            Replacement::literal(replacement)
         };
 
         Self { regex, template }
@@ -90,11 +90,11 @@ impl ReplacePreview {
     /// 返回 `line` 中字节范围 `range` 处的匹配替换之后的文本。
     pub fn apply(&self, line: &str, range: Range<usize>) -> String {
         let Some(regex) = &self.regex else {
-            return self.template.clone();
+            return self.template.as_str().to_owned();
         };
         regex
             .expand_at(line, (range.start, range.end), &self.template)
             .or_else(|| regex.expand_first(line.get(range)?, &self.template))
-            .unwrap_or_else(|| self.template.clone())
+            .unwrap_or_else(|| self.template.as_str().to_owned())
     }
 }

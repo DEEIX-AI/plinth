@@ -189,6 +189,8 @@ pub struct Shared {
     requests: RefCell<Vec<Request>>,
     /// 独立设置窗口正在拖动的毛玻璃透明度，松手或取消后清空。
     pub(crate) sidebar_transparency_preview: Cell<Option<u8>>,
+    /// 界面语言由所有窗口共享，后一次选择可以取消其他窗口尚未完成的自动切换。
+    pub(crate) language_choice_revision: Cell<u64>,
     /// 文件树里剪切的各项：剪贴板里还是这些文件时，粘贴到文件树是把它们移过去（之后清掉）。
     ///
     /// 在一个窗口里剪切、到另一个窗口里粘贴也是移动，所以各窗口共用。

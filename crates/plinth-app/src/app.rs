@@ -170,7 +170,7 @@ pub enum UserEvent {
     PluginFinished(Result<String, String>),
     /// 在语言菜单选择的离线语言包已经安装。
     #[cfg(not(target_arch = "wasm32"))]
-    LanguageInstalled(Result<(String, String), String>),
+    LanguageInstalled(Result<settings::LanguageInstall, String>),
     /// 用户同意启用指定版本的本机插件。
     #[cfg(not(target_arch = "wasm32"))]
     PluginGrant(String, String),

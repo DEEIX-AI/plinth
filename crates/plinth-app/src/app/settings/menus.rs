@@ -1,4 +1,4 @@
-//! 设置页弹出菜单标签、开关状态查询与项目/语言上下文同步。
+//! 设置页弹出菜单标签、开关状态查询与项目上下文同步。
 
 use std::borrow::Cow;
 
@@ -46,26 +46,6 @@ impl App {
             Setting::NetworkProxy => *target == MenuTarget::NetworkProxy,
             _ => false,
         }
-    }
-
-    pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
-        let had_external = self.extensions.state.active_locale.is_some()
-            || plinth_i18n::external_locale().is_some();
-        if had_external {
-            if !self.edit_extension_state(|state| state.active_locale = None) {
-                return;
-            }
-            plinth_i18n::clear_external_locale();
-        }
-        if !had_external && self.config.language.unwrap_or_default() == choice {
-            return;
-        }
-        self.config.language = Some(choice);
-        crate::set_locale(choice.resolve());
-        self.reload_extensions();
-        let _ = self.apply_fonts();
-        self.settings_search_changed();
-        self.save_config();
     }
 
     pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {

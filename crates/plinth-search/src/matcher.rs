@@ -16,7 +16,7 @@ mod pieces;
 pub use pieces::Pieces;
 
 /// 查找选项。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
     /// 是否区分大小写。
     pub case_sensitive: bool,
@@ -38,6 +38,10 @@ impl Replacement {
     /// 解析替换文字。`\n` 换成 `line_ending`，`\t` 换成制表符，`\\` 换成单个反斜杠。
     /// 未被转义的反斜杠加一位数字记为分组引用。
     pub fn new(template: &str, line_ending: &str) -> Self {
+        Self::parse(template, line_ending, true)
+    }
+
+    fn parse(template: &str, line_ending: &str, backslash_groups: bool) -> Self {
         let mut text = String::with_capacity(template.len());
         let mut groups = Vec::new();
         let mut chars = template.chars();
@@ -47,7 +51,7 @@ impl Replacement {
                 ('\\', Some('n')) => text.push_str(line_ending),
                 ('\\', Some('t')) => text.push('\t'),
                 ('\\', Some('\\')) => text.push('\\'),
-                ('\\', Some(digit @ '0'..='9')) => {
+                ('\\', Some(digit @ '0'..='9')) if backslash_groups => {
                     groups.push((text.len(), usize::from(digit as u8 - b'0')));
                     text.push('\\');
                     text.push(digit);
@@ -61,6 +65,19 @@ impl Replacement {
         }
 
         Self { text, groups }
+    }
+
+    /// 编辑器只用 `$1` 等美元符号引用分组，`\1` 仍是字面文字。
+    pub fn dollar_groups(template: &str, line_ending: &str) -> Self {
+        Self::parse(template, line_ending, false)
+    }
+
+    /// 按原样保留文字，不处理转义。
+    pub fn literal(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            groups: Vec::new(),
+        }
     }
 
     /// 返回已处理字符转义且保留分组引用的文字。

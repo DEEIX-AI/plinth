@@ -1,37 +1,17 @@
 //! Saved note links for the current local library. Preview navigation and backlinks share the resolved targets.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use plinth_editor::EntryKind;
-use plinth_preview::note_links::{LinkSyntax, extract};
-use plinth_preview::relocate::WikiNames;
-pub(crate) use plinth_preview::relocate::WikiResult;
+use plinth_preview::links::{WikiNames, WikiResult, local_target, normalize_path};
+use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract, wiki_target};
 
 use super::*;
-use crate::app::preview::markdown::local_target;
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Wiki<'a> {
-    Heading(&'a str),
-    Note(&'a str, Option<&'a str>),
-    Missing,
-}
-
-pub(crate) fn wiki_target(raw: &str) -> Wiki<'_> {
-    let (name, anchor) = raw.split_once('#').map_or((raw, None), |(name, anchor)| {
-        (name, Some(anchor.trim()).filter(|s| !s.is_empty()))
-    });
-    match (name.trim(), anchor) {
-        ("", Some(anchor)) => Wiki::Heading(anchor),
-        ("", None) => Wiki::Missing,
-        (name, anchor) => Wiki::Note(name, anchor),
-    }
-}
 
 /// One parsed note link citation.
 #[derive(Clone)]
@@ -70,54 +50,22 @@ impl Index {
     }
 
     pub(crate) fn resolve_embed(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
-        if name.contains('/') {
-            self.resolve_wiki(root, from, name)
-        } else {
-            self.names.resolve_unique(name)
-        }
+        self.names.resolve_reference(
+            root,
+            from.parent().unwrap_or(root),
+            name,
+            ReferenceKind::Image,
+        )
     }
 
     pub(crate) fn resolve_wiki(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
-        let path = Path::new(name);
-        if path.is_absolute() {
-            return WikiResult::Missing;
-        }
-        if name.contains('/') {
-            let base = if name.starts_with("./") || name.starts_with("../") {
-                from.parent().unwrap_or(root)
-            } else {
-                root
-            };
-            let Some(path) = normalize(&base.join(path)).filter(|path| path.starts_with(root))
-            else {
-                return WikiResult::Missing;
-            };
-            if let Some((path, _)) = self.notes.get_key_value(&path) {
-                return WikiResult::Found(path);
-            }
-            return match self.notes.get_key_value(&path.with_file_name(format!(
-                "{}.md",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ))) {
-                Some((path, _)) => WikiResult::Found(path),
-                None => WikiResult::Missing,
-            };
-        }
-        self.names.resolve(from.parent().unwrap_or(root), name)
+        self.names.resolve_reference(
+            root,
+            from.parent().unwrap_or(root),
+            name,
+            ReferenceKind::Link,
+        )
     }
-}
-
-fn normalize(path: &Path) -> Option<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir if !normalized.pop() => return None,
-            Component::ParentDir => {}
-            part => normalized.push(part.as_os_str()),
-        }
-    }
-    Some(normalized)
 }
 
 fn citations(text: &str) -> impl Iterator<Item = Citation> + '_ {
@@ -218,7 +166,7 @@ fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
             let target = match link.syntax {
                 LinkSyntax::Markdown => local_target(Some(source), &link.target)
                     .as_deref()
-                    .and_then(normalize)
+                    .and_then(normalize_path)
                     .filter(|target| index.notes.contains_key(target)),
                 LinkSyntax::Wiki => match wiki_target(&link.target) {
                     Wiki::Note(name, _) => match index.resolve_wiki(root, source, name) {
@@ -268,7 +216,7 @@ impl App {
             return None;
         }
         let index = self.note_links.index.as_ref()?;
-        let normalized = normalize(target)?;
+        let normalized = normalize_path(target)?;
         let rel = normalized.strip_prefix(root).ok()?;
         if rel
             .components()
@@ -376,7 +324,7 @@ impl App {
         if !plinth_preview::markdown::is_markdown(path) {
             return None;
         }
-        let normalized = normalize(path).and_then(|norm| {
+        let normalized = normalize_path(path).and_then(|norm| {
             if norm.starts_with(root) {
                 Some(norm)
             } else if let (Ok(canon_root), Ok(canon_path)) = (

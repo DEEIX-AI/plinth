@@ -7,8 +7,9 @@
 //! 编解码使用 `encoding_rs`，猜测编码使用 `chardetng`。`encoding_rs` 遵循网页规范，不做 UTF-16
 //! 编码，因此 UTF-16 的写出由本模块自行实现。
 
+pub(crate) use plinth_search::text::UTF8_BOM;
+pub use plinth_search::text::set_region_from_language;
 use std::borrow::Cow;
-use std::sync::OnceLock;
 
 use plinth_i18n::t;
 
@@ -211,84 +212,19 @@ fn short(long: &'static str) -> &'static str {
         .unwrap_or(long)
 }
 
-/// 用户所在的地区（顶级域名写法，如 `cn`），猜测编码时作参考；启动时按系统语言设置一次。
-///
-/// `chardetng` 以网站的顶级域名作为提示。很短的 GBK 文本与 EUC-KR、Big5 难以区分，知道用户
-/// 使用简体中文时倾向于判为 GBK。
-static REGION: OnceLock<String> = OnceLock::new();
-
-/// 按系统语言（如 `zh-Hans-CN`、`zh_TW.UTF-8`、`ja`）设置地区。
-///
-/// 只有第一次调用有效；无法得出地区时不设置。
-pub fn set_region_from_language(language: &str) {
-    if let Some(region) = region_of(language) {
-        let _ = REGION.set(region);
-    }
-}
-
-/// 返回系统语言对应的地区（顶级域名写法）：带地区码时取地区码；简体中文、繁体中文、日文、
-/// 韩文没有地区码时按语言补全；其他语言返回 `None`。
-fn region_of(language: &str) -> Option<String> {
-    let language = language.split(['.', '@']).next()?;
-    let parts: Vec<&str> = language.split(['-', '_']).collect();
-    if let Some(region) = parts
-        .iter()
-        .skip(1)
-        .find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))
-    {
-        return Some(region.to_ascii_lowercase());
-    }
-    let script = parts.get(1).map(|s| s.to_ascii_lowercase());
-    match (parts[0].to_ascii_lowercase().as_str(), script.as_deref()) {
-        ("zh", Some("hant")) => Some("tw".into()),
-        ("zh", _) => Some("cn".into()),
-        ("ja", _) => Some("jp".into()),
-        ("ko", _) => Some("kr".into()),
-        _ => None,
-    }
-}
-
-/// UTF-8 的字节顺序标记（BOM）：`EF BB BF`。
-///
-/// 打开文件和全局搜索都用它。
-pub(crate) const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 /// UTF-16 小端的字节顺序标记（BOM）：`FF FE`。
 const UTF16LE_BOM: [u8; 2] = [0xFF, 0xFE];
 /// UTF-16 大端的字节顺序标记（BOM）：`FE FF`。
 const UTF16BE_BOM: [u8; 2] = [0xFE, 0xFF];
 
-/// 是否以 UTF-16 的 BOM 开头。
-///
-/// 这样的文件含大量 NUL，但不是二进制文件。
-pub(crate) fn utf16_bom(bytes: &[u8]) -> bool {
-    bytes.starts_with(&UTF16LE_BOM) || bytes.starts_with(&UTF16BE_BOM)
-}
-
-/// 识别不带 BOM 的 UTF-16 时看的文件前缀长度（字节）。
-const UNMARKED_SNIFF: usize = 512;
-
-/// 不带 BOM 的 UTF-16 的字节序：开头 [`UNMARKED_SNIFF`] 字节里有 NUL，并且每两个字节中恰好
-/// 高位那个是 NUL（小端在后、大端在前）。只认得出以 ASCII 字符为主的文字；不足这么长、字节数
-/// 又是奇数的不是 UTF-16。
+/// 文件与搜索共用无 BOM 的检测规则，文档仍用自己的编码类型保存和显示。
 pub(crate) fn utf16_unmarked(bytes: &[u8]) -> Option<Encoding> {
-    let head = &bytes[..bytes.len().min(UNMARKED_SNIFF)];
-    if !head.contains(&0) || head.len() % 2 == 1 {
-        return None;
+    use plinth_search::text;
+    match text::utf16_unmarked(bytes)? {
+        text::Encoding::Utf16Le => Some(Encoding::Utf16Le),
+        text::Encoding::Utf16Be => Some(Encoding::Utf16Be),
+        _ => None,
     }
-    let fits =
-        |odd: bool| (head.iter().enumerate()).all(|(i, &b)| (b == 0) == ((i % 2 == 1) == odd));
-    if fits(true) {
-        Some(Encoding::Utf16Le)
-    } else if fits(false) {
-        Some(Encoding::Utf16Be)
-    } else {
-        None
-    }
-}
-
-/// 是否是 UTF-16 的文字（带 BOM，或 [`utf16_unmarked`]）：含大量 NUL，但不是二进制文件。
-pub(crate) fn utf16_text(bytes: &[u8]) -> bool {
-    utf16_bom(bytes) || utf16_unmarked(bytes).is_some()
 }
 
 /// 整个文件的字节解码得到的文字。
@@ -299,6 +235,7 @@ pub(crate) struct Decoded<'a> {
     pub encoding: Encoding,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
 impl Decoded<'_> {
     /// 是否无法无损解码（非法字节已替换为 U+FFFD）；这样的文件只读。
     pub fn lossy(&self) -> bool {
@@ -312,7 +249,7 @@ impl Decoded<'_> {
 /// 猜出的编码必须能无损解码整个文件才采用，否则按替换字符解码（[`Encoding::Lossy`]）。
 /// 合法的 UTF-8 不复制。
 pub(crate) fn decode(bytes: &[u8]) -> Decoded<'_> {
-    decode_in(bytes, REGION.get().map(String::as_str))
+    decode_in(bytes, plinth_search::text::region())
 }
 
 /// 与 [`decode`] 相同，但猜测编码时参考 `region`（顶级域名写法，如 `cn`、`tw`）。
@@ -363,81 +300,13 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
         };
     }
 
-    // 大体是 UTF-8、只有少数损坏的字节（拼接、截断造成）时仍按 UTF-8 显示（只读），
-    // 避免被猜成其他编码而使整个文件显示为乱码。
-    if mostly_utf8(bytes) {
-        return lossy(bytes);
-    }
-
-    let mut detector = chardetng::EncodingDetector::new();
-    let (sample, at_eof) = detection_sample(bytes);
-    detector.feed(sample, at_eof);
-    let guess = detector.guess(region.map(str::as_bytes), false);
-    // `encoding_rs` 的 GBK 解码器与 GB18030 相同（识别四字节扩展），编码器却只能写出 GBK 的
-    // 两字节形式：猜成 GBK 的文件含四字节字符（emoji、生僻字）时保存会被拒绝，记成 GB18030
-    // 才能写回。
-    let encoding = if guess == encoding_rs::GBK {
-        encoding_rs::GB18030
-    } else {
-        guess
-    };
-    match encoding.decode_without_bom_handling_and_without_replacement(bytes) {
-        Some(text) if encoding != encoding_rs::UTF_8 => Decoded {
-            text: Cow::Owned(text.into_owned()),
+    match plinth_search::text::decode_legacy(bytes, region) {
+        Some((text, encoding)) => Decoded {
+            text: Cow::Owned(text),
             encoding: Encoding::Legacy(encoding),
         },
-        _ => lossy(bytes),
+        None => lossy(bytes),
     }
-}
-
-/// 猜测编码时交给 `chardetng` 的最多字节数（字节，64 KiB）。
-///
-/// 只影响猜测：猜出的编码仍须能无损解码整个文件才采用，否则按替换字符解码。样本长度固定，猜测的
-/// 耗时因此与文件大小无关，16 MB 的文件同样只看 64 KiB；`chardetng` 逐字节统计整个样本，判定
-/// 结果不随样本长度改变。
-const DETECT_SAMPLE: usize = 64 << 10;
-
-/// 返回交给 `chardetng` 猜测编码的一段字节：从第一个非 ASCII 字节所在行的行首起，最多
-/// [`DETECT_SAMPLE`] 字节。
-///
-/// 纯 ASCII 的部分不提供区分编码的信息，跳过；保留所在行的行首，使非 ASCII 字符前后的拉丁字母
-/// 仍参与判断。
-fn detection_sample(bytes: &[u8]) -> (&[u8], bool) {
-    let first = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
-    let start = memchr::memrchr(b'\n', &bytes[..first]).map_or(0, |i| i + 1);
-    let sample = &bytes[start..];
-    let at_eof = sample.len() <= DETECT_SAMPLE;
-    (&sample[..sample.len().min(DETECT_SAMPLE)], at_eof)
-}
-
-/// 是否大体是 UTF-8：合法的非 ASCII 字符数不少于损坏处（非法字节序列）个数的 8 倍。
-///
-/// GBK、Big5 等编码的字节恰好构成合法 UTF-8 多字节字符的情况很少，单字节编码（如 Windows 1252）
-/// 的非 ASCII 字节几乎都构不成；8 倍用于容忍少量拼接、截断造成的损坏。该倍数取自调参，作用范围
-/// 限于打开文件时的编码猜测。
-pub(super) fn mostly_utf8(mut bytes: &[u8]) -> bool {
-    let (mut good, mut bad) = (0usize, 0usize);
-    loop {
-        match std::str::from_utf8(bytes) {
-            Ok(text) => {
-                good += text.chars().filter(|c| !c.is_ascii()).count();
-                break;
-            }
-            Err(e) => {
-                let (valid, rest) = bytes.split_at(e.valid_up_to());
-                // `valid` 是合法的 UTF-8，统计其中的非 ASCII 字符。
-                good += std::str::from_utf8(valid)
-                    .map_or(0, |t| t.chars().filter(|c| !c.is_ascii()).count());
-                bad += 1;
-                match e.error_len() {
-                    Some(n) => bytes = &rest[n..],
-                    // 末尾是不完整的字符。
-                    None => break,
-                }
-            }
-        }
-    }
-    good >= 8 * bad
 }
 
 /// 把 `bytes` 按替换字符解码，编码记为 [`Encoding::Lossy`]。

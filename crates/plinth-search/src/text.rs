@@ -13,7 +13,9 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 mod large;
-pub use large::{DecodedFile, Decoding, FileEncoding, decode_file, file_encoding};
+#[cfg(not(target_arch = "wasm32"))]
+pub use large::{DecodedFile, decode_file};
+pub use large::{Decoding, FileEncoding, detect_large_gb18030, file_encoding};
 
 /// 文件的编码。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,21 +278,31 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
         };
     }
 
-    // 大体是 UTF-8、只有少数损坏的字节（拼接、截断造成）时仍按 UTF-8 显示（只读），
-    // 避免被猜成其他编码而使整个文件显示为乱码。
-    if mostly_utf8(bytes) {
-        return lossy(bytes);
-    }
-
-    let (sample, last) = detection_sample(bytes);
-    let encoding = guess_legacy(sample, last, region);
-    match encoding.decode_without_bom_handling_and_without_replacement(bytes) {
-        Some(text) if encoding != encoding_rs::UTF_8 => Decoded {
-            text: Cow::Owned(text.into_owned()),
+    match decode_legacy(bytes, region) {
+        Some((text, encoding)) => Decoded {
+            text: Cow::Owned(text),
             encoding: Encoding::Legacy(encoding),
         },
-        _ => lossy(bytes),
+        None => lossy(bytes),
     }
+}
+
+/// 文件打开和搜索在排除 Unicode 编码后共用此判断。
+/// 大体是 UTF-8 的损坏文本仍按有损 UTF-8 显示。旧编码必须能无损解码整个文件。
+pub fn decode_legacy(
+    bytes: &[u8],
+    region: Option<&str>,
+) -> Option<(String, &'static encoding_rs::Encoding)> {
+    if mostly_utf8(bytes) {
+        return None;
+    }
+    let (sample, last) = detection_sample(bytes);
+    let encoding = guess_legacy(sample, last, region);
+    if encoding == encoding_rs::UTF_8 {
+        return None;
+    }
+    let text = encoding.decode_without_bom_handling_and_without_replacement(bytes)?;
+    Some((text.into_owned(), encoding))
 }
 
 fn guess_legacy(sample: &[u8], last: bool, region: Option<&str>) -> &'static encoding_rs::Encoding {

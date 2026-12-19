@@ -1,86 +1,15 @@
 //! 重命名或移动工作区笔记后的 `[[WikiLink]]` 与相对 Markdown 链接改写逻辑。
 
-use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use plinth_core::percent::{decode, encode_link_path};
-use plinth_markdown::note_links::{Destination, DestinationSyntax, RewriteScope, rewrite_targets};
+use plinth_markdown::note_links::{
+    Destination, DestinationSyntax, ReferenceKind, RewriteScope, Wiki, rewrite_targets, wiki_target,
+};
 
-/// 短双链在当前笔记目录中的解析结果。
-#[derive(Debug, PartialEq, Eq)]
-pub enum WikiResult<'a> {
-    /// 唯一的最近候选。
-    Found(&'a Path),
-    /// 最近距离相同，保留全部候选供用户选择。
-    Ambiguous(&'a [PathBuf]),
-    /// 没有匹配的笔记。
-    Missing,
-}
-
-/// 导航、反向链接和移动改写共用的短名称索引。
-#[derive(Default)]
-pub struct WikiNames(BTreeMap<String, Vec<PathBuf>>);
-
-impl WikiNames {
-    /// 为一篇笔记同时登记文件名和不带扩展名的名称。
-    pub fn insert(&mut self, path: &Path) {
-        for name in [path.file_stem(), path.file_name()].into_iter().flatten() {
-            let entries = self
-                .0
-                .entry(name.to_string_lossy().into_owned())
-                .or_default();
-            if entries.last().is_none_or(|last| last != path) {
-                entries.push(path.to_path_buf());
-            }
-        }
-    }
-
-    /// 嵌入需要唯一匹配，避免移动文档后卡片自动指向另一篇同名笔记。
-    pub fn resolve_unique(&self, name: &str) -> WikiResult<'_> {
-        match self.0.get(name).map(Vec::as_slice) {
-            Some([path]) => WikiResult::Found(path),
-            Some(paths) => WikiResult::Ambiguous(paths),
-            None => WikiResult::Missing,
-        }
-    }
-
-    /// 从引用笔记所在目录解析短名称，距离相同的候选不自动选择。
-    pub fn resolve(&self, source_dir: &Path, name: &str) -> WikiResult<'_> {
-        match self.resolve_unique(name) {
-            WikiResult::Ambiguous(paths) => nearest_note(source_dir, paths),
-            result => result,
-        }
-    }
-}
-
-fn nearest_note<'a>(source_dir: &Path, paths: &'a [PathBuf]) -> WikiResult<'a> {
-    let source_depth = source_dir.components().count();
-    let mut best = None;
-    let mut distance = usize::MAX;
-    for path in paths {
-        let Some(dir) = path.parent() else {
-            continue;
-        };
-        // Count steps up to the shared directory and down to the candidate. Only an
-        // unambiguous minimum may contribute a backlink; alphabetical order is not evidence.
-        let common = source_dir
-            .components()
-            .zip(dir.components())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let steps = (source_depth - common) + (dir.components().count() - common);
-        match steps.cmp(&distance) {
-            std::cmp::Ordering::Less => {
-                distance = steps;
-                best = Some(path.as_path());
-            }
-            std::cmp::Ordering::Equal => best = None,
-            std::cmp::Ordering::Greater => {}
-        }
-    }
-    best.map_or(WikiResult::Ambiguous(paths), WikiResult::Found)
-}
+pub use crate::links::{WikiNames, WikiResult, path_to_posix};
+use crate::links::{is_note_embed, normalize_path, relative_path, wiki_path, with_md_ext};
 
 /// 一次移动的前后名称索引。扫描一次，供所有待改写笔记复用。
 pub struct Relocation<'a> {
@@ -138,6 +67,11 @@ impl<'a> Relocation<'a> {
         self.after.insert(new.as_deref().unwrap_or(path));
     }
 
+    /// 将扫描时的路径映射到移动后的位置。目录移动时同样适用于其下所有笔记。
+    pub fn destination(&self, path: &Path) -> PathBuf {
+        rebase(path, self.from, self.to).unwrap_or_else(|| path.to_path_buf())
+    }
+
     /// 按移动后的位置改写一篇笔记，返回新内容和替换数。
     pub fn rewrite(&self, text: &str, note_path: &Path) -> Option<(String, usize)> {
         let old_note_path = rebase(note_path, self.to, self.from);
@@ -147,8 +81,8 @@ impl<'a> Relocation<'a> {
         for r in rewrite_targets(text, RewriteScope::Document) {
             let edit = match r.syntax {
                 DestinationSyntax::Wiki => self
-                    .rewrite_wiki_reference(&text[r.source.clone()], old_note_path, note_path)
-                    .map(|value| (r.source, value)),
+                    .rewrite_wiki_reference(&r, old_note_path, note_path)
+                    .map(|value| (r.path, value)),
                 DestinationSyntax::Html => continue,
                 DestinationSyntax::Markdown => rewrite_markdown_reference(
                     text,
@@ -197,100 +131,87 @@ impl<'a> Relocation<'a> {
 
     fn rewrite_wiki_reference(
         &self,
-        raw_span: &str,
+        reference: &Destination,
         old_note_path: &Path,
         note_path: &Path,
     ) -> Option<String> {
-        let prefix = if raw_span.starts_with("![[") {
-            "![["
-        } else if raw_span.starts_with("[[") {
-            "[["
-        } else {
+        let Wiki::Note(name, _) = wiki_target(&reference.target) else {
             return None;
         };
-        let inner = raw_span.strip_prefix(prefix)?.strip_suffix("]]")?;
-        let trimmed = inner.split(['#', '|']).next()?.trim();
-        // 只替换路径，保留目标前后的空白、锚点和别名的原始拼写。
-        let replace = |name: &str| {
-            (name != trimmed).then(|| format!("{prefix}{}]]", inner.replacen(trimmed, name, 1)))
-        };
-        if trimmed.is_empty() {
-            return None;
-        }
-
+        let kind = reference.kind;
         let old_dir = old_note_path.parent().unwrap_or(self.root);
         let new_dir = note_path.parent().unwrap_or(self.root);
-        let slash = trimmed.replace('\\', "/");
+        let slash = name.replace('\\', "/");
         let relative = slash.starts_with("./") || slash.starts_with("../");
-        let (target, explicit_ext) = if slash.contains('/') {
-            let base = if relative { old_dir } else { self.root };
-            let joined = normalize_path(&base.join(&slash))?;
-            // 桌面解析路径时先尝试原名，再追加 .md，笔记名本身可以含点号。
-            let explicit_ext = is_markdown_file(&joined) || joined == self.from;
-            let original = if explicit_ext {
-                joined
-            } else {
-                with_md_ext(&joined)
-            };
-            let moved = rebase(&original, self.from, self.to);
-            if moved.is_none() && (!relative || old_dir == new_dir) {
-                return None;
-            }
-            (moved.unwrap_or(original), explicit_ext)
-        } else {
-            // 优先确认原始目标，之前就有歧义的短名称不能猜测。
-            let WikiResult::Found(original) = self.before.resolve(old_dir, trimmed) else {
-                return None;
-            };
-            let moved = rebase(original, self.from, self.to);
-            let target = moved.as_deref().unwrap_or(original);
-            let explicit_ext = original.file_name()?.to_str()? == trimmed;
-            let name = if explicit_ext {
-                target.file_name()?
-            } else {
-                target.file_stem()?
-            }
-            .to_str()?;
-            if self.after.resolve(new_dir, name) == WikiResult::Found(target) {
-                return replace(name);
-            }
-            // 目标名称冲突，或引用者移到了另一篇同名笔记旁边，改为明确的路径。
-            (target.to_path_buf(), explicit_ext)
-        };
+        let explicit = slash.contains('/');
+        let attachment = kind == ReferenceKind::Image && !is_note_embed(&slash);
 
-        let root_path = target.strip_prefix(self.root).ok()?;
+        // 不猜测缺失或有歧义的短名。显式路径即使未被索引，也要跟随所在目录移动。
+        let (original, explicit_ext) = match self
+            .before
+            .resolve_reference(self.root, old_dir, &slash, kind)
+        {
+            WikiResult::Found(path) => (
+                path.to_path_buf(),
+                path.file_name() == Path::new(&slash).file_name(),
+            ),
+            WikiResult::Missing if explicit => {
+                let path = wiki_path(self.root, old_dir, &slash)?;
+                if attachment || plinth_markdown::is_markdown(&path) || path == self.from {
+                    (path, true)
+                } else {
+                    (with_md_ext(&path), false)
+                }
+            }
+            _ => return None,
+        };
+        let target = self.destination(&original);
+        if explicit && original == target && (!relative || old_dir == new_dir) {
+            return None;
+        }
+        let resolves = |candidate: &str| {
+            self.after
+                .resolve_reference(self.root, new_dir, candidate, kind)
+                == WikiResult::Found(&target)
+        };
+        let stem = target.file_stem()?.to_str()?;
+        // 省略 .md 后含点号的嵌入可能被当作图片，保留后缀才能继续显示笔记卡片。
+        let keep_ext = explicit_ext || (kind == ReferenceKind::Image && !is_note_embed(stem));
+        if !explicit {
+            let short = if keep_ext {
+                target.file_name()?.to_str()?
+            } else {
+                stem
+            };
+            if resolves(short) {
+                return (short != name).then(|| short.to_owned());
+            }
+        }
+
         let spelling = |path: &Path| {
-            if !explicit_ext && path.extension().is_some_and(|ext| ext == "md") {
+            if !keep_ext && path.extension().is_some_and(|ext| ext == "md") {
                 path_to_posix(&path.with_extension(""))
             } else {
                 path_to_posix(path)
             }
         };
-        let mut name = spelling(root_path);
-        // 根目录中的文件没有目录前缀，必要时用 ./ 或 ../ 避免被当作短名称。
-        if relative
-            || (!name.contains('/')
-                && self.after.resolve(new_dir, &name) != WikiResult::Found(&target))
-        {
-            name = spelling(&relative_path(new_dir, &target));
-            if !name.starts_with("../") && !name.starts_with("./") {
-                name = format!("./{name}");
+        let mut result = spelling(target.strip_prefix(self.root).ok()?);
+        // 根目录中的同名笔记也需要显式前缀，否则会再次按短名解析。
+        if relative || (!result.contains('/') && !resolves(&result)) {
+            result = spelling(&relative_path(new_dir, &target));
+            if !result.starts_with("../") && !result.starts_with("./") {
+                result = format!("./{result}");
             }
         }
-        replace(&name)
+        // 显式路径优先按完整文件名匹配，省略末尾的 .md 仍可能指向另一篇笔记。
+        if !keep_ext && target.extension().is_some_and(|ext| ext == "md") && !resolves(&result) {
+            let full = format!("{result}.md");
+            if resolves(&full) {
+                result = full;
+            }
+        }
+        (result != name).then_some(result)
     }
-}
-
-/// 将路径转为 POSIX 斜杠风格字符串（用于双链与相对链接）。
-pub fn path_to_posix(path: &Path) -> String {
-    path.components()
-        .filter_map(|c| match c {
-            Component::ParentDir => Some("..".to_owned()),
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 fn rewrite_markdown_reference(
@@ -353,52 +274,33 @@ fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     })
 }
 
-fn normalize_path(path: &Path) -> Option<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir if !normalized.pop() => return None,
-            Component::ParentDir => {}
-            part => normalized.push(part.as_os_str()),
-        }
-    }
-    Some(normalized)
-}
-
-fn relative_path(from_dir: &Path, to_path: &Path) -> PathBuf {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_path.components().collect();
-    let common = from_parts
-        .iter()
-        .zip(&to_parts)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut out = PathBuf::new();
-    for _ in common..from_parts.len() {
-        out.push("..");
-    }
-    for part in &to_parts[common..] {
-        out.push(part.as_os_str());
-    }
-    out
-}
-
-fn with_md_ext(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".md");
-    PathBuf::from(os)
-}
-
-fn is_markdown_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_fallback_must_not_bind_to_an_existing_filename() {
+        let root = Path::new("vault");
+        let from = root.join("A/Draft.md");
+        let to = root.join("A/Plan.md.md");
+        let source = root.join("A/Index.md");
+        let mut plan = Relocation::new(root, &from, &to, true);
+        plan.add_note(&root.join("A/Plan.md"));
+        let (rewritten, count) = plan.rewrite("![[Draft]] [[Draft]]", &source).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(rewritten, "![[A/Plan.md.md]] [[A/Plan.md.md]]");
+        for dest in rewrite_targets(&rewritten, RewriteScope::Document) {
+            assert_eq!(
+                plan.after.resolve_reference(
+                    root,
+                    source.parent().unwrap(),
+                    &dest.target,
+                    dest.kind
+                ),
+                WikiResult::Found(&to)
+            );
+        }
+    }
 
     #[test]
     fn desktop_directory_move_preserves_short_targets_and_original_spacing() {

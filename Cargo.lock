@@ -2348,9 +2348,7 @@ dependencies = [
 name = "plinth-editor"
 version = "0.0.0"
 dependencies = [
- "chardetng",
  "encoding_rs",
- "fancy-regex",
  "ib-matcher",
  "ignore",
  "libc",
