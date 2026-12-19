@@ -114,20 +114,15 @@ impl App {
             } else {
                 8.0
             };
+            // 在查询展开比例之前就固定开关位置，让热区与绘制使用同一坐标。
+            self.layout.sidebar_button.x = fixed_x;
             let auto_hide = self.closed_header_tools_auto_hide();
             let share = self.closed_header_tools_share();
             let tabs_inset = if self.tab_strip_shown() { 0.0 } else { 8.0 };
             let l = &mut self.layout;
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-            // 侧栏开关永久固定在红绿灯右侧，无论是展开、收起还是悬停预览都不横向跳动；
-            // 单文档收起侧栏时随悬停显隐从 `0..SIDEBAR_TRIGGER_W` 平滑展开。
-            l.sidebar_button.x = fixed_x;
-            l.sidebar_button.w = if auto_hide {
-                SIDEBAR_TRIGGER_W * share
-            } else {
-                SIDEBAR_TRIGGER_W
-            };
-            let gap = if auto_hide { 6.0 * share } else { 6.0 };
+            l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
+            let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
             l.tabs.x = if auto_hide {
                 fixed_x + l.sidebar_button.w + gap
@@ -314,7 +309,7 @@ impl App {
         } else {
             top_bar.x + inset
         };
-        let gap = if auto_hide { 6.0 * share } else { 6.0 };
+        let gap = SIDEBAR_TRIGGER_GAP * share;
         if top_bar.y < TOP_BAR_END && self.layout.sidebar_button.x < top_bar.right() {
             tabs_x = tabs_x.max(self.layout.sidebar_button.right() + gap);
         }

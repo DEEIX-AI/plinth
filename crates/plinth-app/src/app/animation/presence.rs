@@ -129,12 +129,14 @@ impl App {
         let tools = &self.motion.module_fx.closed_header_tools;
         let tabbed = self.tab_strip_shown();
         // 收起时仅在侧栏开关的中心线以左触发，避免把短标题旁的 + 推走。
+        let trigger_right = sb_x + SIDEBAR_TRIGGER_W * 0.5;
         let hot_right = if !tools.shown {
-            sb_x + SIDEBAR_TRIGGER_W * 0.5
+            trigger_right
         } else if tabbed {
-            sb_x + SIDEBAR_TRIGGER_W + 10.0
+            // 标签向右让位多少，维持展开的范围就延伸多少，允许跟随被裁切的首个标签。
+            trigger_right + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP
         } else {
-            sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
+            sb_x + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP + 62.0 + 18.0
         };
         let in_top_left = self.layout.top_bar.h > 0.0
             && my >= 0.0
@@ -208,16 +210,18 @@ impl App {
         } else {
             bar.right() - 8.0
         };
-        let left_pad = if self.motion.module_fx.terminal_hover.shown {
-            92.0
-        } else {
-            80.0
-        };
-        let hot_left = (right_anchor - left_pad).max(bar.x);
+        let mut hot_left = right_anchor - 80.0;
+        if self.motion.module_fx.terminal_hover.shown {
+            // 保持展开的范围覆盖预览按钮让位后的新位置。
+            hot_left -= BUTTON + TAB_GAP;
+        } else if self.tab_strip_shown() {
+            // 标签不会随终端按钮左移。保护 + 左侧的标签，避免将关闭按钮挤出可见区。
+            hot_left = hot_left.max(self.tabs.new_tab.x);
+        }
         let hot_right = (right_anchor + 16.0).min(self.layout.window.right());
         let (mx, my) = self.pointer.mouse;
         let in_top_right = self.pointer.cursor_inside
-            && mx >= hot_left
+            && mx >= hot_left.max(bar.x)
             && mx <= hot_right
             && my >= 0.0
             && my <= bar.bottom() + 6.0;
