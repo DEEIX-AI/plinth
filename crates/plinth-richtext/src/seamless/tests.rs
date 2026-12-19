@@ -218,3 +218,38 @@ fn editing_latex_keeps_delimiters_even_before_a_digit() {
         assert_eq!(rope.to_string(), format!("前{expected}2"));
     }
 }
+
+#[test]
+fn trailing_closing_syntax_handles_nested_lists_and_ignores_indented_code() {
+    let opts = ParseOptions::default();
+
+    for line in [
+        "  - `任务/已完成/`：`status: Done`",
+        "    - `三级`：`status: Deep`",
+        "\t- `制表`：`status: Tab`",
+    ] {
+        let before_close = line.len() - 1;
+        assert_eq!(
+            trailing_closing_syntax_end(line, before_close, opts),
+            Some(line.len()),
+            "expected trailing backtick match for {line:?}"
+        );
+        assert_eq!(trailing_closing_syntax_end(line, line.len(), opts), None);
+    }
+
+    let bold = "    - 标题：**重点**";
+    let before_bold_close = bold.len() - 2;
+    assert_eq!(
+        trailing_closing_syntax_end(bold, before_bold_close, opts),
+        Some(bold.len())
+    );
+
+    let indented_code = "    `status: Code`";
+    assert_eq!(
+        trailing_closing_syntax_end(indented_code, indented_code.len() - 1, opts),
+        None
+    );
+
+    let indent_pos = "    - `x`";
+    assert_eq!(trailing_closing_syntax_end(indent_pos, 2, opts), None);
+}

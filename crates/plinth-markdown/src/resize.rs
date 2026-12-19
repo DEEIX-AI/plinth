@@ -32,8 +32,16 @@ pub fn resize(
     html(text, at, width, standalone)
 }
 
-/// 返回从 `text` 开头起算的第一张图片源码的字节范围（`![alt](src)` 或 `<img ...>`）。
+/// 返回从 `text` 开头起算的第一张图片源码的字节范围（`![alt](src)`、`![[img]]`、`<picture>...</picture>` 或 `<img ...>`）。
 pub fn image_span(text: &str) -> Option<Range<usize>> {
+    if let Some(rest) = text.strip_prefix("![[") {
+        let close = rest.find("]]")?;
+        let inner = &rest[..close];
+        if inner.contains(['\n', '\r']) {
+            return None;
+        }
+        return Some(0..(3 + close + 2));
+    }
     if text.starts_with("![") {
         let mut range = None;
         for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
@@ -45,6 +53,12 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
             }
         }
         return None;
+    }
+    if text.len() >= 8 && text[..8].eq_ignore_ascii_case("<picture") {
+        let lower = text.to_ascii_lowercase();
+        if let Some(end) = lower.find("</picture>") {
+            return Some(0..(end + "</picture>".len()));
+        }
     }
     img_tags(text).next().filter(|at| at.start == 0)
 }

@@ -52,6 +52,7 @@ pub(crate) mod resize;
 mod scroll;
 pub(crate) mod seamless;
 pub(crate) mod slash;
+pub(crate) mod source_drawer;
 pub(crate) mod spell;
 pub(crate) mod suggest;
 pub(crate) mod table;
@@ -160,6 +161,12 @@ pub(crate) struct MarkdownPreview {
     pub(crate) copied_code: Option<(usize, web_time::Instant)>,
     /// 鼠标所在图片的范围（窗口坐标）。
     pub(crate) image_hover: Option<plinth_render::Rect>,
+    /// 当前打开的顶部源码抽屉（锚定到文档 UTF-8 字节范围）。
+    pub(crate) source_drawer: Option<source_drawer::OpenSourceDrawer>,
+    /// 鼠标所在源码抽屉 / 悬停目标的字节范围（变化时触发重绘）。
+    pub(crate) source_hover: Option<std::ops::Range<usize>>,
+    /// 开关顶部源码抽屉后跳过一帧光标跟随与视口锚定，避免页面跳动。
+    pub(crate) suppress_caret_scroll_once: bool,
     /// 鼠标在可编辑表格边缘或角落控件上的悬停状态。
     pub(crate) table_hover: Option<TableHover>,
     /// 正在拖动重排表格行/列的状态。
@@ -230,8 +237,6 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_spell: Option<spell::SpellContextMenu>,
     /// 拼写检查单词缓存（小写词形 → 是否正确）。
     pub(crate) spell_cache: spell::SpellCache,
-    /// 正在拖动把手的图片。
-    pub(crate) resizing: Option<resize::Resizing>,
     /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
     pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
     /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
@@ -349,6 +354,9 @@ impl Default for MarkdownPreview {
             code_hover: None,
             copied_code: None,
             image_hover: None,
+            source_drawer: None,
+            source_hover: None,
+            suppress_caret_scroll_once: false,
             table_hover: None,
             table_drag: None,
             table_drag_fx: table_drag_fx::TableDragFx::default(),
@@ -383,7 +391,6 @@ impl Default for MarkdownPreview {
             menu_image: None,
             menu_spell: None,
             spell_cache: Default::default(),
-            resizing: None,
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
             table_col_resize: None,
@@ -672,6 +679,8 @@ impl MarkdownPreview {
         self.code_hover = None;
         self.copied_code = None;
         self.image_hover = None;
+        self.source_drawer = None;
+        self.source_hover = None;
         self.table_hover = None;
         self.table_selection = None;
         self.table_col_resize = None;

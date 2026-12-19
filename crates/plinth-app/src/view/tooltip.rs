@@ -222,30 +222,11 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (*rect, label.to_owned())
             }
-            Hover::ImageAction(action) => {
-                let Some(hovered) = app.preview.markdown.image_hover else {
+            Hover::SourceButton(button) => {
+                let Some((rect, label)) = app.source_button_tooltip_rect(button) else {
                     return;
                 };
-                let Some(image) = app.hits.markdown_images.iter().find(|i| i.rect == hovered)
-                else {
-                    return;
-                };
-                let Some(overlay) = image.overlay_layout(app.preview.markdown.area) else {
-                    return;
-                };
-                let rect = if action == crate::app::preview::markdown::resize::ImageAction::Delete {
-                    let Some(del) = overlay.delete else {
-                        return;
-                    };
-                    del
-                } else {
-                    let Some((rect, _)) = overlay.pill_buttons.iter().find(|(_, a)| *a == action)
-                    else {
-                        return;
-                    };
-                    *rect
-                };
-                (rect, action.label().to_owned())
+                (rect, label.to_owned())
             }
             _ => return,
         },

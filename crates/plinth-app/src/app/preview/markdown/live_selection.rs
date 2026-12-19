@@ -120,6 +120,31 @@ impl App {
                     let preview = &self.preview.markdown;
                     y >= preview.drawn.screen_y(layout.body_bottom())
                 });
+        if count == 1
+            && !shift
+            && !tail
+            && clicked_cell.is_none()
+            && self.hits.markdown_source_targets.iter().any(|t| {
+                !t.drawer_open
+                    && matches!(
+                        t.kind,
+                        plinth_typeset::SourceBlockKind::Math
+                            | plinth_typeset::SourceBlockKind::Mermaid
+                            | plinth_typeset::SourceBlockKind::Image
+                            | plinth_typeset::SourceBlockKind::Base
+                            | plinth_typeset::SourceBlockKind::Html
+                    )
+                    && t.rect.contains(x, y)
+            })
+        {
+            if let Some(doc) = self.editor.active_mut()
+                && !doc.selection.is_empty()
+            {
+                doc.selection = Selection::point(doc.selection.head);
+            }
+            self.focus = crate::app::Focus::Editor;
+            return;
+        }
         let mut source = if tail {
             self.editor
                 .active()
@@ -455,34 +480,15 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return source;
         };
-        let Some(doc) = self.editor.active() else {
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return source;
         };
-        let Some(rope) = doc.text().rope() else {
-            return source;
-        };
-        let source = source.min(rope.len_bytes());
-        let line = rope.byte_to_line(source);
-        let line_start = rope.line_to_byte(line);
-        let line_str = plinth_richtext::line_text(rope, line);
-        let rel = (source - line_start).min(line_str.len());
-        let Some(end) = plinth_richtext::seamless::trailing_closing_syntax_end(
-            &line_str,
-            rel,
+        plinth_richtext::snap_folded_trailing_syntax(
+            rope,
+            laid,
+            source,
             self.markdown_parse_options(),
-        ) else {
-            return source;
-        };
-        let target = line_start + end;
-        let Some((caret_x, caret_y, _)) = laid.caret_point(source) else {
-            return source;
-        };
-        if let Some((end_x, end_y, _)) = laid.caret_point(target)
-            && ((end_x - caret_x).abs() > 0.5 || (end_y - caret_y).abs() > 0.5)
-        {
-            return source;
-        }
-        target
+        )
     }
 
     /// 拖选范围若恰好只覆盖了折叠不可见（零宽）的行尾闭合语法定界符（如右反引号），
@@ -501,27 +507,13 @@ impl App {
         let chars = rope.len_chars();
         let from_byte = rope.char_to_byte(next.from().min(chars));
         let to_byte = rope.char_to_byte(next.to().min(chars));
-        if from_byte >= to_byte || rope.byte_to_line(from_byte) != rope.byte_to_line(to_byte) {
-            return next;
-        }
-        let line = rope.byte_to_line(from_byte);
-        let line_start = rope.line_to_byte(line);
-        let line_str = plinth_richtext::line_text(rope, line);
-        let from_rel = (from_byte - line_start).min(line_str.len());
-        let to_rel = (to_byte - line_start).min(line_str.len());
-        if plinth_richtext::seamless::trailing_closing_syntax_end(
-            &line_str,
-            from_rel,
+        if plinth_richtext::is_folded_trailing_syntax_range(
+            rope,
+            laid,
+            from_byte,
+            to_byte,
             self.markdown_parse_options(),
-        ) != Some(to_rel)
-        {
-            return next;
-        }
-        if let (Some((start_x, start_y, _)), Some((end_x, end_y, _))) =
-            (laid.caret_point(from_byte), laid.caret_point(to_byte))
-            && (end_x - start_x).abs() <= 0.5
-            && (end_y - start_y).abs() <= 0.5
-        {
+        ) {
             return origin;
         }
         next

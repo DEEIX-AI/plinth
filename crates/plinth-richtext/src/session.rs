@@ -670,6 +670,52 @@ pub fn visible_position(
             );
         }
     }
+    // Skip closed non-prose source-drawer leaves (Math, Mermaid, HTML, Base) during horizontal navigation.
+    if fresh
+        && let Some(md) = parsed
+        && let byte = rope.char_to_byte(pos)
+        && let Some(leaf) = SourceBridge::new(rope, md, 0, Some(0)).leaf_at(byte)
+        && !leaf.prose
+        && !leaf.table
+        && laid.is_some_and(|l| !l.shows_source(byte))
+    {
+        if forward {
+            let end_byte = leaf.leaf.end.min(rope.len_bytes());
+            if end_byte < rope.len_bytes() {
+                pos =
+                    plinth_core::movement::snap_rope_to_grapheme(rope, rope.byte_to_char(end_byte));
+                if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+                    pos = plinth_core::movement::snap_rope_to_grapheme(
+                        rope,
+                        rope.byte_to_char(separator.end),
+                    );
+                }
+            } else {
+                let start_line = rope.byte_to_line(leaf.leaf.start.min(rope.len_bytes()));
+                return match start_line.checked_sub(1) {
+                    Some(above) => plinth_core::movement::snap_rope_to_grapheme(
+                        rope,
+                        line_end(rope, above).max(body_start),
+                    ),
+                    None => body_start,
+                };
+            }
+        } else {
+            let start_line = rope.byte_to_line(leaf.leaf.start.min(rope.len_bytes()));
+            let visible = |l| {
+                let lb = rope.line_to_byte(l);
+                laid.is_some_and(|laid| laid.blank_point(lb).is_some())
+                    || !rope.line(l).chars().all(char::is_whitespace)
+            };
+            if let Some(above) = (0..start_line).rev().find(|&l| visible(l)) {
+                return plinth_core::movement::snap_rope_to_grapheme(
+                    rope,
+                    line_end(rope, above).max(body_start),
+                );
+            }
+            return body_start;
+        }
+    }
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
     if fresh
         && let Some(md) = parsed
@@ -917,6 +963,52 @@ pub fn line_edge_target(
         rope.byte_to_char(found.min(rope.len_bytes())),
     );
     Some((pos, wrapped))
+}
+
+/// 若原文字节位置 `source` 之后直到行尾只剩折叠不可见（未占用正向显示字形）的闭合行内语法定界符
+/// （如 `` `status: Done` `` 的右反引号），返回行尾字节偏移；已展开可见时保持原位。
+pub fn snap_folded_trailing_syntax(
+    rope: &Rope,
+    laid: &Laid,
+    source: usize,
+    parse_options: plinth_markdown::ParseOptions,
+) -> usize {
+    let source = source.min(rope.len_bytes());
+    let line = rope.byte_to_line(source);
+    let line_start = rope.line_to_byte(line);
+    let line_str = crate::line_text(rope, line);
+    let rel = (source - line_start).min(line_str.len());
+    let Some(end) = crate::seamless::trailing_closing_syntax_end(&line_str, rel, parse_options)
+    else {
+        return source;
+    };
+    if laid.shows_source(source) {
+        return source;
+    }
+    line_start + end
+}
+
+/// 判断字节区间 `from_byte..to_byte` 是否恰好只覆盖了单行末尾折叠不可见（零宽）的闭合行内语法定界符。
+pub fn is_folded_trailing_syntax_range(
+    rope: &Rope,
+    laid: &Laid,
+    from_byte: usize,
+    to_byte: usize,
+    parse_options: plinth_markdown::ParseOptions,
+) -> bool {
+    if from_byte >= to_byte || to_byte > rope.len_bytes() {
+        return false;
+    }
+    let line = rope.byte_to_line(from_byte);
+    if line != rope.byte_to_line(to_byte) {
+        return false;
+    }
+    let line_start = rope.line_to_byte(line);
+    let line_str = crate::line_text(rope, line);
+    let from_rel = (from_byte - line_start).min(line_str.len());
+    let to_rel = (to_byte - line_start).min(line_str.len());
+    crate::seamless::trailing_closing_syntax_end(&line_str, from_rel, parse_options) == Some(to_rel)
+        && !laid.shows_source(from_byte)
 }
 
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。

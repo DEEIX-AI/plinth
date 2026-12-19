@@ -120,6 +120,7 @@ impl Harness {
                 table_widths_rev: 0,
                 base_embeds: None,
                 base_embeds_rev: 0,
+                source_drawer: None,
             };
             let (mut laid, wanted) = Laid::build(
                 input,
@@ -287,6 +288,7 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
             table_widths_rev: 0,
             base_embeds: None,
             base_embeds_rev: 0,
+            source_drawer: None,
         };
         let near = Near {
             rows: (0.0, 520.0),

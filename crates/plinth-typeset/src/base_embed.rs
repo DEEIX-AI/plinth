@@ -14,7 +14,7 @@ use plinth_markdown::base::{CellValue, EvaluatedView, FileProp, PropRef, Summary
 use plinth_markdown::note_links::WIKI_TARGET;
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 
-use super::{Cx, Flow, Item, Out, property_chip_colors, rounded_frame};
+use super::{Cx, Flow, Item, Out, SourceBlockKind, property_chip_colors, rounded_frame};
 
 /// Internal action URL prefix for switching views on an embedded Base card (`<embed_key>\0<idx>`).
 pub const BASE_EMBED_VIEW: &str = "\u{1}base-view:";
@@ -204,6 +204,13 @@ impl Cx<'_, '_> {
             1.0,
             self.colors.table_frame,
         ));
+        self.push_source_target(
+            out,
+            Rect::new(x, y, width, total_h),
+            0..u32::MAX,
+            SourceBlockKind::Base,
+            Arc::from(""),
+        );
         Flow {
             height: total_h,
             first_baseline: None,
@@ -362,6 +369,13 @@ impl Cx<'_, '_> {
             1.0,
             self.colors.table_frame,
         ));
+        self.push_source_target(
+            out,
+            Rect::new(x, y, width, total_h),
+            0..u32::MAX,
+            SourceBlockKind::Base,
+            Arc::from(""),
+        );
         Flow {
             height: total_h,
             first_baseline: None,

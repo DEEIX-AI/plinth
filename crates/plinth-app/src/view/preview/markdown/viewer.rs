@@ -596,6 +596,8 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         text: String::new(),
         chars: 0,
         raw: None,
+        drawer: None,
+        in_property_panel: false,
         cell: None,
         preedit: false,
         line_numbers: false,

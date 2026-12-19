@@ -4,7 +4,7 @@
 
 use plinth_richtext::{
     horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
-    settle_caret_target, vertical_move_target,
+    settle_caret_target, snap_folded_trailing_syntax, vertical_move_target,
 };
 
 use crate::app::{App, ScrollTarget};
@@ -426,6 +426,7 @@ impl App {
             self.preview.markdown.doc == Some(doc.id)
                 && self.preview.markdown.checked == Some(doc.revision)
         });
+        let parse_options = self.markdown_parse_options();
         let (pos, upstream) = {
             let Some(doc) = self.editor.active() else {
                 return;
@@ -433,10 +434,18 @@ impl App {
             let Some(rope) = doc.text().rope() else {
                 return;
             };
+            let laid = self.preview.markdown.session.layout.as_ref();
+            let moved = match (moved, laid) {
+                (Some((target_source, false)), Some(laid)) => Some((
+                    snap_folded_trailing_syntax(rope, laid, target_source, parse_options),
+                    false,
+                )),
+                (other, _) => other,
+            };
             resolve_vertical_position(
                 rope,
                 parsed.as_deref(),
-                self.preview.markdown.session.layout.as_ref(),
+                laid,
                 fresh,
                 moved,
                 down,

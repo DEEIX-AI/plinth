@@ -19,18 +19,6 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::Palette;
 
-/// 绘制带阴影、1px 边框与半透实底的圆角胶囊或按钮基底。
-fn draw_capsule(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
-    frame.within(clip, |frame| {
-        let covered = frame.covered(rect, radius);
-        frame.shadow(rect, radius, 10.0, 3.0, p.shadow, Some(covered));
-        frame.rect_clipped(rect, p.popup_bg, radius, clip);
-        frame.rect_clipped(rect, p.popup_border, radius, clip);
-        let inner = rect.inset(1.0, 1.0);
-        frame.rect_clipped(inner, p.popup_bg, (radius - 1.0).max(0.0), clip);
-    });
-}
-
 mod block_handles;
 mod caret;
 mod decorations;
@@ -39,9 +27,9 @@ mod layout_pass;
 mod line_numbers;
 mod math_preview;
 mod post_pass;
-mod resize;
 mod seamless_popover;
 mod selection;
+mod source_controls;
 pub(crate) mod table;
 mod table_drag;
 mod toolbar;
@@ -116,9 +104,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if app.markdown_live() && app.preview.markdown.height > area.h {
         app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
     }
-    app.keep_markdown_caret_still(still, &laid);
+    let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
+    if !suppress_scroll {
+        app.keep_markdown_caret_still(still, &laid);
+    }
     app.preview.markdown.session.mount_view(laid);
-    app.follow_live_caret();
+    if !suppress_scroll {
+        app.follow_live_caret();
+    }
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
     if split {
@@ -202,12 +195,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
     let live = app.markdown_live();
-    let can_pick_code_lang = live
-        && app
-            .editor
-            .active()
-            .is_some_and(|d| d.readonly_reason().is_none());
-    let label_size = app.fonts.ui_small;
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
     let preedit = app.preedit_at(Focus::Editor);
@@ -276,8 +263,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             focus_sentence,
             focus_active,
             live,
-            can_pick_code_lang,
-            label_size,
             key_width: key.width,
             left,
             origin_y,

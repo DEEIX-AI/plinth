@@ -30,37 +30,126 @@ impl App {
         // 无法追溯逐条步骤（如外部重载或超出日志上限）时清除瞬态 AI 预览并把存留装饰夹紧到合法字符边界。
         if let Some(prev_rev) = self.preview.markdown.decorations_revision
             && prev_rev != doc_rev
-            && !self.preview.markdown.session.decorations.is_empty()
         {
-            if let Some(steps) = doc.byte_changes_since(prev_rev) {
-                let mut seq = plinth_richtext::ChangeSeq::default();
-                for (start, old_len, new_len) in steps {
-                    seq.push(plinth_richtext::ChangeMap::single(
-                        plinth_richtext::ByteOffset(start),
-                        old_len,
-                        new_len,
-                    ));
-                }
-                self.preview.markdown.session.decorations.map_seq(&seq);
-            } else {
-                self.preview
-                    .markdown
-                    .session
-                    .decorations
-                    .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
-                if let Some(rope) = doc.text().rope() {
-                    let len = rope.len_bytes();
-                    self.preview
+            let has_decos = !self.preview.markdown.session.decorations.is_empty();
+            let has_drawer = self
+                .preview
+                .markdown
+                .source_drawer
+                .as_ref()
+                .is_some_and(|d| d.doc == doc_id);
+            if has_decos || has_drawer {
+                if let Some(steps) = doc.byte_changes_since(prev_rev) {
+                    let mut seq = plinth_richtext::ChangeSeq::default();
+                    for (start, old_len, new_len) in steps {
+                        seq.push(plinth_richtext::ChangeMap::single(
+                            plinth_richtext::ByteOffset(start),
+                            old_len,
+                            new_len,
+                        ));
+                    }
+                    if has_decos {
+                        self.preview.markdown.session.decorations.map_seq(&seq);
+                    }
+                    if let Some(drawer) = self
+                        .preview
                         .markdown
-                        .session
-                        .decorations
-                        .sanitize_for_text(len, |b| {
-                            rope.char_to_byte(rope.byte_to_char(b.min(len)))
-                        });
+                        .source_drawer
+                        .as_mut()
+                        .filter(|d| d.doc == doc_id)
+                    {
+                        let mapped = seq.map_block_range(plinth_richtext::ByteOffset::range(
+                            drawer.range.clone(),
+                        ));
+                        let len = doc.text().rope().map_or(usize::MAX, ropey::Rope::len_bytes);
+                        let s = mapped.start.0.min(len);
+                        let e = mapped.end.0.min(len);
+                        if s >= e {
+                            self.preview.markdown.source_drawer = None;
+                        } else {
+                            drawer.range = s..e;
+                        }
+                    }
+                } else {
+                    if has_decos {
+                        self.preview
+                            .markdown
+                            .session
+                            .decorations
+                            .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
+                        if let Some(rope) = doc.text().rope() {
+                            let len = rope.len_bytes();
+                            self.preview
+                                .markdown
+                                .session
+                                .decorations
+                                .sanitize_for_text(len, |b| {
+                                    rope.char_to_byte(rope.byte_to_char(b.min(len)))
+                                });
+                        }
+                    }
+                    if has_drawer {
+                        self.preview.markdown.source_drawer = None;
+                    }
                 }
             }
         }
         self.preview.markdown.decorations_revision = Some(doc_rev);
+
+        // 1b. 当前解析结果已追上文档版本时，确保展开的顶部源码抽屉仍严格落在单个顶层块内，
+        // 避免拆块/删除后进入「幽灵打开态」。
+        if self.preview.markdown.checked == Some(doc_rev)
+            && self
+                .preview
+                .markdown
+                .source_drawer
+                .as_ref()
+                .is_some_and(|d| d.doc == doc_id)
+            && let (Some(parsed), Some(rope)) = (
+                self.preview.markdown.session.parsed.as_ref(),
+                self.editor.active().and_then(|d| d.text().rope()),
+            )
+        {
+            let len = rope.len_bytes();
+            let mut cleared = false;
+            if let Some(drawer) = self
+                .preview
+                .markdown
+                .source_drawer
+                .as_mut()
+                .filter(|d| d.doc == doc_id)
+            {
+                let s = drawer.range.start.min(len);
+                let e = drawer.range.end.min(len);
+                let s_ch = rope.char_to_byte(rope.byte_to_char(s));
+                let e_ch = rope.char_to_byte(rope.byte_to_char(e));
+                let trimmed_e = if s_ch < e_ch {
+                    let slice = rope.byte_slice(s_ch..e_ch).to_string();
+                    s_ch + slice.trim_end_matches(['\r', '\n']).len()
+                } else {
+                    s_ch
+                };
+                let matched = parsed.ranges.iter().enumerate().find_map(|(i, br)| {
+                    if i == 0 && parsed.properties.is_some() {
+                        return None;
+                    }
+                    (br.start < br.end
+                        && s_ch >= br.start
+                        && trimmed_e > s_ch
+                        && trimmed_e <= br.end)
+                        .then_some(br)
+                });
+                if let Some(br) = matched {
+                    drawer.range = s_ch..e_ch.min(br.end);
+                } else {
+                    cleared = true;
+                }
+            }
+            if cleared {
+                self.preview.markdown.source_drawer = None;
+                self.preview.markdown.property_layout_dirty = true;
+            }
+        }
 
         // 2. 同步实时编辑预览的查找匹配高亮层（`DecorationLayer::Search`）。
         let search_active = self.markdown_live()

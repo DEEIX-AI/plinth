@@ -811,3 +811,126 @@ fn click_with_drag_wobble_right_of_folded_inline_code_keeps_caret_visible() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn vertical_move_and_deep_nested_list_snap_folded_trailing_inline_code() {
+    use plinth_editor::Command;
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+
+    let source = concat!(
+        "- `任务/` — 可执行动作清单（`flow: Task`）\n",
+        "  - `任务/` 根目录：仅放 `status: Doing`（用目录高度控制注意力带宽）\n",
+        "  - `任务/待处理/`：`status: Todo`\n",
+        "  - `任务/已完成/`：`status: Done`\n",
+        "  - `任务/已归档/`：`status: Archived`（未完成但搁置/归档）\n",
+        "    - `三级`：`status: Deep`\n",
+    );
+    let (mut app, dir) = live_doc("md-agents-vertical-deep", source);
+
+    // 1. From end of longer upper sibling, ArrowDown lands after closing ` on Todo and Done.
+    put_caret(&mut app, "（用目录高度控制注意力带宽）", true);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    settle(&mut app);
+    let after_down_1 = with_caret(&app);
+    assert!(
+        after_down_1.contains("`status: Todo`|\n"),
+        "ArrowDown from longer line should land past closing backtick on Todo: {after_down_1:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Todo`\n  - |\n  - `任务/已完成/`"),
+        "Enter after ArrowDown should not split closing backtick on Todo: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    settle(&mut app);
+    let after_down_2 = with_caret(&app);
+    assert!(
+        after_down_2.contains("`status: Done`|\n"),
+        "Second ArrowDown should land past closing backtick on Done: {after_down_2:?}"
+    );
+
+    // 2. From end of longer lower sibling, ArrowUp lands after closing ` on Done.
+    put_caret(&mut app, "（未完成但搁置/归档）", true);
+    settle(&mut app);
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowUp), false));
+    settle(&mut app);
+    let after_up = with_caret(&app);
+    assert!(
+        after_up.contains("`status: Done`|\n"),
+        "ArrowUp from longer line should land past closing backtick on Done: {after_up:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Done`\n  - |\n  - `任务/已归档/`"),
+        "Enter after ArrowUp should not split closing backtick on Done: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 3. Clicking right of folded 4-space nested item snaps past closing `.
+    put_caret(&mut app, "可执行动作清单", false);
+    settle(&mut app);
+    let deep_end_byte = source.find("Deep").unwrap() + "Deep".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(deep_end_byte).unwrap();
+    let sx = laid.left() + cx;
+    let sy = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(sx + 18.0, sy);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let after_deep_click = with_caret(&app);
+    assert!(
+        after_deep_click.contains("`status: Deep`|\n"),
+        "Click right of 4-space nested folded pill should land past closing backtick: {after_deep_click:?}"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("`status: Deep`\n    - |\n"),
+        "Enter on 4-space nested item should not split closing backtick: {:?}",
+        with_caret(&app)
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 4. When Done is already revealed, clicking before closing ` keeps caret before `.
+    put_caret(&mut app, "Done", true);
+    settle(&mut app);
+    let done_end_byte = source.find("Done").unwrap() + "Done".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (before_x, before_y, before_h) = laid.caret_point(done_end_byte).unwrap();
+    let (after_x, _, _) = laid.caret_point(done_end_byte + 1).unwrap();
+    assert!(
+        after_x > before_x + 0.5,
+        "closing backtick should have positive width when revealed: {before_x} vs {after_x}"
+    );
+    let click_x = laid.left() + before_x + 0.5;
+    let click_y =
+        app.preview.markdown.area.y - app.preview.markdown.scroll() + before_y + before_h / 2.0;
+    app.on_mouse_move(click_x, click_y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let after_revealed_click = with_caret(&app);
+    assert!(
+        after_revealed_click.contains("`status: Done|`\n"),
+        "Clicking before revealed closing backtick should keep caret before backtick: {after_revealed_click:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

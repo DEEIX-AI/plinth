@@ -52,6 +52,10 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
     }
 }
 
+mod source_drawer;
+pub use source_drawer::{
+    DRAWER_TOOLS_H, DRAWER_TOOLS_W, SourceBlockKind, SourceDrawerInput, SourceTarget,
+};
 mod base_embed;
 mod block;
 mod code;
@@ -611,6 +615,10 @@ pub struct Cx<'a, 'f> {
     pub chars: usize,
     /// 可编辑的预览中，正在排的顶层块里光标所在的叶子块：显示原文，见 [`Raw`]。
     pub raw: Option<Raw>,
+    /// 当前顶层块若打开了顶部源码抽屉，记录抽屉原文与范围。
+    pub drawer: Option<SourceDrawerInput>,
+    /// 是否正在排版 YAML 属性面板（属性面板内部不产生源码抽屉按钮）。
+    pub in_property_panel: bool,
     /// 光标所在的表格里显示原文的那一格，见 `Cx::live_cell`；排这张表时取走。
     pub cell: Option<LiveCell>,
     /// 这一块中是否排入了输入法组字（[`Raw::preedit`]）；为真时，绘制光标时不再重复绘制组字文字。
@@ -872,7 +880,7 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        match self.raw_state(block) {
+        match self.raw_state(block, out.options.mermaid_enabled) {
             RawState::Laid => {}
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),
             RawState::Reveal {

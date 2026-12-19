@@ -156,6 +156,7 @@ impl StandaloneHost {
                 table_widths_rev: 0,
                 base_embeds: None,
                 base_embeds_rev: 0,
+                source_drawer: None,
             };
             let (mut built, _) = Laid::build(
                 input,
@@ -277,6 +278,7 @@ fn main() {
             table_widths_rev: 0,
             base_embeds: None,
             base_embeds_rev: 0,
+            source_drawer: None,
         };
         let near = Near {
             rows: (0.0, host.height),

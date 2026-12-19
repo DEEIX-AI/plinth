@@ -64,6 +64,11 @@ impl App {
             self.preview.markdown.table_hover = table;
             self.request_redraw();
         }
+        let src_hover = self.source_target_hovered(x, y).map(|t| t.range);
+        if src_hover != self.preview.markdown.source_hover {
+            self.preview.markdown.source_hover = src_hover;
+            self.request_redraw();
+        }
     }
 
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
@@ -468,7 +473,6 @@ impl App {
                     self.drag_markdown(x, y);
                 }
             }
-            Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableColResize => self.drag_table_col_resize(x),
             Drag::BaseColumn {
                 col_idx,

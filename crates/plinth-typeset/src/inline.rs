@@ -102,6 +102,22 @@ struct RunStyle {
     broken: bool,
 }
 
+/// 两个相邻 `Style` 是否属于同一个行内代码胶囊（展开的反引号与正文合并，紧邻的两个独立行内代码分开）。
+fn same_code_capsule_style(a: Style, b: Style) -> bool {
+    a.has(Style::CODE)
+        && b.has(Style::CODE)
+        && (a.has(Style::SYNTAX) || b.has(Style::SYNTAX) || a == b)
+}
+
+/// 两个相邻 `RunStyle` 是否属于同一个行内代码胶囊。
+fn same_code_capsule_run(a: RunStyle, b: RunStyle) -> bool {
+    (a.flags & Style::CODE != 0)
+        && (b.flags & Style::CODE != 0)
+        && ((a.flags & Style::SYNTAX != 0)
+            || (b.flags & Style::SYNTAX != 0)
+            || (a.flags == b.flags && a.link == b.link))
+}
+
 impl Cx<'_, '_> {
     fn style_of(&self, style: Style, para: Para) -> RunStyle {
         let code = style.has(Style::CODE);
@@ -234,7 +250,10 @@ impl Cx<'_, '_> {
         let mut atoms: Vec<Atom> = Vec::with_capacity(inline.text.len());
         let mut runs = Vec::new();
         let mut images = inline.images.iter();
-        for (range, style) in inline.runs() {
+        let runs_list: Vec<(std::ops::Range<usize>, Style)> = inline.runs().collect();
+        for (ri, (range, style)) in runs_list.iter().enumerate() {
+            let range = range.clone();
+            let style = *style;
             let st = self.style_of(style, para);
             if self.style.external_icon {
                 end_web_link(&mut atoms, &mut runs, inline, st.link);
@@ -263,23 +282,64 @@ impl Cx<'_, '_> {
                 continue;
             }
             let code = style.has(Style::CODE);
-            let pad = st.size * 0.4;
-            if code {
-                let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
+            let prev_is_code = ri > 0 && same_code_capsule_style(runs_list[ri - 1].1, style);
+            let next_is_code =
+                ri + 1 < runs_list.len() && same_code_capsule_style(style, runs_list[ri + 1].1);
+            let slot_w = if code {
+                self.frame
+                    .advance_faux(FontKind::Mono, Faux::default(), st.size, '`')
+            } else {
+                0.0
+            };
+            let inner_pad = (st.size * 0.28).round().max(3.0);
+            let margin_st = RunStyle {
+                flags: st.flags & !(Style::CODE | Style::MARK | Style::STRIKE),
+                link: 0,
+                ..st
+            };
+            if code && !prev_is_code {
+                let open_w = if style.has(Style::SYNTAX) {
+                    inline.text[range.clone()]
+                        .chars()
+                        .map(|c| {
+                            let c = if c == '\t' { ' ' } else { c };
+                            self.frame.advance_faux(st.font, st.faux, st.size, c)
+                        })
+                        .sum()
+                } else {
+                    0.0
+                };
+                let outer_left = (slot_w - open_w).max(0.0);
+                let can_brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
+                if outer_left > 0.01 {
+                    let margin_run = runs.len();
+                    runs.push(margin_st);
+                    atoms.push(Atom {
+                        kind: AtomKind::Pad,
+                        width: outer_left,
+                        trailing_gap: 0.0,
+                        lead_shift: 0.0,
+                        run: margin_run,
+                        brk: can_brk,
+                        attached: false,
+                        space: false,
+                        source: None,
+                    });
+                }
                 atoms.push(Atom {
                     kind: AtomKind::Pad,
-                    width: pad,
+                    width: inner_pad,
                     trailing_gap: 0.0,
                     lead_shift: 0.0,
                     run,
-                    brk,
-                    attached: false,
+                    brk: outer_left <= 0.01 && can_brk,
+                    attached: outer_left > 0.01,
                     space: false,
                     source: None,
                 });
             }
             let start = range.start;
-            for (i, c) in inline.text[range].char_indices() {
+            for (i, c) in inline.text[range.clone()].char_indices() {
                 let source = inline
                     .char_source_of(start + i)
                     .and_then(|s| u32::try_from(s).ok());
@@ -373,10 +433,22 @@ impl Cx<'_, '_> {
                 }
                 self.push_char(&mut atoms, c, run, st, source);
             }
-            if code {
+            if code && !next_is_code {
+                let close_w = if style.has(Style::SYNTAX) && prev_is_code {
+                    inline.text[range.clone()]
+                        .chars()
+                        .map(|c| {
+                            let c = if c == '\t' { ' ' } else { c };
+                            self.frame.advance_faux(st.font, st.faux, st.size, c)
+                        })
+                        .sum()
+                } else {
+                    0.0
+                };
+                let outer_right = (slot_w - close_w).max(0.0);
                 atoms.push(Atom {
                     kind: AtomKind::Pad,
-                    width: pad,
+                    width: inner_pad,
                     trailing_gap: 0.0,
                     lead_shift: 0.0,
                     run,
@@ -385,6 +457,21 @@ impl Cx<'_, '_> {
                     space: false,
                     source: None,
                 });
+                if outer_right > 0.01 {
+                    let margin_run = runs.len();
+                    runs.push(margin_st);
+                    atoms.push(Atom {
+                        kind: AtomKind::Pad,
+                        width: outer_right,
+                        trailing_gap: 0.0,
+                        lead_shift: 0.0,
+                        run: margin_run,
+                        brk: false,
+                        attached: true,
+                        space: false,
+                        source: None,
+                    });
+                }
             }
         }
         if self.style.external_icon {
@@ -871,6 +958,7 @@ impl Cx<'_, '_> {
         rtl: bool,
         out: &mut Vec<Item>,
     ) {
+        let mut code_capsule: Option<(usize, f32, f32, bool, FontKind, f32)> = None;
         let mut i = 0;
         while i < atoms.len() {
             let run = atoms[i].run;
@@ -1000,31 +1088,45 @@ impl Cx<'_, '_> {
                     Item::path(super::rounded_frame(rect, 4.0), 1.0, self.colors.border),
                 );
             }
-            if st.flags & Style::CODE != 0 && has_visible && end > start {
-                let m = self.frame.metrics(st.font, st.size);
-                let pad = st.size * 0.2;
-                let rect = Rect::new(
-                    start,
-                    baseline - m.ascent - pad,
-                    end - start,
-                    m.ascent + m.descent + pad * 2.0,
-                );
-                // 底色画在这一段的文字下面。
-                let fill = Item::Fill {
-                    rect,
-                    color: self.colors.code_inline,
-                    radius: self.style.inline_code_radius,
+            if st.flags & Style::CODE != 0 {
+                let (c_group, c_start, c_end, c_vis, c_font, c_size) = match code_capsule {
+                    Some((g, cs, ce, cv, cf, csz)) => {
+                        (g, cs.min(start), ce.max(end), cv || has_visible, cf, csz)
+                    }
+                    None => (group, start, end, has_visible, st.font, st.size),
                 };
-                out.insert(group, fill);
-                if let Some(border) = self.colors.elements.inline_code_border {
-                    out.insert(
-                        group + 1,
-                        Item::path(
-                            super::rounded_frame(rect, self.style.inline_code_radius),
-                            1.0,
-                            border,
-                        ),
+                code_capsule = Some((c_group, c_start, c_end, c_vis, c_font, c_size));
+                let next_is_code = j < atoms.len() && same_code_capsule_run(st, runs[atoms[j].run]);
+                if !next_is_code
+                    && let Some((g, cs, ce, cv, cf, csz)) = code_capsule.take()
+                    && cv
+                    && ce > cs
+                {
+                    let m = self.frame.metrics(cf, csz);
+                    let pad = csz * 0.2;
+                    let rect = Rect::new(
+                        cs,
+                        baseline - m.ascent - pad,
+                        ce - cs,
+                        m.ascent + m.descent + pad * 2.0,
                     );
+                    // 底色画在整组连续行内代码（含显露的反引号）下方，形成单一胶囊。
+                    let fill = Item::Fill {
+                        rect,
+                        color: self.colors.code_inline,
+                        radius: self.style.inline_code_radius,
+                    };
+                    out.insert(g, fill);
+                    if let Some(border) = self.colors.elements.inline_code_border {
+                        out.insert(
+                            g + 1,
+                            Item::path(
+                                super::rounded_frame(rect, self.style.inline_code_radius),
+                                1.0,
+                                border,
+                            ),
+                        );
+                    }
                 }
             }
             if st.flags & Style::MARK != 0 && end > start {

@@ -242,6 +242,9 @@ impl App {
         let Some(live_key) = live_key else {
             return false;
         };
+        if live_key == LiveKey::Escape && self.escape_source_drawer() {
+            return true;
+        }
         let mods = LiveKeyModifiers {
             cmd,
             shift: self.pointer.modifiers.shift_key(),

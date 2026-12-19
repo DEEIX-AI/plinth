@@ -29,6 +29,7 @@ mod reading;
 mod reflow;
 mod seamless;
 mod selection;
+mod source_drawer;
 mod stage3;
 mod stage4;
 mod tables;

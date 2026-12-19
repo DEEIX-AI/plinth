@@ -17,12 +17,13 @@ pub fn code_copy_button(code: Rect) -> Rect {
     )
 }
 
-/// 悬停前后使用同一顶部间距，避免鼠标经过时引起代码、行号和光标跳动。
-pub(super) fn top_padding(pad: f32, toolbar: bool) -> f32 {
-    if toolbar {
-        pad.max(TOOL_SIZE - TOOL_OVERHANG + 2.0)
+/// 围栏代码块与非围栏代码块的纵向留白：围栏块在正文上下各预留一行围栏槽位，
+/// 使聚焦展开 ```` ```lang ```` 与 ```` ``` ```` 时代码正文与卡片高度零位移。
+pub(super) fn code_vertical_pads(base: f32, line_h: f32, fenced: bool) -> (f32, f32) {
+    if fenced {
+        ((base * 0.4).round().max(5.0), line_h)
     } else {
-        pad
+        (base, 0.0)
     }
 }
 
@@ -52,6 +53,12 @@ impl Cx<'_, '_> {
         let wrap = out.options.code_word_wrap;
         let code_x = x + pad + gutter;
         let room = (width - pad * 2.0 - gutter).max(size);
+        let label_info =
+            (out.options.code_toolbar && fence.is_some() && !lang.is_empty()).then(|| {
+                let label_size = (size * 0.9).round().max(10.0);
+                let label_w = self.frame.measure(FontKind::Mono, label_size, lang);
+                (label_size, label_w)
+            });
         let language = plinth_syntax::resolve_fence(lang);
         let mut state = plinth_syntax::LineState::default();
         let bg_at = out.items.len();
@@ -60,7 +67,8 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         });
-        let first_row = y + top_padding(pad, out.options.code_toolbar);
+        let (outer_pad_y, fence_slot) = code_vertical_pads(pad, line_h, fence.is_some());
+        let first_row = y + outer_pad_y + fence_slot;
         let mut top = first_row;
         let mut first_baseline = None;
         let row = Row {
@@ -124,7 +132,7 @@ impl Cx<'_, '_> {
         let code_start = out.items.len();
         out.items.extend(code_items);
         let code_end = out.items.len();
-        let mut height = top + pad - y;
+        let mut height = (top + fence_slot + outer_pad_y) - y;
         if !wrap && self.horizontal_scroll && max_line_w > room + 0.5 {
             height += super::SCROLL_BAR_ROOM;
             out.scrolls.push(Scroller {
@@ -141,6 +149,20 @@ impl Cx<'_, '_> {
             color: self.colors.code_block,
             radius: self.style.code_radius,
         };
+        if let Some((label_size, label_w)) = label_info {
+            let label_x = (x + width - pad - label_w).max(x + pad);
+            let label_baseline = y + outer_pad_y + (line_h - m.ascent - m.descent) * 0.5 + m.ascent;
+            out.items.push(Item::Text {
+                x: label_x,
+                baseline: label_baseline,
+                text: lang.into(),
+                font: FontKind::Mono,
+                faux: Faux::default(),
+                size: label_size,
+                color: (self.token)(TokenKind::Type).alpha(0.85),
+                span: None,
+            });
+        }
         self.code_border(rect, &mut out.items);
         out.items.push(Item::Code {
             rect,

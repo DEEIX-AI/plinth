@@ -73,10 +73,9 @@ impl App {
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
-            Target::ImageAction(_, action) => Hover::ImageAction(action),
+            Target::SourceButton(button) => Hover::SourceButton(button),
             Target::MarkdownImage(_) => Hover::MarkdownImage,
             Target::TableColResize(block, col) => Hover::TableColResize(block, col),
-            Target::ImageHandle => Hover::ImageHandle,
             Target::BlockHandle(_) => Hover::BlockHandle,
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
             Target::PdfTool(tool) => Hover::PdfTool(tool),
@@ -423,11 +422,10 @@ impl App {
             resize_cursor(direction)
         } else if matches!(
             self.pointer.drag,
-            Drag::ImageResize | Drag::TableColResize | Drag::BaseColumn { .. }
+            Drag::TableColResize | Drag::BaseColumn { .. }
         ) || matches!(
             self.pointer.hover,
-            Hover::ImageHandle
-                | Hover::TableColResize(..)
+            Hover::TableColResize(..)
                 | Hover::Base(crate::app::preview::base::Target::ColumnResize(_))
         ) {
             CursorIcon::ColResize
@@ -526,7 +524,7 @@ impl App {
             Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
-                | Hover::ImageAction(_)
+                | Hover::SourceButton(_)
                 | Hover::PickerPart(_)
                 | Hover::Start(_)
                 | Hover::Placeholder(_)

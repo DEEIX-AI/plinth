@@ -104,6 +104,7 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
+        let source_drawer = input.source_drawer.clone();
         let raw = build_live_raw(
             rope,
             preedit,
@@ -203,6 +204,29 @@ impl Laid {
             let raw = raw
                 .as_ref()
                 .filter(|r| !mapped && r.0 == i && !(i == 0 && properties.is_some()));
+            let drawer_i = if !(i == 0 && properties.is_some())
+                && let Some((dr, kind)) = &source_drawer
+                && let Some(br) = ranges.get(i)
+                && let Some(rope) = rope
+                && dr.start >= br.start
+                && dr.end <= br.end
+                && br.start < br.end
+                && br.end <= rope.len_bytes()
+            {
+                let s = rope.char_to_byte(rope.byte_to_char(br.start));
+                let e = rope.char_to_byte(rope.byte_to_char(br.end));
+                (s < e && dr.start >= s && dr.end <= e).then(|| {
+                    let text: Arc<str> = rope.byte_slice(s..e).to_string().into();
+                    plinth_typeset::SourceDrawerInput {
+                        block_text: text,
+                        rel_range: (dr.start - s)..(dr.end - s),
+                        kind: *kind,
+                        parse_options: parsed.parse_options,
+                    }
+                })
+            } else {
+                None
+            };
             // 显示原文的块用 O(1) 的 `live_key` 区分缓存键，避免对超大块原文做全量哈希。
             let hash = match (raw, &live_key_for_hash) {
                 (Some(_), Some(lk)) => plinth_typeset::memo_key(|h| {
@@ -210,6 +234,13 @@ impl Laid {
                     (hash, lk).hash(h);
                 }),
                 _ => hash,
+            };
+            let hash = match &drawer_i {
+                Some(d) => plinth_typeset::memo_key(|h| {
+                    use std::hash::Hash;
+                    ("source_drawer", hash, &d.rel_range, d.kind, &*d.block_text).hash(h);
+                }),
+                None => hash,
             };
             let kept = later.as_ref().and_then(|later| {
                 let (old, block) = later.old.get(i)?;
@@ -270,6 +301,7 @@ impl Laid {
                     cx.memo.keep_only(std::iter::empty());
                 }
                 cx.table_widths = custom_widths;
+                cx.drawer = drawer_i.clone();
                 let laid = Arc::new(cx.layout_block_with_options(
                     block,
                     key.width,
@@ -277,14 +309,15 @@ impl Laid {
                     raw.map(|(_, r)| r),
                     key.block_options(),
                 ));
+                cx.drawer = None;
                 cx.table_widths = None;
                 laid
             });
-            // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
+            // 不在需要保留的范围内的块释放要画的项；显示原文或打开抽屉的块总是保留。
             let far = near
                 .as_ref()
                 .is_some_and(|near| !near.holds(i, top, laid.height));
-            let laid = if far && raw.is_none() && !laid.is_shed() {
+            let laid = if far && raw.is_none() && drawer_i.is_none() && !laid.is_shed() {
                 Arc::new(laid.shed())
             } else {
                 laid

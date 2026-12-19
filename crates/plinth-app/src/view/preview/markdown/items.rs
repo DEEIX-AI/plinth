@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use plinth_i18n::t;
 use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl, RowAction};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_richtext::{ByteOffset, overlay::ControlHandle};
@@ -11,7 +10,6 @@ use plinth_typeset::{Item, Span};
 use crate::app::hits::Hits;
 use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{BlockMotion, MarkdownPreview};
-use crate::icons;
 use crate::theme::Palette;
 
 use super::decorations::{
@@ -49,8 +47,6 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) focus_sentence: Option<std::ops::Range<usize>>,
     pub(super) focus_active: bool,
     pub(super) live: bool,
-    pub(super) can_pick_code_lang: bool,
-    pub(super) label_size: f32,
     pub(super) key_width: f32,
     pub(super) left: f32,
     pub(super) origin_y: f32,
@@ -852,114 +848,15 @@ fn draw_control_item(
 }
 
 fn draw_code_item(
-    frame: &mut Frame<'_>,
-    ctx: &BlockDrawCtx<'_>,
-    block_idx: usize,
+    _frame: &mut Frame<'_>,
+    _ctx: &BlockDrawCtx<'_>,
+    _block_idx: usize,
     code: (Rect, &std::sync::Arc<str>, &str, Option<u32>, bool),
-    area: Rect,
+    _area: Rect,
     hits: &mut Hits,
 ) {
-    let (r, text, lang, fence, diagram) = code;
-    let p = ctx.palette;
-    let mouse = ctx.mouse;
+    let (r, ..) = code;
     hits.markdown_codes.push(r);
-    let start = ctx.laid.block_range(block_idx).map_or(0, |br| br.start);
-    let source = start + fence.unwrap_or_default() as usize;
-    let can_pick = fence.is_some() && ctx.can_pick_code_lang;
-    let open = can_pick && ctx.md.suggest.code_badge == Some(source);
-    let copied = ctx.md.copied_code.is_some_and(|(key, _)| key == source);
-    let button = plinth_typeset::code_copy_button(r);
-    let over = |rect: Rect| rect.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
-    // 悬浮条跨过上边缘，指针移到外侧半段时仍需保持可见。
-    if !open && !copied && !over(r) && !over(Rect::new(r.x, button.y, r.w, button.h)) {
-        return;
-    }
-    if button.x < r.x || button.bottom() <= area.y {
-        return;
-    }
-    let expand = Rect {
-        x: button.x - button.w,
-        ..button
-    };
-    let show_expand = diagram && expand.x >= r.x;
-    let left = if show_expand { expand.x } else { button.x };
-    let label = if lang.is_empty() {
-        t!("preview-markdown-code-plain")
-    } else if lang.eq_ignore_ascii_case("mermaid") {
-        "Mermaid"
-    } else {
-        plinth_syntax::resolve_fence(lang).map_or(lang, |l| l.name)
-    };
-    let size = ctx.label_size;
-    let padding = if can_pick { 28.0 } else { 16.0 };
-    let room = (left - r.x - 11.0 - padding).min(160.0);
-    let label = crate::view::ellipsize(frame, label, size, room.max(0.0));
-    let width = (frame.measure(FontKind::Ui, size, &label) + padding).ceil();
-    let badge = (room >= size && (can_pick || !lang.is_empty()))
-        .then(|| Rect::new(left - width - 3.0, button.y, width, button.h));
-    let x = badge.map_or(left, |b| b.x);
-    let strip = Rect::new(x, button.y, button.right() - x, button.h);
-    super::draw_capsule(frame, p, strip.inset(-2.0, -2.0), 9.0, area);
-    let cy = button.y + button.h * 0.5;
-    let ink = |frame: &mut Frame<'_>, rect: Rect, active: bool| {
-        if active {
-            let hover = &p.popup_ui.controls.ghost.hover;
-            frame.rect_clipped(rect, hover.background, 6.0, area);
-            hover.foreground
-        } else {
-            p.text_muted
-        }
-    };
-    if let Some(b) = badge {
-        let color = ink(frame, b, can_pick && (open || over(b)));
-        frame.text(
-            FontKind::Ui,
-            size,
-            b.x + 8.0,
-            cy + size * 0.35,
-            &label,
-            color,
-            area,
-        );
-        frame.rect_clipped(
-            Rect::new(left - 2.0, cy - 6.0, 1.0, 12.0),
-            p.separator,
-            0.0,
-            area,
-        );
-        if can_pick {
-            icons::chevron(
-                frame,
-                (b.right() - 10.0, cy),
-                7.0,
-                icons::Direction::Down,
-                color,
-                area,
-            );
-            hits.push_control(
-                b,
-                ControlHandle::CodeLanguageBadge(ByteOffset::range(source..source)),
-            );
-        }
-    }
-    let center = (button.x + button.w * 0.5, cy);
-    let color = ink(frame, button, over(button));
-    if copied {
-        icons::check(frame, center, 12.0, p.accent, area);
-    } else {
-        icons::copy(frame, center, color, area);
-    }
-    hits.markdown_copy.insert(
-        hits.markdown_links.len(),
-        (source, std::sync::Arc::clone(text)),
-    );
-    hits.markdown_links.push((button, COPY.to_owned()));
-    if show_expand {
-        let color = ink(frame, expand, over(expand));
-        icons::expand(frame, (expand.x + expand.w * 0.5, cy), color, area);
-        hits.markdown_links.push((expand, EXPAND.to_owned()));
-        hits.markdown_expand = Some(std::sync::Arc::clone(text));
-    }
 }
 
 fn draw_property_delete(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: Rect) {

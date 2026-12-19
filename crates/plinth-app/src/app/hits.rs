@@ -70,6 +70,10 @@ pub struct Hits {
     /// 上一帧绘制的链接（区域和地址），点击时据此查找。
     pub(crate) markdown_controls:
         std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
+    /// 上一帧绘制的可展开源码抽屉 / 悬停按钮目标。
+    pub(crate) markdown_source_targets: Vec<SourceTargetHit>,
+    /// 上一帧绘制的源码抽屉 / 悬停操作按钮命中区。
+    pub(crate) markdown_source_buttons: Vec<SourceButtonHit>,
     /// 上一帧绘制的 YAML 属性行背景范围：仅用于滚动搬运前判定光标是否悬停在属性行上。
     pub(crate) markdown_property_rows: Vec<plinth_render::Rect>,
     pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
@@ -187,6 +191,8 @@ impl Hits {
             markdown_links,
             markdown_direct_links,
             markdown_controls,
+            markdown_source_targets,
+            markdown_source_buttons,
             markdown_property_rows,
             markdown_images,
             markdown_pictures,
@@ -239,6 +245,8 @@ impl Hits {
         markdown_links.clear();
         markdown_direct_links.clear();
         markdown_controls.clear();
+        markdown_source_targets.clear();
+        markdown_source_buttons.clear();
         markdown_property_rows.clear();
         markdown_images.clear();
         markdown_pictures.clear();
@@ -255,6 +263,36 @@ impl Hits {
         keys_parts.clear();
         extensions_parts.clear();
     }
+}
+
+/// 可展开顶部源码抽屉 / 悬停按钮的命中目标。
+#[derive(Debug, Clone)]
+pub(crate) struct SourceTargetHit {
+    pub(crate) block: usize,
+    pub(crate) rect: Rect,
+    pub(crate) preview_rect: Option<Rect>,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) kind: plinth_typeset::SourceBlockKind,
+    pub(crate) drawer_open: bool,
+    pub(crate) text: std::sync::Arc<str>,
+    pub(crate) image: Option<crate::app::preview::markdown::resize::ImageAt>,
+}
+
+/// 悬停按钮或展开态抽屉右上角按钮种类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceButtonKind {
+    Zoom,
+    ToggleSource,
+    Copy,
+    Close,
+}
+
+/// 上一帧绘制的源码按钮命中区。
+#[derive(Debug, Clone)]
+pub(crate) struct SourceButtonHit {
+    pub(crate) rect: Rect,
+    pub(crate) button: SourceButtonKind,
+    pub(crate) target: SourceTargetHit,
 }
 
 #[cfg(test)]

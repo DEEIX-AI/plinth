@@ -799,6 +799,11 @@ impl App {
                     .markdown_property_rows
                     .iter()
                     .any(|r| r.contains(px, py))
+                || self
+                    .hits
+                    .markdown_source_targets
+                    .iter()
+                    .any(|t| t.rect.inset(-4.0, -4.0).contains(px, py))
         };
         !touches(mx, my) && !touches(mx, my - dy)
     }
@@ -851,7 +856,6 @@ impl App {
             || md.link_hover.is_some()
             || md.link_popover.is_some()
             || md.math_popover.is_some()
-            || md.resizing.is_some()
             || md.table_col_resize.is_some()
             || md.table_drag.is_some()
             || md.table_selection.is_some()
@@ -865,6 +869,7 @@ impl App {
             || md.table_drag_fx.animating()
             || md.blocks.hover_unit.is_some()
             || md.code_hover.is_some()
+            || md.source_hover.is_some()
             || md.image_hover.is_some()
             || md.table_hover.is_some()
         {

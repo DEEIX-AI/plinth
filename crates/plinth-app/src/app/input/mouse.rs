@@ -101,11 +101,9 @@ impl App {
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
         }
-        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
+        if matches!(button, MouseButton::Left) && matches!(self.pointer.drag, Drag::Splitter { .. })
+        {
             self.remember_panel_width();
-        }
-        if matches!(self.pointer.drag, Drag::ImageResize) {
-            self.finish_image_resize();
         }
         let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
         let finish_col_resize = matches!(self.pointer.drag, Drag::TableColResize);

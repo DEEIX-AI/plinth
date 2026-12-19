@@ -80,6 +80,7 @@ fn with_layout_input<R>(
         crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
     };
     let token = |kind| p.token(kind);
+    let source_drawer = app.active_source_drawer_input();
     let rope = app.editor.active().and_then(|d| d.text().rope());
     let md = &mut app.preview.markdown;
     let input = LayoutInput {
@@ -103,6 +104,7 @@ fn with_layout_input<R>(
         table_widths_rev: md.table_widths_rev,
         base_embeds,
         base_embeds_rev,
+        source_drawer,
     };
     f(input)
 }
@@ -465,6 +467,20 @@ pub(super) fn resolve_layout(
             }
         }
     });
+    let is_checked = current_rev.is_some_and(|rev| app.preview.markdown.is_checked(rev));
+    if is_checked
+        && app
+            .preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|d| Some(d.doc) == app.editor.active().map(|doc| doc.id))
+        && !laid
+            .iter_blocks()
+            .any(|(_, _, b)| b.source_targets().iter().any(|t| t.drawer_open))
+    {
+        app.preview.markdown.source_drawer = None;
+    }
     LayoutOutcome {
         laid,
         still,

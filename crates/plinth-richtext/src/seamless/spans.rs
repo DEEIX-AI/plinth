@@ -392,8 +392,18 @@ pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) ->
     if at >= line.len() || !line.is_char_boundary(at) {
         return None;
     }
-    let analysis = analyze_leaf(line, opts);
-    let mut cur = at;
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (scan_line, shift) =
+        if (indent >= 4 || line.starts_with('\t')) && list_prefix_end(&line[indent..]).is_some() {
+            (&line[indent..], indent)
+        } else {
+            (line, 0)
+        };
+    if at < shift {
+        return None;
+    }
+    let analysis = analyze_leaf(scan_line, opts);
+    let mut cur = at - shift;
     let mut advanced = false;
     loop {
         let next = analysis
@@ -409,5 +419,5 @@ pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) ->
         cur = end;
         advanced = true;
     }
-    (advanced && cur == line.len()).then_some(line.len())
+    (advanced && cur == scan_line.len()).then_some(line.len())
 }
