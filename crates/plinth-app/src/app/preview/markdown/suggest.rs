@@ -927,21 +927,27 @@ impl App {
             body,
             inline,
             dynamic,
-            extension: _extension,
-            ..
+            extension,
+            title,
         } = hit
         {
+            // A menu may outlive an extension reload. Revalidate both TOML and JSON snippets.
+            if !self.extensions_enabled()
+                || !self.extensions.snippets.iter().any(|s| {
+                    s.scope.is_some() == dynamic
+                        && s.applies_to("markdown")
+                        && s.extension_id == extension
+                        && s.title == title
+                        && s.inline == inline
+                        && s.body == body
+                })
+            {
+                self.request_redraw();
+                return;
+            }
             if dynamic {
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.extensions_enabled()
-                    && self.extensions.snippets.iter().any(|s| {
-                        s.scope.is_some()
-                            && s.applies_to("markdown")
-                            && s.extension_id == _extension
-                            && s.body == body
-                    })
-                    && let Some(d) = self.editor.active()
-                {
+                if let Some(d) = self.editor.active() {
                     self.insert_code_snippet(
                         &body,
                         Some(start.saturating_sub(1)..d.selection.head),

@@ -472,7 +472,6 @@ settings-default-markdown-app-failed = 设置默认打开方式失败：{ $error
 settings-badge-beta = Beta
 settings-experimental-extensions = 启用扩展
 settings-extensions-enable = 启用扩展
-settings-section-extensions-manage = { plugin-manager }
 settings-extensions-directory = 扩展目录
 settings-extensions-directory-desc = 在文件管理器中打开本地扩展目录
 settings-extensions-open-dir = 打开文件夹

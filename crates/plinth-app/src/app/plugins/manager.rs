@@ -88,7 +88,7 @@ impl App {
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                let detail = t!(
+                let detail = plinth_i18n::trusted!(
                     "plugin-permissions-info",
                     permissions = e
                         .permissions
@@ -101,7 +101,7 @@ impl App {
                 self.show_alert(
                     &e.id.clone(),
                     &detail,
-                    vec![AlertButton::cancel(t!("common-close"))],
+                    vec![AlertButton::cancel(plinth_i18n::trusted!("common-close"))],
                     None,
                     |_, _| None,
                 );
@@ -121,7 +121,7 @@ impl App {
                     .entries
                     .iter()
                     .any(|e| e.managed && e.id == backup.id);
-                let source = t!("plugin-backup-source").to_owned();
+                let source = plinth_i18n::trusted!("plugin-backup-source").to_owned();
                 self.prepare_plugin(move || {
                     let change = Change::stage(&root, &backup.path, replace.then_some(&backup.id))?;
                     if change.preview().id != backup.id {
@@ -135,20 +135,24 @@ impl App {
 
     fn choose_plugin_source(&mut self, target: Option<String>) {
         let title = match &target {
-            None => t!("plugin-install-title").to_owned(),
-            Some(id) => t!("plugin-update-title", id = id.as_str()),
+            None => plinth_i18n::trusted!("plugin-install-title").to_owned(),
+            Some(id) => plinth_i18n::trusted!("plugin-update-title", id = id.as_str()),
         };
+        let mut buttons = vec![
+            AlertButton::new(plinth_i18n::trusted!("plugin-source-zip")),
+            AlertButton::new(plinth_i18n::trusted!("plugin-source-folder")),
+        ];
+        if !crate::extensions::RESOURCES_ONLY {
+            buttons.push(AlertButton::new(plinth_i18n::trusted!("plugin-source-git")));
+        }
+        let choices = buttons.len();
+        buttons.push(AlertButton::cancel(plinth_i18n::trusted!("common-cancel")));
         self.show_alert(
             &title,
-            t!("plugin-source-help"),
-            vec![
-                AlertButton::new(t!("plugin-source-zip")),
-                AlertButton::new(t!("plugin-source-folder")),
-                AlertButton::new(t!("plugin-source-git")),
-                AlertButton::cancel(t!("common-cancel")),
-            ],
+            plinth_i18n::trusted!("plugin-source-help"),
+            buttons,
             None,
-            move |i, _| (i < 3).then(|| UserEvent::PluginSource(target.clone(), i)),
+            move |i, _| (i < choices).then(|| UserEvent::PluginSource(target.clone(), i)),
         );
     }
 
@@ -161,7 +165,7 @@ impl App {
                 target,
                 folder: index == 1,
             }),
-            2 => self.show_form_dialog(
+            2 if !crate::extensions::RESOURCES_ONLY => self.show_form_dialog(
                 FormKind::PluginRepository(target),
                 TextField::with_text("", false),
                 DialogPart::Branch,
@@ -184,6 +188,9 @@ impl App {
     }
 
     pub(in crate::app) fn prepare_git_plugin(&mut self, target: Option<String>, url: String) {
+        if crate::extensions::RESOURCES_ONLY {
+            return;
+        }
         let Some(root) = self.extensions.effective_dir() else {
             return;
         };
@@ -240,7 +247,7 @@ impl App {
         self.show_alert(
             t!("plugin-change-error"),
             &detail,
-            vec![AlertButton::cancel(t!("common-close"))],
+            vec![AlertButton::cancel(plinth_i18n::trusted!("common-close"))],
             None,
             |_, _| None,
         );
@@ -259,19 +266,22 @@ impl App {
                 return;
             }
         };
+        if !self.accept_plugin_change(&change) {
+            return;
+        }
         let p = change.preview();
         let (title, button) = match (&p.from, &p.to) {
             (Some(_), None) => (
-                t!("plugin-confirm-removal"),
-                AlertButton::destructive(t!("plugin-remove")),
+                plinth_i18n::trusted!("plugin-confirm-removal"),
+                AlertButton::destructive(plinth_i18n::trusted!("plugin-remove")),
             ),
             (Some(_), Some(_)) => (
-                t!("plugin-confirm-update"),
-                AlertButton::new(t!("plugin-update")),
+                plinth_i18n::trusted!("plugin-confirm-update"),
+                AlertButton::new(plinth_i18n::trusted!("plugin-update")),
             ),
             _ => (
-                t!("plugin-confirm-install"),
-                AlertButton::new(t!("plugin-install")),
+                plinth_i18n::trusted!("plugin-confirm-install"),
+                AlertButton::new(plinth_i18n::trusted!("plugin-install")),
             ),
         };
         let version = match (&p.from, &p.to) {
@@ -296,12 +306,15 @@ impl App {
             source
         );
         if p.to.is_none() {
-            detail.push_str(&format!("\n\n{}", t!("plugin-removal-hint")));
+            detail.push_str(&format!(
+                "\n\n{}",
+                plinth_i18n::trusted!("plugin-removal-hint")
+            ));
         } else {
             let access = if p.permissions.is_empty() {
-                t!("plugin-resource-hint").to_owned()
+                plinth_i18n::trusted!("plugin-resource-hint").to_owned()
             } else {
-                t!(
+                plinth_i18n::trusted!(
                     "plugin-process-hint",
                     permissions = p
                         .permissions
@@ -313,14 +326,20 @@ impl App {
             };
             detail.push_str(&format!("\n\n{access}"));
             if p.from.is_some() {
-                detail.push_str(&format!("\n{}", t!("plugin-backup-hint")));
+                detail.push_str(&format!(
+                    "\n{}",
+                    plinth_i18n::trusted!("plugin-backup-hint")
+                ));
             }
         }
         let pending = RefCell::new(Some(change));
         self.show_alert(
             title,
             &detail,
-            vec![AlertButton::cancel(t!("common-cancel")), button],
+            vec![
+                AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
+                button,
+            ],
             None,
             move |i, _| {
                 if i == 1 {
@@ -332,7 +351,25 @@ impl App {
         );
     }
 
+    // A late confirmation must obey the current switch. The change rechecks the exact
+    // staged bytes under the package lock, including when restoring a backup.
+    fn accept_plugin_change(&mut self, change: &Change) -> bool {
+        if !self.extensions_enabled() {
+            return false;
+        }
+        if crate::extensions::RESOURCES_ONLY
+            && let Err(reason) = change.check_resources()
+        {
+            self.package_error(&reason);
+            return false;
+        }
+        true
+    }
+
     pub(in crate::app) fn apply_plugin_change(&mut self, change: Change) {
+        if !self.accept_plugin_change(&change) {
+            return;
+        }
         let id = change.preview().id.clone();
         let message = if change.preview().to.is_none() {
             t!("plugin-removed", id = id.as_str())

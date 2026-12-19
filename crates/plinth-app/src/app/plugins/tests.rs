@@ -1238,6 +1238,16 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
         app.alert_key(&Key::Named(NamedKey::Escape), false);
         assert!(!root.join(&id).exists());
         app.manage_plugin(Download(i));
+        let alert = app
+            .overlays
+            .alert
+            .as_ref()
+            .expect("expected install confirmation");
+        assert!(
+            alert.detail.contains(&id),
+            "{id} on retry: {}",
+            alert.detail
+        );
         approve(&mut app);
         assert!(root.join(&id).join("plugin.json").is_file());
         assert!(

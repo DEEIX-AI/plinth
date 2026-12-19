@@ -16,9 +16,9 @@ use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
 
 impl App {
-    /// 是否启用本地扩展与插件体系（`v0.1.0` 默认构建未开启 `experimental-modules` 时一律关闭）。
+    /// 桌面版需同时开启构建能力与用户开关。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        cfg!(feature = "experimental-modules") && self.config.experimental_extensions == Some(true)
+        crate::extensions::AVAILABLE && self.config.experimental_extensions == Some(true)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
@@ -46,32 +46,13 @@ impl App {
 
         #[cfg(not(target_arch = "wasm32"))]
         self.extensions.ensure_watcher(self.link.proxy.as_ref());
-        let previous = plinth_i18n::external_locale();
-        self.extensions.reload();
-        self.extensions
-            .match_system_language(self.config.language.unwrap_or_default());
-        let mut applied = false;
-        if let Some((_, loc)) = self.extensions.active_localization() {
-            let refs = loc
-                .sources
-                .iter()
-                .map(|(name, text)| (name.as_str(), text.as_str()))
-                .collect::<Vec<_>>();
-            match plinth_i18n::set_external_locale(&loc.locale, &refs) {
-                Ok(()) => applied = true,
-                Err(error) => self.notify(NoticeKind::Error, error),
-            }
-        }
-        if !applied {
-            plinth_i18n::clear_external_locale();
+        if let Err(error) = self
+            .extensions
+            .reload(self.config.language.unwrap_or_default())
+        {
+            self.notify(NoticeKind::Error, error);
         }
         crate::refresh_cjk_language();
-        // JSON 插件自己的标题和命令名也要按新语言重新解析。
-        if plinth_i18n::external_locale() != previous {
-            self.extensions.reload();
-            self.extensions
-                .match_system_language(self.config.language.unwrap_or_default());
-        }
         #[cfg(not(target_arch = "wasm32"))]
         self.close_revoked_plugin_tabs();
 
@@ -151,22 +132,19 @@ impl App {
 
     /// 激活第 `index` 个扩展界面语言包。
     pub(in crate::app) fn set_external_locale(&mut self, index: usize) {
-        let Some(loc) = self.extensions.localizations.get(index).cloned() else {
-            return;
-        };
         if !self.extensions_enabled() {
             return;
         }
-        let refs = loc
-            .sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
-        if let Err(error) = plinth_i18n::check_language_pack(&loc.locale, &refs) {
-            self.notify(NoticeKind::Error, error);
+        // Registered languages have already passed the same checks used on activation.
+        let Some(key) = self
+            .extensions
+            .localizations
+            .get(index)
+            .map(|loc| loc.key.clone())
+        else {
             return;
-        }
-        if self.edit_extension_state(|state| state.active_locale = Some(loc.key)) {
+        };
+        if self.edit_extension_state(|state| state.active_locale = Some(key)) {
             self.sync_extensions();
         }
     }

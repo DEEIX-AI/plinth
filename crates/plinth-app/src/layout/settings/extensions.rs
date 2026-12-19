@@ -302,10 +302,12 @@ pub(crate) fn compute(
         Row {
             title: t!("settings-extensions-enable").into(),
             meta: String::new(),
-            description: if app.extensions_enabled() {
-                t!("settings-extensions-beta-notice")
-            } else {
+            description: if !app.extensions_enabled() {
                 t!("plugin-off-detail")
+            } else if crate::extensions::RESOURCES_ONLY {
+                plinth_i18n::trusted!("plugin-resource-mode")
+            } else {
+                plinth_i18n::trusted!("settings-extensions-beta-notice")
             }
             .into(),
             toggle: Some((

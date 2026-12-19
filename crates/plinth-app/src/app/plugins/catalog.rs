@@ -166,7 +166,16 @@ impl App {
             return;
         }
         match result {
-            Ok(items) => {
+            Ok(mut items) => {
+                if crate::extensions::RESOURCES_ONLY {
+                    // Discovery filter only. Admission is based on the staged package.
+                    items.retain(|r| {
+                        !r.needs_process()
+                            && r.categories.iter().all(|s| {
+                                matches!(s.as_str(), "writing" | "languages" | "themes" | "icons")
+                            })
+                    });
+                }
                 self.plugin_runs.browser.releases = items;
                 self.plugin_runs.browser.loaded = Some(Instant::now());
                 self.catalog_layout_changed();

@@ -202,7 +202,7 @@ impl Plugin {
     /// 清单不是有效的 JSONC 对象，或标识、名称、版本范围、权限等公共字段不合法时返回原因。
     pub fn parse(text: &str, winc_version: &str) -> Result<Self, String> {
         Self::parse_located(text, winc_version)
-            .map(|(plugin, _)| plugin)
+            .map(|(plugin, _, _)| plugin)
             .map_err(|found| found.message)
     }
 
@@ -211,7 +211,10 @@ impl Plugin {
     /// # Errors
     ///
     /// 清单整体无效时返回该问题。
-    pub(crate) fn parse_located(text: &str, winc_version: &str) -> Result<(Self, Report), Found> {
+    pub(crate) fn parse_located(
+        text: &str,
+        winc_version: &str,
+    ) -> Result<(Self, Report, Json), Found> {
         let root = match Json::parse_jsonc_detailed(text) {
             Ok((root, _)) => root,
             Err(error) => {
@@ -248,7 +251,7 @@ impl Plugin {
                 ),
             })
             .collect();
-        Ok((plugin, report))
+        Ok((plugin, report, root))
     }
 
     /// 按 `winc_version` 解析已读成 JSON 的清单，把问题记入 `report`。错误与

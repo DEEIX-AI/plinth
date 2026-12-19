@@ -1,8 +1,10 @@
 //! 安装前按内置英语目录核对 Fluent 消息和参数，不改变当前语言。
-use super::{Locale, catalog, external_bundle};
+use super::{Bundle, Locale, catalog};
+use fluent_bundle::FluentResource;
 use fluent_syntax::ast;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
+use unic_langid::LanguageIdentifier;
 
 /// 收集 `pattern` 中引用的参数名。
 pub(super) fn pattern_vars(pattern: &ast::Pattern<&str>, vars: &mut BTreeSet<String>) {
@@ -86,7 +88,19 @@ pub fn check_language_pack(
     tag: &str,
     sources: &[(&str, &str)],
 ) -> Result<LanguageCoverage, String> {
-    external_bundle(tag, sources)?;
+    checked_bundle(tag, sources).map(|(_, coverage)| coverage)
+}
+
+/// Both activation and inspection must validate the same messages and variables.
+pub(super) fn checked_bundle(
+    tag: &str,
+    sources: &[(&str, &str)],
+) -> Result<(super::Bundle, LanguageCoverage), String> {
+    let langid: LanguageIdentifier = tag
+        .parse()
+        .map_err(|err| format!("invalid locale tag `{tag}`: {err}"))?;
+    let mut bundle = Bundle::new_concurrent(vec![langid]);
+    bundle.set_use_isolating(false);
     let catalog = english();
     let mut coverage = LanguageCoverage {
         translated: 0,
@@ -94,9 +108,9 @@ pub fn check_language_pack(
         unknown: Vec::new(),
     };
     for &(file, source) in sources {
-        let resource = fluent_syntax::parser::parse(source)
-            .map_err(|(_, e)| format!("{tag}/{file}: {e:?}"))?;
-        for entry in resource.body {
+        let resource = FluentResource::try_new(source.to_owned())
+            .map_err(|(_, errors)| format!("{tag}/{file}: {errors:?}"))?;
+        for entry in resource.entries() {
             let ast::Entry::Message(msg) = entry else {
                 continue;
             };
@@ -117,9 +131,12 @@ pub fn check_language_pack(
             }
             coverage.translated += 1;
         }
+        bundle
+            .add_resource(resource)
+            .map_err(|errors| format!("{tag}/{file}: {errors:?}"))?;
     }
     if coverage.translated == 0 {
         return Err(format!("{tag}: no matching Plinth messages"));
     }
-    Ok(coverage)
+    Ok((bundle, coverage))
 }

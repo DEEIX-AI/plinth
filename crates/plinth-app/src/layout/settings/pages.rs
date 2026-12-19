@@ -76,9 +76,9 @@ impl SettingsPage {
     /// 返回该设置页在当前构建配置下是否对外展示。
     ///
     /// `v0.1.0` 默认构建暂不考虑扩展模块，隐藏对应设置页；
-    /// 开启 `experimental-modules` 编译特性后恢复展示。
+    /// 桌面端开启 `resource-extensions` 后可单独展示该页面。
     pub fn available_in_build(self) -> bool {
-        cfg!(feature = "experimental-modules") || !matches!(self, SettingsPage::Extensions)
+        crate::extensions::AVAILABLE || !matches!(self, SettingsPage::Extensions)
     }
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；「终端」按开关动态显隐。
@@ -587,7 +587,7 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Extensions => vec![Section {
-                title: Some(t!("settings-section-extensions-manage")),
+                title: Some(t!("plugin-manager")),
                 items: vec![
                     Setting::ExperimentalExtensions,
                     Setting::ExtensionsDirectory,

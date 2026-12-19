@@ -21,6 +21,7 @@ pub struct Preview {
 /// Dropping a pending change discards its private staging folder.
 #[derive(Debug)]
 pub struct Change {
+    resource_check: Result<(), String>,
     root: PathBuf,
     before: Option<String>,
     incoming: Option<(Staging, String)>,
@@ -109,6 +110,7 @@ impl Change {
         let hash = stamp(&staging.path, id)?;
         Ok(Self {
             root: root.to_owned(),
+            resource_check: pkg.check_resources(),
             before,
             incoming: Some((staging, hash)),
             preview: Preview {
@@ -132,6 +134,7 @@ impl Change {
             root: root.to_owned(),
             before: Some(stamp(&root.join(id), id)?),
             incoming: None,
+            resource_check: Ok(()),
             preview: Preview {
                 id: id.to_owned(),
                 name: field(&header, "name"),
@@ -140,6 +143,14 @@ impl Change {
                 permissions: vec![],
             },
         })
+    }
+
+    /// Check the reviewed bytes against the resource-only build policy. Removal is always allowed.
+    ///
+    /// # Errors
+    /// Returns the package diagnostic without publishing the staged change.
+    pub fn check_resources(&self) -> Result<(), String> {
+        self.resource_check.clone()
     }
 
     /// Metadata to present before consuming the change.

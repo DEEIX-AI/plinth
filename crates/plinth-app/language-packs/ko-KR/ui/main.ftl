@@ -56,7 +56,6 @@ settings-startup-behavior = 시작 동작
 settings-extensions-enable = 로컬 확장 기능 사용
 settings-extensions-open-dir = 폴더 열기
 settings-extensions-reload = 새로 고침
-settings-extensions-beta-notice = 확장 기능으로 언어, 템플릿, 스니펫, 아이콘을 추가할 수 있습니다. 로컬 명령은 실행할 때마다 승인이 필요합니다.
 plugin-manager = 플러그인 관리
 plugin-choose-install = 플러그인 설치…
 plugin-choose-update = 업데이트…

@@ -14,7 +14,9 @@ use std::sync::Arc;
 use plinth_ext::ExtensionsState;
 pub(crate) use plinth_ext::Tier;
 #[cfg(not(target_arch = "wasm32"))]
-use plinth_ext::{LoadedExtension, Manifest, TargetOs};
+mod contributions;
+#[cfg(not(target_arch = "wasm32"))]
+mod scan;
 use plinth_theme::Theme;
 
 /// 扩展目录中扫描出的一条扩展条目（含有效 L0/L1 与损坏诊断）。
@@ -52,9 +54,11 @@ impl ExtensionEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedLocalizationEntry {
     pub(crate) key: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) locale: String,
     pub(crate) name: String,
-    pub(crate) sources: Vec<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sources: Vec<(String, String)>,
     pub(crate) partial: bool,
 }
 
@@ -246,202 +250,59 @@ impl ExtensionRegistry {
         true
     }
 
-    /// 扫描扩展目录并加载所有已启用 L0 扩展的能力。
+    /// 先读取资源，再选定宿主语言，最后解析清单标题并注册命令。每次刷新只扫描一次目录。
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reload(&mut self) {
+    pub(crate) fn reload(&mut self, choice: plinth_i18n::LocaleChoice) -> Result<(), String> {
         self.load_state();
-        if let Some(root) = self.effective_dir() {
-            self.scan_dir(&root);
+        let pending = if let Some(root) = self.effective_dir() {
+            self.scan_assets(&root)
         } else {
             self.clear_assets();
-        }
+            Vec::new()
+        };
+        self.match_system_language(choice);
+        let result = self.apply_language();
+        self.register_plugins(pending);
+        result
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn reload(&mut self) {
+    pub(crate) fn reload(&mut self, _: plinth_i18n::LocaleChoice) -> Result<(), String> {
         self.deactivate();
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn apply_language(&self) -> Result<(), String> {
+        if let Some((_, loc)) = self.active_localization() {
+            let refs = loc
+                .sources
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str()))
+                .collect::<Vec<_>>();
+            if let Err(error) = plinth_i18n::set_external_locale(&loc.locale, &refs) {
+                plinth_i18n::clear_external_locale();
+                return Err(error);
+            }
+        } else {
+            plinth_i18n::clear_external_locale();
+        }
+        Ok(())
+    }
+
+    #[cfg(all(test, unix, feature = "experimental-modules"))]
     pub(crate) fn scan_dir(&mut self, root: &Path) {
-        self.clear_assets();
-        use std::fs;
-
-        let Ok(read_dir) = fs::read_dir(root) else {
-            return;
-        };
-        let mut dirs = Vec::new();
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            if let Ok(meta) = fs::symlink_metadata(&path)
-                && meta.is_dir()
-                && !meta.file_type().is_symlink()
-            {
-                dirs.push(path);
-            }
-        }
-        dirs.sort();
-        self.backups = plinth_plugin::backups(root);
-
-        for dir in dirs {
-            let folder_id = dir
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_owned();
-            if folder_id.starts_with('.') {
-                continue;
-            }
-            if fs::symlink_metadata(dir.join("plugin.json")).is_ok() {
-                self.collect_plugin(dir, folder_id);
-                continue;
-            }
-            let (summary, diag) = plinth_ext::scan_manifest_only(&dir);
-            let Some(summary) = summary else {
-                let raw_manifest = try_read_raw_header(&dir);
-                let (id, name, version, author, description) = match raw_manifest {
-                    Some(m) => (m.id, m.name, m.version, m.author, m.description),
-                    None => (
-                        folder_id.clone(),
-                        folder_id,
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                    ),
-                };
-                self.entries.push(ExtensionEntry {
-                    managed: false,
-                    permissions: Vec::new(),
-                    id,
-                    name,
-                    version,
-                    author,
-                    description,
-                    tier: Tier::L0,
-                    enabled: false,
-                    platform_supported: true,
-                    errors: if diag.errors.is_empty() {
-                        vec!["invalid extension manifest".to_owned()]
-                    } else {
-                        diag.errors
-                    },
-                    dir,
-                });
-                continue;
-            };
-
-            let id = summary.manifest.id.clone();
-            let platform_supported = TargetOs::matches_current(summary.manifest.os.as_deref());
-            let mut enabled = match summary.tier {
-                Tier::L0 => self.state.is_l0_enabled(&id),
-                // L1 运行时将在后续 E2 阶段启用；E1 保持停用并标注提示。
-                Tier::L1 => false,
-            };
-            if !platform_supported {
-                enabled = false;
-            }
-
-            if summary.tier == Tier::L0 && enabled {
-                let (loaded, load_diag) = plinth_ext::load_dir(&dir);
-                let Some(loaded) = loaded else {
-                    self.entries.push(ExtensionEntry {
-                        managed: false,
-                        permissions: Vec::new(),
-                        id,
-                        name: summary.manifest.name,
-                        version: summary.manifest.version,
-                        author: summary.manifest.author,
-                        description: summary.manifest.description,
-                        tier: summary.tier,
-                        enabled: false,
-                        platform_supported,
-                        errors: load_diag.errors,
-                        dir,
-                    });
-                    continue;
-                };
-                let theme_errors = self.collect_l0_assets(loaded);
-                self.entries.push(ExtensionEntry {
-                    managed: false,
-                    permissions: Vec::new(),
-                    id,
-                    name: summary.manifest.name,
-                    version: summary.manifest.version,
-                    author: summary.manifest.author,
-                    description: summary.manifest.description,
-                    tier: summary.tier,
-                    enabled: theme_errors.is_empty(),
-                    platform_supported,
-                    errors: theme_errors,
-                    dir,
-                });
-            } else {
-                self.entries.push(ExtensionEntry {
-                    managed: false,
-                    permissions: Vec::new(),
-                    id,
-                    name: summary.manifest.name,
-                    version: summary.manifest.version,
-                    author: summary.manifest.author,
-                    description: summary.manifest.description,
-                    tier: summary.tier,
-                    enabled,
-                    platform_supported,
-                    errors: Vec::new(),
-                    dir,
-                });
-            }
-        }
+        let pending = self.scan_assets(root);
+        self.register_plugins(pending);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn collect_l0_assets(&mut self, loaded: LoadedExtension) -> Vec<String> {
-        let ext_id = loaded.manifest.id.clone();
-        let mut errors = Vec::new();
-
-        let mut staged_themes = Vec::new();
-        for theme_dir in &loaded.theme_dirs {
-            let (theme, diag) = plinth_theme::load_dir(theme_dir);
-            if let Some(theme) = theme {
-                staged_themes.push(Arc::new(theme));
-            } else if let Some(err) = diag.errors.first() {
-                errors.push(format!("{}: {err}", theme_dir.display()));
-            }
+    fn enabled_resource(&self, id: &str) -> bool {
+        if super::RESOURCES_ONLY {
+            self.state.enabled.get(id) == Some(&true)
+        } else {
+            self.state.is_l0_enabled(id)
         }
-        if !errors.is_empty() {
-            return errors;
-        }
-        self.themes.extend(staged_themes);
-
-        for loc in loaded.localizations {
-            self.collect_language(&ext_id, loc, false);
-        }
-
-        for snip in loaded.snippets {
-            self.snippets.push(LoadedSnippetEntry {
-                extension_id: ext_id.clone(),
-                id: snip.id,
-                title: snip.title,
-                keywords: snip.keywords,
-                body: snip.body,
-                inline: snip.inline,
-                scope: None,
-            });
-        }
-
-        for km in loaded.keymaps {
-            let key = format!("{ext_id}:{}", km.id);
-            self.keymaps.push(LoadedKeymapEntry {
-                key,
-                shortcuts: km.file.shortcuts,
-            });
-        }
-
-        for (macro_name, expansion) in loaded.manifest.contributes.tex_macros {
-            self.tex_macros.insert(macro_name, expansion);
-        }
-
-        errors
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -455,7 +316,8 @@ impl ExtensionRegistry {
         });
     }
 
-    pub(crate) fn match_system_language(&mut self, choice: plinth_i18n::LocaleChoice) {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn match_system_language(&mut self, choice: plinth_i18n::LocaleChoice) {
         self.automatic_locale = if choice == plinth_i18n::LocaleChoice::Auto
             && self.state.active_locale.is_none()
             && !self.localizations.is_empty()
@@ -494,12 +356,6 @@ impl ExtensionRegistry {
         self.state.active_locale.as_ref()?;
         self.active_localization().map(|(i, _)| i)
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn try_read_raw_header(dir: &Path) -> Option<Manifest> {
-    let text = std::fs::read_to_string(dir.join("plinth-extension.toml")).ok()?;
-    plinth_ext::parse_manifest(&text).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -575,133 +431,8 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl ExtensionRegistry {
-    fn collect_plugin(&mut self, dir: PathBuf, folder: String) {
-        let mut entry = ExtensionEntry {
-            managed: true,
-            permissions: Vec::new(),
-            name: folder.clone(),
-            id: folder,
-            version: String::new(),
-            author: String::new(),
-            description: String::new(),
-            tier: Tier::L0,
-            enabled: false,
-            platform_supported: true,
-            errors: Vec::new(),
-            dir,
-        };
-        match plinth_plugin::inspect(&entry.dir) {
-            Err(reason) => entry.errors.push(reason),
-            Ok(package) => {
-                entry.tier = package.tier();
-                entry.permissions = package
-                    .manifest
-                    .permissions
-                    .iter()
-                    .map(|p| p.label())
-                    .collect();
-                entry.platform_supported = package.supported();
-                let has_assets = package.has_assets();
-                if package.manifest.id == entry.id
-                    && let Some(hash) = &package.grant
-                {
-                    use plinth_config::plugin::ButtonIcon;
-                    use plinth_plugin::interface::Place;
-                    let schema =
-                        std::rc::Rc::new(plinth_plugin::fields::Schema::new(&package.manifest));
-                    if package.enabled(&self.state) {
-                        for item in package.interface(self.commands.len(), &schema) {
-                            if let Place::Button(_, Some(ButtonIcon::File(path))) = &item.place
-                                && self.button_icons.len() < 128
-                                && let Some(path) = path.to_str()
-                                && let Ok(icon) = plinth_plugin::read_icon(&entry.dir, path)
-                            {
-                                self.button_icons
-                                    .insert(self.items.len(), ToolbarIcon::new(icon));
-                            }
-                            self.items.push(item);
-                        }
-                    }
-                    self.commands
-                        .extend(package.actions().map(|(operation, c)| LocalCommand {
-                            operation,
-                            id: entry.id.clone(),
-                            dir: entry.dir.clone(),
-                            hash: hash.clone(),
-                            command: c.clone(),
-                            schema: schema.clone(),
-                            target_file: None,
-                        }));
-                }
-                let enabled = package.enabled(&self.state);
-                let manifest = &package.manifest;
-                entry.name = manifest.name.clone();
-                entry.description = manifest.description.clone();
-                if entry.description.is_empty() && has_assets {
-                    let mut resources = Vec::new();
-                    if !package.icons.is_empty() {
-                        resources.push(plinth_i18n::t!("plugin-asset-icons"));
-                    }
-                    if !package.themes.is_empty() {
-                        resources.push(plinth_i18n::t!("plugin-asset-themes"));
-                    }
-                    if !package.snippets.is_empty() {
-                        resources.push(plinth_i18n::t!("plugin-asset-snippets"));
-                    }
-                    entry.description = resources.join(" · ");
-                }
-                for (loc, coverage) in &package.localizations {
-                    if !entry.description.is_empty() {
-                        entry.description.push_str(" · ");
-                    }
-                    if entry.name != loc.name {
-                        entry.description.push_str(&loc.name);
-                        entry.description.push_str(" · ");
-                    }
-                    entry.description.push_str(&plinth_i18n::t!(
-                        "catalog-language-coverage",
-                        translated = coverage.translated,
-                        total = coverage.total
-                    ));
-                }
-                entry.version = manifest.version.clone();
-                if manifest.id != entry.id {
-                    entry.errors.push(plinth_i18n::t!(
-                        "plugin-directory-mismatch",
-                        id = manifest.id.as_str()
-                    ));
-                } else if !manifest.compatible {
-                    entry.errors.push(plinth_i18n::t!(
-                        "plugin-incompatible",
-                        range = manifest.winc.as_str()
-                    ));
-                } else if entry.tier == Tier::L0 && !has_assets {
-                    entry
-                        .errors
-                        .push(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
-                } else if enabled {
-                    self.items
-                        .extend(package.snippet_items(self.snippets.len()));
-                    self.themes.extend(package.themes.into_iter().map(Arc::new));
-                    self.icon_packs.extend(package.icons);
-                    for (loc, coverage) in package.localizations {
-                        self.collect_language(&entry.id, loc, coverage.translated < coverage.total);
-                    }
-                    self.snippets
-                        .extend(package.snippets.into_iter().map(|spec| LoadedSnippetEntry {
-                            extension_id: entry.id.clone(),
-                            id: spec.name.clone(),
-                            title: spec.name,
-                            keywords: spec.prefixes,
-                            body: spec.body,
-                            inline: false,
-                            scope: Some(spec.scope),
-                        }));
-                    entry.enabled = true;
-                }
-            }
-        }
-        self.entries.push(entry);
-    }
+struct PendingPlugin {
+    dir: PathBuf,
+    folder: String,
+    scanned: Result<plinth_plugin::ScannedPackage, String>,
 }

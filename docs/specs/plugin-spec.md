@@ -1,6 +1,13 @@
 # Plinth 本地插件
 
-桌面实验构建在同一扩展目录识别 `plinth-extension.toml` 和 `plugin.json`。一个包只放一种清单，安装目录名须与插件 ID 相同。两类包沿用同一份启停状态。桌面端需要在编译时开启 `plinth-app/experimental-modules`，并在设置中启用扩展（`experimental.extensions`）。
+默认构建隐藏扩展页。桌面端选择下面一种构建，再在「设置 → 扩展」打开总开关（`experimental.extensions`）。两种构建都识别 `plinth-extension.toml` 和 `plugin.json`，共用安装目录和启停状态。每个包只能放一种清单，安装目录名须与插件 ID 相同。
+
+| 构建特性 | 可以使用的扩展 | 启用方式 |
+| --- | --- | --- |
+| `plinth-app/resource-extensions` | 主题、文件图标、独立的单语界面包、Markdown 写作片段 | 新发现的资源须逐个启用。通用设置中的「添加语言」会安装并切换。 |
+| `plinth-app/experimental-modules` | 包含上述资源，并保留本文的命令、工具、Git 来源等实验能力 | 沿用原有开关与逐次授权。该特性也开启同步、批量导入等其他实验模块。 |
+
+资源版按整个包判断。即使包内有可用主题，只要还声明命令、额外能力或程序权限，就不会加载其中任何资源。旧 TOML 包的快捷键和数学宏也只在完整实验版启用。资源版不提供 Git 安装入口，支持目录、ZIP、商店和备份恢复。已安装的命令包不会因为原有授权而在资源版执行。开发者命令行仍可检查和管理实验包，桌面端在扫描时重新判断。
 
 ## 从图标包开始
 
@@ -12,10 +19,10 @@ cargo xtask plugin check paper --json
 cargo xtask plugin pack paper paper.zip
 cargo xtask plugin install paper.zip
 cargo xtask plugin list
-cargo run -p plinth --features plinth-app/experimental-modules
+cargo run -p plinth --features plinth-app/resource-extensions
 ```
 
-启用扩展后，在「设置 → 外观 → 文件图标」选择 **Paper**。打开文件树，检查 Markdown 和其他类型的文件，再在扩展页停用示例。找不到主题或匹配项时回退到内置图标。原有系统图标选项仍可单独选择。
+在扩展页启用 `example.paper` 后，在「设置 → 外观 → 文件图标」选择 **Paper**。打开文件树，检查 Markdown 和其他类型的文件，再在扩展页停用示例。找不到主题或匹配项时回退到内置图标。原有系统图标选项仍可单独选择。
 
 ## 清单与兼容性
 
@@ -50,17 +57,17 @@ cargo run -p plinth --features plinth-app/experimental-modules
 | 其余 Winc 贡献 | 语言定义、语法片段等目前仅解析与校验 |
 | 含进程权限的包 | 归入 L1，默认停用。仅允许经用户启用和逐次确认的手动调用。安装、扫描和检查均不会运行包内程序 |
 
-`check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示当前桌面宿主有可以加载的资源或命令，`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
+`check` 报告中的 `compatible` 表示已满足平台和版本约束，`canActivate` 表示完整实验版有可以加载的资源或命令。`resourceIssue` 为 `null` 表示包满足资源版的准入规则，否则给出原因。`themes` 列出配色主题，`localCommands[].operation` 标明调用类型，`entryPoints` 列出可绑定的入口，`deferred` 列出还有未接入条目的贡献类型。实际显示仍取决于授权、文档上下文与可用按键。`plugin list` 列出 `plugin.json` 包，旧格式扩展可在桌面扩展页查看。用 `plugin enable ID` 或 `plugin disable ID` 切换单个包的状态，桌面端仍须打开扩展总开关。更新会保留已停用状态。
 
 ## 界面语言包
 
-在桌面实验构建中开启「设置 → 扩展 → 启用扩展」。到「设置 → 通用 → 显示语言」选择「添加 日本語（预览）」等选项，可以离线安装并直接切换。日语、韩语、德语和法语预览包只翻译了部分常用界面。内置简体中文和英文无需安装。macOS 菜单栏的语言切换可能需要重启应用。
+在支持扩展的桌面构建中开启「设置 → 扩展 → 启用扩展」。到「设置 → 通用 → 显示语言」选择「添加 日本語（预览）」等选项，可以离线安装并直接切换。日语、韩语、德语和法语预览包只翻译了部分常用界面。内置简体中文和英文无需安装。macOS 菜单栏的语言切换可能需要重启应用。
 
-也可以从「扩展」安装 ZIP、目录或 HTTPS Git 仓库，再在语言菜单中选择已安装的语言。更新和移除沿用普通插件管理。仅安装来源可信的译文，语言包能改变界面中包括确认提示在内的文字。语言包不执行代码，不能声明进程权限。
+也可以从「扩展」安装并启用语言包，再到语言菜单中选择。语言包不能声明进程权限。仅安装来源可信的译文。安装、更新、移除、程序授权和运行的确认框由应用提供文案，启用外部语言包时这些提示使用内置英语。插件名称、版本、来源和参数按实际包显示。
 
 ### 编写自己的翻译
 
-每种语言用一个目录保存 UTF-8 的 `.ftl` 文件，目录相对于包根目录。一个插件可提供多种语言。用 BCP 47 标签标识语言，用该语言的自称作为 `name`。例如下面的 `plugin.json` 和 `ui/main.ftl` 就能提供一个法语包。
+每种语言用一个目录保存 UTF-8 的 `.ftl` 文件，目录相对于包根目录。资源版仅接收独立的单语包，完整实验版可在一个包中提供多种语言。用 BCP 47 标签标识语言，用该语言的自称作为 `name`。例如下面的 `plugin.json` 和 `ui/main.ftl` 就能提供一个法语包。
 
 ```json
 {
@@ -89,11 +96,19 @@ cargo xtask plugin check crates/plinth-app/language-packs/fr-FR
 cargo xtask plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 ```
 
-检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。
+检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。只供宿主确认框使用的键即使被识别，也不会覆盖确认框。
+
+### 语言包发布前检查
+
+1. 在应用仓库运行 `cargo test -p plinth-i18n --lib`，检查中英文键和参数、Fluent 消息间的引用，以及离线包中不再用于普通界面的词条。
+2. 用 `cargo xtask plugin check <目录> --json` 分别检查离线包和待分发的同语种包。确认 `resourceIssue` 为 `null`，逐一核对 `unknown`。切换后验证缺键回退及安装确认框。
+3. 同一 ID 和版本的离线包、发布 ZIP 解包后的 `plugin.json` 与 `ui/` 必须一致。有差异时先统一源文件，为修订包分配新版本，保留旧版发布件。
 
 「跟随系统」会按系统语言偏好匹配已安装且启用的语言。手动选择的语言按插件 ID 和语言标签保存。关闭或移除该包时恢复内置语言，重新启用同一包后可恢复选择。切换至内置语言会清除外部语言偏好。语言包覆盖使用 Fluent 的界面文案，未接入 Fluent 的内容、系统对话框和发行说明由各自来源决定。
 
 ## Markdown 片段与配色
+
+资源版要求 JSON 清单将片段语言指定为 `markdown` 或 `md`。支持普通文本、编号占位符、`$0`、`$TM_SELECTED_TEXT` 和日期变量 `$CURRENT_YEAR`、`$CURRENT_MONTH`、`$CURRENT_DATE`。不支持路径变量、选项列表和正则变换。检查会进入嵌套默认值。下文完整示例中的其他语法只适用于实验版。
 
 运行 `cargo xtask plugin install docs/examples/plugins/notebook`，在桌面端启用扩展。这个示例不需要启动外部程序。
 
@@ -104,6 +119,8 @@ cargo xtask plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 - 在外观设置中选择 **Lake**。示例 [lake.json](../examples/plugins/notebook/lake.json) 按 Winc 配色令牌声明界面与语法颜色。支持 `#RGB`、`#RGBA`、`#RRGGBB` 和 `#RRGGBBAA`。基础色采用 Plinth Day 或 Night，其他基底和无法映射的颜色会在检查报告中提示。主题标识由包 ID 与主题相对路径生成，改名、换色或升级版本时保持不变。
 
 ## 格式化、修复与语言服务
+
+本节和本机命令一节需要完整实验版。
 
 ```sh
 cargo xtask plugin install docs/examples/plugins/format-markdown

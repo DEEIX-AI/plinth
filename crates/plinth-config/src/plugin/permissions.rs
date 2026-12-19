@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use plinth_i18n::t;
+use plinth_i18n::trusted;
 
 use crate::{Json, split_tool_command};
 
@@ -174,11 +174,13 @@ impl Permission {
     /// 返回确认框中权限的名称。
     pub fn label(&self) -> String {
         match self {
-            Self::Process => t!("settings-plugin-permission-process").to_owned(),
-            Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
+            Self::Process => trusted!("settings-plugin-permission-process").to_owned(),
+            Self::Program(name) => {
+                trusted!("settings-plugin-permission-program", name = name.as_str())
+            }
             Self::Invocation { .. } => {
                 let line = self.program();
-                t!("settings-plugin-permission-invocation", line = line)
+                trusted!("settings-plugin-permission-invocation", line = line)
             }
         }
     }
@@ -187,10 +189,10 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
-            Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
+            Self::Process => trusted!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {
-                let folder = t!("settings-plugin-permission-folder");
+                let folder = trusted!("settings-plugin-permission-folder");
                 let words = std::iter::once(command).chain(args);
                 let line: Vec<String> = words.map(|word| label_word(word, folder)).collect();
                 line.join(" ")

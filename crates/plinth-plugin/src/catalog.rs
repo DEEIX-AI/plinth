@@ -118,7 +118,7 @@ impl Release {
 
     /// Display the summary in the current built-in language.
     pub fn description(&self) -> &str {
-        if plinth_i18n::locale() == plinth_i18n::Locale::ZhCn {
+        if plinth_i18n::trusted_locale() == plinth_i18n::Locale::ZhCn {
             &self.summary.zh
         } else {
             &self.summary.en

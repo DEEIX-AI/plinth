@@ -614,6 +614,7 @@ fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
         fs::write(&path, plugin::pack(&source).unwrap()).unwrap();
         let pkg = plugin::install(&path, &root).unwrap();
         assert_eq!(pkg.tier(), Tier::L0);
+        pkg.check_resources().unwrap();
         assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
         let (lang, coverage) = &pkg.localizations[0];
         assert_eq!(lang.locale, tag);
@@ -754,5 +755,74 @@ fn catalog_stages_only_matching_newer_releases_and_leaves_cancelled_changes_unin
             .manifest
             .version,
         "1.10.0"
+    );
+}
+
+#[test]
+fn scans_once_and_resolves_icon_labels_without_reading_the_package_again() {
+    let root = scratch("locale-scan");
+    example(&root);
+    fs::write(root.join("locales/fr-FR.json"), r#"{"title":"Encre"}"#).unwrap();
+    let scanned = plugin::scan(&root).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let package = scanned.resolve("fr-FR");
+    assert_eq!(package.manifest.name, "Encre");
+    assert_eq!(package.icons[0].label, "Encre");
+}
+
+#[test]
+fn resource_policy_uses_raw_declarations_and_nested_snippet_variables() {
+    let dir = scratch("resource-policy");
+    let root = scratch("review");
+    let path = dir.join("plugin.json");
+    let mut manifest = serde_json::json!({
+        "id":"paper.letters","name":"Writing","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{"snippets":[{"language":"markdown","path":"pieces.json"}]}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let pieces = dir.join("pieces.json");
+    let write = |body: &str| {
+        fs::write(
+            &pieces,
+            serde_json::json!({
+                "Title":{"prefix":"title","body":body}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    write("$CURRENT_YEAR ${TM_SELECTED_TEXT:${1:Title}}$0");
+    plugin::inspect(&dir).unwrap().check_resources().unwrap();
+    plugin::Change::stage(&root, &dir, None)
+        .unwrap()
+        .check_resources()
+        .unwrap();
+    write("${1:${TM_SELECTED_TEXT:$TM_FILEPATH}}");
+    let package = plugin::inspect(&dir).unwrap();
+    assert!(package.can_activate());
+    assert!(package.check_resources().is_err());
+    assert!(
+        plugin::Change::stage(&root, &dir, None)
+            .unwrap()
+            .check_resources()
+            .is_err()
+    );
+    assert!(!root.join("paper.letters").exists());
+    write("$0");
+    manifest["contributes"]["commands"] = serde_json::json!([]);
+    fs::write(&path, manifest.to_string()).unwrap();
+    let mixed = plugin::inspect(&dir).unwrap();
+    assert!(mixed.has_assets());
+    assert!(mixed.check_resources().unwrap_err().contains("commands"));
+    manifest["contributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("commands");
+    manifest["contributes"]["newCapability"] = serde_json::json!([]);
+    fs::write(&path, manifest.to_string()).unwrap();
+    assert!(
+        plugin::inspect(&dir)
+            .and_then(|p| p.check_resources())
+            .is_err()
     );
 }

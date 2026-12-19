@@ -21,6 +21,13 @@ use std::{
     sync::mpsc,
 };
 
+#[cfg(all(
+    test,
+    unix,
+    feature = "resource-extensions",
+    not(feature = "experimental-modules")
+))]
+mod resource_tests;
 #[cfg(all(test, unix, feature = "experimental-modules"))]
 mod tests;
 
@@ -67,22 +74,25 @@ fn literal(s: &str) -> String {
 
 fn io_description(cmd: &plinth_config::plugin::Command) -> String {
     let from = match cmd.stdin {
-        Input::None => t!("plugin-none"),
-        Input::Selection => t!("plugin-selection"),
-        Input::Document => t!("plugin-document"),
+        Input::None => plinth_i18n::trusted!("plugin-none"),
+        Input::Selection => plinth_i18n::trusted!("plugin-selection"),
+        Input::Document => plinth_i18n::trusted!("plugin-document"),
     };
     let to = match cmd.output {
-        _ if cmd.terminal => t!("plugin-terminal"),
-        Out::ReplaceSelection => t!("plugin-selection"),
-        Out::ReplaceDocument => t!("plugin-document"),
-        Out::Insert => t!("plugin-cursor"),
-        _ => t!("plugin-notification"),
+        _ if cmd.terminal => plinth_i18n::trusted!("plugin-terminal"),
+        Out::ReplaceSelection => plinth_i18n::trusted!("plugin-selection"),
+        Out::ReplaceDocument => plinth_i18n::trusted!("plugin-document"),
+        Out::Insert => plinth_i18n::trusted!("plugin-cursor"),
+        _ => plinth_i18n::trusted!("plugin-notification"),
     };
-    t!("plugin-io", from = from, to = to)
+    plinth_i18n::trusted!("plugin-io", from = from, to = to)
 }
 
 impl App {
     pub(super) fn review_plugin(&mut self, id: &str, on: bool) {
+        if crate::extensions::RESOURCES_ONLY || !self.extensions_enabled() {
+            return;
+        }
         if !on {
             self.set_plugin_grant(id, None);
             return;
@@ -91,11 +101,11 @@ impl App {
             return;
         };
         let Ok(package) = plinth_plugin::inspect(&entry.dir) else {
-            self.flash(t!("plugin-changed"));
+            self.flash(plinth_i18n::trusted!("plugin-changed"));
             return;
         };
         if package.grant.as_ref() != Some(&entry.hash) {
-            self.flash(t!("plugin-changed"));
+            self.flash(plinth_i18n::trusted!("plugin-changed"));
             return;
         }
         let permissions = package
@@ -117,7 +127,7 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let detail = t!(
+        let detail = plinth_i18n::trusted!(
             "plugin-enable-detail",
             folder = literal(&entry.dir.to_string_lossy()),
             permissions = permissions,
@@ -126,11 +136,11 @@ impl App {
         let id = entry.id.clone();
         let hash = entry.hash.clone();
         self.show_alert(
-            &t!("plugin-enable-title", id = id.as_str()),
+            &plinth_i18n::trusted!("plugin-enable-title", id = id.as_str()),
             &detail,
             vec![
-                AlertButton::cancel(t!("common-cancel")),
-                AlertButton::new(t!("plugin-enable")),
+                AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
+                AlertButton::new(plinth_i18n::trusted!("plugin-enable")),
             ],
             None,
             move |i, _| (i == 1).then(|| UserEvent::PluginGrant(id.clone(), hash.clone())),
@@ -138,7 +148,7 @@ impl App {
     }
 
     pub(super) fn set_plugin_grant(&mut self, id: &str, grant: Option<&str>) {
-        if !self.extensions_enabled() {
+        if crate::extensions::RESOURCES_ONLY || !self.extensions_enabled() {
             return;
         }
         let save = || -> Option<bool> {
@@ -213,7 +223,8 @@ impl App {
     }
 
     fn plugin_context<'a>(&'a self, entry: &'a LocalCommand) -> Option<Context<'a>> {
-        if !self.extensions_enabled()
+        if crate::extensions::RESOURCES_ONLY
+            || !self.extensions_enabled()
             || !self.extensions.state.is_l1_enabled(&entry.id, &entry.hash)
             || self.settings.standalone
             || self.settings.open
@@ -339,7 +350,7 @@ impl App {
             return;
         };
         let info = io_description(&entry.command);
-        let detail = t!(
+        let detail = plinth_i18n::trusted!(
             "plugin-run-detail",
             folder = literal(&entry.dir.to_string_lossy()),
             program = literal(&program.to_string_lossy()),
@@ -353,11 +364,11 @@ impl App {
             detail
         };
         if detail.chars().count() > 1600 {
-            self.flash(t!("plugin-review-long"));
+            self.flash(plinth_i18n::trusted!("plugin-review-long"));
             return;
         }
         let number = self.plugin_runs.number.wrapping_add(1);
-        let title = t!(
+        let title = plinth_i18n::trusted!(
             "plugin-run-title",
             id = entry.id.as_str(),
             name = literal(&entry.command.run.name)
@@ -366,8 +377,8 @@ impl App {
             &title,
             &detail,
             vec![
-                AlertButton::cancel(t!("common-cancel")),
-                AlertButton::destructive(t!("plugin-run-once")),
+                AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
+                AlertButton::destructive(plinth_i18n::trusted!("plugin-run-once")),
             ],
             None,
             move |i, _| Some(UserEvent::PluginDecision(number, i == 1)),

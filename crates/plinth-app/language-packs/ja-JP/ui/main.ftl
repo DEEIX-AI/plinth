@@ -56,7 +56,6 @@ settings-startup-behavior = 起動時の動作
 settings-extensions-enable = ローカル拡張機能を有効にする
 settings-extensions-open-dir = フォルダを開く
 settings-extensions-reload = 再読み込み
-settings-extensions-beta-notice = 拡張機能で言語、テンプレート、スニペット、アイコンを追加できます。ローカルコマンドは実行のたびに確認が必要です。
 plugin-manager = プラグイン管理
 plugin-choose-install = プラグインをインストール…
 plugin-choose-update = 更新…

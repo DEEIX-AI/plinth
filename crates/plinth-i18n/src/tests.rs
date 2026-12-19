@@ -176,6 +176,7 @@ struct Call {
     id: String,
     args: BTreeSet<String>,
     at: String,
+    trusted: bool,
 }
 
 /// 收集 `dir` 下各 `.rs` 文件中的 `t!` 调用。
@@ -186,7 +187,15 @@ fn calls_in(dir: &Path, calls: &mut Vec<Call>) {
             calls_in(&path, calls);
         } else if path.extension().is_some_and(|e| e == "rs") {
             let source = std::fs::read_to_string(&path).unwrap();
-            for (offset, _) in source.match_indices("t!(") {
+            for (start, _) in source.match_indices("!(") {
+                let prefix = &source[..start];
+                let Some(before_macro) = prefix
+                    .strip_suffix("trusted")
+                    .or_else(|| prefix.strip_suffix('t'))
+                else {
+                    continue;
+                };
+                let offset = before_macro.len();
                 // 排除名称以 `t` 结尾的其他宏（如 `print!`、`assert!`）和字符串中的 `t!(`。
                 let before = source[..offset].chars().next_back();
                 if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
@@ -200,17 +209,17 @@ fn calls_in(dir: &Path, calls: &mut Vec<Call>) {
                 let line = source[..offset].matches('\n').count() + 1;
                 let at = format!("{}:{line}", path.display());
                 // 宏的参数可以换行书写，id 之前允许空白。
-                let Some(rest) = source[offset + 3..].trim_start().strip_prefix('"') else {
+                let Some(rest) = source[start + 2..].trim_start().strip_prefix('"') else {
                     continue;
                 };
-                calls.push(parse_call(rest, at));
+                calls.push(parse_call(rest, at, prefix.ends_with("trusted")));
             }
         }
     }
 }
 
 /// 解析 `t!(` 和 id 的左引号之后的文本 `rest`：消息 id，以及最外层逗号之后的 `名称 =` 参数。
-fn parse_call(rest: &str, at: String) -> Call {
+fn parse_call(rest: &str, at: String, trusted: bool) -> Call {
     let end = rest.find('"').unwrap();
     let id = rest[..end].to_owned();
     let mut args = BTreeSet::new();
@@ -241,7 +250,12 @@ fn parse_call(rest: &str, at: String) -> Call {
             _ => {}
         }
     }
-    Call { id, args, at }
+    Call {
+        id,
+        args,
+        at,
+        trusted,
+    }
 }
 
 #[test]
@@ -265,6 +279,39 @@ fn source_calls_match_the_catalog() {
         vars.remove("platform");
         assert_eq!(call.args, vars, "{}：{} 的参数", call.at, call.id);
         used.insert(call.id.as_str());
+    }
+    // 外部语言包不能替换只在可信界面使用的键。普通页面与确认框可共用消息 ID。
+    let translatable: BTreeSet<_> = calls
+        .iter()
+        .filter(|c| !c.trusted)
+        .map(|c| c.id.as_str())
+        .collect();
+    let dir = crates.join("plinth-app/language-packs");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path().join("ui/main.ftl");
+        if !path.is_file() {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let resource = fluent_syntax::parser::parse(source.as_str()).unwrap();
+        let mut referenced = BTreeSet::new();
+        for entry in &resource.body {
+            if let ast::Entry::Message(msg) = entry
+                && let Some(value) = &msg.value
+            {
+                pattern_references(value, &mut referenced);
+            }
+        }
+        for entry in resource.body {
+            if let ast::Entry::Message(msg) = entry {
+                let id = msg.id.name;
+                assert!(
+                    translatable.contains(id) || referenced.contains(id),
+                    "{}: unused external message {id}",
+                    path.display()
+                );
+            }
+        }
     }
     // 只在其他消息中引用的（如各系统叫法不同的 `common-trash`）也算用到。
     let referenced = referenced_messages();
@@ -323,6 +370,14 @@ fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
 
     // 外部语言包缺少的键优先使用英语。
     assert_eq!(slot.get("common-save"), "Save");
+    assert_eq!(trusted!("common-cancel"), "Cancel");
+    assert_eq!(
+        trusted!("settings-theme-removed", id = "plinth.ash"),
+        lookup(Locale::EnUs, "settings-theme-removed", Some(&args))
+    );
+    let invalid = [("wrong.ftl", "common-save = Save { $unexpected }")];
+    assert!(set_external_locale("fr", &invalid).is_err());
+    assert_eq!(locale_rev(), rev1);
 
     // 非法 FTL 不得覆盖当前正在使用的语言包。
     assert!(set_external_locale("fr", &[("bad.ftl", "broken = {")]).is_err());

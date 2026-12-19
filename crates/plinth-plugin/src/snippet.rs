@@ -23,6 +23,30 @@ impl Snippet {
         (!invalid).then_some(Self(parts))
     }
 
+    /// 资源版只接受占位符、用户选区和日期。检查所有默认分支，无需展开文档内容。
+    pub(crate) fn is_writing_template(&self) -> bool {
+        use parser::Part;
+        fn allowed(parts: &[Part]) -> bool {
+            parts.iter().all(|part| match part {
+                Part::Text(_) => true,
+                Part::Group(inner) => allowed(inner),
+                Part::Stop(_, inner, choices, transform) => {
+                    choices.is_empty()
+                        && transform.is_none()
+                        && inner.as_deref().is_none_or(allowed)
+                }
+                Part::Variable(name, inner, transform) => {
+                    matches!(
+                        name.as_str(),
+                        "TM_SELECTED_TEXT" | "CURRENT_YEAR" | "CURRENT_MONTH" | "CURRENT_DATE"
+                    ) && transform.is_none()
+                        && inner.as_deref().is_none_or(allowed)
+                }
+            })
+        }
+        allowed(&self.0)
+    }
+
     /// 使用调用方提供的变量、当前行缩进及单级缩进展开片段。
     pub fn expand(
         &self,

@@ -56,7 +56,6 @@ settings-startup-behavior = Au démarrage
 settings-extensions-enable = Activer les extensions locales
 settings-extensions-open-dir = Ouvrir le dossier
 settings-extensions-reload = Recharger
-settings-extensions-beta-notice = Les extensions ajoutent des langues, modèles, extraits et icônes. Chaque commande locale nécessite votre accord.
 plugin-manager = Gérer les modules
 plugin-choose-install = Installer un module…
 plugin-choose-update = Mettre à jour…

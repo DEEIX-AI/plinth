@@ -409,7 +409,7 @@ impl App {
             ThemeChoice::Dark => "dark",
         };
         let on_off = |on: bool| if on { "on" } else { "off" };
-        let modules = if cfg!(feature = "experimental-modules") {
+        let modules = if crate::extensions::AVAILABLE {
             format!(
                 "terminal={}, extensions={} ({})",
                 on_off(self.terminal_enabled()),

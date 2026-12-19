@@ -476,7 +476,6 @@ settings-default-markdown-app-failed = Failed to set default app: { $error }
 settings-badge-beta = Beta
 settings-experimental-extensions = Enable Extensions
 settings-extensions-enable = Enable Extensions
-settings-section-extensions-manage = { plugin-manager }
 settings-extensions-directory = Extensions Folder
 settings-extensions-directory-desc = Open the local extensions folder
 settings-extensions-open-dir = Open Folder

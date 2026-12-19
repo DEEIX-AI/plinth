@@ -9,7 +9,7 @@ pub(in crate::app) struct Language {
     messages: &'static str,
 }
 
-#[cfg(feature = "experimental-modules")]
+#[cfg(feature = "resource-extensions")]
 macro_rules! bundled {
     ($tag:literal, $id:literal, $name:literal) => {
         Language {
@@ -22,14 +22,14 @@ macro_rules! bundled {
     };
 }
 
-#[cfg(feature = "experimental-modules")]
+#[cfg(feature = "resource-extensions")]
 pub(in crate::app) const AVAILABLE: &[Language] = &[
     bundled!("ja-JP", "plinth.locale-ja-jp", "日本語"),
     bundled!("ko-KR", "plinth.locale-ko-kr", "한국어"),
     bundled!("de-DE", "plinth.locale-de-de", "Deutsch"),
     bundled!("fr-FR", "plinth.locale-fr-fr", "Français"),
 ];
-#[cfg(not(feature = "experimental-modules"))]
+#[cfg(not(feature = "resource-extensions"))]
 pub(in crate::app) const AVAILABLE: &[Language] = &[];
 
 impl App {

@@ -263,6 +263,7 @@ pub fn install_language(
         })
         .collect();
     let (staging, pkg) = prepare_entries(root, entries)?;
+    pkg.check_resources()?;
     if pkg.manifest.id != id
         || pkg.localizations.len() != 1
         || pkg.localizations[0].0.locale != tag

@@ -56,7 +56,6 @@ settings-startup-behavior = Beim Start
 settings-extensions-enable = Lokale Erweiterungen aktivieren
 settings-extensions-open-dir = Ordner öffnen
 settings-extensions-reload = Neu laden
-settings-extensions-beta-notice = Erweiterungen liefern Sprachen, Vorlagen, Textbausteine und Symbole. Lokale Befehle müssen bei jedem Aufruf bestätigt werden.
 plugin-manager = Plugins verwalten
 plugin-choose-install = Plugin installieren…
 plugin-choose-update = Aktualisieren…

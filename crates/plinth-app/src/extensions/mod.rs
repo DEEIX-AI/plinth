@@ -5,3 +5,10 @@ pub(crate) mod registry;
 pub(crate) use registry::ExtensionRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use registry::Tier;
+
+/// The default build keeps extensions hidden. Only the full experimental host can execute commands.
+pub(crate) const AVAILABLE: bool = cfg!(all(
+    feature = "resource-extensions",
+    not(target_arch = "wasm32")
+));
+pub(crate) const RESOURCES_ONLY: bool = !cfg!(feature = "experimental-modules");
