@@ -137,6 +137,13 @@ jobs:
         with:
           node-version: "26.12.1"
           package-manager-cache: false
+      - name: Check full CI for the stable source commit
+        if: ${{ !inputs.draft }}
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+        run: node release/common/main-release.mjs
       - name: Download verified release assets
         uses: actions/download-artifact@v8
         with:

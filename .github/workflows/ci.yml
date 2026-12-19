@@ -139,7 +139,9 @@ jobs:
 
       - name: Release metadata
         if: runner.os == 'Linux'
-        run: node release/common/check-release.mjs
+        run: |
+          node release/common/check-release.mjs
+          node --test release/common/*.test.mjs
 
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust

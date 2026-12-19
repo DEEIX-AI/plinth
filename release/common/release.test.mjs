@@ -12,7 +12,7 @@ import { checkUpdateCompatibility, currentKey, legacyKey } from "./update-compat
 import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
-import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
+import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
 import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
@@ -36,22 +36,41 @@ test("main publication requires the approved version, commit and dispatch contex
   }
 });
 
-test("main release selects the latest trusted CI run for the exact source commit", () => {
+test("stable publication needs one successful full CI run on the same private source SHA", () => {
   const sha = "a".repeat(40);
-  const success = { head_branch: "main", head_sha: sha, event: "push", status: "completed", conclusion: "success" };
-  const unrelated = [
-    { ...success, head_branch: "dev" },
-    { ...success, head_sha: "b".repeat(40) },
-    { ...success, event: "pull_request" },
-  ];
-  const failed = { ...success, conclusion: "failure" };
-  const pending = { ...success, event: "workflow_dispatch", status: "in_progress", conclusion: null };
-  assert.equal(mainCIRun(unrelated, sha), undefined);
-  assert.equal(mainCIRun([...unrelated, pending, success], sha), pending);
-  assert.equal(mainCIRun([...unrelated, failed, success], sha), failed);
-  assert.equal(mainCIRun([...unrelated, success], sha), success);
-  const releaseBranchRun = { ...success, head_branch: "release/0.1.0-beta" };
-  assert.equal(mainCIRun([...unrelated, releaseBranchRun], sha, "release/0.1.0-beta"), releaseBranchRun);
+  const repository = "owner/source";
+  const repo = { full_name: repository };
+  const success = { id: 42, head_sha: sha, event: "workflow_dispatch", path: ".github/workflows/ci.yml",
+    repository: repo, head_repository: repo, status: "completed", conclusion: "success", html_url: "https://example.org/42" };
+  const jobs = ["Changes", "lint (Linux)", "lint (Windows)", "test (macOS)", "test (Linux)", "test (Windows)", "CI"]
+    .map((name) => ({ name, run_id: 42, head_sha: sha, status: "completed", conclusion: "success" }));
+  const check = (runs, results = jobs) => requireReleaseCI({
+    sha, repository, version: "0.1.0", read(endpoint) {
+      assert.ok(endpoint.startsWith("repos/owner/source/actions/"));
+      if (endpoint.includes("workflows/ci.yml/runs")) {
+        assert.ok(endpoint.includes(`head_sha=${sha}`));
+        return [{ workflow_runs: [] }, { workflow_runs: runs }];
+      }
+      assert.match(endpoint, /runs\/42\/jobs\?filter=latest/);
+      return [{ jobs: results.slice(0, 4) }, { jobs: results.slice(4) }];
+    },
+  });
+  assert.match(check([success]), /example.org\/42/);
+  for (const change of [
+    { head_sha: "b".repeat(40) }, { event: "pull_request" }, { path: ".github/workflows/other.yml" },
+    { head_repository: { full_name: "fork/source" } }, { repository: { full_name: "owner/public" } },
+  ]) assert.throws(() => check([{ ...success, ...change }]), /Run full/);
+  for (const change of [{ conclusion: "failure" }, { status: "in_progress", conclusion: null }]) {
+    assert.throws(() => check([{ ...success, ...change }, success]), /CI for/);
+  }
+  for (const change of [{ conclusion: "skipped" }, { status: "queued" }, { run_id: 41 }, { head_sha: "b".repeat(40) }]) {
+    assert.throws(() => check([success], jobs.map((job, i) => i === 5 ? { ...job, ...change } : job)), /test \(Windows\)/);
+  }
+  assert.throws(() => check([success], jobs.slice(1)), /Changes/);
+  assert.throws(() => check([success], [...jobs, jobs[0]]), /Changes/);
+  for (const options of [{ version: "0.1.0-beta.7" }, { version: "0.1.0", draft: true }]) {
+    assert.equal(requireReleaseCI({ ...options, read: () => assert.fail("unexpected API request") }), undefined);
+  }
 });
 
 test("parseSemver parses stable, prerelease, and build metadata", () => {

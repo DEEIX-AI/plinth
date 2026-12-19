@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { extractChangelogSection } from "./check-release.mjs";
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
 import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { requireReleaseCI } from "./main-release.mjs";
 import { verifyStagedUpdates } from "./sign-updates.mjs";
 import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
 import { verificationKey } from "./update-signing.mjs";
@@ -354,6 +355,9 @@ async function main() {
     sourceToken,
   ));
   if (commit.sha !== sha) throw new Error(`${tag} moved since the build started (${sha} -> ${commit.sha})`);
+  const keepDraft = args.includes("--draft");
+  const evidence = requireReleaseCI({ repository: sourceRepo, sha, version, draft: keepDraft });
+  if (evidence) console.log(evidence);
   const pages = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"]));
   const allReleases = pages.flat();
   let release = existingDraft(allReleases, tag);
@@ -379,7 +383,6 @@ async function main() {
     )));
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", releaseRepo, "--clobber"]);
-  const keepDraft = args.includes("--draft");
   if (!keepDraft) {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
     release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
