@@ -439,18 +439,12 @@ impl App {
         ))
     }
 
-    /// 点击正文时，选区从属性面板下方的原文开始。
+    /// 单击落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）右侧空白处时，
+    /// 将落点修正到闭合符号之外；若闭合符号已展开可见（占正向宽度），保持原落点不动。
     fn snap_trailing_inline_click(&self, x: f32, source: usize) -> usize {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return source;
         };
-        let Some((caret_x, _, _)) = laid.caret_point(source) else {
-            return source;
-        };
-        let click_x = x - laid.left();
-        if click_x <= caret_x + 4.0 {
-            return source;
-        }
         let Some(doc) = self.editor.active() else {
             return source;
         };
@@ -462,14 +456,30 @@ impl App {
         let line_start = rope.line_to_byte(line);
         let line_str = plinth_richtext::line_text(rope, line);
         let rel = (source - line_start).min(line_str.len());
-        plinth_richtext::seamless::trailing_closing_syntax_end(
+        let Some(end) = plinth_richtext::seamless::trailing_closing_syntax_end(
             &line_str,
             rel,
             self.markdown_parse_options(),
-        )
-        .map_or(source, |end| line_start + end)
+        ) else {
+            return source;
+        };
+        let target = line_start + end;
+        let Some((caret_x, caret_y, _)) = laid.caret_point(source) else {
+            return source;
+        };
+        let click_x = x - laid.left();
+        if click_x <= caret_x + 1.0 {
+            return source;
+        }
+        if let Some((end_x, end_y, _)) = laid.caret_point(target)
+            && ((end_x - caret_x).abs() > 0.5 || (end_y - caret_y).abs() > 0.5)
+        {
+            return source;
+        }
+        target
     }
 
+    /// 点击正文时，选区从属性面板下方的原文开始。
     fn live_click_source(&self, x: f32, y: f32) -> Option<usize> {
         let body_start = self.property_body_start().and_then(|at| {
             let rope = self.editor.active()?.text().rope()?;

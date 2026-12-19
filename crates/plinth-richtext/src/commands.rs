@@ -619,25 +619,13 @@ pub fn plan_enter(
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
-    let (mut from, mut to) = (rope.char_to_byte(from), rope.char_to_byte(to));
-    let mut from_line = rope.byte_to_line(from);
+    let (from, to) = (rope.char_to_byte(from), rope.char_to_byte(to));
+    let from_line = rope.byte_to_line(from);
     let to_line = rope.byte_to_line(to);
     let start = rope.line_to_byte(from_line);
-    let mut before = rope.byte_slice(start..from).to_string();
+    let before = rope.byte_slice(start..from).to_string();
     let rest = line_text(rope, to_line);
-    let rel = (to - rope.line_to_byte(to_line)).min(rest.len());
-    let mut after = rest[rel..].to_owned();
-    if !shift && selection.is_empty() && op_range.is_empty() && !after.is_empty() {
-        let opts = leaf.map(|l| l.parse_options).unwrap_or_default();
-        if let Some(end) = crate::seamless::trailing_closing_syntax_end(&rest, rel, opts) {
-            let new_byte = rope.line_to_byte(to_line) + end;
-            from = new_byte;
-            to = new_byte;
-            from_line = to_line;
-            before = rest.clone();
-            after.clear();
-        }
-    }
+    let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
 
     let (edit, trailing) = if shift {
         (enter::hard_break(&before), "")
@@ -1032,18 +1020,12 @@ pub fn plan_backspace(
             stripped.push_str(&edit.text);
             if enter::list_prefix(&stripped).is_none() {
                 if enter::list_prefix(before).is_some() {
-                    let (_, indent_len) = enter::margins(before);
-                    if !keeps_indent
-                        && indent_len > 0
-                        && let Some(Some(plan)) =
-                            plan_list_shift(rope, Selection::point(caret_char), leaf, true)
-                    {
-                        return Some(BackspaceAction::Replace {
-                            range: plan.replace,
-                            insert: plan.insert,
-                            caret: Some(plan.selection.head),
-                        });
-                    }
+                    let (quote_len, _) = enter::margins(before);
+                    let strip_start = if keeps_indent {
+                        a
+                    } else {
+                        rope.byte_to_char(start + quote_len)
+                    };
                     let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
                     let changes = enter::renumber_after_removal(before, below);
                     if !changes.is_empty() {
@@ -1061,15 +1043,15 @@ pub fn plan_backspace(
                         }
                         let end = rope.byte_to_char(end_byte);
                         return Some(BackspaceAction::Replace {
-                            range: a..end,
+                            range: strip_start..end,
                             insert: combined,
-                            caret: Some(a),
+                            caret: Some(strip_start),
                         });
                     }
                     return Some(BackspaceAction::Replace {
-                        range: a..b,
+                        range: strip_start..b,
                         insert: String::new(),
-                        caret: Some(a),
+                        caret: Some(strip_start),
                     });
                 }
                 let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));

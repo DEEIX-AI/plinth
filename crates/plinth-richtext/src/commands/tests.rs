@@ -419,18 +419,20 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
 }
 
 #[test]
-fn enter_before_trailing_closing_inline_syntax_keeps_delimiters_on_original_line() {
+fn enter_splits_faithfully_at_caret_around_closing_inline_syntax() {
     let cases = [
         (
-            "  - `信息/待处理/`：`status: Todo|`",
+            "  - `信息/待处理/`：`status: Todo`|",
             "  - `信息/待处理/`：`status: Todo`\n  - ",
         ),
-        ("**加粗|**", "**加粗**\n\n"),
-        ("[说明|](a.md)", "[说明](a.md)\n\n"),
         (
-            "  - `信息/待处理/`：`status: |Todo`",
-            "  - `信息/待处理/`：`status: \n  - Todo`",
+            "  - `信息/待处理/`：`status: Todo|`",
+            "  - `信息/待处理/`：`status: Todo\n  - `",
         ),
+        ("**加粗**|", "**加粗**\n\n"),
+        ("**加粗|**", "**加粗\n\n**"),
+        ("[说明](a.md)|", "[说明](a.md)\n\n"),
+        ("[说明|](a.md)", "[说明\n\n](a.md)"),
     ];
     for (with_caret, expected) in cases {
         let caret_byte = with_caret.find('|').unwrap();
@@ -452,4 +454,56 @@ fn enter_before_trailing_closing_inline_syntax_keeps_delimiters_on_original_line
         let got = apply_tx(&rope, &tx);
         assert_eq!(got, expected, "input: {with_caret:?}");
     }
+}
+
+#[test]
+fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
+    let run_bs = |doc: &str, caret: usize, rev: u64| {
+        let rope = Rope::from_str(doc);
+        let parsed = markdown::parse(doc);
+        let leaf =
+            SourceBridge::new(&rope, &parsed, rev, Some(rev)).leaf_at(rope.char_to_byte(caret));
+        let action = plan_backspace(&rope, Some(&parsed), leaf.as_ref(), caret, rev, Some(rev))
+            .expect("plan_backspace");
+        match action {
+            BackspaceAction::Replace {
+                range,
+                insert,
+                caret: next_caret,
+            } => {
+                let mut r = rope.clone();
+                r.remove(range.clone());
+                r.insert(range.start, &insert);
+                (
+                    r.to_string(),
+                    next_caret.unwrap_or(range.start + insert.chars().count()),
+                )
+            }
+            other => panic!("expected Replace, got {other:?}"),
+        }
+    };
+
+    // 无序子列表中间：一次退格去掉 "  - " 变空行，再退格回到上一子项末尾。
+    let doc = "- 任务/\n  - 待处理\n  - \n  - 已完成";
+    let caret0 = doc.find("  - 已完成").unwrap() - 1; // "  - |" 处字符偏移（前段含中文，需用 byte_to_char）
+    let rope0 = Rope::from_str(doc);
+    let caret0 = rope0.byte_to_char(caret0);
+    let (doc1, caret1) = run_bs(doc, caret0, 1);
+    assert_eq!(doc1, "- 任务/\n  - 待处理\n\n  - 已完成");
+    let (doc2, caret2) = run_bs(&doc1, caret1, 2);
+    assert_eq!(doc2, "- 任务/\n  - 待处理\n  - 已完成");
+    let expected_caret = Rope::from_str(&doc2).byte_to_char(doc2.find("\n  - 已完成").unwrap());
+    assert_eq!(caret2, expected_caret);
+
+    // 有序子列表中间：一次退格去掉 "   2. " 并重排兄弟项 "3." -> "2."。
+    let ord = "1. 第一项\n   1. 子1\n   2. \n   3. 子2";
+    let ord_caret = Rope::from_str(ord).byte_to_char(ord.find("\n   3. 子2").unwrap());
+    let (ord1, _) = run_bs(ord, ord_caret, 1);
+    assert_eq!(ord1, "1. 第一项\n   1. 子1\n\n   2. 子2");
+
+    // 引用内嵌套列表：保留 "> " 引用前缀，不残留列表缩进和标记。
+    let quoted = "> - 外\n>   - 内\n>   - \n>   - 后";
+    let q_caret = Rope::from_str(quoted).byte_to_char(quoted.find("\n>   - 后").unwrap());
+    let (q1, _) = run_bs(quoted, q_caret, 1);
+    assert_eq!(q1, "> - 外\n>   - 内\n> \n>   - 后");
 }

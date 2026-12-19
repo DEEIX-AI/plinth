@@ -336,6 +336,7 @@ impl App {
             source,
             upstream,
             end,
+            self.markdown_parse_options(),
         ) else {
             return false;
         };

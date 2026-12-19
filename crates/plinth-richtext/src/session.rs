@@ -887,6 +887,7 @@ pub fn line_edge_target(
     source: usize,
     upstream: bool,
     end: bool,
+    parse_options: plinth_markdown::ParseOptions,
 ) -> Option<(usize, bool)> {
     let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
     let (col_left, col_right) = laid.column_bounds();
@@ -897,8 +898,20 @@ pub fn line_edge_target(
     };
     let screen_top = area_y - scroll;
     let sy = screen_top + y + h / 2.0;
-    let found = laid.source_at(area_y, scroll, x, sy)?;
+    let mut found = laid.source_at(area_y, scroll, x, sy)?;
     let wrapped = end && row_affinity(laid, found, sy - screen_top);
+    if end && !wrapped {
+        let clamped = found.min(rope.len_bytes());
+        let line = rope.byte_to_line(clamped);
+        let line_start = rope.line_to_byte(line);
+        let line_str = crate::line_text(rope, line);
+        let rel = (clamped - line_start).min(line_str.len());
+        if let Some(tail_end) =
+            crate::seamless::trailing_closing_syntax_end(&line_str, rel, parse_options)
+        {
+            found = line_start + tail_end;
+        }
+    }
     let pos = plinth_core::movement::snap_rope_to_grapheme(
         rope,
         rope.byte_to_char(found.min(rope.len_bytes())),

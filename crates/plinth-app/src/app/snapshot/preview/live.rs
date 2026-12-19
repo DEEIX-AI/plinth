@@ -277,7 +277,7 @@ fn enter_at_an_existing_crlf_break_splits_the_paragraph_without_a_stray_lf() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 删除键：嵌套空项上先退出一级缩进，再移除记号且不残留空格，最后回到上一行末尾。
+/// 删除键：嵌套空项上直接移除缩进与记号且不残留空格（不先生成多余的一级项），再退格回到上一行末尾。
 #[test]
 fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     use winit::keyboard::{Key, NamedKey};
@@ -287,9 +287,6 @@ fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     let doc = app.editor.active_mut().unwrap();
     doc.selection = plinth_core::Selection::point(doc.selection.head - 1);
     settle(&mut app);
-    assert!(app.markdown_key(&back, false));
-    settle(&mut app);
-    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n- |\n\n后文\n");
     assert!(app.markdown_key(&back, false));
     settle(&mut app);
     assert_eq!(with_caret(&app), "- 甲\n  - 乙\n|\n\n后文\n");

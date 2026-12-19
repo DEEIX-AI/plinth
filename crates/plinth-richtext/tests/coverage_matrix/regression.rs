@@ -174,10 +174,10 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         "1. 第一项\n   1. 子条目\n   2. \n2. 第二项\n"
     );
 
-    // Step 4: 对空子项 "   2. " 连按两次 Backspace：先退层为 "2. "（下方变 "3. 第二项"），再剥离为空行（不残余空格）
+    // Step 4: 对空子项 "   2. " 连按两次 Backspace：先直接剥离整段缩进与标记为空行（不冒出多余一级项），再收回空行
     for expected in [
-        "1. 第一项\n   1. 子条目\n2. \n3. 第二项\n",
         "1. 第一项\n   1. 子条目\n\n2. 第二项\n",
+        "1. 第一项\n   1. 子条目\n2. 第二项\n",
     ] {
         let text_now = rope.to_string();
         let parsed = markdown::parse(&text_now);
