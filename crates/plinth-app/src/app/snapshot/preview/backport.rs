@@ -148,8 +148,7 @@ fn badge_triggers_reclaim_overlay_ownership_and_reject_stale_keys() {
     });
     app.overlays.context_menu = Some(ContextMenu {
         target: MenuTarget::TableHandle {
-            doc: doc_id,
-            revision: doc_rev,
+            version: app.hits.markdown_version.unwrap(),
             block: table.block,
             range: table.range,
             kind: TableMenuKind::Table,
@@ -291,13 +290,10 @@ fn stale_or_readonly_table_handle_rejects_mutations() {
     let (mut app, dir) = live_doc("ch04-w3-stale-table", md);
     paint(&mut app);
 
-    let doc = app.editor.active().unwrap();
-    let (doc_id, stale_rev) = (doc.id, doc.revision);
     let table = app.hits.markdown_tables[0].clone();
     app.overlays.context_menu = Some(ContextMenu {
         target: MenuTarget::TableHandle {
-            doc: doc_id,
-            revision: stale_rev,
+            version: app.hits.markdown_version.unwrap(),
             block: table.block,
             range: table.range.clone(),
             kind: TableMenuKind::Table,

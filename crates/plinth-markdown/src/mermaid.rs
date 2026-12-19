@@ -2,11 +2,12 @@
 //!
 //! 支持的图：流程图（`graph`、`flowchart`，含 `subgraph`）、状态图（`stateDiagram`）、时序图
 //! （`sequenceDiagram`）、饼图（`pie`）、类图（`classDiagram`）、实体关系图（`erDiagram`）、
-//! 思维导图（`mindmap`）、Git 提交图（`gitGraph`）和甘特图（`gantt`）。样式设置与点击事件被
+//! 思维导图（`mindmap`）、Git 提交图（`gitGraph`）、甘特图（`gantt`）和 C4 上下文图（`C4Context`）。样式设置与点击事件被
 //! 忽略，其余种类的图返回 [`Diagram::Unsupported`]。
 
 use std::collections::HashMap;
 
+mod c4;
 mod class;
 mod er;
 mod gantt;
@@ -20,6 +21,7 @@ mod sankey;
 mod timeline;
 mod xychart;
 
+pub use c4::{Context, Role};
 pub use class::{Class, ClassBox, End, Relation};
 pub use er::{Attribute, Card, Entity, Er, Link};
 pub use gantt::{Gantt, Task, format_time, month_start};
@@ -66,7 +68,9 @@ pub enum Diagram {
     Radar(Radar),
     /// 数据包结构图。
     Packet(Packet),
-    /// 识别出种类但尚未支持绘制的图，内容为种类名（如 `C4Context`）。
+    /// C4 系统上下文图。
+    Context(Context),
+    /// 识别出种类但尚未支持绘制的图，内容为种类名。
     Unsupported(String),
 }
 
@@ -181,6 +185,10 @@ pub struct Edge {
 /// `subgraph` 声明的一组节点及其外框。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
+    /// 可作为连线端点的子图标识。命名空间等只有标题。
+    pub id: Option<String>,
+    /// 局部方向，未指定时继承外层方向。
+    pub dir: Option<Dir>,
     /// 外框上的标题。
     pub title: String,
     /// 直接或间接属于该框的节点（[`Flow::nodes`] 的序号）。
@@ -381,7 +389,8 @@ pub fn parse(source: &str) -> Option<Diagram> {
             pkt.title = pkt.title.or(title);
             Diagram::Packet(pkt)
         }
-        "journey" | "requirementDiagram" | "C4Context" | "block-beta" | "architecture-beta" => {
+        "C4Context" => Diagram::Context(c4::parse(&rest, title)?),
+        "journey" | "requirementDiagram" | "block-beta" | "architecture-beta" => {
             Diagram::Unsupported(kind.to_owned())
         }
         _ => return None,
@@ -505,6 +514,10 @@ impl FlowBuilder {
         // 子图的成员也算进外面的子图。
         let groups = &mut self.flow.groups;
         for g in groups.iter_mut() {
+            // 对子图自身的引用属于外框，不能在框内再次创建同名节点。
+            if let Some(anchor) = g.id.as_ref().and_then(|id| self.ids.get(id)) {
+                g.members.retain(|i| i != anchor);
+            }
             g.members.sort_unstable();
             g.members.dedup();
         }
@@ -546,7 +559,10 @@ impl FlowBuilder {
                     Some(i) if rest.ends_with(']') => label(&rest[i + 1..rest.len() - 1]),
                     _ => label(rest),
                 };
+                let id = rest.split('[').next().unwrap_or_default().trim();
                 self.flow.groups.push(Group {
+                    id: (!id.is_empty()).then(|| id.to_owned()),
+                    dir: self.open.last().and_then(|&i| self.flow.groups[i].dir),
                     title,
                     members: Vec::new(),
                 });
@@ -557,8 +573,15 @@ impl FlowBuilder {
                 self.open.pop();
                 return;
             }
-            "classDef" | "class" | "style" | "linkStyle" | "click" | "direction" | "accTitle"
-            | "accDescr" => return,
+            "direction" => {
+                if let Some(&i) = self.open.last() {
+                    self.flow.groups[i].dir = Some(direction(s[word.len()..].trim()));
+                }
+                return;
+            }
+            "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle" | "accDescr" => {
+                return;
+            }
             _ => {}
         }
         // 一串：节点组 (连线 节点组)*。
@@ -845,7 +868,9 @@ fn state(lines: &[&str]) -> Option<Flow> {
     for line in lines {
         let line = line.trim();
         if let Some(dir) = line.strip_prefix("direction ") {
-            if scopes.is_empty() {
+            if let Some(&i) = b.open.last() {
+                b.flow.groups[i].dir = Some(direction(dir));
+            } else {
                 b.flow.dir = direction(dir);
             }
             continue;
@@ -871,10 +896,12 @@ fn state(lines: &[&str]) -> Option<Flow> {
                     Some((t, id)) => (label(t), id.trim().to_owned()),
                     None => (label(name), name.to_owned()),
                 };
-                let i = state_node(&mut b, &id, &scope, false);
+                state_node(&mut b, &id, &scope, false);
                 b.flow.groups.push(Group {
+                    id: Some(id.clone()),
+                    dir: b.open.last().and_then(|&i| b.flow.groups[i].dir),
                     title,
-                    members: vec![i],
+                    members: Vec::new(),
                 });
                 b.open.push(b.flow.groups.len() - 1);
                 scopes.push(std::mem::replace(&mut scope, format!("@{id}")));

@@ -63,6 +63,9 @@ struct Atom {
     source: Option<u32>,
 }
 
+mod note;
+use note::NoteCard;
+
 enum AtomKind {
     /// 一个字符（制表符已换成空格）。
     Char(char),
@@ -77,6 +80,8 @@ enum AtomKind {
         /// 显示高度（逻辑像素），宽度记在同名的 `width` 字段。
         h: f32,
     },
+    /// 笔记嵌入不会进入图片加载或缩放流程。
+    Note { card: Box<NoteCard>, h: f32 },
     /// 行内公式：排好的结果和原文（复制、查找用）。
     Math { b: Arc<MathBox>, tex: Arc<str> },
     /// 原文里的硬换行（`<br>`、行尾两个空格）。
@@ -356,6 +361,35 @@ impl Cx<'_, '_> {
                 if c == IMAGE_MARK {
                     let source = source.or_else(|| source_of(inline, start + i));
                     let Some(image) = images.next() else { continue };
+                    if image.wiki
+                        && let Some(note) = self.images.note_embed(&image.url)
+                    {
+                        let card = NoteCard::new(note, image);
+                        let w = self
+                            .frame
+                            .measure(FontKind::Ui, st.size * 0.92, &card.title)
+                            .max(
+                                self.frame
+                                    .measure(FontKind::Ui, st.size * 0.78, &card.detail),
+                            );
+                        atoms.push(Atom {
+                            kind: AtomKind::Note {
+                                h: st.size * if card.found { 3.05 } else { 1.9 },
+                                card: Box::new(card),
+                            },
+                            width: (w + st.size * 4.5)
+                                .clamp(st.size * 9., st.size * 22.)
+                                .min(room.max(0.)),
+                            trailing_gap: 0.,
+                            lead_shift: 0.,
+                            run,
+                            brk: !atoms.is_empty() && !prev_forbids_break_after(&atoms),
+                            attached: false,
+                            space: false,
+                            source,
+                        });
+                        continue;
+                    }
                     match self.image(image, room) {
                         Some((path, w, h)) => {
                             let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
@@ -511,7 +545,7 @@ impl Cx<'_, '_> {
             if allows
                 && matches!(
                     atoms[i - 1].kind,
-                    AtomKind::Image { .. } | AtomKind::Math { .. }
+                    AtomKind::Image { .. } | AtomKind::Note { .. } | AtomKind::Math { .. }
                 )
             {
                 atoms[i].brk = true;
@@ -758,6 +792,7 @@ impl Cx<'_, '_> {
                 AtomKind::Newline => (false, false),
                 // 行内代码尾部留白、公式、图片或外链图标后的字符仍须遵守行首禁则（如 `、`、`。`、`）`）。
                 AtomKind::Pad
+                | AtomKind::Note { .. }
                 | AtomKind::Image { .. }
                 | AtomKind::Math { .. }
                 | AtomKind::ExternalLink => (
@@ -859,6 +894,11 @@ impl Cx<'_, '_> {
             let mut line_h = para.size * para.line;
             for atom in atoms {
                 match &atom.kind {
+                    AtomKind::Note { h, .. } => {
+                        let mid = runs[atom.run].size * 0.35;
+                        image_h = image_h.max(h / 2. + mid);
+                        math_below = math_below.max(h / 2. - mid);
+                    }
                     AtomKind::Image { h, .. } => image_h = image_h.max(*h),
                     // 公式较高时增加该行的高度，上下各保留少量间距。
                     AtomKind::Math { b, .. } => {
@@ -1021,6 +1061,17 @@ impl Cx<'_, '_> {
                         text.advances.push(atom.width);
                         self.text.push(*c);
                         self.chars += 1;
+                    }
+                    AtomKind::Note { card, h } => {
+                        flush_text(out, &mut text, at, st, keep_spaces);
+                        let r = Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
+                        self.draw_note_card(card, r, st.size, out);
+                        if let Some(source) = atom.source {
+                            out.push(Item::Spot {
+                                rect: r,
+                                at: (self.chars, source),
+                            });
+                        }
                     }
                     AtomKind::Image { path, h } => {
                         flush_text(out, &mut text, at, st, keep_spaces);
@@ -1245,7 +1296,9 @@ impl Cx<'_, '_> {
             if !atom.space {
                 let min_width = match atom.kind {
                     // Images scale down to fit available column width during `flow_at`.
-                    AtomKind::Image { .. } => atom.width.min(para.size * 4.0),
+                    AtomKind::Image { .. } | AtomKind::Note { .. } => {
+                        atom.width.min(para.size * 4.0)
+                    }
                     _ => atom.width,
                 };
                 word += min_width;

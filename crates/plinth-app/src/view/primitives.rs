@@ -258,6 +258,43 @@ pub(in crate::view) fn draw_toggle(
     draw_button(frame, p, rect, clip, hovered, false);
 }
 
+/// 覆在正文上的查找条和选区工具栏只留一层浅阴影，和菜单、弹窗区分。
+pub(in crate::view) fn draw_text_toolbar(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+) {
+    let covered = frame.covered(rect, radius);
+    frame.shadow(
+        rect,
+        radius,
+        4.0,
+        1.0,
+        p.floating_pill_shadow(1.0),
+        Some(covered),
+    );
+    frame.rounded(rect, p.toolbar_bg(false), radius);
+}
+
+/// 悬停只加深底色，已选中时保留强调色。
+pub(in crate::view) fn draw_toolbar_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    clip: Rect,
+    hovered: bool,
+    on: bool,
+) {
+    if on || hovered {
+        let mut bg = p.toolbar_bg(hovered);
+        if on {
+            bg = p.accent.mix(bg, 0.14 * p.accent.a);
+        }
+        frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
+    }
+}
+
 /// 绘制浮动卡片：柔和阴影、细边框和圆角底色。
 ///
 /// `background` 必须不透明：卡片覆盖的区域不绘制阴影和边框，二者只显示在卡片外侧。

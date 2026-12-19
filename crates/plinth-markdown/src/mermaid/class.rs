@@ -100,6 +100,8 @@ pub(super) fn parse(lines: &[&str]) -> Option<Class> {
         } else if let Some(rest) = line.strip_prefix("namespace ") {
             let title = rest.trim_end_matches('{').trim();
             b.class.groups.push(Group {
+                id: None,
+                dir: None,
                 title: label(title),
                 members: Vec::new(),
             });

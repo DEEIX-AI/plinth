@@ -288,7 +288,6 @@ pub(crate) struct SourceTargetHit {
 pub(crate) enum SourceButtonKind {
     Zoom,
     ToggleSource,
-    Split,
     Copy,
     Close,
 }

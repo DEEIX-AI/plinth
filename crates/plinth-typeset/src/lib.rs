@@ -34,12 +34,33 @@ pub enum ImageStatus {
     Failed,
 }
 
+/// 嵌入笔记的控件地址，余下部分是原文中的 Wiki 目标（含标题锚点）。
+pub const NOTE_EMBED_OPEN: &str = "\u{1}note-embed:";
+
+/// 当前工作区索引对 `![[笔记]]` 的解析结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteEmbed {
+    /// 索引尚未准备好。
+    Pending,
+    /// 笔记不存在。
+    Missing,
+    /// 需选择同名笔记。
+    Ambiguous,
+    /// 唯一匹配的工作区相对路径。
+    Found(PathBuf),
+}
+
 /// 向排版器提供图片加载状态与尺寸的只读查询接口。
 pub trait ImageMetrics {
     /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
     fn image_status(&self, path: &Path) -> Option<ImageStatus>;
 
-    /// Wiki 短文件名按原路径查找失败后，可复用本文中唯一匹配的本地图片。
+    /// 仅非图片的 Wiki 笔记嵌入返回索引结果。
+    fn note_embed(&self, _url: &str) -> Option<&NoteEmbed> {
+        None
+    }
+
+    /// Wiki 原路径失败后，返回工作区完整路径或本文唯一已显示的同名图片。
     fn wiki_image_fallback(&self, _name: &str) -> Option<&Path> {
         None
     }

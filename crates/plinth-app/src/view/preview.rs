@@ -13,10 +13,72 @@ pub(in crate::view) mod markdown;
 pub(in crate::view) mod pdf;
 pub(crate) mod table;
 
-use crate::theme::{Palette, RADIUS_POPUP};
-use plinth_render::{Frame, Rect};
+use crate::app::App;
+use crate::icons;
+use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
+use crate::view::{center, draw_toolbar_button, ui_baseline};
+use plinth_render::{FontKind, Frame, Rect};
 
-/// 绘制浮在预览内容上的工具栏或卡片 `rect`（含细边框）：阴影、细边框和底色，裁剪到 `clip`；
+/// 按最大百分比留出固定宽度，缩放时三个按钮都不移位。
+fn zoom_group_rect(frame: &mut Frame<'_>, size: f32, right: f32, y: f32) -> Rect {
+    let percent_w = (frame.measure(FontKind::Ui, size, "800%") + 12.0)
+        .ceil()
+        .max(44.0);
+    let w = BUTTON * 2.0 + percent_w;
+    Rect::new(right.round() - w, y.round(), w, BUTTON)
+}
+
+/// 图片、图表和 PDF 共用缩放条。返回缩小、还原、放大的实际点击区域。
+fn draw_zoom_group(
+    app: &App,
+    frame: &mut Frame<'_>,
+    group: Rect,
+    clip: Rect,
+    scale: f32,
+    (min, max): (f32, f32),
+    hovered: [bool; 3],
+) -> [Rect; 3] {
+    let p = &app.palette;
+    let out = Rect::new(group.x, group.y, BUTTON, BUTTON);
+    let reset = group.inset(BUTTON, 0.0);
+    let zoom_in = Rect::new(group.right() - BUTTON, group.y, BUTTON, BUTTON);
+    let buttons = [out, reset, zoom_in];
+    frame.rect_clipped(group, p.toolbar_bg(false), RADIUS_ROW, clip);
+    for (rect, hot) in buttons.into_iter().zip(hovered) {
+        draw_toolbar_button(frame, p, rect, clip, hot, false);
+    }
+    let ink = |limit| {
+        if scale == limit {
+            p.text_muted.alpha(0.4)
+        } else {
+            p.text_muted
+        }
+    };
+    icons::minus(frame, center(out), 10.0, ink(min), clip);
+    icons::plus(frame, center(zoom_in), 10.0, ink(max), clip);
+
+    let size = app.fonts.ui_small;
+    let percent = scale * 100.0;
+    let label = if percent < 0.5 {
+        "<1%".to_owned()
+    } else {
+        format!("{percent:.0}%")
+    };
+    let tw = frame.measure(FontKind::Ui, size, &label);
+    let x = (center(reset).0 - tw / 2.0).round();
+    frame.text(
+        FontKind::Ui,
+        size,
+        x,
+        ui_baseline(app, reset, size),
+        &label,
+        p.text,
+        clip,
+    );
+    buttons
+}
+
+/// 绘制浮在预览内容上的菜单或卡片 `rect`（含细边框）：阴影、细边框和底色，裁剪到 `clip`；
 /// 细边框画在卡片底色上，不透出下方的内容。
 pub(in crate::view::preview) fn draw_floating_bar(
     frame: &mut Frame<'_>,

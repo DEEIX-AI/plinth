@@ -58,6 +58,10 @@ preview-svg-missing-text-path = text on paths
 
 ## Markdown preview
 
+preview-markdown-embed-loading = Looking up note
+preview-markdown-embed-missing = Note not found
+preview-markdown-embed-choose = Choose a matching note
+preview-markdown-embed-root = Workspace root
 preview-markdown-image-alt = Image
 preview-markdown-diagram-expand = Show All
 preview-markdown-diagram-collapse = Show Less
@@ -72,7 +76,6 @@ preview-markdown-download-failed = Download failed
 preview-image-preview = Preview image
 preview-source-show = Source
 preview-source-hide = Hide source
-preview-source-split = Edit in split view (Esc to return to preview)
 preview-source-copy = Copy source
 
 ## Markdown table toolbar

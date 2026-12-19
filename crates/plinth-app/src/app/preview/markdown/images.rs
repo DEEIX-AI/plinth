@@ -153,8 +153,9 @@ pub(crate) struct ImagePool {
     slots: HashMap<PathBuf, ImageSlot>,
     /// 各图片在文件中写的地址，键同 `slots`：解码后的图片释放之后据此重新读取。
     urls: HashMap<PathBuf, String>,
-    /// 当前文档内唯一的同名本地路径，不包含历史缓存、网络或嵌入图片。
+    /// 短名只复用本文唯一匹配，带目录的 Wiki 引用只尝试所在工作区的完整相对路径。
     wiki_candidates: HashMap<String, PathBuf>,
+    note_embeds: HashMap<String, plinth_typeset::NoteEmbed>,
     /// docx / EPUB 包中的内嵌图片内容，读取时直接取这里的数据，不读磁盘。
     embedded: HashMap<PathBuf, Arc<[u8]>>,
     /// 刚读取完成（或读取失败）的图片：只重排用到这些图片的块，无需整份重排。
@@ -201,6 +202,7 @@ impl ImagePool {
         self.slots.clear();
         self.urls.clear();
         self.wiki_candidates.clear();
+        self.note_embeds.clear();
         self.loaded.clear();
         self.loaded_since = None;
         self.loading_count = 0;
@@ -283,6 +285,7 @@ impl ImagePool {
         }
         self.urls.clear();
         self.wiki_candidates.clear();
+        self.note_embeds.clear();
         self.embedded.clear();
         self.loaded.clear();
         self.loaded_since = None;
@@ -955,28 +958,53 @@ impl App {
     /// 打开或重新解析文档后，按有限时间预算同步探测本地非云端占位位图的文件头尺寸，
     /// 使首帧排版即可拿到真实图片尺寸，消除首次打开时 `0×0` 占位导致的跳动与延迟。
     pub(crate) fn preprobe_markdown_images(&mut self, parsed: &Markdown) {
-        let key = (
-            self.preview.markdown.doc,
-            self.preview.markdown.parse_serial,
-            self.preview.markdown.images.version(),
-        );
-        if self.preview.markdown.preprobed_key == Some(key) {
+        let doc_path = self.editor.active().and_then(|d| d.path.as_deref());
+        let root = doc_path.and_then(|path| self.editor.workspace.as_ref()?.folder_of(path));
+        let md = &self.preview.markdown;
+        if md
+            .preprobed_key
+            .as_ref()
+            .is_some_and(|(doc, serial, version, workspace)| {
+                *doc == md.doc
+                    && *serial == md.parse_serial
+                    && *version == md.images.version()
+                    && workspace.as_deref() == root
+            })
+        {
             return;
         }
-        self.preview.markdown.preprobed_key = Some(key);
-
+        let root = root.map(Path::to_path_buf);
         let dark = self.palette.dark;
-        let doc_path = self.editor.active().and_then(|d| d.path.clone());
+        let doc_path = doc_path.map(Path::to_path_buf);
         let remote_images = self.config.markdown_remote_images != Some(false);
         let mut urls = Vec::new();
         collect_inline_images(&parsed.blocks, dark, &mut urls);
-        let candidates = wiki_candidates(&urls, doc_path.as_deref());
-        let images = &mut self.preview.markdown.images;
-        if images.wiki_candidates != candidates {
+        let mut notes = HashMap::new();
+        if urls
+            .iter()
+            .any(|(url, wiki)| *wiki && note_name(url).is_some())
+        {
+            self.ensure_note_links();
+            urls.retain(|(url, wiki)| {
+                if *wiki && let Some(name) = note_name(url) {
+                    notes
+                        .entry(url.clone())
+                        .or_insert_with(|| self.note_embed(name));
+                    return false;
+                }
+                true
+            });
+        }
+        let candidates = wiki_candidates(&urls, doc_path.as_deref(), root.as_deref());
+        let md = &mut self.preview.markdown;
+        let images = &mut md.images;
+        if images.wiki_candidates != candidates || images.note_embeds != notes {
+            images.note_embeds = notes;
             images.wiki_candidates = candidates;
             // 增删同名引用也会改变未编辑的 Wiki 块，不能沿用其旧排版。
             images.version += 1;
         }
+        md.preprobed_key = Some((md.doc, md.parse_serial, images.version(), root));
         if urls.is_empty() {
             return;
         }
@@ -1186,14 +1214,56 @@ impl App {
     }
 }
 
-/// 只在文内已有路径里匹配，重复引用同一文件不算重名。没有 Wiki 短名时不解析路径。
-fn wiki_candidates(urls: &[(String, bool)], doc: Option<&Path>) -> HashMap<String, PathBuf> {
+fn note_name(url: &str) -> Option<&str> {
+    use crate::app::workspace::note_links::{Wiki, wiki_target};
+    let Wiki::Note(name, _) = wiki_target(url) else {
+        return None;
+    };
+    let path = Path::new(name);
+    (!name.contains([':', '?'])
+        && !path.is_absolute()
+        && (path.extension().is_none() || markdown::is_markdown(path)))
+    .then_some(name)
+}
+
+/// 先沿用文档相对路径。只有含目录的 Wiki 才允许在当前工作区根下精确再试一次。
+fn root_candidate(root: &Path, url: &str) -> Option<PathBuf> {
+    let decoded = super::links::percent_decode(url).replace('\\', "/");
+    if !decoded.contains('/')
+        || decoded.contains([':', '?', '#', '\0'])
+        || decoded
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
+    }
+    Some(root.join(decoded))
+}
+
+fn wiki_has_directory(url: &str) -> bool {
+    url.contains(['/', '\\'])
+        || (url.contains('%') && super::links::percent_decode(url).contains(['/', '\\']))
+}
+
+/// 短名只在文内已有路径里匹配，重复引用同一文件不算重名。
+fn wiki_candidates(
+    urls: &[(String, bool)],
+    doc: Option<&Path>,
+    root: Option<&Path>,
+) -> HashMap<String, PathBuf> {
     let names: HashSet<_> = urls
         .iter()
-        .filter(|(url, wiki)| *wiki && !url.contains(['/', '\\', ':', '?', '#']))
+        .filter(|(url, wiki)| *wiki && !url.contains([':', '?', '#']) && !wiki_has_directory(url))
         .map(|(url, _)| url.as_str())
         .collect();
     let mut unique = HashMap::new();
+    if let Some(root) = root.filter(|root| Some(*root) != doc.and_then(Path::parent)) {
+        for (url, wiki) in urls {
+            if *wiki && let Some(path) = root_candidate(root, url) {
+                unique.insert(url.clone(), path);
+            }
+        }
+    }
     if names.is_empty() {
         return unique;
     }
@@ -1583,8 +1653,15 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
 }
 
 impl plinth_typeset::ImageMetrics for ImagePool {
+    fn note_embed(&self, url: &str) -> Option<&plinth_typeset::NoteEmbed> {
+        self.note_embeds.get(url)
+    }
     fn wiki_image_fallback(&self, name: &str) -> Option<&Path> {
         let path = self.wiki_candidates.get(name)?;
+        // 完整路径不依赖文内其他图片，在排版到该引用时才异步请求。
+        if wiki_has_directory(name) {
+            return Some(path);
+        }
         (self.is_local(path)
             && !self.embedded.contains_key(path)
             && matches!(self.slots.get(path), Some(ImageSlot::Ready { .. })))

@@ -511,3 +511,273 @@ fn tall_image_scroll_and_lightbox_use_original_pixels_in_bounded_regions() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wiki_root_images_use_exact_directories_after_document_relative_paths() {
+    let dir = plinth_editor::canonical_path(&sample_folder("md-embedded-images"));
+    let root = dir.join("主库");
+    let folder = root.join("笔记");
+    let attachments = root.join("附件/It's A B");
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::fs::create_dir_all(folder.join("附件/It's A B")).unwrap();
+    let path = folder.join("正文.md");
+    let image = |w: usize| plinth_editor::paste::encode_png(w, 40, &vec![99; w * 40 * 4]).unwrap();
+    std::fs::write(attachments.join("图.png"), image(80)).unwrap();
+    std::fs::write(attachments.join("优先.png"), image(80)).unwrap();
+    std::fs::write(folder.join("附件/It's A B/优先.png"), image(40)).unwrap();
+    let src = "![[附件%2FIt%27s%20A%20B%2F图.png|160]]\n\n> ![[附件/It's A B/优先.png]]\n\n![[./附件/It's A B/图.png]]\n\n![相对](附件/It%27s%20A%20B/图.png)\n\n![[其他/图.png|别名]]\n";
+    std::fs::write(&path, src).unwrap();
+    let mut app = app_with(&root, false);
+    app.open_path(&path);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let shown = app.preview.markdown.full_text().unwrap();
+    let sizes = app
+        .hits
+        .markdown_images
+        .iter()
+        .map(|img| (img.rect.w, img.rect.h))
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [(160., 80.), (40., 40.)], "{shown:?}");
+    assert!(
+        shown.contains("其他/图.png") && shown.contains("别名") && shown.contains("相对"),
+        "{shown:?}"
+    );
+    let hit = app.hits.markdown_images[0];
+    let (x, y) = center(hit.rect);
+    app.markdown_context_target(x, y);
+    let expected = attachments.join("图.png");
+    assert_eq!(app.preview.markdown.menu_picture.as_ref(), Some(&expected));
+    app.open_image_view(hit);
+    let crate::app::preview::markdown::ViewerContent::Image(img) =
+        &app.preview.markdown.diagram.as_ref().unwrap().content
+    else {
+        panic!("missing gallery")
+    };
+    assert_eq!(img.gallery[img.index].path, expected);
+    app.preview.markdown.diagram = None;
+    let extra = dir.join("第二库");
+    std::fs::create_dir_all(extra.join("附件/It's A B")).unwrap();
+    std::fs::create_dir_all(extra.join("笔记")).unwrap();
+    let other_image = extra.join("附件/It's A B/图.png");
+    std::fs::write(&other_image, image(120)).unwrap();
+    let other = extra.join("笔记/正文.md");
+    std::fs::write(&other,"- ![[附件/It's A B/图.png]]\n\n| 表格 |\n| --- |\n| ![[附件/It's A B/图.png]] |\n\n![[附件/It's A B/优先.png]]\n").unwrap();
+    app.add_folder(&extra);
+    app.open_path(&other);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_pictures.len(), 2);
+    assert!(
+        app.hits
+            .markdown_pictures
+            .iter()
+            .all(|(_, p)| p == &other_image)
+    );
+    app.open_path(&path);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_pictures[0].1, expected);
+    assert_eq!(doc_text(&app), src);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
+    use plinth_typeset::NOTE_EMBED_OPEN;
+    let dir = plinth_editor::canonical_path(&sample_folder("md-embedded-notes"));
+    std::fs::create_dir_all(dir.join("资料")).unwrap();
+    let target = dir.join("资料/目标.md");
+    std::fs::write(&target, "# 章节\n\n![[首页]]\n").unwrap();
+    for f in ["同名.md", "资料/同名.md"] {
+        std::fs::write(dir.join(f), "# 同名").unwrap();
+    }
+    let src = "[[目标]] 与 [标准链接](资料/目标.md)\n\n![[目标]]\n\n句中 ![[资料/目标.md#章节|别名]] 继续。\n\n![[同名]]\n\n![[不存在]]\n";
+    let path = dir.join("首页.md");
+    std::fs::write(&path, src).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    for _ in 0..200 {
+        app.poll_note_links();
+        if app.note_links.index.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle(&mut app);
+    let links = &app.hits.markdown_links;
+    let embeds = links
+        .iter()
+        .filter_map(|(r, url)| Some((center(*r), url.strip_prefix(NOTE_EMBED_OPEN)?)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        embeds.iter().map(|(_, s)| *s).collect::<Vec<_>>(),
+        ["目标", "资料/目标.md#章节", "同名"],
+        "{links:?}"
+    );
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.starts_with(plinth_preview::note_links::WIKI_TARGET))
+    );
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.ends_with(".md") && !u.starts_with(NOTE_EMBED_OPEN))
+    );
+    assert!(app.hits.markdown_images.is_empty());
+    assert_eq!(doc_text(&app), src);
+    let (unique, duplicate) = (embeds[0].0, embeds[2].0);
+    super::click(&mut app, duplicate);
+    assert!(app.overlays.picker.open);
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&path));
+    app.overlays.picker.open = false;
+    settle(&mut app);
+    app.track_navigation();
+    super::click(&mut app, unique);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&target));
+    app.navigate(false);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&path));
+    let back = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.strip_prefix(NOTE_EMBED_OPEN) == Some("目标"))
+        .unwrap()
+        .0;
+    assert!((center(back).1 - unique.1).abs() < 2.);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn table_source_does_not_cover_scrolled_headers_and_uses_the_menu_in_narrow_windows() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use plinth_typeset::SourceBlockKind;
+    use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
+    let src = format!(
+        "| A |{}\n| - |{}\n| B |{}\n",
+        " column |".repeat(24),
+        " - |".repeat(24),
+        " cell |".repeat(24)
+    );
+    let (mut app, dir) = live_doc("md-table-source-menu", &src);
+    app.panels.sidebar.visible = false;
+    for w in [1280., 600.] {
+        app.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+            w,
+            650.,
+            1.,
+            Palette::for_dark(false).frame_bg,
+            shared_default_glyphs(),
+        ));
+        app.measure_fonts();
+        app.relayout();
+        settle(&mut app);
+        let visible = app.hits.markdown_tables[0].visible;
+        let before = visible.h;
+        app.on_mouse_move(visible.x + 20., visible.y + 20.);
+        paint(&mut app);
+        let bar = app.hits.markdown_table_bar.unwrap();
+        app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            -160., 0.,
+        )));
+        paint(&mut app);
+        assert!(app.markdown_table_scroll(bar.key) > 0.);
+        let visible = app.hits.markdown_tables[0].visible;
+        assert_eq!(visible.h, before);
+        app.on_mouse_move(visible.x + 20., visible.y + 20.);
+        paint(&mut app);
+        let btn = app
+            .hits
+            .markdown_source_buttons
+            .iter()
+            .find(|b| b.target.kind == SourceBlockKind::Table);
+        if w > 1000. {
+            let rect = btn.unwrap().rect;
+            assert!(rect.x >= visible.right());
+            assert!(app.table_cell_at(rect.x + 5., rect.y + 5.).is_none());
+            app.on_mouse_move(rect.x + 3., rect.y + 4.);
+            paint(&mut app);
+            assert!(
+                app.hits
+                    .markdown_source_buttons
+                    .iter()
+                    .any(|b| b.rect == rect)
+            );
+            super::click(&mut app, center(rect));
+            settle(&mut app);
+            let (x, y) = center(rect);
+            let close = app.source_button_at(x, y).unwrap();
+            assert_eq!(close.button, crate::app::hits::SourceButtonKind::Close);
+            assert_eq!(close.rect, rect);
+            assert!(close.target.rect.y >= visible.bottom());
+            super::click(&mut app, center(rect));
+            settle(&mut app);
+            assert!(app.preview.markdown.source_drawer.is_none());
+            let hit = &app.hits.markdown_tables[0];
+            let divider = plinth_richtext::table::col_boundaries(hit)
+                .into_iter()
+                .find(|x| *x > visible.x + 15. && *x < visible.right() - 15.)
+                .unwrap();
+            let (block, col) = app.table_col_resize_at(divider, visible.y + 16.).unwrap();
+            assert!(app.start_table_col_resize(block, col, divider));
+            app.drag_table_col_resize(divider + 25.);
+            app.finish_table_col_resize();
+            assert!(app.table_has_custom_widths(block));
+            app.reset_table_col_widths(block);
+        } else {
+            assert!(btn.is_none(), "{visible:?}");
+            let menu = app
+                .hits
+                .markdown_links
+                .iter()
+                .find(|(_, u)| u.contains("menu-table:"))
+                .unwrap()
+                .0;
+            super::click(&mut app, center(menu));
+            paint(&mut app);
+            assert!(
+                app.overlays
+                    .context_menu
+                    .as_ref()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .any(|e| matches!(
+                        e,
+                        MenuEntry::Item(MenuCommand::Table("source-table"), true)
+                    ))
+            );
+            let delayed = app.overlays.context_menu.clone();
+            app.run_menu_command(MenuCommand::Table("source-table"));
+            settle(&mut app);
+            let open = app
+                .hits
+                .markdown_source_targets
+                .iter()
+                .find(|t| t.drawer_open)
+                .unwrap();
+            assert!(open.rect.y >= visible.bottom());
+            assert_eq!(open.preview_rect.unwrap().y, visible.y);
+            named_key(&mut app, NamedKey::Escape);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), src);
+            app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
+            app.run(Command::Paste("前文\n\n".into()));
+            assert!(app.parse_markdown_inline());
+            app.overlays.context_menu = delayed;
+            app.run_menu_command(MenuCommand::Table("source-table"));
+            assert!(app.preview.markdown.source_drawer.is_none());
+            app.run(Command::Undo);
+            settle(&mut app);
+        }
+    }
+    assert_eq!(doc_text(&app), src);
+    std::fs::remove_dir_all(dir).unwrap();
+}

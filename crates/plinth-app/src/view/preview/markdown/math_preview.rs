@@ -1,7 +1,7 @@
 //! 行内 `$…$` 公式编辑态下的实时同步浮动预览。
 
 use plinth_preview::markdown::math::active_inline_math;
-use plinth_render::{Frame, Rect, rounded_outline};
+use plinth_render::{Frame, Rect};
 
 use super::*;
 use crate::ui::{PopoverOptions, place_below_or_above};
@@ -50,7 +50,7 @@ pub(super) fn draw_inline_math_preview(
     let Some((cx, cy, ch)) = laid.caret_point(line_start_byte + span.start) else {
         return;
     };
-    let p = &app.palette.clone();
+    let p = &app.palette;
     let math = plinth_typeset::layout_inline_math(frame, p.dark, &tex, base, p.text);
     if math.w <= 0.0 || math.asc + math.desc <= 0.0 {
         return;
@@ -73,16 +73,7 @@ pub(super) fn draw_inline_math_preview(
             min_height: None,
         },
     );
-    frame.within(area, |frame| {
-        frame.shadow(placed, 6.0, 8.0, 2.0, p.shadow, None);
-    });
-    frame.rect_clipped(placed, p.popup_bg, 6.0, area);
-    frame.stroke(
-        &rounded_outline(placed.x, placed.y, placed.w, placed.h, 6.0),
-        1.0,
-        p.border,
-        area,
-    );
+    frame.rect_clipped(placed, p.toolbar_bg(false), crate::theme::RADIUS_ROW, area);
     let inner = placed.inset(2.0, 2.0).intersect(area);
     super::decorations::draw_items(
         frame,

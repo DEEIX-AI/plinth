@@ -8,7 +8,9 @@ use plinth_render::{FontKind, Frame, Rect};
 
 use crate::app::preview::pdf::{GAP, PdfTool, ZOOM_RANGE};
 use crate::app::{App, Hover};
-use crate::theme::RADIUS_POPUP;
+use crate::icons;
+use crate::theme::{BUTTON, RADIUS_ROW, VIEWER_GAP};
+use crate::view::center;
 
 /// 缩略图栏的宽度（逻辑像素）。
 const STRIP_WIDTH: f32 = 136.0;
@@ -239,109 +241,64 @@ fn draw_failure(app: &App, frame: &mut Frame<'_>, page: Rect, reason: &str) {
     );
 }
 
-/// 工具栏按钮的边长（逻辑像素），与 Markdown 预览中查看图表的工具栏相同。
-const BUTTON: f32 = 28.0;
-/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳「200%」。
-const PERCENT: f32 = 48.0;
 /// 工具栏与正文区域右边、下边的距离（逻辑像素）。
 const INSET: f32 = 16.0;
-/// 工具栏按钮与工具栏边缘、按钮与分隔线之间的间距（逻辑像素）。
-const TOOL_PAD: f32 = 4.0;
 
 /// 在正文区域 `body` 的右下角画工具栏：缩略图栏的开关、缩小、当前倍数（点击后还原）和放大。
 /// 工具栏按显示状态淡入、淡出，显示时按钮的位置记入 `Hits::pdf_tools`。
 ///
 /// `strip` 为缩略图栏是否显示，没有缩略图栏可用时为 `None`，此时没有开关。
 fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, body: Rect, strip: Option<bool>) {
-    // 开关与缩放按钮之间以竖线分隔。
-    let gap = TOOL_PAD * 2.0 + 1.0;
-    let toggle = if strip.is_some() { BUTTON + gap } else { 0.0 };
-    let inner = toggle + BUTTON * 2.0 + PERCENT;
-    let (w, h) = (inner + TOOL_PAD * 2.0, BUTTON + TOOL_PAD * 2.0);
-    // 位置取整：图标和文字各自对齐到整像素，外框不在整像素上时两者会上下错开。
-    let (x, y) = (body.right() - INSET - w, body.bottom() - INSET - h);
-    let bar = Rect::new(x.round(), y.round(), w, h);
-    app.preview.pdf.tools.rect = bar;
-    let opacity = app.preview.pdf.tools.opacity();
-    if opacity > 0.0 {
-        // 淡入时鼠标刚从页面移来，工具栏完全显示后才接收点击。
-        let shown = app.preview.pdf.tools.shown && app.preview.pdf.tools.motion.is_none();
-        frame.with_opacity(opacity, |frame| {
-            paint_toolbar(app, frame, (body, bar), strip, shown);
-        });
+    let group = super::zoom_group_rect(
+        frame,
+        app.fonts.ui_small,
+        body.right() - INSET,
+        body.bottom() - INSET - BUTTON,
+    );
+    let toggle = strip.map(|open| {
+        (
+            Rect::new(group.x - VIEWER_GAP - BUTTON, group.y, BUTTON, BUTTON),
+            open,
+        )
+    });
+    // 隐藏时也更新整组的位置，指针靠近时才能重新显示。
+    let left = toggle.map_or(group.x, |(rect, _)| rect.x);
+    let tools = &mut app.preview.pdf.tools;
+    tools.rect = Rect::new(left, group.y, group.right() - left, BUTTON);
+    let opacity = tools.opacity();
+    if opacity <= 0.0 {
+        return;
     }
-}
-
-/// 画工具栏 `bar` 的内容（见 [`draw_toolbar`]）；`shown` 为假时不记入按钮的位置。
-fn paint_toolbar(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    (body, bar): (Rect, Rect),
-    strip: Option<bool>,
-    shown: bool,
-) {
-    let p = &app.palette;
-    let size = app.fonts.ui_small;
-    let gap = TOOL_PAD * 2.0 + 1.0;
-    super::draw_floating_bar(frame, p, bar, body);
-
-    let mut x = bar.x + TOOL_PAD;
-    let separator = |frame: &mut Frame<'_>, x: f32| {
-        let line = Rect::new(
-            x + TOOL_PAD,
-            bar.y + TOOL_PAD * 2.0,
-            1.0,
-            bar.h - TOOL_PAD * 4.0,
+    let shown = tools.shown && tools.motion.is_none();
+    frame.with_opacity(opacity, |frame| {
+        let p = &app.palette;
+        let hovered = |tool| app.pointer.hover == Hover::PdfTool(tool);
+        if let Some((rect, open)) = toggle {
+            frame.rect_clipped(
+                rect,
+                p.toolbar_bg(hovered(PdfTool::Thumbnails)),
+                RADIUS_ROW,
+                body,
+            );
+            icons::with_emphasized(open, || {
+                icons::sidebar(frame, center(rect), open, p.text_muted, body);
+            });
+            if shown {
+                app.hits.pdf_tools.push((rect, PdfTool::Thumbnails));
+            }
+        }
+        let zoom = [PdfTool::ZoomOut, PdfTool::ZoomReset, PdfTool::ZoomIn];
+        let buttons = super::draw_zoom_group(
+            app,
+            frame,
+            group,
+            body,
+            app.preview.pdf.zoom,
+            ZOOM_RANGE,
+            zoom.map(hovered),
         );
-        frame.rect_clipped(line, p.separator, 0.0, body);
-    };
-    let zoom = app.preview.pdf.zoom;
-    let tools = [
-        (PdfTool::Thumbnails, BUTTON, strip.is_some()),
-        (PdfTool::ZoomOut, BUTTON, true),
-        (PdfTool::ZoomReset, PERCENT, true),
-        (PdfTool::ZoomIn, BUTTON, true),
-    ];
-    for (tool, w, present) in tools {
-        if !present {
-            continue;
-        }
-        let r = Rect::new(x, bar.y + TOOL_PAD, w, BUTTON);
-        if app.pointer.hover == Hover::PdfTool(tool) {
-            frame.rect_clipped(r, p.hover_fill(), RADIUS_POPUP - TOOL_PAD, body);
-        }
-        let center = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        // 已到最小、最大倍数的按钮变淡。
-        let faded = |end: f32| {
-            if zoom == end {
-                p.text_muted.alpha(0.4)
-            } else {
-                p.text_muted
-            }
-        };
-        match tool {
-            PdfTool::Thumbnails => {
-                crate::icons::with_emphasized(strip == Some(true), || {
-                    crate::icons::sidebar(frame, center, strip == Some(true), p.text_muted, body);
-                });
-            }
-            PdfTool::ZoomOut => crate::icons::minus(frame, center, 10.0, faded(ZOOM_RANGE.0), body),
-            PdfTool::ZoomIn => crate::icons::plus(frame, center, 10.0, faded(ZOOM_RANGE.1), body),
-            PdfTool::ZoomReset => {
-                let text = format!("{:.0}%", zoom * 100.0);
-                let tw = frame.measure(FontKind::Ui, size, &text);
-                let baseline = crate::view::ui_baseline(app, r, size);
-                let at = (center.0 - tw / 2.0).round();
-                frame.text(FontKind::Ui, size, at, baseline, &text, p.text, body);
-            }
-        }
         if shown {
-            app.hits.pdf_tools.push((r, tool));
+            app.hits.pdf_tools.extend(buttons.into_iter().zip(zoom));
         }
-        x += w;
-        if tool == PdfTool::Thumbnails {
-            separator(frame, x);
-            x += gap;
-        }
-    }
+    });
 }

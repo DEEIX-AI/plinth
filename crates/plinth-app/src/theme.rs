@@ -126,6 +126,17 @@ impl Palette {
         &self.ui.controls
     }
 
+    /// 正文悬停按钮与编辑、预览工具栏共用的底色。
+    pub(crate) fn toolbar_bg(&self, hovered: bool) -> Color {
+        // 悬停只加深底色。深色主题的正文是浅色，混入的比例相应减小。
+        let tint = match (self.dark, hovered) {
+            (true, true) => 0.05,
+            (false, false) => 0.055,
+            _ => 0.10,
+        };
+        self.text.mix(self.editor_bg, tint)
+    }
+
     /// 只需要绘制背景的装饰层也复用可见性校正后的悬停色。
     pub(crate) fn hover_fill(&self) -> Color {
         self.controls().ghost.hover.background
@@ -456,6 +467,8 @@ pub const BUTTON_SMALL: f32 = 24.0;
 pub const TOGGLE_W: f32 = 26.0;
 /// 并排的按钮之间的间距。
 pub const BUTTON_GAP: f32 = 2.0;
+/// 预览缩放组与独立按钮之间的间距。
+pub const VIEWER_GAP: f32 = 6.0;
 
 // 圆角半径（逻辑像素）
 /// 列表行和按钮的圆角半径。

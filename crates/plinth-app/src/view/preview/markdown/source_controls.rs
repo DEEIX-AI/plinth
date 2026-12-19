@@ -12,7 +12,6 @@ use crate::theme::Palette;
 const BTN_SIZE: f32 = 26.0;
 const BTN_GAP: f32 = 5.0;
 const BTN_INSET: f32 = 8.0;
-const BTN_RADIUS: f32 = 6.0;
 const MIN_IMG_W: f32 = 32.0;
 const MIN_IMG_H: f32 = 28.0;
 
@@ -78,10 +77,25 @@ pub(super) fn collect_source_targets(
             }
         }
         for st in block.source_targets() {
-            let rect = Rect::new(left + st.rect.x, top + st.rect.y, st.rect.w, st.rect.h);
-            let mut preview_rect = st
-                .preview_rect
-                .map(|pr| Rect::new(left + pr.x, top + pr.y, pr.w, pr.h));
+            let place = |r: Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+            let mut rect = place(st.rect);
+            let mut preview_rect = st.preview_rect.map(place);
+            // 展开态预览没有可编辑的 TableHit。两种状态都按横滚后实际可见的列边界定位。
+            if st.kind == SourceBlockKind::Table {
+                let table = if st.drawer_open {
+                    preview_rect.as_mut()
+                } else {
+                    Some(&mut rect)
+                };
+                if let Some(table) = table
+                    && let Some((s, scroll)) = block.scroller_at_y(table.y - top + 0.5)
+                    && !scroll.clip_to_rect
+                {
+                    let visible = place(laid.scroller_visible_strip(i, s, scroll)).intersect(area);
+                    table.x = visible.x;
+                    table.w = visible.w;
+                }
+            }
             if rect.bottom() < area.y && preview_rect.is_none_or(|pr| pr.bottom() < area.y) {
                 continue;
             }
@@ -104,14 +118,10 @@ pub(super) fn collect_source_targets(
             }
             let mut image = None;
             if st.drawer_open && st.kind == SourceBlockKind::Image {
-                if let Some(img) = images.iter().copied().find(|img| {
-                    img.block == i && img.rect.w >= MIN_IMG_W && img.rect.h >= MIN_IMG_H
-                }) {
-                    preview_rect = Some(img.rect);
-                    image = Some(img);
-                } else {
-                    preview_rect = None;
-                }
+                image = images
+                    .iter()
+                    .copied()
+                    .find(|img| img.block == i && Some(img.rect) == preview_rect);
             }
             out.push(SourceTargetHit {
                 version,
@@ -287,6 +297,16 @@ fn top_right_buttons(target: Rect, count: usize, area: Rect) -> Vec<Rect> {
     rects
 }
 
+/// 表格右侧必须留出完整按钮和滚动条的空间，不足时由整表菜单提供入口。
+fn table_source_button(target: Rect, area: Rect) -> Option<Rect> {
+    let x = (target.right() + 4.).ceil();
+    if x + BTN_SIZE + BTN_INSET > area.right() {
+        return None;
+    }
+    let y = top_right_buttons(target, 1, area)[0].y;
+    Some(Rect::new(x, y, BTN_SIZE, BTN_SIZE))
+}
+
 fn draw_icon_button(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -295,42 +315,10 @@ fn draw_icon_button(
     area: Rect,
     draw_icon: impl FnOnce(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
-    let mix = |a: Color, b: Color, t: f32| Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: 0.96,
-    };
-    let bg = if active {
-        mix(p.editor_bg, p.text, if p.dark { 0.16 } else { 0.10 })
-    } else {
-        mix(p.editor_bg, p.text, if p.dark { 0.10 } else { 0.055 })
-    };
-    frame.rect_clipped(rect, bg, BTN_RADIUS, area);
-    if active {
-        frame.stroke(
-            &icons::rounded_outline(
-                rect.x + 0.5,
-                rect.y + 0.5,
-                rect.w - 1.0,
-                rect.h - 1.0,
-                BTN_RADIUS,
-            ),
-            1.0,
-            p.separator.alpha(0.55),
-            area,
-        );
-    }
+    let bg = p.toolbar_bg(active).alpha(0.96);
+    frame.rect_clipped(rect, bg, crate::theme::RADIUS_ROW, area);
     let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
-    let color = if active { p.text } else { p.text_muted };
-    draw_icon(frame, center, color, area);
-}
-
-/// 预处理后的源码按钮绘制计划：先注册命中区再画表格控件，最后绘制按钮保证层级正确。
-pub(super) struct SourceControlsPlan {
-    open_drawers: Vec<(Rect, SourceButtonKind, usize)>,
-    hover_outline: Option<(Rect, f32, f32)>,
-    hover_buttons: Vec<(Rect, SourceButtonKind)>,
+    draw_icon(frame, center, p.text_muted, area);
 }
 
 fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
@@ -341,30 +329,20 @@ fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
     }
 }
 
-/// 收集并登记展开态抽屉 `[复制]`/`[×]`、展开态 Mermaid/图片预览 `[放大预览]` 以及闭合态悬停按钮的命中区。
+/// 先登记命中区，最后按同一份命中区绘制，按钮始终位于表格控件之上。
 pub(super) fn prepare_source_controls(
     targets: &[SourceTargetHit],
     editable: bool,
     image_hover: Option<Rect>,
     (area, mouse): (Rect, (f32, f32)),
     buttons_out: &mut Vec<SourceButtonHit>,
-) -> SourceControlsPlan {
-    let mut plan = SourceControlsPlan {
-        open_drawers: Vec::new(),
-        hover_outline: None,
-        hover_buttons: Vec::new(),
-    };
-
-    // 展开后只在源码区登记工具按钮，预览区仍可独立放大。
+) -> Option<(Rect, f32, f32)> {
     for target in targets.iter().filter(|t| t.drawer_open) {
-        let tools = [
-            SourceButtonKind::Split,
-            SourceButtonKind::Copy,
-            SourceButtonKind::Close,
-        ];
-        let first = usize::from(!target.kind.preview_first());
-        let tools = &tools[first..];
-        for (rect, &button) in top_right_buttons(target.rect, tools.len(), area)
+        if target.rect.y >= area.bottom() || target.rect.bottom() <= area.y {
+            continue;
+        }
+        let tools = [SourceButtonKind::Copy, SourceButtonKind::Close];
+        for (rect, button) in top_right_buttons(target.rect, tools.len(), area)
             .into_iter()
             .zip(tools)
         {
@@ -373,121 +351,84 @@ pub(super) fn prepare_source_controls(
                 button,
                 target: target.clone(),
             });
-            plan.open_drawers.push((rect, button, target.range.start));
         }
     }
 
     if !area.contains(mouse.0, mouse.1) {
-        return plan;
+        return None;
     }
-
-    // 2. 展开态 Mermaid / 图片的实时预览仍可悬停并显示 [放大预览]。
-    if let Some((target, pr)) = targets.iter().find_map(|t| {
-        if !t.drawer_open || !t.kind.has_preview_zoom() {
-            return None;
-        }
-        if t.kind == SourceBlockKind::Image
-            && t.image.is_none_or(|img| image_hover != Some(img.rect))
-        {
-            return None;
-        }
-        let pr = t.preview_rect?;
-        pr.inset(-4.0, -4.0)
-            .contains(mouse.0, mouse.1)
-            .then_some((t, pr))
-    }) {
-        plan.hover_outline = Some(hover_outline_for(target.kind, pr));
-        let r = top_right_buttons(pr, 1, area)[0];
-        buttons_out.push(SourceButtonHit {
-            rect: r,
-            button: SourceButtonKind::Zoom,
-            target: target.clone(),
-        });
-        plan.hover_buttons.push((r, SourceButtonKind::Zoom));
-        return plan;
-    }
-
-    // 3. 否则为当前鼠标命中的单个（面积最小）闭合目标登记悬停外框与右上角按钮。
-    let Some(target) = targets
+    // 展开前后共用预览的同一组按钮位置，右侧源码原位变为关闭，左侧放大不移动。
+    let (target, preview) = targets
         .iter()
-        .filter(|t| !t.drawer_open && t.rect.inset(-4.0, -4.0).contains(mouse.0, mouse.1))
-        .min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)))
-    else {
-        return plan;
-    };
+        .filter_map(|t| {
+            let rect = if t.drawer_open {
+                if !t.kind.preview_first() {
+                    return None;
+                }
+                t.preview_rect?
+            } else {
+                t.rect
+            };
+            let hovered = rect.inset(-4., -4.).contains(mouse.0, mouse.1)
+                || (t.kind == SourceBlockKind::Table
+                    && table_source_button(rect, area)
+                        .is_some_and(|r| r.inset(-1., -1.).contains(mouse.0, mouse.1)));
+            hovered.then_some((t, rect))
+        })
+        .min_by(|(_, a), (_, b)| (a.w * a.h).total_cmp(&(b.w * b.h)))?;
 
-    // 图片按钮与命中区一起延迟出现。缺图占位没有图片悬停状态，仍可直接改地址。
-    if target
-        .image
-        .is_some_and(|img| image_hover != Some(img.rect))
+    // 首次悬停图片仍有延时。展开后鼠标不动就能点回原位，不必重新触发图片悬停。
+    if !target.drawer_open
+        && target
+            .image
+            .is_some_and(|img| image_hover != Some(img.rect))
     {
-        return plan;
+        return None;
     }
-    if target.kind.has_hover_outline() {
-        plan.hover_outline = Some(hover_outline_for(target.kind, target.rect));
-    }
-
-    let show_zoom = target.kind.has_preview_zoom()
+    let outline = target
+        .kind
+        .has_hover_outline()
+        .then(|| hover_outline_for(target.kind, preview));
+    let zoom = target.kind.has_preview_zoom()
         && (target.kind != SourceBlockKind::Image
-            || (target.image.is_some()
-                && target.rect.w >= MIN_IMG_W
-                && target.rect.h >= MIN_IMG_H));
-    let show_source = editable;
-    let count = usize::from(show_zoom) + usize::from(show_source);
+            || (target.image.is_some() && preview.w >= MIN_IMG_W && preview.h >= MIN_IMG_H));
+    let toggle = if target.drawer_open {
+        SourceButtonKind::Close
+    } else {
+        SourceButtonKind::ToggleSource
+    };
+    let count = usize::from(zoom) + usize::from(editable);
     if count == 0 {
-        return plan;
+        return outline;
     }
-    let rects = top_right_buttons(target.rect, count, area);
-    let mut ri = 0;
-    if show_zoom {
-        let r = rects[ri];
-        ri += 1;
+    let rects = if target.kind == SourceBlockKind::Table {
+        vec![table_source_button(preview, area)?]
+    } else {
+        top_right_buttons(preview, count, area)
+    };
+    let buttons = [
+        zoom.then_some(SourceButtonKind::Zoom),
+        editable.then_some(toggle),
+    ];
+    for (rect, button) in rects.into_iter().zip(buttons.into_iter().flatten()) {
         buttons_out.push(SourceButtonHit {
-            rect: r,
-            button: SourceButtonKind::Zoom,
+            rect,
+            button,
             target: target.clone(),
         });
-        plan.hover_buttons.push((r, SourceButtonKind::Zoom));
     }
-    if show_source {
-        let r = rects[ri];
-        buttons_out.push(SourceButtonHit {
-            rect: r,
-            button: SourceButtonKind::ToggleSource,
-            target: target.clone(),
-        });
-        plan.hover_buttons.push((r, SourceButtonKind::ToggleSource));
-    }
-    plan
+    outline
 }
 
-/// 绘制预先登记好的源码抽屉 / 悬停按钮与外框（位于表格控件之上）。
 pub(super) fn paint_source_controls(
     md: &MarkdownPreview,
-    plan: &SourceControlsPlan,
+    buttons: &[SourceButtonHit],
+    hover_outline: Option<(Rect, f32, f32)>,
     (area, mouse): (Rect, (f32, f32)),
     p: &Palette,
     frame: &mut Frame<'_>,
 ) {
-    for &(rect, button, source_start) in &plan.open_drawers {
-        let copied = md.copied_code.is_some_and(|(k, _)| k == source_start);
-        draw_icon_button(
-            frame,
-            p,
-            rect,
-            rect.contains(mouse.0, mouse.1),
-            area,
-            |f, c, col, clip| match button {
-                SourceButtonKind::Split => icons::split(f, c, col, clip),
-                SourceButtonKind::Copy if copied => icons::check(f, c, 12.0, p.accent, clip),
-                SourceButtonKind::Copy => icons::copy(f, c, col, clip),
-                SourceButtonKind::Close => icons::close(f, c, 8.0, col, clip),
-                SourceButtonKind::Zoom | SourceButtonKind::ToggleSource => {}
-            },
-        );
-    }
-
-    if let Some((outline_rect, radius, alpha)) = plan.hover_outline {
+    if let Some((outline_rect, radius, alpha)) = hover_outline {
         let lines = icons::rounded_outline(
             outline_rect.x,
             outline_rect.y,
@@ -498,20 +439,27 @@ pub(super) fn paint_source_controls(
         frame.stroke(&lines, 1.0, p.accent.alpha(p.accent.a * alpha), area);
     }
 
-    for &(r, kind) in &plan.hover_buttons {
-        let active = r.contains(mouse.0, mouse.1);
-        match kind {
-            SourceButtonKind::Zoom => {
-                draw_icon_button(frame, p, r, active, area, |f, c, col, clip| {
-                    icons::diagonal_expand(f, c, col, clip);
-                });
-            }
-            SourceButtonKind::ToggleSource => {
-                draw_icon_button(frame, p, r, active, area, |f, c, col, clip| {
-                    icons::code_scaled(f, c, 0.85, col, clip);
-                });
-            }
-            SourceButtonKind::Split | SourceButtonKind::Copy | SourceButtonKind::Close => {}
-        }
+    for hit in buttons {
+        let active = hit.rect.contains(mouse.0, mouse.1);
+        draw_icon_button(
+            frame,
+            p,
+            hit.rect,
+            active,
+            area,
+            |f, c, col, clip| match hit.button {
+                SourceButtonKind::Zoom => icons::diagonal_expand(f, c, col, clip),
+                SourceButtonKind::ToggleSource => icons::code_scaled(f, c, 0.85, col, clip),
+                SourceButtonKind::Copy
+                    if md
+                        .copied_code
+                        .is_some_and(|(k, _)| k == hit.target.range.start) =>
+                {
+                    icons::check(f, c, 12.0, p.accent, clip)
+                }
+                SourceButtonKind::Copy => icons::copy(f, c, col, clip),
+                SourceButtonKind::Close => icons::close(f, c, 8.0, col, clip),
+            },
+        );
     }
 }
