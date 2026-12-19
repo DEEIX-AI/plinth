@@ -58,61 +58,20 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
         pos = after_fm;
     }
 
-    let mut active_fence: Option<(u8, usize)> = None;
-    let mut fence_start = 0usize;
-    let mut active_block_math: Option<usize> = None;
-    let mut in_list_container = false;
-
+    let mut scanner = crate::context::BlockScanner::default();
     while pos < len {
         let line_start = pos;
         let line_end = source[pos..].find('\n').map_or(len, |rel| pos + rel + 1);
         let line = source[line_start..line_end].trim_end_matches(['\r', '\n']);
 
-        if let Some((fence_ch, fence_len)) = active_fence {
-            if crate::context::is_closing_fence(line, fence_ch, fence_len) {
-                ranges.push(fence_start..line_end);
-                active_fence = None;
+        if scanner.scan(line).is_some() {
+            if let Some(last) = ranges.last_mut().filter(|r| r.end == line_start) {
+                last.end = line_end;
+            } else {
+                ranges.push(line_start..line_end);
             }
             pos = line_end;
             continue;
-        }
-
-        if let Some(math_start) = active_block_math {
-            if crate::context::is_closing_display_math(line)
-                || crate::context::strip_quote_prefix(line)
-                    .trim_end()
-                    .ends_with("$$")
-            {
-                ranges.push(math_start..line_end);
-                active_block_math = None;
-            }
-            pos = line_end;
-            continue;
-        }
-
-        if let Some((ch, count)) = crate::context::parse_opening_fence_in(line, in_list_container) {
-            active_fence = Some((ch, count));
-            fence_start = line_start;
-            pos = line_end;
-            continue;
-        }
-
-        let trimmed = crate::context::strip_container_prefix(line).trim();
-        if crate::context::is_display_math_fence_in(line, in_list_container) {
-            active_block_math = Some(line_start);
-            pos = line_end;
-            continue;
-        }
-        if trimmed.starts_with("$$") && trimmed.len() > 4 && trimmed.ends_with("$$") {
-            ranges.push(line_start..line_end);
-            pos = line_end;
-            continue;
-        }
-
-        if crate::context::line_starts_list_container(line) {
-            in_list_container = true;
-        } else if crate::context::resets_list_container(line) {
-            in_list_container = false;
         }
 
         if let Some(url_range) = scan_reference_def(source, line_start, line) {
@@ -123,13 +82,6 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
 
         scan_inline_protected(source, line_start, line_start + line.len(), &mut ranges);
         pos = line_end;
-    }
-
-    if active_fence.is_some() {
-        ranges.push(fence_start..len);
-    }
-    if let Some(math_start) = active_block_math {
-        ranges.push(math_start..len);
     }
 
     merge_ranges(ranges)
@@ -377,15 +329,16 @@ pub fn plan_cjk_insert_rule(
     text: &str,
     opts: CjkInsertOptions,
 ) -> Option<InputRulePlan> {
-    if text.is_empty()
-        || text.contains(['\n', '\r'])
-        || !selection.is_empty()
-        || !crate::context::cursor_context(rope, selection.head, leaf).is_prose()
-    {
+    if text.is_empty() || text.contains(['\n', '\r']) || !selection.is_empty() {
         return None;
     }
 
     let caret_char = selection.head.min(rope.len_chars());
+    // 普通键入无需扫描光标前的文档。仅在规则确实会改写文本时检查保护区。
+    let (transformed, caret_after) = cjk_replacement(rope, caret_char, text, opts)?;
+    if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
+        return None;
+    }
     let caret_byte = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret_byte);
     let line_start_byte = rope.line_to_byte(line);
@@ -411,43 +364,40 @@ pub fn plan_cjk_insert_rule(
         EditKind::Typing,
     );
 
-    // 1. 单字符中文引号/括号配对与直角引号替换。
-    if text_chars == 1 {
-        let ch = text.chars().next()?;
+    let transform = Transaction::new(
+        vec![Change {
+            start: caret_char,
+            removed: text.to_owned(),
+            inserted: transformed,
+        }],
+        Selection::point(after_raw),
+        Selection::point(caret_after),
+        EditKind::Other,
+    );
+    Some(InputRulePlan { raw, transform })
+}
+
+fn cjk_replacement(
+    rope: &Rope,
+    caret_char: usize,
+    text: &str,
+    opts: CjkInsertOptions,
+) -> Option<(String, usize)> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    if chars.next().is_none() {
         let normalized = normalize_cjk_quote_char(ch, opts.corner_quotes);
         if opts.auto_pair_cjk
             && let Some(close) = cjk_close_for(normalized)
         {
-            let paired = format!("{normalized}{close}");
-            let transform = Transaction::new(
-                vec![Change {
-                    start: caret_char,
-                    removed: text.to_owned(),
-                    inserted: paired,
-                }],
-                Selection::point(after_raw),
-                Selection::point(caret_char + 1),
-                EditKind::Other,
-            );
-            return Some(InputRulePlan { raw, transform });
+            return Some((format!("{normalized}{close}"), caret_char + 1));
         }
         if normalized != ch {
-            let inserted = normalized.to_string();
-            let transform = Transaction::new(
-                vec![Change {
-                    start: caret_char,
-                    removed: text.to_owned(),
-                    inserted,
-                }],
-                Selection::point(after_raw),
-                Selection::point(caret_char + 1),
-                EditKind::Other,
-            );
-            return Some(InputRulePlan { raw, transform });
+            return Some((normalized.to_string(), caret_char + 1));
         }
     }
 
-    // 2. 中英文与数字间自动加空格（跳过受保护结构；第 1 次撤销仅去掉自动空格）。
+    // 中英文与数字间自动加空格（跳过受保护结构；第 1 次撤销仅去掉自动空格）。
     if !opts.auto_space_cjk {
         return None;
     }
@@ -474,17 +424,7 @@ pub fn plan_cjk_insert_rule(
         transformed.push(' ');
     }
 
-    let transform = Transaction::new(
-        vec![Change {
-            start: caret_char,
-            removed: text.to_owned(),
-            inserted: transformed,
-        }],
-        Selection::point(after_raw),
-        Selection::point(caret_after),
-        EditKind::Other,
-    );
-    Some(InputRulePlan { raw, transform })
+    Some((transformed, caret_after))
 }
 
 /// 当光标紧贴自动补全的中文右括号/右引号左侧时，再次输入对应闭符直接向右跳过。
@@ -767,6 +707,34 @@ mod tests {
         let got = format_cjk_spacing(src).expect("应仅整理正文空格");
         let expected = "> ```rust\n> let 测试 = \"中文Rust\";\n> ```\n\n- item\n  ```rust\n  let 测试 = \"中文Rust\";\n  ```\n\n正文 Plinth 笔记。\n";
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn code_content_cannot_change_the_enclosing_fence() {
+        for code in [
+            "~~~md\n> ~~~\n中文Rust\n~~~",
+            "~~~md\n    ~~~\n中文Rust\n~~~",
+            "> ~~~md\n> > ~~~\n> 中文Rust\n> ~~~",
+            "10. item\n    ~~~md\n        ~~~\n    中文Rust\n    ~~~",
+            "- ~~~md\n  > ~~~\n  中文Rust\n  ~~~",
+            "> ~~~md\n> 中文Rust",
+        ] {
+            let src = format!("{code}\n\n正文Rust");
+            assert_eq!(
+                format_cjk_spacing(&src),
+                Some(format!("{code}\n\n正文 Rust"))
+            );
+            let rope = Rope::from_str(&src);
+            let protected = rope.byte_to_line(src.find("中文").unwrap());
+            assert_eq!(
+                crate::context::block_context(&rope, protected),
+                Some(crate::context::CursorContext::FencedCode)
+            );
+            assert_eq!(
+                crate::context::block_context(&rope, rope.len_lines() - 1),
+                None
+            );
+        }
     }
 
     #[test]

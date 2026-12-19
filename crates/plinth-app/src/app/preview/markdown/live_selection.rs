@@ -448,6 +448,9 @@ impl App {
 
     /// 编辑和复制时补齐隐藏的语法。已展开的标记可以按实际选区单独编辑。
     pub(in crate::app) fn markdown_operation_range(&self) -> Option<std::ops::Range<usize>> {
+        if self.caret_in_source_drawer() {
+            return None;
+        }
         let doc = self.editor.active()?;
         let selection = doc.selection;
         if !self.markdown_live() || selection.is_empty() || doc.has_cursors() {

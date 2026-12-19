@@ -153,11 +153,7 @@ pub fn plan_smart_dash_rule(
     inserted: &str,
     enabled: bool,
 ) -> Option<InputRulePlan> {
-    if !enabled
-        || !selection.is_empty()
-        || inserted != "-"
-        || is_protected_typing_position(rope, selection.head, leaf)
-    {
+    if !enabled || !selection.is_empty() || inserted != "-" {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -192,6 +188,9 @@ pub fn plan_smart_dash_rule(
         (1, "–")
     };
 
+    if is_protected_typing_position(rope, caret_char, leaf) {
+        return None;
+    }
     let start_char = rope.byte_to_char(caret - trigger_bytes);
     let removed = format!("{}{inserted}", &before[before.len() - trigger_bytes..]);
     let after_raw = caret_char + 1;
@@ -247,7 +246,9 @@ pub fn plan_text_replacement_rule(
         || !selection.is_empty()
         || inserted.is_empty()
         || inserted.contains(['\n', '\r'])
-        || is_protected_typing_position(rope, selection.head, leaf)
+        || !TABLE
+            .iter()
+            .any(|(pat, _)| pat.as_bytes().last() == inserted.as_bytes().last())
     {
         return None;
     }
@@ -260,6 +261,9 @@ pub fn plan_text_replacement_rule(
     let combined = format!("{before}{inserted}");
 
     let &(pattern, replacement) = TABLE.iter().find(|&&(pat, _)| combined.ends_with(pat))?;
+    if is_protected_typing_position(rope, caret_char, leaf) {
+        return None;
+    }
     if pattern == "->" && (before.ends_with("--") || before.ends_with("<!-")) {
         return None;
     }

@@ -61,3 +61,10 @@ fn delete_range_handles_inline_standalone_and_html_blocks() {
         "<p align=\"center\">\n  <img src=\"b.png\">\n</p>\n"
     );
 }
+
+#[test]
+fn image_span_accepts_html_with_multibyte_text_at_the_prefix_boundary() {
+    assert_eq!(image_span("<p>中文</p>"), None);
+    let picture = "<PICTURE><img alt='中文'></PICTURE>";
+    assert_eq!(image_span(picture), Some(0..picture.len()));
+}

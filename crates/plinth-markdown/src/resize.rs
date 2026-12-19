@@ -54,7 +54,10 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
         }
         return None;
     }
-    if text.len() >= 8 && text[..8].eq_ignore_ascii_case("<picture") {
+    if text
+        .get(..8)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("<picture"))
+    {
         let lower = text.to_ascii_lowercase();
         if let Some(end) = lower.find("</picture>") {
             return Some(0..(end + "</picture>".len()));

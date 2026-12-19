@@ -119,7 +119,7 @@ pub(super) fn draw_post_overlays(
     );
     let source_controls_plan = source_controls::prepare_source_controls(
         &app.hits.markdown_source_targets,
-        live,
+        live && !app.markdown_hide_syntax(),
         (area, mouse),
         &mut app.hits.markdown_source_buttons,
     );

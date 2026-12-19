@@ -565,6 +565,17 @@ fn non_empty_list_item_backspace_merges_into_prev_item_and_strips_cleanly_at_sta
     let pos = quoted.find("> - 乙").unwrap() + "> - ".len();
     assert_eq!(run_bs(quoted, pos), "> - 甲|乙\n");
 
+    for (src, expected) in [
+        ("- A\n  - child\n- B", "- A\n  - child\n|B"),
+        ("- A\n1. B", "- A\n|B"),
+        ("- A\n+ B", "- A\n|B"),
+        ("1. A\n2) B", "1. A\n|B"),
+        ("- item\n***\nbody\n- B", "- item\n***\nbody\n|B"),
+        ("- A\n  more\n- B", "- A\n  more|B"),
+    ] {
+        assert_eq!(run_bs(src, src.find('B').unwrap()), expected, "{src:?}");
+    }
+
     // 6. 代码块之后紧跟的列表项退格：仅剥离记号，不并入闭围栏。
     let after_fence = "- 甲\n  ```\n  x\n  ```\n- 乙\n";
     let pos = after_fence.find("- 乙").unwrap() + "- ".len();

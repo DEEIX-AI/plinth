@@ -63,6 +63,15 @@ impl App {
 
     /// 执行悬停或展开抽屉上的操作按钮。
     pub(crate) fn run_source_button(&mut self, btn: crate::app::hits::SourceButtonHit) {
+        // 命中区来自上次排版，输入或切换文档后可能还没有重绘。
+        if !self
+            .editor
+            .active()
+            .is_some_and(|doc| btn.target.version == Some((doc.id, doc.revision)))
+        {
+            self.request_redraw();
+            return;
+        }
         match btn.button {
             SourceButtonKind::Zoom => match btn.target.kind {
                 SourceBlockKind::Mermaid => {
@@ -126,17 +135,15 @@ impl App {
             }
             SourceButtonKind::Copy => {
                 let source = btn.target.range.start;
-                let text = self
+                let Some(slice) = self
                     .editor
                     .active()
                     .and_then(|d| d.text().rope())
-                    .filter(|r| {
-                        btn.target.range.end <= r.len_bytes()
-                            && btn.target.range.start < btn.target.range.end
-                    })
-                    .map(|r| r.byte_slice(btn.target.range.clone()).to_string())
-                    .unwrap_or_else(|| btn.target.text.to_string());
-                let text = text.trim_end_matches(['\r', '\n']).to_owned();
+                    .and_then(|r| r.get_byte_slice(btn.target.range.clone()))
+                else {
+                    return;
+                };
+                let text = slice.to_string().trim_end_matches(['\r', '\n']).to_owned();
                 if self.clipboard.set_text(text, false) {
                     self.preview.markdown.copied_code = Some((
                         source,
@@ -163,6 +170,9 @@ impl App {
         kind: SourceBlockKind,
         focus_range: Option<std::ops::Range<usize>>,
     ) {
+        if !self.markdown_live() || self.markdown_hide_syntax() {
+            return;
+        }
         let Some((doc_id, doc_rev, byte_pos, char_pos)) = ({
             let Some(doc) = self.editor.active() else {
                 return;
@@ -215,7 +225,9 @@ impl App {
         self.preview.markdown.suppress_caret_scroll_once = true;
         self.preview.markdown.image_hover = None;
         self.preview.markdown.selection = None;
-        self.preview.markdown.blocks.clear_selection();
+        self.clear_block_selection_overlay();
+        self.clear_table_selection_overlay();
+        self.clear_virtual_tail();
         self.preview.markdown.session.live.clear_navigation();
         self.focus = Focus::Editor;
         if let Some(doc) = self.editor.active_mut() {
@@ -234,47 +246,67 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭当前打开的顶部源码抽屉；若光标仍停留在闭合后不可见的非正文块内，收回实时光标。
+    /// 关闭抽屉时，仍停在原文内的光标移到相邻的可见正文。只有嵌入块的文档使用文末虚拟行。
     pub(crate) fn close_source_drawer(&mut self) {
+        let inside = self.caret_in_source_drawer();
         let Some(drawer) = self.preview.markdown.source_drawer.take() else {
             return;
         };
         self.preview.markdown.property_layout_dirty = true;
         self.preview.markdown.slide = true;
         self.preview.markdown.suppress_caret_scroll_once = true;
-        if matches!(
-            drawer.kind,
-            SourceBlockKind::Math
-                | SourceBlockKind::Mermaid
-                | SourceBlockKind::Html
-                | SourceBlockKind::Base
-                | SourceBlockKind::Image
-        ) {
+        if inside {
             self.preview.markdown.session.live.clear_navigation();
+            let body_start = self.property_body_start().unwrap_or(0);
+            let session = &self.preview.markdown.session;
+            if let Some(doc) = self.editor.active_mut()
+                && let Some(rope) = doc.text().rope()
+            {
+                let next = session
+                    .layout
+                    .as_ref()
+                    .zip(session.parsed.as_deref())
+                    .and_then(|(laid, parsed)| {
+                        plinth_richtext::session::caret_outside_block(
+                            rope,
+                            parsed,
+                            laid,
+                            drawer.range,
+                            false,
+                            body_start,
+                        )
+                    });
+                doc.selection = plinth_core::Selection::point(next.unwrap_or(rope.len_chars()));
+                doc.goal_cell = None;
+                if next.is_none() {
+                    self.open_paragraph_below_body();
+                }
+            }
+            self.reset_blink();
         }
         self.request_redraw();
     }
 
-    /// 当光标位于已打开的源码抽屉内按 `Escape` 时关闭抽屉。
+    pub(in crate::app) fn caret_in_source_drawer(&self) -> bool {
+        self.preview
+            .markdown
+            .source_drawer
+            .as_ref()
+            .is_some_and(|drawer| {
+                self.editor.active().is_some_and(|doc| doc.id == drawer.doc)
+                    && self
+                        .live_caret_source()
+                        .is_some_and(|at| drawer.range.start <= at && at <= drawer.range.end)
+            })
+    }
+
+    /// 当光标位于已打开的源码抽屉内按 Escape 时关闭抽屉。
     pub(crate) fn escape_source_drawer(&mut self) -> bool {
-        let Some(drawer) = self.preview.markdown.source_drawer.as_ref() else {
-            return false;
-        };
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if doc.id != drawer.doc {
+        if !self.caret_in_source_drawer() {
             return false;
         }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
-        if drawer.range.start <= caret && caret <= drawer.range.end {
-            self.close_source_drawer();
-            return true;
-        }
-        false
+        self.close_source_drawer();
+        true
     }
 
     /// 计算供 `LayoutInput::source_drawer` 使用的活动抽屉信息（仅实时可编辑模式且非纯净模式生效）。

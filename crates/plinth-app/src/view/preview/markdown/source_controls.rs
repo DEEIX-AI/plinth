@@ -17,13 +17,10 @@ const MIN_IMG_W: f32 = 32.0;
 const MIN_IMG_H: f32 = 28.0;
 
 fn safe_byte_slice(rope: &ropey::Rope, range: std::ops::Range<usize>) -> Option<String> {
-    let len = rope.len_bytes();
-    if range.start >= range.end || range.end > len {
+    if range.is_empty() {
         return None;
     }
-    let s = rope.char_to_byte(rope.byte_to_char(range.start));
-    let e = rope.char_to_byte(rope.byte_to_char(range.end));
-    (s < e && e <= len).then(|| rope.byte_slice(s..e).to_string())
+    rope.get_byte_slice(range).map(|s| s.to_string())
 }
 
 /// 收集当前帧可见的所有悬停/抽屉目标（排版块目标 + 图片 + 原始 HTML 块）。
@@ -36,6 +33,7 @@ pub(super) fn collect_source_targets(
     area: Rect,
     out: &mut Vec<SourceTargetHit>,
 ) {
+    let version = md.doc.zip(md.session.checked_revision);
     let open_range = md.source_drawer.as_ref().map(|d| d.range.clone());
     let parsed = md.session.parsed.as_ref();
     let mut covered_blocks: Vec<usize> = Vec::new();
@@ -47,7 +45,38 @@ pub(super) fn collect_source_targets(
         let Some(br) = laid.block_range(i) else {
             continue;
         };
-        let block_text = rope.and_then(|r| safe_byte_slice(r, br.clone()));
+        // 加载失败的图片只有占位符，仍需保留编辑地址的入口。
+        if let Some(rope) = rope {
+            for (item, rect, (_, source)) in block.source_spots() {
+                if block.image_source(item).is_some() {
+                    continue;
+                }
+                let start = br.start + source as usize;
+                let Some(range) = laid.image_range_from(rope, i, source) else {
+                    continue;
+                };
+                if open_range.as_ref().is_some_and(|r| r.contains(&start)) {
+                    continue;
+                }
+                let (shift, clip) = laid.shift(i, item);
+                let rect = Rect::new(rect.x - shift, rect.y, rect.w, rect.h);
+                let rect = clip.map_or(rect, |clip| rect.intersect(clip));
+                if rect.w <= 0.0 || rect.h <= 0.0 {
+                    continue;
+                }
+                out.push(SourceTargetHit {
+                    version,
+                    block: i,
+                    rect: Rect::new(left + rect.x, top + rect.y, rect.w, rect.h),
+                    preview_rect: None,
+                    range,
+                    kind: SourceBlockKind::Image,
+                    drawer_open: false,
+                    text: std::sync::Arc::from(""),
+                    image: None,
+                });
+            }
+        }
         for st in block.source_targets() {
             let rect = Rect::new(left + st.rect.x, top + st.rect.y, st.rect.w, st.rect.h);
             let mut preview_rect = st
@@ -59,12 +88,7 @@ pub(super) fn collect_source_targets(
             if rect.y > area.bottom() && preview_rect.is_none_or(|pr| pr.y > area.bottom()) {
                 continue;
             }
-            let range = resolve_range(
-                br.clone(),
-                &st.rel_range,
-                parsed.map(|v| &**v),
-                block_text.as_deref(),
-            );
+            let range = resolve_range(br.clone(), &st.rel_range, parsed.map(|v| &**v));
             if range.is_empty() {
                 continue;
             }
@@ -90,6 +114,7 @@ pub(super) fn collect_source_targets(
                 }
             }
             out.push(SourceTargetHit {
+                version,
                 block: i,
                 rect,
                 preview_rect,
@@ -104,23 +129,18 @@ pub(super) fn collect_source_targets(
 
     // 补充图片目标（复用已排版的 `ImageAt` 矩形，用 `image_span` 精确定位单张图片源码）。
     for &img in images {
-        if img.rect.w < MIN_IMG_W || img.rect.h < MIN_IMG_H {
+        if img.rect.w <= 0.0 || img.rect.h <= 0.0 {
             continue;
         }
-        let Some((start, block_end, _)) = laid.image_source_at(img.block, img.item) else {
+        let Some(source) = laid
+            .block_at(img.block)
+            .and_then(|b| b.image_source(img.item))
+        else {
             continue;
         };
-        let Some(rope) = rope else {
+        let Some(range) = rope.and_then(|r| laid.image_range_from(r, img.block, source)) else {
             continue;
         };
-        let end = block_end.min(rope.len_bytes());
-        let Some(tail) = safe_byte_slice(rope, start..end) else {
-            continue;
-        };
-        let Some(rel) = plinth_preview::markdown::resize::image_span(&tail) else {
-            continue;
-        };
-        let range = (start + rel.start)..(start + rel.end);
         if open_range
             .as_ref()
             .is_some_and(|or| or.start <= range.start && range.end <= or.end)
@@ -128,13 +148,14 @@ pub(super) fn collect_source_targets(
             continue;
         }
         out.push(SourceTargetHit {
+            version,
             block: img.block,
             rect: img.rect,
             preview_rect: None,
             range,
             kind: SourceBlockKind::Image,
             drawer_open: false,
-            text: std::sync::Arc::from(&tail[rel]),
+            text: std::sync::Arc::from(""),
             image: Some(img),
         });
     }
@@ -203,6 +224,7 @@ pub(super) fn collect_source_targets(
             }
             let rect = Rect::new(left, top, laid.key.width, block.height);
             out.push(SourceTargetHit {
+                version,
                 block: i,
                 rect,
                 preview_rect: None,
@@ -220,7 +242,6 @@ fn resolve_range(
     block_range: std::ops::Range<usize>,
     rel: &std::ops::Range<u32>,
     parsed: Option<&plinth_preview::markdown::Markdown>,
-    _block_text: Option<&str>,
 ) -> std::ops::Range<usize> {
     if rel.end == u32::MAX {
         return block_range;
@@ -253,7 +274,12 @@ fn top_right_buttons(target: Rect, count: usize, area: Rect) -> Vec<Rect> {
         area.y + 4.0,
         (area.bottom() - BTN_SIZE - 4.0).max(area.y + 4.0),
     );
-    let right = (target.right() - BTN_INSET).clamp(
+    let raw_right = if target.w < BTN_SIZE + 2.0 * BTN_INSET {
+        target.x + (target.w + BTN_SIZE) * 0.5
+    } else {
+        target.right() - BTN_INSET
+    };
+    let right = raw_right.clamp(
         area.x + BTN_SIZE + 4.0,
         (area.right() - 4.0).max(area.x + BTN_SIZE + 4.0),
     );
@@ -390,7 +416,11 @@ pub(super) fn prepare_source_controls(
         plan.hover_outline = Some(hover_outline_for(target.kind, target.rect));
     }
 
-    let show_zoom = target.kind.has_preview_zoom();
+    let show_zoom = target.kind.has_preview_zoom()
+        && (target.kind != SourceBlockKind::Image
+            || (target.image.is_some()
+                && target.rect.w >= MIN_IMG_W
+                && target.rect.h >= MIN_IMG_H));
     let show_source = editable;
     let count = usize::from(show_zoom) + usize::from(show_source);
     if count == 0 {

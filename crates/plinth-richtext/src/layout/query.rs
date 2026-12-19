@@ -350,6 +350,40 @@ pub(super) fn source_lines_in_view(
 }
 
 impl Laid {
+    /// 从实际排版的图片或加载失败占位符恢复原文范围，避开代码中的图片示例。
+    pub fn image_range_at(
+        &self,
+        rope: &ropey::Rope,
+        block: usize,
+        byte: usize,
+    ) -> Option<Range<usize>> {
+        let range = self.block_range(block)?;
+        let (_, _, (_, source)) = self
+            .block_at(block)?
+            .source_spots()
+            .filter(|(_, _, (_, source))| range.start + *source as usize <= byte)
+            .max_by_key(|(_, _, (_, source))| *source)?;
+        let image = self.image_range_from(rope, block, source)?;
+        (byte <= image.end).then_some(image)
+    }
+
+    /// 从排版项给出的块内偏移取出单张图片的原文字节范围。
+    pub fn image_range_from(
+        &self,
+        rope: &ropey::Rope,
+        block: usize,
+        source: u32,
+    ) -> Option<Range<usize>> {
+        let range = self.block_range(block)?;
+        let start = range.start + source as usize;
+        let tail = rope.get_byte_slice(start..range.end)?;
+        if !matches!(tail.get_byte(0), Some(b'!' | b'<')) {
+            return None;
+        }
+        let span = plinth_markdown::resize::image_span(&std::borrow::Cow::<str>::from(tail))?;
+        Some(start + span.start..start + span.end)
+    }
+
     /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
     pub fn block_at_source(&self, source: usize) -> Option<usize> {
         self.ranges

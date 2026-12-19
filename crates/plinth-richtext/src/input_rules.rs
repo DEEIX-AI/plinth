@@ -69,10 +69,7 @@ pub fn plan_space_input_rule_with(
     line_ending: LineEnding,
     cjk_shortcuts: bool,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty()
-        || leaf.is_some_and(|l| !l.prose)
-        || !crate::context::cursor_context(rope, selection.head, leaf).is_prose()
-    {
+    if !selection.is_empty() || leaf.is_some_and(|l| !l.prose) {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -93,6 +90,9 @@ pub fn plan_space_input_rule_with(
     } else {
         return None;
     };
+    if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
+        return None;
+    }
     let after_raw_caret = caret_char + 1;
     let raw = Transaction::new(
         vec![Change {

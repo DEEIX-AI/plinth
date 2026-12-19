@@ -13,6 +13,9 @@ impl App {
         &self,
         content: &str,
     ) -> Option<clipboard::PastePlan> {
+        if self.caret_in_source_drawer() {
+            return None;
+        }
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         if self.markdown_shown_area().is_some()
@@ -191,6 +194,9 @@ impl App {
     /// 返回光标处的粘贴处；不是 Markdown 文档、有多个选区，或光标在代码块、公式、HTML 块、
     /// 行内代码中时为 `None`。
     pub(super) fn prose_spot(&self) -> Option<Spot> {
+        if self.caret_in_source_drawer() {
+            return None;
+        }
         let doc = self.editor.active()?;
         if doc.preview_kind() != Some(PreviewKind::Markdown) || !doc.extra_selections().is_empty() {
             return None;

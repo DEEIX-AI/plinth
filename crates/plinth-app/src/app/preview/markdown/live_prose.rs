@@ -137,6 +137,39 @@ impl App {
         true
     }
 
+    /// 图片源码未展开时，退格和向前删除均以整张图片为单位。
+    fn delete_adjacent_image(&mut self, forward: bool) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let md = &self.preview.markdown;
+        if !doc.selection.is_empty() || doc.has_cursors() || !md.is_checked(doc.revision) {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let at = rope.char_to_byte(doc.selection.head);
+        let probe = if forward { at } else { at.saturating_sub(1) };
+        let Some(image) = md
+            .session
+            .layout
+            .as_ref()
+            .and_then(|laid| laid.image_range_at(rope, laid.block_at_source(probe)?, probe))
+        else {
+            return false;
+        };
+        if (forward && image.start != at) || (!forward && image.end != at) {
+            return false;
+        }
+        self.apply_backspace_action(BackspaceAction::Replace {
+            range: rope.byte_to_char(image.start)..rope.byte_to_char(image.end),
+            insert: String::new(),
+            caret: None,
+        });
+        true
+    }
+
     /// 处理正文中的删除键。
     pub(super) fn live_backspace(&mut self) -> bool {
         if let Some(start) = self.property_body_start()
@@ -153,7 +186,7 @@ impl App {
         if let Some(done) = self.live_fenced_backspace() {
             return done;
         }
-        if self.seamless_backspace() {
+        if self.seamless_backspace() || self.delete_adjacent_image(false) {
             return true;
         }
         if self.live_inline_pair_backspace() {
@@ -264,7 +297,7 @@ impl App {
         if self.live_fenced_delete() {
             return true;
         }
-        if self.seamless_delete() {
+        if self.seamless_delete() || self.delete_adjacent_image(true) {
             return true;
         }
         let leaf = self.live_leaf();

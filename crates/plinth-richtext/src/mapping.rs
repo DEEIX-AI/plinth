@@ -28,6 +28,8 @@ pub struct LiveLeaf {
     pub parsed_end: usize,
     /// 当前文档版本号。
     pub revision: u64,
+    /// 叶子来自当前版本且非根据间隙推断的正文。
+    pub fresh: bool,
     /// 是否为正文叶子块（段落、标题、块间空行）。
     pub prose: bool,
     /// 是否为表格叶子块。
@@ -433,6 +435,7 @@ impl<'a> SourceBridge<'a> {
             parsed_end: found.range.end,
             parse_options: self.parsed.parse_options,
             revision: self.revision,
+            fresh: self.is_fresh() && !gap,
             prose,
             table,
             blank,

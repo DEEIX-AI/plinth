@@ -1019,14 +1019,13 @@ pub fn plan_backspace(
         stripped.push_str(&edit.text);
         if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
             let (quote_len, _) = enter::margins(before);
-            let quote_depth = before[..quote_len].bytes().filter(|&ch| ch == b'>').count();
             let delete_start = if after.trim().is_empty() {
                 if keeps_indent {
                     a
                 } else {
                     rope.byte_to_char(start + quote_len)
                 }
-            } else if prev_line_in_same_list(rope, parsed, revision, checked, line, quote_depth) {
+            } else if prev_line_in_same_list(rope, parsed, revision, checked, line, before) {
                 line_end(rope, line - 1)
             } else if keeps_indent {
                 a
@@ -1243,45 +1242,50 @@ fn prev_line_in_same_list(
     revision: u64,
     checked: Option<u64>,
     line: usize,
-    quote_depth: usize,
+    before: &str,
 ) -> bool {
-    if line == 0 {
+    let Some(level) = enter::list_level(before) else {
         return false;
-    }
-    let prev_end_char = line_end(rope, line - 1);
-    if let Some(md) = parsed.filter(|_| checked == Some(revision))
-        && SourceBridge::new(rope, md, revision, checked).prose_at(rope.char_to_byte(prev_end_char))
-            == Some(false)
-    {
+    };
+    let Some(prev) = line.checked_sub(1) else {
         return false;
+    };
+    let mut first = line.saturating_sub(200);
+    if let Some(md) = parsed.filter(|_| checked == Some(revision)) {
+        let bridge = SourceBridge::new(rope, md, revision, checked);
+        let Some(above) = bridge.leaf_at(rope.char_to_byte(line_end(rope, prev))) else {
+            return false;
+        };
+        let at = rope.line_to_byte(line) + before.len();
+        if !above.prose
+            || bridge
+                .leaf_at(at)
+                .is_none_or(|current| current.block != above.block)
+        {
+            return false;
+        }
+        // 仅沿上一段的续行回溯，不跨越分隔线、代码块或另一段正文。
+        first = first.max(rope.byte_to_line(above.leaf.start));
     }
-    let mut cur = line - 1;
-    loop {
+    for cur in (first..line).rev() {
         let text = line_text(rope, cur);
-        let (q_len, _) = enter::margins(&text);
-        let q_depth = text[..q_len].bytes().filter(|&ch| ch == b'>').count();
-        if q_depth != quote_depth {
-            return false;
+        if let Some(previous) = enter::list_level(&text) {
+            return previous == level;
         }
-        let body = text[q_len..].trim();
-        if body.is_empty() {
-            return false;
-        }
-        if enter::list_prefix(&text).is_some() {
-            return true;
-        }
-        if enter::atx_heading_prefix_len(&text[q_len..]).is_some()
+        let (quote, indent) = enter::margin_columns(&text);
+        let body = text[quote..].trim();
+        if text[..quote].bytes().filter(|&ch| ch == b'>').count() != level.0
+            || indent <= level.1
+            || body.is_empty()
+            || enter::atx_heading_prefix_len(body).is_some()
             || body.starts_with("```")
             || body.starts_with("~~~")
             || body.starts_with('|')
         {
             return false;
         }
-        if cur == 0 {
-            return false;
-        }
-        cur -= 1;
     }
+    false
 }
 
 fn is_intra_list_blank(

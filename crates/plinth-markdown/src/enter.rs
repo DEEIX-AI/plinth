@@ -375,6 +375,17 @@ pub fn list_prefix(line: &str) -> Option<std::ops::Range<usize>> {
     Some(prefix.quote.len() + prefix.indent.len()..line.len() - prefix.rest.len())
 }
 
+/// 列表项的引用深度、缩进列数及标记末字符（有序列表忽略序号）。
+pub fn list_level(line: &str) -> Option<(usize, usize, u8)> {
+    let prefix = parse(line);
+    let marker = prefix.marker?;
+    Some((
+        depth(prefix.quote),
+        indent_columns(prefix.indent),
+        *marker.bullet.as_bytes().last()?,
+    ))
+}
+
 /// Byte offset after the list marker and checkbox of a task line.
 pub fn task_body_start(line: &str) -> Option<usize> {
     let prefix = parse(line);

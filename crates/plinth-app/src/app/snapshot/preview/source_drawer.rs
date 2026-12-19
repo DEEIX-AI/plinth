@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::hits::{SourceButtonKind, SourceTargetHit};
 use plinth_typeset::SourceBlockKind;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey};
 
 fn center(r: plinth_render::Rect) -> (f32, f32) {
     (r.x + r.w * 0.5, r.y + r.h * 0.5)
@@ -206,10 +206,16 @@ fn base_embed_exposes_source_drawer_and_arrow_skips_closed_math() {
         .active()
         .and_then(|d| d.text().rope().map(|r| r.char_to_byte(d.selection.head)))
         .unwrap();
-    let math_range = source.find("$$").unwrap()..source.find("$$\n\n乙").unwrap() + 2;
+    assert_eq!(caret_byte, source.find("乙").unwrap());
     assert!(
-        !(math_range.start < caret_byte && caret_byte < math_range.end),
-        "caret trapped inside closed math block at byte {caret_byte} (math {math_range:?})"
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(caret_byte)
+            .is_some()
     );
 
     // Base 块支持 [</>] 打开源码抽屉。
@@ -356,7 +362,7 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
                     .layout
                     .as_ref()
                     .and_then(|l| l.block_range(t.block))
-                    .is_some_and(|br| t.range.start > br.start)
+                    .is_some_and(|br| doc_text(&app)[br.clone()].starts_with("前文 "))
         })
         .cloned()
         .expect("mixed inline image target must exist");
@@ -411,4 +417,207 @@ fn source_drawer_handles_splits_inline_images_nested_images_and_inline_html() {
     assert!(app.preview.markdown.diagram.is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn press(app: &mut App, key: Key, code: KeyCode, text: &str) {
+    use winit::event::ElementState;
+    use winit::keyboard::{KeyLocation, PhysicalKey};
+    let event = crate::app::input::keyboard::KeyPress {
+        state: ElementState::Pressed,
+        logical_key: key,
+        physical_key: PhysicalKey::Code(code),
+        location: KeyLocation::Standard,
+        text: (!text.is_empty()).then(|| text.to_owned()),
+        repeat: false,
+    };
+    app.on_key_press(&event, text, None);
+    settle(app);
+}
+
+#[test]
+fn stale_copy_click_before_redraw_does_not_slice_the_new_revision() {
+    let (mut app, dir) = live_doc("md-drawer-stale", "top\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    let rect = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Copy)
+        .unwrap()
+        .rect;
+    app.run(plinth_editor::Command::Insert("A中文".to_owned()));
+    super::click(&mut app, center(rect));
+    assert!(app.clipboard.copied.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn code_line_ends_stay_editable_and_closed_math_is_skipped_in_both_directions() {
+    let (mut app, dir) = live_doc("md-drawer-code", "top\n\n~~~rust\nabc\ndef\n~~~\n\nbottom");
+    put_caret(&mut app, "ab", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).contains("abc|\ndef"));
+    put_caret(&mut app, "def", false);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).contains("abc|\ndef"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (mut app, dir) = live_doc("md-drawer-arrows", "top\n\n$$\nx+y\n$$\n\nbottom");
+    put_caret(&mut app, "top", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).ends_with("|bottom"));
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).starts_with("top|"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn closing_drawer_moves_typing_outside_hidden_source_and_pure_mode_has_no_toggle() {
+    let (mut app, dir) = live_doc("md-drawer-close", "top\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    press(&mut app, Key::Named(NamedKey::Escape), KeyCode::Escape, "");
+    press(&mut app, Key::Character("w".into()), KeyCode::KeyW, "w");
+    assert_eq!(doc_text(&app), "topw\n\n$$\nx+y\n$$\n\nbottom");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    app.config.markdown_hide_syntax = Some(true);
+    app.on_markdown_hide_syntax_changed();
+    settle(&mut app);
+    let target = find_target(&app, SourceBlockKind::Math);
+    app.on_mouse_move(target.rect.x + 12.0, target.rect.y + 12.0);
+    paint(&mut app);
+    assert!(app.preview.markdown.source_drawer.is_none());
+    assert!(
+        !app.hits
+            .markdown_source_buttons
+            .iter()
+            .any(|b| b.button == SourceButtonKind::ToggleSource)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (mut app, dir) = live_doc("md-drawer-only-block", "$$\nx+y\n$$");
+    let target = find_target(&app, SourceBlockKind::Math);
+    hover_and_click_source(&mut app, &target);
+    let close = app
+        .hits
+        .markdown_source_buttons
+        .iter()
+        .find(|b| b.button == SourceButtonKind::Close)
+        .unwrap()
+        .rect;
+    super::click(&mut app, center(close));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), "$$\nx+y\n$$");
+    assert!(app.virtual_tail_active());
+    press(&mut app, Key::Character("w".into()), KeyCode::KeyW, "w");
+    assert_eq!(doc_text(&app), "$$\nx+y\n$$\n\nw");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn table_drawer_edits_raw_lines_including_the_delimiter() {
+    let (mut app, dir) = live_doc(
+        "md-drawer-raw-table",
+        "top\n\n| A | B |\n| --- | --- |\n| C | D |\n\nbottom",
+    );
+    let target = find_target(&app, SourceBlockKind::Table);
+    hover_and_click_source(&mut app, &target);
+    put_caret(&mut app, "| ---", false);
+    let start = app.live_caret_source().unwrap();
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert_eq!(app.live_caret_source(), Some(start + 1));
+    put_caret(&mut app, "A", true);
+    assert!(app.markdown_paste("a|b\nc|d").is_none());
+    app.clipboard.copied = Some("x\ty".to_owned());
+    app.paste();
+    settle(&mut app);
+    assert!(doc_text(&app).contains("| Ax\ty | B |"));
+    put_caret(&mut app, "A", true);
+    press(&mut app, Key::Named(NamedKey::Enter), KeyCode::Enter, "");
+    assert!(
+        doc_text(&app).contains("| A\nx\ty | B |"),
+        "{:?}",
+        doc_text(&app)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
+    let dir = sample_folder("md-drawer-small-images");
+    let png = plinth_editor::paste::encode_png(16, 16, &[100; 16 * 16 * 4]).unwrap();
+    std::fs::write(dir.join("sm.png"), png).unwrap();
+    let source = "top\n\nbefore ![pic](sm.png) after\n\n![missing](bad.png)\n\nbottom";
+    let md_path = dir.join("TEST.md");
+    std::fs::write(&md_path, source).unwrap();
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    for syntax in ["![pic](sm.png)", "![missing](bad.png)"] {
+        let target = app
+            .hits
+            .markdown_source_targets
+            .iter()
+            .find(|t| t.kind == SourceBlockKind::Image && &source[t.range.clone()] == syntax)
+            .unwrap_or_else(|| panic!("missing source controls for {syntax}"))
+            .clone();
+        hover_and_click_source(&mut app, &target);
+        assert!(app.caret_in_source_drawer());
+        app.close_source_drawer();
+        settle(&mut app);
+    }
+    put_caret(&mut app, "before ", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowRight),
+        KeyCode::ArrowRight,
+        "",
+    );
+    assert!(with_caret(&app).contains("![pic](sm.png)| after"));
+    press(
+        &mut app,
+        Key::Named(NamedKey::ArrowLeft),
+        KeyCode::ArrowLeft,
+        "",
+    );
+    assert!(with_caret(&app).contains("before |![pic]"));
+    press(&mut app, Key::Named(NamedKey::Delete), KeyCode::Delete, "");
+    assert!(with_caret(&app).contains("before | after"));
+    put_caret(&mut app, "![missing](bad.png)", true);
+    press(
+        &mut app,
+        Key::Named(NamedKey::Backspace),
+        KeyCode::Backspace,
+        "",
+    );
+    assert!(!doc_text(&app).contains("bad.png"));
+    let _ = std::fs::remove_dir_all(dir);
 }

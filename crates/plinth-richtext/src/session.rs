@@ -633,6 +633,41 @@ pub fn follow_caret_scroll(
     }
 }
 
+/// 在指定块之外找可见行，文档首尾没有同向落点时退回另一侧。
+pub fn caret_outside_block(
+    rope: &Rope,
+    md: &Markdown,
+    laid: &Laid,
+    range: Range<usize>,
+    forward: bool,
+    body_start: usize,
+) -> Option<usize> {
+    let first = rope.byte_to_line(range.start.min(rope.len_bytes()));
+    let last = rope.byte_to_line(range.end.saturating_sub(1).min(rope.len_bytes()));
+    let visible = |pos: usize| {
+        let byte = rope.char_to_byte(pos);
+        pos >= body_start
+            && md.collapsed_separator_at(byte).is_none()
+            && laid.caret_point(byte).is_some()
+    };
+    let above = || {
+        (0..first)
+            .rev()
+            .map(|line| line_end(rope, line))
+            .find(|&p| visible(p))
+    };
+    let below = || {
+        (last + 1..rope.len_lines())
+            .map(|line| rope.line_to_char(line))
+            .find(|&p| visible(p))
+    };
+    if forward {
+        below().or_else(above)
+    } else {
+        above().or_else(below)
+    }
+}
+
 /// 光标落在不显示的块标记或块间分隔行时，返回移动方向上最近的可见位置（字符偏移）。
 ///
 /// 向后（`forward`）时取该行内容的开头；向前时优先停在上方可编辑的空行，否则取上一行文字的末尾。
@@ -670,50 +705,42 @@ pub fn visible_position(
             );
         }
     }
-    // Skip closed non-prose source-drawer leaves (Math, Mermaid, HTML, Base) during horizontal navigation.
     if fresh
-        && let Some(md) = parsed
+        && let (Some(md), Some(laid)) = (parsed, laid)
         && let byte = rope.char_to_byte(pos)
         && let Some(leaf) = SourceBridge::new(rope, md, 0, Some(0)).leaf_at(byte)
-        && !leaf.prose
-        && !leaf.table
-        && laid.is_some_and(|l| !l.shows_source(byte))
+        && let Some(block) = laid.block_at(leaf.block)
     {
-        if forward {
-            let end_byte = leaf.leaf.end.min(rope.len_bytes());
-            if end_byte < rope.len_bytes() {
-                pos =
-                    plinth_core::movement::snap_rope_to_grapheme(rope, rope.byte_to_char(end_byte));
-                if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
-                    pos = plinth_core::movement::snap_rope_to_grapheme(
-                        rope,
-                        rope.byte_to_char(separator.end),
-                    );
-                }
-            } else {
-                let start_line = rope.byte_to_line(leaf.leaf.start.min(rope.len_bytes()));
-                return match start_line.checked_sub(1) {
-                    Some(above) => plinth_core::movement::snap_rope_to_grapheme(
-                        rope,
-                        line_end(rope, above).max(body_start),
-                    ),
-                    None => body_start,
-                };
-            }
-        } else {
-            let start_line = rope.byte_to_line(leaf.leaf.start.min(rope.len_bytes()));
-            let visible = |l| {
-                let lb = rope.line_to_byte(l);
-                laid.is_some_and(|laid| laid.blank_point(lb).is_some())
-                    || !rope.line(l).chars().all(char::is_whitespace)
-            };
-            if let Some(above) = (0..start_line).rev().find(|&l| visible(l)) {
-                return plinth_core::movement::snap_rope_to_grapheme(
-                    rope,
-                    line_end(rope, above).max(body_start),
-                );
-            }
-            return body_start;
+        if block.source_targets().iter().any(|t| t.drawer_open) {
+            return pos;
+        }
+        // 换行处没有字形，不能据此判定普通代码行被隐藏。只有闭合的嵌入块需要跨越。
+        if !leaf.prose
+            && !leaf.table
+            && (block.source_targets().iter().any(|target| {
+                use plinth_typeset::SourceBlockKind;
+                let start = leaf.range.start + target.rel_range.start as usize;
+                matches!(
+                    target.kind,
+                    SourceBlockKind::Math
+                        | SourceBlockKind::Mermaid
+                        | SourceBlockKind::Base
+                        | SourceBlockKind::Html
+                ) && (target.rel_range.end == u32::MAX || leaf.leaf.contains(&start))
+            }) || rope
+                .byte_slice(leaf.leaf.clone())
+                .chars()
+                .find(|c| !c.is_whitespace())
+                == Some('<'))
+        {
+            return caret_outside_block(rope, md, laid, leaf.leaf, forward, body_start)
+                .unwrap_or(body_start);
+        }
+        if let Some(image) = laid.image_range_at(rope, leaf.block, byte)
+            && image.start < byte
+            && byte < image.end
+        {
+            return rope.byte_to_char(if forward { image.end } else { image.start });
         }
     }
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.

@@ -168,6 +168,9 @@ impl App {
 
     /// 隐藏语法开关变化后清理瞬态、作废排版缓存，并在启用时把光标落定到可见位置。
     pub(in crate::app) fn on_markdown_hide_syntax_changed(&mut self) {
+        if self.markdown_hide_syntax() {
+            self.close_source_drawer();
+        }
         self.preview.markdown.seamless.clear();
         self.preview.markdown.link_hover = None;
         self.preview.markdown.link_popover = None;

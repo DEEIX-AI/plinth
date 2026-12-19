@@ -967,6 +967,7 @@ impl Cx<'_, '_> {
             let start = *pen;
             let at = baseline - st.rise;
             let mut text = Pending::default();
+            let at_char = self.chars;
             let mut j = i;
             while j < atoms.len() && atoms[j].run == run {
                 let atom = &atoms[j];
@@ -1075,6 +1076,12 @@ impl Cx<'_, '_> {
                     end - start,
                     m.ascent + m.descent + pad_y * 2.0,
                 );
+                if let Some(source) = atoms[i..j].iter().find_map(|a| a.source) {
+                    out.push(Item::Spot {
+                        rect,
+                        at: (at_char, source),
+                    });
+                }
                 out.insert(
                     group,
                     Item::Fill {

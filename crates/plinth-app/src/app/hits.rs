@@ -268,6 +268,7 @@ impl Hits {
 /// 可展开顶部源码抽屉 / 悬停按钮的命中目标。
 #[derive(Debug, Clone)]
 pub(crate) struct SourceTargetHit {
+    pub(crate) version: Option<(plinth_editor::DocumentId, u64)>,
     pub(crate) block: usize,
     pub(crate) rect: Rect,
     pub(crate) preview_rect: Option<Rect>,

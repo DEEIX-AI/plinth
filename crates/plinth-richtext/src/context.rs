@@ -53,137 +53,113 @@ impl CursorContext {
     }
 }
 
-/// 剥离行首缩进与任意多层引用前缀（`>` 及其后单个空白）。
-pub(crate) fn strip_quote_prefix(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    let mut at = 0usize;
-    loop {
-        let ws = bytes[at..]
-            .iter()
-            .take_while(|&&b| b == b' ' || b == b'\t')
-            .count();
-        if bytes.get(at + ws) != Some(&b'>') {
-            break;
-        }
-        at += ws + 1;
-        if matches!(bytes.get(at), Some(b' ' | b'\t')) {
-            at += 1;
-        }
-    }
-    &line[at..]
+/// 围栏只在开行所属的容器内生效。代码里的新引用或列表记号必须保留为代码内容。
+#[derive(Clone, Copy)]
+enum Container {
+    Quote,
+    List(usize),
 }
 
-/// 剥离行首引用前缀、可选的列表标记（`- `/`+ `/` * `/有序 `1. ` 等）及紧随缩进，
-/// 返回 `(容器内的实际块级内容切片, 是否剥离了列表标记)`。
-fn strip_container_prefix_info(line: &str) -> (&str, bool) {
-    let after_quote = strip_quote_prefix(line);
-    let mut rest = after_quote.trim_start_matches([' ', '\t']);
-    let mut stripped_list = false;
-    loop {
-        let bytes = rest.as_bytes();
-        let marker_len = match bytes.first() {
-            Some(b'-' | b'*' | b'+') => 1,
-            Some(b'0'..=b'9') => {
-                let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-                if digits <= 9 && matches!(bytes.get(digits), Some(b'.' | b')')) {
-                    digits + 1
+impl Container {
+    fn continuation(self, line: &str) -> Option<&str> {
+        match self {
+            Self::Quote => {
+                let rest = shallow_body(line)?.strip_prefix('>')?;
+                Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
+            }
+            Self::List(width) => {
+                let mut columns = 0;
+                for (i, ch) in line.bytes().enumerate() {
+                    match ch {
+                        b' ' => columns += 1,
+                        b'\t' => columns += 4 - columns % 4,
+                        _ => return None,
+                    }
+                    if columns >= width {
+                        return Some(&line[i + 1..]);
+                    }
+                }
+                Some("") // 列表内的空行可以不缩进。
+            }
+        }
+    }
+}
+
+/// 容器前缀之外，围栏最多允许三个空格。
+fn shallow_body(line: &str) -> Option<&str> {
+    let body = line.trim_start_matches(' ');
+    (line.len() - body.len() <= 3 && !body.starts_with('\t')).then_some(body)
+}
+
+#[derive(Default)]
+pub(crate) struct BlockScanner {
+    containers: Vec<Container>,
+    fence: Option<(u8, usize)>,
+}
+
+impl BlockScanner {
+    /// 实时输入与全文整理共用开闭围栏判定，返回当前行的保护类型（包含开、闭行）。
+    pub(crate) fn scan(&mut self, mut line: &str) -> Option<CursorContext> {
+        for i in 0..self.containers.len() {
+            let Some(rest) = self.containers[i].continuation(line) else {
+                self.containers.truncate(i);
+                self.fence = None;
+                break;
+            };
+            line = rest;
+        }
+        if let Some((mark, min_count)) = self.fence {
+            if let Some(body) = shallow_body(line) {
+                let count = body.bytes().take_while(|&b| b == mark).count();
+                let closed = if mark == b'$' {
+                    body.trim_end().ends_with("$$")
                 } else {
-                    0
+                    count >= min_count && body[count..].trim_matches([' ', '\t']).is_empty()
+                };
+                if closed {
+                    self.fence = None;
                 }
             }
-            _ => 0,
+            return Some(if mark == b'$' {
+                CursorContext::DisplayMath
+            } else {
+                CursorContext::FencedCode
+            });
+        }
+
+        let body = loop {
+            let body = shallow_body(line)?;
+            if let Some(rest) = Container::Quote.continuation(line) {
+                self.containers.push(Container::Quote);
+                line = rest;
+            } else if let Some(prefix) = plinth_markdown::enter::list_prefix(line) {
+                let width = plinth_markdown::enter::indent_columns(&line[..prefix.end]);
+                self.containers.push(Container::List(width));
+                line = &line[prefix.end..];
+            } else {
+                break body;
+            }
         };
-        if marker_len == 0 {
-            break;
+        let mark = *body.as_bytes().first()?;
+        if mark == b'$' {
+            let trimmed = body.trim_end();
+            if trimmed == "$$" {
+                self.fence = Some((mark, 2));
+                return Some(CursorContext::DisplayMath);
+            }
+            return (trimmed.len() > 4 && trimmed.starts_with("$$") && trimmed.ends_with("$$"))
+                .then_some(CursorContext::DisplayMath);
         }
-        let after_marker = &rest[marker_len..];
-        let gap = after_marker
-            .bytes()
-            .take_while(|&b| b == b' ' || b == b'\t')
-            .count();
-        if gap == 0 {
-            break;
+        if !matches!(mark, b'`' | b'~') {
+            return None;
         }
-        stripped_list = true;
-        rest = &after_marker[gap..];
-        // 列表项后紧接嵌套引用时继续剥离。
-        let next = strip_quote_prefix(rest);
-        if next.len() != rest.len() {
-            rest = next.trim_start_matches([' ', '\t']);
+        let count = body.bytes().take_while(|&b| b == mark).count();
+        if count < 3 || (mark == b'`' && body[count..].contains('`')) {
+            return None;
         }
+        self.fence = Some((mark, count));
+        Some(CursorContext::FencedCode)
     }
-    (rest, stripped_list)
-}
-
-/// 剥离引用前缀后，行首空白是否不超过 3 个普通空格（不含制表符）。
-fn has_shallow_indent_after_quote(line: &str) -> bool {
-    let after_quote = strip_quote_prefix(line);
-    let bytes = after_quote.as_bytes();
-    let ws = bytes
-        .iter()
-        .take_while(|&&b| b == b' ' || b == b'\t')
-        .count();
-    ws <= 3 && !bytes[..ws].contains(&b'\t')
-}
-
-/// 剥离引用前缀后，非空行是否无任何前导空白（用于结束列表容器缩进态）。
-pub(crate) fn resets_list_container(line: &str) -> bool {
-    let after_quote = strip_quote_prefix(line);
-    !after_quote.trim().is_empty() && !after_quote.starts_with([' ', '\t'])
-}
-
-/// 判断该行是否在剥离引用前缀后以列表标记开头。
-pub(crate) fn line_starts_list_container(line: &str) -> bool {
-    strip_container_prefix_info(line).1
-}
-
-/// 剥离行首引用前缀、可选的列表标记（`- `/`+ `/` * `/有序 `1. ` 等）及紧随缩进，
-/// 返回容器内的实际块级内容切片（用于检测开围栏与 `$$` 公式块）。
-pub(crate) fn strip_container_prefix(line: &str) -> &str {
-    strip_container_prefix_info(line).0
-}
-
-/// 识别开围栏代码行（支持引用块与列表项容器内），返回 `(围栏字符, 连续个数)`。
-/// `allow_deep_indent` 为真时允许列表容器内 4+ 空格或制表符缩进的围栏；否则要求前导空白不超过 3 个空格。
-pub(crate) fn parse_opening_fence_in(line: &str, allow_deep_indent: bool) -> Option<(u8, usize)> {
-    let (body, stripped_list) = strip_container_prefix_info(line);
-    if !stripped_list && !allow_deep_indent && !has_shallow_indent_after_quote(line) {
-        return None;
-    }
-    let bytes = body.as_bytes();
-    let ch = *bytes.first()?;
-    if ch != b'`' && ch != b'~' {
-        return None;
-    }
-    let count = bytes.iter().take_while(|&&b| b == ch).count();
-    if count < 3 {
-        return None;
-    }
-    if ch == b'`' && body[count..].contains('`') {
-        return None;
-    }
-    Some((ch, count))
-}
-
-/// 判断是否为匹配 `(ch, min_count)` 的闭围栏行（剥离引用前缀与空白，不误剥代码内列表符）。
-pub(crate) fn is_closing_fence(line: &str, ch: u8, min_count: usize) -> bool {
-    let body = strip_quote_prefix(line).trim_start_matches([' ', '\t']);
-    let count = body.bytes().take_while(|&b| b == ch).count();
-    count >= min_count && body[count..].trim().is_empty()
-}
-
-/// 判断容器内是否为独占一行的块级公式定界符 `$$`。
-pub(crate) fn is_display_math_fence_in(line: &str, allow_deep_indent: bool) -> bool {
-    let (body, stripped_list) = strip_container_prefix_info(line);
-    if !stripped_list && !allow_deep_indent && !has_shallow_indent_after_quote(line) {
-        return false;
-    }
-    body.trim() == "$$"
-}
-
-/// 判断是否为关闭的块级公式定界符行（剥离引用前缀与空白）。
-pub(crate) fn is_closing_display_math(line: &str) -> bool {
-    strip_quote_prefix(line).trim() == "$$"
 }
 
 /// 若文档首行为 YAML 属性头 `---` 或 TOML 属性头 `+++` 且存在闭合分隔行，返回闭合行号。
@@ -237,56 +213,16 @@ pub(crate) fn block_context(rope: &Rope, line: usize) -> Option<CursorContext> {
         }
         body_start_line = end + 1;
     }
-    let mut fence: Option<(u8, usize)> = None;
-    let mut in_list_container = false;
-    for idx in body_start_line..=line {
-        let cur = rope_line_trimmed(rope, idx);
-        if let Some((mark, open_len)) = fence {
-            if idx == line {
-                return Some(if mark == b'$' {
-                    CursorContext::DisplayMath
-                } else {
-                    CursorContext::FencedCode
-                });
-            }
-            let is_close = if mark == b'$' {
-                is_closing_display_math(&cur)
-            } else {
-                is_closing_fence(&cur, mark, open_len)
-            };
-            if is_close {
-                fence = None;
-            }
-        } else if is_display_math_fence_in(&cur, in_list_container) {
-            if idx == line {
-                return Some(CursorContext::DisplayMath);
-            }
-            fence = Some((b'$', 2));
-        } else if let Some((mark, count)) = parse_opening_fence_in(&cur, in_list_container) {
-            if idx == line {
-                return Some(CursorContext::FencedCode);
-            }
-            fence = Some((mark, count));
-        } else {
-            if idx == line {
-                let (body, stripped_list) = strip_container_prefix_info(&cur);
-                let trimmed = body.trim();
-                if (stripped_list || in_list_container || has_shallow_indent_after_quote(&cur))
-                    && trimmed.starts_with("$$")
-                    && trimmed.len() > 4
-                    && trimmed.ends_with("$$")
-                {
-                    return Some(CursorContext::DisplayMath);
-                }
-            }
-            if line_starts_list_container(&cur) {
-                in_list_container = true;
-            } else if resets_list_container(&cur) {
-                in_list_container = false;
-            }
-        }
+    let mut scanner = BlockScanner::default();
+    let mut result = None;
+    for row in rope
+        .lines_at(body_start_line)
+        .take(line + 1 - body_start_line)
+    {
+        let text = Cow::<str>::from(row);
+        result = scanner.scan(text.trim_end_matches(['\r', '\n']));
     }
-    None
+    result
 }
 
 /// 计算单行文本内字节偏移 `at` 处的行内上下文。
@@ -489,9 +425,30 @@ pub(crate) fn find_inline_math_close(bytes: &[u8], open: usize) -> Option<(usize
     None
 }
 
-/// 统一判定 `rope` 中字符偏移 `caret_char` 处的光标上下文。
-///
-/// 无论 `leaf` 是否可用或是否新鲜，均先执行同步块级扫描，保证异步解析追平前后行为一致。
+/// 已解析的正文可排除围栏代码。属性头与未配对的双美元符仍可能被解析为正文，
+/// 按 Rope 分块检查这些例外，避免普通长文逐行重扫。
+fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, byte: usize, line: usize) -> bool {
+    if !leaf.fresh
+        || leaf.at != byte
+        || !leaf.prose
+        || matches!(rope_line_trimmed(rope, 0).as_ref(), "---" | "+++")
+    {
+        return false;
+    }
+    let end = rope.line_to_byte(line + 1);
+    let mut trailing_dollar = false;
+    for chunk in rope.byte_slice(..end).chunks() {
+        if (trailing_dollar && chunk.starts_with('$'))
+            || (chunk.contains('$') && chunk.contains("$$"))
+        {
+            return false;
+        }
+        trailing_dollar = chunk.ends_with('$');
+    }
+    true
+}
+
+/// 统一判定光标上下文。解析未追平时仍同步检查块级保护。
 pub(crate) fn cursor_context(
     rope: &Rope,
     caret_char: usize,
@@ -500,7 +457,9 @@ pub(crate) fn cursor_context(
     let caret_char = caret_char.min(rope.len_chars());
     let caret_byte = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret_byte);
-    if let Some(ctx) = block_context(rope, line) {
+    if !leaf.is_some_and(|l| parsed_prose(rope, l, caret_byte, line))
+        && let Some(ctx) = block_context(rope, line)
+    {
         return ctx;
     }
     if leaf.is_some_and(|l| !l.prose && !l.table) {
@@ -663,6 +622,10 @@ mod tests {
             "``a ` b`` |正文",
             "\\`不是代码 |正文",
             "$$\n|x+y\n$$",
+            "$$\n|x+y",
+            "+++\ntitle = \"|demo\"\n+++\n\n正文",
+            "~~~md\n> ~~~\n中文|Rust\n~~~\n\n正文Rust",
+            "~~~md\n    ~~~\n中文Rust\n~~~\n\n正文|Rust",
         ];
         for s in samples {
             assert_eq!(
