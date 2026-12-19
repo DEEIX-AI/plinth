@@ -98,6 +98,7 @@
   2. `file://` URL 转本地路径时，Windows 盘符前不保留前导 `/`。
   3. 更新器下载安装包到当前用户私有目录。在以更高权限启动安装前，重新校验包的哈希或签名，避免校验与使用之间被替换。
   4. Unix 上创建应用自有文件用 `create_new`，不跟随已存在的符号链接，权限不得被 `mode | 0o755` 之类放宽。
+  5. 自动更新仅信任安装包内的公钥。清单、目标安装包和重启后使用的地址必须属于同一签名组。旧签名的 0.0.x 在新组 0.1.0 预发布版中仅可产生手动回退提示。见[升级矩阵](../../release/update-migration.md)。
 - **部分覆盖**　`updater_security_invariants_hold` 检查 PowerShell 脚本的校验顺序，`production_source_obeys_project_rules` 检查更新器的 Rust 调用。摘要不符时必须中止启动。`file_url_strips_windows_drive_leading_slash_and_keeps_unix_root` 覆盖路径转换。Windows 运行 `a_verified_installer_is_kept_for_exit`，Unix 运行 `a_verified_download_replaces_the_appimage`。提权、签名安装和重启仍需在目标系统验证。
 
 ### SI-8 构造网络请求要编码
@@ -111,7 +112,7 @@
   1. **协议测试向量**：用服务方公开的测试向量或官方示例核对签名、编码（例如 AWS SigV4 官方测试套件）；
   2. **跨时区测试**：在非 UTC+0 时区运行，防止本地时间与 UTC 混淆；
   3. **真机记录**：在手册对应主题写明版本、平台、现象。没有真机记录，该能力不得出现在默认界面。
-- **部分覆盖**　`release/common/main-release.mjs` 要求公开正式版使用同一提交的完整 CI 记录。`published.test.mjs` 验证错版、缺件、错误签名、镜像冲突与通道回退。已公开的安装包禁止重传，先按[发布手册](../../release/README.md)只读核验，再按需单独补同步。跨时区、权限和旧版升级依赖真机记录。
+- **部分覆盖**　`release/common/main-release.mjs` 要求公开正式版使用同一提交的完整 CI 记录。`published.test.mjs` 验证错版、缺件、两组连续升级、错误签名、镜像冲突与通道回退。已公开的安装包禁止重传，先按[发布手册](../../release/README.md)只读核验，再按需单独补同步。跨时区、权限和旧版升级依赖真机记录。
 
 ### SI-10 删除和移动用户文件
 

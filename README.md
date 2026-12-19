@@ -64,7 +64,8 @@ Configure at `https://github.com/Loosand/plinth/settings/secrets/actions`:
 | Secret | Required For | Notes |
 | --- | --- | --- |
 | `PUBLIC_RELEASE_TOKEN` | Cross-repo publish | Fine-grained PAT on `DEEIX-AI/plinth` with **Contents: Read and write** |
-| `PLINTH_UPDATE_PRIVATE_KEY` | Auto-update manifests | Must match the Ed25519 key originally set on `DEEIX-AI/plinth` so `v0.0.8` / `beta` clients keep auto-updating |
+| `PLINTH_UPDATE_PRIVATE_KEY` | Current builds | Signs prereleases and the default installers for 0.1.0 and later |
+| `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | Legacy builds | Signs 0.0.x maintenance releases and [compatible stable updates](release/update-migration.md) for existing clients |
 | `PLINTH_SITE_SYNC_TOKEN` | Website sync (optional) | Fine-grained PAT on `Loosand/plinth-site` with **Contents: Read and write** |
 | `APPLE_*` / `SIGN_AND_NOTARIZE_*` | Signed macOS builds (optional) | Same Apple signing secrets if shipping signed/notarized DMGs |
 
@@ -74,6 +75,7 @@ Configure at `https://github.com/Loosand/plinth/settings/secrets/actions`:
 
 | Crate | Responsibility |
 | --- | --- |
+| `plinth-update` | Shared native appcast addresses and Ed25519 verification for clients and release tooling |
 | `plinth-core` | Text buffer (Rope), editing commands, undo stack, word-level diff |
 | `plinth-editor` | Document state, file tree, workspace search |
 | `plinth-preview` | Markdown parser, note links, image/SVG/PDF/docx/spreadsheet/JSON previews |

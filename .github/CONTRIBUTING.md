@@ -55,7 +55,7 @@ node --test release/common/*.test.mjs
 ## 发布与更新
 
 - 版本号只写入根目录 [VERSION](../VERSION)，不要为各 crate 单独设版本。同步更新 [英文日志](../CHANGELOG.md)和[中文日志](../CHANGELOG.zh-CN.md)，按功能、优化、修复分类。[发布检查脚本](../release/common/check-release.mjs)校验两种语言的分类标题。
-- 没有明确的迁移方案时，保留 macOS 包标识和 Sparkle 账户 `io.github.loosand.plinth`、iCloud 容器 `iCloud.io.github.loosand.plinth`、Windows MSI 的 `UpgradeCode` 及签名密钥 `PLINTH_UPDATE_PRIVATE_KEY`，确保旧版本可以继续更新。
+- 没有明确的迁移方案时，保留 macOS 包标识和 Sparkle 账户 `io.github.loosand.plinth`、iCloud 容器 `iCloud.io.github.loosand.plinth`、Windows MSI 的 `UpgradeCode` 及签名密钥 `PLINTH_UPDATE_PRIVATE_KEY`、`PLINTH_LEGACY_UPDATE_PRIVATE_KEY`。按[签名兼容方案](../release/update-migration.md)分别检查两组客户端升级和重启后的更新地址。
 - 公开正式版前，先在 `origin` 对候选提交手动运行全量 CI。标签和分支指向同一个提交时共用证据。发布后用 `node release/common/verify-published.mjs --tag "v$(node release/common/version.mjs)"` 从公开入口复核。已公开版本只补同步落后的通道。
 - 按[发布手册](../release/README.md)核对版本和标签。向 `origin` 推送 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 标签会触发 [release.yml](workflows/release.yml)。私有仓库构建 macOS、Linux 和 Windows 安装包，[发布脚本](../release/common/publish.mjs)使用 `PUBLIC_RELEASE_TOKEN` 将安装包、校验和及 `update-channels` 更新清单发布到公开仓库，随后同步发布产物到 Cloudflare R2。
 - 跨仓发布时，`target_commitish` 指向仅含双语下载说明的孤立分支 `release-stub`，避免自动生成的源码包包含旧归档。`releaseNotes()` 将中文日志内嵌到 `<details>`，无需链接私有源码。

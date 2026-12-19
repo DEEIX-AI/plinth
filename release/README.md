@@ -95,8 +95,8 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 - **Core versions**: `0.0.x` during early incubation, `0.x.y` before `1.0.0`, `1.x.y` for stable API/UX lines.
 - **Prereleases**: `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N` with a trailing positive integer (`N >= 1`), e.g. `0.1.0-beta.1` -> `0.1.0-beta.2` -> `0.1.0`. Windows MSI maps the trailing integer to its 4th numeric field (`major.minor.patch.N`).
 - **Update feeds**:
-  - **Stable (`X.Y.Z`)**: `https://github.com/DEEIX-AI/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer stable release marks it as GitHub `latest` on `DEEIX-AI/plinth` and syncs the stable appcasts to `update-channels` (`beta/`) so beta users graduate smoothly.
-  - **Beta (`X.Y.Z-beta.N`, `alpha`, `rc`)**: `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/appcast-*.xml`. `publish.mjs` syncs beta appcasts onto the orphan `update-channels` branch of `DEEIX-AI/plinth`.
+  - **Stable** releases from 0.1.0 build twice from one SHA. The default installers use `releases/latest/download/current-appcast-*.xml` on GitHub. The legacy build stays on `releases/latest/download/appcast-*.xml` and only offers Stable. Maintenance releases on 0.0.x use the original names and legacy key only.
+  - **Beta** uses `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/appcast-*.xml`. The highest active release supplies the current group's feeds under these original filenames. Maintenance releases never sync Beta. Preserve the frozen `releases/download/beta` assets.
 
 ## Workflow & Directory Layout
 
@@ -118,15 +118,16 @@ Configure Actions secrets in **`Loosand/plinth`** (not in `DEEIX-AI/plinth`):
 
 | Secret | Scope | Purpose |
 | --- | --- | --- |
-| `PLINTH_UPDATE_PRIVATE_KEY` | Required | Base64-encoded 32-byte Ed25519 Sparkle seed (`io.github.loosand.plinth`) signing all update packages & appcasts. **Never change across releases.** |
+| `PLINTH_UPDATE_PRIVATE_KEY` | Prereleases and stable 0.1.0+ | Base64-encoded 32-byte Sparkle seed for the current group |
+| `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | Stable releases | Separate Sparkle seed for 0.0.x and legacy builds of 0.1.0+ |
 | `PUBLIC_RELEASE_TOKEN` | Required for publishing | Fine-grained PAT with `Contents: Read and write` on `DEEIX-AI/plinth` used by `publish.mjs` to create releases and update `update-channels`. |
 | `PLINTH_SITE_SYNC_TOKEN` | Website sync | Fine-grained PAT with `Contents: Read and write` on `Loosand/plinth-site` used by `release-sync-website.yml`. |
 | `SIGN_AND_NOTARIZE_*` / `APPLE_*` | Optional (macOS) | External or local Apple Developer ID signing & notarization credentials (otherwise ad-hoc signed). |
 | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional (Windows) | Base64 PFX & password for Authenticode signing (otherwise unsigned installers). |
 
-Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or `PLINTH_UPDATE_PRIVATE_KEY` without a coordinated migration plan.
+Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or either update key without a coordinated migration plan.
 
-The [update signing migration plan](update-migration.md) records the incompatible signing keys shipped before and after beta.4. Release preparation checks the candidate key against installed clients. Publication verifies staged feeds and payloads using pinned public keys, sets the channel when publishing the draft and checks the returned release before syncing feeds. Beta publication leaves the legacy `releases/download/beta` assets alone. Check the actual `releases/latest` target separately from the fixed 0.0.8 release. Changing that target affects clients in both signing groups.
+Follow the [upgrade matrix](update-migration.md) for the two signing groups. Preparation checks every required signer against the pinned public keys. Each native job builds with its public configuration, receives only its own update secret at signing time and checks the packaged configuration before staging. The publisher validates both groups before uploading and checks GitHub’s latest release before syncing Beta. Use the normal filenames for manual downloads, Scoop and the website.
 
 ### File managers and default apps
 
@@ -148,7 +149,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 ## Artifacts & Failure Recovery
 
-- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`.
+- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`. From 0.1.0 stable releases also include six `current-appcast-*.xml` files and eight legacy payloads with `-legacy` after the platform. Expect 37 GitHub files, 12 Stable feeds, six Beta feeds when active and 25 non-feed files on R2. Prereleases keep the existing 21-file layout.
 - For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
 - **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R Loosand/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and push a fresh tag rather than moving an already-built tag.
