@@ -44,9 +44,6 @@ plinth-lsp.workspace = true
 arboard.workspace = true
 notify.workspace = true
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rustix.workspace = true
-
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

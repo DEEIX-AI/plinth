@@ -23,7 +23,7 @@ mod wasm;
 #[cfg(not(target_arch = "wasm32"))]
 pub use change::{
     copy, copy_symlink, copy_watched, create_dir, create_dir_all, create_new, remove_all,
-    remove_file, rename, set_mode, write,
+    remove_file, rename, rename_no_replace, set_mode, write,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;

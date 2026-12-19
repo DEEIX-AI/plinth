@@ -2106,7 +2106,6 @@ dependencies = [
  "rfd",
  "ropey",
  "roxmltree",
- "rustix 1.1.6",
  "serde_json",
  "sha2",
  "unicode-segmentation",
@@ -2127,6 +2126,7 @@ name = "plinth-backend"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "rustix 1.1.6",
  "web-time",
  "windows-sys 0.59.0",
 ]

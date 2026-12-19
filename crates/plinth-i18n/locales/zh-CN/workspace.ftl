@@ -47,6 +47,7 @@ workspace-tree-move-confirm-one = 要将「{ $name }」移到「{ $folder }」�
 workspace-tree-move-confirm-many = 要将这 { $count } 项移到「{ $folder }」吗？
 workspace-tree-move = 移动
 workspace-tree-dont-ask = 不再询问
+workspace-tree-copy-retained = 跨卷副本已写入 { $path }，未完成原件回收。请检查两处文件。{ $error }
 workspace-tree-move-failed = 无法移动「{ $name }」：{ $error }
 workspace-tree-drag-items = { $count } 项
 workspace-tree-drag-copy = 复制 { $name }

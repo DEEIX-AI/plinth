@@ -56,3 +56,36 @@ fn links_are_copied_as_links_to_the_same_target() {
     assert!(copy_symlink(dir.join("target.txt"), dir.join("copy3")).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn exclusive_move_preserves_late_files_directories_and_dangling_links() {
+    let dir = scratch("exclusive-move");
+    create_dir_all(&dir).unwrap();
+    let source = dir.join("source");
+    let dest = dir.join("destination");
+    create_new(&source, b"source").unwrap();
+    assert!(!dest.exists());
+    create_new(&dest, b"late").unwrap();
+    assert_eq!(
+        rename_no_replace(&source, &dest).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), b"late");
+    assert_eq!(std::fs::read(&source).unwrap(), b"source");
+    remove_file(&dest).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("missing", &dest).unwrap();
+        assert!(rename_no_replace(&source, &dest).is_err());
+        assert!(dest.is_symlink());
+        remove_file(&dest).unwrap();
+    }
+    rename_no_replace(&source, &dest).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"source");
+    create_dir(&source).unwrap();
+    let other = dir.join("other");
+    create_dir(&other).unwrap();
+    assert!(rename_no_replace(&source, &other).is_err());
+    assert!(source.is_dir() && other.is_dir());
+    remove_all(dir).unwrap();
+}

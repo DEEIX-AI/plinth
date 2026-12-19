@@ -29,7 +29,7 @@ pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
         match std::fs::rename(temp, path) {
             Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
                 if tries >= 20 {
-                    return replace_aside(temp, path).map_err(|_| e);
+                    return replace_aside(temp, path);
                 }
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(5 * tries));
@@ -57,9 +57,14 @@ fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let aside = dir.join(format!(".{name}.{}-{stamp}.old", std::process::id()));
-    std::fs::rename(path, &aside)?;
-    if let Err(e) = std::fs::rename(temp, path) {
-        let _ = std::fs::rename(&aside, path);
+    crate::fs::rename_no_replace(path, &aside)?;
+    if let Err(e) = crate::fs::rename_no_replace(temp, path) {
+        if let Err(rollback) = crate::fs::rename_no_replace(&aside, path) {
+            return Err(std::io::Error::new(
+                e.kind(),
+                format!("{e} ({rollback}, {})", aside.display()),
+            ));
+        }
         return Err(e);
     }
     for tries in 1..=10 {

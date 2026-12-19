@@ -11,6 +11,9 @@ homepage.workspace = true
 [dependencies]
 web-time.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix.workspace = true
+
 # 保存时判断属主（`geteuid`）、复制扩展属性（`fcopyfile`）和落盘（`F_BARRIERFSYNC`）。
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

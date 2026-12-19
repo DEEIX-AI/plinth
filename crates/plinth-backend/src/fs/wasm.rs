@@ -101,7 +101,16 @@ pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<(
 ///
 /// 与 `std::fs::rename` 相同。
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
-    crate::vfs::rename(from.as_ref(), to.as_ref())
+    crate::vfs::rename(from.as_ref(), to.as_ref(), true)
+}
+
+/// 移动文件、目录或链接。提交时若目标已存在则保留双方，绝不退回可覆盖的改名。
+///
+/// # Errors
+///
+/// 目标已存在、跨卷、平台不支持排他改名或文件系统操作失败。
+pub fn rename_no_replace(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    crate::vfs::rename(from.as_ref(), to.as_ref(), false)
 }
 
 /// 把文件 `from` 的内容和权限复制到 `to`，返回复制的字节数；`to` 已存在时覆盖。

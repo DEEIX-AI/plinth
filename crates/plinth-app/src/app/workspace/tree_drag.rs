@@ -883,36 +883,11 @@ impl App {
                 );
                 continue;
             }
-            let res = plinth_backend::fs::rename(&from, &to).or_else(|err| {
-                if err.kind() == std::io::ErrorKind::CrossesDevices {
-                    let copying = plinth_editor::Copying::default();
-                    let copied = plinth_editor::paste::copy_into(
-                        std::slice::from_ref(&from),
-                        &dest,
-                        &copying,
-                    )
-                    .map_err(|copy_err| copy_err.error)?;
-                    let Some(actual) = copied.into_iter().next() else {
-                        return Err(std::io::Error::other("copy produced no destination"));
-                    };
-                    if !plinth_backend::fs::exists(&actual) {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "copied destination missing before source removal",
-                        ));
-                    }
-                    if actual != to {
-                        plinth_backend::fs::rename(&actual, &to)?;
-                    }
-                    if plinth_backend::fs::is_dir(&from) {
-                        plinth_backend::fs::remove_all(&from)?;
-                    } else {
-                        plinth_backend::fs::remove_file(&from)?;
-                    }
-                    Ok(())
-                } else {
-                    Err(err)
+            let res = plinth_backend::fs::rename_no_replace(&from, &to).or_else(|err| {
+                if err.kind() != std::io::ErrorKind::CrossesDevices {
+                    return Err(err);
                 }
+                plinth_editor::Copying::default().move_across_volumes(&from, &to, self.trash)
             });
             match res {
                 Ok(()) => {

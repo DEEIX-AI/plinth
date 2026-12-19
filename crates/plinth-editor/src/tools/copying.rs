@@ -1,5 +1,7 @@
 //! 复制文件和目录的过程：逐项复制，以及供界面读取的进度和取消的入口。
 
+#[cfg(not(target_arch = "wasm32"))]
+mod moving;
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use plinth_backend::fs::Kind;
+use plinth_backend::fs::{self, Kind};
 
 /// 一次复制的进度和取消的入口：执行复制的线程写入，界面线程读取和取消。
 #[derive(Debug, Default)]
@@ -67,21 +69,62 @@ pub(crate) type Links = fn(&Path, &Path) -> io::Result<()>;
 ///
 /// # Errors
 ///
-/// 被 `copying` 取消时删除已复制出的 `to`，返回 [`io::ErrorKind::Interrupted`]；其余返回对应的
-/// `io::Error`，已复制出的部分保留。
+/// 取消或失败只清理本次创建的暂存目录，不碰其他进程刚创建的目标。
 pub(crate) fn copy_item(from: &Path, to: &Path, links: Links, copying: &Copying) -> io::Result<()> {
-    let meta = plinth_backend::fs::symlink_metadata(from)?;
+    copy_checked(from, to, links, copying, |_| Ok(()))
+}
+
+fn copy_checked(
+    from: &Path,
+    to: &Path,
+    links: Links,
+    copying: &Copying,
+    verify: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let meta = fs::symlink_metadata(from)?;
+    let parent = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if meta.is_dir() && crate::canonical_path(parent).starts_with(crate::canonical_path(from)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     copying.begin(
         crate::display_name(from).into_owned(),
         meta.is_file().then_some(meta.len),
     );
-    let copied = copy_tree(from, to, meta.kind, links, copying);
-    if copied.is_err() && copying.is_cancelled() {
-        // `to` 是本次复制新建的：删除它不会碰到原有的内容。还没有建出来时删除失败，不必处理。
-        let _ = plinth_backend::fs::remove_all(to);
-        return Err(io::ErrorKind::Interrupted.into());
+    copying.check_cancelled()?;
+    // 在目标卷独占暂存目录。复制只写入其内部，最终名字只通过排他改名发布。
+    let staging = loop {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = parent.join(format!(".plinth-copy-{}-{seq}", crate::process_id()));
+        if dir == to {
+            continue;
+        }
+        match fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let staged = staging.join("item");
+    let result = (|| {
+        fs::set_mode(&staging, 0o700)?;
+        copy_tree(from, &staged, meta.kind, links, copying)?;
+        copying.check_cancelled()?;
+        verify(&staged)?;
+        copying.check_cancelled()?;
+        fs::rename_no_replace(&staged, to)
+    })();
+    let _ = fs::remove_all(staging);
+    result
+}
+
+impl Copying {
+    fn check_cancelled(&self) -> io::Result<()> {
+        if self.is_cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
     }
-    copied
 }
 
 /// 复制种类为 `kind` 的 `from`；目录逐项递归，每一项开始之前检查是否已取消。
@@ -97,6 +140,9 @@ fn copy_tree(
     }
     if kind.is_symlink() {
         return links(from, to);
+    }
+    if kind.is_other() {
+        return Err(io::ErrorKind::Unsupported.into());
     }
     if !kind.is_dir() {
         let watch = |bytes| copying.advance(bytes);

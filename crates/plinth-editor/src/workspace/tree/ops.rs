@@ -109,7 +109,7 @@ pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
     if case_only {
         rename_case(path, &target)?;
     } else {
-        plinth_backend::fs::rename(path, &target)?;
+        plinth_backend::fs::rename_no_replace(path, &target)?;
     }
     Ok(target)
 }
@@ -145,7 +145,7 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
     }
 
-    plinth_backend::fs::rename(path, &target)?;
+    plinth_backend::fs::rename_no_replace(path, &target)?;
     Ok(target)
 }
 
@@ -159,9 +159,14 @@ fn rename_case(path: &Path, target: &Path) -> io::Result<()> {
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.rename", crate::process_id()));
-    plinth_backend::fs::rename(path, &temp)?;
-    if let Err(e) = plinth_backend::fs::rename(&temp, target) {
-        let _ = plinth_backend::fs::rename(&temp, path);
+    plinth_backend::fs::rename_no_replace(path, &temp)?;
+    if let Err(e) = plinth_backend::fs::rename_no_replace(&temp, target) {
+        if let Err(rollback) = plinth_backend::fs::rename_no_replace(&temp, path) {
+            return Err(io::Error::new(
+                e.kind(),
+                format!("{e} ({rollback}, {})", temp.display()),
+            ));
+        }
         return Err(e);
     }
     Ok(())
@@ -298,4 +303,26 @@ pub(super) fn read_entries(dir: &Path, include_system: bool) -> io::Result<Vec<D
             .then_with(|| natural_cmp(&a.name, &b.name))
     });
     Ok(children)
+}
+
+#[test]
+fn case_rename_never_overwrites_a_late_destination() {
+    let dir = crate::test_util::scratch("case-rename");
+    let source = dir.join("old");
+    let target = dir.join("late");
+    std::fs::write(&source, "source").unwrap();
+    let temp = dir.join(format!(".old.{}.rename", crate::process_id()));
+    std::fs::write(&temp, "unrelated").unwrap();
+    assert!(rename_case(&source, &target).is_err());
+    assert_eq!(std::fs::read(&temp).unwrap(), b"unrelated");
+    assert!(source.exists());
+    std::fs::remove_file(&temp).unwrap();
+    std::fs::write(&target, "other").unwrap();
+    assert_eq!(
+        rename_case(&source, &target).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "source");
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "other");
+    std::fs::remove_dir_all(dir).unwrap();
 }

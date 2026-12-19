@@ -45,7 +45,7 @@ fn move_bucket(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
             let archive = root.join(format!("archive-{key}-{seq}"));
             match fs::create_dir(&archive) {
                 Ok(()) => {
-                    fs::rename(&target, archive.join("snapshots"))?;
+                    fs::rename_no_replace(&target, archive.join("snapshots"))?;
                     break;
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -54,7 +54,7 @@ fn move_bucket(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     if has_source {
-        fs::rename(source, target)?;
+        fs::rename_no_replace(source, target)?;
     }
     Ok(())
 }

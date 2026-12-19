@@ -50,6 +50,7 @@ workspace-tree-move-confirm-many = { $count ->
     }
 workspace-tree-move = Move
 workspace-tree-dont-ask = Don’t ask again
+workspace-tree-copy-retained = Copy published at { $path }. Could not finish moving the original to trash. Check both locations. { $error }
 workspace-tree-move-failed = Couldn’t move “{ $name }”: { $error }
 workspace-tree-drag-items = { $count ->
         [one] { $count } item

@@ -194,6 +194,13 @@ impl Connection {
         )
     }
 
+    pub(crate) fn rename_no_replace(&self, from: &[u8], to: &[u8]) -> io::Result<()> {
+        self.command(
+            kind::RENAME_NO_REPLACE,
+            Writer::default().bytes(from).bytes(to).finish(),
+        )
+    }
+
     /// 把远端文件 `from` 复制到 `to`，返回复制的字节数。
     pub(crate) fn copy(&self, from: &[u8], to: &[u8]) -> io::Result<u64> {
         let payload = Writer::default().bytes(from).bytes(to).finish();
