@@ -58,6 +58,8 @@ impl App {
         let prev_terminal_hover = self.terminal_button_present();
         self.pointer.cursor_inside = false;
         self.pointer.header_hit = None;
+        self.pointer.hover_tools = None;
+        self.preview.markdown.image_hover = None;
         self.pointer.cursor_icon_dirty = true;
         if self.settings.open {
             self.settings.hover = None;

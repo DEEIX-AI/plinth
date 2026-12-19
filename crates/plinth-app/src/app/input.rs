@@ -3,6 +3,7 @@
 //! 快捷键与命令面板的内容都来自键位表；鼠标事件按绘制时记下的可点击区域找到目标。
 
 use super::*;
+use workspace::doc_chrome::DocActionButton;
 
 pub(super) mod context_menu;
 pub(crate) mod desktop_menu;
@@ -28,6 +29,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) drag: Drag,
     /// 顶栏按钮让位时暂时保留的鼠标落点和操作。
     pub(in crate::app) header_hit: Option<HeaderHit>,
+    /// 当前悬停的行、图片或大纲，以及附加操作的显示时间。
+    pub(in crate::app) hover_tools: Option<mouse::hover_tools::HoverTools>,
     /// 上一次鼠标按下，用于识别连击。
     pub(in crate::app) last_click: Option<Click>,
     /// 上一次在顶栏空白处的按下，用于识别双击。
@@ -62,11 +65,15 @@ pub(in crate::app) struct HeaderHit {
 #[derive(Clone, Copy)]
 enum HeaderAction {
     NewTab,
-    Split(DocumentId),
+    TabList,
+    Preview(DocumentId, PreviewMode),
+    Browser(DocumentId),
+    DocAction(DocumentId, DocActionButton),
     Tab {
         index: usize,
         id: DocumentId,
         offset: f32,
+        close: bool,
     },
 }
 
@@ -146,36 +153,50 @@ impl App {
     }
 
     /// 命中和高亮共用同一份校验。文档或目标消失后立刻恢复按当前位置判断。
-    fn header_action(&self) -> Option<HeaderAction> {
+    fn header_target(&self) -> Option<(HeaderAction, (f32, f32))> {
         let action = self.pointer.header_hit?.action;
         let fx = &self.motion.module_fx;
-        let valid = match action {
-            HeaderAction::NewTab => fx.closed_header_tools.moving() && self.tabs.new_tab.w > 0.0,
-            HeaderAction::Split(id) => {
-                fx.terminal_hover.moving()
-                    && self.editor.active().is_some_and(|d| d.id == id)
-                    && self.preview_switch_available()
+        let left = fx.closed_header_tools.moving();
+        let right = fx.terminal_hover.moving();
+        let same_doc = |id| right && self.editor.active().is_some_and(|d| d.id == id);
+        let rect = match action {
+            HeaderAction::NewTab if left || right => self.tabs.new_tab,
+            HeaderAction::TabList if right => self.tabs.list?,
+            HeaderAction::Preview(id, mode) if same_doc(id) && self.preview_switch_available() => {
+                let [source, split, preview] = crate::layout::preview_segments(self.layout.preview);
+                match mode {
+                    PreviewMode::Source => source,
+                    PreviewMode::Split => split,
+                    PreviewMode::Preview => preview,
+                }
             }
-            HeaderAction::Tab { index, id, .. } => {
-                fx.closed_header_tools.moving()
-                    && self.tabs.view.w > 0.0
-                    && self.editor.documents.get(index).is_some_and(|d| d.id == id)
+            HeaderAction::Browser(id) if same_doc(id) && self.browser_page().is_some() => {
+                self.layout.browser
             }
+            HeaderAction::DocAction(id, button) if same_doc(id) => {
+                self.doc_action_positions().find(|(_, b)| *b == button)?.0
+            }
+            HeaderAction::Tab {
+                index,
+                id,
+                close,
+                offset,
+            } if (left || (close && self.pointer.close_pressed == Some(id)))
+                && self.tabs.view.w > 0.0
+                && self.editor.documents.get(index).is_some_and(|d| d.id == id) =>
+            {
+                return Some((action, (self.tabs.view.x + offset, self.pointer.mouse.1)));
+            }
+            _ => return None,
         };
-        valid.then_some(action)
+        let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        (rect.w > 0.0 && rect.h > 0.0).then_some((action, center))
     }
 
     /// 只让绘制用的指针跟随原按钮。真实坐标仍驱动工具显隐，避免动画中途反向。
     fn shell_pointer(&self) -> (f32, f32) {
-        let rect = match self.header_action() {
-            Some(HeaderAction::NewTab) => self.tabs.new_tab,
-            Some(HeaderAction::Split(_)) => crate::layout::preview_segments(self.layout.preview)[1],
-            Some(HeaderAction::Tab { offset, .. }) => {
-                return (self.tabs.view.x + offset, self.pointer.mouse.1);
-            }
-            None => return self.pointer.mouse,
-        };
-        (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+        self.header_target()
+            .map_or(self.pointer.mouse, |(_, pos)| pos)
     }
 
     /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。

@@ -214,7 +214,7 @@ fn draw_row(
                 clip,
             );
         }
-        if hovered {
+        if hovered && app.terminal_close_visible(tab.id) {
             let close = Rect::new(
                 row.right() - BUTTON_SMALL,
                 row.y + (row.h - BUTTON_SMALL) / 2.0,

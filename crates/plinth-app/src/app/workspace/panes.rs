@@ -386,7 +386,9 @@ impl App {
         self.panes.hover = pane;
         let here = move |app: &mut App| {
             app.track_code_hover(x, y);
-            app.hover_at(x, y)
+            let hover = app.hover_at(x, y);
+            app.track_hover_tools(hover, x, y);
+            hover
         };
         match pane {
             Some(pane) => self.with_pane(pane, here),

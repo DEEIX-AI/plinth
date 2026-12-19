@@ -255,7 +255,7 @@ fn draw_tree_entry(
     let show_actions = notebook
         && hovered
         && entry.kind == EntryKind::Dir
-        && index.is_some()
+        && index.is_some_and(|row| app.folder_actions_visible(row))
         && app.tree_dragging().is_none()
         && !ws.is_some_and(|w| w.multi_selected());
 

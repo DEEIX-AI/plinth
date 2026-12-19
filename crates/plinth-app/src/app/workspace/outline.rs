@@ -416,7 +416,7 @@ impl App {
         let in_card = self.panels.outline.popover_open && self.layout.outline.contains(x, y);
         if in_trigger || in_card {
             self.panels.outline.leave_at = None;
-            if !self.panels.outline.popover_open {
+            if !self.panels.outline.popover_open && self.outline_hover_ready() {
                 let from = self.outline_popover_progress();
                 self.panels.outline.popover_open = true;
                 self.panels.outline.popover_motion =

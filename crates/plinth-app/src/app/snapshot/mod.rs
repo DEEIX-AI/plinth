@@ -27,6 +27,7 @@ ctor::declarative::ctor! {
 mod animation;
 mod editor;
 mod export;
+mod hover_controls;
 #[cfg(feature = "experimental-modules")]
 mod import;
 mod input;
@@ -697,4 +698,9 @@ fn direct_app_tests_isolate_all_storage_layers_and_clean_up() {
     .join()
     .unwrap();
     assert!(!root.exists());
+}
+
+/// 推进到当前控件的悬停操作出现，不依赖测试机器的绘制速度。
+fn settle_hover(app: &mut App) {
+    app.hover_tools_tick(web_time::Instant::now() + web_time::Duration::from_secs(1));
 }

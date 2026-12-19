@@ -40,24 +40,33 @@ impl App {
 
     /// 右上角操作按钮（`⋮`）的命中矩形。
     pub(crate) fn doc_action_rects(&self) -> Vec<(Rect, DocActionButton)> {
+        self.doc_action_positions().collect()
+    }
+
+    /// 动画期间每个控件都要判断高亮，按需查找位置，避免反复分配列表。
+    pub(in crate::app) fn doc_action_positions(
+        &self,
+    ) -> impl Iterator<Item = (Rect, DocActionButton)> + '_ {
         let area = self.layout.doc_actions;
-        if area.w < DOC_ACTIONS_W || area.h <= 0.0 {
-            return vec![(Rect::default(), DocActionButton::More)];
-        }
-        let more = Rect::new(area.right() - DOC_ACTIONS_W, area.y, DOC_ACTIONS_W, area.h);
-        let mut rects = Vec::with_capacity(1 + self.extensions.toolbar.len());
-        rects.push((more, DocActionButton::More));
+        let more = if area.w < DOC_ACTIONS_W || area.h <= 0.0 {
+            Rect::default()
+        } else {
+            Rect::new(area.right() - DOC_ACTIONS_W, area.y, DOC_ACTIONS_W, area.h)
+        };
+        let positions = std::iter::once((more, DocActionButton::More));
         #[cfg(not(target_arch = "wasm32"))]
-        for (pos, &i) in self.extensions.toolbar.iter().enumerate() {
-            let x = area.x + pos as f32 * DOC_ACTIONS_W;
-            if x + DOC_ACTIONS_W <= more.x + 0.01 {
-                rects.push((
-                    Rect::new(x, area.y, DOC_ACTIONS_W, area.h),
-                    DocActionButton::Plugin(i),
-                ));
-            }
-        }
-        rects
+        let positions = positions.chain(self.extensions.toolbar.iter().enumerate().filter_map(
+            move |(pos, &i)| {
+                let x = area.x + pos as f32 * DOC_ACTIONS_W;
+                (more.w > 0.0 && x + DOC_ACTIONS_W <= more.x + 0.01).then(|| {
+                    (
+                        Rect::new(x, area.y, DOC_ACTIONS_W, area.h),
+                        DocActionButton::Plugin(i),
+                    )
+                })
+            },
+        ));
+        positions
     }
 
     /// 处理点击右上角操作按钮。

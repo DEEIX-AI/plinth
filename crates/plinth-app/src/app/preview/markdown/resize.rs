@@ -253,6 +253,9 @@ impl App {
         }
         let area = self.preview.markdown.area;
         let image = self.image_hovered(x, y)?;
+        if self.preview.markdown.image_hover != Some(image.rect) {
+            return None;
+        }
         let action = image.action_at(x, y, area)?;
         Some((image, action))
     }

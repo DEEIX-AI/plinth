@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::app::input::{HeaderAction, HeaderHit};
-use plinth_editor::PreviewMode;
 
 impl App {
     /// 在重排之前取原来的命中。保留期间，新移到指针下方的按钮不能抢走悬停和点击。
@@ -26,15 +25,26 @@ impl App {
             return;
         }
         let action = match self.hover_at(x, y) {
-            Hover::NewTab if left => Some(HeaderAction::NewTab),
-            Hover::Preview(PreviewMode::Split) if right => {
-                self.editor.active().map(|doc| HeaderAction::Split(doc.id))
-            }
-            Hover::Tab(i, false) if left => {
+            Hover::NewTab => Some(HeaderAction::NewTab),
+            Hover::TabList if right => Some(HeaderAction::TabList),
+            Hover::Preview(mode) if right => self
+                .editor
+                .active()
+                .map(|doc| HeaderAction::Preview(doc.id, mode)),
+            Hover::DocAction(button) if right => self
+                .editor
+                .active()
+                .map(|doc| HeaderAction::DocAction(doc.id, button)),
+            Hover::Browser if right => self
+                .editor
+                .active()
+                .map(|doc| HeaderAction::Browser(doc.id)),
+            Hover::Tab(i, close) if left => {
                 self.editor.documents.get(i).map(|doc| HeaderAction::Tab {
                     index: i,
                     id: doc.id,
                     offset: x - self.tabs.view.x,
+                    close,
                 })
             }
             _ => None,
@@ -43,6 +53,16 @@ impl App {
             origin: (x, y),
             action,
         });
+    }
+
+    // 移出又进入可能发生在下一帧之前，此时上一帧的操作按钮已失效。
+    fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
+        self.hits
+            .tree_row_actions
+            .iter()
+            .rev()
+            .find(|(r, row, _)| r.contains(x, y) && self.folder_actions_visible(*row))
+            .map(|&(_, row, a)| Target::TreeRowAction(row, a))
     }
 
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处最上层的可交互目标。
@@ -144,6 +164,12 @@ impl App {
         if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
             return Target::TreeMore;
         }
+        // 大纲滑入和滑出时仍遮盖正文，不能点中移动的标题，也不能点穿到正文。
+        if self.panels.outline.popover_motion.is_some()
+            && self.panels.outline.visual_rect.contains(x, y)
+        {
+            return Target::Blocked;
+        }
         // 搜索结果列表的滚动条位于行的右端，先于行判断。显示全名的那一行覆盖在滚动条
         // 之上：鼠标移到这一行的右端时全名保持显示，按下作用于这一行。
         let over_result_row = self.over_result_overflow_row(y);
@@ -182,12 +208,15 @@ impl App {
             return Target::AppMenuButton;
         }
         if (x, y) == self.pointer.mouse
-            && let Some(action) = self.header_action()
+            && let Some((action, _)) = self.header_target()
         {
             return match action {
                 HeaderAction::NewTab => Target::NewTab,
-                HeaderAction::Split(_) => Target::Preview(PreviewMode::Split),
-                HeaderAction::Tab { index, .. } => Target::Tab(index, false),
+                HeaderAction::TabList => Target::TabList,
+                HeaderAction::Preview(_, mode) => Target::Preview(mode),
+                HeaderAction::Browser(_) => Target::Browser,
+                HeaderAction::DocAction(_, button) => Target::DocAction(button),
+                HeaderAction::Tab { index, close, .. } => Target::Tab(index, close),
             };
         }
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
@@ -229,8 +258,7 @@ impl App {
         }
         if l.doc_actions.contains(x, y) {
             if let Some((_, button)) = self
-                .doc_action_rects()
-                .into_iter()
+                .doc_action_positions()
                 .find(|(rect, _)| rect.contains(x, y))
             {
                 return Target::DocAction(button);
@@ -246,14 +274,8 @@ impl App {
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
         }
-        if let Some(&(_, row, action)) = self
-            .hits
-            .tree_row_actions
-            .iter()
-            .rev()
-            .find(|(rect, _, _)| rect.contains(x, y))
-        {
-            return Target::TreeRowAction(row, action);
+        if let Some(action) = self.folder_action_at(x, y) {
+            return action;
         }
         // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起。
         if let Some((bar, grab)) = self
@@ -287,6 +309,19 @@ impl App {
             return Target::PaneDivider(index);
         }
         if let Some(hit) = hit(&self.hits.terminal, x, y) {
+            use crate::app::terminal::HeaderHit;
+            if let HeaderHit::Close(i) = hit
+                && self
+                    .terminal_tab_list()
+                    .is_some_and(|list| list.contains(x, y))
+                && self
+                    .terminal
+                    .tabs
+                    .get(i)
+                    .is_some_and(|t| !self.terminal_close_visible(t.id))
+            {
+                return Target::TerminalHeader(HeaderHit::Tab(i));
+            }
             return Target::TerminalHeader(hit);
         }
         if y < TOP_BAR_END || l.top_bar.contains(x, y) {
@@ -447,14 +482,8 @@ impl App {
         if self.hits.project.contains(x, y) {
             return Target::ProjectName;
         }
-        if let Some(&(_, row, action)) = self
-            .hits
-            .tree_row_actions
-            .iter()
-            .rev()
-            .find(|(rect, _, _)| rect.contains(x, y))
-        {
-            return Target::TreeRowAction(row, action);
+        if let Some(action) = self.folder_action_at(x, y) {
+            return action;
         }
         if let Some(target) = self.tree_target_at(x, y) {
             return target;

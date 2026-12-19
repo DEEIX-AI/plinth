@@ -133,6 +133,7 @@ fn markdown_outline_hover_popover_pin_dock_jump_and_responsive_fallback() {
     let rail = app.layout.outline_rail;
     assert!(rail.w > 0.0);
     app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+    settle_hover(&mut app);
     app.panels.outline.popover_motion = None;
     paint(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
@@ -242,6 +243,7 @@ fn narrow_edge_only_outline_trigger_matches_card_y_and_hides_pin() {
 
     // 2. Hovering within edge_rail opens the popover without Pin and without shifting bar_x.
     app.on_mouse_move(rail.x + 4.0, rail.y + 16.0);
+    settle_hover(&mut app);
     app.panels.outline.popover_motion = None;
     paint(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
@@ -311,6 +313,7 @@ fn narrow_split_pane_source_mode_and_base_view_never_overlap_content_with_outlin
     // 窄分屏悬停边缘唤出大纲浮层动画期间也不得闪绘刻度线。
     let rail = app.layout.outline_rail;
     app.on_mouse_move(rail.x + 4.0, rail.y + 16.0);
+    settle_hover(&mut app);
     paint(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
     assert!(
@@ -358,4 +361,88 @@ fn narrow_split_pane_source_mode_and_base_view_never_overlap_content_with_outlin
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn crossing_the_rail_does_not_capture_a_checkbox_click() {
+    let dir = sample_folder("hover-outline");
+    let path = dir.join("guide.md");
+    let mut text = String::from("# Title\n\n## Details\n\n- [ ] Confirm\n\n");
+    for i in 1..20 {
+        text.push_str(&format!("## Section {i}\n\n"));
+    }
+    std::fs::write(&path, text).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.frame.renderer =
+        Some(Renderer::offscreen(1100.0, 650.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.open_path(&dir);
+    app.open_path(&path);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle(&mut app);
+    let rail = app.layout.outline_rail;
+    let (x, y) = (rail.x + rail.w / 2.0, rail.y + rail.h / 2.0);
+    let check = app.hits.markdown_links[0].0;
+    let pt = (check.x + check.w / 2.0, check.y + check.h / 2.0);
+    assert!(
+        app.outline_popover_rect().contains(pt.0, pt.1),
+        "{:?} {pt:?}",
+        app.outline_popover_rect()
+    );
+    app.on_mouse_move(x, y);
+    paint(&mut app);
+    assert!(!app.panels.outline.popover_open);
+    app.on_mouse_move(pt.0, pt.1);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert!(!app.panels.outline.popover_open);
+    click(&mut app, pt);
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+            .contains("[x]")
+    );
+    settle(&mut app);
+    app.on_mouse_move(x, y);
+    settle_hover(&mut app);
+    assert!(app.panels.outline.popover_open);
+
+    // 在刻度上停留到卡片刚出现，点到仍在滑动的标题也不能跳转或触发下方的控件。
+    use crate::app::animation::{Clock, POPUP_IN};
+    app.panels.outline.popover_motion = Some((0.0, Clock::stopped(POPUP_IN, POPUP_IN / 2)));
+    paint(&mut app);
+    let row = hit_rect(&app, OutlineTarget::Row(4));
+    let pos = (row.x + 6.0, row.y + 1.0);
+    let head = app.editor.active().unwrap().selection.head;
+    click(&mut app, pos);
+    assert_eq!(app.editor.active().unwrap().selection.head, head);
+    assert!(!matches!(app.pointer.hover, Hover::Outline(_)));
+
+    // 滑出时正文的任务框已经重新进入布局，但仍被卡片遮住。
+    app.dismiss_outline_popover();
+    app.panels.outline.popover_motion = Some((1.0, Clock::stopped(POPUP_IN, POPUP_IN / 2)));
+    app.relayout();
+    paint(&mut app);
+    assert!(app.hits.markdown_links[0].0.contains(pt.0, pt.1));
+    let revision = app.editor.active().unwrap().revision;
+    click(&mut app, pt);
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+
+    app.panels.outline.popover_motion = None;
+    paint(&mut app);
+    app.on_mouse_move(x, y);
+    settle_hover(&mut app);
+    paint(&mut app);
+    assert_eq!(
+        app.hover_at(pos.0, pos.1),
+        Hover::Outline(OutlineTarget::Row(4))
+    );
+    click(&mut app, pos);
+    assert_ne!(app.editor.active().unwrap().selection.head, head);
+    let _ = std::fs::remove_dir_all(dir);
 }

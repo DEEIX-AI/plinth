@@ -372,6 +372,7 @@ fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
     // 1. Wide window: hovering rail opens floating popover, pinning docks cleanly without shifting editor.
     let editor_before = (app.layout.editor.x, app.layout.editor.w);
     app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
+    settle_hover(&mut app);
     app.panels.outline.popover_motion = None;
     paint(&mut app);
     assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);

@@ -264,7 +264,8 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, body: Rect, strip: Option<
     app.preview.pdf.tools.rect = bar;
     let opacity = app.preview.pdf.tools.opacity();
     if opacity > 0.0 {
-        let shown = app.preview.pdf.tools.shown;
+        // 淡入时鼠标刚从页面移来，工具栏完全显示后才接收点击。
+        let shown = app.preview.pdf.tools.shown && app.preview.pdf.tools.motion.is_none();
         frame.with_opacity(opacity, |frame| {
             paint_toolbar(app, frame, (body, bar), strip, shown);
         });

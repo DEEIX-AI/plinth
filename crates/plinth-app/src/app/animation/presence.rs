@@ -136,8 +136,8 @@ impl App {
         let hot_right = if !tools.shown {
             trigger_right
         } else if tabbed {
-            // 标签向右让位多少，维持展开的范围就延伸多少，允许跟随被裁切的首个标签。
-            trigger_right + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP
+            // 保持区要包含让位距离和整个关闭按钮。跟到 × 的另一侧也不能收回。
+            trigger_right + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP + BUTTON
         } else {
             sb_x + SIDEBAR_TRIGGER_W + SIDEBAR_TRIGGER_GAP + 62.0 + 18.0
         };
@@ -215,8 +215,8 @@ impl App {
         };
         let mut hot_left = right_anchor - 80.0;
         if self.motion.module_fx.terminal_hover.shown {
-            // 保持展开的范围覆盖预览按钮让位后的新位置。
-            hot_left -= BUTTON + TAB_GAP;
+            // 让位一个按钮后，还要能跟到同一按钮的最左缘（包括分段间的命中区）。
+            hot_left -= 2.0 * (BUTTON + TAB_GAP);
         } else if self.tab_strip_shown() {
             // 标签不会随终端按钮左移。保护 + 左侧的标签，避免将关闭按钮挤出可见区。
             hot_left = hot_left.max(self.tabs.new_tab.x);
@@ -289,7 +289,10 @@ impl App {
         fx.browser.track(browser, clock);
         fx.closed_header_tools.track(header_tools, clock);
         fx.terminal_hover.track(terminal_hover, clock);
-        if !fx.closed_header_tools.moving() && !fx.terminal_hover.moving() {
+        if !fx.closed_header_tools.moving()
+            && !fx.terminal_hover.moving()
+            && self.pointer.close_pressed.is_none()
+        {
             self.pointer.header_hit = None;
         }
         if !preview && !fx.preview.moving() {
