@@ -1,4 +1,4 @@
-# Nemo action, installed to /usr/share/nemo/actions. Applies to the empty space of the folder being
+# Nemo action, enabled per user. Applies to the empty space of the folder being
 # viewed; %P is that folder.
 [Nemo Action]
 Name=Open in Plinth

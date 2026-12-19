@@ -107,6 +107,15 @@ Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCl
 
 The [update signing migration plan](update-migration.md) records the incompatible signing keys shipped before and after beta.4. Release preparation checks the candidate key against installed clients. Publication verifies staged feeds and payloads using pinned public keys, sets the channel when publishing the draft and checks the returned release before syncing feeds. Beta publication leaves the legacy `releases/download/beta` assets alone. Check the actual `releases/latest` target separately from the fixed 0.0.8 release. Changing that target affects clients in both signing groups.
 
+### File managers and default apps
+
+Plinth remains available in **Open With**. Users choose the default Markdown app through the operating system. Installing Plinth no longer adds separate file or folder commands to Explorer, Dolphin or Nemo by default.
+
+- **Windows Setup** offers separate file and folder checkboxes. For silent installs, pass `/FILEMENU=1` or `/FOLDERMENU=1` before `/D=…`. Pass `0` to disable either choice. Omitted switches keep previous explicit choices. The old `/MARKDOWN` switch is retired. `/FILETYPES` still controls additional Open With listings.
+- **Windows MSI** offers the same choices in the feature tree. For example, `ADDLOCAL=Main,FileMenu` installs the app with only the file command. Use `FolderMenu` for folders and their backgrounds, and `REMOVE=FileMenu,FolderMenu` to disable both on an installed copy. The former `MarkdownAssociation` feature is retired. Both installers request bottom placement for enabled commands. Explorer controls final ordering.
+- **macOS** advertises Markdown, text and folders as alternate document types. Test dragging those items onto the Dock icon. Other data types may no longer be accepted there. The existing Finder service remains under **System Settings → Keyboard → Keyboard Shortcuts → Services**.
+- **Linux** deb, RPM and Arch packages include optional templates. Run `/usr/share/plinth/file-manager/configure enable dolphin files` as the desktop user. Choose `dolphin` or `nemo` and `files`, `folders` or `all`. Run `/usr/share/plinth/file-manager/configure disable dolphin all` before uninstalling to remove that user's Dolphin links. Otherwise the links become inactive and work again on reinstall. AppImage installs no menus.
+
 ### Windows MSI migration ([#312](https://github.com/DEEIX-AI/plinth/issues/312))
 
 The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses UUIDv5(DNS, `io.github.loosand.plinth`) for both channels. Keep the old family **detect-only**. The installer adds only known Plinth product codes to the normal major upgrade, before feature migration and transactional removal. Unknown builds and Winc stay installed.

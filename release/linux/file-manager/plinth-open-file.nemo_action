@@ -1,4 +1,4 @@
-# Nemo action, installed to /usr/share/nemo/actions. Text files only, as in plinth-open-file.desktop.
+# Nemo action, enabled per user. Text files only, as in plinth-open-file.desktop.
 [Nemo Action]
 Name=Open with Plinth
 Name[zh_CN]=通过 Plinth 打开

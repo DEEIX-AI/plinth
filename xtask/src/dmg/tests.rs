@@ -3,6 +3,51 @@
 use super::*;
 
 #[test]
+fn open_with_only_offers_markdown_text_and_folders_as_alternates() {
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let document = roxmltree::Document::parse_with_options(
+        &plist,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let types = document
+        .descendants()
+        .find(|n| n.has_tag_name("key") && n.text() == Some("CFBundleDocumentTypes"))
+        .unwrap()
+        .next_sibling_element()
+        .unwrap();
+    let mut declared = Vec::new();
+    for entry in types.children().filter(|n| n.has_tag_name("dict")) {
+        let value = |key| {
+            entry
+                .children()
+                .find(|n| n.has_tag_name("key") && n.text() == Some(key))
+                .unwrap()
+                .next_sibling_element()
+                .unwrap()
+        };
+        assert_eq!(value("LSHandlerRank").text(), Some("Alternate"));
+        declared.extend(
+            value("LSItemContentTypes")
+                .children()
+                .filter(|n| n.has_tag_name("string"))
+                .map(|n| n.text().unwrap()),
+        );
+    }
+    assert_eq!(
+        declared,
+        [
+            "net.daringfireball.markdown",
+            "public.text",
+            "public.folder"
+        ]
+    );
+}
+
+#[test]
 fn info_plist_declares_the_open_service_for_text_files_and_folders() {
     let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
     let start = plist.find("<key>NSServices</key>").expect("声明了服务");

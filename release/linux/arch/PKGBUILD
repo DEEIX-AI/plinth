@@ -16,9 +16,8 @@ package() {
   # Opens plinth:// links; hidden from application menus.
   install -Dm644 "$startdir/plinth-url-handler.desktop" "$pkgdir/usr/share/applications/plinth-url-handler.desktop"
   install -Dm644 "$startdir/plinth.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/plinth.png"
-  # Context menus of the Dolphin and Nemo file managers.
-  install -Dm644 "$startdir/plinth-open-file.desktop" "$startdir/plinth-open-folder.desktop" \
-    -t "$pkgdir/usr/share/kio/servicemenus"
-  install -Dm644 "$startdir"/plinth-open-*.nemo_action -t "$pkgdir/usr/share/nemo/actions"
+  # Inactive templates for optional per-user file manager actions.
+  install -Dm755 "$startdir"/configure "$startdir"/plinth-open-*.desktop -t "$pkgdir/usr/share/plinth/file-manager"
+  install -Dm644 "$startdir"/plinth-open-*.nemo_action -t "$pkgdir/usr/share/plinth/file-manager"
   install -Dm644 "$startdir/LICENSE" "$startdir/NOTICE" -t "$pkgdir/usr/share/licenses/plinth"
 }

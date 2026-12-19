@@ -1,4 +1,4 @@
-# Nemo action, installed to /usr/share/nemo/actions. Applies to selected folders.
+# Nemo action, enabled per user. Applies to selected folders.
 [Nemo Action]
 Name=Open in Plinth
 Name[zh_CN]=在 Plinth 中打开

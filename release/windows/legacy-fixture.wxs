@@ -12,7 +12,9 @@
           <RegistryValue Root="HKLM" Key="Software\Plinth\InstallerTests" Name="$(var.Label)"
                          Type="integer" Value="1" KeyPath="yes"/>
           <?if $(var.Label) = "Stable" ?>
-          <!-- Opt into other file types and opt out of Markdown, opposite to a clean install. -->
+          <!-- Simulate the old mandatory shortcuts alongside an explicit File Types choice. -->
+          <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Value="Open in Plinth" Type="string"/>
+          <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.MD\shell\plinth" Value="Open with Plinth" Type="string"/>
           <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Types"
                          Type="integer" Value="1"/>
           <?endif?>

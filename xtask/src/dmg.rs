@@ -626,8 +626,8 @@ fn write_services_menu(resources: &Path) -> Result<(), String> {
 
 /// 生成 `Info.plist`；`arch` 是应用的架构（`arm64` 或 `x86_64`），决定请求哪一份 appcast。
 ///
-/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、任意文件
-/// （`public.data`）和文件夹（`public.folder`）：有了这一项，文件和文件夹才能拖到程序坞的图标
+/// `CFBundleDocumentTypes` 声明能打开 Markdown 文档（`net.daringfireball.markdown`）、文本文件
+/// （`public.text`）和文件夹（`public.folder`）：有了这一项，文件和文件夹才能拖到程序坞的图标
 /// 上，「打开方式」里也才列出 Plinth。等级是 `Alternate`，不占用其他应用的默认打开方式。
 ///
 /// `UTImportedTypeDeclarations` 显式导入 `net.daringfireball.markdown` 及常见 Markdown 扩展名，
@@ -663,14 +663,14 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Document</string>
+			<string>Text Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>public.data</string>
+				<string>public.text</string>
 			</array>
 		</dict>
 		<dict>

@@ -18,6 +18,7 @@ mkdir -p "$files"
 install -m755 "$release_dir/plinth" "$release_dir/plinth-pty" -t "$files"
 install -m644 release/linux/plinth.desktop release/linux/plinth-url-handler.desktop \
   "$release_dir/bundle/icons/plinth.png" LICENSE NOTICE -t "$files"
+install -m644 release/linux/verify-file-manager.sh "$workdir/"
 install -m644 release/linux/file-manager/* -t "$files"
 install -m644 release/linux/rpm/plinth.spec -t "$workdir"
 
@@ -42,9 +43,7 @@ for system in "$image" almalinux:8; do
     test "$(rpm -q --qf "%{VERSION}" plinth)" = "$2"
     test "$(plinth --version)" = "plinth $3"
     test -x /usr/bin/plinth-pty
-    test -f /usr/share/kio/servicemenus/plinth-open-folder.desktop
-    grep -qx "MimeType=x-scheme-handler/plinth;" /usr/share/applications/plinth-url-handler.desktop
-    test -f /usr/share/nemo/actions/plinth-open-current-folder.nemo_action
+    bash /work/verify-file-manager.sh /
     test -f /usr/share/licenses/plinth/LICENSE
   ' bash "$package" "$rpm_version" "$version"
 done

@@ -39,9 +39,8 @@ install -Dm755 "$src/plinth" "$src/plinth-pty" -t %{buildroot}%{_bindir}
 install -Dm644 "$src/plinth.desktop" "$src/plinth-url-handler.desktop" \
   -t %{buildroot}%{_datadir}/applications
 install -Dm644 "$src/plinth.png" %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/plinth.png
-install -Dm644 "$src/plinth-open-file.desktop" "$src/plinth-open-folder.desktop" \
-  -t %{buildroot}%{_datadir}/kio/servicemenus
-install -Dm644 "$src"/plinth-open-*.nemo_action -t %{buildroot}%{_datadir}/nemo/actions
+install -Dm755 "$src"/configure "$src"/plinth-open-*.desktop -t %{buildroot}%{_datadir}/plinth/file-manager
+install -Dm644 "$src"/plinth-open-*.nemo_action -t %{buildroot}%{_datadir}/plinth/file-manager
 install -Dm644 "$src/LICENSE" "$src/NOTICE" -t %{buildroot}%{_datadir}/licenses/plinth
 
 %files
@@ -50,7 +49,5 @@ install -Dm644 "$src/LICENSE" "$src/NOTICE" -t %{buildroot}%{_datadir}/licenses/
 %{_datadir}/applications/plinth.desktop
 %{_datadir}/applications/plinth-url-handler.desktop
 %{_datadir}/icons/hicolor/256x256/apps/plinth.png
-%{_datadir}/kio/servicemenus/plinth-open-file.desktop
-%{_datadir}/kio/servicemenus/plinth-open-folder.desktop
-%{_datadir}/nemo/actions/plinth-open-*.nemo_action
+%{_datadir}/plinth
 %{_datadir}/licenses/plinth

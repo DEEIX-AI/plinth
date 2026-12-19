@@ -27,13 +27,12 @@ desktop-file-validate "$appdir/usr/share/applications/plinth.desktop"
 deb="$workdir/deb"
 mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/plinth" "$bundle/deb" "$bundle/appimage"
 cp -a "$appdir/usr" "$deb/"
-# File manager context menus and the plinth:// link handler belong to the installed package only: the
-# AppImage installs nothing.
+# Only installed packages include the optional menu templates and plinth:// link handler.
 install -m644 release/linux/plinth-url-handler.desktop "$deb/usr/share/applications/"
 desktop-file-validate "$deb/usr/share/applications/plinth-url-handler.desktop"
-install -Dm644 release/linux/file-manager/plinth-open-file.desktop release/linux/file-manager/plinth-open-folder.desktop \
-  -t "$deb/usr/share/kio/servicemenus"
-install -Dm644 release/linux/file-manager/*.nemo_action -t "$deb/usr/share/nemo/actions"
+install -Dm755 release/linux/file-manager/configure release/linux/file-manager/plinth-open-*.desktop -t "$deb/usr/share/plinth/file-manager"
+install -Dm644 release/linux/file-manager/plinth-open-*.nemo_action -t "$deb/usr/share/plinth/file-manager"
+bash release/linux/verify-file-manager.sh "$deb"
 install -m644 LICENSE NOTICE "$deb/usr/share/doc/plinth/"
 cat > "$deb/DEBIAN/control" <<EOF
 Package: plinth
