@@ -47,17 +47,6 @@ use crate::app::preview::markdown::laid::*;
 
 pub(super) type Point = (f32, f32, f32);
 
-/// 正文悬停按钮和放大预览工具栏共用的底色。
-fn overlay_button_bg(p: &Palette, active: bool) -> Color {
-    // 悬停只加深底色。深色主题的正文是浅色，混入的比例相应减小。
-    let tint = match (p.dark, active) {
-        (true, true) => 0.05,
-        (false, false) => 0.055,
-        _ => 0.10,
-    };
-    p.text.mix(p.editor_bg, tint)
-}
-
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
 

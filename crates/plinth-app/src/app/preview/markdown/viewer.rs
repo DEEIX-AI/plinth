@@ -15,6 +15,7 @@ use plinth_typeset::Item;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::{App, UserEvent};
+use crate::theme::VIEWER_GAP;
 
 /// 缩放倍数的下限（相对预览正文中图的默认字号）。
 ///
@@ -37,8 +38,6 @@ const WHEEL_ZOOM: f32 = 0.005;
 
 /// 全屏查看工具栏与查看区边缘间距（逻辑像素）。
 pub(crate) const VIEWER_INSET: f32 = 12.0;
-/// 缩放组和关闭按钮之间的间距。
-pub(crate) const VIEWER_GAP: f32 = 6.0;
 /// 右上角与底部信息条留出的四周空白（逻辑像素）。
 pub(crate) const VIEWER_MARGIN: f32 = VIEWER_INSET + crate::theme::BUTTON + 8.0;
 /// 底部图片信息胶囊的高度（逻辑像素）。
@@ -221,6 +220,14 @@ impl DiagramView {
     /// 当前的缩放倍数。
     pub(crate) fn scale(&self) -> f32 {
         self.zoom.unwrap_or(self.fit)
+    }
+
+    /// 缩放操作和工具栏共用边界，长图允许缩到适应窗口的倍数。
+    pub(crate) fn zoom_limits(&self) -> (f32, f32) {
+        match self.content {
+            ViewerContent::Mermaid { .. } => (MIN_ZOOM, MAX_ZOOM),
+            ViewerContent::Image(_) => (IMAGE_MIN_ZOOM.min(self.fit), IMAGE_MAX_ZOOM),
+        }
     }
 
     /// 返回 `(x, y)`（窗口坐标）处的工具栏按钮。
@@ -572,10 +579,7 @@ impl App {
         let Some(view) = self.preview.markdown.diagram.as_mut() else {
             return;
         };
-        let (min_zoom, max_zoom) = match view.content {
-            ViewerContent::Mermaid { .. } => (MIN_ZOOM, MAX_ZOOM),
-            ViewerContent::Image(_) => (IMAGE_MIN_ZOOM.min(view.fit), IMAGE_MAX_ZOOM),
-        };
+        let (min_zoom, max_zoom) = view.zoom_limits();
         let from = view.scale();
         let to = (from * factor).clamp(min_zoom, max_zoom);
         let stage = match &view.content {

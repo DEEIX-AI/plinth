@@ -6,10 +6,8 @@ use crate::app::App;
 use crate::app::Hover;
 use crate::app::preview::markdown::toolbar::Tool;
 use crate::icons;
-use crate::theme::RADIUS_POPUP;
+use crate::theme::{BUTTON, RADIUS_POPUP};
 
-/// 按钮的边长（逻辑像素）。
-const BUTTON: f32 = 28.0;
 /// 按钮之间、按钮与卡片边缘的距离（逻辑像素）。
 const GAP: f32 = 4.0;
 /// 按钮组之间分隔线所占的宽度（逻辑像素）。
@@ -95,7 +93,7 @@ pub(in crate::view) fn draw_strip(
     hovered: Option<Tool>,
     mut register: impl FnMut(Rect, Tool),
 ) {
-    crate::view::draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
+    crate::view::draw_text_toolbar(frame, p, card, RADIUS_POPUP);
     let mut x = card.x + GAP;
     for tool in Tool::ALL {
         if tool.starts_group() {
@@ -106,17 +104,8 @@ pub(in crate::view) fn draw_strip(
         let button = Rect::new(x, card.y + GAP, BUTTON, BUTTON);
         let hovered = hovered == Some(tool);
         let on = active.contains(&tool);
-        // 选区已有的格式：按钮铺强调色的淡底，图标用强调色。
-        if on {
-            frame.rect_clipped(button, p.accent.alpha(p.accent.a * 0.14), 6.0, card);
-        } else if hovered {
-            frame.rect_clipped(button, p.hover_fill(), 6.0, card);
-        }
-        let color = match (on, hovered) {
-            (true, _) => p.accent,
-            (false, true) => p.text,
-            (false, false) => p.text_muted,
-        };
+        crate::view::draw_toolbar_button(frame, p, button, card, hovered, on);
+        let color = if on { p.accent } else { p.text_muted };
         let center = (button.x + BUTTON / 2.0, button.y + BUTTON / 2.0);
         icons::with_emphasized(on, || {
             icons::writing(frame, center, tool.glyph(), color, card);

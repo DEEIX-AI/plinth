@@ -600,10 +600,21 @@ pub(in crate::view) fn draw_search_options(
     toggles: [(Rect, bool, bool); 3],
     clip: Rect,
 ) {
-    let p = &app.palette;
+    for (rect, on, hovered) in toggles {
+        draw_toggle(frame, &app.palette, rect, clip, hovered, on);
+    }
+    draw_search_option_icons(app, frame, toggles.map(|(r, on, _)| (r, on)), clip);
+}
 
-    for (i, (rect, on, hovered)) in toggles.into_iter().enumerate() {
-        draw_toggle(frame, p, rect, clip, hovered, on);
+/// 查找条与搜索面板的底色不同，图标和选中状态共用。
+pub(in crate::view) fn draw_search_option_icons(
+    app: &App,
+    frame: &mut Frame<'_>,
+    toggles: [(Rect, bool); 3],
+    clip: Rect,
+) {
+    let p = &app.palette;
+    for (i, (rect, on)) in toggles.into_iter().enumerate() {
         let color = if on { p.accent } else { p.text_muted };
         let (cx, cy) = center(rect);
 

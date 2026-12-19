@@ -14,18 +14,18 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 use crate::app::App;
 use crate::app::preview::images::Raster;
 use crate::app::preview::markdown::{
-    DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
-    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_GAP,
-    VIEWER_INSET, VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture,
-    build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll, thumb_max_scroll,
+    DiagramLaid, DiagramTool, DiagramView, FOOTER_H, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_INSET,
+    VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
+    image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 use crate::icons;
-use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
+use crate::theme::{BUTTON, Palette, RADIUS_ROW, VIEWER_GAP};
 use crate::view::editor::Placed;
+use crate::view::preview::{draw_zoom_group, zoom_group_rect};
+use crate::view::{center, draw_toolbar_button};
 use plinth_typeset::{Colors, Cx, Env, Item, Memo};
 
-/// 图片底部信息条的内边距。
-const PAD: f32 = 4.0;
 /// 适应查看区域的倍数上限（Mermaid）。
 ///
 /// 取自调参：只有几个节点的小图放大到 2 倍时字号约 28 逻辑像素，继续放大只增加视线移动的
@@ -250,36 +250,37 @@ fn draw_image_footer(
     let max_text_w = (area.w - 160.0).max(60.0);
     let label = crate::view::ellipsize(frame, &label, size, max_text_w);
     let text_w = frame.measure(FontKind::Ui, size, &label);
-    let arrow_w = if multi { 26.0 } else { 0.0 };
+    let arrow_w = if multi { BUTTON } else { 0.0 };
     let text_pad = 10.0;
-    let inner_w = text_w + text_pad * 2.0 + if multi { arrow_w * 2.0 } else { 0.0 };
-    let bar_h = 30.0;
-    let bar_w = inner_w + PAD * 2.0;
+    let bar_w = text_w + (text_pad + arrow_w) * 2.0;
     let strip_h = if multi { THUMB_STRIP_H } else { 0.0 };
     let bar = Rect::new(
         (area.x + (area.w - bar_w) / 2.0).round(),
-        (area.bottom() - strip_h - VIEWER_INSET - bar_h).round(),
+        (area.bottom() - strip_h - VIEWER_INSET - FOOTER_H).round(),
         bar_w,
-        bar_h,
+        FOOTER_H,
     );
     if let ViewerContent::Image(img) = &mut view.content {
         img.footer_rect = bar;
     }
-    crate::view::preview::draw_floating_bar(frame, p, bar, area);
-
-    let mut x = bar.x + PAD;
+    frame.rect_clipped(bar, p.toolbar_bg(false), RADIUS_ROW, area);
     if multi {
-        let prev = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
-        if view.hover == Some(DiagramTool::Prev) {
-            frame.rect_clipped(prev, p.hover_fill(), RADIUS_POPUP - PAD, area);
+        for (tool, x, direction) in [
+            (DiagramTool::Prev, bar.x, icons::Direction::Left),
+            (
+                DiagramTool::Next,
+                bar.right() - BUTTON,
+                icons::Direction::Right,
+            ),
+        ] {
+            let rect = Rect::new(x, bar.y, BUTTON, bar.h);
+            draw_toolbar_button(frame, p, rect, area, view.hover == Some(tool), false);
+            icons::chevron(frame, center(rect), 8.0, direction, p.text_muted, area);
+            view.buttons.push((rect, tool));
         }
-        let c = (prev.x + prev.w / 2.0, prev.y + prev.h / 2.0);
-        icons::chevron(frame, c, 8.0, icons::Direction::Left, p.text_muted, area);
-        view.buttons.push((prev, DiagramTool::Prev));
-        x += arrow_w;
     }
 
-    let text_box = Rect::new(x + text_pad, bar.y, text_w, bar.h);
+    let text_box = Rect::new(bar.x + arrow_w + text_pad, bar.y, text_w, bar.h);
     let baseline = crate::view::ui_baseline(app, text_box, size);
     frame.text(
         FontKind::Ui,
@@ -290,17 +291,6 @@ fn draw_image_footer(
         p.text,
         area,
     );
-    x += text_w + text_pad * 2.0;
-
-    if multi {
-        let next = Rect::new(x, bar.y + PAD, arrow_w, bar_h - PAD * 2.0);
-        if view.hover == Some(DiagramTool::Next) {
-            frame.rect_clipped(next, p.hover_fill(), RADIUS_POPUP - PAD, area);
-        }
-        let c = (next.x + next.w / 2.0, next.y + next.h / 2.0);
-        icons::chevron(frame, c, 8.0, icons::Direction::Right, p.text_muted, area);
-        view.buttons.push((next, DiagramTool::Next));
-    }
 }
 
 /// 在多图灯箱底部绘制横向缩略图条，并返回视口及邻近范围内需要后台生成缩略图的列表。
@@ -637,69 +627,29 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
 /// 绘制右上角的工具栏：缩小、当前倍数（点击后恢复适应倍数）、放大、关闭；按钮位置记入
 /// `view.buttons`。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView, area: Rect) {
-    // 缩放共用一块底色。关闭单独放在右侧，百分比随界面字号留足宽度，变焦时按钮不移动。
-    let size = app.fonts.ui_small;
-    let percent_w = (frame.measure(FontKind::Ui, size, "800%") + 12.0)
-        .ceil()
-        .max(44.0);
-    let y = (area.y + VIEWER_INSET).round();
     let close = Rect::new(
         (area.right() - VIEWER_INSET - BUTTON).round(),
-        y,
+        (area.y + VIEWER_INSET).round(),
         BUTTON,
         BUTTON,
     );
-    let width = BUTTON * 2.0 + percent_w;
-    let group = Rect::new(close.x - VIEWER_GAP - width, y, width, BUTTON);
-    let bg = super::overlay_button_bg(p, false);
-    frame.rect_clipped(group, bg, RADIUS_ROW, area);
-    frame.rect_clipped(close, bg, RADIUS_ROW, area);
-
+    let group = zoom_group_rect(frame, app.fonts.ui_small, close.x - VIEWER_GAP, close.y);
+    let tools = [DiagramTool::ZoomOut, DiagramTool::Fit, DiagramTool::ZoomIn];
+    let buttons = draw_zoom_group(
+        app,
+        frame,
+        group,
+        area,
+        view.scale(),
+        view.zoom_limits(),
+        tools.map(|tool| view.hover == Some(tool)),
+    );
+    let hovered = view.hover == Some(DiagramTool::Close);
+    frame.rect_clipped(close, p.toolbar_bg(hovered), RADIUS_ROW, area);
+    icons::close(frame, center(close), 9.0, p.text_muted, area);
     view.buttons.clear();
-    for (tool, r) in [
-        (DiagramTool::ZoomOut, Rect::new(group.x, y, BUTTON, BUTTON)),
-        (
-            DiagramTool::Fit,
-            Rect::new(group.x + BUTTON, y, percent_w, BUTTON),
-        ),
-        (
-            DiagramTool::ZoomIn,
-            Rect::new(group.right() - BUTTON, y, BUTTON, BUTTON),
-        ),
-        (DiagramTool::Close, close),
-    ] {
-        if view.hover == Some(tool) {
-            frame.rect_clipped(r, super::overlay_button_bg(p, true), RADIUS_ROW, area);
-        }
-        let center = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let color = p.text_muted;
-        match tool {
-            DiagramTool::ZoomOut => icons::minus(frame, center, 10.0, color, area),
-            DiagramTool::ZoomIn => icons::plus(frame, center, 10.0, color, area),
-            DiagramTool::Close => icons::close(frame, center, 9.0, color, area),
-            DiagramTool::Fit => {
-                let percent = view.scale() * 100.0;
-                let label = if percent < 0.5 {
-                    "<1%".to_owned()
-                } else {
-                    format!("{percent:.0}%")
-                };
-                let tw = frame.measure(FontKind::Ui, size, &label);
-                let baseline = crate::view::ui_baseline(app, r, size);
-                frame.text(
-                    FontKind::Ui,
-                    size,
-                    (center.0 - tw / 2.0).round(),
-                    baseline,
-                    &label,
-                    p.text,
-                    area,
-                );
-            }
-            DiagramTool::Prev | DiagramTool::Next | DiagramTool::Thumb(_) => {}
-        }
-        view.buttons.push((r, tool));
-    }
+    view.buttons.extend(buttons.into_iter().zip(tools));
+    view.buttons.push((close, DiagramTool::Close));
 }
 
 pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<'_>, area: Rect) {

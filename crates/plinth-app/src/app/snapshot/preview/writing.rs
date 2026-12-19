@@ -556,6 +556,15 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         ViewerContent::Image(img) => assert_eq!(img.index, 0),
         ViewerContent::Mermaid { .. } => panic!("预期仍在灯箱"),
     }
+    // 点击信息条两侧靠近上沿的位置也能切图，不能穿透遮罩关闭灯箱。
+    for (tool, index) in [(DiagramTool::Next, 1), (DiagramTool::Prev, 0)] {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let r = view.buttons.iter().find(|(_, t)| *t == tool).unwrap().0;
+        super::click(&mut app, (center(r).0, r.y + 1.0));
+        paint(&mut app);
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        assert!(matches!(&view.content, ViewerContent::Image(img) if img.index == index));
+    }
     let area_view = app.preview.markdown.diagram.as_ref().unwrap().area;
     let backdrop = (
         area_view.x + 8.0,

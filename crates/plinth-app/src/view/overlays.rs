@@ -51,9 +51,9 @@ fn draw_search_bar(
     let hovered = |button| app.shell_hovered(parts.rect(button), bar);
     let expanded = parts.replace_field.w > 0.0;
     let can_replace = app.can_replace();
-    draw_card(frame, p, bar, RADIUS_BAR, p.popup_bg);
+    draw_text_toolbar(frame, p, bar, RADIUS_BAR);
 
-    draw_button(
+    draw_toolbar_button(
         frame,
         p,
         parts.expand,
@@ -143,16 +143,19 @@ fn draw_search_bar(
             hovered(SearchButton::Regex),
         ),
     ];
-    fields::draw_search_options(app, frame, toggles, bar);
+    for (rect, on, hot) in toggles {
+        draw_toolbar_button(frame, p, rect, bar, hot, on);
+    }
+    fields::draw_search_option_icons(app, frame, toggles.map(|(r, on, _)| (r, on)), bar);
 
-    frame.rect(parts.divider, p.popup_border);
+    frame.rect(parts.divider, p.separator);
 
     // 没有结果时，上一个、下一个、替换按钮都置灰，悬停也不响应。
     let can_step = matches > 0;
     let step = if can_step { p.text_muted } else { p.text_dim };
     for button in [SearchButton::Prev, SearchButton::Next] {
         let rect = parts.rect(button);
-        draw_button(frame, p, rect, bar, can_step && hovered(button), false);
+        draw_toolbar_button(frame, p, rect, bar, can_step && hovered(button), false);
     }
     // 「只显示匹配的行」开关：开启时与三个选项开关一样铺强调色底色。差异标签里用不了（两侧
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
@@ -160,7 +163,7 @@ fn draw_search_bar(
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
         && !app.markdown_focused()
         && !app.markdown_live();
-    draw_toggle(
+    draw_toolbar_button(
         frame,
         p,
         parts.filter,
@@ -176,14 +179,15 @@ fn draw_search_bar(
     icons::with_emphasized(on, || {
         icons::filter(frame, center(parts.filter), filter_color, bar);
     });
-    draw_cpui_close_button(
-        app,
+    draw_toolbar_button(
         frame,
+        p,
         parts.close,
-        7.0,
         bar,
-        app.shell_ui_input_in(bar),
+        hovered(SearchButton::Close),
+        false,
     );
+    icons::close(frame, center(parts.close), 7.0, p.text_muted, bar);
     icons::chevron(frame, center(parts.prev), 8.0, Direction::Up, step, bar);
     icons::chevron(frame, center(parts.next), 8.0, Direction::Down, step, bar);
 
@@ -197,7 +201,7 @@ fn draw_search_bar(
         parts.close.right() - field.x,
         1.0,
     );
-    frame.rect(line, p.popup_border);
+    frame.rect(line, p.separator);
 
     let focused = app.focus == Focus::Replace;
     let area = parts.replace_field;
@@ -208,7 +212,7 @@ fn draw_search_bar(
     // 「替换」「全部替换」是图标按钮，位于「下一个」「关闭」的正下方；没有结果时置灰。
     for button in [SearchButton::ReplaceOne, SearchButton::ReplaceAll] {
         let rect = parts.rect(button);
-        draw_button(frame, p, rect, bar, can_step && hovered(button), false);
+        draw_toolbar_button(frame, p, rect, bar, can_step && hovered(button), false);
 
         if button == SearchButton::ReplaceOne {
             icons::replace_one(frame, center(rect), step, bar);

@@ -315,7 +315,7 @@ fn draw_icon_button(
     area: Rect,
     draw_icon: impl FnOnce(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
-    let bg = super::overlay_button_bg(p, active).alpha(0.96);
+    let bg = p.toolbar_bg(active).alpha(0.96);
     frame.rect_clipped(rect, bg, crate::theme::RADIUS_ROW, area);
     let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     draw_icon(frame, center, p.text_muted, area);

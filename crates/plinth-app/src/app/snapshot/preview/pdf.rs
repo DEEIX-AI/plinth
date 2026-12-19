@@ -136,5 +136,26 @@ fn pdf_tools_are_clickable_only_after_fading_in() {
     paint(&mut app);
     click(&mut app, pt);
     assert!(app.preview.pdf.zoom > zoom);
+
+    // 百分比变化不应挪动按钮，独立的缩略图开关与还原按钮各自可点。
+    paint(&mut app);
+    let button = |tool| {
+        app.hits
+            .pdf_tools
+            .iter()
+            .find(|(_, t)| *t == tool)
+            .unwrap()
+            .0
+    };
+    assert_eq!(button(PdfTool::ZoomIn), plus);
+    let reset = button(PdfTool::ZoomReset);
+    let strip = button(PdfTool::Thumbnails);
+    assert!(strip.right() < button(PdfTool::ZoomOut).x);
+    click(&mut app, (reset.x + reset.w / 2.0, reset.y + reset.h / 2.0));
+    assert_eq!(app.preview.pdf.zoom, zoom);
+    paint(&mut app);
+    let hidden = app.state.pdf_thumbnails_hidden;
+    click(&mut app, (strip.x + strip.w / 2.0, strip.y + strip.h / 2.0));
+    assert_ne!(app.state.pdf_thumbnails_hidden, hidden);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -64,10 +64,10 @@ pub(crate) use laid::{Fading, LiveLeaf, Moves};
 use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
-    DiagramLaid, DiagramTool, DiagramView, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
-    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_GAP,
-    VIEWER_INSET, VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture,
-    build_thumbnail_from_pixels, image_stage, reveal_thumb_scroll, thumb_max_scroll,
+    DiagramLaid, DiagramTool, DiagramView, FOOTER_H, ImageLightbox, MAX_ZOOM, MIN_ZOOM, THUMB_GAP,
+    THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H, ThumbState, VIEWER_INSET,
+    VIEWER_MARGIN, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
+    image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
