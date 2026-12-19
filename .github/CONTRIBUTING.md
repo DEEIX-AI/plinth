@@ -40,6 +40,8 @@ node --test release/common/*.test.mjs
 
 已安装 WebAssembly 目标时可加跑 `cargo check -p plinth-web --target wasm32-unknown-unknown --locked`。涉及启动、内存或滚动性能时加跑 `cargo xtask bench`。
 
+改动 macOS 原生接口时，核对 Apple 芯片和 Intel 两种架构。Apple 芯片 Mac 上有 Rosetta 和对应的 Rust 目标时，运行 `cargo test --locked -p plinth-app --lib --target x86_64-apple-darwin macos::`。手动 CI 在缺少 Rosetta 时会提示跳过，需另记 Intel 验证结果。
+
 <a id="pull-request-review"></a>
 
 ## 合并与清理

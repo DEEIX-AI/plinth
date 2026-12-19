@@ -251,6 +251,16 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Test Intel Mac platform bindings under Rosetta
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          if /usr/bin/arch -x86_64 /usr/bin/true; then
+            rustup target add x86_64-apple-darwin
+            cargo test --locked -p plinth-app --lib --target x86_64-apple-darwin macos::
+          else
+            echo "::warning::Rosetta unavailable. Intel Mac platform tests were skipped."
+          fi
+
       - name: Install nextest
         uses: taiki-e/install-action@nextest
 

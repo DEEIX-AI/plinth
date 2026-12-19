@@ -15,6 +15,10 @@ fn strings_and_urls_cross_over_intact() {
 
     for (path, is_dir) in [("/tmp/一个 目录", true), ("/tmp/一个 目录/文件.rs", false)] {
         let url = file_url(Path::new(path), is_dir).unwrap();
+        // 路径往返会丢掉末尾的斜杠，直接读回 BOOL 才能验证目录标记。
+        // SAFETY: `file_url` 返回的是 NSURL，hasDirectoryPath 是只读的公开属性。
+        let has_directory_path: bool = unsafe { msg_send![&*url, hasDirectoryPath] };
+        assert_eq!(has_directory_path, is_dir);
         // SAFETY: `file_url` 返回的是 NSURL。
         let back = unsafe { url_path(&url) };
         assert_eq!(back.as_deref(), Some(Path::new(path)));
