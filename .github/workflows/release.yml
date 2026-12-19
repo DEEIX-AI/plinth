@@ -21,6 +21,10 @@ on:
         description: "Approved main or release/* commit for a new release"
         type: string
         default: ""
+      draft:
+        description: "Keep the GitHub Release as an unpublished draft and skip update-channel/R2 sync"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,8 +49,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG"
-          echo "Release $RELEASE_TAG dispatched in its tag context." >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f "draft=${{ inputs.draft == true }}"
+          echo "Release $RELEASE_TAG dispatched in its tag context (draft=${{ inputs.draft == true }})." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
     name: Prepare shared inputs
@@ -158,8 +162,9 @@ jobs:
           GH_REPO: DEEIX-AI/plinth
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
-        run: node release/common/publish.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets
+        run: node release/common/publish.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets ${{ inputs.draft && '--draft' || '' }}
       - name: Sync release assets to Cloudflare R2
+        if: ${{ !inputs.draft }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "664554cbfd3ee14f04d0628163c80883"
