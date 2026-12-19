@@ -360,6 +360,11 @@ impl Laid {
         Some((block, s))
     }
 
+    /// 上一次绘制时内容区的左边缘（窗口坐标，逻辑像素）。
+    pub fn left(&self) -> f32 {
+        self.left
+    }
+
     fn hit(&self, area_y: f32, scroll: f32, x: f32, y: f32) -> Option<Hit> {
         let origin = area_y + self.pad - scroll;
         let (x, y) = (x - self.left, y - origin);

@@ -163,6 +163,11 @@ impl App {
             self.start_live_editing();
             return;
         };
+        let source = if count == 1 && !tail && clicked_cell.is_none() {
+            self.snap_trailing_inline_click(x, source)
+        } else {
+            source
+        };
         let slop = self.repeat_slop();
         let source = if let Some(doc) = self.editor.active() {
             let max_bytes = doc.text().rope().map_or(0, ropey::Rope::len_bytes);
@@ -435,6 +440,36 @@ impl App {
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。
+    fn snap_trailing_inline_click(&self, x: f32, source: usize) -> usize {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            return source;
+        };
+        let Some((caret_x, _, _)) = laid.caret_point(source) else {
+            return source;
+        };
+        let click_x = x - laid.left();
+        if click_x <= caret_x + 4.0 {
+            return source;
+        }
+        let Some(doc) = self.editor.active() else {
+            return source;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return source;
+        };
+        let source = source.min(rope.len_bytes());
+        let line = rope.byte_to_line(source);
+        let line_start = rope.line_to_byte(line);
+        let line_str = plinth_richtext::line_text(rope, line);
+        let rel = (source - line_start).min(line_str.len());
+        plinth_richtext::seamless::trailing_closing_syntax_end(
+            &line_str,
+            rel,
+            self.markdown_parse_options(),
+        )
+        .map_or(source, |end| line_start + end)
+    }
+
     fn live_click_source(&self, x: f32, y: f32) -> Option<usize> {
         let body_start = self.property_body_start().and_then(|at| {
             let rope = self.editor.active()?.text().rope()?;

@@ -619,13 +619,25 @@ pub fn plan_enter(
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
-    let (from, to) = (rope.char_to_byte(from), rope.char_to_byte(to));
-    let from_line = rope.byte_to_line(from);
+    let (mut from, mut to) = (rope.char_to_byte(from), rope.char_to_byte(to));
+    let mut from_line = rope.byte_to_line(from);
     let to_line = rope.byte_to_line(to);
     let start = rope.line_to_byte(from_line);
-    let before = rope.byte_slice(start..from).to_string();
+    let mut before = rope.byte_slice(start..from).to_string();
     let rest = line_text(rope, to_line);
-    let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
+    let rel = (to - rope.line_to_byte(to_line)).min(rest.len());
+    let mut after = rest[rel..].to_owned();
+    if !shift && selection.is_empty() && op_range.is_empty() && !after.is_empty() {
+        let opts = leaf.map(|l| l.parse_options).unwrap_or_default();
+        if let Some(end) = crate::seamless::trailing_closing_syntax_end(&rest, rel, opts) {
+            let new_byte = rope.line_to_byte(to_line) + end;
+            from = new_byte;
+            to = new_byte;
+            from_line = to_line;
+            before = rest.clone();
+            after.clear();
+        }
+    }
 
     let (edit, trailing) = if shift {
         (enter::hard_break(&before), "")

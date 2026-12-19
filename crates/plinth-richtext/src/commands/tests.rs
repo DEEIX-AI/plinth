@@ -417,3 +417,39 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
         }
     }
 }
+
+#[test]
+fn enter_before_trailing_closing_inline_syntax_keeps_delimiters_on_original_line() {
+    let cases = [
+        (
+            "  - `信息/待处理/`：`status: Todo|`",
+            "  - `信息/待处理/`：`status: Todo`\n  - ",
+        ),
+        ("**加粗|**", "**加粗**\n\n"),
+        ("[说明|](a.md)", "[说明](a.md)\n\n"),
+        (
+            "  - `信息/待处理/`：`status: |Todo`",
+            "  - `信息/待处理/`：`status: \n  - Todo`",
+        ),
+    ];
+    for (with_caret, expected) in cases {
+        let caret_byte = with_caret.find('|').unwrap();
+        let src = with_caret.replace('|', "");
+        let rope = Rope::from_str(&src);
+        let caret = rope.byte_to_char(caret_byte);
+        let parsed = markdown::parse(&src);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(caret_byte);
+        let plan = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret),
+            None,
+            false,
+            LineEnding::Lf,
+        )
+        .expect("plan_enter");
+        let tx = plan.into_transaction(&rope, Selection::point(caret), LineEnding::Lf);
+        let got = apply_tx(&rope, &tx);
+        assert_eq!(got, expected, "input: {with_caret:?}");
+    }
+}

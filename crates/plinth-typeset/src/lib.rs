@@ -1110,7 +1110,7 @@ impl Cx<'_, '_> {
                     let blank_row_h =
                         blank_row_height_with(base, self.line_height, self.paragraph_gap);
                     let blank_h = f32::from(item.blank_lines_before) * blank_row_h;
-                    let pad_y = (list_gap_px * 0.5).round();
+                    let pad_y = list_gap_px;
                     out.list_blanks.push((top + pad_y, blank_h, content_x));
                     top += blank_h + pad_y * 2.0;
                 } else {
