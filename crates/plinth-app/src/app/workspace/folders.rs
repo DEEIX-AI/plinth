@@ -93,6 +93,7 @@ impl App {
     }
 
     /// 返回 `path` 实际所属的工作区目录（打开的目录或附加的目录）；不在任何已打开目录中时返回 `None`。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn workspace_folder_of(&self, path: &Path) -> Option<PathBuf> {
         let workspace = self.editor.workspace.as_ref()?;
         workspace
