@@ -38,6 +38,7 @@ pub struct Modules {
     pub(crate) theme_colorways: [Option<themes::ColorwayStrip>; 2],
     pub theme_rhythms: bool,
     pub icon_packs: bool,
+    pub update_channels: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -118,6 +119,13 @@ impl SettingsPage {
     /// 控件、搜索结果与键盘导航共用实际可见分组。
     pub fn visible_sections(self, modules: Modules) -> Vec<Section> {
         let mut sections = self.sections();
+        if self == Self::General && !modules.update_channels {
+            for section in &mut sections {
+                section
+                    .items
+                    .retain(|&setting| setting != Setting::UpdateChannel);
+            }
+        }
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
                 if modules.icon_packs {
@@ -781,5 +789,33 @@ mod tests {
             cfg!(not(target_arch = "wasm32"))
         );
         assert!(!other_items.contains(&Setting::FileIcons));
+    }
+
+    #[test]
+    fn update_channel_setting_is_hidden_in_single_channel_builds() {
+        let mut modules = Modules {
+            terminal: false,
+            theme_tools: false,
+            theme_colorways: [None, None],
+            theme_rhythms: false,
+            icon_packs: false,
+            update_channels: false,
+        };
+        let hidden: Vec<Setting> = SettingsPage::General
+            .visible_sections(modules)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert!(!hidden.contains(&Setting::UpdateChannel));
+        assert!(!Setting::all(modules).contains(&Setting::UpdateChannel));
+
+        modules.update_channels = true;
+        let shown: Vec<Setting> = SettingsPage::General
+            .visible_sections(modules)
+            .into_iter()
+            .flat_map(|s| s.items)
+            .collect();
+        assert!(shown.contains(&Setting::UpdateChannel));
+        assert!(Setting::all(modules).contains(&Setting::UpdateChannel));
     }
 }

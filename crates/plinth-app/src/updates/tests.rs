@@ -177,6 +177,7 @@ fn a_verified_download_replaces_the_appimage() {
         url: file_url(&new),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
+        manual_only: false,
     };
     let leftovers = || {
         std::fs::read_dir(&dir)
@@ -261,4 +262,44 @@ fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
     assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
     assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
     assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
+}
+
+#[test]
+fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
+    let make = |version: &str, manual_only| Item {
+        version: version.into(),
+        url: "https://example.com/pkg".into(),
+        length: 1,
+        signature: [0; 64],
+        manual_only,
+    };
+    let beta = make("0.1.0-beta.7", false);
+    let stable = make("0.1.0", false);
+    let legacy = make("0.0.11", true);
+
+    assert_eq!(
+        effective_delivery(Delivery::Install, Some(&legacy)),
+        Delivery::Download
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Scoop, Some(&beta)),
+        Delivery::Download
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Pacman, Some(&beta)),
+        Delivery::Download
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Scoop, Some(&stable)),
+        Delivery::Scoop
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Pacman, Some(&stable)),
+        Delivery::Pacman
+    );
+    assert_eq!(
+        effective_delivery(Delivery::Install, Some(&beta)),
+        Delivery::Install
+    );
+    assert_eq!(effective_delivery(Delivery::Scoop, None), Delivery::Scoop);
 }

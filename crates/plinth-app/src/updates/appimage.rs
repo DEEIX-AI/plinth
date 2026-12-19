@@ -47,6 +47,16 @@ pub fn prepare(
     key: &VerifyingKey,
     progress: &dyn Fn(u8),
 ) -> Result<Prepared, String> {
+    prepare_cancellable(item, appimage, key, progress, &|| true)
+}
+
+pub(super) fn prepare_cancellable(
+    item: &Item,
+    appimage: &Path,
+    key: &VerifyingKey,
+    progress: &dyn Fn(u8),
+    should_commit: &dyn Fn() -> bool,
+) -> Result<Prepared, String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = appimage.parent().ok_or("AppImage 没有所在目录")?;
     let name = appimage.file_name().ok_or("AppImage 没有文件名")?;
@@ -72,6 +82,9 @@ pub fn prepare(
         let mode = (orig & 0o777) | 0o700;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))
             .map_err(|e| e.to_string())?;
+        if !should_commit() {
+            return Err("更新通道已切换".to_owned());
+        }
         std::fs::rename(&part, appimage).map_err(|e| e.to_string())?;
         Ok(Prepared {
             path: appimage.to_owned(),

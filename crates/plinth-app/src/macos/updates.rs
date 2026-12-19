@@ -6,10 +6,11 @@
 //! 由 `found` 在状态栏上提示。
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use ed25519_dalek::VerifyingKey;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
@@ -17,6 +18,10 @@ use plinth_config::UpdateChannel;
 
 use super::files::{ns_string, rust_string};
 use crate::plinth::UpdateState;
+use crate::update_feed::{
+    LEGACY_PUBLIC_KEY, highest_appcast_version, is_core_downgrade, offer_update, public_key,
+    resolve_available_channel, signed_part,
+};
 
 /// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
 const FIRST_CHECK: f64 = 5.0;
@@ -39,26 +44,31 @@ struct Updater {
     beta_feeds: Vec<String>,
     /// 当前选择的发布通道。
     channel: UpdateChannel,
+    /// `Info.plist` 中 `SUPublicEDKey` 解析出的公钥。
+    bundle_key: Option<VerifyingKey>,
     /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
     /// 正在同时请求各通道。
     racing: bool,
-    /// 发起本轮并发请求时所使用的发布通道（用于在切换通道时丢弃过期结果）。
+    /// 发起本轮并发请求时所使用的解析后发布通道（用于在切换通道时丢弃过期结果）。
     racing_channel: Option<UpdateChannel>,
     /// 比完以后由用户发起检查（显示更新窗口）；否则在后台检查。
     user: bool,
 }
 
 impl Updater {
-    fn active_feeds(&self) -> &[String] {
-        let (primary, fallback) = match self.channel {
-            UpdateChannel::Stable => (&self.stable_feeds, &self.beta_feeds),
-            UpdateChannel::Beta => (&self.beta_feeds, &self.stable_feeds),
-        };
-        if primary.is_empty() {
-            fallback
-        } else {
-            primary
+    fn resolved_channel(&self) -> Option<UpdateChannel> {
+        resolve_available_channel(
+            self.channel,
+            !self.stable_feeds.is_empty(),
+            !self.beta_feeds.is_empty(),
+        )
+    }
+
+    fn feeds_for(&self, channel: UpdateChannel) -> &[String] {
+        match channel {
+            UpdateChannel::Stable => &self.stable_feeds,
+            UpdateChannel::Beta => &self.beta_feeds,
         }
     }
 }
@@ -71,6 +81,8 @@ struct Hooks {
     state: Box<dyn Fn(UpdateState)>,
     /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
     tick: Box<dyn Fn()>,
+    /// 需要引导用户从发布页手动覆盖安装（例如跨核心版本退回或旧密钥清单）。
+    manual: Box<dyn Fn(String)>,
 }
 
 thread_local! {
@@ -105,13 +117,13 @@ fn active_channel() -> UpdateChannel {
 /// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
 pub fn set_channel(channel: UpdateChannel) {
     PENDING_CHANNEL.set(Some(channel));
-    store_active_channel(channel);
     enum Effect {
         Idle,
         Unchanged,
     }
     let effect = UPDATER.with_borrow_mut(|updater| {
         let Some(updater) = updater.as_mut() else {
+            store_active_channel(channel);
             return Effect::Unchanged;
         };
         if updater.channel == channel {
@@ -119,6 +131,9 @@ pub fn set_channel(channel: UpdateChannel) {
         }
         updater.channel = channel;
         updater.feed = None;
+        if let Some(resolved) = updater.resolved_channel() {
+            store_active_channel(resolved);
+        }
         if updater.racing {
             Effect::Unchanged
         } else {
@@ -131,6 +146,15 @@ pub fn set_channel(channel: UpdateChannel) {
     }
 }
 
+/// 当前构建是否同时包含稳定版与测试版两个更新源。
+pub fn has_both_channels() -> bool {
+    UPDATER.with_borrow(|updater| {
+        updater
+            .as_ref()
+            .is_some_and(|u| !u.stable_feeds.is_empty() && !u.beta_feeds.is_empty())
+    })
+}
+
 /// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
 ///
 /// 只能在主线程、事件循环开始以后调用。
@@ -138,6 +162,7 @@ pub fn start(
     found: impl Fn(Option<String>) + 'static,
     state: impl Fn(UpdateState) + 'static,
     tick: impl Fn() + 'static,
+    manual: impl Fn(String) + 'static,
 ) -> bool {
     if available() {
         return true;
@@ -147,6 +172,7 @@ pub fn start(
     if stable_feeds.is_empty() && beta_feeds.is_empty() {
         return false;
     }
+    let bundle_key = plist_string("SUPublicEDKey").and_then(|s| public_key(&s));
     if !load_framework() {
         return false;
     }
@@ -196,17 +222,22 @@ pub fn start(
         found: Box::new(found),
         state: Box::new(state),
         tick: Box::new(tick),
+        manual: Box::new(manual),
     }));
     let channel = PENDING_CHANNEL
         .get()
         .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
-    store_active_channel(channel);
+    let resolved =
+        resolve_available_channel(channel, !stable_feeds.is_empty(), !beta_feeds.is_empty())
+            .unwrap_or(channel);
+    store_active_channel(resolved);
     UPDATER.set(Some(Updater {
         controller,
         delegate,
         stable_feeds,
         beta_feeds,
         channel,
+        bundle_key,
         feed: None,
         racing: false,
         racing_channel: None,
@@ -221,7 +252,7 @@ pub fn available() -> bool {
     UPDATER.with_borrow(Option::is_some)
 }
 
-/// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle。
+/// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle 或手动退回引导。
 ///
 /// `user` 为真时是用户要求的（菜单、状态栏的提示）：Sparkle 显示更新窗口，没有新版本、出错也
 /// 告诉用户；否则在后台检查，找到新版本时由 `found` 提示。正在比的时候再要求，比完一并处理。
@@ -232,22 +263,82 @@ pub fn check(user: bool) {
         if updater.racing {
             return None;
         }
+        let resolved = updater.resolved_channel()?;
+        let feeds = updater.feeds_for(resolved).to_vec();
+        if feeds.is_empty() {
+            return None;
+        }
         updater.racing = true;
-        updater.racing_channel = Some(updater.channel);
+        updater.racing_channel = Some(resolved);
+        store_active_channel(resolved);
         let delegate = Retained::as_ptr(&updater.delegate) as usize;
-        Some((updater.active_feeds().to_vec(), delegate))
+        Some((feeds, resolved, updater.bundle_key, delegate))
     });
-    if let Some((feeds, delegate)) = start {
+    if let Some((feeds, channel, bundle_key, delegate)) = start {
         report(UpdateState::Checking);
-        race(feeds, delegate);
+        race(feeds, channel, bundle_key, delegate);
     }
 }
 
-/// 并发请求 `feeds`，第一个成功返回 appcast 的通道送回主线程（`plinthRaced:`）；都失败时送回
-/// `nil`。
+enum RaceOutcome {
+    SparkleFeed(String),
+    ManualRollback(String),
+    UpToDate,
+    Failed,
+}
+
+static RACE_SEQ: AtomicU64 = AtomicU64::new(1);
+static RACE_RESULTS: Mutex<Vec<(u64, RaceOutcome)>> = Mutex::new(Vec::new());
+
+fn classify_appcast_response(
+    bytes: &[u8],
+    feed: &str,
+    channel: UpdateChannel,
+    bundle_key: Option<VerifyingKey>,
+) -> Option<RaceOutcome> {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let Some(key) = bundle_key else {
+        return Some(RaceOutcome::SparkleFeed(feed.to_owned()));
+    };
+    if let Some(signed) = signed_part(bytes, &key)
+        && let Ok(xml) = std::str::from_utf8(signed)
+    {
+        if let Some(ver) = highest_appcast_version(xml, "macos", arch)
+            && offer_update(&ver, plinth_version::VERSION, channel)
+            && is_core_downgrade(&ver, plinth_version::VERSION)
+        {
+            return Some(RaceOutcome::ManualRollback(ver));
+        }
+        return Some(RaceOutcome::SparkleFeed(feed.to_owned()));
+    }
+    if channel == UpdateChannel::Stable
+        && let Some(legacy_key) = public_key(LEGACY_PUBLIC_KEY).filter(|k| *k != key)
+        && let Some(signed) = signed_part(bytes, &legacy_key)
+        && let Ok(xml) = std::str::from_utf8(signed)
+    {
+        if let Some(ver) = highest_appcast_version(xml, "macos", arch)
+            && offer_update(&ver, plinth_version::VERSION, UpdateChannel::Stable)
+        {
+            return Some(RaceOutcome::ManualRollback(ver));
+        }
+        return Some(RaceOutcome::UpToDate);
+    }
+    None
+}
+
+/// 并发请求 `feeds`，第一个验证通过的回应送回主线程（`plinthRaced:`）；都失败时送回失败结果。
 ///
 /// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
-fn race(feeds: Vec<String>, delegate: usize) {
+fn race(
+    feeds: Vec<String>,
+    channel: UpdateChannel,
+    bundle_key: Option<VerifyingKey>,
+    delegate: usize,
+) {
     /// 还没返回的请求数，以及是否已经有通道胜出。
     struct Race {
         left: usize,
@@ -259,12 +350,12 @@ fn race(feeds: Vec<String>, delegate: usize) {
     }));
     // SAFETY: `NSURLSession`、`NSURL`、`NSURLRequest` 是公开 API，可在任意线程使用。请求和任务
     // 由会话持有到完成。完成回调在会话的后台队列上执行：只读 `data`、`response`、`error`（回调
-    // 期间有效），再用 `performSelectorOnMainThread:` 把结果交给主线程；送回的 NSString 由该方法
+    // 期间有效），再用 `performSelectorOnMainThread:` 把结果令牌交给主线程；送回的 NSString 由该方法
     // 持有到送达。
     unsafe {
         let session: *mut AnyObject = msg_send![class!(NSURLSession), sharedSession];
         let Some(session) = session.as_ref() else {
-            return finish(delegate, None);
+            return finish(delegate, RaceOutcome::Failed);
         };
         for feed in feeds {
             let url = ns_string(&feed)
@@ -284,8 +375,14 @@ fn race(feeds: Vec<String>, delegate: usize) {
             let state = Arc::clone(&state);
             let handler = RcBlock::new(
                 move |data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject| {
-                    let ok = error.is_null() && is_appcast(data, response);
-                    settle(&state, delegate, ok.then_some(feed.as_str()));
+                    let outcome = error
+                        .is_null()
+                        .then(|| appcast_bytes(data, response))
+                        .flatten()
+                        .and_then(|bytes| {
+                            classify_appcast_response(bytes, &feed, channel, bundle_key)
+                        });
+                    settle(&state, delegate, outcome);
                 },
             );
             let task: *mut AnyObject =
@@ -297,7 +394,7 @@ fn race(feeds: Vec<String>, delegate: usize) {
     }
 
     /// 记下一个请求的结果；第一个成功的、或者全部失败时，把结果送回主线程。
-    fn settle(state: &Mutex<Race>, delegate: usize, feed: Option<&str>) {
+    fn settle(state: &Mutex<Race>, delegate: usize, outcome: Option<RaceOutcome>) {
         let Ok(mut race) = state.lock() else {
             return;
         };
@@ -305,43 +402,45 @@ fn race(feeds: Vec<String>, delegate: usize) {
         if race.won {
             return;
         }
-        if feed.is_some() {
+        if let Some(outcome) = outcome {
             race.won = true;
             drop(race);
-            finish(delegate, feed);
+            finish(delegate, outcome);
         } else if race.left == 0 {
             race.won = true;
             drop(race);
-            finish(delegate, None);
+            finish(delegate, RaceOutcome::Failed);
         }
     }
 
-    /// 把比出来的通道（或 `nil`）送回主线程上的委托。
-    fn finish(delegate: usize, feed: Option<&str>) {
-        let feed = feed.and_then(ns_string);
-        let feed: *const AnyObject = feed.as_deref().map_or(std::ptr::null(), |f| f as *const _);
+    /// 把结果登记并把令牌送回主线程上的委托。
+    fn finish(delegate: usize, outcome: RaceOutcome) {
+        let id = RACE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        if let Ok(mut results) = RACE_RESULTS.lock() {
+            results.push((id, outcome));
+        }
+        let token = ns_string(&id.to_string());
+        let token: *const AnyObject = token.as_deref().map_or(std::ptr::null(), |f| f as *const _);
         // SAFETY: `delegate` 是委托对象的地址，委托活到进程结束；`performSelectorOnMainThread:`
-        // 可在任意线程调用，会持有 `feed` 直到在主线程上送达。
+        // 可在任意线程调用，会持有 `token` 直到在主线程上送达。
         unsafe {
             let delegate = delegate as *mut AnyObject;
             let () = msg_send![
                 delegate,
                 performSelectorOnMainThread: sel!(plinthRaced:),
-                withObject: feed,
+                withObject: token,
                 waitUntilDone: Bool::NO
             ];
         }
     }
 }
 
-/// 一个通道的回应是否是完整的 appcast。
-///
-/// HTTP 状态为 200（不是 HTTP 时不看状态），内容里有 `<rss`；签名由 Sparkle 校验。
+/// 若回应是 HTTP 200（或非 HTTP）且包含 `<rss`，返回原始字节切片。
 ///
 /// # Safety
 ///
 /// `data`、`response` 为空或指向回调期间有效的 `NSData`、`NSURLResponse`。
-unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
+unsafe fn appcast_bytes<'a>(data: *mut AnyObject, response: *mut AnyObject) -> Option<&'a [u8]> {
     // SAFETY: 由调用方保证两个指针为空或有效；`bytes` 指向 `length` 个字节，在 `data` 释放前有效。
     unsafe {
         if let Some(response) = response.as_ref() {
@@ -349,20 +448,32 @@ unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
             if http.as_bool() {
                 let status: isize = msg_send![response, statusCode];
                 if status != 200 {
-                    return false;
+                    return None;
                 }
             }
         }
-        let Some(data) = data.as_ref() else {
-            return false;
-        };
+        let data = data.as_ref()?;
         let len: usize = msg_send![data, length];
         let bytes: *const u8 = msg_send![data, bytes];
         if bytes.is_null() {
-            return false;
+            return None;
         }
         let bytes = std::slice::from_raw_parts(bytes, len);
-        bytes.windows(4).any(|w| w == b"<rss")
+        bytes.windows(4).any(|w| w == b"<rss").then_some(bytes)
+    }
+}
+
+/// 读 `Info.plist` 里名为 `name` 的字符串项；没有这一项或不是字符串时返回 `None`。
+fn plist_string(name: &str) -> Option<String> {
+    let key = ns_string(name)?;
+    // SAFETY: `mainBundle`、`objectForInfoDictionaryKey:` 是公开 API；先确认是 NSString 再拷贝。
+    unsafe {
+        let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+        let bundle = bundle.as_ref()?;
+        let value: *mut AnyObject = msg_send![bundle, objectForInfoDictionaryKey: &*key];
+        let value = value.as_ref()?;
+        let is_string: Bool = msg_send![value, isKindOfClass: class!(NSString)];
+        is_string.as_bool().then(|| rust_string(value)).flatten()
     }
 }
 
@@ -497,10 +608,10 @@ extern "C-unwind" fn feed_url(
 ) -> *mut AnyObject {
     let feed = UPDATER.with_borrow(|updater| {
         let updater = updater.as_ref()?;
-        updater
-            .feed
-            .clone()
-            .or_else(|| updater.active_feeds().first().cloned())
+        updater.feed.clone().or_else(|| {
+            let resolved = updater.resolved_channel()?;
+            updater.feeds_for(resolved).first().cloned()
+        })
     });
     feed.and_then(|f| ns_string(&f))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
@@ -632,16 +743,24 @@ extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObje
     });
 }
 
-/// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查。
+/// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查或弹出手动退回引导。
 ///
 /// 都失败时后台检查就此作罢；用户要求的仍交给 Sparkle，由它告诉用户检查失败。
-extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, feed: *mut AnyObject) {
-    // SAFETY: `feed` 为空或是送达期间有效的 NSString。
-    let feed = unsafe { feed.as_ref().and_then(|f| rust_string(f)) };
+extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObject) {
+    // SAFETY: `token` 为空或是送达期间有效的 NSString。
+    let outcome = unsafe { token.as_ref().and_then(|f| rust_string(f)) }
+        .and_then(|id| id.parse::<u64>().ok())
+        .and_then(|id| {
+            let mut results = RACE_RESULTS.lock().ok()?;
+            let pos = results.iter().position(|(k, _)| *k == id)?;
+            Some(results.swap_remove(pos).1)
+        })
+        .unwrap_or(RaceOutcome::Failed);
     enum Next {
         Continue {
             controller: Retained<AnyObject>,
             user: bool,
+            outcome: RaceOutcome,
         },
         Discard,
     }
@@ -650,31 +769,55 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, feed: *mut AnyObjec
         updater.racing = false;
         let expected_channel = updater.racing_channel.take();
         let user = std::mem::take(&mut updater.user);
-        if expected_channel != Some(updater.channel) {
+        if expected_channel != updater.resolved_channel() {
             updater.feed = None;
             return Some(Next::Discard);
         }
-        if feed.is_some() {
-            updater.feed.clone_from(&feed);
+        if let RaceOutcome::SparkleFeed(ref url) = outcome {
+            updater.feed = Some(url.clone());
         }
         Some(Next::Continue {
             controller: updater.controller.clone(),
             user,
+            outcome,
         })
     });
     let Some(next) = next else {
         return;
     };
-    let (controller, user) = match next {
+    let (controller, user, outcome) = match next {
         Next::Discard => {
             report(UpdateState::Idle);
             return;
         }
-        Next::Continue { controller, user } => (controller, user),
+        Next::Continue {
+            controller,
+            user,
+            outcome,
+        } => (controller, user, outcome),
     };
-    // 后台检查时各通道都没回应：就此作罢，记为失败。
-    if !user && feed.is_none() {
-        report(UpdateState::Failed(None));
+    let has_feed = matches!(outcome, RaceOutcome::SparkleFeed(_));
+    match outcome {
+        RaceOutcome::ManualRollback(version) => {
+            report(UpdateState::Found(version.clone()));
+            if user {
+                notify(None);
+                prompt_manual(version);
+            } else {
+                notify(Some(version));
+            }
+            return;
+        }
+        RaceOutcome::UpToDate => {
+            notify(None);
+            report(UpdateState::Latest);
+            return;
+        }
+        RaceOutcome::Failed if !user => {
+            report(UpdateState::Failed(None));
+            return;
+        }
+        RaceOutcome::SparkleFeed(_) | RaceOutcome::Failed => {}
     }
     // 不在借用 `UPDATER` 时调用 Sparkle：它会同步回调 `feedURLStringForUpdater:`。
     // SAFETY: `controller` 是有效的 `SPUStandardUpdaterController`，在主线程调用它的公开方法。
@@ -682,13 +825,22 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, feed: *mut AnyObjec
         if user {
             let nil: *mut AnyObject = std::ptr::null_mut();
             let () = msg_send![&*controller, checkForUpdates: nil];
-        } else if feed.is_some() {
+        } else if has_feed {
             let updater: *mut AnyObject = msg_send![&*controller, updater];
             if let Some(updater) = updater.as_ref() {
                 let () = msg_send![updater, checkForUpdatesInBackground];
             }
         }
     }
+}
+
+/// 通知应用弹出手动退回正式版的下载引导。
+fn prompt_manual(version: String) {
+    HOOKS.with_borrow(|hooks| {
+        if let Some(hooks) = hooks {
+            (hooks.manual)(version);
+        }
+    });
 }
 
 /// 把更新的状态交给应用。

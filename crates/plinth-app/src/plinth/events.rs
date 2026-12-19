@@ -58,6 +58,17 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             #[cfg(target_os = "macos")]
+            UserEvent::ManualUpdatePrompt(version) => {
+                if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
+                    if app.window.hidden {
+                        app.user_event(event_loop, UserEvent::Reopen);
+                    }
+                    app.user_event(event_loop, UserEvent::ManualUpdatePrompt(version));
+                } else {
+                    let _ = crate::system::open_url(crate::release_notes::RELEASES);
+                }
+            }
+            #[cfg(target_os = "macos")]
             UserEvent::DesktopMenuAction(action) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
                     if app.window.hidden && action != crate::keymap::Action::NewWindow {
