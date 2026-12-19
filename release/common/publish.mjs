@@ -17,7 +17,7 @@ import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./ve
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
 // `Get-FileHash <file> -Algorithm SHA256`).
-const CHECKSUMS_FILE = "SHA256SUMS";
+export const CHECKSUMS_FILE = "SHA256SUMS";
 export const RELEASE_STUB_BRANCH = "release-stub";
 
 const RELEASE_STUB_README = `# Plinth Release Downloads
@@ -48,7 +48,7 @@ function hashFile(path) {
 }
 
 /** `<hex>  <name>` lines sorted by name; the checksums file never lists itself. */
-function formatChecksums(entries) {
+export function formatChecksums(entries) {
   const lines = entries
     .filter(({ name }) => name !== CHECKSUMS_FILE)
     .map(({ name, sha256 }) => {
@@ -76,14 +76,19 @@ function releaseFiles({ version, tag, directory }) {
   return files.sort();
 }
 
-async function assembleRelease(options) {
+export async function inspectRelease(options, key = verificationKey(currentKey)) {
   const files = releaseFiles(options);
-  checkUpdateCompatibility(options.version, currentKey);
   for (const platform of releasePlatforms) {
-    verifyStagedUpdates({ ...options, platform, key: verificationKey(currentKey) });
+    verifyStagedUpdates({ ...options, platform, key });
   }
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
-  writeFileSync(join(options.directory, CHECKSUMS_FILE), formatChecksums(entries));
+  return { files, checksums: Buffer.from(formatChecksums(entries)) };
+}
+
+async function assembleRelease(options) {
+  checkUpdateCompatibility(options.version, currentKey);
+  const { files, checksums } = await inspectRelease(options);
+  writeFileSync(join(options.directory, CHECKSUMS_FILE), checksums);
   return [...files, CHECKSUMS_FILE];
 }
 
@@ -121,13 +126,12 @@ export function shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranc
   return hasBetaBranch || publishedReleases.some((item) => !item?.draft && item?.tag_name === "beta");
 }
 
-function betaBranchHead({ gh, repository }) {
-  try {
-    const ref = JSON.parse(gh(["api", `repos/${repository}/git/ref/heads/${UPDATE_CHANNELS_BRANCH}`]));
-    return ref?.object?.sha ?? null;
-  } catch {
-    return null;
-  }
+export function betaBranchHead({ gh, repository }) {
+  const refs = JSON.parse(gh(["api", `repos/${repository}/git/matching-refs/heads/${UPDATE_CHANNELS_BRANCH}`]));
+  const ref = refs.find((item) => item.ref === `refs/heads/${UPDATE_CHANNELS_BRANCH}`);
+  if (!ref) return null;
+  if (!/^[0-9a-f]{40}$/.test(ref.object?.sha)) throw new Error("Invalid Beta branch head");
+  return ref.object.sha;
 }
 
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha }) {
@@ -221,7 +225,7 @@ export function buildReleasePayload({
   };
 }
 
-function existingDraft(releases, tag) {
+export function existingDraft(releases, tag) {
   const matches = releases.filter((release) => release.tag_name === tag);
   if (matches.length > 1) throw new Error(`${tag} has multiple releases; remove the duplicate drafts before retrying`);
   if (matches[0] && !matches[0].draft) throw new Error(`${tag} is already published; refusing to replace its assets`);
@@ -317,6 +321,10 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}${linuxArm.arch
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
 ${licenseSection}
+For security concerns, use [private reporting](https://github.com/DEEIX-AI/plinth/security) when available. Otherwise [contact the team](mailto:contact@plinthwrite.com) to request a private channel before sharing details.
+
+如需报告安全问题，请优先使用[私密报告](https://github.com/DEEIX-AI/plinth/security)。若入口不可用，请先[联系团队](mailto:contact@plinthwrite.com)确认私密渠道，再提供详情。
+
 ${zhSection}
 `;
 }
@@ -387,7 +395,8 @@ async function main() {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
     release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
-    if (shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch: Boolean(betaBranchSha) })) {
+    const current = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"])).flat();
+    if (shouldSyncBetaChannel(version, current, { hasBetaBranch: Boolean(betaBranchSha) })) {
       const branchUrl = syncBetaChannel({
         gh,
         repository: releaseRepo,
@@ -405,7 +414,9 @@ async function main() {
   const label = keepDraft ? "Draft release ready" : "Release published";
   console.log(`${label}: ${release.html_url}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${label}: ${release.html_url}\n\nBuilt from ${sha}; uploaded ${files.length} files.\n`);
+    const digest = await hashFile(join(directory, CHECKSUMS_FILE));
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      `${label}: ${release.html_url}\n\nBuilt from ${sha}. Uploaded ${files.length} files.\n\nSHA256SUMS digest: ${digest}\n`);
   }
 }
 

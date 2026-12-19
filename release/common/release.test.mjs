@@ -211,6 +211,8 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   assert.match(body, /Plinth-0\.2\.0-windows-arm64\.msi/);
   assert.match(body, /Plinth-0\.2\.0-windows-arm64-portable\.zip/);
   assert.match(body, /SHA256SUMS/);
+  assert.ok(body.includes("https://github.com/DEEIX-AI/plinth/security"));
+  assert.ok(body.includes("mailto:contact@plinthwrite.com"));
   assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 
   const zhSample = [

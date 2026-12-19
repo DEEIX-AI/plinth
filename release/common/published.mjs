@@ -1,0 +1,104 @@
+// Re-read public bytes into a private temporary directory. No release uploads or draft edits here.
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { PUBLIC_REPOSITORY, releaseAssetUrl } from "./config.mjs";
+import { CHECKSUMS_FILE, inspectRelease } from "./publish.mjs";
+import { isPrerelease } from "./version.mjs";
+
+export const api = `https://api.github.com/repos/${PUBLIC_REPOSITORY}`;
+
+export async function publicJSON(path, request) {
+  try {
+    const response = await request(`${api}/${path}`, { signal: AbortSignal.timeout(30_000) });
+    if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    throw new Error(`GitHub ${path}: ${error.message}`, { cause: error });
+  }
+}
+
+// Bound parallel downloads and wait for all writers before removing the temporary directory.
+export async function forAssets(assets, visit) {
+  for (let start = 0; start < assets.length; start += 3) {
+    const batch = await Promise.allSettled(assets.slice(start, start + 3).map(visit));
+    const failure = batch.find((item) => item.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+}
+
+// A 403, a timeout, and invalid bytes are never "missing".
+export async function download(request, url, limit, { optional = false, ...options } = {}) {
+  try {
+    return await readDownload(request, url, limit, optional, options);
+  } catch (error) {
+    throw new Error(`${url}: ${error.message}`, { cause: error });
+  }
+}
+
+async function readDownload(request, url, limit, optional, options) {
+  const response = await request(url, { signal: AbortSignal.timeout(120_000), ...options });
+  if (optional && response.status === 404) return null;
+  if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > limit) throw new Error(`exceeds ${limit} bytes`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+export function validateMetadata(release, version) {
+  const tag = `v${version}`;
+  if (release.tag_name !== tag || release.draft !== false || release.prerelease !== isPrerelease(version)) {
+    throw new Error(`GitHub: expected published ${tag} on the correct channel`);
+  }
+  const specs = releasePlatforms.flatMap((platform) => releaseAssets(platform, version));
+  specs.push({ name: CHECKSUMS_FILE, feed: false });
+  if (release.assets.length !== specs.length) throw new Error(`GitHub: unexpected asset count for ${tag}`);
+  return specs.map(({ name, feed }) => {
+    const asset = release.assets.find((item) => item.name === name);
+    const url = releaseAssetUrl(version, name);
+    if (!asset || asset.state !== "uploaded" || asset.browser_download_url !== url
+        || !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 512 * 1024 * 1024
+        || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) {
+      throw new Error(`GitHub: missing or invalid asset ${name}`);
+    }
+    return { name, feed, url, size: asset.size, digest: asset.digest };
+  });
+}
+
+export function checkBytes(asset, bytes, layer) {
+  if (bytes.length !== asset.size || `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== asset.digest) {
+    throw new Error(`${layer}: length or SHA-256 mismatch for ${asset.name}`);
+  }
+}
+
+export async function withPublished({ tag, version, request = fetch, expectedDirectory, key }, action) {
+  if (tag !== `v${version}`) throw new Error(`Expected v${version} from VERSION, got ${tag}`);
+  const release = await publicJSON(`releases/tags/${encodeURIComponent(tag)}`, request);
+  const assets = validateMetadata(release, version);
+  const directory = mkdtempSync(join(tmpdir(), "plinth-published-"));
+  try {
+    await forAssets(assets, async (asset) => {
+      const bytes = await download(request, asset.url, asset.size);
+      checkBytes(asset, bytes, "GitHub");
+      if (expectedDirectory) checkBytes(asset, readFileSync(join(expectedDirectory, asset.name)), "Build");
+      writeFileSync(join(directory, asset.name), bytes, { flag: "wx", mode: 0o600 });
+    });
+    const { checksums } = await inspectRelease({ tag, version, directory }, key);
+    if (!checksums.equals(readFileSync(join(directory, CHECKSUMS_FILE)))) {
+      throw new Error("GitHub: SHA256SUMS differs from the verified downloads");
+    }
+    const sums = assets.find((asset) => asset.name === CHECKSUMS_FILE);
+    console.log(`GitHub ${tag}: ${assets.length} downloads, update signatures and SHA256SUMS verified (${sums.digest})`);
+    return await action({ tag, version, assets, directory, request });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}

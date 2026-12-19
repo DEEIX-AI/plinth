@@ -46,7 +46,7 @@
 
 ## 本地复核
 
-`node release/common/check-release.mjs` 离线核验五份历史清单，`node --test release/common/release.test.mjs` 覆盖两组密钥和未知密钥。历史夹具来自对应发布页的 `appcast-macos-arm64.xml`，按原始字节保存。增加记录时需先核验正式发布包的 SHA-256，提取安装包内公钥，独立核对清单，保留旧样本。
+`node release/common/check-release.mjs` 离线核验五份历史清单，`node --test release/common/*.test.mjs` 覆盖两组密钥、未知密钥和公开分发校验。历史夹具来自对应发布页的 `appcast-macos-arm64.xml`，按原始字节保存。增加记录时需先核验正式发布包的 SHA-256，提取安装包内公钥，独立核对清单，保留旧样本。
 
 准备任务只在发布时从环境中的签名密钥推导公钥。最终汇总在写 GitHub 前独立用固定公钥核查所有更新清单、URL、版本、长度及载荷签名。本地可用以下命令演练，目录应为独立暂存目录，命令会重建其中的 SHA256SUMS。
 

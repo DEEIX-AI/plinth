@@ -21,7 +21,7 @@ Plinth builds and packages releases inside the **private** source repository (`L
    cargo xtask test --all
    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
    node release/common/check-release.mjs
-   node --test release/common/release.test.mjs
+   node --test release/common/*.test.mjs
    git ls-remote --tags origin "refs/tags/v$(node release/common/version.mjs)"
    ```
 
@@ -29,15 +29,31 @@ Plinth builds and packages releases inside the **private** source repository (`L
 
 ### 2. Commit, tag, and trigger `Release` on `origin`
 
-Routine pushes and PRs do **not** run CI. Pushing a version tag (`vX.Y.Z` or `vX.Y.Z-beta.N`) to `origin` triggers `.github/workflows/release.yml`:
+Push the candidate commit to `origin` first. Routine pushes and PRs keep CI manual. For a stable publication, dispatch [CI](../.github/workflows/ci.yml) on the candidate ref and wait for it to finish. Use the source branch that actually contains the approved commit.
 
 ```bash
+git push origin dev
+sha="$(git rev-parse HEAD)"
 version="$(node release/common/version.mjs)"
 tag="v$version"
-git push origin dev
-# For stable releases, keep main synced with the release baseline if desired:
-# git push origin dev:main
-git tag -a "$tag" -m "Release $tag"
+# Stable candidates only
+gh workflow run ci.yml -R Loosand/plinth --ref dev
+gh run list -R Loosand/plinth --workflow ci.yml --commit "$sha"
+```
+
+Run the following read-only check before tagging. The latest manual run for that exact SHA must pass Changes, both lint jobs, all three platform tests and the CI summary. The workflow checks before automatic tag creation and the publisher checks again before public writes. Drafts, prereleases and artifact-only builds keep their existing CI policy. Preserve the independent [update compatibility check](update-migration.md).
+
+```bash
+GH_REPO=Loosand/plinth SOURCE_SHA="$sha" node release/common/main-release.mjs
+gh api repos/DEEIX-AI/plinth/private-vulnerability-reporting --jq .enabled
+```
+
+Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
+
+Pushing a version tag to `origin` triggers the release workflow. Tag the verified SHA explicitly.
+
+```bash
+git tag -a "$tag" "$sha" -m "Release $tag"
 git push origin "$tag"
 ```
 
@@ -54,9 +70,14 @@ Watch the workflow on `origin` (`Loosand/plinth`), then verify the published rel
 gh run list -R Loosand/plinth --workflow release.yml --limit 5
 gh run watch <run-id> -R Loosand/plinth --exit-status
 gh release view "v$version" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelease,publishedAt,assets,url
+node release/common/verify-published.mjs --tag "v$version"
 ```
 
 `publish.mjs` verifies that `RELEASE_REPO` (`DEEIX-AI/plinth`) receives all expected platform assets, `SHA256SUMS`, and signed appcasts, ensures the orphan `release-stub` branch exists on `DEEIX-AI/plinth` and passes `target_commitish: "release-stub"` (so GitHub's auto-generated `Source code` archives contain only a tiny download notice rather than the frozen `v0.0.8` `main` branch), and embeds `CHANGELOG.zh-CN.md` inside a `<details>` block (instead of linking to private source blobs).
+
+The verifier only reads remote state by default. Run it from the candidate checkout. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+
+Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
 ### 4. Post-release steps (stable releases)
 
@@ -128,6 +149,19 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 ## Artifacts & Failure Recovery
 
 - **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`.
-- **Transient runner/upload failure**: `gh run rerun <run-id> -R Loosand/plinth --failed`.
+- For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
 - **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R Loosand/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and push a fresh tag rather than moving an already-built tag.
+
+### Recover one channel after publication
+
+Run the read-only check first. Resolve any GitHub asset or signature mismatch before attempting repairs. Use exactly one command for the affected channel. Both commands download and validate the published release again. Neither rebuilds packages, changes the release, moves a tag or updates the website repository.
+
+```bash
+# Beta branch only, using gh authenticated for the public repository
+node release/common/verify-published.mjs --tag "$tag" --repair beta
+# Missing mirror keys only, using an AWS CLI profile scoped to the R2 bucket
+AWS_PROFILE=plinth-r2 node release/common/verify-published.mjs --tag "$tag" --repair r2
+```
+
+Beta recovery compares the pinned branch head, rejects a newer release or conflicting same-version feed and uses a non-forced update. R2 recovery checks every public mirror file before writing and uses [conditional creation](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) through `aws s3api put-object --if-none-match '*'`. Use an AWS CLI version with this option and R2 S3 credentials. The normal workflow uses its existing Cloudflare API token for the initial sync. If a key already exists or cached content remains stale, inspect the origin and wait for cache propagation. Run the full read-only check again after recovery.

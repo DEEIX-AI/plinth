@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { MIRROR_BASE } from "./config.mjs";
+import { checkBytes, download, forAssets, withPublished } from "./published.mjs";
+import { workspaceVersion } from "./version.mjs";
+import { checkUpdateCompatibility, currentKey } from "./update-compat.mjs";
 import { join } from "node:path";
 
 const DEFAULT_ACCOUNT_ID = "664554cbfd3ee14f04d0628163c80883";
@@ -24,73 +31,78 @@ function contentTypeFor(name) {
   return null;
 }
 
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--tag" && i + 1 < argv.length) {
-      out.tag = argv[++i];
-    } else if (arg === "--dir" && i + 1 < argv.length) {
-      out.dir = argv[++i];
-    }
-  }
-  return out;
+function metadata(name) {
+  const type = contentTypeFor(name);
+  if (!type) throw new Error(`R2: unknown asset type ${name}`);
+  const cache = name === "SHA256SUMS" ? "public, max-age=300" : "public, max-age=31536000, immutable";
+  return { type, cache };
 }
 
-async function main() {
-  const { tag, dir } = parseArgs(process.argv.slice(2));
-  if (!tag || !dir) {
-    console.error("Usage: node release/common/sync-r2.mjs --tag <tag> --dir <dir>");
-    process.exit(1);
-  }
+// Recovery uses S3's conditional create, including when a stale CDN 404 hides an existing key.
+export function createMissing({ name, tag, path }, run = execFileSync) {
+  const { type, cache } = metadata(name);
+  run("aws", [
+    "s3api", "put-object", "--region", "auto", "--endpoint-url", `https://${DEFAULT_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    "--bucket", DEFAULT_BUCKET, "--key", `${tag}/${name}`, "--body", path,
+    "--content-type", type, "--cache-control", cache, "--if-none-match", "*",
+  ], { timeout: 120_000 });
+}
 
+export async function verifyMirror({ assets, tag, directory, request }, {
+  read = (asset) => download(request, `${MIRROR_BASE}/${tag}/${asset.name}`, asset.size, { optional: true }),
+  create,
+} = {}) {
+  const missing = new Set();
+  const files = assets.filter((asset) => !asset.feed);
+  // Finish the entire comparison before the first write. Never replace conflicting bytes.
+  await forAssets(files, async (asset) => {
+    const bytes = await read(asset);
+    if (bytes === null) missing.add(asset);
+    else checkBytes(asset, bytes, "R2");
+  });
+  if (missing.size && !create) throw new Error(`R2: missing ${[...missing].map((a) => a.name).join(", ")}`);
+  for (const asset of files) {
+    if (!missing.has(asset)) continue;
+    const path = join(directory, asset.name);
+    checkBytes(asset, readFileSync(path), "Verified download");
+    await create({ tag, name: asset.name, path });
+    const bytes = await read(asset);
+    if (bytes === null) throw new Error(`R2: ${asset.name} still missing after upload`);
+    checkBytes(asset, bytes, "R2");
+  }
+  console.log(`R2 ${tag}: verified ${files.length} files, created ${missing.size}`);
+}
+
+// The initial workflow upload keeps its existing Cloudflare token. Use the authenticated
+// origin for existence checks so a cached public 404 cannot trigger a replacement.
+async function main() {
+  const { values: { tag, dir } } = parseArgs({ options: { tag: { type: "string" }, dir: { type: "string" } } });
+  if (!tag || !dir) throw new Error("Usage: node release/common/sync-r2.mjs --tag <tag> --dir <dir>");
   const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!token) {
     console.log("CLOUDFLARE_API_TOKEN is not set; skipping Cloudflare R2 release sync.");
     return;
   }
-
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || DEFAULT_ACCOUNT_ID;
+  const version = workspaceVersion();
+  checkUpdateCompatibility(version, currentKey);
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || DEFAULT_ACCOUNT_ID;
   const bucket = process.env.R2_BUCKET?.trim() || DEFAULT_BUCKET;
-  const files = readdirSync(dir).sort();
-
-  for (const name of files) {
-    if (name.startsWith("appcast-")) continue;
-    const contentType = contentTypeFor(name);
-    if (!contentType) {
-      console.log(`Skipping ${name}`);
-      continue;
-    }
-
-    const key = `${tag}/${name}`;
-    const body = readFileSync(join(dir, name));
-    const cacheControl =
-      name === "SHA256SUMS"
-        ? "public, max-age=300"
-        : "public, max-age=31536000, immutable";
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
-
-    console.log(`Uploading ${key} (${body.length} bytes, ${contentType}) -> r2://${bucket}/${key}`);
-    const response = await fetch(url, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": contentType,
-        "Cache-Control": cacheControl,
-      },
-      body,
-    });
-
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Failed uploading ${key}: HTTP ${response.status} ${text}`);
-    }
-  }
-
-  console.log(`Synced ${tag} release assets to Cloudflare R2 bucket ${bucket}.`);
+  const url = (name) => `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  await withPublished({ version, tag, expectedDirectory: dir }, (release) => verifyMirror(release, {
+    read: (asset) => download(fetch, url(asset.name), asset.size, { headers, optional: true, redirect: "error" }),
+    async create({ name, path }) {
+      const { type, cache } = metadata(name);
+      const response = await fetch(url(name), {
+        method: "PUT", redirect: "error", signal: AbortSignal.timeout(120_000),
+        headers: { ...headers, "Content-Type": type, "Cache-Control": cache, "If-None-Match": "*" },
+        body: readFileSync(path),
+      });
+      if (!response.ok) throw new Error(`R2: failed uploading ${name}: HTTP ${response.status}`);
+    },
+  }));
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+}
