@@ -307,6 +307,34 @@ fn preview_tabs(name: &str) -> App {
 }
 
 #[test]
+fn preview_buttons_are_square_and_select_their_own_mode() {
+    let mut app = json_source();
+    let group = app.layout.preview;
+    let buttons = crate::layout::preview_segments(group);
+    let modes = [
+        PreviewMode::Source,
+        PreviewMode::Split,
+        PreviewMode::Preview,
+    ];
+    for (rect, mode) in buttons.into_iter().zip(modes) {
+        assert!(rect.w > 0.0);
+        assert_eq!(rect.w, rect.h);
+        assert_eq!(center(rect).1, center(group).1);
+        for x in [rect.x + 0.5, rect.right() - 0.5] {
+            assert_eq!(app.hover_at(x, center(rect).1), Hover::Preview(mode));
+        }
+    }
+    for (index, name) in [(1, "split"), (2, "preview"), (0, "source")] {
+        let (x, y) = center(crate::layout::preview_segments(app.layout.preview)[index]);
+        hover(&mut app, x, y);
+        let shifted = crate::layout::preview_segments(app.layout.preview)[index];
+        click(&mut app, center(shifted));
+        assert_eq!(app.editor.active().unwrap().preview_mode(), modes[index]);
+        shoot(&mut app, &format!("preview-switch-{name}"));
+    }
+}
+
+#[test]
 fn preview_segment_edges_keep_terminal_expanded_when_followed() {
     for (mut app, index, mode) in [
         (json_source(), 1, PreviewMode::Split),

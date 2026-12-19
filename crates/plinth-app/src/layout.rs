@@ -265,17 +265,21 @@ pub fn scroll_to_show(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
     }
 }
 
-/// 三段切换的总宽度（逻辑像素）：含两侧底槽留白 2 像素及三段之间的间隔。
-pub const PREVIEW_GROUP_W: f32 = SEGMENT_W * 3.0 + SEGMENT_SPACING * 2.0 + 4.0;
+// 预览切换的底槽与相邻顶栏按钮等高，每段扣掉底槽留白后为正方形。
+const PREVIEW_INSET: f32 = 2.0;
+const PREVIEW_SIDE: f32 = BUTTON - 2.0 * PREVIEW_INSET;
+/// 三段切换的总宽度，含两侧留白与段间距。
+pub const PREVIEW_GROUP_W: f32 = 3.0 * PREVIEW_SIDE + 2.0 * (SEGMENT_SPACING + PREVIEW_INSET);
 
 /// 返回三段切换 `group` 中的三个按钮，依次为源代码、分栏、预览，排在同一分段控件底槽内。
 ///
-/// 出现、消失的动画中 `group` 比 [`PREVIEW_GROUP_W`] 窄，按钮宽度和间隔按同一比例缩小。
+/// 显隐动画期间按钮与间距等比缩放，选中和悬停时共用同一组正方形。
 pub fn preview_segments(group: Rect) -> [Rect; 3] {
     let k = group.w / PREVIEW_GROUP_W;
-    let (pad, w, gap) = (2.0 * k, SEGMENT_W * k, SEGMENT_SPACING * k);
-    let h = (group.h - 4.0).max(0.0);
-    [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + pad + (w + gap) * i, group.y + 2.0, w, h))
+    let side = PREVIEW_SIDE * k;
+    let x = group.x + PREVIEW_INSET * k;
+    let y = group.y + (group.h - side) * 0.5;
+    [0.0, 1.0, 2.0].map(|i| Rect::new(x + (side + SEGMENT_SPACING * k) * i, y, side, side))
 }
 
 /// 绘制用的滚动位置（逻辑像素）：取整到整像素，使按整像素取整的文字与底色、选区一起移动。

@@ -455,13 +455,8 @@ impl App {
         if share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }
-        let (tabs, w) = (l.tabs, full * share);
-        l.preview = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - TAB_HEIGHT) / 2.0,
-            w,
-            TAB_HEIGHT,
-        );
+        let (tabs, w, h) = (l.tabs, full * share, BUTTON * share);
+        l.preview = Rect::new(tabs.right() - w, tabs.y + (tabs.h - h) / 2.0, w, h);
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 
