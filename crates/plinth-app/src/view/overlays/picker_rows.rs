@@ -250,15 +250,17 @@ pub(super) fn draw_quick_open_rows(app: &mut App, frame: &mut Frame<'_>, parts: 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     let items = &app.overlays.picker.hits;
     for i in parts.visible(scroll, items.len()) {
-        let index = items[i];
+        let Some(hit) = app.overlays.picker.quick_hit(i) else {
+            continue;
+        };
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
 
-        if app.editor.root().is_none() {
-            draw_location_row(app, frame, row, index, clip);
+        let QuickHit::File(index) = hit else {
+            draw_quick_target(app, frame, row, i, hit, clip);
             continue;
-        }
+        };
         let recent = app.overlays.picker.recent;
         let cy = icon_center_y(app, row, app.fonts.ui);
         let mut right = row.right() - 14.0;
@@ -351,13 +353,17 @@ pub(super) fn draw_indexed_file_label(
         }
     }
     let picker = &app.overlays.picker;
-    if let Some(snippet) = picker.body_snippets.get(&picker.hits[row_index]) {
-        path.push_str(" · ");
-        path.push_str(snippet);
+    if let Some(snippet) = picker
+        .quick_file(row_index)
+        .and_then(|i| picker.body_snippets.get(&i))
+    {
+        path.clone_from(&snippet.text);
+        marks.clone_from(&snippet.marks);
     }
     let shown = ellipsize(frame, &path, app.fonts.ui_small, label.w);
     if shown != path {
-        marks.clear();
+        let visible = shown.chars().count().saturating_sub(1);
+        marks.retain(|&i| i < visible);
     }
     marked_label(
         frame,
@@ -371,26 +377,104 @@ pub(super) fn draw_indexed_file_label(
     );
 }
 
-/// 目录与文件共用同一列图标、标题和路径，不在行尾重复标注类型。
-pub(super) fn draw_location_row(
+/// 写作和工程模式使用同一套非索引行。第二行明确回车的目标。
+pub(super) fn draw_quick_target(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
-    index: usize,
+    row_index: usize,
+    hit: QuickHit,
     clip: Rect,
 ) {
-    let Some(entry) = app.overlays.picker.locations.get(index) else {
-        return;
-    };
-    let path = entry.path();
-    let name = app.workspace_name(path);
+    let picker = &app.overlays.picker;
+    let p = &app.palette;
     let at = (row.x + PICKER_ICON_X + 2.0, center(row).1);
-    if matches!(entry, Recent::Folder(_)) {
-        draw_folder_icon(frame, app, at, &name, clip);
-    } else {
-        draw_file_icon(frame, app, at, &name, clip);
-    }
-    let x = row.x + PICKER_TEXT_X + 2.0;
-    let label = Rect::new(x, row.y, (row.right() - x - 18.0).max(0.0), row.h);
-    crate::view::workspace::draw_location_label(app, frame, label, &name, path.parent(), clip);
+    let mut right = row.right() - 16.;
+    let (title, detail) = match hit {
+        QuickHit::Location(i) => {
+            let Some(entry) = picker.locations.get(i) else {
+                return;
+            };
+            let path = entry.path();
+            let name = app.workspace_name(path);
+            let mut parent = path
+                .parent()
+                .map(|dir| app.workspace_path_label(dir))
+                .unwrap_or_default();
+            if matches!(entry, Recent::Folder(_)) {
+                draw_folder_icon(frame, app, at, &name, clip);
+                parent = format!("{} · {parent}", t!("workspace-search-workspace"));
+            } else {
+                draw_file_icon(frame, app, at, &name, clip);
+            }
+            (name, parent)
+        }
+        QuickHit::Open(id) => {
+            let Some(doc) = app.editor.document(id) else {
+                return;
+            };
+            let name = doc.name();
+            draw_file_icon(frame, app, at, &name, clip);
+            (
+                name.into_owned(),
+                doc.path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|p| app.workspace_path_label(p))
+                    .unwrap_or_else(|| t!("workspace-search-open-document").to_owned()),
+            )
+        }
+        QuickHit::Setting(item) => {
+            icons::ui(
+                frame,
+                icons::UiIcon::Settings,
+                (at.0 + 7., at.1),
+                15.,
+                p.text_dim,
+                clip,
+            );
+            let page = item.page().map_or("", |s| s.title());
+            (
+                item.label().to_owned(),
+                format!("{} › {page}", t!("settings-title")),
+            )
+        }
+        QuickHit::Command(action) => {
+            icons::ui(
+                frame,
+                icons::UiIcon::Command,
+                (at.0 + 7., at.1),
+                15.,
+                p.text_dim,
+                clip,
+            );
+            if row.w > 320.
+                && let Some(shortcut) = keymap::shortcut(action)
+            {
+                right = draw_picker_keycap(frame, app, right, row, &shortcut, clip) - 12.;
+            }
+            (
+                action.title().to_owned(),
+                t!("workspace-search-command").to_owned(),
+            )
+        }
+        QuickHit::File(_) => return,
+    };
+    let x = row.x + PICKER_TEXT_X;
+    let width = (right - x).max(0.);
+    let (top, bottom) = crate::view::workspace::location_lines(row);
+    let title = ellipsize(frame, &title, app.fonts.ui, width);
+    let positions = app.picker_matched(row_index);
+    marked_label(
+        frame,
+        app,
+        app.fonts.ui,
+        (x, top),
+        &title,
+        positions,
+        p.text,
+        clip,
+    );
+    let detail = ellipsize(frame, &detail, app.fonts.ui_small, width);
+    ui_text_small(frame, app, x, bottom, &detail, p.text_muted, clip);
 }

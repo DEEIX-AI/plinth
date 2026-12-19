@@ -3,7 +3,7 @@
 
 use plinth_i18n::t;
 
-use super::picker_rows::{draw_indexed_file_label, draw_location_row, draw_picker_badge};
+use super::picker_rows::{draw_indexed_file_label, draw_picker_badge, draw_quick_target};
 use super::*;
 use crate::app::{Focus, PickerPart, Recent};
 use crate::layout::{FOLDER_POPOVER_HEADER_H, FOLDER_POPOVER_ROW_H, PickerParts};
@@ -108,6 +108,11 @@ fn draw_search_bar(
         t!("workspace-search-dialog-placeholder-commands").to_owned()
     } else if app.editor.root().is_none() {
         t!("workspace-search-dialog-placeholder-home").to_owned()
+    } else if app.overlays.picker.title_only
+        || app.overlays.picker.scope_folder.is_some()
+        || app.overlays.picker.recent_only
+    {
+        t!("workspace-search-dialog-placeholder-empty").to_owned()
     } else if let Some(ws) = app.workspace_display_name() {
         t!("workspace-search-dialog-placeholder", workspace = ws)
     } else {
@@ -304,7 +309,10 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         return;
     }
 
-    if app.editor.root().is_none() && app.overlays.picker.hits.is_empty() {
+    if app.editor.root().is_none()
+        && app.overlays.picker.hits.is_empty()
+        && app.overlays.picker.goto.is_none()
+    {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
         ui_text(
             frame,
@@ -359,6 +367,9 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             });
         let msg = match goto {
             Some(goto) if app.editor.active.is_some() => goto,
+            _ if !app.overlays.picker.input.text().trim().is_empty() => {
+                t!("workspace-picker-no-results").to_owned()
+            }
             _ if app.overlays.picker.index.is_empty() => {
                 t!("workspace-picker-folder-empty").to_owned()
             }
@@ -380,15 +391,17 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
     let active_path = app.editor.active().and_then(|d| d.path.as_deref());
 
     for i in parts.visible(scroll, items.len()) {
-        let hit = items[i];
+        let Some(hit) = app.overlays.picker.quick_hit(i) else {
+            continue;
+        };
         let row = parts.row(i, scroll);
         let clip = row.intersect(list);
         draw_dialog_row_hover(app, frame, row, i, clip);
 
-        if app.editor.root().is_none() {
-            draw_location_row(app, frame, row, hit, clip);
+        if let QuickHit::File(idx) = hit {
+            draw_file_hit_row(app, frame, row, i, idx, &pinned_paths, active_path, clip);
         } else {
-            draw_file_hit_row(app, frame, row, i, hit, &pinned_paths, active_path, clip);
+            draw_quick_target(app, frame, row, i, hit, clip);
         }
     }
 
@@ -523,12 +536,22 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         footer,
     );
     let picker = &app.overlays.picker;
-    let can_open_tab = app.quick_open_selection().is_some_and(|index| {
-        app.editor.root().is_some() || matches!(picker.locations.get(index), Some(Recent::File(_)))
-    });
+    let selected = app.quick_open_selection();
+    let can_open_tab = match selected {
+        Some(QuickHit::File(_)) => true,
+        Some(QuickHit::Location(index)) => {
+            matches!(picker.locations.get(index), Some(Recent::File(_)))
+        }
+        _ => false,
+    };
+    let enter = if matches!(selected, Some(QuickHit::Command(_))) || app.picker_lists_commands() {
+        t!("workspace-search-run")
+    } else {
+        t!("workspace-search-dialog-footer-open")
+    };
     let hints = [
         ("↑↓", t!("workspace-search-dialog-footer-select")),
-        ("↵", t!("workspace-search-dialog-footer-open")),
+        ("↵", enter),
         ("⌘↵", t!("workspace-search-dialog-footer-new-tab")),
     ];
     let mut row = crate::ui::hstack::<()>()

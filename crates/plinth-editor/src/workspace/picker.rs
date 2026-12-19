@@ -1,12 +1,12 @@
 //! 快速打开（⌘P）的文件索引和模糊匹配。
 //!
 //! [`FileIndex`] 在后台线程中遍历工作区，把相对路径存入紧凑的文件表，并按目录中的变化增量更新；
-//! [`FileIndex::search`] 对文件表做子序列匹配和打分。
+//! [`FileIndex::search`] 对标题、拼音和显式路径分别打分。
 
 mod fuzzy;
 mod scan;
 
-use fuzzy::*;
+pub use fuzzy::{MatchKind, MatchRank, QuickQuery};
 use scan::*;
 
 use std::collections::{HashMap, HashSet};
@@ -243,18 +243,6 @@ impl Files {
     }
 }
 
-/// 上一次查询及其命中的全部文件。
-///
-/// 查询继续追加字符时，新查询命中的文件一定在其中（`ab` 是某个路径的子序列，则 `a` 也是），
-/// 因此只需重新计算这些文件。
-#[derive(Debug, Default)]
-struct Narrowing {
-    /// 上一次查询的字符（已归一化）。
-    needle: Vec<char>,
-    /// 上一次命中的文件下标，按下标顺序。
-    hits: Vec<u32>,
-}
-
 /// 后台每完成一项工作时调用的回调，用来唤醒界面线程。
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -284,7 +272,7 @@ pub struct FileIndex {
     extra: Arc<[(String, PathBuf)]>,
     /// 后台更新时先取得可变引用再修改，改好后整张表替换。
     files: Arc<Files>,
-    narrowing: Narrowing,
+    match_count: Option<usize>,
     excludes: super::excludes::Excludes,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历或销毁索引时置位）。
     cancel: Option<CancelGuard>,
@@ -404,8 +392,7 @@ impl FileIndex {
     /// 上一次查询一共命中了几个文件，是截断到 [`MAX_RESULTS`] 条之前的数；查询为空或已清空时为
     /// `None`。
     pub fn matches(&self) -> Option<usize> {
-        let narrowing = &self.narrowing;
-        (!narrowing.needle.is_empty()).then_some(narrowing.hits.len())
+        self.match_count
     }
 
     /// 文件表是否为空。
@@ -431,7 +418,7 @@ impl FileIndex {
                     self.extra = labels;
                 }
                 self.files = Arc::new(files);
-                self.narrowing = Narrowing::default();
+                self.match_count = None;
                 true
             }
             Ok(None) => false,
@@ -525,9 +512,9 @@ impl FileIndex {
         self.start(Job::Walk);
     }
 
-    /// 清空上一次查询命中的文件列表（每个文件最多 4 字节）；面板关闭后调用，下次输入从头计算。
+    /// 清空上一次查询的结果计数。
     pub fn forget_query(&mut self) {
-        self.narrowing = Narrowing::default();
+        self.match_count = None;
     }
 
     /// Updates which indexed paths are offered when searching or reopening recent files.
@@ -537,7 +524,11 @@ impl FileIndex {
         }
     }
 
-    fn allowed(&self, index: usize) -> bool {
+    /// 文件存在于索引中且未被工作区排除。
+    pub fn is_allowed(&self, index: usize) -> bool {
+        if index >= self.len() {
+            return false;
+        }
         if self.excludes.patterns.is_empty() {
             return true;
         }
@@ -556,57 +547,51 @@ impl FileIndex {
     ///
     /// 查询为空时按路径顺序返回前 [`MAX_RESULTS`] 条：刚打开面板、还没输入时显示整齐的文件列表。
     pub fn search(&mut self, query: &str) -> Vec<usize> {
-        let query = normalize(query);
-
-        if query.is_empty() {
-            self.narrowing = Narrowing::default();
-            // 只取前 `MAX_RESULTS` 条：文件表最多有 `MAX_FILES` 个文件，不必先全部列出再截取。
-            return (0..self.files.len())
-                .filter(|&index| self.allowed(index))
+        if query.trim().is_empty() {
+            self.forget_query();
+            return (0..self.len())
+                .filter(|&i| self.is_allowed(i))
                 .take(MAX_RESULTS)
                 .collect();
         }
+        self.ranked(&QuickQuery::new(query), false, None)
+            .into_iter()
+            .map(|(_, i)| i)
+            .collect()
+    }
 
-        let needle: Vec<char> = query.chars().collect();
-        let narrowing = std::mem::take(&mut self.narrowing);
-        let candidates = (!narrowing.needle.is_empty() && needle.starts_with(&narrowing.needle))
-            .then_some(narrowing.hits.as_slice());
-        let mut scored = score_all(&self.files, &needle, candidates);
+    /// 返回可与其他类型结果比较的排序键和文件下标。限定目录先于结果截断。
+    pub fn ranked(
+        &mut self,
+        query: &QuickQuery,
+        title_only: bool,
+        scope: Option<&str>,
+    ) -> Vec<(MatchRank, usize)> {
+        // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
+        let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() {
-            scored.retain(|&(_, index)| self.allowed(index as usize));
+            scored.retain(|&(_, i)| self.is_allowed(i));
         }
-        self.narrowing = Narrowing {
-            hits: scored.iter().map(|&(_, i)| i).collect(),
-            needle,
-        };
-
-        // 分数高的在前；同分时路径短的在前，仍相同时按路径字典序，使结果稳定。
-        let files = &self.files;
-        let path = |i: u32| files.get(i as usize).map_or("", |f| f.path);
-        let order = |a: &(u32, u32), b: &(u32, u32)| {
-            b.0.cmp(&a.0)
+        self.match_count = Some(scored.len());
+        let path = |i| self.files.get(i).map_or("", |f| f.path);
+        let order = |a: &(MatchRank, usize), b: &(MatchRank, usize)| {
+            a.0.cmp(&b.0)
                 .then_with(|| path(a.1).len().cmp(&path(b.1).len()))
                 .then_with(|| path(a.1).cmp(path(b.1)))
         };
-
-        // 只需前 `MAX_RESULTS` 条：先用 O(n) 的选择算法选出，再只排这一小段。短查询（例如一个字母）
-        // 在大项目里几乎每条路径都命中，全排序的耗时随文件数增长，会使每次按键都有可感知的延迟。
         if scored.len() > MAX_RESULTS {
             scored.select_nth_unstable_by(MAX_RESULTS - 1, order);
             scored.truncate(MAX_RESULTS);
         }
         scored.sort_by(order);
-        scored.into_iter().map(|(_, i)| i as usize).collect()
+        scored
     }
 
-    /// 返回查询 `query` 在第 `index` 个文件的路径里命中的字符下标（对齐方式与打分时相同），
-    /// 面板据此标出命中的字符；不命中或下标越界时返回空 `Vec`。
+    /// 返回相对路径中需要高亮的字符位置，拼音匹配标出原汉字。
     pub fn matched(&self, query: &str, index: usize) -> Vec<usize> {
-        let needle: Vec<char> = normalize(query).chars().collect();
         self.files
             .get(index)
-            .and_then(|file| matched(&needle, file))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |file| fuzzy::matched(query, file))
     }
 
     /// 返回绝对路径 `path` 在文件表中的下标；不在打开的目录里或不在表中时返回 `None`。
@@ -619,7 +604,9 @@ impl FileIndex {
             Some(relative) => relative,
             None => relative_path(path.strip_prefix(self.root.as_ref()?).ok()?)?,
         };
-        self.files.position(&relative).filter(|&i| self.allowed(i))
+        self.files
+            .position(&relative)
+            .filter(|&i| self.is_allowed(i))
     }
 
     /// 返回文件表中第 `index` 个文件（[`FileIndex::search`] 返回的就是这种下标）；越界时

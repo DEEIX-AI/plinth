@@ -26,7 +26,16 @@ use crate::app::{App, UserEvent};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
-use crate::layout::SettingsPage;
+use crate::layout::{Setting, SettingsPage};
+
+/// 原生设置窗口可能延迟创建，需要把精确的定位目标一起传进去。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTarget {
+    /// 保留已有页面或打开指定分类。
+    Page(Option<SettingsPage>),
+    /// 在目标窗口内定位此项，不改变设置值。
+    Item(Setting),
+}
 
 /// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
 /// 后台任务送回的事件靠它找回自己的窗口。
@@ -112,7 +121,7 @@ pub enum Request {
         copy: bool,
     },
     /// Open or raise the app-wide settings window, optionally on a specific page.
-    OpenSettings(WindowKey, Option<SettingsPage>),
+    OpenSettings(WindowKey, SettingsTarget),
     /// Open release notes in a document window rather than a preferences tab.
     SettingsReleaseNotes,
     /// Open a workspace settings file in the editor window that opened Settings.
@@ -342,7 +351,7 @@ struct Asking {
 #[cfg(all(unix, not(target_os = "macos")))]
 #[derive(Debug, Clone)]
 enum ActivationTarget {
-    Settings(WindowKey, Option<SettingsPage>),
+    Settings(WindowKey, SettingsTarget),
     Window(WindowKey),
 }
 
@@ -803,7 +812,7 @@ impl Plinth {
                     } => {
                         self.transfer_tabs_between_windows(from, to, &docs, active, copy);
                     }
-                    Request::OpenSettings(from, page) => {
+                    Request::OpenSettings(from, target) => {
                         let recreate_wayland = self.settings.as_ref().is_some_and(|slot| {
                             slot.app.is_wayland_window() && !slot.app.window.focused
                         });
@@ -811,12 +820,12 @@ impl Plinth {
                             && self.request_wayland_activation(
                                 from,
                                 #[cfg(all(unix, not(target_os = "macos")))]
-                                ActivationTarget::Settings(from, page),
+                                ActivationTarget::Settings(from, target),
                             )
                         {
                             continue;
                         }
-                        self.open_or_raise_settings(event_loop, from, page, None);
+                        self.open_or_raise_settings(event_loop, from, target, None);
                     }
                     Request::SettingsReleaseNotes => {
                         if let Some(app) = self.settings_document() {
@@ -1384,11 +1393,7 @@ impl Plinth {
     }
 
     /// Configure the singleton before creating its surface (also testable offscreen).
-    fn prepare_settings(
-        &mut self,
-        from: WindowKey,
-        page: Option<SettingsPage>,
-    ) -> Option<&mut App> {
+    fn prepare_settings(&mut self, from: WindowKey, target: SettingsTarget) -> Option<&mut App> {
         if self.quitting.is_some() {
             return None;
         }
@@ -1430,11 +1435,10 @@ impl Plinth {
             });
         }
         self.settings_owner = Some(from);
-        let settings_page = page;
         let slot = self.settings.as_mut()?;
         self.menu_window = Some(slot.key);
         slot.app.set_settings_project(project);
-        slot.app.open_settings_page(settings_page);
+        slot.app.open_settings_target(target);
         Some(&mut slot.app)
     }
 
@@ -1442,10 +1446,10 @@ impl Plinth {
         &mut self,
         event_loop: &ActiveEventLoop,
         from: WindowKey,
-        page: Option<SettingsPage>,
+        target: SettingsTarget,
         token: Option<String>,
     ) {
-        if let Some(app) = self.prepare_settings(from, page) {
+        if let Some(app) = self.prepare_settings(from, target) {
             // Wayland 上 xdg-shell 不支持直接置顶或取消最小化，重建窗口可恢复到最上层。
             if app.is_wayland_window() && !app.window.focused {
                 app.detach_window();

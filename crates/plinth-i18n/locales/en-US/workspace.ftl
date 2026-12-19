@@ -301,16 +301,19 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
-workspace-picker-placeholder = Search files…
+workspace-picker-placeholder = Search files, workspaces, settings or commands…
 workspace-picker-unified-results = { $count ->
         [one] { $count } result
        *[other] { $count } results
     }
-workspace-search-dialog-placeholder-home = Search recent workspaces and files…
+workspace-search-dialog-placeholder-home = Search files, workspaces, settings or commands…
 workspace-picker-no-results = No matching results
+workspace-search-command = Command
+workspace-search-run = Run
+workspace-search-workspace = Workspace
+workspace-search-open-document = Open document
 workspace-picker-group-files = Document
 workspace-picker-confirm-enter = Press ↩ again to confirm
-workspace-picker-no-folder = Open a folder first
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
 workspace-picker-goto-line = Go to line { $line }
@@ -676,8 +679,8 @@ workspace-sidebar-documents = Documents
 workspace-doc-outline-pin = Pin Outline
 workspace-doc-outline-unpin = Unpin Outline
 workspace-sidebar-pinned = Pinned
-workspace-search-dialog-placeholder = Search { $workspace }…
-workspace-search-dialog-placeholder-empty = Search documents…
+workspace-search-dialog-placeholder = Search files in { $workspace }, workspaces, settings or commands…
+workspace-search-dialog-placeholder-empty = Search files…
 workspace-search-dialog-placeholder-commands = Search commands…
 workspace-search-dialog-title-only = Title only
 workspace-search-dialog-scope-workspace = In { $workspace }

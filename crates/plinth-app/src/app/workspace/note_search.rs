@@ -382,8 +382,11 @@ impl App {
                 search.index = index;
             }
             search.loading = follow_up;
+            self.picker_refresh();
+        } else if self.product_search_shows_filters() && !self.overlays.picker.title_only {
+            let p = &self.overlays.picker;
+            self.refresh_indexed_hits(p.quick_hit(p.selected));
         }
-        self.picker_refresh();
         if self.picker_backdrop_eligible() {
             self.request_overlay_redraw();
         } else {
