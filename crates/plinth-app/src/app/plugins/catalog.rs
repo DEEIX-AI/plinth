@@ -52,6 +52,39 @@ impl CatalogView {
             .filter(move |v| *v != Self::All && v.includes(release))
     }
 
+    pub(crate) fn metadata(r: &Release) -> String {
+        let mut meta = r.version.clone();
+        for category in Self::categories(r) {
+            meta.push_str("  ·  ");
+            meta.push_str(category.label());
+        }
+        meta.push_str("  ·  ");
+        if r.official {
+            meta.push_str(t!("catalog-official"));
+        } else {
+            meta.push_str(t!("catalog-community"));
+            meta.push_str(" · ");
+            meta.push_str(r.repository.split('/').next().unwrap_or_default());
+        }
+        meta
+    }
+
+    pub(crate) fn summary(r: &Release, installed: Option<&str>) -> String {
+        let mut text = r.description().to_owned();
+        if r.needs_process() {
+            text.push_str(&format!("\n{}", plinth_i18n::trusted!("plugin-process")));
+        }
+        if !r.compatible() {
+            text.push_str(&format!(
+                "\n{}",
+                t!("catalog-requires", version = r.min_plinth.as_str())
+            ));
+        } else if let Some(version) = installed {
+            text.push_str(&format!("\n{}", t!("catalog-active", version = version)));
+        }
+        text
+    }
+
     pub(crate) fn matches_query(release: &Release, query: &str) -> bool {
         query.is_empty()
             || CatalogView::categories(release).any(|v| v.label().to_lowercase().contains(query))

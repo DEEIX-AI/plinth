@@ -4,3 +4,5 @@ crates/plinth-vim/fixtures/* linguist-generated=true
 crates/plinth-pty/shell/* text eol=lf
 # Preserve signed Sparkle appcast bytes on all checkouts.
 release/common/fixtures/appcasts/*.xml -text
+# Generated offline language resources must reproduce their catalog ZIP on every OS.
+crates/plinth-app/language-packs/** text eol=lf linguist-generated=true

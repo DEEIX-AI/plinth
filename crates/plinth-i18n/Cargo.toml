@@ -15,5 +15,8 @@ sys-locale.workspace = true
 
 fluent-syntax = "0.12"
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

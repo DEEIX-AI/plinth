@@ -53,6 +53,7 @@ pub(crate) struct ExtItemCard {
     pub(crate) error: bool,
     pub(crate) divider: bool,
     pub(crate) expanded: Option<bool>,
+    pub(crate) preview: bool,
 }
 
 pub(crate) struct ExtensionsLayout {
@@ -137,8 +138,15 @@ impl Page<'_> {
         let width = (self.width - 2. * PAD).max(0.);
         let y = self.y;
         let mut right = left + width;
+        #[cfg(not(target_arch = "wasm32"))]
+        let preview = matches!(
+            row.details,
+            Some((SettingsPart::Plugin(PluginAction::Preview(_)), _))
+        );
+        #[cfg(target_arch = "wasm32")]
+        let preview = false;
         let text_x = left
-            + if row.details.is_some() {
+            + if row.details.is_some() && !preview {
                 DISCLOSURE
             } else {
                 0.
@@ -210,7 +218,11 @@ impl Page<'_> {
             toggle,
             error: row.error,
             divider: y > top,
-            expanded: row.details.map(|(_, detail)| detail.is_some()),
+            expanded: row
+                .details
+                .filter(|_| !preview)
+                .map(|(_, detail)| detail.is_some()),
+            preview,
         });
     }
 
@@ -676,34 +688,8 @@ impl Page<'_> {
                 already_installed = true;
                 continue;
             }
-            let mut meta = r.version.clone();
-            for category in CatalogView::categories(r) {
-                meta.push_str("  ·  ");
-                meta.push_str(category.label());
-            }
-            meta.push_str("  ·  ");
-            if r.official {
-                meta.push_str(t!("catalog-official"));
-            } else {
-                meta.push_str(t!("catalog-community"));
-                meta.push_str(" · ");
-                meta.push_str(r.repository.split('/').next().unwrap_or_default());
-            }
-            let mut description = r.description().to_owned();
-            if r.needs_process() {
-                description.push_str(&format!("\n{}", t!("plugin-process")));
-            }
-            if !r.compatible() {
-                description.push_str(&format!(
-                    "\n{}",
-                    t!("catalog-requires", version = r.min_plinth.as_str())
-                ));
-            } else if let Some(e) = local {
-                description.push_str(&format!(
-                    "\n{}",
-                    t!("catalog-active", version = e.version.as_str())
-                ));
-            }
+            let meta = CatalogView::metadata(r);
+            let description = CatalogView::summary(r, local.map(|e| e.version.as_str()));
             self.row(
                 top,
                 Row {
@@ -722,7 +708,7 @@ impl Page<'_> {
                     }),
                     toggle: None,
                     options: None,
-                    details: None,
+                    details: Some((Plugin(Preview(i)), None)),
                     controls: vec![],
                     error: false,
                 },

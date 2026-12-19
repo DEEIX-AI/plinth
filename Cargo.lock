@@ -2212,6 +2212,7 @@ version = "0.0.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
+ "serde_json",
  "sys-locale",
  "unic-langid",
 ]

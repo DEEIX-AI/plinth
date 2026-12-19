@@ -618,7 +618,7 @@ fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
         assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
         let (lang, coverage) = &pkg.localizations[0];
         assert_eq!(lang.locale, tag);
-        assert!(coverage.translated >= 100 && coverage.translated < coverage.total);
+        assert!(coverage.translated >= 832 && coverage.translated <= coverage.total);
         assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
         assert!(coverage.unknown.is_empty());
     }
@@ -699,6 +699,29 @@ fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Re
     crate::catalog::parse(
         &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":entries})).unwrap(),
     )
+}
+
+#[test]
+fn catalog_accepts_only_complete_rgb_swatches_without_loading_preview_assets() {
+    let (mut entry, _) = catalog_fixture("1.0.0");
+    entry["categories"] = serde_json::json!(["themes"]);
+    entry["themePreview"] = serde_json::json!({
+        "frame":"#000001", "card":"#123456", "text":"#AbCdEF",
+        "textMuted":"#778899", "accent":"#ffee11", "selection":"#ff0000"
+    });
+    let colors = |item| parse_catalog(&[item]).unwrap()[0].theme_colors();
+    assert_eq!(
+        colors(entry.clone()),
+        Some([1, 0x123456, 0xabcdef, 0x778899, 0xffee11, 0xff0000])
+    );
+    for invalid in [
+        "#fff".into(),
+        "https://example.com/image.png".into(),
+        serde_json::Value::Null,
+    ] {
+        entry["themePreview"]["card"] = invalid;
+        assert_eq!(colors(entry.clone()), None);
+    }
 }
 
 #[test]

@@ -63,6 +63,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         if rect.bottom() < body.y || rect.y > body.bottom() {
             continue;
         }
+        if row.preview
+            && !layout.busy
+            && app.overlays.form_dialog.is_none()
+            && widgets::hovered_rect(app, rect, body, None)
+        {
+            frame.rect_clipped(rect.inset(4., 2.), p.hover, 6., body);
+        }
         if row.divider {
             frame.rect_clipped(
                 Rect::new(rect.x + 1., rect.y, rect.w - 2., 1.),

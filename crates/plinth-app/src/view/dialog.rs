@@ -10,9 +10,13 @@ use crate::layout::{DialogLayout, DialogPart};
 use crate::ui::widgets::{self, ButtonKind, ButtonSpec};
 use crate::ui::{self, TextAlign};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod extension;
+
 /// 绘制对话框：遮罩，再绘制卡片（淡入途中按 [`draw_moving_card`] 整张叠上去）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    let layout = app.dialog_layout();
+    let layout =
+        app.dialog_layout_with(|s| frame.measure(plinth_render::FontKind::Ui, app.fonts.ui, s));
     let p = &app.palette;
     match app.motion.dialog_card.motion {
         Some((true, clock)) => {
@@ -54,6 +58,13 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let card = layout.card;
     frame.rounded(card, p.editor_bg, RADIUS_CARD);
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if let crate::app::dialog::FormKind::Extension(preview) = &dialog.kind {
+        extension::draw(app, frame, layout, preview);
+    } else {
+        render_dialog_header(app, frame, layout.header, &view.title);
+    }
+    #[cfg(target_arch = "wasm32")]
     render_dialog_header(app, frame, layout.header, &view.title);
 
     let labels = (view.values.iter().map(|v| v.label)).chain(view.inputs.iter().map(|i| i.label));

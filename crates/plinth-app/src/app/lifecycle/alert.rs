@@ -271,9 +271,9 @@ impl App {
     ) -> bool {
         let buttons = vec![
             AlertButton::destructive(action),
-            AlertButton::cancel(t!("common-cancel")),
+            AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
         ];
-        let suppression = remember.then(|| (t!("common-dont-ask"), false));
+        let suppression = remember.then(|| (plinth_i18n::trusted!("common-dont-ask"), false));
         self.show_alert(message, detail, buttons, suppression, move |i, checked| {
             done(i == 0, remember && checked)
         })

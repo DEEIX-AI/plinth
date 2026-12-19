@@ -21,14 +21,14 @@ struct Index {
     extensions: Vec<Release>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Summary {
     en: String,
     zh: String,
 }
 
 /// A catalog listing. A locally installed version is never inferred from the index.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
     /// Package identifier.
@@ -50,6 +50,8 @@ pub struct Release {
     sha256: String,
     summary: Summary,
     permissions: Vec<serde_json::Value>,
+    // An incomplete optional preview must not hide the entire catalog.
+    theme_preview: Option<serde_json::Value>,
 }
 
 fn invalid() -> String {
@@ -95,6 +97,26 @@ pub fn parse(data: &[u8]) -> Result<Vec<Release>, String> {
 }
 
 impl Release {
+    /// A fixed set of RGB swatches from the catalog. Never load a remote preview asset.
+    pub fn theme_colors(&self) -> Option<[u32; 6]> {
+        let theme = self.theme_preview.as_ref()?;
+        let rgb = |key: &str| {
+            let hex = theme.get(key)?.as_str()?.strip_prefix('#')?;
+            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()
+        };
+        Some([
+            rgb("frame")?,
+            rgb("card")?,
+            rgb("text")?,
+            rgb("textMuted")?,
+            rgb("accent")?,
+            rgb("selection")?,
+        ])
+    }
+
     fn valid(&self) -> bool {
         self.repository
             .split_once('/')

@@ -1161,32 +1161,49 @@ impl App {
                 // 类别取自文件树：远端的路径不能在界面线程上查询。
                 let folder = self.is_folder(path);
                 match (folder, permanent, workspace_trash) {
-                    (true, true, _) => t!("common-delete-confirm-folder", name = name),
-                    (false, true, _) => t!("common-delete-confirm-item", name = name),
-                    (true, false, true) => t!("common-trash-workspace-confirm-folder", name = name),
-                    (false, false, true) => t!("common-trash-workspace-confirm-item", name = name),
-                    (true, false, false) => t!("common-trash-confirm-folder", name = name),
-                    (false, false, false) => t!("common-trash-confirm-item", name = name),
+                    (true, true, _) => {
+                        plinth_i18n::trusted!("common-delete-confirm-folder", name = name)
+                    }
+                    (false, true, _) => {
+                        plinth_i18n::trusted!("common-delete-confirm-item", name = name)
+                    }
+                    (true, false, true) => {
+                        plinth_i18n::trusted!("common-trash-workspace-confirm-folder", name = name)
+                    }
+                    (false, false, true) => {
+                        plinth_i18n::trusted!("common-trash-workspace-confirm-item", name = name)
+                    }
+                    (true, false, false) => {
+                        plinth_i18n::trusted!("common-trash-confirm-folder", name = name)
+                    }
+                    (false, false, false) => {
+                        plinth_i18n::trusted!("common-trash-confirm-item", name = name)
+                    }
                 }
             }
-            many if permanent => t!("common-delete-confirm-items", count = many.len()),
-            many if workspace_trash => {
-                t!("common-trash-workspace-confirm-items", count = many.len())
+            many if permanent => {
+                plinth_i18n::trusted!("common-delete-confirm-items", count = many.len())
             }
-            many => t!("common-trash-confirm-items", count = many.len()),
+            many if workspace_trash => {
+                plinth_i18n::trusted!("common-trash-workspace-confirm-items", count = many.len())
+            }
+            many => plinth_i18n::trusted!("common-trash-confirm-items", count = many.len()),
         };
         let (detail, button) = if permanent {
             (
-                t!("common-delete-confirm-detail"),
-                t!("common-delete-button"),
+                plinth_i18n::trusted!("common-delete-confirm-detail"),
+                plinth_i18n::trusted!("common-delete-button"),
             )
         } else if workspace_trash {
             (
-                t!("common-trash-workspace-confirm-detail"),
-                t!("common-trash-workspace-move"),
+                plinth_i18n::trusted!("common-trash-workspace-confirm-detail"),
+                plinth_i18n::trusted!("common-trash-workspace-move"),
             )
         } else {
-            (t!("common-trash-confirm-detail"), t!("common-trash-move"))
+            (
+                plinth_i18n::trusted!("common-trash-confirm-detail"),
+                plinth_i18n::trusted!("common-trash-move"),
+            )
         };
         (message, detail.to_string(), button.to_string())
     }

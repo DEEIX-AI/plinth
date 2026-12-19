@@ -5,6 +5,7 @@
 
 mod catalog;
 mod language_pack;
+mod variables;
 pub use language_pack::{LanguageCoverage, check_language_pack};
 mod locale;
 #[cfg(test)]

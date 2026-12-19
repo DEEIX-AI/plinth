@@ -8,6 +8,11 @@ use plinth_i18n::t;
 use crate::app::{App, Focus, Hover, TextField};
 use crate::layout::{DialogLayout, DialogPart};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod extension;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use extension::{ExtensionPreview, PreviewSample};
+
 /// 表单对话框中的一行只读信息。
 pub(crate) struct QuestionValue {
     /// 名称。
@@ -92,6 +97,8 @@ impl QuestionView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
     #[cfg(not(target_arch = "wasm32"))]
+    Extension(Box<ExtensionPreview>),
+    #[cfg(not(target_arch = "wasm32"))]
     PluginRepository(Option<String>),
     /// 本机插件的单步输入，编号用于拒绝上一轮的迟到提交。
     #[cfg(not(target_arch = "wasm32"))]
@@ -124,6 +131,12 @@ impl FormKind {
     /// 返回对话框的标题、只读项与输入框描述。
     pub(crate) fn view(&self) -> QuestionView {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Extension(preview) => QuestionView {
+                title: preview.release.name.clone(),
+                values: vec![],
+                inputs: vec![],
+            },
             #[cfg(not(target_arch = "wasm32"))]
             FormKind::PluginRepository(_) => QuestionView {
                 title: t!("plugin-source-git").to_owned(),
@@ -205,7 +218,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         let in_settings = matches!(
             kind,
-            FormKind::PluginRepository(_) | FormKind::Plugin { .. }
+            FormKind::Extension(_) | FormKind::PluginRepository(_) | FormKind::Plugin { .. }
         ) && self.settings.open;
         #[cfg(target_arch = "wasm32")]
         let in_settings = false;
@@ -252,9 +265,26 @@ impl App {
 
     /// 对话框的几何；窗口太小时卡片缩到窗口以内。
     pub(crate) fn dialog_layout(&self) -> DialogLayout {
+        self.dialog_layout_with(|text| {
+            self.frame.renderer.as_ref().map_or(0., |r| {
+                r.measure(plinth_render::FontKind::Ui, self.fonts.ui, text)
+            })
+        })
+    }
+
+    pub(crate) fn dialog_layout_with(&self, _measure: impl FnMut(&str) -> f32) -> DialogLayout {
         let window = self.layout.window;
         match self.overlays.form_dialog.as_ref() {
             Some(dialog) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let FormKind::Extension(preview) = &dialog.kind {
+                    return DialogLayout::reading(
+                        window,
+                        &preview.description,
+                        preview.extra_height(),
+                        _measure,
+                    );
+                }
                 let view = dialog.kind.view();
                 DialogLayout::question(window, view.values.len(), view.inputs.len())
             }
@@ -265,6 +295,15 @@ impl App {
     /// 按对话框当前填写的内容，计算主按钮的文字与可用状态。
     pub(crate) fn form_plan(&self, dialog: &FormDialog) -> FormPlan {
         match &dialog.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Extension(preview) => FormPlan {
+                confirm: if preview.installed.is_some() {
+                    t!("plugin-update")
+                } else {
+                    t!("plugin-install")
+                },
+                enabled: preview.download_index(self).is_some(),
+            },
             #[cfg(not(target_arch = "wasm32"))]
             FormKind::PluginRepository(_) => FormPlan {
                 confirm: t!("plugin-inspect"),
@@ -304,6 +343,13 @@ impl App {
             return;
         }
         match dialog.kind.clone() {
+            #[cfg(not(target_arch = "wasm32"))]
+            FormKind::Extension(preview) => {
+                if let Some(index) = preview.download_index(self) {
+                    self.close_form_dialog();
+                    self.manage_plugin(crate::layout::PluginAction::Download(index));
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             FormKind::PluginRepository(target) => {
                 let url = dialog.name.text().trim().to_owned();

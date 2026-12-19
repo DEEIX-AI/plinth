@@ -33,6 +33,24 @@ pub(in crate::app) const AVAILABLE: &[Language] = &[
 pub(in crate::app) const AVAILABLE: &[Language] = &[];
 
 impl App {
+    // Only show samples from the application bundle, without activating a locale
+    // or downloading an archive. Skip a sample if a label becomes a Fluent pattern.
+    pub(crate) fn bundled_menu_sample(id: &str) -> Option<[&'static str; 4]> {
+        let lang = AVAILABLE.iter().find(|lang| lang.id == id)?;
+        let label = |key: &str| {
+            lang.messages.lines().find_map(|line| {
+                let value = line.strip_prefix(key)?.strip_prefix(" = ")?;
+                (!value.is_empty() && !value.contains('{')).then_some(value)
+            })
+        };
+        Some([
+            label("menu-file")?,
+            label("cmd-new-file")?,
+            label("cmd-open-file")?,
+            label("cmd-save")?,
+        ])
+    }
+
     pub(in crate::app) fn language_available(&self, i: usize) -> bool {
         self.extensions_enabled()
             && AVAILABLE.get(i).is_some_and(|lang| {

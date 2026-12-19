@@ -1,6 +1,6 @@
 //! 离屏命令面板与真实子进程。测试包、授权记录和文档都在临时目录内。
+use super::store_tests::{FORMAT, approve, manage_click, manager, press_first_action};
 use super::*;
-use crate::app::lifecycle::alert::AlertPart;
 use crate::app::snapshot::{blank_app, click, paint, sample_folder, shoot};
 use plinth_config::files::extensions_dir;
 use std::{
@@ -8,13 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 use winit::keyboard::{Key, NamedKey};
-
-const FORMAT: &str = r#"{
-  "id":"test.words","name":"Words","version":"1.0.0","winc":">=0.3.0",
-  "permissions":[{"kind":"process","command":"tr","args":["a-z","A-Z"]}],
-  "contributes":{"commands":[{"id":"uppercase","title":"Uppercase","command":"tr",
-    "args":["a-z","A-Z"],"in":"background","shell":false,"stdin":"selection",
-    "output":"replaceSelection","when":{"extensions":["txt"]}}]}}"#;
 
 fn setup(name: &str, source: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
@@ -50,24 +43,6 @@ fn setup(name: &str, source: &str) -> (App, PathBuf) {
     assert!(app.extensions.entries[0].enabled);
     app.select(4, 7);
     (app, dir)
-}
-
-fn approve(app: &mut App) {
-    press_first_action(app);
-    assert!(app.overlays.alert.is_none());
-}
-
-fn press_first_action(app: &mut App) {
-    paint(app);
-    let rect = app
-        .overlays
-        .alert
-        .as_ref()
-        .unwrap()
-        .hits
-        .rect_of(&AlertPart::Button(1))
-        .unwrap();
-    click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
 }
 
 fn choose(app: &mut App) {
@@ -732,37 +707,6 @@ fn snippet_language_filters_palette_and_slash_and_switching_ends_mirrors() {
     assert!(!app.editor.active().unwrap().has_cursors());
 }
 
-fn manager(name: &str) -> (App, PathBuf) {
-    let dir = sample_folder(name);
-    let root = extensions_dir().unwrap();
-    fs::create_dir_all(&root).unwrap();
-    let mut app = blank_app(false);
-    app.store.config_path = Some(dir.join("config.json"));
-    app.config.experimental_extensions = Some(true);
-    app.open_settings_page(Some(crate::layout::SettingsPage::Extensions));
-    app.settings.motion = None;
-    app.sync_extensions();
-    paint(&mut app);
-    (app, root)
-}
-
-fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
-    paint(app);
-    let view = app.extensions_layout(app.settings_layout().body);
-    let r = view
-        .parts
-        .iter()
-        .find(|(_, p)| *p == crate::layout::SettingsPart::Plugin(action))
-        .expect("available plugin action")
-        .0;
-    assert!(
-        view.body.contains(r.x + r.w / 2., r.y + r.h / 2.),
-        "{action:?} {r:?} {:?}",
-        view.body
-    );
-    click(app, (r.x + r.w / 2., r.y + r.h / 2.));
-}
-
 #[test]
 fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
     use crate::layout::PluginAction::*;
@@ -972,11 +916,23 @@ fn install_and_switch_language_packs_from_general_settings() {
             Some(&MenuTarget::SettingsLanguage)
         );
     };
-    for (i, (tag, title, save)) in [
-        ("ja-JP", "設定", "保存"),
-        ("ko-KR", "설정", "저장"),
-        ("de-DE", "Einstellungen", "Sichern"),
-        ("fr-FR", "Réglages", "Enregistrer"),
+    for (i, (tag, title, save, save_as, matches)) in [
+        ("ja-JP", "設定", "保存", "別名で保存：", "2 件一致"),
+        ("ko-KR", "설정", "저장", "다른 이름으로 저장:", "2개 일치"),
+        (
+            "de-DE",
+            "Einstellungen",
+            "Sichern",
+            "Sichern unter:",
+            "2 Treffer",
+        ),
+        (
+            "fr-FR",
+            "Réglages",
+            "Enregistrer",
+            "Enregistrer sous :",
+            "2 occurrences",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -995,7 +951,17 @@ fn install_and_switch_language_packs_from_general_settings() {
         );
         assert_eq!(t!("settings-title"), title);
         assert_eq!(t!("common-save"), save);
-        assert_eq!(t!("common-save-as-label"), "Save As:");
+        assert_eq!(t!("common-save-as-label"), save_as);
+        assert_eq!(t!("workspace-find-count", count = 2, more = ""), matches);
+        assert_ne!(t!("catalog-languages"), "Language Packs");
+        assert_ne!(t!("settings-network-proxy"), "Network Proxy");
+        assert_ne!(
+            t!("common-close-dialog-first"),
+            "Close the open dialog first"
+        );
+        assert_ne!(t!("menu-command-palette"), "Command Palette…");
+        assert_eq!(t!("cmd-markdown-paste-plain"), t!("menu-paste-plain"));
+        assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
         assert!(!app.language_available(i));
         app.clear_flash();
         shoot(&mut app, &format!("language-{tag}"));
@@ -1049,57 +1015,6 @@ fn install_and_switch_language_packs_from_general_settings() {
 }
 
 #[test]
-fn catalog_filters_locally_and_restores_installed_view_on_error() {
-    use crate::app::CatalogView::*;
-    use crate::layout::PluginAction::*;
-    let (mut app, _) = manager("extension-catalog-filters");
-    let item = serde_json::json!({
-        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
-        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
-        "sha256":"a".repeat(64),"categories":["writing","icons"],"permissions":[],
-        "summary":{"en":"Notes","zh":"笔记"}
-    });
-    app.finish_catalog(Err("offline".into()));
-    assert_eq!(app.extension_browser().view, Installed);
-    app.alert_key(&Key::Named(NamedKey::Escape), false);
-    app.finish_catalog(plinth_plugin::catalog::parse(
-        &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":[item]})).unwrap(),
-    ));
-    manage_click(&mut app, Browse(All));
-    let count = |app: &App| {
-        app.extensions_layout(plinth_render::Rect::new(0., 0., 640., 920.))
-            .items
-            .len()
-            - 1
-    };
-    assert_eq!(count(&app), 1);
-    app.manage_plugin(Browse(Themes));
-    assert_eq!(count(&app), 0);
-    app.manage_plugin(Browse(Icons));
-    assert_eq!(count(&app), 1);
-    manage_click(&mut app, Search);
-    assert_eq!(app.focus, crate::app::Focus::ExtensionSearch);
-    app.settings.extension_query.set_text("none");
-    assert_eq!(count(&app), 0);
-    manage_click(&mut app, ClearSearch);
-    assert_eq!(app.settings.extension_query.text(), "");
-    app.settings.extension_query.set_text(" WRITER ");
-    assert_eq!(count(&app), 1);
-    app.manage_plugin(Browse(Updates));
-    assert_eq!(count(&app), 0);
-    app.open_catalog_category(Writing);
-    assert_eq!(count(&app), 1);
-    for (rect, _) in app
-        .extensions_layout(plinth_render::Rect::new(0., 0., 320., 1200.))
-        .parts
-    {
-        assert!(rect.x >= 0. && rect.right() <= 320.);
-    }
-    app.set_experimental_extensions(false);
-    assert!(app.extension_browser().releases.is_empty());
-}
-
-#[test]
 fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
     use crate::app::CatalogView::*;
     use crate::layout::{PluginAction::*, SettingsPart};
@@ -1142,6 +1057,7 @@ fn catalog_keeps_installed_controls_in_place_when_switching_categories() {
         download.rect.y + download.rect.h / 2.,
         listing.rect.y + listing.rect.h / 2.
     );
+    assert!(listing.preview);
     assert_eq!(listing.lines.len(), 1);
     manage_click(&mut app, ToggleInstalled);
     assert_eq!(layout(&app).items.len(), 2);
@@ -1198,76 +1114,6 @@ fn find_shortcut_selects_the_local_extension_query() {
     assert_eq!(app.settings.extension_query.selected_text(), "themes");
     assert_eq!(app.settings.scroll, 0.);
     assert!(app.extension_browser().releases.is_empty());
-}
-
-#[test]
-#[ignore = "requires access to the published GitHub catalog"]
-fn published_catalog_installs_official_resources_only_after_confirmation() {
-    use crate::app::CatalogView::*;
-    use crate::layout::PluginAction::*;
-    let (mut app, root) = manager("extension-catalog-live");
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(806., 910., 2.);
-    app.relayout();
-    manage_click(&mut app, Browse(All));
-    assert_eq!(
-        app.extension_browser().view,
-        All,
-        "{:?}",
-        app.overlays.alert.as_ref().map(|a| &a.detail)
-    );
-    let ids: Vec<_> = app
-        .extension_browser()
-        .releases
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.official && !r.needs_process() && r.compatible())
-        .map(|(i, r)| (i, r.id.clone()))
-        .collect();
-    assert!(!ids.is_empty());
-    shoot(&mut app, "extension-catalog");
-    for (i, id) in ids {
-        app.manage_plugin(Download(i));
-        assert!(!root.join(&id).exists());
-        let detail = &app.overlays.alert.as_ref().unwrap().detail;
-        assert!(detail.contains(&id), "{id} review failed: {detail}");
-        app.alert_key(&Key::Named(NamedKey::Escape), false);
-        assert!(!root.join(&id).exists());
-        app.manage_plugin(Download(i));
-        let alert = app
-            .overlays
-            .alert
-            .as_ref()
-            .expect("expected install confirmation");
-        assert!(
-            alert.detail.contains(&id),
-            "{id} on retry: {}",
-            alert.detail
-        );
-        approve(&mut app);
-        assert!(root.join(&id).join("plugin.json").is_file());
-        assert!(
-            app.extensions
-                .entries
-                .iter()
-                .any(|e| e.id == id && e.is_valid())
-        );
-    }
-    app.clear_flash();
-    shoot(&mut app, "extension-installed");
-    app.manage_plugin(Browse(Updates));
-    let layout = app.extensions_layout(app.settings_layout().body);
-    assert_eq!(layout.items.len(), 1 + app.extensions.entries.len());
-    assert!(
-        !layout
-            .buttons
-            .iter()
-            .any(|b| matches!(b.part, crate::layout::SettingsPart::Plugin(Download(_))))
-    );
 }
 
 #[test]

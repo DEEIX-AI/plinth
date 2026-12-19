@@ -56,13 +56,32 @@ fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin()
     let mut app = blank_app(false);
     app.set_experimental_extensions(true);
     for (index, tag) in ["ja-JP", "ko-KR", "de-DE", "fr-FR"].iter().enumerate() {
+        let language = &super::languages::AVAILABLE[index];
         app.install_language(index);
+        let (_, active) = app.extensions.active_localization().unwrap();
+        assert_eq!(active.name, language.name);
         assert_eq!(plinth_i18n::external_locale().as_deref(), Some(*tag));
         assert_eq!(plinth_i18n::trusted!("common-cancel"), "Cancel");
         assert_eq!(plinth_i18n::trusted!("plugin-install"), "Install");
         assert_ne!(plinth_i18n::t!("common-cancel"), "Cancel");
+        assert_ne!(plinth_i18n::t!("plugin-install"), "Install");
+        assert_ne!(plinth_i18n::t!("cmd-show-commands"), "Show All Commands");
+        let moved = plinth_i18n::t!("common-trash-moved-items", count = 2);
+        assert!(moved.contains('2'), "{tag}: {moved}");
+        assert_ne!(
+            moved,
+            plinth_i18n::trusted!("common-trash-moved-items", count = 2)
+        );
     }
     assert_eq!(plinth_i18n::t!("settings-title"), "Réglages");
+    // Review critical text with an explicit overlay, independent of which keys ship in a pack.
+    plinth_i18n::set_external_locale("fr-FR", &[("ui/main.ftl",
+        "common-delete-button = Supprimer\ncommon-delete-confirm-item = Supprimer { $name } ?\ncommon-delete-confirm-detail = Suppression"
+    )]).unwrap();
+    let (title, detail, action) = app.delete_prompt(&["draft.md".into()], true);
+    assert!(title.contains("Permanently delete") && title.contains("draft.md"));
+    assert!(detail.contains("can’t be undone"));
+    assert_eq!(action, "Delete Permanently");
     app.set_experimental_extensions(false);
     assert!(plinth_i18n::external_locale().is_none());
 }
@@ -129,4 +148,172 @@ body = "Daily text"
             .unwrap(),
         "/daily"
     );
+}
+
+#[test]
+fn desktop_resource_entry_allows_manual_archives_but_rejects_command_packages() {
+    use super::store_tests::{FORMAT, approve, manage_click, manager};
+    use crate::layout::PluginAction::Install;
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, root) = manager("resources-manual");
+    assert_eq!(app.settings_layout().page, SettingsPage::Extensions);
+    manage_click(&mut app, Install);
+    // ZIP, folder and cancel. No Git installation in the resource host.
+    assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 3);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    let source = sample_folder("resources-manual-source").join("package");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("plugin.json"), FORMAT).unwrap();
+    app.prepare_local_plugin(None, source.clone());
+    assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 1);
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(!root.join("test.words").exists());
+    assert!(app.extensions.commands.is_empty());
+
+    fs::write(
+        source.join("plugin.json"),
+        r#"{
+        "id":"example.notes","name":"Notes","version":"1.0.0","winc":">=0.3.0",
+        "contributes":{"snippets":[{"language":"markdown","path":"notes.json"}]}
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("notes.json"),
+        r#"{"Note":{"prefix":"note","body":"Note"}}"#,
+    )
+    .unwrap();
+    let archive = source.with_extension("zip");
+    fs::write(&archive, plinth_plugin::pack(&source).unwrap()).unwrap();
+    app.prepare_local_plugin(None, archive);
+    assert!(!root.join("example.notes").exists());
+    approve(&mut app);
+    assert!(root.join("example.notes").join("notes.json").is_file());
+    assert!(app.extensions.commands.is_empty());
+}
+
+#[test]
+fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
+    use super::store_tests::{manage_click, manager};
+    use crate::app::{
+        CatalogView,
+        dialog::FormKind,
+        snapshot::{click, shoot},
+    };
+    use crate::layout::{PluginAction::*, SettingsPart};
+    use plinth_render::Rect;
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, root) = manager("resources-preview");
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(990., 748., 2.);
+    app.relayout();
+    let pack = |id: &str, name: &str, summary: &str| {
+        serde_json::json!({
+            "id":id, "name":name, "version":"0.1.0","minPlinth":"0.1.0-beta.5",
+            "repository":"DEEIX-AI/plinth-extensions","tag":"v1","asset":"pack.zip","official":true,
+            "sha256":"a".repeat(64),"categories":["languages"],"permissions":[],
+            "summary":{"en":name,"zh":summary}
+        })
+    };
+    let de = pack(
+        "plinth.locale-de-de",
+        "Deutsch",
+        "德语界面预览，已翻译常用操作和部分设置，其余文案回退到英文。",
+    );
+    let fr = pack(
+        "plinth.locale-fr-fr",
+        "Français",
+        "法语界面预览，已翻译常用操作和部分设置，其余文案回退到英文。",
+    );
+    let ja = pack(
+        "plinth.locale-ja-jp",
+        "日本語",
+        "日语界面预览，已翻译常用操作和部分设置，其余文案回退到英文。",
+    );
+    let ko = pack(
+        "plinth.locale-ko-kr",
+        "한국어",
+        "韩语界面预览，已翻译常用操作和部分设置，其余文案回退到英文。",
+    );
+    let list = |items| {
+        plinth_plugin::catalog::parse(
+            &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":items})).unwrap(),
+        )
+    };
+    let locale = plinth_i18n::external_locale();
+    app.finish_catalog(list(vec![de.clone(), fr.clone(), ja, ko]));
+    manage_click(&mut app, Browse(CatalogView::All));
+    let wide = Rect::new(0., 0., 700., 900.);
+    let layout = app.extensions_layout(wide);
+    assert_eq!(layout.items.iter().filter(|r| r.preview).count(), 4);
+    for i in 0..4 {
+        assert!(
+            layout
+                .buttons
+                .iter()
+                .any(|b| b.part == SettingsPart::Plugin(Download(i)))
+        );
+    }
+    let saved_scroll = app.settings.scroll;
+    shoot(&mut app, "catalog-list");
+    manage_click(&mut app, Preview(1));
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Extension(preview) = &dialog.kind else {
+        panic!("expected preview")
+    };
+    assert_eq!(preview.release.name, "Français");
+    assert!(preview.sample.is_some());
+    assert!(app.form_plan(dialog).enabled);
+    assert!(!root.join("plinth.locale-fr-fr").exists());
+    assert_eq!(plinth_i18n::external_locale(), locale);
+    assert!(app.overlays.alert.is_none());
+    shoot(&mut app, "catalog-dialog");
+    app.dialog_key(&Key::Named(NamedKey::Escape), "", false);
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.settings.scroll, saved_scroll);
+    app.select_theme(true);
+    manage_click(&mut app, Preview(2));
+    shoot(&mut app, "catalog-dialog-dark");
+    let close = app.dialog_layout().close;
+    click(&mut app, (close.x + close.w / 2., close.y + close.h / 2.));
+    assert!(app.overlays.form_dialog.is_none());
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(640., 812., 2.);
+    app.relayout();
+    shoot(&mut app, "catalog-list-narrow");
+    manage_click(&mut app, Preview(2));
+    shoot(&mut app, "catalog-dialog-narrow");
+    click(&mut app, (12., 100.));
+    assert!(app.overlays.form_dialog.is_none());
+    app.settings.extension_query.set_text("fran");
+    manage_click(&mut app, Preview(1));
+    app.finish_catalog(list(vec![fr, de.clone()]));
+    assert!(
+        app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    app.finish_catalog(list(vec![de]));
+    assert!(
+        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
+            .enabled
+    );
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_some());
+    let cancel = app.dialog_layout().cancel;
+    click(
+        &mut app,
+        (cancel.x + cancel.w / 2., cancel.y + cancel.h / 2.),
+    );
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.settings.extension_query.text(), "fran");
+    assert!(!root.join("plinth.locale-fr-fr").exists());
+    assert!(app.overlays.alert.is_none());
 }

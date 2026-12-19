@@ -1,6 +1,8 @@
 # Plinth 本地插件
 
-默认构建隐藏扩展页。桌面端选择下面一种构建，再在「设置 → 扩展」打开总开关（`experimental.extensions`）。两种构建都识别 `plinth-extension.toml` 和 `plugin.json`，共用安装目录和启停状态。每个包只能放一种清单，安装目录名须与插件 ID 相同。
+桌面程序默认提供「设置 → 扩展」，总开关（`experimental.extensions`）默认关闭。开启后可手动安装本地 ZIP 或文件夹，也可点击「发现扩展」访问在线目录。选择目录条目只显示预览，安装和更新仍需单独确认。网页预览不提供扩展入口。
+
+桌面程序只启用资源模式。实验构建额外支持本机命令。两种构建都识别 `plinth-extension.toml` 和 `plugin.json`，共用安装目录和启停状态。每个包只能放一种清单，安装目录名须与插件 ID 相同。
 
 | 构建特性 | 可以使用的扩展 | 启用方式 |
 | --- | --- | --- |
@@ -98,11 +100,39 @@ cargo xtask plugin pack crates/plinth-app/language-packs/fr-FR french.zip
 
 检查结果的 `localizations` 按语言报告有效键数 `translated`、内置总数 `total`、未识别的键 `unknown`。未识别键用于排查拼写错误和版本差异。无有效消息、语法损坏、参数不符或键重复会阻止安装和更新。覆盖数只反映键名和结构，不能衡量翻译质量。只供宿主确认框使用的键即使被识别，也不会覆盖确认框。
 
-### 语言包发布前检查
+### 官方包的唯一来源
 
-1. 在应用仓库运行 `cargo test -p plinth-i18n --lib`，检查中英文键和参数、Fluent 消息间的引用，以及离线包中不再用于普通界面的词条。
-2. 用 `cargo xtask plugin check <目录> --json` 分别检查离线包和待分发的同语种包。确认 `resourceIssue` 为 `null`，逐一核对 `unknown`。切换后验证缺键回退及安装确认框。
-3. 同一 ID 和版本的离线包、发布 ZIP 解包后的 `plugin.json` 与 `ui/` 必须一致。有差异时先统一源文件，为修订包分配新版本，保留旧版发布件。
+[公开扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)的 `official/language-<tag>/ui/main.ftl` 是日、韩、德、法四种预览翻译的编辑入口。社区可提交单条翻译建议，或在该仓库向原语言包提 PR。包 ID 保持不变。修改后递增包版本，应用版本仍由根目录 `VERSION` 管理。
+
+应用仓库的 `crates/plinth-app/language-packs/` 保存从同一批官方 ZIP 导入的离线快照。编译和安装内置语言都不访问网络，也无需旁边有公开仓库。请勿在此手工改译文。每个包的 ID、版本、附件名和 SHA-256 保存在 `lock.json`。脚本按目录构建器固定的 ZIP 格式重建摘要。CI 和发版预检都执行离线检查。
+
+### 维护与发布
+
+以下命令从应用仓库运行，`EXT` 指向本地的扩展仓库。翻译基准导出界面分组、中英文 Fluent 原文与变量，排除仅用于宿主可信提示的消息。标记为 `referenceOnly` 的词条须与引用它的消息一起翻译。应用按全部内置消息统计覆盖率，社区按开放消息统计。译者可以在扩展仓库独立运行检查，详见该仓库的 `translations/README.md`。
+
+```sh
+export EXT=../plinth-extensions
+cargo test --locked -p plinth-i18n --lib
+cargo run --locked -p plinth-i18n --example translation-baseline -- "$EXT/translations/baseline.json"
+(
+  cd "$EXT"
+  python3 -m venv .venv
+  .venv/bin/python -m pip install --require-hashes -r translations/requirements.txt
+  .venv/bin/python scripts/translations.py --coverage
+  .venv/bin/python -m unittest discover -s scripts
+  .venv/bin/python scripts/catalog.py
+)
+python3 scripts/language-packs.py sync --dist "$EXT/dist"
+python3 scripts/language-packs.py check --dist "$EXT/dist"
+python3 scripts/language-packs.py check
+python3 -B scripts/test-language-packs.py
+cargo test --locked -p plinth-plugin --lib language_pack
+cargo test --locked -p plinth-app --features resource-extensions --lib app::plugins::resource_tests
+```
+
+1. 基准更新时先比较旧版，核对新增、变更和废弃键。对缺键、复数、长文本和安装提示进行桌面验收，安排母语审校。
+2. `sync` 先核对全部四包的官方来源、版本、身份、文件集合和摘要，再写出离线文件。修改已锁定包要升版。遇到本地改动先检查差异。提交时一并纳入快照与锁文件。
+3. 发版前将已发布的 `index.json` 和其中对应的四个 ZIP 放在同一目录，用 `python3 scripts/language-packs.py check --dist <目录>` 核对。候选目录只验证待发布内容。线上索引由扩展仓库的发布流程更新。保留旧版本 ZIP，禁止原地替换。
 
 「跟随系统」会按系统语言偏好匹配已安装且启用的语言。手动选择的语言按插件 ID 和语言标签保存。关闭或移除该包时恢复内置语言，重新启用同一包后可恢复选择。切换至内置语言会清除外部语言偏好。语言包覆盖使用 Fluent 的界面文案，未接入 Fluent 的内容、系统对话框和发行说明由各自来源决定。
 
@@ -217,6 +247,7 @@ Plinth 可以直接预览 `.html`、`.htm` 和 `.xhtml` 的标题、段落、列
 Plinth 的用户界面统一使用「扩展」（Extensions）。主题、图标、语言包、写作辅助和工具可作为同一扩展提供的不同能力。清单、命令和社区话题沿用 `plugin.json`、`cargo xtask plugin` 和 `plinth-plugin`。
 
 - 「已安装」和「扩展商店」共用搜索框。用 ⌘F（Windows 和 Linux 上用 Ctrl+F）聚焦，输入只在本机筛选。点击「已安装」可折叠或展开列表，搜索时会临时显示匹配项。商店分类只筛选商店列表，已经安装的扩展在上方管理。
+- 点击商店列表中的名称或说明，在弹窗中查看版本、来源仓库和扩展 ID。关闭弹窗会保留筛选条件和滚动位置。可以在列表或弹窗中点击安装或更新。四个官方语言包用应用随附的菜单文案与当前界面对照，在线版本的实际译文可能不同。主题可以通过目录中的 `themePreview` 提供六个 RGB 色样。预览不会下载扩展包、加载远程说明或切换当前语言与主题。
 - 已安装扩展的开关独立于详情，点名称可查看权限、显示所在文件夹、更新、恢复和移除。已授权的命令扩展若声明设置，可直接点开关旁的齿轮逐项修改，确认后统一保存。此流程不会运行命令。
 - 点击「发现扩展」「可用更新」或从外观、语言菜单进入特定分类时，桌面端才访问 [GitHub 目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。只发送目录请求，不上传本地扩展清单和搜索词。在同一窗口中，成功获取的索引复用 24 小时，点击「刷新」可立即重新获取。刷新失败会保留已有目录，仍可管理本地扩展。
 - 更新按扩展 ID 和语义化版本比较。下载仅限索引中指定的 GitHub Release。桌面端验证 ZIP 的 SHA-256、最低 Plinth 版本、ID、版本和权限声明，再复用本地安装的解包、确认和备份流程。摘要校验用于识别被替换的文件，仍应核对发布者和申请的权限。更新不会自动安装。

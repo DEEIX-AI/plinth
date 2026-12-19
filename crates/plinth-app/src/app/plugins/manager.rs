@@ -22,6 +22,22 @@ impl App {
         match action {
             PluginAction::Browse(view) => self.browse_extensions(view),
             PluginAction::Refresh => self.refresh_catalog(),
+            PluginAction::Preview(index) => {
+                if let Some(release) = self.extension_browser().releases.get(index) {
+                    let installed = self
+                        .extensions
+                        .entries
+                        .iter()
+                        .find(|e| e.id == release.id)
+                        .map(|e| e.version.clone());
+                    let preview = crate::app::dialog::ExtensionPreview::new(release, installed);
+                    self.show_form_dialog(
+                        FormKind::Extension(Box::new(preview)),
+                        TextField::default(),
+                        DialogPart::Close,
+                    );
+                }
+            }
             PluginAction::Search => self.focus = crate::app::Focus::ExtensionSearch,
             PluginAction::ClearSearch => {
                 self.settings.extension_query.set_text("");

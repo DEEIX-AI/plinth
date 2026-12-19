@@ -28,6 +28,8 @@ use std::{
     not(feature = "experimental-modules")
 ))]
 mod resource_tests;
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+mod store_tests;
 #[cfg(all(test, unix, feature = "experimental-modules"))]
 mod tests;
 
