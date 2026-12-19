@@ -411,3 +411,82 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
     assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
     assert_eq!(leftovers(), 0);
 }
+
+#[test]
+fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("appcast.xml");
+    let key = signing_key().verifying_key();
+    let feed = appcast(&[item_xml(
+        "1.0.0",
+        std::env::consts::ARCH,
+        "https://example.org/app",
+        1,
+        &encode_base64(&[1; 64]),
+    )]);
+    std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
+    let result = race(
+        &[file_url(&path)],
+        &key,
+        plinth_config::UpdateChannel::Stable,
+    );
+    assert!(
+        matches!(result, Err(Failure::UpdateSignature)),
+        "the signature failure lost its reason"
+    );
+}
+
+#[test]
+fn update_check_does_not_report_latest_for_broken_package_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("appcast.xml");
+    let key = signing_key();
+    let feed = appcast(&[item_xml(
+        "1.0.0",
+        std::env::consts::ARCH,
+        "https://example.org/app",
+        1,
+        "bad-signature",
+    )]);
+    std::fs::write(&path, sign_feed(&feed, &key)).unwrap();
+    assert!(matches!(
+        race(
+            &[file_url(&path)],
+            &key.verifying_key(),
+            plinth_config::UpdateChannel::Stable
+        ),
+        Err(Failure::Invalid)
+    ));
+}
+
+#[test]
+fn update_check_mirror_failures_preserve_signature_reason_without_masking_success() {
+    let wrong = || Err(Failure::UpdateSignature);
+    let offline = || Err(Failure::Network);
+    for results in [[wrong(), offline()], [offline(), wrong()]] {
+        assert!(matches!(
+            prefer_installable(results),
+            Err(Failure::UpdateSignature)
+        ));
+    }
+    assert!(matches!(prefer_installable([wrong(), Ok(None)]), Ok(None)));
+}
+
+#[test]
+fn update_check_manual_request_joins_background_work_but_not_an_install() {
+    let mut app = crate::plinth::Plinth::new(None, None);
+    let id = app.add_detached(crate::app::App::new(
+        plinth_editor::Editor::default(),
+        None,
+        crate::bench::Bench::off(),
+        plinth_config::Config::default(),
+    ));
+    let mut work = Work::default();
+    assert!(work.begin_check(None));
+    assert!(!work.begin_check(Some(id)));
+    assert!(!work.begin_check(None));
+    assert!(matches!(work.activity, Activity::Checking(Some(owner)) if owner == id));
+    work.activity = Activity::Installing;
+    assert!(!work.begin_check(Some(id)));
+    assert!(matches!(work.activity, Activity::Installing));
+}

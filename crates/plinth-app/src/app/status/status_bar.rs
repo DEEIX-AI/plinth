@@ -442,7 +442,7 @@ impl App {
             }
             UpdateState::Downloading(..) => {}
             #[cfg(target_os = "macos")]
-            _ => crate::macos::check_for_updates(true),
+            _ => self.request_update_check(),
             #[cfg(not(target_os = "macos"))]
             _ => match crate::updates::delivery() {
                 Some(Delivery::Download) => {

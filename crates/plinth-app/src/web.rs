@@ -86,6 +86,8 @@ pub enum Failure {
     Server,
     /// 取回的内容不对。
     Invalid,
+    /// 更新清单没有可信的签名。
+    UpdateSignature,
     /// 其他原因：命令的错误输出，去掉了其中的用户名和密码。
     Other(String),
 }
@@ -139,6 +141,7 @@ impl Failure {
             Failure::Network => t!("net-network").to_owned(),
             Failure::Server => t!("net-server").to_owned(),
             Failure::Invalid => t!("net-invalid").to_owned(),
+            Failure::UpdateSignature => t!("settings-updates-signature").to_owned(),
             Failure::Other(message) => message.clone(),
         }
     }

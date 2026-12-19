@@ -679,13 +679,7 @@ impl App {
             }
             UserEvent::OpenSettings => self.open_settings(),
             #[cfg(target_os = "macos")]
-            UserEvent::CheckForUpdates => {
-                if self.can_check_updates() {
-                    self.settings_check_updates();
-                } else {
-                    self.open_settings_page(Some(crate::layout::SettingsPage::General));
-                }
-            }
+            UserEvent::CheckForUpdates => self.check_updates_from_menu(),
             #[cfg(target_os = "macos")]
             UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。

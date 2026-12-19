@@ -17,11 +17,12 @@ use objc2::{class, msg_send, sel};
 use plinth_config::UpdateChannel;
 
 use super::files::{ns_string, rust_string};
-use crate::plinth::UpdateState;
+use crate::plinth::{UpdateState, WindowKey};
 use crate::update_feed::{
     VerifiedFeed, highest_appcast_version, is_core_downgrade, offer_update, public_key,
-    resolve_available_channel, verify_appcast,
+    remember_failure, resolve_available_channel, verify_appcast,
 };
+use crate::web::Failure;
 
 /// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
 const FIRST_CHECK: f64 = 5.0;
@@ -52,8 +53,8 @@ struct Updater {
     racing: bool,
     /// 发起本轮并发请求时所使用的解析后发布通道（用于在切换通道时丢弃过期结果）。
     racing_channel: Option<UpdateChannel>,
-    /// 比完以后由用户发起检查（显示更新窗口）；否则在后台检查。
-    user: bool,
+    /// 发起手动检查的窗口。自动检查合并进来时不能抹掉它。
+    requester: Option<WindowKey>,
 }
 
 impl Updater {
@@ -243,7 +244,7 @@ pub fn start(
         feed: None,
         racing: false,
         racing_channel: None,
-        user: false,
+        requester: None,
     }));
     report(UpdateState::Idle);
     true
@@ -256,12 +257,11 @@ pub fn available() -> bool {
 
 /// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle 或手动退回引导。
 ///
-/// `user` 为真时是用户要求的（菜单、状态栏的提示）：Sparkle 显示更新窗口，没有新版本、出错也
-/// 告诉用户；否则在后台检查，找到新版本时由 `found` 提示。正在比的时候再要求，比完一并处理。
-pub fn check(user: bool) {
+/// 手动检查在预检失败时通知发起窗口，成功后由 Sparkle 提示。定时检查不弹窗。
+pub fn check(requester: Option<WindowKey>) {
     let start = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
-        updater.user |= user;
+        updater.requester = requester.or(updater.requester);
         if updater.racing {
             return None;
         }
@@ -282,10 +282,43 @@ pub fn check(user: bool) {
     }
 }
 
-enum RaceOutcome {
+#[derive(Debug, PartialEq, Eq)]
+enum FeedChoice {
     SparkleFeed(String),
     ManualRollback(String),
-    Failed,
+}
+
+type RaceOutcome = Result<FeedChoice, Failure>;
+
+/// 一组地址只结算一次。回退提示和错误均须等所有首选地址返回。
+#[derive(Default)]
+struct Race {
+    left: usize,
+    fallback: Option<String>,
+    failure: Option<Failure>,
+}
+
+impl Race {
+    fn settle(&mut self, outcome: RaceOutcome) -> Option<RaceOutcome> {
+        self.left = self.left.checked_sub(1)?;
+        match outcome {
+            Ok(feed @ FeedChoice::SparkleFeed(_)) => {
+                self.left = 0;
+                return Some(Ok(feed));
+            }
+            Ok(FeedChoice::ManualRollback(version)) => self.fallback = Some(version),
+            Err(reason) => remember_failure(&mut self.failure, reason),
+        }
+        if self.left != 0 {
+            return None;
+        }
+        Some(
+            self.fallback
+                .take()
+                .map(FeedChoice::ManualRollback)
+                .ok_or_else(|| self.failure.take().unwrap_or(Failure::Invalid)),
+        )
+    }
 }
 
 static RACE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -296,7 +329,7 @@ fn classify_appcast_response(
     feed: &str,
     channel: UpdateChannel,
     bundle_key: VerifyingKey,
-) -> Option<RaceOutcome> {
+) -> RaceOutcome {
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
@@ -304,13 +337,13 @@ fn classify_appcast_response(
     };
     let current = plinth_version::VERSION;
     match verify_appcast(bytes, &bundle_key, current, channel, "macos", arch)? {
-        VerifiedFeed::ManualRollback(version) => Some(RaceOutcome::ManualRollback(version)),
+        VerifiedFeed::ManualRollback(version) => Ok(FeedChoice::ManualRollback(version)),
         VerifiedFeed::Installable(xml) => {
-            let version = highest_appcast_version(xml, "macos", arch)?;
+            let version = highest_appcast_version(xml, "macos", arch).ok_or(Failure::Invalid)?;
             if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
-                return Some(RaceOutcome::ManualRollback(version));
+                return Ok(FeedChoice::ManualRollback(version));
             }
-            Some(RaceOutcome::SparkleFeed(feed.to_owned()))
+            Ok(FeedChoice::SparkleFeed(feed.to_owned()))
         }
     }
 }
@@ -319,16 +352,9 @@ fn classify_appcast_response(
 ///
 /// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
 fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, delegate: usize) {
-    /// 还没返回的请求数，以及是否已经有通道胜出。
-    struct Race {
-        left: usize,
-        won: bool,
-        fallback: Option<RaceOutcome>,
-    }
     let state = Arc::new(Mutex::new(Race {
         left: feeds.len(),
-        won: false,
-        fallback: None,
+        ..Race::default()
     }));
     // SAFETY: `NSURLSession`、`NSURL`、`NSURLRequest` 是公开 API，可在任意线程使用。请求和任务
     // 由会话持有到完成。完成回调在会话的后台队列上执行：只读 `data`、`response`、`error`（回调
@@ -337,14 +363,14 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
     unsafe {
         let session: *mut AnyObject = msg_send![class!(NSURLSession), sharedSession];
         let Some(session) = session.as_ref() else {
-            return finish(delegate, RaceOutcome::Failed);
+            return finish(delegate, Err(Failure::Network));
         };
         for feed in feeds {
             let url = ns_string(&feed)
                 .map(|s| -> *mut AnyObject { msg_send![class!(NSURL), URLWithString: &*s] })
                 .filter(|url| !url.is_null());
             let Some(url) = url else {
-                settle(&state, delegate, None);
+                settle(&state, delegate, Err(Failure::Invalid));
                 continue;
             };
             // NSURLRequestReloadIgnoringLocalCacheData = 1：每次都取最新的 appcast。
@@ -354,51 +380,41 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
                 cachePolicy: 1usize,
                 timeoutInterval: FEED_TIMEOUT
             ];
-            let state = Arc::clone(&state);
+            if request.is_null() {
+                settle(&state, delegate, Err(Failure::Invalid));
+                continue;
+            }
+            let pending = Arc::clone(&state);
             let handler = RcBlock::new(
                 move |data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject| {
-                    let outcome = error
-                        .is_null()
-                        .then(|| appcast_bytes(data, response))
-                        .flatten()
-                        .and_then(|bytes| {
+                    let outcome = if error.is_null() {
+                        appcast_bytes(data.as_ref(), response.as_ref()).and_then(|bytes| {
                             classify_appcast_response(bytes, &feed, channel, bundle_key)
-                        });
-                    settle(&state, delegate, outcome);
+                        })
+                    } else {
+                        Err(Failure::Network)
+                    };
+                    settle(&pending, delegate, outcome);
                 },
             );
             let task: *mut AnyObject =
                 msg_send![session, dataTaskWithRequest: request, completionHandler: &*handler];
             if let Some(task) = task.as_ref() {
                 let () = msg_send![task, resume];
+            } else {
+                settle(&state, delegate, Err(Failure::Network));
             }
         }
     }
 
-    /// 记下一个请求的结果；第一个成功的、或者全部失败时，把结果送回主线程。
-    fn settle(state: &Mutex<Race>, delegate: usize, outcome: Option<RaceOutcome>) {
-        let Ok(mut race) = state.lock() else {
-            return;
-        };
-        race.left = race.left.saturating_sub(1);
-        if race.won {
-            return;
+    fn settle(state: &Mutex<Race>, delegate: usize, outcome: RaceOutcome) {
+        let result = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .settle(outcome);
+        if let Some(result) = result {
+            finish(delegate, result);
         }
-        let result = match outcome {
-            Some(feed @ RaceOutcome::SparkleFeed(_)) => feed,
-            other => {
-                if other.is_some() {
-                    race.fallback = other;
-                }
-                if race.left > 0 {
-                    return;
-                }
-                race.fallback.take().unwrap_or(RaceOutcome::Failed)
-            }
-        };
-        race.won = true;
-        drop(race);
-        finish(delegate, result);
     }
 
     /// 把结果登记并把令牌送回主线程上的委托。
@@ -423,31 +439,38 @@ fn race(feeds: Vec<String>, channel: UpdateChannel, bundle_key: VerifyingKey, de
     }
 }
 
-/// 若回应是 HTTP 200（或非 HTTP）且包含 `<rss`，返回原始字节切片。
+/// HTTP 错误先按请求失败处理，签名和清单内容由共用校验器检查。
 ///
 /// # Safety
 ///
 /// `data`、`response` 为空或指向回调期间有效的 `NSData`、`NSURLResponse`。
-unsafe fn appcast_bytes<'a>(data: *mut AnyObject, response: *mut AnyObject) -> Option<&'a [u8]> {
+unsafe fn appcast_bytes<'a>(
+    data: Option<&'a AnyObject>,
+    response: Option<&AnyObject>,
+) -> Result<&'a [u8], Failure> {
     // SAFETY: 由调用方保证两个指针为空或有效；`bytes` 指向 `length` 个字节，在 `data` 释放前有效。
     unsafe {
-        if let Some(response) = response.as_ref() {
+        if let Some(response) = response {
             let http: Bool = msg_send![response, respondsToSelector: sel!(statusCode)];
             if http.as_bool() {
                 let status: isize = msg_send![response, statusCode];
                 if status != 200 {
-                    return None;
+                    return Err(if status == 407 {
+                        Failure::ProxyAuth
+                    } else {
+                        Failure::Server
+                    });
                 }
             }
         }
-        let data = data.as_ref()?;
+        let data = data.ok_or(Failure::Invalid)?;
         let len: usize = msg_send![data, length];
-        let bytes: *const u8 = msg_send![data, bytes];
-        if bytes.is_null() {
-            return None;
+        // NSData.bytes 的 Objective-C 类型是 const void *，不能按 C 字符串接收。
+        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
+        if bytes.is_null() || len == 0 || len > 4 * 1024 * 1024 {
+            return Err(Failure::Invalid);
         }
-        let bytes = std::slice::from_raw_parts(bytes, len);
-        bytes.windows(4).any(|w| w == b"<rss").then_some(bytes)
+        Ok(std::slice::from_raw_parts(bytes.cast::<u8>(), len))
     }
 }
 
@@ -718,7 +741,11 @@ extern "C-unwind" fn aborted(
     // SAFETY: `error` 为空或是回调期间有效的 NSError，`code` 是它的公开属性。
     let code = unsafe { error.as_ref().map(|e| -> isize { msg_send![e, code] }) };
     if !matches!(code, Some(1001 | 4007)) {
-        report(UpdateState::Failed(None));
+        // Sparkle handles its own manual UI. Never issue a second alert here.
+        report(UpdateState::Failed {
+            reason: None,
+            requester: None,
+        });
     }
 }
 
@@ -733,7 +760,7 @@ extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObje
 
 /// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查或弹出手动退回引导。
 ///
-/// 都失败时后台检查就此作罢；用户要求的仍交给 Sparkle，由它告诉用户检查失败。
+/// 预检失败时不调用 Sparkle，只有手动检查向发起窗口报告原因。
 extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObject) {
     // SAFETY: `token` 为空或是送达期间有效的 NSString。
     let outcome = unsafe { token.as_ref().and_then(|f| rust_string(f)) }
@@ -743,41 +770,41 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             let pos = results.iter().position(|(k, _)| *k == id)?;
             Some(results.swap_remove(pos).1)
         })
-        .unwrap_or(RaceOutcome::Failed);
+        .unwrap_or(Err(Failure::Invalid));
     enum Next {
         Continue {
             controller: Retained<AnyObject>,
-            user: bool,
+            requester: Option<WindowKey>,
             outcome: RaceOutcome,
         },
-        RetryUser,
+        RetryUser(WindowKey),
         Discard,
     }
     let next = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
         updater.racing = false;
         let expected_channel = updater.racing_channel.take();
-        let user = std::mem::take(&mut updater.user);
+        let requester = updater.requester.take();
         if expected_channel != updater.resolved_channel() {
             updater.feed = None;
-            return Some(if user { Next::RetryUser } else { Next::Discard });
+            return Some(requester.map_or(Next::Discard, Next::RetryUser));
         }
         updater.feed = match &outcome {
-            RaceOutcome::SparkleFeed(url) => Some(url.clone()),
+            Ok(FeedChoice::SparkleFeed(url)) => Some(url.clone()),
             _ => None,
         };
         Some(Next::Continue {
             controller: updater.controller.clone(),
-            user,
+            requester,
             outcome,
         })
     });
     let Some(next) = next else {
         return;
     };
-    let (controller, user, outcome) = match next {
-        Next::RetryUser => {
-            check(true);
+    let (controller, requester, outcome) = match next {
+        Next::RetryUser(key) => {
+            check(Some(key));
             return;
         }
         Next::Discard => {
@@ -786,14 +813,14 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
         }
         Next::Continue {
             controller,
-            user,
+            requester,
             outcome,
-        } => (controller, user, outcome),
+        } => (controller, requester, outcome),
     };
     match outcome {
-        RaceOutcome::ManualRollback(version) => {
+        Ok(FeedChoice::ManualRollback(version)) => {
             report(UpdateState::Found(version.clone()));
-            if user {
+            if requester.is_some() {
                 notify(None);
                 prompt_manual(version);
             } else {
@@ -801,17 +828,17 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             }
             return;
         }
-        RaceOutcome::Failed => {
+        Err(reason) => {
             notify(None);
-            report(UpdateState::Failed(None));
+            report(UpdateState::check_failed(reason, requester));
             return;
         }
-        RaceOutcome::SparkleFeed(_) => {}
+        Ok(FeedChoice::SparkleFeed(_)) => {}
     }
     // 不在借用 `UPDATER` 时调用 Sparkle：它会同步回调 `feedURLStringForUpdater:`。
     // SAFETY: `controller` 是有效的 `SPUStandardUpdaterController`，在主线程调用它的公开方法。
     unsafe {
-        if user {
+        if requester.is_some() {
             let nil: *mut AnyObject = std::ptr::null_mut();
             let () = msg_send![&*controller, checkForUpdates: nil];
         } else {
@@ -848,4 +875,76 @@ fn notify(version: Option<String>) {
             (hooks.found)(version);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_check_reads_native_response_bytes_including_embedded_nul() {
+        objc2::rc::autoreleasepool(|_| {
+            let bytes = b"<rss>\0</rss>";
+            // SAFETY: NSData copies the slice. The response is borrowed only inside this pool.
+            unsafe {
+                let data: *mut AnyObject = msg_send![
+                    class!(NSData),
+                    dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(),
+                    length: bytes.len()
+                ];
+                assert_eq!(appcast_bytes(data.as_ref(), None), Ok(bytes.as_slice()));
+                assert_eq!(appcast_bytes(None, None), Err(Failure::Invalid));
+            }
+        });
+    }
+
+    #[test]
+    fn update_check_signature_error_survives_faster_and_slower_failed_mirrors() {
+        for failures in [
+            [Failure::Server, Failure::UpdateSignature],
+            [Failure::UpdateSignature, Failure::Network],
+        ] {
+            let mut race = Race {
+                left: 2,
+                ..Race::default()
+            };
+            let [first, second] = failures;
+            assert_eq!(race.settle(Err(first)), None);
+            assert_eq!(
+                race.settle(Err(second)),
+                Some(Err(Failure::UpdateSignature))
+            );
+            assert_eq!(race.settle(Err(Failure::Timeout)), None);
+        }
+    }
+
+    #[test]
+    fn update_check_failed_mirror_never_overrides_installable_or_rollback() {
+        let rollback = || Ok(FeedChoice::ManualRollback("0.0.11".into()));
+        let valid = || Ok(FeedChoice::SparkleFeed("verified".into()));
+        let mut race = Race {
+            left: 4,
+            ..Race::default()
+        };
+        assert_eq!(race.settle(rollback()), None);
+        assert_eq!(race.settle(Err(Failure::UpdateSignature)), None);
+        assert_eq!(race.settle(valid()), Some(valid()));
+        assert_eq!(race.settle(Err(Failure::Server)), None);
+        let mut race = Race {
+            left: 2,
+            ..Race::default()
+        };
+        assert_eq!(race.settle(rollback()), None);
+        assert_eq!(race.settle(Err(Failure::Network)), Some(rollback()));
+    }
+
+    #[test]
+    fn update_check_distinguishes_invalid_content_and_untrusted_feed() {
+        let key = public_key(crate::update_feed::LEGACY_PUBLIC_KEY).unwrap();
+        let check = |bytes| classify_appcast_response(bytes, "local", UpdateChannel::Beta, key);
+        assert_eq!(check(b"<html>server error</html>"), Err(Failure::Invalid));
+        assert_eq!(check(b"<rss/>"), Err(Failure::UpdateSignature));
+        let wrong = include_bytes!("../../../../release/common/fixtures/appcasts/0.1.0-beta.7.xml");
+        assert_eq!(check(wrong), Err(Failure::UpdateSignature));
+    }
 }

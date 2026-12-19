@@ -713,6 +713,49 @@ impl App {
         self.request_redraw();
     }
 
+    /// 手动预检失败时只提示发起检查的窗口，已有模态框时保留原操作。
+    pub(crate) fn show_update_failure(&mut self, reason: Option<&crate::web::Failure>) {
+        let title = t!("settings-updates-failed-title");
+        let detail = reason.map_or_else(
+            || t!("settings-updates-failed").to_owned(),
+            crate::web::Failure::message,
+        );
+        if !self.present_alert(
+            title,
+            &detail,
+            vec![AlertButton::new(t!("common-close"))],
+            None,
+            |_, _| None,
+        ) {
+            self.notify(
+                NoticeKind::Error,
+                t!("settings-updates-failed-because", reason = detail),
+            );
+        }
+    }
+
+    /// 菜单请求可以加入正在进行的预检。已找到新版本时，检查命令也不应触发安装。
+    pub(in crate::app) fn check_updates_from_menu(&mut self) {
+        use crate::plinth::UpdateState;
+        if self.can_check_updates()
+            || matches!(
+                *self.link.shared.update_state.borrow(),
+                UpdateState::Checking
+            )
+        {
+            self.request_update_check();
+        } else {
+            self.open_settings_page(Some(crate::layout::SettingsPage::General));
+        }
+    }
+
+    pub(in crate::app) fn request_update_check(&self) {
+        #[cfg(target_os = "macos")]
+        crate::macos::check_for_updates(self.link.key);
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        crate::updates::check(self.link.key);
+    }
+
     /// 处理「通用」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
     /// 检查更新，结果显示在该页和状态栏上。
     ///
@@ -725,10 +768,7 @@ impl App {
             return;
         }
         if self.can_check_updates() {
-            #[cfg(target_os = "macos")]
-            crate::macos::check_for_updates(true);
-            #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-            crate::updates::check();
+            self.request_update_check();
         }
     }
 
@@ -940,5 +980,112 @@ mod update_channel_tests {
             .as_ref()
             .expect("manual rollback prompt should open in-app alert");
         assert!(!alert.buttons[0].destructive);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod update_failure_tests {
+    use super::*;
+    use crate::plinth::{Plinth, UpdateState};
+    use crate::web::Failure;
+
+    fn window() -> App {
+        App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        )
+    }
+
+    #[test]
+    fn update_check_manual_failure_only_alerts_the_requesting_window_once() {
+        let mut app = Plinth::new(None, None);
+        let first = app.add_detached(window());
+        let second = app.add_detached(window());
+        app.set_active(first);
+        app.apply_update_state(UpdateState::check_failed(
+            Failure::UpdateSignature,
+            Some(second),
+        ));
+        assert!(app.app(first).overlays.alert.is_none());
+        let alert = app.app(second).overlays.alert.take().unwrap();
+        assert_eq!(alert.message, t!("settings-updates-failed-title"));
+        assert_eq!(alert.detail, t!("settings-updates-signature"));
+        assert_eq!(alert.buttons.len(), 1);
+        assert!(!alert.buttons[0].destructive);
+        let status = app.app(first).link.shared.update_state.borrow().clone();
+        assert!(matches!(
+            status,
+            UpdateState::Failed {
+                requester: None,
+                ..
+            }
+        ));
+        app.apply_update_state(status);
+        assert!(app.app(second).overlays.alert.is_none());
+        assert!(app.app(second).can_check_updates());
+    }
+
+    #[test]
+    fn update_check_background_and_sparkle_failures_only_update_status() {
+        let mut app = Plinth::new(None, None);
+        let id = app.add_detached(window());
+        for reason in [
+            Some(Failure::UpdateSignature),
+            Some(Failure::Network),
+            Some(Failure::Server),
+            Some(Failure::Invalid),
+            None,
+        ] {
+            app.apply_update_state(UpdateState::Failed {
+                reason: reason.clone(),
+                requester: None,
+            });
+            let editor = app.app(id);
+            assert!(editor.overlays.alert.is_none());
+            assert!(editor.notice.text.is_none());
+            assert!(editor.status.message.is_none());
+            assert!(
+                matches!(&*editor.link.shared.update_state.borrow(), UpdateState::Failed {reason:shown,..} if *shown==reason)
+            );
+        }
+    }
+
+    #[test]
+    fn update_check_busy_window_preserves_the_existing_dialog() {
+        let mut app = Plinth::new(None, None);
+        let id = app.add_detached(window());
+        let editor = app.app(id);
+        editor.show_action_confirm("unsaved", "draft", "save", |_| None);
+        app.apply_update_state(UpdateState::check_failed(Failure::Network, Some(id)));
+        let editor = app.app(id);
+        assert_eq!(editor.overlays.alert.as_ref().unwrap().message, "unsaved");
+        assert_eq!(editor.notice.kind, NoticeKind::Error);
+        assert!(
+            editor
+                .notice
+                .text
+                .as_ref()
+                .unwrap()
+                .contains(t!("net-network"))
+        );
+    }
+
+    #[test]
+    fn update_check_hides_transport_diagnostics_and_ignores_hidden_owners() {
+        let mut app = Plinth::new(None, None);
+        let id = app.add_detached(window());
+        app.apply_update_state(UpdateState::check_failed(
+            Failure::Other("https://user:secret@example.invalid/path".into()),
+            Some(id),
+        ));
+        assert_eq!(
+            app.app(id).overlays.alert.take().unwrap().detail,
+            t!("settings-updates-failed")
+        );
+        app.app(id).window.hidden = true;
+        app.apply_update_state(UpdateState::check_failed(Failure::Server, Some(id)));
+        assert!(app.app(id).overlays.alert.is_none());
     }
 }

@@ -27,13 +27,7 @@ impl App {
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::CheckForUpdates => {
-                    if self.can_check_updates() {
-                        self.settings_check_updates();
-                    } else {
-                        self.open_settings_page(Some(crate::layout::SettingsPage::General));
-                    }
-                }
+                MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
                 MenuCommand::OpenLink(_, url) => {
                     if let Err(error) = crate::system::open_url(url) {
                         self.flash(error.to_string());

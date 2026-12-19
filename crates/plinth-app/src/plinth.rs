@@ -153,7 +153,12 @@ pub enum UpdateState {
     /// 上次检查找到了新版本（版本号）。
     Found(String),
     /// 上次检查失败（各通道都连不上、appcast 签名不对……），带着知道的原因。
-    Failed(Option<crate::web::Failure>),
+    Failed {
+        /// Only include a known, localized reason. Sparkle reports its own errors.
+        reason: Option<crate::web::Failure>,
+        /// A manual check belongs to one window. None for background or already presented errors.
+        requester: Option<WindowKey>,
+    },
     /// 正在下载找到的新版本（版本号，已下载的百分比 0 到 100）；macOS 上这一段交给 Sparkle，由它
     /// 显示进度。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -164,6 +169,18 @@ pub enum UpdateState {
     /// 下载或安装失败（原因）；状态栏上仍提示有新版本，点击后重新下载。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     InstallFailed(String),
+}
+
+impl UpdateState {
+    /// Never put transport diagnostics (potentially containing URLs) in an update dialog.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn check_failed(failure: crate::web::Failure, requester: Option<WindowKey>) -> Self {
+        let reason = match failure {
+            crate::web::Failure::Other(_) => None,
+            known => Some(known),
+        };
+        Self::Failed { reason, requester }
+    }
 }
 
 /// 各窗口共用的一点状态：窗口通过它知道别的窗口开着什么、请本层做事、共用剪切的文件。

@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
-use crate::plinth::UpdateState;
+use crate::plinth::{UpdateState, WindowKey};
 use crate::update_feed::{
-    SPARKLE_NS as SPARKLE, VerifiedFeed, offer_update, public_key, resolve_available_channel,
-    verify_appcast,
+    SPARKLE_NS as SPARKLE, VerifiedFeed, offer_update, public_key, remember_failure,
+    resolve_available_channel, verify_appcast,
 };
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
@@ -147,20 +147,45 @@ pub(super) struct Prepared {
     pub(super) sha256: String,
 }
 
+#[derive(Default)]
+enum Activity {
+    #[default]
+    Idle,
+    Checking(Option<WindowKey>),
+    Installing,
+}
+
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
-    busy: bool,
+    activity: Activity,
     /// 上次检查找到的更新包。
     item: Option<AvailableUpdate>,
     /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
     ready: Option<Prepared>,
 }
 
+impl Work {
+    /// 菜单触发的检查可以加入定时检查，反过来定时检查不会吞掉用户的请求。
+    fn begin_check(&mut self, requester: Option<WindowKey>) -> bool {
+        match &mut self.activity {
+            Activity::Checking(pending) => {
+                *pending = requester.or(*pending);
+                false
+            }
+            Activity::Idle if self.ready.is_none() => {
+                self.activity = Activity::Checking(requester);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 static WORK: Mutex<Work> = Mutex::new(Work {
-    busy: false,
+    activity: Activity::Idle,
     item: None,
     ready: None,
 });
@@ -201,8 +226,11 @@ pub fn set_channel(channel: plinth_config::UpdateChannel) {
     if prev == CHANNEL_UNSET || decode_channel(prev) == channel {
         return;
     }
-    EPOCH.fetch_add(1, Ordering::AcqRel);
     let discarded = work(|w| {
+        EPOCH.fetch_add(1, Ordering::AcqRel);
+        if matches!(w.activity, Activity::Checking(_)) {
+            w.activity = Activity::Idle;
+        }
         w.item = None;
         w.ready.take()
     });
@@ -328,23 +356,22 @@ fn from_scoop(exe: &Path) -> bool {
     has("scoop-install.json") || (has("install.json") && has("manifest.json"))
 }
 
-/// 在后台检查更新。
-pub fn check() {
+/// 在后台线程检查更新，只有手动检查记录发起窗口。
+pub fn check(requester: Option<WindowKey>) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
-    if !begin() {
-        return;
-    }
-    let epoch = EPOCH.load(Ordering::Acquire);
     let Some(channel) = resolve_available_channel(
         current_channel(),
         !updater.feeds.stable.is_empty(),
         !updater.feeds.beta.is_empty(),
     ) else {
-        work(|w| w.busy = false);
         return;
     };
+    if !work(|w| w.begin_check(requester)) {
+        return;
+    }
+    let epoch = EPOCH.load(Ordering::Acquire);
     let feeds = updater.feeds.exact(channel).to_vec();
     report(UpdateState::Checking);
     std::thread::spawn(move || {
@@ -352,20 +379,24 @@ pub fn check() {
         let newer = race(&feeds, &updater.key, channel).map(|found| {
             found.filter(|item| offer_update(item.version(), plinth_version::VERSION, channel))
         });
-        if EPOCH.load(Ordering::Acquire) != epoch {
-            work(|w| w.busy = false);
-            (updater.hooks.found)(None);
-            report(UpdateState::Idle);
-            return;
-        }
-        work(|w| {
-            w.busy = false;
+        // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
+        let Some(requester) = work(|w| {
+            if EPOCH.load(Ordering::Acquire) != epoch {
+                return None;
+            }
+            let Activity::Checking(requester) = w.activity else {
+                return None;
+            };
+            w.activity = Activity::Idle;
             w.item = newer.as_ref().ok().cloned().flatten();
-        });
+            Some(requester)
+        }) else {
+            return;
+        };
         match newer {
             Err(failure) => {
                 (updater.hooks.found)(None);
-                report(UpdateState::Failed(Some(failure)));
+                report(UpdateState::check_failed(failure, requester));
             }
             Ok(None) => {
                 (updater.hooks.found)(None);
@@ -390,12 +421,18 @@ pub fn install() {
     let Some(target) = &updater.target else {
         return;
     };
-    let Some(AvailableUpdate::Package(item)) = work(|w| w.item.clone()) else {
+    let Some(item) = work(|w| {
+        if !matches!(w.activity, Activity::Idle) || w.ready.is_some() {
+            return None;
+        }
+        let AvailableUpdate::Package(item) = w.item.as_ref()? else {
+            return None;
+        };
+        w.activity = Activity::Installing;
+        Some(item.clone())
+    }) else {
         return;
     };
-    if !begin() {
-        return;
-    }
     let epoch = EPOCH.load(Ordering::Acquire);
     report(UpdateState::Downloading(item.version.clone(), 0));
     std::thread::spawn(move || {
@@ -411,13 +448,13 @@ pub fn install() {
         });
         if EPOCH.load(Ordering::Acquire) != epoch {
             discard_prepared(result.ok());
-            work(|w| w.busy = false);
+            work(|w| w.activity = Activity::Idle);
             (updater.hooks.found)(None);
             report(UpdateState::Idle);
             return;
         }
         work(|w| {
-            w.busy = false;
+            w.activity = Activity::Idle;
             if let Ok(program) = &result {
                 w.ready = Some(program.clone());
             }
@@ -449,11 +486,6 @@ fn report(state: UpdateState) {
 /// 持有 [`WORK`] 锁执行 `f`；锁中毒时取回内部数据继续执行。
 fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
     f(&mut WORK.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-/// 标记开始一项任务，返回是否成功开始；已有任务在进行时返回 `false`。
-fn begin() -> bool {
-    work(|w| !std::mem::replace(&mut w.busy, true))
 }
 
 /// 由以空格分隔的 `名字=地址` 通道列表按发布通道分组，得出各通道 appcast 的完整地址。
@@ -497,14 +529,13 @@ fn race(
                     channel,
                     platform::OS,
                     arch,
-                ) {
-                    Some(VerifiedFeed::Installable(xml)) => {
-                        Ok(newest(xml, arch).map(AvailableUpdate::Package))
-                    }
-                    Some(VerifiedFeed::ManualRollback(version)) => {
+                )? {
+                    VerifiedFeed::Installable(xml) => newest(xml, arch)
+                        .map(|item| Some(AvailableUpdate::Package(item)))
+                        .ok_or(Failure::Invalid),
+                    VerifiedFeed::ManualRollback(version) => {
                         Ok(Some(AvailableUpdate::ManualRollback(version)))
                     }
-                    None => Err(Failure::Invalid),
                 }
             });
             let _ = tx.send(body);
@@ -517,20 +548,20 @@ fn race(
 fn prefer_installable(
     responses: impl IntoIterator<Item = Result<Option<AvailableUpdate>, Failure>>,
 ) -> Result<Option<AvailableUpdate>, Failure> {
-    let mut first = None;
+    let mut reason = None;
     let mut fallback = None;
     for body in responses {
         match body {
             Ok(Some(item @ AvailableUpdate::ManualRollback(_))) => fallback = Some(item),
             Ok(found) => return Ok(found),
             Err(failure) => {
-                first.get_or_insert(failure);
+                remember_failure(&mut reason, failure);
             }
         }
     }
     fallback
         .map(Some)
-        .ok_or_else(|| first.unwrap_or(Failure::Invalid))
+        .ok_or_else(|| reason.unwrap_or(Failure::Invalid))
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。

@@ -1,5 +1,6 @@
 //! Shared appcast verification and update-channel helpers across desktop updaters.
 
+use crate::web::Failure;
 use ed25519_dalek::VerifyingKey;
 use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
@@ -69,6 +70,13 @@ pub enum VerifiedFeed<'a> {
     ManualRollback(String),
 }
 
+/// A failed mirror must not hide a signature failure from another mirror.
+pub fn remember_failure(reason: &mut Option<Failure>, failure: Failure) {
+    if reason.is_none() || failure == Failure::UpdateSignature {
+        *reason = Some(failure);
+    }
+}
+
 /// Use the installed key for all packages. Only a pre-graduation Beta checking Stable
 /// can additionally display a legacy maintenance version, even if a mirror returns first.
 pub fn verify_appcast<'a>(
@@ -78,24 +86,34 @@ pub fn verify_appcast<'a>(
     channel: UpdateChannel,
     os: &str,
     arch: &str,
-) -> Option<VerifiedFeed<'a>> {
+) -> Result<VerifiedFeed<'a>, Failure> {
+    if !bytes.windows(4).any(|w| w == b"<rss") {
+        return Err(Failure::Invalid);
+    }
+    let parse = |body: &'a [u8]| {
+        let xml = std::str::from_utf8(body).map_err(|_| Failure::Invalid)?;
+        let version = highest_appcast_version(xml, os, arch).ok_or(Failure::Invalid)?;
+        Ok((xml, version))
+    };
     if let Some(body) = signed_part(bytes, key) {
-        let xml = std::str::from_utf8(body).ok()?;
-        let version = highest_appcast_version(xml, os, arch)?;
+        let (xml, version) = parse(body)?;
         if channel == UpdateChannel::Stable
             && UpdateChannel::for_version(&version) != UpdateChannel::Stable
         {
-            return None;
+            return Err(Failure::Invalid);
         }
-        return Some(VerifiedFeed::Installable(xml));
+        return Ok(VerifiedFeed::Installable(xml));
     }
-    if !allows_legacy_stable_feed(current, channel) {
-        return None;
+    if allows_legacy_stable_feed(current, channel)
+        && let Some(legacy) = public_key(LEGACY_PUBLIC_KEY).filter(|legacy| legacy != key)
+        && let Some(body) = signed_part(bytes, &legacy)
+    {
+        let (_, version) = parse(body)?;
+        if is_legacy_0_0_stable(&version) {
+            return Ok(VerifiedFeed::ManualRollback(version));
+        }
     }
-    let legacy = public_key(LEGACY_PUBLIC_KEY).filter(|legacy| legacy != key)?;
-    let xml = std::str::from_utf8(signed_part(bytes, &legacy)?).ok()?;
-    let version = highest_appcast_version(xml, os, arch)?;
-    is_legacy_0_0_stable(&version).then_some(VerifiedFeed::ManualRollback(version))
+    Err(Failure::UpdateSignature)
 }
 
 /// Returns the highest version present in `xml` with an `<enclosure>` matching `os` and `arch`.
@@ -259,22 +277,28 @@ mod tests {
         };
         assert!(matches!(
             classify(maintenance, &legacy, "0.0.8", Stable),
-            Some(VerifiedFeed::Installable(_))
+            Ok(VerifiedFeed::Installable(_))
         ));
         assert!(matches!(
             classify(beta, &current, "0.1.0-beta.4", Beta),
-            Some(VerifiedFeed::Installable(_))
+            Ok(VerifiedFeed::Installable(_))
         ));
         assert!(
             matches!(classify(maintenance, &current, "0.1.0-beta.7", Stable),
-            Some(VerifiedFeed::ManualRollback(version)) if version == "0.0.11")
+            Ok(VerifiedFeed::ManualRollback(version)) if version == "0.0.11")
         );
-        assert!(classify(maintenance, &current, "0.1.0", Stable).is_none());
-        assert!(classify(maintenance, &current, "0.1.0-beta.7", Beta).is_none());
-        assert!(classify(old_beta, &current, "0.1.0-beta.7", Stable).is_none());
-        assert!(classify(beta, &legacy, "0.1.0-beta.3", Beta).is_none());
-        assert!(classify(beta, &current, "0.1.0-beta.4", Stable).is_none());
-        assert!(verify_appcast(beta, &current, "0.1.0-beta.4", Beta, "macos", "x86_64").is_none());
+        assert!(matches!(
+            classify(maintenance, &current, "0.1.0", Stable),
+            Err(Failure::UpdateSignature)
+        ));
+        assert!(classify(maintenance, &current, "0.1.0-beta.7", Beta).is_err());
+        assert!(classify(old_beta, &current, "0.1.0-beta.7", Stable).is_err());
+        assert!(classify(beta, &legacy, "0.1.0-beta.3", Beta).is_err());
+        assert!(matches!(
+            classify(beta, &current, "0.1.0-beta.4", Stable),
+            Err(Failure::Invalid)
+        ));
+        assert!(verify_appcast(beta, &current, "0.1.0-beta.4", Beta, "macos", "x86_64").is_err());
     }
 
     #[test]
