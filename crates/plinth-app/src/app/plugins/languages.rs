@@ -1,5 +1,6 @@
 //! 预览包可离线安装。启用、更新和移除仍走普通插件流程。
 use super::*;
+use crate::app::settings::LanguageInstall;
 
 pub(in crate::app) struct Language {
     id: &'static str,
@@ -64,13 +65,14 @@ impl App {
     }
 
     pub(in crate::app) fn install_language(&mut self, i: usize) {
-        if !self.language_available(i) {
+        if self.plugin_transfer_active() || !self.language_available(i) {
             return;
         }
         let Some(root) = self.extensions.effective_dir() else {
             return;
         };
         let lang = &AVAILABLE[i];
+        let install = self.begin_language_install(lang.id, lang.tag);
         self.plugin_worker(move || {
             let result = plinth_plugin::install_language(
                 &root,
@@ -79,14 +81,14 @@ impl App {
                 lang.manifest,
                 lang.messages,
             )
-            .map(|()| (lang.id.to_owned(), format!("{}:{}", lang.id, lang.tag)));
+            .map(|()| install);
             UserEvent::LanguageInstalled(result)
         });
     }
 
     pub(in crate::app) fn finish_language_install(
         &mut self,
-        result: Result<(String, String), String>,
+        result: Result<LanguageInstall, String>,
     ) {
         self.plugin_runs.transferring = false;
         self.request_redraw();
@@ -94,14 +96,7 @@ impl App {
             return;
         }
         match result {
-            Ok((id, key)) => {
-                if self.edit_extension_state(|state| {
-                    state.set_enabled(&id, true);
-                    state.active_locale = Some(key);
-                }) {
-                    self.sync_extensions();
-                }
-            }
+            Ok(install) => self.enable_installed_language(install),
             Err(e) => {
                 self.sync_extensions();
                 self.package_error(&e);

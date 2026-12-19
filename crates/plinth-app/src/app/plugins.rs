@@ -21,6 +21,8 @@ use std::{
     sync::mpsc,
 };
 
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+mod language_tests;
 #[cfg(all(
     test,
     unix,
@@ -36,6 +38,8 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
+    #[cfg(test)]
+    defer_completion: Option<mpsc::Sender<UserEvent>>,
     browser: catalog::Browser,
     number: u64,
     task: Option<Task>,

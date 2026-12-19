@@ -237,7 +237,12 @@ impl App {
         }
         let Some(proxy) = self.link.proxy.clone() else {
             #[cfg(test)]
-            self.handle_event(job());
+            if let Some(sender) = self.plugin_runs.defer_completion.take() {
+                self.plugin_runs.transferring = true;
+                sender.send(job()).unwrap();
+            } else {
+                self.handle_event(job());
+            }
             return;
         };
         match std::thread::Builder::new()

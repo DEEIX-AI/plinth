@@ -885,18 +885,7 @@ fn install_and_switch_language_packs_from_general_settings() {
     use crate::app::{MenuCommand, MenuTarget, snapshot::click_part};
     use crate::layout::{Setting, SettingsPage, SettingsPart};
     use plinth_i18n::{Locale, LocaleChoice};
-    // Locale is process-wide. Keep other snapshot tests on their own language.
-    if std::env::var_os("PLINTH_ISOLATED_LANGUAGE_TEST").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "app::plugins::tests::install_and_switch_language_packs_from_general_settings",
-                "--nocapture",
-            ])
-            .env("PLINTH_ISOLATED_LANGUAGE_TEST", "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
+    if !super::language_tests::isolated() {
         return;
     }
     let (mut app, root) = manager("language-packs");
