@@ -78,26 +78,8 @@ pub(crate) enum NoteReadError {
     CloudPlaceholder,
     TooLarge,
     Binary,
+    Lossy,
     Io(io::Error),
-}
-
-impl NoteReadError {
-    pub(crate) fn into_io_error(self) -> io::Error {
-        match self {
-            Self::Io(err) => err,
-            Self::NotFile => io::Error::new(io::ErrorKind::InvalidData, "not a regular note file"),
-            Self::CloudPlaceholder => io::Error::new(
-                io::ErrorKind::InvalidData,
-                "cloud placeholder note is not downloaded locally",
-            ),
-            Self::TooLarge => {
-                io::Error::new(io::ErrorKind::InvalidData, "note exceeds scan size limit")
-            }
-            Self::Binary => {
-                io::Error::new(io::ErrorKind::InvalidData, "note file appears to be binary")
-            }
-        }
-    }
 }
 
 /// 在不跟随符号链接、不触发云端占位文件下载的前提下读取并解码一篇磁盘笔记。
@@ -131,6 +113,16 @@ pub(crate) fn read_note_file(path: &Path, max_bytes: u64) -> Result<LoadedNote, 
         encoding,
         revision: FileRevision::of(&bytes),
     })
+}
+
+/// 扫描引用和结构化字段时，替代字符会掩盖真实内容。
+pub(crate) fn read_complete_note(path: &Path) -> Result<LoadedNote, NoteReadError> {
+    let note = read_note_file(path, MAX_NOTE_SCAN_BYTES)?;
+    if note.is_lossy() {
+        Err(NoteReadError::Lossy)
+    } else {
+        Ok(note)
+    }
 }
 
 /// 若 `workspace_root` 存在，为批量写入获取工作区写入锁；若锁已被占用则返回带文案的错误。

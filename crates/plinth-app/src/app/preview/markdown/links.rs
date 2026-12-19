@@ -323,7 +323,10 @@ impl App {
 
     fn wiki_note(&self, name: &str) -> Option<WikiResult<'_>> {
         let path = self.editor.active()?.path.as_deref()?;
-        let root = self.editor.root()?;
+        let root = self.active_folder()?;
+        if self.note_links.root.as_deref() != Some(root) {
+            return None;
+        }
         let index = self.note_links.index.as_ref()?;
         Some(index.resolve_wiki(root, path, name))
     }
@@ -343,7 +346,7 @@ impl App {
                         let paths = paths.to_vec();
                         self.choose_wiki_note(&paths, anchor);
                     }
-                    None if self.editor.root().is_some() && self.note_links.index.is_none() => {
+                    None if self.editor.root().is_some() => {
                         let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                         if let Some(root) = self.base_query_root(active_path) {
                             let direct = root.join(name);

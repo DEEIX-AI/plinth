@@ -218,7 +218,7 @@ impl<'a> Relocation<'a> {
             let base = if relative { old_dir } else { self.root };
             let joined = normalize_path(&base.join(&slash))?;
             // 桌面解析路径时先尝试原名，再追加 .md，笔记名本身可以含点号。
-            let explicit_ext = is_markdown_file(&joined) || joined == self.from;
+            let explicit_ext = plinth_markdown::is_markdown(&joined) || joined == self.from;
             let original = if explicit_ext {
                 joined
             } else {
@@ -380,12 +380,6 @@ fn with_md_ext(path: &Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".md");
     PathBuf::from(os)
-}
-
-fn is_markdown_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
 #[cfg(test)]

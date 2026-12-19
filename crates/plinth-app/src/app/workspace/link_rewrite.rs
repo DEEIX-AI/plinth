@@ -3,7 +3,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
-use plinth_editor::FileRevision;
 use plinth_i18n::t;
 
 use super::super::*;
@@ -13,6 +12,7 @@ const TRASH_DIR_NAME: &str = ".trash";
 /// 待应用的工作区链接改写计划。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRewritePlan {
+    pub(crate) root: PathBuf,
     pub(crate) old_path: PathBuf,
     pub(crate) new_path: PathBuf,
     pub(crate) edits: Vec<LinkRewriteFile>,
@@ -22,9 +22,7 @@ pub struct LinkRewritePlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkRewriteFile {
     pub(crate) path: PathBuf,
-    pub(crate) original: FileRevision,
-    pub(crate) original_text: String,
-    pub(crate) encoding: plinth_editor::Encoding,
+    pub(crate) original: super::note_io::LoadedNote,
     pub(crate) next_text: String,
     pub(crate) replacements: usize,
 }
@@ -128,6 +126,25 @@ impl App {
             return;
         }
         let total = plan.edits.len();
+        if self.workspace_folder_of(&plan.new_path).as_ref() != Some(&plan.root)
+            || plan
+                .edits
+                .iter()
+                .any(|edit| self.workspace_folder_of(&edit.path).as_ref() != Some(&plan.root))
+        {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-links-skipped", files = total),
+            );
+            return;
+        }
+        let lock = match super::note_io::acquire_workspace_write_lock(Some(&plan.root)) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.notify(NoticeKind::Warning, error);
+                return;
+            }
+        };
         let mut updated_files = 0usize;
         let mut updated_links = 0usize;
 
@@ -170,7 +187,7 @@ impl App {
             let Some(current_text) = doc.text().rope().map(ToString::to_string) else {
                 continue;
             };
-            if current_text != edit.original_text {
+            if current_text != edit.original.text {
                 continue;
             }
             if let Some((start, removed, inserted)) =
@@ -201,7 +218,7 @@ impl App {
                     after,
                     EditKind::Other,
                 ));
-                if !was_dirty && !self.save_document(id, None) {
+                if !was_dirty && !self.save_edited_note(id, lock.as_ref()) {
                     continue;
                 }
                 updated_files += 1;
@@ -210,36 +227,27 @@ impl App {
         }
 
         let mut first_error = None;
-        let mut locked_out = false;
         if !closed_edits.is_empty() {
             let history_root = self.local_history_root();
-            match super::note_io::acquire_workspace_write_lock(self.editor.root()) {
-                Ok(_lock) => {
-                    for edit in closed_edits {
-                        match edit.write_if_unchanged(history_root.as_deref(), |_| Ok(())) {
-                            Ok(()) => {
-                                updated_files += 1;
-                                updated_links += edit.replacements;
-                            }
-                            Err(error) => {
-                                first_error.get_or_insert_with(|| {
-                                    t!(
-                                        "workspace-replace-failed-file",
-                                        name = plinth_editor::display_name(&edit.path),
-                                        error = error.to_string()
-                                    )
-                                });
-                            }
-                        }
+            for edit in closed_edits {
+                match edit.write_if_unchanged(history_root.as_deref(), |_| Ok(())) {
+                    Ok(()) => {
+                        updated_files += 1;
+                        updated_links += edit.replacements;
                     }
-                }
-                Err(error) => {
-                    locked_out = true;
-                    self.notify(NoticeKind::Warning, error);
+                    Err(error) => {
+                        first_error.get_or_insert_with(|| {
+                            t!(
+                                "workspace-replace-failed-file",
+                                name = plinth_editor::display_name(&edit.path),
+                                error = error.to_string()
+                            )
+                        });
+                    }
                 }
             }
         }
-
+        drop(lock);
         if updated_files > 0 {
             self.note_links_changed(true, &[plan.old_path, plan.new_path]);
             self.flash_done(t!(
@@ -252,7 +260,7 @@ impl App {
             }
             self.request_redraw();
         }
-        if !locked_out && updated_files < total {
+        if updated_files < total {
             let mut message = t!("workspace-links-skipped", files = total - updated_files);
             if let Some(reason) = first_error {
                 message.push('\n');
@@ -269,36 +277,8 @@ impl LinkRewriteFile {
         history_root: Option<&Path>,
         check_path: impl Fn(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        use plinth_backend::fs::{self, SaveOptions};
-        if matches!(
-            self.encoding,
-            plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
-        ) {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        let encoded =
-            plinth_editor::encoding::encode(&self.next_text, self.encoding).map_err(|ch| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("encoding cannot represent {ch:?}"),
-                )
-            })?;
-        let validate = |path: &Path| {
-            check_path(path)?;
-            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {
-                return Err(std::io::Error::other(t!("editor-original-changed")));
-            }
-            Ok(())
-        };
-        validate(&self.path)?;
-        super::note_io::record_pre_write_snapshot(history_root, &self.path, &self.original_text)?;
-        let options = SaveOptions {
-            before_publish: Some(&validate),
-            ..SaveOptions::default()
-        };
-        fs::save(&self.path, &options, |out| out.write_all(&encoded))
-            .map(drop)
-            .map_err(std::io::Error::other)
+        self.original
+            .write_if_unchanged(&self.path, &self.next_text, history_root, check_path)
     }
 }
 

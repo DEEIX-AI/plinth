@@ -33,6 +33,7 @@ pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod recent;
 pub(crate) mod relocate;
+pub(crate) mod scan;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;

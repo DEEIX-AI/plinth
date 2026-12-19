@@ -272,6 +272,7 @@ pub(crate) struct BaseView {
     pub(crate) record_paths: Arc<Vec<PathBuf>>,
     disk_cache: HashMap<PathBuf, (Option<Stamp>, u64, NoteRecord)>,
     scan_gen: u64,
+    scan_warning: Option<String>,
     scan_pending_gen: Option<u64>,
     scan_rx: Option<mpsc::Receiver<records::BaseScanResult>>,
     cover_pending: HashSet<String>,
@@ -306,6 +307,7 @@ impl Default for BaseView {
             record_paths: Arc::default(),
             disk_cache: HashMap::new(),
             scan_gen: 0,
+            scan_warning: None,
             scan_pending_gen: None,
             scan_rx: None,
             cover_pending: HashSet::new(),
@@ -668,6 +670,7 @@ impl App {
         let desired_root = self.base_query_root(doc_path);
         if self.preview.base.query_root != desired_root {
             self.preview.base.query_root = desired_root;
+            self.preview.base.scan_warning = None;
             self.preview.base.records = Arc::default();
             self.preview.base.record_paths = Arc::default();
             self.preview.base.field_kinds.clear();

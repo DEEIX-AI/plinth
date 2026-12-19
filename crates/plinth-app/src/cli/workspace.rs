@@ -196,7 +196,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     }
     // 忽略文件的名称仍参与双链消歧，但不读取或改写这些文件的正文。
     let mut include = plinth_editor::search_filter(layout.root(), &[]);
-    let (edits, warning) = plan_links(
+    let (edits, report) = plan_links(
         layout.root(),
         &from,
         &to,
@@ -207,7 +207,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
         },
         disk_note,
     );
-    if let Some(message) = warning {
+    if let Some(message) = report.warning(t!("workspace-links-incomplete")) {
         eprintln!("{message}");
     }
     for edit in &edits {
