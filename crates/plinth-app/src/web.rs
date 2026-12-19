@@ -316,14 +316,38 @@ pub(crate) fn fetch_public_to_file(
 /// # Errors
 /// 校验失败、下载失败或超限时返回错误。
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "通过应用私有缓存目录中的临时文件完成带体积上限的安全抓取"
-)]
 pub(crate) fn fetch_public_bytes(
     url: &str,
     max_bytes: u64,
     total_timeout: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    read_download(|dest| fetch_public_to_file(url, dest, max_bytes, total_timeout))
+}
+
+/// 扩展目录和发行包只允许 HTTPS，每次重定向都要重新校验协议和公网地址。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fetch_public_https_bytes(
+    url: &str,
+    max_bytes: u64,
+    total_timeout: std::time::Duration,
+) -> Result<Vec<u8>, String> {
+    read_download(|dest| {
+        fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _| {
+            if !hop_url.starts_with("https://") {
+                return Err("Expected an HTTPS download".to_owned());
+            }
+            plinth_preview::import::validate_remote_image_url_with_dns(hop_url)
+        })
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "通过应用私有缓存目录中的临时文件完成带体积上限的安全抓取"
+)]
+fn read_download(
+    download: impl FnOnce(&std::path::Path) -> Result<(), String>,
 ) -> Result<Vec<u8>, String> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -333,8 +357,7 @@ pub(crate) fn fetch_public_bytes(
         .ok_or_else(|| "Unable to resolve private cache directory".to_owned())?;
     plinth_config::files::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("plinth-fetch-{}-{seq}.part", std::process::id()));
-    let result = fetch_public_to_file(url, &tmp, max_bytes, total_timeout)
-        .and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
+    let result = download(&tmp).and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
     let _ = std::fs::remove_file(&tmp);
     result
 }

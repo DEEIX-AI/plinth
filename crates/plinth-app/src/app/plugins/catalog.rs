@@ -3,11 +3,7 @@
 use super::*;
 use crate::layout::SettingsPage;
 use plinth_plugin::catalog::{self, Release};
-use std::{
-    io::Read,
-    process::Stdio,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogView {
@@ -107,50 +103,9 @@ impl Browser {
     }
 }
 
-fn offline() -> String {
-    t!("catalog-network").to_owned()
-}
-
 fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    let mut child = crate::web::curl()
-        .args([
-            "--fail",
-            "--silent",
-            "--location",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-redirs",
-            "5",
-            "--max-time",
-            "45",
-            "--max-filesize",
-            &limit.to_string(),
-            "--",
-            url,
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|_| offline())?;
-    let mut data = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .ok_or_else(offline)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut data);
-    if read.is_err() || data.len() > limit {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(offline());
-    }
-    if !child.wait().map_err(|_| offline())?.success() {
-        return Err(offline());
-    }
-    Ok(data)
+    crate::web::fetch_public_https_bytes(url, limit as u64, Duration::from_secs(45))
+        .map_err(|_| t!("catalog-network").to_owned())
 }
 
 impl App {
