@@ -327,3 +327,59 @@ fn external_folder_hover_highlights_tree_or_editor_card_cleanly() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn multi_file_split_drops_keep_every_dropped_tab_open() {
+    let (base, root, mut app) = writing_drag_app("drag-multi-split");
+    let third = root.join("third.md");
+    let ext_a = base.join("ext_a.md");
+    let ext_b = base.join("ext_b.md");
+    std::fs::write(&third, "# Third\n").unwrap();
+    std::fs::write(&ext_a, "# Ext A\n").unwrap();
+    std::fs::write(&ext_b, "# Ext B\n").unwrap();
+    if let Some(ws) = &mut app.editor.workspace {
+        ws.refresh();
+    }
+    paint(&mut app);
+
+    // 1. 侧栏多选两个文件拖向分栏边缘：两个标签都应保留在新窗格中。
+    let pane = app.editor.panes.focused;
+    app.open_dropped_in_split(
+        &root.join("second.md"),
+        pane,
+        (plinth_editor::panes::Axis::Row, false),
+    );
+    app.open_dropped_in_split(&third, pane, (plinth_editor::panes::Axis::Row, false));
+    assert!(app.editor.panes.is_split());
+    let paths_in_split: Vec<_> = app
+        .editor
+        .tabs()
+        .iter()
+        .filter_map(|d| d.path.clone())
+        .collect();
+    assert!(paths_in_split.contains(&root.join("second.md")));
+    assert!(paths_in_split.contains(&third));
+
+    // 2. 外部连续触发两个 DroppedFile 到右侧边缘：第 2 个文件不应覆盖第 1 个。
+    app.unsplit_editor();
+    paint(&mut app);
+    let editor = app.layout.editor;
+    let right_edge = (editor.right() - 16.0, editor.y + editor.h * 0.5);
+    app.hover_file(&ext_a);
+    app.hover_file(&ext_b);
+    app.drop_file_at(&ext_a, right_edge.0, right_edge.1);
+    app.drop_file_at(&ext_b, right_edge.0, right_edge.1);
+    assert!(app.editor.panes.is_split());
+    let canon_a = plinth_config::files::canonicalize(&ext_a).unwrap();
+    let canon_b = plinth_config::files::canonicalize(&ext_b).unwrap();
+    let ext_paths: Vec<_> = app
+        .editor
+        .tabs()
+        .iter()
+        .filter_map(|d| d.path.clone())
+        .collect();
+    assert!(ext_paths.contains(&canon_a));
+    assert!(ext_paths.contains(&canon_b));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

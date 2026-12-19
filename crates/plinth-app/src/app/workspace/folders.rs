@@ -92,6 +92,18 @@ impl App {
         Some(folder.to_path_buf())
     }
 
+    /// 返回 `path` 实际所属的工作区目录（打开的目录或附加的目录）；不在任何已打开目录中时返回 `None`。
+    pub(in crate::app) fn workspace_folder_of(&self, path: &Path) -> Option<PathBuf> {
+        let workspace = self.editor.workspace.as_ref()?;
+        workspace
+            .folder_of(path)
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                let canon = plinth_config::files::canonicalize(path).ok()?;
+                workspace.folder_of(&canon).map(Path::to_path_buf)
+            })
+    }
+
     /// 打开对话框给这组目录起名，输入框中是现在的名字。
     pub(in crate::app) fn ask_rename_group(&mut self) {
         let Some(workspace) = self.editor.workspace.as_ref() else {
@@ -140,6 +152,7 @@ impl App {
         self.watch_extra_folders();
         self.index_folder();
         self.invalidate_flat_notes();
+        self.sync_notebook_search_folders();
         self.refresh_project_markdown();
         self.remember_session();
         self.update_window_title();
@@ -408,6 +421,19 @@ impl App {
         }
         if add {
             self.add_folder(path);
+        } else if into.is_none() {
+            // 用户已在拖放目录弹窗中明确点击「打开」（替换当前目录），不再二次弹出「要在何处打开」。
+            let target =
+                plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if self.config.open_folder_in_new_window == Some(true)
+                && self.editor.root().is_some_and(|root| root != target)
+                && !self.focus_window_with(&target)
+            {
+                self.new_window(Some(target));
+            } else {
+                self.switch_folder(&target);
+            }
+            self.note_opened_file(path);
         } else {
             self.drop_plain(path, into);
         }

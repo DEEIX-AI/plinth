@@ -71,3 +71,67 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// 附加目录中的笔记可被统一笔记搜索索引到，折叠/不在当前视图中的附加目录文件右键仍弹出文件菜单，
+/// 且 `move_paths_to_dir` 能把工作区文件移动到工作区外的目录并同步更新已打开文档。
+#[test]
+fn extra_folder_search_menu_and_external_move_work_end_to_end() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    let base = plinth_config::files::canonicalize(sample_folder("folders-extra-ops")).unwrap();
+    let main = base.join("main");
+    let extra = base.join("extra");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::create_dir_all(extra.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let main_note = main.join("origin.md");
+    let extra_note = extra.join("sub/guide.md");
+    std::fs::write(&main_note, "# Origin\n").unwrap();
+    std::fs::write(&extra_note, "# Guide\n\nneedle_extra_body\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&main);
+    app.open_path(&main_note);
+    paint(&mut app);
+
+    // 1. 预先填充旧单目录缓存，再添加附加目录后缓存应被失效并索引到附加目录笔记。
+    app.overlays.picker.notebook_cache.folders = vec![main.clone()];
+    app.overlays.picker.notebook_cache.dirty = false;
+    app.add_folder(&extra);
+    assert!(app.overlays.picker.notebook_cache.folders.is_empty());
+    let idx = crate::app::workspace::note_search::index_notes_in(
+        &[main.clone(), extra.clone()],
+        app.effective_file_filters().1,
+    );
+    let guide_hit = idx
+        .notes
+        .iter()
+        .find(|n| n.path == extra_note)
+        .expect("extra folder note should be indexed");
+    assert_eq!(guide_hit.folder, "extra/sub");
+    assert!(guide_hit.preview.contains("needle_extra_body"));
+
+    // 2. 附加目录内的文件即使未展开到 ws.rows() 中，右键菜单仍应识别为文件菜单而非根目录菜单。
+    let entries = app.tree_menu_entries(Some(&extra_note));
+    assert!(
+        entries.iter().any(|e| matches!(
+            e,
+            MenuEntry::Item(MenuCommand::Rename | MenuCommand::Delete, _)
+        )),
+        "extra folder file should resolve to file context menu: {entries:?}"
+    );
+
+    // 3. move_paths_to_dir 移向工作区外部目录时必须真正移出并更新已打开文档路径。
+    app.move_paths_to_dir(vec![main_note.clone()], outside.clone());
+    let moved_note = outside.join("origin.md");
+    assert!(!main_note.exists());
+    assert!(moved_note.is_file());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(moved_note.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

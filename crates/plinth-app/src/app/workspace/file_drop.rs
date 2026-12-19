@@ -158,15 +158,15 @@ impl App {
 
     /// 文件或目录拖入了窗口（`HoveredFile`；同时拖动多项时每项触发一次）：开始跟踪落点。
     pub(in crate::app) fn hover_file(&mut self, path: &Path) {
-        let owned = path.to_path_buf();
-        if !self.panels.file_hover_paths.contains(&owned) {
-            self.panels.file_hover_paths.push(owned);
-        }
         self.panes.dropped_into = None;
-        // 从 Plinth 拖出的文件不放回 Plinth 的窗口，不标出落点。
+        // 从 Plinth 拖出的文件不放回 Plinth 的窗口，不标出落点也不记入悬停路径。
         #[cfg(target_os = "macos")]
         if crate::macos::dragging_out() {
             return;
+        }
+        let owned = path.to_path_buf();
+        if !self.panels.file_hover_paths.contains(&owned) {
+            self.panels.file_hover_paths.push(owned);
         }
         self.update_file_hover();
     }
@@ -217,6 +217,11 @@ impl App {
 
     /// 处理拖进窗口松手的文件或目录 `path`，规则见 [`Self::drop_file_at`]。
     pub(in crate::app) fn drop_file(&mut self, path: &Path) {
+        #[cfg(target_os = "macos")]
+        if crate::macos::dragging_out() {
+            self.end_file_hover();
+            return;
+        }
         let (x, y) = self.drop_point();
         self.drop_file_at(path, x, y);
     }
@@ -280,6 +285,17 @@ impl App {
         self.clear_markdown_trigger();
         self.end_file_hover();
         let is_dir = plinth_backend::fs::is_dir(path);
+        // 同一批外部多文件放下时，后续文件统一在首个文件落下的窗格中新建标签，避免拆分后坐标变化或原地覆盖。
+        if !is_dir
+            && plinth_backend::fs::is_file(path)
+            && let Some(into) = self.panes.dropped_into.filter(|&p| self.has_pane(p))
+        {
+            self.focus_pane(into);
+            self.open_file_with(path, false, true);
+            self.preview_dropped_markdown();
+            self.note_opened_file(path);
+            return;
+        }
         let is_image = !is_dir
             && plinth_backend::fs::is_file(path)
             && plinth_editor::paste::is_markdown_image(path);
@@ -361,17 +377,11 @@ impl App {
                 }
             }
             self.open_path(path);
-            if self.writing_workspace() {
-                self.when_loaded(|app| {
-                    if app.editor.active().is_some_and(|doc| {
-                        doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                            && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-                    }) {
-                        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                    }
-                });
-            }
+            self.preview_dropped_markdown();
             self.note_opened_file(path);
+            if !is_dir {
+                self.panes.dropped_into = Some(self.editor.panes.focused);
+            }
             if self.editor.workspace.is_none() && self.panels.sidebar.visible {
                 self.set_sidebar(false);
             }
