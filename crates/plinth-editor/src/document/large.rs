@@ -18,14 +18,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use plinth_core::text::{EditBuffer, Line, Lines};
 use plinth_i18n::t;
+use plinth_search::{LINE_CAP, complete_prefix, visible_len};
 
 use crate::document::encoding::UTF8_BOM;
 use crate::document::progress::ReadProgress;
 
-/// 一行最多能访问的字节数（字节，16 MiB）。
-///
-/// 原文件中有更长的行时只读打开，行内超出的部分不可访问。
-pub(crate) const LINE_CAP: usize = 16 << 20;
 /// 相邻检查点之间的最大行数（行）。
 ///
 /// 与 [`CHECKPOINT_BYTES`] 任一条件满足即设置新的检查点。

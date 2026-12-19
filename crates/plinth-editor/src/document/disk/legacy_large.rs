@@ -16,36 +16,6 @@ pub(super) fn supported(encoding: Encoding) -> Option<Codec> {
     }
 }
 
-pub(super) fn detect(opened: &mut Opened) -> io::Result<Option<Codec>> {
-    const SAMPLE: usize = 64 << 10;
-    let mut read = opened.reader()?;
-    let mut chunk = vec![0; SAMPLE];
-    let mut sample = Vec::with_capacity(SAMPLE);
-    let mut eof = false;
-    while sample.len() < SAMPLE {
-        let n = read.read(&mut chunk)?;
-        if n == 0 {
-            eof = true;
-            break;
-        }
-        let mut text = &chunk[..n];
-        if sample.is_empty() {
-            let Some(at) = text.iter().position(|b| !b.is_ascii()) else {
-                continue;
-            };
-            text = &text[at..];
-        }
-        sample.extend_from_slice(&text[..(SAMPLE - sample.len()).min(text.len())]);
-    }
-    if sample.starts_with(&UTF8_BOM) || super::super::encoding::mostly_utf8(&sample) {
-        return Ok(None);
-    }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(&sample, eof);
-    let codec = detector.guess(None, false);
-    Ok((codec == GBK || codec == GB18030).then_some(GB18030))
-}
-
 pub(super) fn decode(
     mut opened: Opened,
     codec: Codec,

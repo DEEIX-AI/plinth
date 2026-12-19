@@ -27,7 +27,7 @@ fn utf8_and_boms_are_recognized() {
     let text = "中文 ok\n";
     for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
         let bytes = encode(text, encoding).unwrap();
-        assert!(utf16_bom(&bytes));
+        assert!(plinth_search::text::utf16_bom(&bytes));
         let decoded = decode(&bytes);
         assert_eq!((decoded.encoding, decoded.text.as_ref()), (encoding, text));
     }

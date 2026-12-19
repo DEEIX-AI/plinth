@@ -1170,8 +1170,11 @@ fn load_with(
         if encoding == Encoding::Lossy {
             let mut raw = plinth_backend::fs::open(path, 0)?;
             if raw.metadata.len == size && raw.metadata.modified == mtime {
-                let codec = legacy_large::supported(prefer)
-                    .or_else(|| legacy_large::detect(&mut raw).ok().flatten());
+                let codec = legacy_large::supported(prefer).or_else(|| {
+                    plinth_search::text::detect_large_gb18030(&mut raw, &|| Ok(()))
+                        .ok()
+                        .flatten()
+                });
                 if let Some(codec) = codec {
                     let (decoded, damaged) = legacy_large::decode(raw, codec, None)?;
                     if !damaged {

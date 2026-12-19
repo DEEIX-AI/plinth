@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::Command;
+use plinth_search::is_multiline;
 
 fn query(text: &str) -> Search {
     Search::with_query(text)
@@ -84,24 +85,6 @@ fn lookaround_and_backreferences_fall_back_to_fancy_regex() {
     assert_eq!(found(r"foo(?! bar)"), [(24, 27)]);
     assert_eq!(found(r"\b(\w+) \1\b"), [(24, 31), (36, 43)]);
     assert_eq!(found(r"(中文)\1"), [(44, 48)]);
-    // 不含环视的正则由 `regex` 编译；含环视的交给 `fancy-regex`，可放宽时也有整块预查的 `block`。
-    let kind = |q: &str| {
-        let options = Options {
-            case_sensitive: false,
-            whole_word: false,
-            regex: true,
-        };
-        let matcher = Matcher::new(q, options).unwrap();
-        (
-            matches!(matcher.kind, Kind::Regex(Pattern::Fancy(_))),
-            matcher.block.is_some(),
-        )
-    };
-    assert_eq!(kind(r"\d+"), (false, true));
-    // 用到环视的正则同样有整块预查，使用放宽后的版本；无法放宽的写法没有 `block`。
-    assert_eq!(kind(r"(?<!\s)\d+"), (true, true));
-    assert_eq!(kind(r"(a)(?(1)b|c)"), (true, false));
-
     // 语法有误时，错误不能只是 `regex` 给出的「not supported」，应当带上 `fancy-regex` 的具体原因。
     let mut search = query(r"(?<=a");
     search.toggle_regex();
@@ -115,34 +98,6 @@ fn lookaround_and_backreferences_fall_back_to_fancy_regex() {
     search.set_replacement("$1");
     assert_eq!(search.replace_all(&mut doc), Ok(2));
     assert_eq!(doc.text().rope().unwrap().to_string(), "foo bar baz");
-}
-
-#[test]
-fn relaxed_patterns_compile_and_never_panic() {
-    // 放宽后的正则必须能被 `regex` 编译；无法放宽的写法返回 `None`。任何写法都不能 panic，
-    // release 构建中 panic 会使进程中止。
-    for (pattern, relaxable) in [
-        (r"(?<=\$)\d+", true),
-        (r"\b(\w+)\s+\1\b", true),
-        (r"(?i)(?<!foo)Bar(?=baz|qux)", true),
-        (r"(?>a+)b\Kc\G", true),
-        (r"\<word\>\B", true),
-        (r"^(?:x|(?<name>y)\k<name>)+$", true),
-        (r"[^\n](?=\p{L})", true),
-        (r"a{2,}?(?!b)", true),
-        (r"(a)(?(1)b|c)", false),
-        (r"(a)\g<1>", false),
-        (r"a(*FAIL)|b", false),
-    ] {
-        let relaxed = relaxed(pattern);
-        assert_eq!(relaxed.is_some(), relaxable, "{pattern}: {relaxed:?}");
-        if let Some(relaxed) = relaxed {
-            assert!(Regex::new(&relaxed).is_ok(), "{pattern} → {relaxed}");
-        }
-    }
-    // 放宽只会多匹配：原正则能匹配的位置，放宽后的正则也匹配。
-    let relaxed = Regex::new(&relaxed(r"(?<=\$)(\d+)\.\1").unwrap()).unwrap();
-    assert!(relaxed.is_match("$12.12") && relaxed.is_match("12.13"));
 }
 
 #[test]

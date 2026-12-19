@@ -424,7 +424,7 @@ impl<'a> Worker<'a> {
 
     fn search_file(&mut self, path: &Path) -> Option<FileResult> {
         let limit = self.remaining()?;
-        let (matches, lossy) = search_disk(
+        let (matches, lossy) = search_local_file(
             &self.matcher,
             &mut self.buffer,
             path,

@@ -46,11 +46,7 @@ pub struct DocumentId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u32);
 
-/// 大文件的大小下限（字节，16 MiB）。
-///
-/// 超过该大小的文件按大文件打开：原文留在磁盘上按需读取，内存里只记录改动。下限取自调参：按大文件
-/// 打开后每次滚动都要读磁盘，只有当整个文件读入内存的占用和耗时不可忽略时，这一代价才值得承担。
-pub const LARGE_FILE: u64 = 16 << 20;
+pub use plinth_search::LARGE_FILE;
 
 pub use document::bookmarks::{self, BookmarkMap, Bookmarks};
 pub use document::content::Content;
