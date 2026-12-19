@@ -303,39 +303,50 @@ fn changed_files(root: &Path, base: Option<&str>) -> Result<Vec<PathBuf>, String
     Ok(files.into_iter().collect())
 }
 
-/// Rust 源码用 include! 系列宏直接嵌入的包外输入，和 scripts/affected-crates.py 共用。
-fn embedded_owners(path: &Path) -> impl Iterator<Item = &'static str> {
+/// 编译时嵌入或运行时读取包外文件的包，和 scripts/affected-crates.py 共用。
+fn embedded_owners(path: &Path) -> impl Iterator<Item = &str> {
     include_str!("../embedded-inputs.txt")
         .lines()
         .filter_map(|line| line.split_once(' '))
         .filter_map(move |(owner, input)| path.starts_with(input).then_some(owner))
 }
 
-/// 返回要测的包：改动的文件所在的包，以及直接、间接依赖这些包的包。
-///
-/// 根目录的 `Cargo.toml`、`Cargo.lock`、`VERSION`、`.cargo/`、`rust-toolchain.toml` 变了时全部要测；
-/// 不属于任何包的文档文件不算。
-fn affected(members: &[Member], changed: &[PathBuf]) -> Vec<String> {
-    let global = [
+fn direct_readers<'a>(members: &'a [Member], path: &'a Path) -> impl Iterator<Item = &'a str> {
+    members
+        .iter()
+        .filter(move |member| path.starts_with(&member.dir))
+        .map(|member| member.name.as_str())
+        .chain(embedded_owners(path))
+}
+
+fn global_input(path: &Path) -> bool {
+    [
         "Cargo.toml",
         "Cargo.lock",
         "VERSION",
         "rust-toolchain.toml",
         ".cargo",
-    ];
-    if changed
-        .iter()
-        .any(|f| global.iter().any(|g| f.starts_with(g)))
-    {
-        return members.iter().map(|m| m.name.clone()).collect();
-    }
-    let mut chosen: HashSet<&str> = members
-        .iter()
-        .filter(|m| changed.iter().any(|f| f.starts_with(&m.dir)))
-        .map(|m| m.name.as_str())
-        .collect();
-    for owner in changed.iter().flat_map(|path| embedded_owners(path)) {
-        chosen.insert(owner);
+    ]
+    .iter()
+    .any(|g| path.starts_with(g))
+}
+
+/// 先选改动所在的包和直接读取文件的包，再沿反向依赖扩展。
+/// 根目录 testdata 下的每个样本都要单独判断，其他文件有归属也不能掩盖未知样本。
+fn affected(members: &[Member], changed: &[PathBuf]) -> Vec<String> {
+    let all = || members.iter().map(|m| m.name.clone()).collect();
+    let mut chosen = HashSet::new();
+    for path in changed {
+        let mut owners = direct_readers(members, path).peekable();
+        if global_input(path) || (path.starts_with("testdata") && owners.peek().is_none()) {
+            return all();
+        }
+        for owner in owners {
+            if !members.iter().any(|m| m.name == owner) {
+                return all();
+            }
+            chosen.insert(owner);
+        }
     }
     // 反复把依赖了已选包的包加进来，直到不再变化，得到依赖链上的全部包。
     loop {
@@ -461,9 +472,10 @@ pub fn test(args: &[String]) -> Result<bool, String> {
             .map_err(|e| format!("无法检查 Web 样例：{e}"))?
             .success();
     }
+    // 只有发版说明需要额外校验。普通测试样本也可能由 plinth-app 读取。
     if changes
         .iter()
-        .any(|path| embedded_owners(path).any(|p| p == "plinth-app"))
+        .any(|path| matches!(path.to_str(), Some("CHANGELOG.md" | "CHANGELOG.zh-CN.md")))
     {
         passed &= Command::new("node")
             .current_dir(&root)

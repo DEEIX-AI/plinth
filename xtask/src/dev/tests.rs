@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod inputs;
+
 fn member(name: &str, dir: &str, deps: &[&str]) -> Member {
     Member {
         name: name.to_owned(),
