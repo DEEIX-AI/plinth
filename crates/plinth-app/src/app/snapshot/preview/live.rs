@@ -722,3 +722,66 @@ fn click_and_end_key_around_trailing_inline_code_respect_folded_vs_revealed() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn click_with_drag_wobble_right_of_folded_inline_code_keeps_caret_visible() {
+    use plinth_editor::Command;
+    use winit::{
+        event::MouseButton,
+        keyboard::{Key, NamedKey},
+    };
+
+    let source =
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n";
+    let (mut app, dir) = live_doc("md-trailing-code-wobble", source);
+    let done_end_byte = source.find("Done").unwrap() + "Done".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(done_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+
+    // 1. 按下后向右轻微抖动：不得生成覆盖隐藏 ` 的 1 字符不可见选区，回车不得吞掉 `。
+    app.on_mouse_move(x + 6.0, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 20.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "selection must stay empty after click wobble"
+    );
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`|\n"
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 信息/\n  - `信息/待处理/`：`status: Todo`\n  - `信息/已归档/`：`status: Done`\n  - |\n"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // 2. 按下后向左抖动跨过 +1.0px 阈值：零宽隐藏闭合 ` 选区收敛为单点光标。
+    // 使用另一行 `Todo` 并显式传单次点击计数，避免与上一步落在同一坐标被判为双击选词。
+    put_caret(&mut app, "信息/", false);
+    settle(&mut app);
+    let todo_end_byte = source.find("Todo").unwrap() + "Todo".len();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (cx, cy, ch) = laid.caret_point(todo_end_byte).unwrap();
+    let x = laid.left() + cx;
+    let y = app.preview.markdown.area.y - app.preview.markdown.scroll() + cy + ch / 2.0;
+    app.on_mouse_move(x + 6.0, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_move(x + 0.5, y);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(
+        app.editor.active().unwrap().selection.is_empty(),
+        "zero-width hidden closing syntax drag must collapse to a point caret"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

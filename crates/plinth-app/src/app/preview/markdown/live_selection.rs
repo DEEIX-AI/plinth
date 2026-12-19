@@ -362,12 +362,22 @@ impl App {
         let Some(source) = self.preview.markdown.source_at(x, y) else {
             return;
         };
+        let source = if drag.unit == SelectionUnit::Character {
+            self.snap_trailing_inline_click(x, source)
+        } else {
+            source
+        };
         let Some(target) = self.selection_target(source, drag.unit) else {
             return;
         };
         let upstream = drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
 
         let next = drag.extend_to(target);
+        let next = if drag.unit == SelectionUnit::Character && !next.is_empty() {
+            self.collapse_hidden_trailing_syntax_drag(drag.origin, next)
+        } else {
+            next
+        };
         if !next.is_empty() {
             self.preview.markdown.session.live.clear_virtual_tail();
         }
@@ -477,6 +487,48 @@ impl App {
             return source;
         }
         target
+    }
+
+    /// 拖选范围若恰好只覆盖了折叠不可见（零宽）的行尾闭合语法定界符（如右反引号），
+    /// 收敛回 `origin`，避免产生「光标消失且无高亮」的不可见选区并在回车时误删定界符。
+    fn collapse_hidden_trailing_syntax_drag(
+        &self,
+        origin: Selection,
+        next: Selection,
+    ) -> Selection {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            return next;
+        };
+        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+            return next;
+        };
+        let chars = rope.len_chars();
+        let from_byte = rope.char_to_byte(next.from().min(chars));
+        let to_byte = rope.char_to_byte(next.to().min(chars));
+        if from_byte >= to_byte || rope.byte_to_line(from_byte) != rope.byte_to_line(to_byte) {
+            return next;
+        }
+        let line = rope.byte_to_line(from_byte);
+        let line_start = rope.line_to_byte(line);
+        let line_str = plinth_richtext::line_text(rope, line);
+        let from_rel = (from_byte - line_start).min(line_str.len());
+        let to_rel = (to_byte - line_start).min(line_str.len());
+        if plinth_richtext::seamless::trailing_closing_syntax_end(
+            &line_str,
+            from_rel,
+            self.markdown_parse_options(),
+        ) != Some(to_rel)
+        {
+            return next;
+        }
+        if let (Some((start_x, start_y, _)), Some((end_x, end_y, _))) =
+            (laid.caret_point(from_byte), laid.caret_point(to_byte))
+            && (end_x - start_x).abs() <= 0.5
+            && (end_y - start_y).abs() <= 0.5
+        {
+            return origin;
+        }
+        next
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。
