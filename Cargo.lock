@@ -4328,6 +4328,7 @@ dependencies = [
  "png",
  "proc-macro2",
  "roxmltree",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "tempfile",

@@ -3,6 +3,7 @@
 use super::*;
 
 mod inputs;
+mod metadata;
 
 fn member(name: &str, dir: &str, deps: &[&str]) -> Member {
     Member {

@@ -29,6 +29,8 @@ HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 git fetch --p
 
 日常运行 `cargo xtask test`，测试相对 `HEAD` 改动的包、读取改动文件的包及其下游依赖方。根目录 `testdata/` 下有未登记的输入时自动运行全量测试。
 
+分层检查和增量测试通过 `cargo metadata --no-deps` 离线读取工作区成员，按真实包名和本地路径识别包间依赖。开发、构建、可选和平台专用依赖都遵循同一份 [`LAYERS` 白名单](../xtask/src/dev.rs)，未列出的包默认不能依赖其他成员。修改依赖识别逻辑后，运行 `cargo test -p xtask dev::tests::metadata` 和 `python3 scripts/affected-crates.py --self-test`，用[同一组清单](../xtask/tests/dependency-workspace.json)核对两个入口。
+
 跨包引用或运行时读取的外部样本按「包名 路径」登记到 [输入清单](../xtask/embedded-inputs.txt)。在[共用用例](../xtask/tests/affected-inputs.json)中列出样本所在包和直接读者，空列表表示未知样本。改动后运行 `cargo test -p xtask dev::tests::inputs` 和 `python3 scripts/affected-crates.py --self-test` 核对两个入口。
 
 合入 `dev` 前按改动范围运行检查，发版前执行完整检查。日常推送和 PR 不触发远程 CI，需要时手动运行 [ci.yml](workflows/ci.yml)。
