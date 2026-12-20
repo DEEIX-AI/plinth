@@ -222,6 +222,8 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
       assert.doesNotMatch(secret, /CLOUDFLARE|SITE_SYNC|PUBLIC_RELEASE_TOKEN/);
     }
   }
+  // A draft must not satisfy the required Publish release check on main.
+  assert.equal(parent.publish.name, "${{ inputs.draft && 'Upload release draft' || 'Publish release' }}");
   assert.equal(parent.publish.environment, "release");
   const upload = parent.publish.steps.find(s => s.name === "Upload release assets");
   assert.equal(upload.env.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
@@ -234,6 +236,17 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
     assert.equal(step.env.R2_BUCKET, "${{ vars.R2_BUCKET }}");
   }
   assert.doesNotMatch(JSON.stringify(flows), /PUBLIC_RELEASE_TOKEN|DRAFTS_TOKEN/);
+  const verify = parent.verify;
+  assert.deepEqual(verify.needs, ["prepare", "publish"]);
+  assert.equal(verify.if, "needs.prepare.outputs.release-tag != '' && !inputs.draft");
+  assert.deepEqual(verify.permissions, { contents: "read" });
+  assert.equal(verify.environment, undefined);
+  assert.equal(verify.steps[0].with["persist-credentials"], false);
+  assert.doesNotMatch(JSON.stringify(verify), /secrets\.|--repair/);
+  const check = verify.steps.at(-1);
+  assert.equal(check.env.RELEASE_TAG, "${{ needs.prepare.outputs.release-tag }}");
+  assert.equal(check.env.SOURCE_SHA, "${{ needs.prepare.outputs.source-sha }}");
+  assert.match(check.run, /verify-published\.mjs --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA"/);
   const site = flows["sync-website"];
   assert.deepEqual(Object.keys(events(site)), ["workflow_dispatch"]);
   const { build, sync } = site.jobs;

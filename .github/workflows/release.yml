@@ -131,7 +131,7 @@ jobs:
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
   publish:
-    name: Publish release
+    name: ${{ inputs.draft && 'Upload release draft' || 'Publish release' }}
     environment: release
     needs: [prepare, macos, linux, windows]
     if: needs.prepare.outputs.release-tag != ''
@@ -202,3 +202,26 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
         run: node release/common/sync-r2.mjs --tag "$RELEASE_TAG" --dir release-assets
+
+  verify:
+    name: Verify public downloads
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.release-tag != '' && !inputs.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Verify GitHub downloads, signatures and active feeds
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+        run: node release/common/verify-published.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --skip-r2

@@ -60,7 +60,7 @@ Record the Intel Mac result separately. `passed` means the macOS job ran Intel t
 
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
-Run [Release](../.github/workflows/release.yml) on the reviewed `main` commit. The signing environment currently admits only `main`. Other release refs, including existing tags, require separate protection and explicit environment access before dispatch.
+Cut a protected `release/<version>` branch at the reviewed `dev` commit. Check its SHA and prevent updates and deletion before granting the exact branch access to the signing and release environments. Run [Release](../.github/workflows/release.yml) there. Keep `dev` as the default branch and leave `main` at the previous release during the build. Never grant signing access to a wildcard or the development branch.
 
 | Mode | Inputs and effects |
 | --- | --- |
@@ -80,9 +80,11 @@ node release/common/verify-published.mjs --tag "$tag" --sha "$sha"
 
 Check that the release source link resolves to the approved commit and contains `Cargo.lock`, `LICENSE`, `NOTICE`, the workspace crates and the build scripts. Record the tag, commit and download link alongside the installer checksums.
 
-Run the read-only verifier from the candidate checkout. For new releases it resolves the tag and checks the corresponding source link against the exact commit. Pass `--sha` to compare against an independently approved commit. Archived versions through 0.0.11 and 0.1.0-beta.1 to beta.7 predate this link. Omit `--sha` for those historical audits. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+The read-only Verify public downloads job runs after publication without access to signing credentials. It checks GitHub and the update feeds. Check the optional R2 mirror separately from the candidate checkout. For new releases it resolves the tag and checks the corresponding source link against the exact commit. Pass `--sha` to compare against an independently approved commit. Archived versions through 0.0.11 and 0.1.0-beta.1 to beta.7 predate this link. Omit `--sha` for those historical audits. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
+
+After the signed release is public and verified, confirm the peeled version tag, the CI run and the release job all identify the same commit on `dev`. Fast-forward `main` to that exact commit. Stop on divergence or a changed tag. A draft or an artifact build cannot promote a commit. Keep the protections against force pushes and deletion, require CI, Publish release, Verify public downloads and a successful release deployment, and remove the temporary release branch’s environment access.
 
 ### 4. Update the website and Scoop
 

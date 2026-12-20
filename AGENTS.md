@@ -1,10 +1,10 @@
 # Plinth 协作约定
 
-- **分支按任务分类。** 从最新的 `dev` 创建分支，只有 `main` 时从默认分支开始，显式指定 `<类别>/<英文短名>`，例如 `feat/font-modes`、`fix/sidebar-resume`。用小写字母和连字符，禁止使用 `codex/` 前缀。独立工作树同样适用。
+- **分支按任务分类。** 从默认分支 `dev` 的最新提交创建任务分支，显式指定 `<类别>/<英文短名>`，例如 `feat/font-modes`、`fix/sidebar-resume`。用小写字母和连字符，禁止使用 `codex/` 前缀。独立工作树同样适用。
 - 提交标题遵循 Conventional Commits，用可打印 ASCII 和英文祈使句。合入 `dev` 前完成与改动相关的本地检查。
 - 界面文案同步更新 `crates/plinth-i18n/locales/` 下的 `zh-CN` 和 `en-US`。版本号只改根目录 `VERSION`。没有迁移方案时，保持平台标识和更新密钥不变。
-- 向集成分支提交 PR，公开示例使用虚构数据。不要提交个人目录、访问令牌、签名私钥或开发证书。安全问题走[私密报告](.github/SECURITY.md)。
-- 标签和 `update-channels` 由发布工作流维护。保留历史版本、签名组和现有分发记录。禁止镜像推送、批量迁移旧标签或覆盖已发布的版本。
+- 向 `dev` 提交 PR。`main` 仅在签名发布并核验成功后快进到版本标签对应的提交。公开示例使用虚构数据。不要提交个人目录、访问令牌、签名私钥或开发证书。安全问题走[私密报告](.github/SECURITY.md)。
+- 标签和 `update-channels`、`update-channels-c` 由发布工作流维护。保留历史版本、签名组和现有分发记录。禁止镜像推送、批量迁移旧标签或覆盖已发布的版本。
 
 开发、检查和评审见[贡献指南](.github/CONTRIBUTING.zh-CN.md)。发布和故障恢复见[发布手册](release/README.md)。
 

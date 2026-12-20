@@ -20,7 +20,7 @@
 
 新文件格式、渲染机制或落盘结构有变化时，先在 Issue 里给出一份小样本和期望结果，方便讨论兼容性。范围明确的修复和文档改动可以直接发 PR。
 
-1. 使用项目当前的集成分支。有 `dev` 时从最新 `dev` 开始，只有 `main` 的仓库从默认分支开始。无写权限时，把开发分支推到自己的 fork。
+1. 从默认分支 `dev` 的最新提交开始。维护者在签名发布并核验成功后才将 `main` 快进到版本标签对应的提交。无写权限时，把开发分支推到自己的 fork。
 2. 运行 `git switch -c fix/paragraph-breaks` 创建任务分支。主题用小写英文和连字符，按用途选择 `feat/`、`fix/`、`perf/`、`refactor/`、`docs/` 或 `chore/` 等前缀。
 3. 阅读根目录的 [AGENTS.md](../AGENTS.md) 和改动模块下的协作说明。一个 PR 聚焦一项可验证的行为。
 
@@ -93,7 +93,7 @@ Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShe
 
 ## 提交与评审
 
-标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以开始开发时的集成分支为目标，有相关 Issue 时附上链接。
+标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，有相关 Issue 时附上链接。
 
 按照 [PR 模板](pull_request_template.md)写明原来的表现、期望结果和验证方式。界面变化附前后截图。涉及用户文件时，说明操作中断后各文件的位置、用户能看到什么，以及如何恢复。分别列出已验证、跳过和受阻的平台。
 

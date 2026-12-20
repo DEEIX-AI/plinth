@@ -1,10 +1,11 @@
-## 0.1.0-rc.1 · 2026-12-20
+## 0.1.0 · 2026-12-20
 
-This release candidate is available only on GitHub. Stable and Beta update feeds remain unchanged. Back up your workspace before testing.
+If you're upgrading from an earlier version, save your work, quit Plinth and install the matching package once. Keep your workspaces and settings. Plinth 0.1.0 uses a new update signing key. The macOS builds use ad hoc signing without Apple notarization. The Windows installers do not include a publisher certificate.
 
 ### ✨ Feature
 
 - Plinth is open source again under GPL-3.0-or-later. You can browse its development history, build it from source and contribute changes.
+- Open local HTML files in a read-only preview, split the editor by dragging a note to an edge, and install native Windows and Linux builds on ARM64.
 
 ### ⚡ Optimization
 

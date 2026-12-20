@@ -20,7 +20,7 @@ This case lives in [the rich-text command tests](../crates/plinth-richtext/src/c
 
 For a new file format, rendering change or change to on-disk data, discuss a small input and its intended output in an issue first. A focused fix or documentation edit can go straight to a pull request.
 
-1. Fork the repository if you need a place to push your branch. Clone your fork and use the project's integration branch, `dev` where available. On a checkout with only `main`, start from the default branch.
+1. Start from the latest `dev`, the default branch. Fork the repository if you need a place to push your branch. Maintainers fast-forward `main` to the exact tagged commit after verifying the signed release.
 2. Create a short-lived branch with `git switch -c fix/paragraph-breaks`. Use a lowercase, hyphenated topic with a prefix such as `feat/`, `fix/`, `perf/`, `refactor/`, `docs/` or `chore/`.
 3. Read [AGENTS.md](../AGENTS.md) and any module-specific notes. Keep the change focused enough to show which behavior it affects.
 
@@ -93,7 +93,7 @@ On Windows, use `cargo test --locked --workspace --no-fail-fast` for the test st
 
 ## Pull request review
 
-Use an imperative English title in printable ASCII, for example `fix(markdown): preserve blank lines when splitting a paragraph`. Target the branch you started from. Link an existing issue if applicable.
+Use an imperative English title in printable ASCII, for example `fix(markdown): preserve blank lines when splitting a paragraph`. Target `dev` in your pull request. Link an existing issue if applicable.
 
 Use the [pull request template](pull_request_template.md) to explain the observed behavior, expected result and verification. Include before and after images for visible changes. For changes that touch user files, explain where each file ends up if the operation stops halfway. Distinguish tested platforms from skipped or blocked checks.
 
