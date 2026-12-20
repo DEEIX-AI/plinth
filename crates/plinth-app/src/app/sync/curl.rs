@@ -2,10 +2,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+use std::process::Stdio;
 
 pub(crate) struct HttpResponse {
     pub status: u16,
@@ -13,13 +10,27 @@ pub(crate) struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-struct TempPayload(Option<PathBuf>);
+struct TempPayload(PathBuf);
+
+impl TempPayload {
+    fn stage(data: &[u8]) -> std::io::Result<Self> {
+        let dir = plinth_config::files::runtime_dir()
+            .or_else(plinth_config::files::cache_dir)
+            .ok_or_else(|| std::io::Error::other("missing private sync directory"))?
+            .join("sync-tmp");
+        plinth_config::files::ensure_private_dir(&dir)?;
+        let (path, mut file) = plinth_backend::local::create_temporary(&dir, "payload", true)?;
+        let guard = Self(path);
+        let result = file.write_all(data);
+        drop(file);
+        result?;
+        Ok(guard)
+    }
+}
 
 impl Drop for TempPayload {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = plinth_backend::fs::remove_file(&path);
-        }
+        let _ = plinth_backend::fs::remove_file(&self.0);
     }
 }
 
@@ -33,19 +44,10 @@ pub(crate) fn http_request(
         return Err("Only http/https endpoints are supported for sync.".to_owned());
     }
 
-    let temp_path = if let Some(data) = body {
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!(
-            "plinth-sync-payload-{}-{seq}.bin",
-            std::process::id()
-        ));
-        plinth_backend::fs::write(&p, data)
-            .map_err(|e| format!("Failed staging sync payload: {e}"))?;
-        Some(p)
-    } else {
-        None
-    };
-    let payload_guard = TempPayload(temp_path.clone());
+    let payload = body
+        .map(TempPayload::stage)
+        .transpose()
+        .map_err(|e| format!("Failed staging sync payload: {e}"))?;
 
     let mut cfg = String::new();
     cfg.push_str(&format!("url = \"{}\"\n", escape_curl_config(url)));
@@ -58,8 +60,16 @@ pub(crate) fn http_request(
         ));
     }
 
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::web::curl();
+    #[cfg(test)]
+    if url.starts_with("http://127.0.0.1:") {
+        cmd.args(["--noproxy", "127.0.0.1"]);
+    }
     cmd.args([
+        "--globoff",
+        "--proto",
+        "=http,https",
+        "--suppress-connect-headers",
         "--silent",
         "--show-error",
         "--max-time",
@@ -69,8 +79,9 @@ pub(crate) fn http_request(
         "--config",
         "-",
     ]);
-    if let Some(ref p) = payload_guard.0 {
-        let at_arg = format!("@{}", p.display());
+    if let Some(payload) = &payload {
+        let mut at_arg = std::ffi::OsString::from("@");
+        at_arg.push(&payload.0);
         cmd.arg("--data-binary").arg(at_arg);
     }
     cmd.stdin(Stdio::piped())
@@ -80,10 +91,13 @@ pub(crate) fn http_request(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to invoke curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(cfg.as_bytes())
-            .map_err(|e| format!("Failed writing curl config: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(e) = stdin.write_all(cfg.as_bytes())
+    {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("Failed writing curl config: {e}"));
     }
     let output = child
         .wait_with_output()
@@ -93,11 +107,15 @@ pub(crate) fn http_request(
         return Err(if stderr.is_empty() {
             format!("curl exited with {}", output.status)
         } else {
-            stderr
+            crate::web::redact(&stderr)
         });
     }
 
-    parse_http_dump(&output.stdout)
+    let response = parse_http_dump(&output.stdout)?;
+    if (300..400).contains(&response.status) {
+        return Err(format!("Sync redirect refused (HTTP {})", response.status));
+    }
+    Ok(response)
 }
 
 fn escape_curl_config(s: &str) -> String {
@@ -148,4 +166,69 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read};
+
+    #[test]
+    fn authenticated_upload_never_follows_redirects() {
+        let ((result, starts), targets) = crate::web::serve(
+            |stream| {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap()
+            },
+            |target| {
+                crate::web::serve(
+                    |stream| {
+                        let mut request = BufReader::new(&*stream);
+                        let mut headers = String::new();
+                        while !headers.ends_with("\r\n\r\n") {
+                            assert_ne!(request.read_line(&mut headers).unwrap(), 0);
+                        }
+                        assert!(headers.starts_with("PUT /source "));
+                        assert!(headers.contains("Authorization: Bearer fixture"));
+                        let mut bytes = [0; 4];
+                        request.read_exact(&mut bytes).unwrap();
+                        assert_eq!(&bytes, b"test");
+                        write!(stream, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}/other\r\nContent-Length: 0\r\n\r\n").unwrap();
+                    },
+                    |url| {
+                        http_request(
+                            "PUT",
+                            &format!("{url}/source"),
+                            &[("Authorization".to_owned(), "Bearer fixture".to_owned())],
+                            Some(b"test"),
+                        )
+                    },
+                )
+            },
+        );
+        assert_eq!((starts, targets), (1, 0));
+        assert_eq!(
+            result.err().as_deref(),
+            Some("Sync redirect refused (HTTP 307)")
+        );
+    }
+
+    #[test]
+    fn staged_payloads_are_private_unique_and_removed_on_drop() {
+        let first = TempPayload::stage(b"first").unwrap();
+        let second = TempPayload::stage(b"second").unwrap();
+        assert_ne!(first.0, second.0);
+        assert_eq!(plinth_backend::fs::read(&first.0).unwrap(), b"first");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first.0).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        let path = first.0.clone();
+        drop(first);
+        assert!(!plinth_backend::fs::exists(&path));
+        assert_eq!(plinth_backend::fs::read(&second.0).unwrap(), b"second");
+    }
 }

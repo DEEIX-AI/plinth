@@ -83,17 +83,17 @@ impl App {
         self.folders_changed();
     }
 
-    /// 返回 `path` 所在的目录（打开的目录或附加的目录）；不在其中时返回打开的目录。
-    ///
-    /// 新建、改名、移动以它为界，不越出所在的目录。
-    pub(in crate::app) fn folder_root(&self, path: &Path) -> Option<PathBuf> {
+    /// 当前笔记所属目录，未选中工作区内文件时使用主目录。
+    pub(in crate::app) fn active_folder(&self) -> Option<&Path> {
         let workspace = self.editor.workspace.as_ref()?;
-        let folder = workspace.folder_of(path).unwrap_or(&workspace.root);
-        Some(folder.to_path_buf())
+        self.editor
+            .active()
+            .and_then(|doc| doc.path.as_deref())
+            .and_then(|path| workspace.folder_of(path))
+            .or(Some(&workspace.root))
     }
 
     /// 返回 `path` 实际所属的工作区目录（打开的目录或附加的目录）；不在任何已打开目录中时返回 `None`。
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn workspace_folder_of(&self, path: &Path) -> Option<PathBuf> {
         let workspace = self.editor.workspace.as_ref()?;
         workspace
@@ -150,6 +150,9 @@ impl App {
 
     /// 附加的目录或这一组的名字变化后：重新监视，记下会话，更新窗口标题，重新布局。
     fn folders_changed(&mut self) {
+        if !self.panels.global.query.text().is_empty() {
+            self.run_global_search();
+        }
         self.watch_extra_folders();
         self.index_folder();
         self.invalidate_flat_notes();

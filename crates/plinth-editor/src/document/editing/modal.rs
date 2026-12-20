@@ -9,9 +9,9 @@ use web_time::{Duration, Instant};
 use plinth_core::edit::EditKind;
 use plinth_core::{Change, Lines, Selection, Transaction};
 
-use super::search::Pattern;
 use crate::document::content::Content;
 use crate::{Command, Document, EDIT_LIMIT};
+use plinth_search::Pattern;
 
 /// 修改列表保留的位置个数（个）；超出时丢弃最早的一个。
 ///

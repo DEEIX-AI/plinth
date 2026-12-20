@@ -304,11 +304,11 @@ settings-text-width-wide = 宽
 settings-text-width-full = 全宽
 settings-check-updates = 自动检查更新
 settings-update-channel = 更新通道
-settings-update-channel-desc = 测试版可提前体验新功能；切回稳定版后检查更新即可退回最新正式版，本地笔记与设置会完整保留
+settings-update-channel-desc = 测试版可提前体验新功能。切换通道后，请重新检查更新并选择是否安装。
 settings-update-channel-stable = 稳定版
 settings-update-channel-beta = 测试版
 settings-update-channel-stable-confirm = 要切换到稳定版更新通道吗？
-settings-update-channel-stable-confirm-detail = 你的本地笔记与设置会完整保留，仅应用程序版本会在检查更新后退回至最新正式版。
+settings-update-channel-stable-confirm-detail = 要退回正式版，请在切换后检查更新，再按提示安装。检查更新不会自动安装。你的本地笔记和设置会保留。
 settings-update-channel-stable-confirm-btn = 切换为稳定版
 settings-update-manual-rollback-title = 有可用的正式版 { $version }
 settings-update-manual-rollback-detail = 退回较低版本号的正式版需从官方发布页下载安装包，退出 Plinth 后覆盖安装；你的本地笔记与设置会完整保留。
@@ -382,18 +382,23 @@ settings-updates-off = 此版本不支持应用内更新
 settings-updates-idle = 尚未检查更新
 settings-updates-checking = 正在检查更新…
 settings-updates-latest = Plinth 已是最新版本
-settings-updates-found = 有可用的新版本：{ $version }
-settings-updates-found-download = 有可用的新版本：{ $version }，点击状态栏的「更新」打开下载页
+settings-updates-found = 有可用版本 { $version }
+settings-updates-found-download = 可用版本 { $version }，点击「更新」打开下载页
 settings-updates-found-pacman = 有可用的新版本：{ $version }，运行 sudo pacman -Syu 更新
 settings-updates-found-scoop = 有可用的新版本：{ $version }，运行 scoop update plinth 更新
+settings-updates-failed-title = 无法检查更新
+settings-updates-signature = 无法验证更新清单的签名。已阻止本次更新，请稍后重试。
 settings-updates-failed = 无法检查更新，请稍后重试
 settings-updates-failed-because = 无法检查更新：{ $reason }
 settings-updates-downloading = 正在下载 { $version }：{ $percent }%
-settings-updates-ready = { $platform ->
-    [windows] { $version } 已下载，重新启动或退出 Plinth 时安装
-   *[other] { $version } 已安装，重新启动 Plinth 后生效
-}
-settings-updates-install-failed = 无法安装更新：{ $error }
+settings-updates-verifying = 正在验证 { $version } 更新包…
+settings-updates-ready = { $version } 已下载，重启或退出 Plinth 时安装
+settings-updates-download-failed = 无法下载更新包，请重试
+settings-updates-download-because = 无法下载更新包，{ $reason }
+settings-updates-package-size = 更新包大小与清单不符，已停止更新
+settings-updates-package-signature = 更新包签名验证失败，已停止更新
+settings-updates-package-installation = 无法识别安装类型，请检查安装目录
+settings-updates-package-storage = 无法暂存更新包，请检查磁盘空间和文件权限
 settings-network-proxy-desc = 用于检查更新、加载网络图片和同步
 settings-terminal-copy-on-select-desc = 选中文字后自动复制到剪贴板
 settings-terminal-confirm-close-desc = 关闭仍有程序运行的标签页前先确认
@@ -644,7 +649,7 @@ import-web-unsupported = 网页版暂不支持本地批量导入
 ## 规划占位项（仅展示架构位置，暂不可交互）。
 
 settings-confirm-delete = 删除前确认
-settings-confirm-delete-desc = 删除文件或文件夹前弹出确认框，避免误删
+settings-confirm-delete-desc = 将文件或文件夹移到回收站前询问。永久删除始终需要确认。
 settings-confirm-drag = 拖放移动前确认
 settings-confirm-drag-desc = 在侧栏拖放移动文件或文件夹前弹出确认框，避免误拖
 settings-trash-destination = 删除去向

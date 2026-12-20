@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use plinth_backend::{fs, virtual_path};
-use plinth_core::{EditKind, Selection, edit};
+use plinth_core::{EditKind, Lines, Selection, edit};
 use ropey::Rope;
 
 use super::*;
@@ -14,11 +14,14 @@ use crate::test_util::{loopback, scratch};
 use crate::{Changes, Document, DocumentId, FileIndex, ProjectSearch, Query, Watcher, Workspace};
 
 fn workspace(name: &str) -> (Target, PathBuf) {
+    workspace_at(name, &scratch(name))
+}
+
+fn workspace_at(name: &str, dir: &Path) -> (Target, PathBuf) {
     for (name, run) in plinth_search::host::COMMANDS {
         remote::register_builtin(name, run);
     }
     let target = loopback(name);
-    let dir = scratch(name);
     let root = virtual_path(&target, dir.as_os_str().as_bytes());
     (target, root)
 }
@@ -109,7 +112,12 @@ fn index_and_search(root: &Path) {
     let mut index = FileIndex::collect_now(root);
     assert!(index.position_of(&note).is_some());
     let moved = dir.join("new note.md");
-    fs::rename(&note, &moved).unwrap();
+    assert_eq!(
+        fs::rename_no_replace(&note, &latest).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(&latest).unwrap(), "原文\n");
+    fs::rename_no_replace(&note, &moved).unwrap();
     index.apply(Changes {
         paths: vec![note.clone(), moved.clone()],
         rescan: false,
@@ -171,6 +179,88 @@ fn index_and_search(root: &Path) {
         vec![],
     );
     assert_eq!(excluded.results.len(), 1);
+}
+
+#[test]
+fn properties_search_uses_the_opened_text_locally_and_over_the_connection() {
+    let local = scratch("properties-search");
+    let (target, remote) = workspace_at("properties-search", &local);
+    // 同一份文件。转义保留原样，直接写入的中文仍按字符计列、按字节高亮。
+    let text = "title=\\u4E2D\\u6587 END\r\nname=中文 END\r\n";
+    let name = "messages.properties";
+    fs::write(local.join(name), text).unwrap();
+    for root in [&local, &remote] {
+        let path = root.join(name);
+        let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+        assert_eq!(doc.text().rope().unwrap().to_string(), text);
+        for (needle, expected) in [
+            ("中文", vec![(1, 5..7)]),
+            (r"\u4E2D", vec![(0, 6..12)]),
+            ("END", vec![(0, 19..22), (1, 8..11)]),
+        ] {
+            let query = Query {
+                text: needle.into(),
+                ..Query::default()
+            };
+            let found = search(root, query.clone(), vec![]);
+            assert!(!found.remote_failed());
+            assert_eq!(found.results.len(), 1, "{path:?} {needle}");
+            let file = &found.results[0];
+            assert_eq!(file.path, path);
+            assert!(!file.lossy);
+            let actual: Vec<_> = file
+                .matches
+                .iter()
+                .map(|m| (m.line, m.cols.clone()))
+                .collect();
+            assert_eq!(actual, expected, "{path:?} {needle}");
+            for m in &file.matches {
+                assert_eq!(&m.preview[m.highlight.clone()], needle);
+            }
+            if needle == "END" {
+                let count =
+                    crate::replace_in_document(&mut doc, &query, "done", &file.matches).unwrap();
+                assert_eq!(count, 2);
+                assert_eq!(
+                    doc.text().rope().unwrap().to_string(),
+                    text.replace("END", "done")
+                );
+            }
+        }
+    }
+    disconnect(&target);
+}
+
+#[test]
+fn large_gb18030_search_agrees_with_the_opened_document_on_both_hosts() {
+    let local = scratch("large-gb18030");
+    let (target, remote) = workspace_at("large-gb18030", &local);
+    let path = local.join("large.txt");
+    let line = "模型表文件😀中文名称";
+    let (encoded, _, damaged) = encoding_rs::GB18030.encode(line);
+    assert!(!damaged);
+    let mut bytes = vec![b'a'; 128 << 10];
+    bytes.push(b'\n');
+    bytes.extend_from_slice(&encoded);
+    bytes.extend_from_slice(b"\r\n");
+    bytes.resize(crate::LARGE_FILE as usize + 1, b' ');
+    fs::write(&path, bytes).unwrap();
+    let doc = Document::open(DocumentId(1), path).unwrap();
+    assert_eq!(doc.text().line_content(1).slice().to_string(), line);
+    let q = Query {
+        text: "中文名称".into(),
+        ..Query::default()
+    };
+    for root in [&remote, &local] {
+        let found = search(root, q.clone(), vec![]);
+        assert!(!found.remote_failed());
+        assert_eq!(found.total(), 1, "{root:?}");
+        assert!(!found.results[0].lossy);
+        let hit = &found.results[0].matches[0];
+        assert_eq!((hit.line, hit.cols.clone()), (1, 6..10));
+        assert_eq!(&hit.preview[hit.highlight.clone()], q.text);
+    }
+    disconnect(&target);
 }
 
 #[test]

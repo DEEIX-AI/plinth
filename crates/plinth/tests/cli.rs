@@ -252,15 +252,16 @@ fn move_disambiguates_old_and_new_wiki_names() {
     }
     fs::write(
         root.join("A/link.md"),
-        "[[Old]] ![[Old.md#s|alias]] [[New]]",
+        "[[Old]] ![[Old.md#s|alias]] [[New]] ![[A/Old.md#s|alias]]",
     )
     .unwrap();
     fs::write(root.join("B/link.md"), "[[Old|B]] [[Old.md]]").unwrap();
     fs::write(root.join("root.md"), "[[Old]] [[A/Old]]").unwrap();
     run(root, &["mv", "A/Old.md", "C/New.md"], true);
+    // 普通链接就近绑定。嵌入的短名在移动前已有歧义，只有写明路径的那处跟随移动。
     assert_eq!(
         fs::read_to_string(root.join("A/link.md")).unwrap(),
-        "[[C/New]] ![[C/New.md#s|alias]] [[New]]"
+        "[[C/New]] ![[Old.md#s|alias]] [[New]] ![[C/New.md#s|alias]]"
     );
     assert_eq!(
         fs::read_to_string(root.join("B/link.md")).unwrap(),
@@ -378,4 +379,83 @@ fn cli_uses_the_selected_storage_root_and_honors_explicit_lock_dir() {
     assert!(cli.output().unwrap().status.success());
     assert!(!runtime.exists() && !root.join("runtime").exists());
     assert!(!root.join("state/locks").exists());
+}
+
+#[test]
+fn move_saves_the_original_through_the_link_scan_limit() {
+    const MIB: usize = 1024 * 1024;
+    for size in [2 * MIB, 2 * MIB + 1, 4 * MIB] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("Old.md"), "note").unwrap();
+        let original = format!("[[Old]]\n{}", "x".repeat(size - 8));
+        fs::write(root.join("Ref.md"), &original).unwrap();
+        let history = root.join(".data/state/local-history");
+        run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+        assert!(!history.exists());
+        run(root, &["mv", "Old.md", "New.md"], true);
+        let saved = fs::read_dir(history)
+            .unwrap()
+            .flatten()
+            .flat_map(|entry| fs::read_dir(entry.path()).unwrap().flatten())
+            .any(|snap| fs::read(snap.path()).unwrap() == original.as_bytes());
+        assert!(saved, "missing recovery copy at {size} bytes");
+        assert!(
+            fs::read_to_string(root.join("Ref.md"))
+                .unwrap()
+                .starts_with("[[New]]")
+        );
+    }
+}
+
+#[test]
+fn move_reports_incomplete_scan_and_partial_rewrites_separately() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("Old.md"), "note").unwrap();
+    fs::write(root.join("Ref.md"), "[[Old]]").unwrap();
+    fs::write(root.join("Big.md"), "x".repeat((4 << 20) + 1)).unwrap();
+    let preview = run(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
+    assert!(String::from_utf8_lossy(&preview.stderr).contains("Big.md"));
+    assert!(root.join("Old.md").exists());
+    let state = root.join(".data/state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("local-history"), "blocked").unwrap();
+    let result = run(root, &["mv", "Old.md", "New.md"], false);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("Big.md") && error.contains("Ref.md"),
+        "{error}"
+    );
+    assert!(root.join("New.md").is_file());
+    assert_eq!(fs::read_to_string(root.join("Ref.md")).unwrap(), "[[Old]]");
+}
+
+#[test]
+fn move_skips_only_the_note_with_an_unwritable_history_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("Old.md"), "note").unwrap();
+    fs::write(root.join("Blocked.md"), "[[Old]]").unwrap();
+    run(root, &["mv", "Old.md", "New.md"], true);
+    let bucket = fs::read_dir(root.join(".data/state/local-history"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::rename(&bucket, root.join("saved-history")).unwrap();
+    fs::write(&bucket, "not a directory").unwrap();
+    fs::write(root.join("Other.md"), "[[New]]").unwrap();
+    let result = run(root, &["mv", "New.md", "Old.md"], false);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Blocked.md"));
+    assert_eq!(
+        fs::read_to_string(root.join("Blocked.md")).unwrap(),
+        "[[New]]"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("Other.md")).unwrap(),
+        "[[Old]]"
+    );
+    assert!(root.join("Old.md").is_file());
 }

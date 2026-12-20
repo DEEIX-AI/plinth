@@ -189,7 +189,12 @@ fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
     );
 
     app.tasks.deleting = true;
-    app.delete_entries(std::slice::from_ref(&target), true);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.ask_delete_all(vec![root.join(target.file_name().unwrap())], true);
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false
+    ));
     assert!(target.exists());
     assert_eq!(
         app.status.message.as_deref(),

@@ -50,6 +50,7 @@ workspace-tree-move-confirm-many = { $count ->
     }
 workspace-tree-move = Move
 workspace-tree-dont-ask = Don’t ask again
+workspace-tree-copy-retained = Copy published at { $path }. Could not finish moving the original to trash. Check both locations. { $error }
 workspace-tree-move-failed = Couldn’t move “{ $name }”: { $error }
 workspace-tree-drag-items = { $count ->
         [one] { $count } item
@@ -301,16 +302,19 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
-workspace-picker-placeholder = Search files…
+workspace-picker-placeholder = Search files, workspaces, settings or commands…
 workspace-picker-unified-results = { $count ->
         [one] { $count } result
        *[other] { $count } results
     }
-workspace-search-dialog-placeholder-home = Search recent workspaces and files…
+workspace-search-dialog-placeholder-home = Search files, workspaces, settings or commands…
 workspace-picker-no-results = No matching results
+workspace-search-command = Command
+workspace-search-run = Run
+workspace-search-workspace = Workspace
+workspace-search-open-document = Open document
 workspace-picker-group-files = Document
 workspace-picker-confirm-enter = Press ↩ again to confirm
-workspace-picker-no-folder = Open a folder first
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
 workspace-picker-goto-line = Go to line { $line }
@@ -368,6 +372,7 @@ workspace-tip-all-tabs = All Tabs
 
 workspace-status-spaces = Spaces: { $size }
 workspace-status-update = Update
+workspace-status-update-verifying = Verifying
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
 workspace-status-update-pacman = Run sudo pacman -Syu to update Plinth
@@ -613,6 +618,18 @@ workspace-new-tab = New tab
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…
 workspace-local-history-empty = No local snapshots for this file yet (created on save)
+workspace-history-unavailable = Local history is unavailable. The file was left unchanged.
+workspace-history-required = Could not save or verify the previous version. The file was left unchanged. { $error }
+workspace-links-incomplete = Link scan incomplete. Some references may still need updating.
+workspace-base-incomplete = The table only shows notes that could be read.
+workspace-backlinks-incomplete = Backlink scan incomplete. Reference counts are unavailable.
+workspace-scan-limit = Only the first { $limit } notes were scanned.
+workspace-scan-large = { $count } notes exceeded the size limit, including { $path }.
+workspace-scan-cloud = { $count } notes need downloading, including { $path }.
+workspace-scan-decode = { $count } notes could not be decoded without loss, including { $path }.
+workspace-scan-permission = Access denied for { $count } entries, including { $path }.
+workspace-search-incomplete = Some folders or files could not be searched. Check permissions, file sizes and offline files, then search again.
+workspace-scan-read = { $count } entries could not be read, including { $path }.
 workspace-local-history-move-failed = The item moved, but some version history could not be moved. Check the file before restoring a version. { $error }
 workspace-local-history-no-file = Save the document before viewing local version history
 workspace-local-history-restored = Restored local snapshot from { $time }
@@ -676,8 +693,8 @@ workspace-sidebar-documents = Documents
 workspace-doc-outline-pin = Pin Outline
 workspace-doc-outline-unpin = Unpin Outline
 workspace-sidebar-pinned = Pinned
-workspace-search-dialog-placeholder = Search { $workspace }…
-workspace-search-dialog-placeholder-empty = Search documents…
+workspace-search-dialog-placeholder = Search files in { $workspace }, workspaces, settings or commands…
+workspace-search-dialog-placeholder-empty = Search files…
 workspace-search-dialog-placeholder-commands = Search commands…
 workspace-search-dialog-title-only = Title only
 workspace-search-dialog-scope-workspace = In { $workspace }

@@ -155,33 +155,46 @@ pub(crate) fn is_installed(placement: &Placement) -> bool {
     }
 }
 
-/// 创建链接；已有 plinth 创建的链接时替换。先创建临时链接再改名，失败时原链接不受影响。
+/// 创建链接；已有 plinth 创建的链接时替换。独占创建新链接，更新失败时尝试恢复旧链接。
 #[cfg(unix)]
 pub(crate) fn install(placement: &Placement) -> Outcome {
     let link = &placement.link;
-    match std::fs::symlink_metadata(link) {
-        Ok(meta) if meta.is_symlink() => match std::fs::read_link(link) {
-            Ok(found) if is_ours(placement, &found) => {}
-            _ => return Outcome::Occupied,
-        },
+    let old = match std::fs::read_link(link) {
+        Ok(found) if is_ours(placement, &found) => Some(found),
         Ok(_) => return Outcome::Occupied,
-        Err(_) => {}
-    }
-    let temporary = link.with_file_name(".plinth.tmp");
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return Outcome::Occupied,
+        Err(e) => return failure(&e),
+    };
     let create = || {
         if let Some(dir) = link.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let _ = std::fs::remove_file(&temporary);
-        std::os::unix::fs::symlink(&placement.target, &temporary)?;
-        std::fs::rename(&temporary, link)
+        let Some(old) = old else {
+            return std::os::unix::fs::symlink(&placement.target, link);
+        };
+        let backup = link.with_file_name(format!(".plinth-{}.previous", std::process::id()));
+        plinth_backend::fs::rename_no_replace(link, &backup)?;
+        let result = if std::fs::read_link(&backup).is_ok_and(|target| target == old) {
+            std::os::unix::fs::symlink(&placement.target, link)
+        } else {
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        };
+        if let Err(e) = result {
+            if let Err(rollback) = plinth_backend::fs::rename_no_replace(&backup, link) {
+                return Err(std::io::Error::other(format!(
+                    "{e} ({rollback}, {})",
+                    backup.display()
+                )));
+            }
+            return Err(e);
+        }
+        std::fs::remove_file(backup)
     };
     match create() {
         Ok(()) => Outcome::Installed,
-        Err(e) => {
-            let _ = std::fs::remove_file(&temporary);
-            failure(&e)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Outcome::Occupied,
+        Err(e) => failure(&e),
     }
 }
 

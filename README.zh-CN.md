@@ -62,6 +62,7 @@ P95 是第 95 百分位。面板逐帧采样，每 100 ms 更新一次读数，�
 | Secret 名称 | 用途 | 配置说明 |
 | --- | --- | --- |
 | `PUBLIC_RELEASE_TOKEN` | 跨仓发版（必填） | Fine-grained PAT，权限范围仅选 `DEEIX-AI/plinth`，权限为 **Contents: Read and write** |
-| `PLINTH_UPDATE_PRIVATE_KEY` | 更新包签名（必填） | 与原公开仓完全一致的 Ed25519 私钥，确保 `v0.0.8` / `beta` 用户可无缝自动更新 |
+| `PLINTH_UPDATE_PRIVATE_KEY` | 新组更新签名 | 签署预发布版及 0.1.0 起的默认安装包与清单 |
+| `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | 旧组更新签名 | 签署 0.0.x 维护版和后续正式版的[兼容更新包及清单](release/update-migration.md) |
 | `PLINTH_SITE_SYNC_TOKEN` | 同步官网（可选） | 针对 `Loosand/plinth-site` 的 **Contents: Read and write** Fine-grained PAT |
 | `APPLE_*` / `SIGN_AND_NOTARIZE_*` | macOS 签名与公证（可选） | 如需发布签名版 DMG，沿用原有 Apple 证书与公证配置 |

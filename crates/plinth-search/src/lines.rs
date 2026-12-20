@@ -136,13 +136,13 @@ pub(crate) fn collect(
 
 /// 返回匹配所在的预览文本，以及匹配在预览中的字节范围。
 ///
-/// `start`、`end` 是匹配在 `line` 中的字节范围。预览去掉行首空白；匹配之前超过
-/// [`PREVIEW_BEFORE`] 个字符时截去前面的部分并以「…」代替；总长有上限（[`PREVIEW_CHARS`]）。
+/// `start`、`end` 是匹配在 `line` 中的字节范围。预览去掉行首空白，用「…」标记
+/// 匹配前被截去的文字。为显示完整匹配，预览可以延长，但过长的匹配也会被截断。
 ///
 /// # Panics
 ///
 /// `start` 或 `end` 不在 `line` 的字符边界上时 panic。
-fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
+pub fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
     let indent = line.len() - line.trim_start().len();
     let start = start.max(indent);
     let end = end.max(start);

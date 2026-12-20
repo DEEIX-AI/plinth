@@ -7,6 +7,7 @@ use plinth_core::Lines;
 use plinth_i18n::t;
 
 use super::*;
+use crate::app::workspace::picker::QuickHit;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
     PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
@@ -532,9 +533,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_quick_open_rows(app, frame, &parts);
         return;
     }
-    if app.editor.root().is_none() {
+    if app.editor.root().is_none() && app.overlays.picker.goto.is_none() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("workspace-picker-no-folder");
+        let message = t!("workspace-picker-no-results");
         ui_text(
             frame,
             app,

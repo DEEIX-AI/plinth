@@ -23,6 +23,33 @@ pub fn snapshot_dir(root: &Path, file: &Path) -> PathBuf {
     root.join(bucket(&normalized))
 }
 
+/// 独占创建本机恢复副本并等待内容落盘。调用方负责保护历史目录。
+///
+/// # Errors
+///
+/// 文件已存在、创建、写入或同步失败时返回错误。
+pub fn create_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    return fs::create_new(path, bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use io::Write;
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let (temp, mut file) = plinth_backend::local::create_temporary(parent, "history", true)?;
+        let result = file
+            .write_all(bytes)
+            .and_then(|()| plinth_backend::local::sync_file(&file));
+        drop(file);
+        let result = result.and_then(|()| fs::rename_no_replace(&temp, path));
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        } else {
+            plinth_backend::local::sync_dir(parent);
+        }
+        result
+    }
+}
+
 fn present(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -45,7 +72,7 @@ fn move_bucket(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
             let archive = root.join(format!("archive-{key}-{seq}"));
             match fs::create_dir(&archive) {
                 Ok(()) => {
-                    fs::rename(&target, archive.join("snapshots"))?;
+                    fs::rename_no_replace(&target, archive.join("snapshots"))?;
                     break;
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -54,7 +81,7 @@ fn move_bucket(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     if has_source {
-        fs::rename(source, target)?;
+        fs::rename_no_replace(source, target)?;
     }
     Ok(())
 }

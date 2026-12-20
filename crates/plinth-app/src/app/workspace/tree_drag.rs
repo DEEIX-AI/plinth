@@ -537,10 +537,14 @@ impl App {
     /// 同名时副本改名（见 [`plinth_editor::copy_entry`]）。目录可能很大，复制时间与内容大小成正比，
     /// 因此不在界面线程上执行（[`App::spawn_copy`]）。某一项复制失败时提示原因，其余各项仍然复制。
     pub(in crate::app) fn copy_entries_into(&mut self, paths: Vec<PathBuf>, dir: PathBuf) {
-        let Some(root) = self.folder_root(&dir) else {
+        let Some(root) = self.workspace_folder_of(&dir) else {
             return;
         };
         let copy = move |copying: &plinth_editor::Copying| {
+            let _lock = match super::note_io::acquire_workspace_write_lock(Some(&root)) {
+                Ok(lock) => lock,
+                Err(error) => return (Vec::new(), vec![error]),
+            };
             let (mut copies, mut failures) = (Vec::new(), Vec::new());
             for from in &paths {
                 match plinth_editor::copy_entry(&root, from, &dir, copying) {
@@ -646,9 +650,18 @@ impl App {
     ///
     /// 文档的内容和修改状态不变。某一项移动失败时提示原因，其余各项仍然移动。
     pub(in crate::app) fn move_entries(&mut self, paths: &[PathBuf], dir: &Path) {
+        self.move_entries_from(paths, dir, &Default::default());
+    }
+
+    pub(in crate::app) fn move_entries_from(
+        &mut self,
+        paths: &[PathBuf],
+        dir: &Path,
+        owners: &std::collections::BTreeMap<PathBuf, PathBuf>,
+    ) {
         // 先等待后台保存完成，否则保存会在原位置重新写出文件。
         self.wait_for_saves();
-        let Some(root) = self.folder_root(dir) else {
+        let Some(root) = self.workspace_folder_of(dir) else {
             return;
         };
         // 打开的目录和附加的目录本身不移动。
@@ -660,7 +673,17 @@ impl App {
             .collect();
         let into = dir.to_path_buf();
         let results: Vec<std::io::Result<PathBuf>> = (paths.iter())
-            .map(|from| plinth_editor::move_at(&root, from, &into))
+            .map(|from| {
+                let source = owners
+                    .get(from)
+                    .cloned()
+                    .or_else(|| self.workspace_folder_of(from))
+                    .filter(|owner| owner != from)
+                    .ok_or(std::io::ErrorKind::PermissionDenied)?;
+                super::note_io::with_write_locks([source.as_path(), root.as_path()], || {
+                    plinth_editor::move_at(&root, from, &into)
+                })
+            })
             .collect();
         self.entries_moved(&paths, results);
     }
@@ -741,18 +764,21 @@ impl App {
                 .iter()
                 .find(|d| d.path.as_deref() == Some(from.as_path()) && d.is_dirty())
                 .and_then(|d| Some((from.file_name()?, d.text().rope()?, d.encoding)));
-            let result = if let Some((name, rope, encoding)) = draft {
-                plinth_editor::paste::duplicate_text(&parent, name, &rope.to_string(), encoding)
-                    .map(Some)
-            } else {
-                plinth_editor::paste::copy_into(
-                    std::slice::from_ref(&from),
-                    &parent,
-                    &Default::default(),
-                )
-                .map(|paths| paths.into_iter().next())
-                .map_err(|err| err.error)
-            };
+            let owner = self.workspace_folder_of(&parent);
+            let result = super::note_io::with_write_locks(owner.as_deref(), || {
+                if let Some((name, rope, encoding)) = draft {
+                    plinth_editor::paste::duplicate_text(&parent, name, &rope.to_string(), encoding)
+                        .map(Some)
+                } else {
+                    plinth_editor::paste::copy_into(
+                        std::slice::from_ref(&from),
+                        &parent,
+                        &Default::default(),
+                    )
+                    .map(|paths| paths.into_iter().next())
+                    .map_err(|err| err.error)
+                }
+            });
             match result {
                 Ok(Some(dest)) => created.push(dest),
                 Ok(None) => {}
@@ -883,37 +909,22 @@ impl App {
                 );
                 continue;
             }
-            let res = plinth_backend::fs::rename(&from, &to).or_else(|err| {
-                if err.kind() == std::io::ErrorKind::CrossesDevices {
-                    let copying = plinth_editor::Copying::default();
-                    let copied = plinth_editor::paste::copy_into(
-                        std::slice::from_ref(&from),
-                        &dest,
-                        &copying,
-                    )
-                    .map_err(|copy_err| copy_err.error)?;
-                    let Some(actual) = copied.into_iter().next() else {
-                        return Err(std::io::Error::other("copy produced no destination"));
-                    };
-                    if !plinth_backend::fs::exists(&actual) {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "copied destination missing before source removal",
-                        ));
-                    }
-                    if actual != to {
-                        plinth_backend::fs::rename(&actual, &to)?;
-                    }
-                    if plinth_backend::fs::is_dir(&from) {
-                        plinth_backend::fs::remove_all(&from)?;
-                    } else {
-                        plinth_backend::fs::remove_file(&from)?;
-                    }
-                    Ok(())
-                } else {
-                    Err(err)
-                }
-            });
+            let owners = [
+                self.workspace_folder_of(&from),
+                self.workspace_folder_of(&dest),
+            ];
+            let res = super::note_io::with_write_locks(
+                owners.iter().filter_map(Option::as_deref),
+                || {
+                    plinth_backend::fs::rename_no_replace(&from, &to).or_else(|err| {
+                        if err.kind() != std::io::ErrorKind::CrossesDevices {
+                            return Err(err);
+                        }
+                        plinth_editor::Copying::default()
+                            .move_across_volumes(&from, &to, self.trash)
+                    })
+                },
+            );
             match res {
                 Ok(()) => {
                     self.paths_moved(&from, &to);

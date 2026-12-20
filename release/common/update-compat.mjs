@@ -2,15 +2,15 @@
 // A new signer must be evaluated against the installed clients, independently of its own public key.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { channelOf } from "./config.mjs";
 import { publicKey, signingKey, verificationKey, verifyFeed } from "./update-signing.mjs";
-import { workspaceVersion } from "./version.mjs";
+import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
 
 export const legacyKey = "vlC31KFoASByCFI3dyI8DYNW1nWaIbmhBEl4U6TQavU=";
 export const currentKey = "PNSBtPPEuRhGgfXBl75FPBbFoCgkQ5vDm1utBoujopI=";
+const archivedBetas = ["0.1.0-beta.2", "0.1.0-beta.3"];
 const installed = [
-  { key: legacyKey, versions: ["0.0.8", "0.1.0-beta.2", "0.1.0-beta.3"] },
-  { key: currentKey, versions: ["0.1.0-beta.4", "0.1.0-beta.5"] },
+  { key: legacyKey, versions: [...Array.from({ length: 11 }, (_, i) => `0.0.${i + 1}`), ...archivedBetas] },
+  { key: currentKey, versions: ["0.1.0-beta.4", "0.1.0-beta.5", "0.1.0-beta.6", "0.1.0-beta.7"] },
 ];
 
 export function checkHistoricalFeeds() {
@@ -24,22 +24,45 @@ export function checkHistoricalFeeds() {
   }
 }
 
-// Beta already has a known split. Preserve the working beta path. A stable release would
-// replace latest/download AND normally sync beta, so it must preserve both trust chains.
-export function checkUpdateCompatibility(version, candidate) {
-  checkHistoricalFeeds();
-  const beta = channelOf(version) === "beta";
-  const incompatible = installed.filter(({ key }) => key !== candidate);
-  const blocked = incompatible.filter(({ key }) => !beta || key !== legacyKey);
-  if (blocked.length) {
-    throw new Error(`Update signing key incompatible with ${blocked.flatMap(g => g.versions).join(", ")}. See release/update-migration.md before publishing.`);
+// Track order also selects the default downloads. An installed application must keep
+// its verifier AND its feed address across an upgrade, including the next check.
+export const pinnedKeys = Object.freeze({ current: currentKey, legacy: legacyKey });
+
+export function updateTracks(version) {
+  // Preserve the historical owner. Neither archived Beta may publish into today's Beta branch.
+  if (archivedBetas.includes(version)) return ["legacy"];
+  if (isPrerelease(version)) return ["current"];
+  return compareSemver(version, "0.1.0") < 0 ? ["legacy"] : ["current", "legacy"];
+}
+
+export function buildTrack(version, track = process.env.PLINTH_UPDATE_TRACK ?? updateTracks(version)[0]) {
+  if (!updateTracks(version).includes(track)) throw new Error(`Invalid update track ${track} for ${version}`);
+  return track;
+}
+
+export function checkSigner(version, track, candidate) {
+  if (archivedBetas.includes(version)) throw new Error(`Cannot reissue archived Beta ${version}`);
+  if (candidate !== pinnedKeys[buildTrack(version, track)]) {
+    throw new Error(`Update signing key missing or incompatible with ${track} for ${version}. See release/update-migration.md.`);
   }
-  return incompatible.flatMap(g => g.versions);
+}
+
+export function checkUpdateCompatibility(version, candidates) {
+  checkHistoricalFeeds();
+  const tracks = updateTracks(version);
+  for (const track of tracks) checkSigner(version, track, candidates?.[track]);
+  return tracks;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const excluded = checkUpdateCompatibility(workspaceVersion(), publicKey(signingKey()));
-    if (excluded.length) console.warn(`::warning::Known legacy beta incompatibility for ${excluded.join(", ")}. See release/update-migration.md`);
+    const version = workspaceVersion();
+    const candidates = {};
+    for (const track of updateTracks(version)) {
+      const name = track === "legacy" ? "PLINTH_LEGACY_UPDATE_PRIVATE_KEY" : "PLINTH_UPDATE_PRIVATE_KEY";
+      if (!process.env[name]) throw new Error(`Missing ${name} for ${track}`);
+      candidates[track] = publicKey(signingKey({ PLINTH_UPDATE_PRIVATE_KEY: process.env[name] }));
+    }
+    console.log(`Verified update signing tracks: ${checkUpdateCompatibility(version, candidates).join(", ")}`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

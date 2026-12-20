@@ -9,7 +9,6 @@ source release/linux/target.sh
 # shellcheck source=release/linux/baseline.env
 source release/linux/baseline.env
 version="$(node release/common/version.mjs)"
-deb_version="$(printf '%s' "$version" | tr '-' '~')"
 release="$root/target/$target/release"
 bundle="$release/bundle"
 tools="$root/target/release-tools"
@@ -23,18 +22,21 @@ install -m644 "$bundle/icons/plinth.png" "$appdir/usr/share/icons/hicolor/256x25
 install -m644 release/linux/plinth.desktop "$appdir/usr/share/applications/plinth.desktop"
 desktop-file-validate "$appdir/usr/share/applications/plinth.desktop"
 
-# Keep the deb independent of AppImage's patched RPATHs and bundled libraries.
-deb="$workdir/deb"
-mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/plinth" "$bundle/deb" "$bundle/appimage"
-cp -a "$appdir/usr" "$deb/"
-# Only installed packages include the optional menu templates and plinth:// link handler.
-install -m644 release/linux/plinth-url-handler.desktop "$deb/usr/share/applications/"
-desktop-file-validate "$deb/usr/share/applications/plinth-url-handler.desktop"
-install -Dm755 release/linux/file-manager/configure release/linux/file-manager/plinth-open-*.desktop -t "$deb/usr/share/plinth/file-manager"
-install -Dm644 release/linux/file-manager/plinth-open-*.nemo_action -t "$deb/usr/share/plinth/file-manager"
-bash release/linux/verify-file-manager.sh "$deb"
-install -m644 LICENSE NOTICE "$deb/usr/share/doc/plinth/"
-cat > "$deb/DEBIAN/control" <<EOF
+mkdir -p "$bundle/appimage"
+if [[ "${PLINTH_BUILD_DEB:-true}" != false ]]; then
+  # Keep the deb independent of AppImage's patched RPATHs and bundled libraries.
+  deb_version="$(printf '%s' "$version" | tr '-' '~')"
+  deb="$workdir/deb"
+  mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/plinth" "$bundle/deb"
+  cp -a "$appdir/usr" "$deb/"
+  # Only installed packages include the optional menu templates and plinth:// link handler.
+  install -m644 release/linux/plinth-url-handler.desktop "$deb/usr/share/applications/"
+  desktop-file-validate "$deb/usr/share/applications/plinth-url-handler.desktop"
+  install -Dm755 release/linux/file-manager/configure release/linux/file-manager/plinth-open-*.desktop -t "$deb/usr/share/plinth/file-manager"
+  install -Dm644 release/linux/file-manager/plinth-open-*.nemo_action -t "$deb/usr/share/plinth/file-manager"
+  bash release/linux/verify-file-manager.sh "$deb"
+  install -m644 LICENSE NOTICE "$deb/usr/share/doc/plinth/"
+  cat > "$deb/DEBIAN/control" <<EOF
 Package: plinth
 Version: $deb_version
 Section: editors
@@ -46,7 +48,8 @@ Depends: libc6 (>= $GLIBC_FLOOR), libgcc-s1, fontconfig, fonts-dejavu-core, libx
 Description: A local-first Markdown writing app
  A native Rust workspace for writing, searching, and previewing local files.
 EOF
-dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
+  dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
+fi
 
 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/linuxdeploy.AppImage" --appimage-extract-and-run \
   --appdir "$appdir" --executable "$appdir/usr/bin/plinth" --executable "$appdir/usr/bin/plinth-pty" \

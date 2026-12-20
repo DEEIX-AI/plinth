@@ -8,11 +8,12 @@ import test from "node:test";
 
 import { releaseAssets, releasePlatforms } from "./collect-assets.mjs";
 import { signUpdates, verifyStagedUpdates } from "./sign-updates.mjs";
-import { checkUpdateCompatibility, currentKey, legacyKey } from "./update-compat.mjs";
+import { buildTrack, checkUpdateCompatibility, currentKey, legacyKey, pinnedKeys, updateTracks } from "./update-compat.mjs";
 import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
+import { verifyBuild } from "./verify-build.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
-import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
+import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
 import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
@@ -36,22 +37,49 @@ test("main publication requires the approved version, commit and dispatch contex
   }
 });
 
-test("main release selects the latest trusted CI run for the exact source commit", () => {
+test("stable publication needs one successful full CI run on the same private source SHA", () => {
   const sha = "a".repeat(40);
-  const success = { head_branch: "main", head_sha: sha, event: "push", status: "completed", conclusion: "success" };
-  const unrelated = [
-    { ...success, head_branch: "dev" },
-    { ...success, head_sha: "b".repeat(40) },
-    { ...success, event: "pull_request" },
-  ];
-  const failed = { ...success, conclusion: "failure" };
-  const pending = { ...success, event: "workflow_dispatch", status: "in_progress", conclusion: null };
-  assert.equal(mainCIRun(unrelated, sha), undefined);
-  assert.equal(mainCIRun([...unrelated, pending, success], sha), pending);
-  assert.equal(mainCIRun([...unrelated, failed, success], sha), failed);
-  assert.equal(mainCIRun([...unrelated, success], sha), success);
-  const releaseBranchRun = { ...success, head_branch: "release/0.1.0-beta" };
-  assert.equal(mainCIRun([...unrelated, releaseBranchRun], sha, "release/0.1.0-beta"), releaseBranchRun);
+  const repository = "owner/source";
+  const repo = { full_name: repository };
+  const success = { id: 42, head_sha: sha, event: "workflow_dispatch", path: ".github/workflows/ci.yml",
+    repository: repo, head_repository: repo, status: "completed", conclusion: "success", html_url: "https://example.org/42" };
+  const jobs = ["Changes", "lint (Linux)", "lint (Windows)", "test (macOS)", "test (Linux)", "test (Windows)", "CI"]
+    .map((name) => ({ name, run_id: 42, head_sha: sha, status: "completed", conclusion: "success" }));
+  const check = (runs, results = jobs) => requireReleaseCI({
+    sha, repository, version: "0.1.0", read(endpoint) {
+      assert.ok(endpoint.startsWith("repos/owner/source/actions/"));
+      if (endpoint.includes("workflows/ci.yml/runs")) {
+        assert.ok(endpoint.includes(`head_sha=${sha}`));
+        return [{ workflow_runs: [] }, { workflow_runs: runs }];
+      }
+      assert.match(endpoint, /runs\/42\/jobs\?filter=latest/);
+      return [{ jobs: results.slice(0, 4) }, { jobs: results.slice(4) }];
+    },
+  });
+  assert.match(check([success]), /example.org\/42/);
+  assert.match(check([success]), /Intel Mac.*not recorded/);
+  const oldStep = { name: "Test Intel Mac platform bindings under Rosetta", status: "completed", conclusion: "success" };
+  assert.match(check([success], jobs.map(job => ({ ...job, steps: [oldStep] }))), /Intel Mac.*not recorded/);
+  for (const [conclusion, expected] of [["success", "passed"], ["skipped", "skipped"]]) {
+    const step = { name: "Run Intel Mac platform tests with Rosetta", status: "completed", conclusion };
+    const evidence = check([success], jobs.map(job => job.name === "test (macOS)" ? { ...job, steps: [step] } : job));
+    assert.match(evidence, new RegExp("Intel Mac.*" + expected));
+  }
+  for (const change of [
+    { head_sha: "b".repeat(40) }, { event: "pull_request" }, { path: ".github/workflows/other.yml" },
+    { head_repository: { full_name: "fork/source" } }, { repository: { full_name: "owner/public" } },
+  ]) assert.throws(() => check([{ ...success, ...change }]), /Run full/);
+  for (const change of [{ conclusion: "failure" }, { status: "in_progress", conclusion: null }]) {
+    assert.throws(() => check([{ ...success, ...change }, success]), /CI for/);
+  }
+  for (const change of [{ conclusion: "skipped" }, { status: "queued" }, { run_id: 41 }, { head_sha: "b".repeat(40) }]) {
+    assert.throws(() => check([success], jobs.map((job, i) => i === 5 ? { ...job, ...change } : job)), /test \(Windows\)/);
+  }
+  assert.throws(() => check([success], jobs.slice(1)), /Changes/);
+  assert.throws(() => check([success], [...jobs, jobs[0]]), /Changes/);
+  for (const options of [{ version: "0.1.0-beta.7" }, { version: "0.1.0", draft: true }]) {
+    assert.equal(requireReleaseCI({ ...options, read: () => assert.fail("unexpected API request") }), undefined);
+  }
 });
 
 test("parseSemver parses stable, prerelease, and build metadata", () => {
@@ -103,11 +131,11 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
   assert.equal(
     updateChannels("0.1.0"),
-    `stable=${STABLE_CHANNEL_BASE} beta=${BETA_CHANNEL_BASE}`,
+    `stable=${STABLE_CHANNEL_BASE}/current-{feed} beta=${BETA_CHANNEL_BASE}`,
   );
   assert.equal(
-    updateChannels("0.1.0-beta.3"),
-    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}`,
+    updateChannels("0.1.0-beta.8"),
+    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed} stable-legacy=${STABLE_CHANNEL_BASE}`,
   );
 });
 
@@ -192,6 +220,8 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
   assert.match(body, /Plinth-0\.2\.0-windows-arm64\.msi/);
   assert.match(body, /Plinth-0\.2\.0-windows-arm64-portable\.zip/);
   assert.match(body, /SHA256SUMS/);
+  assert.ok(body.includes("https://github.com/DEEIX-AI/plinth/security"));
+  assert.ok(body.includes("mailto:contact@plinthwrite.com"));
   assert.match(body, /https:\/\/github\.com\/DEEIX-AI\/plinth\/blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 
   const zhSample = [
@@ -531,15 +561,18 @@ test("publishing a reused draft explicitly sets the channel and checks GitHub's 
   assert.throws(() => publish(beta, beta), /stable channel/);
   const final = { ...stable, tag_name: "v0.1.0" };
   assert.deepEqual(publish(final, final, "0.1.0"), final);
+  assert.throws(() => publish(final, stable, "0.1.0"), /stable channel/);
 });
 
 test("sync only writes the current beta branch and leaves the legacy beta release untouched", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "plinth-channels-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const version = "0.1.0-beta.6";
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const keys = { current: publicKey(privateKey) };
   for (const platform of releasePlatforms) {
     const feed = releaseAssets(platform, version).find(spec => spec.feed);
-    writeFileSync(join(directory, feed.name), "test feed");
+    writeFileSync(join(directory, feed.name), signFeed(`<sparkle:version>${version}</sparkle:version>`, privateKey));
   }
   const calls = [];
   const gh = (args, input) => {
@@ -553,19 +586,39 @@ test("sync only writes the current beta branch and leaves the legacy beta releas
     }
     return JSON.stringify({ sha: "test-sha" });
   };
-  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous" });
+  assert.throws(() => syncBetaChannel({ gh, directory, version }), /invalid current signature/);
+  assert.equal(calls.length, 0);
+  syncBetaChannel({ gh, repository: "owner/repo", directory, version, betaBranchSha: "previous", keys });
   assert.equal(calls.at(-1), "repos/owner/repo/git/refs/heads/update-channels");
   assert.ok(calls.every(path => path.startsWith("repos/owner/repo/git/")));
 });
 
 test("historical trust split is explicit and a third signer cannot enter either channel", () => {
   const version = "0.1.0-beta.6";
-  assert.deepEqual(checkUpdateCompatibility(version, currentKey), ["0.0.8", "0.1.0-beta.2", "0.1.0-beta.3"]);
-  assert.throws(() => checkUpdateCompatibility(version, legacyKey), /beta\.4.*beta\.5/);
+  assert.deepEqual(checkUpdateCompatibility(version, { current: currentKey }), ["current"]);
+  assert.deepEqual(checkUpdateCompatibility("0.0.11", { legacy: legacyKey }), ["legacy"]);
+  assert.equal(updateChannels("0.0.11"), `stable=${STABLE_CHANNEL_BASE}`);
+  assert.equal(updateChannels("0.1.0", "legacy"), `stable=${STABLE_CHANNEL_BASE}`);
+  assert.equal(updateChannels("0.2.0-rc.1"), `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed}`);
+  assert.deepEqual(checkUpdateCompatibility("0.1.0", pinnedKeys), ["current", "legacy"]);
+  assert.deepEqual(updateTracks("1.0.0"), ["current", "legacy"]);
+  for (const [v, track] of [["0.0.11", "current"], [version, "legacy"], ["0.1.0", "other"]]) {
+    assert.throws(() => buildTrack(v, track), /Invalid update track/);
+  }
   const unknown = publicKey(generateKeyPairSync("ed25519").privateKey);
-  assert.throws(() => checkUpdateCompatibility(version, unknown), /incompatible/);
-  assert.throws(() => checkUpdateCompatibility("0.1.0", currentKey), /0\.0\.8/);
-  assert.throws(() => checkUpdateCompatibility("0.1.0", legacyKey), /beta\.5/);
+  for (const candidates of [
+    {}, { current: currentKey }, { legacy: legacyKey }, { current: legacyKey, legacy: currentKey },
+    { current: currentKey, legacy: currentKey }, { current: unknown, legacy: legacyKey },
+  ]) assert.throws(() => checkUpdateCompatibility("0.1.0", candidates), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility(version, { current: legacyKey }), /incompatible/);
+  assert.throws(() => checkUpdateCompatibility("0.0.11", { legacy: currentKey }), /incompatible/);
+  assert.equal(shouldSyncBetaChannel("0.0.11", [], { hasBetaBranch: true }), false);
+  for (const historical of ["0.1.0-beta.2", "0.1.0-beta.3"]) {
+    assert.deepEqual(updateTracks(historical), ["legacy"]);
+    assert.equal(shouldSyncBetaChannel(historical, [], { hasBetaBranch: true }), false);
+    assert.throws(() => checkUpdateCompatibility(historical, pinnedKeys), /archived Beta/);
+  }
+  assert.throws(() => syncBetaChannel({ version: "0.0.11" }), /Invalid update track/);
   for (const [file, rejected] of [["0.1.0-beta.3", currentKey], ["0.1.0-beta.4", legacyKey]]) {
     const feed = readFileSync(new URL(`./fixtures/appcasts/${file}.xml`, import.meta.url));
     assert.equal(verifyFeed(feed, verificationKey(rejected)), false);
@@ -678,4 +731,38 @@ test("Windows installer verification passes and checks PLINTH_UPDATE_SHA256", ()
   assert.match(updateScript, /PLINTH_UPDATE_SHA256/);
   assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*\(Get-FileHash/);
   assert.match(windowsVerify, /\$env:PLINTH_UPDATE_SHA256\s*=\s*'0'\s*\*\s*64/);
+});
+
+test("the native build gate checks the installed key, signed-feed flags and next check addresses", () => {
+  const version = "0.1.0";
+  for (const track of updateTracks(version)) {
+    const other = track === "legacy" ? "current" : "legacy";
+    const executable = Buffer.from(`${updateChannels(version, track)}\0${pinnedKeys[track]}`);
+    verifyBuild({ track, version, bytes: executable });
+    assert.throws(() => verifyBuild({ track: other, version, bytes: executable }), /configuration/);
+    if (track === "legacy") {
+      const legacyBeta = Buffer.concat([executable, Buffer.from(` beta=${BETA_CHANNEL_BASE}`)]);
+      assert.throws(() => verifyBuild({ track, version, bytes: legacyBeta }), /configuration/);
+    }
+    const swapped = Buffer.from(`${updateChannels(version, other)}\0${pinnedKeys[track]}`);
+    assert.throws(() => verifyBuild({ track, version, bytes: swapped }), /configuration/);
+    for (const arch of ["arm64", "x86_64"]) {
+      const file = `appcast-macos-${arch}.xml`;
+      const stable = `${STABLE_CHANNEL_BASE}/${track === "legacy" ? "" : "current-"}${file}`;
+      const beta = `${BETA_CHANNEL_BASE}/${file}`;
+      const plist = {
+        CFBundleIdentifier: "io.github.loosand.plinth", CFBundleShortVersionString: version, CFBundleVersion: version,
+        SUPublicEDKey: pinnedKeys[track], SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
+        SUFeedURL: stable, PlinthUpdateFeeds: [stable],
+        ...(track === "legacy" ? {} : { PlinthUpdateBetaFeeds: [beta] }),
+      };
+      const verify = overrides => verifyBuild({ track, version, arch, bytes: Buffer.from(JSON.stringify({ ...plist, ...overrides })) });
+      verify({});
+      for (const override of [
+        { SUPublicEDKey: pinnedKeys[other] }, { SURequireSignedFeed: false }, { SUVerifyUpdateBeforeExtraction: false },
+        { SUFeedURL: beta }, { PlinthUpdateFeeds: [beta] }, { PlinthUpdateBetaFeeds: [stable] },
+        { CFBundleVersion: "0.0.11" }, { CFBundleIdentifier: "other" },
+      ]) assert.throws(() => verify(override), /Unexpected/);
+    }
+  }
 });

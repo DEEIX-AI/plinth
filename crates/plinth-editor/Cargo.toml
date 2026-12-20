@@ -11,6 +11,7 @@ homepage.workspace = true
 [dependencies]
 plinth-backend.workspace = true
 plinth-core.workspace = true
+plinth-search.workspace = true
 plinth-syntax.workspace = true
 plinth-config.workspace = true
 plinth-preview.workspace = true
@@ -18,10 +19,10 @@ plinth-i18n.workspace = true
 ropey.workspace = true
 sha2.workspace = true
 memchr.workspace = true
+ib-matcher.workspace = true
+nucleo-matcher.workspace = true
 regex.workspace = true
-fancy-regex.workspace = true
 encoding_rs.workspace = true
-chardetng.workspace = true
 png.workspace = true
 web-time.workspace = true
 
@@ -30,7 +31,6 @@ web-time.workspace = true
 sha2 = { workspace = true, features = ["asm"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-plinth-search.workspace = true
 ignore.workspace = true
 notify.workspace = true
 

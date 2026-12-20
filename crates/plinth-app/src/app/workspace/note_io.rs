@@ -27,6 +27,48 @@ impl LoadedNote {
     pub(crate) fn is_lossy(&self) -> bool {
         self.encoding == Encoding::Lossy
     }
+
+    /// 调用方持有目标目录的锁。先验证原始字节并备份，原子发布前再验证一次。
+    pub(crate) fn write_if_unchanged(
+        &self,
+        path: &Path,
+        next_text: &str,
+        history_root: Option<&Path>,
+        check_path: impl Fn(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        use plinth_backend::fs::{self, SaveOptions};
+        if matches!(
+            self.encoding,
+            plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
+        ) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let encoded = plinth_editor::encoding::encode(next_text, self.encoding).map_err(|ch| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("encoding cannot represent {ch:?}"),
+            )
+        })?;
+        let validate = |path: &Path| {
+            check_path(path)?;
+            if !plinth_backend::fs::symlink_metadata(path)?.is_file() {
+                return Err(io::Error::other(t!("editor-original-changed")));
+            }
+            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.revision {
+                return Err(std::io::Error::other(t!("editor-original-changed")));
+            }
+            Ok(())
+        };
+        validate(path)?;
+        record_pre_write_snapshot(history_root, path, &self.text)?;
+        let options = SaveOptions {
+            before_publish: Some(&validate),
+            ..SaveOptions::default()
+        };
+        fs::save(path, &options, |out| out.write_all(&encoded))
+            .map(drop)
+            .map_err(std::io::Error::other)
+    }
 }
 
 /// 统一笔记读守卫拒绝读取或底层 I/O 失败的原因。
@@ -36,26 +78,8 @@ pub(crate) enum NoteReadError {
     CloudPlaceholder,
     TooLarge,
     Binary,
+    Lossy,
     Io(io::Error),
-}
-
-impl NoteReadError {
-    pub(crate) fn into_io_error(self) -> io::Error {
-        match self {
-            Self::Io(err) => err,
-            Self::NotFile => io::Error::new(io::ErrorKind::InvalidData, "not a regular note file"),
-            Self::CloudPlaceholder => io::Error::new(
-                io::ErrorKind::InvalidData,
-                "cloud placeholder note is not downloaded locally",
-            ),
-            Self::TooLarge => {
-                io::Error::new(io::ErrorKind::InvalidData, "note exceeds scan size limit")
-            }
-            Self::Binary => {
-                io::Error::new(io::ErrorKind::InvalidData, "note file appears to be binary")
-            }
-        }
-    }
 }
 
 /// 在不跟随符号链接、不触发云端占位文件下载的前提下读取并解码一篇磁盘笔记。
@@ -91,6 +115,16 @@ pub(crate) fn read_note_file(path: &Path, max_bytes: u64) -> Result<LoadedNote, 
     })
 }
 
+/// 扫描引用和结构化字段时，替代字符会掩盖真实内容。
+pub(crate) fn read_complete_note(path: &Path) -> Result<LoadedNote, NoteReadError> {
+    let note = read_note_file(path, MAX_NOTE_SCAN_BYTES)?;
+    if note.is_lossy() {
+        Err(NoteReadError::Lossy)
+    } else {
+        Ok(note)
+    }
+}
+
 /// 若 `workspace_root` 存在，为批量写入获取工作区写入锁；若锁已被占用则返回带文案的错误。
 pub(crate) fn acquire_workspace_write_lock(
     workspace_root: Option<&Path>,
@@ -106,7 +140,21 @@ pub(crate) fn acquire_workspace_write_lock(
     }
 }
 
-/// 若 `path` 位于 `workspace_root` 内，获取工作区写入锁；否则不加锁。
+/// 文件树操作只在持锁期间触碰磁盘，返回后可安全进入改链等后续操作。
+/// 跨目录移动先按固定顺序取得所有相关锁，同一目录只加一次。
+pub(in crate::app) fn with_write_locks<'a, T>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    write: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    let roots: std::collections::BTreeSet<_> = roots.into_iter().collect();
+    let _locks = roots
+        .into_iter()
+        .map(|root| acquire_workspace_write_lock(Some(root)).map_err(io::Error::other))
+        .collect::<io::Result<Vec<_>>>()?;
+    write()
+}
+
+/// 已指定工作区时，路径不属于该目录必须报错，不能退回无锁写入。
 pub(crate) fn acquire_path_write_lock(
     workspace_root: Option<&Path>,
     path: &Path,
@@ -116,27 +164,29 @@ pub(crate) fn acquire_path_write_lock(
     };
     let layout = plinth_config::WorkspaceLayout::new(root);
     if layout.normalize_relative(path).is_none() {
-        return Ok(None);
+        return Err(t!("workspace-replace-all-changed").to_owned());
     }
-    match layout.try_acquire_lock() {
-        Ok(Some(lock)) => Ok(Some(lock)),
-        Ok(None) => Err(t!("workspace-save-locked").to_owned()),
-        Err(error) => Err(error.to_string()),
-    }
+    acquire_workspace_write_lock(Some(root))
 }
 
-/// 在批量覆盖磁盘文件前，将修改前正文写入本地版本历史（超出单快照上限或目录为空时静默跳过）。
-pub(crate) fn record_pre_write_snapshot(history_root: Option<&Path>, path: &Path, before: &str) {
-    let Some(root) = history_root else {
-        return;
-    };
-    if before.len() > super::local_history::MAX_SNAPSHOT_BYTES {
-        return;
-    }
+/// 覆盖未打开的笔记前必须能从本机历史读回原文。
+pub(crate) fn record_pre_write_snapshot(
+    history_root: Option<&Path>,
+    path: &Path,
+    before: &str,
+) -> io::Result<()> {
+    let root = history_root.ok_or_else(|| io::Error::other(t!("workspace-history-unavailable")))?;
     let now_ms = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    super::local_history::record_snapshot(root, path, before.as_bytes(), now_ms);
+    super::local_history::ensure_snapshot(root, path, before.as_bytes(), now_ms)
+        .map(drop)
+        .map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                t!("workspace-history-required", error = e.to_string()),
+            )
+        })
 }
 
 /// 替换未打开文件中的匹配：在真正落盘前写入本地版本历史快照，并经 `Document::save` 原子写回。
@@ -149,6 +199,10 @@ pub(crate) fn replace_in_closed_file(
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, String> {
+    // 搜索允许浏览文件链接，批量写回不能借链接越过原搜索目录和锁。
+    if plinth_backend::fs::is_symlink(path) || plinth_editor::canonical_path(path) != path {
+        return Err(t!("editor-original-changed").to_owned());
+    }
     let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
         .map_err(|e| Into::<Unsupported>::into(e).to_string())?;
     let before_rope = doc.text().rope().cloned();
@@ -156,11 +210,9 @@ pub(crate) fn replace_in_closed_file(
         .map_err(str::to_owned)?;
 
     if count > 0 {
-        if let Some(before) = before_rope
-            && before.len_bytes() <= super::local_history::MAX_SNAPSHOT_BYTES
-        {
-            record_pre_write_snapshot(history_root, path, &before.to_string());
-        }
+        let before = before_rope.ok_or_else(|| t!("workspace-history-unavailable").to_owned())?;
+        record_pre_write_snapshot(history_root, path, &before.to_string())
+            .map_err(|e| e.to_string())?;
         doc.save().map_err(|e| e.to_string())?;
     }
 
@@ -189,7 +241,7 @@ mod tests {
             std::env::temp_dir().join(format!("plinth-note-io-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        plinth_config::files::canonicalize(dir).unwrap()
     }
 
     #[test]
@@ -233,6 +285,58 @@ mod tests {
     }
 
     #[test]
+    fn closed_replace_keeps_large_and_non_utf8_originals_recoverable() {
+        let dir = temp_dir("large-replace");
+        let history = dir.join("history");
+        let query = Query {
+            text: "hello".into(),
+            case_sensitive: true,
+            ..Query::default()
+        };
+        let hit = LineMatch {
+            line: 0,
+            cols: 0..5,
+            preview: "hello".into(),
+            highlight: 0..5,
+        };
+        for (name, encoding, body) in [
+            ("large", Encoding::Utf8, "x".repeat(2 << 20)),
+            ("utf16", Encoding::Utf16Le, "你好".to_string()),
+            (
+                "gbk",
+                plinth_editor::encoding::CHOICES[5].0,
+                "中文正文引用与上下文，确保编码探测器准确识别中文编码".to_string(),
+            ),
+        ] {
+            let note = dir.join(format!("{name}.md"));
+            let before = format!("hello\n{body}\n");
+            std::fs::write(
+                &note,
+                plinth_editor::encoding::encode(&before, encoding).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                replace_in_closed_file(
+                    &note,
+                    Some(&history),
+                    &query,
+                    "hi",
+                    std::slice::from_ref(&hit)
+                ),
+                Ok(1)
+            );
+            let snaps = super::super::local_history::list_snapshots(&history, &note);
+            assert_eq!(snaps.len(), 1);
+            assert_eq!(std::fs::read_to_string(&snaps[0].path).unwrap(), before);
+            assert_eq!(
+                std::fs::read(&note).unwrap(),
+                plinth_editor::encoding::encode(&before.replace("hello", "hi"), encoding).unwrap()
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn replace_in_closed_file_records_pre_write_history_and_respects_workspace_lock() {
         let dir = temp_dir("replace-guard");
         let ws = dir.join("ws");
@@ -263,6 +367,16 @@ mod tests {
         assert!(super::super::local_history::list_snapshots(&history, &note).is_empty());
         drop(held);
 
+        let bucket = plinth_config::local_history::snapshot_dir(&history, &note);
+        std::fs::create_dir_all(&history).unwrap();
+        std::fs::write(&bucket, "blocked").unwrap();
+        for root in [None, Some(history.as_path())] {
+            assert!(replace_in_closed_file(&note, root, &query, "hi", &matches).is_err());
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
+        }
+        std::fs::remove_file(&bucket).unwrap();
+
+        record_pre_write_snapshot(Some(&history), &note, "hello world\n").unwrap();
         let replaced =
             replace_in_closed_file_locked(&note, Some(&ws), Some(&history), &query, "hi", &matches)
                 .unwrap();

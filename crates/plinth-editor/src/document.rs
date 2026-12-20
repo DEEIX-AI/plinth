@@ -35,10 +35,12 @@ use editing::cursors::others;
 use editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapKey};
 use editing::long_lines::WholeLines;
 use editorconfig::FileConfig;
-use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
+use encoding::{self as charset, Encoding, UTF8_BOM, utf16_unmarked};
 use large::LargeText;
 use plinth_preview::image::Picture;
 use plinth_preview::table::Table;
+pub use plinth_search::looks_binary;
+use plinth_search::{BINARY_SNIFF, OPEN_LIMIT, text::utf16_text};
 
 pub mod bookmarks;
 pub(crate) mod content;
@@ -428,12 +430,6 @@ pub(crate) type ByteStep = (usize, usize, usize);
 /// 按版本号顺序记录的字节替换步骤日志。
 pub(crate) type ByteStepLog = std::collections::VecDeque<(u64, Vec<ByteStep>)>;
 
-/// 可打开的文件大小上限（字节，4 GiB）。
-///
-/// 超过该大小的文件不打开。上限取自调参：`rope` 把全文放在内存中并额外维护树的节点，内存占用
-/// 随文件大小线性增长，超过该值后占用达到可用内存的量级。该上限同时约束打开文件与全局搜索的扫描，
-/// 按需读取的方式见 [`LARGE_FILE`]。
-pub(crate) const OPEN_LIMIT: u64 = 4 << 30;
 /// 一次复制的最大字节数（字节，64 MiB）。
 ///
 /// 大文件全选后复制会把整个文件读进内存，因此需要限制。
@@ -452,22 +448,6 @@ pub const EDIT_LIMIT: u64 = 16 << 20;
 /// 高亮状态从可见区域上方 256 行处开始推算，推算的代价因此与文件长度无关；高亮状态的传播不能
 /// 跨过这一距离，起始位置以上 256 行内没有未闭合的块注释或字符串时结果才与从头推算相同。
 const HIGHLIGHT_LOOKBACK: usize = 256;
-
-/// 二进制检测读取的文件前缀长度（字节，8 KiB）。
-///
-/// 这段前缀中出现 NUL 即视为二进制文件；带 UTF-16 BOM 的文件除外。
-pub(crate) const BINARY_SNIFF: usize = 8 << 10;
-
-// 打开文件和全局搜索（project_search.rs）使用同一套判断：是否为二进制、如何去掉 BOM、
-// 非 UTF-8 时如何解码。两处判断一致，搜索结果的匹配位置才与打开后的文本和行号对应。
-
-/// 是否为二进制文件：开头 `BINARY_SNIFF` 字节内含 NUL。
-///
-/// UTF-16 文件含大量 NUL，因此是 UTF-16 的文字（带 BOM，或认得出的不带 BOM 的）时不算
-/// 二进制。`bytes` 应从文件开头起，超出 `BINARY_SNIFF` 的部分不检查。
-pub fn looks_binary(bytes: &[u8]) -> bool {
-    !utf16_text(bytes) && memchr::memchr(0, &bytes[..bytes.len().min(BINARY_SNIFF)]).is_some()
-}
 
 /// 一个打开的文档：文本、选区、撤销历史、高亮状态，以及对应的磁盘文件。
 ///

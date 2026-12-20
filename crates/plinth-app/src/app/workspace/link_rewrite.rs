@@ -3,7 +3,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
-use plinth_editor::FileRevision;
 use plinth_i18n::t;
 
 use super::super::*;
@@ -13,6 +12,7 @@ const TRASH_DIR_NAME: &str = ".trash";
 /// 待应用的工作区链接改写计划。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRewritePlan {
+    pub(crate) root: PathBuf,
     pub(crate) old_path: PathBuf,
     pub(crate) new_path: PathBuf,
     pub(crate) edits: Vec<LinkRewriteFile>,
@@ -22,67 +22,61 @@ pub struct LinkRewritePlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkRewriteFile {
     pub(crate) path: PathBuf,
-    pub(crate) original: FileRevision,
-    pub(crate) original_text: String,
-    pub(crate) encoding: plinth_editor::Encoding,
+    pub(crate) original: super::note_io::LoadedNote,
     pub(crate) next_text: String,
     pub(crate) replacements: usize,
 }
 
 /// 将工作区内的 `path` 移入 `<root>/.trash/`（保留相对目录结构并在重名时追加 `-2` 等后缀）。
 ///
-/// 若 `path` 本身已处于 `.trash/` 内，则直接永久移除；若 `path` 不属于 `root` 下方则返回错误。
+/// 这里只允许可恢复的移动，永久删除由确认流程单独处理。
 pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::io::Result<()> {
-    let rel = path.strip_prefix(root).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "path is outside workspace root",
-        )
-    })?;
-    if rel.starts_with(TRASH_DIR_NAME) {
-        return plinth_backend::fs::remove_all(path);
+    use plinth_backend::fs;
+    use std::io::ErrorKind;
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| ErrorKind::InvalidInput)?;
+    if rel.starts_with(TRASH_DIR_NAME)
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(ErrorKind::InvalidInput.into());
     }
-
-    let trash_root = root.join(TRASH_DIR_NAME);
-    plinth_backend::fs::create_dir_all(&trash_root)?;
-
-    let mut dest = trash_root.join(rel);
-    if plinth_backend::fs::symlink_metadata(&dest).is_ok() {
-        let parent = dest.parent().unwrap_or(&trash_root).to_path_buf();
-        let is_dir = plinth_backend::fs::is_dir(path);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("deleted");
-        let ext = path.extension().and_then(|e| e.to_str());
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("deleted");
-
-        let mut counter = 2usize;
-        loop {
-            let candidate_name = if !is_dir {
-                match ext {
-                    Some(e) if !e.is_empty() => format!("{stem}-{counter}.{e}"),
-                    _ => format!("{name}-{counter}"),
-                }
-            } else {
-                format!("{name}-{counter}")
-            };
-            let candidate = parent.join(candidate_name);
-            if plinth_backend::fs::symlink_metadata(&candidate).is_err() {
-                dest = candidate;
-                break;
-            }
-            counter += 1;
+    let name = rel.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let mut parent = root.to_path_buf();
+    for component in Path::new(TRASH_DIR_NAME)
+        .iter()
+        .chain(rel.parent().unwrap_or(Path::new("")).iter())
+    {
+        parent.push(component);
+        if let Err(error) = fs::create_dir(&parent)
+            && (error.kind() != ErrorKind::AlreadyExists
+                || !fs::symlink_metadata(&parent)?.is_dir())
+        {
+            return Err(error);
         }
     }
-
-    if let Some(parent) = dest.parent() {
-        plinth_backend::fs::create_dir_all(parent)?;
+    let is_dir = fs::symlink_metadata(path)?.is_dir();
+    let mut dest = parent.join(name);
+    for n in 2_u64.. {
+        match fs::rename_no_replace(path, &dest) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let mut candidate = if is_dir {
+                    name
+                } else {
+                    path.file_stem().unwrap_or(name)
+                }
+                .to_owned();
+                candidate.push(format!("-{n}"));
+                if !is_dir && let Some(ext) = path.extension() {
+                    candidate.push(".");
+                    candidate.push(ext);
+                }
+                dest = parent.join(candidate);
+            }
+            result => return result,
+        }
     }
-    plinth_backend::fs::rename(path, &dest)
+    Err(ErrorKind::AlreadyExists.into())
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -132,6 +126,25 @@ impl App {
             return;
         }
         let total = plan.edits.len();
+        if self.workspace_folder_of(&plan.new_path).as_ref() != Some(&plan.root)
+            || plan
+                .edits
+                .iter()
+                .any(|edit| self.workspace_folder_of(&edit.path).as_ref() != Some(&plan.root))
+        {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-links-skipped", files = total),
+            );
+            return;
+        }
+        let lock = match super::note_io::acquire_workspace_write_lock(Some(&plan.root)) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.notify(NoticeKind::Warning, error);
+                return;
+            }
+        };
         let mut updated_files = 0usize;
         let mut updated_links = 0usize;
 
@@ -174,7 +187,7 @@ impl App {
             let Some(current_text) = doc.text().rope().map(ToString::to_string) else {
                 continue;
             };
-            if current_text != edit.original_text {
+            if current_text != edit.original.text {
                 continue;
             }
             if let Some((start, removed, inserted)) =
@@ -205,7 +218,7 @@ impl App {
                     after,
                     EditKind::Other,
                 ));
-                if !was_dirty && !self.save_document(id, None) {
+                if !was_dirty && !self.save_edited_note(id, lock.as_ref()) {
                     continue;
                 }
                 updated_files += 1;
@@ -213,28 +226,28 @@ impl App {
             }
         }
 
-        let mut locked_out = false;
+        let mut first_error = None;
         if !closed_edits.is_empty() {
             let history_root = self.local_history_root();
-            match super::note_io::acquire_workspace_write_lock(self.editor.root()) {
-                Ok(_lock) => {
-                    for edit in closed_edits {
-                        if edit
-                            .write_if_unchanged(history_root.as_deref(), |_| Ok(()))
-                            .is_ok()
-                        {
-                            updated_files += 1;
-                            updated_links += edit.replacements;
-                        }
+            for edit in closed_edits {
+                match edit.write_if_unchanged(history_root.as_deref(), |_| Ok(())) {
+                    Ok(()) => {
+                        updated_files += 1;
+                        updated_links += edit.replacements;
                     }
-                }
-                Err(error) => {
-                    locked_out = true;
-                    self.notify(NoticeKind::Warning, error);
+                    Err(error) => {
+                        first_error.get_or_insert_with(|| {
+                            t!(
+                                "workspace-replace-failed-file",
+                                name = plinth_editor::display_name(&edit.path),
+                                error = error.to_string()
+                            )
+                        });
+                    }
                 }
             }
         }
-
+        drop(lock);
         if updated_files > 0 {
             self.note_links_changed(true, &[plan.old_path, plan.new_path]);
             self.flash_done(t!(
@@ -247,11 +260,13 @@ impl App {
             }
             self.request_redraw();
         }
-        if !locked_out && updated_files < total {
-            self.notify(
-                NoticeKind::Warning,
-                t!("workspace-links-skipped", files = total - updated_files),
-            );
+        if updated_files < total {
+            let mut message = t!("workspace-links-skipped", files = total - updated_files);
+            if let Some(reason) = first_error {
+                message.push('\n');
+                message.push_str(&reason);
+            }
+            self.notify(NoticeKind::Warning, message);
         }
     }
 }
@@ -262,36 +277,8 @@ impl LinkRewriteFile {
         history_root: Option<&Path>,
         check_path: impl Fn(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        use plinth_backend::fs::{self, SaveOptions};
-        if matches!(
-            self.encoding,
-            plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
-        ) {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        let encoded =
-            plinth_editor::encoding::encode(&self.next_text, self.encoding).map_err(|ch| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("encoding cannot represent {ch:?}"),
-                )
-            })?;
-        let validate = |path: &Path| {
-            check_path(path)?;
-            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.original {
-                return Err(std::io::Error::other(t!("editor-original-changed")));
-            }
-            Ok(())
-        };
-        validate(&self.path)?;
-        super::note_io::record_pre_write_snapshot(history_root, &self.path, &self.original_text);
-        let options = SaveOptions {
-            before_publish: Some(&validate),
-            ..SaveOptions::default()
-        };
-        fs::save(&self.path, &options, |out| out.write_all(&encoded))
-            .map(drop)
-            .map_err(std::io::Error::other)
+        self.original
+            .write_if_unchanged(&self.path, &self.next_text, history_root, check_path)
     }
 }
 
@@ -357,6 +344,19 @@ mod tests {
             std::fs::read_to_string(dir.join(".trash/sub/note-2.md")).unwrap(),
             "second"
         );
+        let inside = dir.join(".trash/sub/note.md");
+        assert!(move_to_workspace_trash(&dir, &inside).is_err());
+        assert!(move_to_workspace_trash(&dir, &dir.join("sub/../.trash/sub/note.md")).is_err());
+        assert_eq!(std::fs::read_to_string(inside).unwrap(), "first");
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(dir.join("other")).unwrap();
+            std::os::unix::fs::symlink(dir.join("sub"), dir.join(".trash/other")).unwrap();
+            let item = dir.join("other/file");
+            std::fs::write(&item, "safe").unwrap();
+            assert!(move_to_workspace_trash(&dir, &item).is_err());
+            assert!(item.exists());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -428,6 +428,21 @@ mod tests {
         assert_eq!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
         drop(held);
 
+        // 单篇历史目录不可用时保留其原始编码字节，其他可恢复的笔记仍能更新。
+        let blocked = plinth_config::local_history::snapshot_dir(&history, &gbk_note);
+        std::fs::create_dir_all(&history).unwrap();
+        std::fs::write(&blocked, "blocked").unwrap();
+        app.notice.text = None;
+        app.relocate_workspace_references(&old_note, &new_note);
+        assert_eq!(std::fs::read(&gbk_note).unwrap(), gbk_bytes);
+        assert_ne!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
+        assert!(
+            app.notice
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("gbk.md"))
+        );
+        std::fs::remove_file(blocked).unwrap();
         app.relocate_workspace_references(&old_note, &new_note);
 
         let gbk_after_bytes = std::fs::read(&gbk_note).unwrap();

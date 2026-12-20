@@ -1,0 +1,64 @@
+{
+  "Cargo.toml": [
+    "[workspace]",
+    "resolver = '2'",
+    "members = ['crates/*', 'tools/widget', 'xtask']",
+    "exclude = ['crates/excluded']",
+    "default-members = ['xtask']",
+    "[workspace.dependencies]",
+    "plinth-markdown = { path = 'crates/md' }",
+    "colors = { package = 'plinth-theme', path = 'crates/theme' }"
+  ],
+  "crates/md/Cargo.toml": [
+    "[package]",
+    "name = \"plinth-markdown\"",
+    "[dev-dependencies]",
+    "plinth-markdown.workspace = true"
+  ],
+  "crates/md/src/lib.rs": [],
+  "crates/theme/Cargo.toml": [
+    "[package]",
+    "name = \"plinth-theme\"",
+    "[dependencies.plinth-markdown]",
+    "workspace = true"
+  ],
+  "crates/theme/src/lib.rs": [],
+  "tools/widget/Cargo.toml": [
+    "[package]",
+    "name = 'widget'",
+    "[target.'cfg(windows)'.dependencies]",
+    "colors = { workspace = true, optional = true }",
+    "[lib]",
+    "path = 'widget.rs'",
+    "crate-type = ['cdylib', 'rlib']"
+  ],
+  "tools/widget/widget.rs": [],
+  "xtask/Cargo.toml": [
+    "[package]",
+    "name = \"xtask\"",
+    "# [lib]",
+    "[build-dependencies]",
+    "widget = { path = '../tools/widget' }",
+    "[dev-dependencies]",
+    "colors.workspace = true"
+  ],
+  "xtask/src/main.rs": ["fn main() {}"],
+  "crates/other/Cargo.toml": [
+    "[package]",
+    "name = \"plinth-core\"",
+    "[features]",
+    "plinth-widget = []",
+    "[package.metadata]",
+    "plinth-not-a-dep = true",
+    "[dependencies]",
+    "plinth-markdown = '1'",
+    "plinth-theme = { path = '../excluded' }"
+  ],
+  "crates/other/src/lib.rs": [],
+  "crates/excluded/Cargo.toml": [
+    "[package]",
+    "name = \"plinth-theme\"",
+    "version = '1.0.0'"
+  ],
+  "crates/excluded/src/lib.rs": []
+}

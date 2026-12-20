@@ -99,7 +99,10 @@ fn start_page_without_workspace_opens_recent_folders_and_new_documents() {
     let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
     assert_eq!(parts.list.h, parts.row_height);
     shoot(&mut app, "start-folderless-search");
-    app.overlays.picker.input.set_text("word wrap");
+    app.overlays
+        .picker
+        .input
+        .set_text("no-search-result-987654");
     app.picker_refresh();
     app.relayout();
     assert!(app.overlays.picker.hits.is_empty());
@@ -199,11 +202,16 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     shoot(&mut app, "start-locations");
     app.overlays.picker.input.set_text("薄荷");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits, [1]);
+    assert_eq!(
+        app.quick_open_selection(),
+        Some(crate::app::workspace::picker::QuickHit::Location(1))
+    );
     app.overlays.picker.input.set_text("memo");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits.first(), Some(&2));
-    assert_eq!(app.quick_open_selection(), Some(2));
+    assert_eq!(
+        app.quick_open_selection(),
+        Some(crate::app::workspace::picker::QuickHit::Location(2))
+    );
     paint(&mut app);
     let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
     press(&mut app, parts.row(0, 0.0));
@@ -234,7 +242,10 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     app.open_picker();
     app.overlays.picker.input.set_text("数字花园");
     app.picker_refresh();
-    assert_eq!(app.quick_open_selection(), Some(0));
+    assert_eq!(
+        app.quick_open_selection(),
+        Some(crate::app::workspace::picker::QuickHit::Location(0))
+    );
     app.overlays.picker.input.set_text(&root.to_string_lossy());
     app.picker_refresh();
     app.picker_accept();

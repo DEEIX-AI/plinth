@@ -731,9 +731,10 @@ fn match_rank(
     if label == query {
         return Some(MatchRank::Exact);
     }
+    let aliases = setting.search_aliases();
     let mut rank = MatchRank::Label;
     for &word in words {
-        if label.contains(word) {
+        if label.contains(word) || aliases.iter().any(|alias| alias.contains(word)) {
             continue;
         }
         if group.contains(word) || page.contains(word) {

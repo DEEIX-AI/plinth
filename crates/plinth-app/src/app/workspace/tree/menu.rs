@@ -394,7 +394,7 @@ impl App {
         else {
             return;
         };
-        let Some(root) = self.folder_root(&dir) else {
+        let Some(root) = self.workspace_folder_of(&dir) else {
             return;
         };
 
@@ -462,7 +462,9 @@ impl App {
             index += 1;
         }
 
-        match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, merged.as_bytes()) {
+        match crate::app::workspace::note_io::with_write_locks([root.as_path()], || {
+            plinth_editor::create_at(&root, &dir, &name, EntryKind::File, merged.as_bytes())
+        }) {
             Ok(dest) => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&dest);

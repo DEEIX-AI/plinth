@@ -251,3 +251,223 @@ fn links_to_files_are_listed_and_links_to_directories_are_not_entered() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn quick_search_pinyin_is_not_gated_by_path_hits_and_marks_original_characters() {
+    let mut idx = index(&[
+        "文/会议纪要.md",
+        "项目开发计划.md",
+        "history/year/july.md",
+        "重庆银行.md",
+        "年度总结.md",
+        "项目计划.md",
+    ]);
+    for (query, expected) in [
+        ("hyjy", 0),
+        ("HuiYiJiYao", 0),
+        ("xmkfjh", 1),
+        ("项目kf", 1),
+        ("xm 计划", 5),
+        ("xmkai fa", 1),
+        ("cqyh", 3),
+        ("ndzj", 4),
+        ("xmjh", 5),
+    ] {
+        let hits = idx.search(query);
+        assert_eq!(hits.first(), Some(&expected), "{query} {hits:?}");
+    }
+    assert_eq!(idx.matched("hyjy", 0), [2, 3, 4, 5]);
+    assert_eq!(idx.matched("项目kf", 1), [0, 1, 2, 3]);
+    assert_eq!(idx.matched("xm 计划", 1), [0, 1, 4, 5]);
+    assert!(idx.search("hyjy").iter().all(|&i| i != 2));
+}
+
+#[test]
+fn quick_search_rejects_scattered_characters_and_orders_titles_before_paths() {
+    let mut idx = index(&[
+        "每周计划/差旅报销.md",
+        "周末去看报纸.md",
+        "每周报表.md",
+        "周报存档.md",
+        "深/层/目录/周报.md",
+        "周报/其他.md",
+        "工程项目合作协议.md",
+        "VisualStudioCode.rs",
+        "very-slow-compiler.txt",
+        "version_control.rs",
+    ]);
+    assert_eq!(idx.search("周报"), [4, 3, 2, 5]);
+    assert!(idx.search("工作").is_empty());
+    assert_eq!(idx.search("zb").first(), Some(&4));
+    assert_eq!(idx.search("周报\\其他"), [5]);
+    assert_eq!(idx.ranked(&QuickQuery::new("周报"), true, None).len(), 3);
+    assert_eq!(idx.search("vsc").len(), 2);
+    assert!(idx.search("vsc").contains(&7));
+    assert_eq!(idx.matched("vsc", 7), [0, 6, 12]);
+}
+
+#[test]
+fn quick_search_allows_one_edit_only_for_long_queries_without_prefix_pruning() {
+    let mut idx = index(&[
+        "Plinth.md",
+        "会议纪要.md",
+        "会议摘要.md",
+        "项目计划.md",
+        "人事计划.md",
+    ]);
+    for text in ["plinht", "plinth", "plint", "plinnth", "plimth", "plnth"] {
+        assert_eq!(idx.search(text), [0], "{text}");
+    }
+    assert_eq!(idx.search("会议记要"), [1, 2]);
+    assert_eq!(idx.search("项木计划"), [3]);
+    assert!(idx.search("汇议").is_empty());
+    assert!(idx.search("plimt").is_empty());
+    assert!(idx.search("项木").is_empty());
+    assert_eq!(idx.search("项木计划"), [3]);
+}
+
+#[test]
+fn scope_is_applied_before_top_k_and_parallel_matches_keep_their_order() {
+    let paths: Vec<_> = (0..FILES_PER_WORKER * 3)
+        .map(|i| format!("folder{i}/会议纪要.md"))
+        .collect();
+    let mut idx = index(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let hits = idx.ranked(&QuickQuery::new("hyjy"), false, Some("folder1001"));
+    assert_eq!(hits.iter().map(|(_, i)| *i).collect::<Vec<_>>(), [1001]);
+    assert_eq!(idx.matches(), Some(1));
+    assert_eq!(idx.search("hyjy").len(), MAX_RESULTS);
+    assert_eq!(idx.matches(), Some(FILES_PER_WORKER * 3));
+}
+
+#[test]
+fn quick_search_highlights_words_in_dated_and_mixed_titles() {
+    let mut idx = index(&[
+        "2026-12-20 产品会议纪要.md",
+        "笔记/测试 Plinth guide.md",
+        "会议摘要.md",
+        "正文.md",
+        "模板.md",
+    ]);
+    assert_eq!(idx.search("会议记要"), [0, 2]);
+    assert_eq!(idx.matched("会议记要", 0), [13, 14, 15, 16]);
+    assert_eq!(idx.search("plinht"), [1]);
+    assert_eq!(idx.matched("plinht", 1), [6, 7, 8, 9, 10, 11]);
+    assert_eq!(idx.search("huiyijiy"), [0]);
+    assert!(idx.search("hyja").is_empty());
+}
+
+#[test]
+fn file_extensions_do_not_disable_typo_or_acronym_matching() {
+    let mut idx = index(&[
+        "会议纪要.md",
+        "会议纪要.txt",
+        "Plinth.md",
+        "VisualStudioCode.rs",
+        ".env",
+        "archive.tar.gz",
+    ]);
+    for (query, i) in [
+        ("会议记要.md", 0),
+        ("hyjy.MD", 0),
+        ("plinht.md", 2),
+        ("vsc.rs", 3),
+        (".env", 4),
+        ("archive.tar", 5),
+    ] {
+        assert_eq!(idx.search(query), [i], "{query}");
+    }
+    assert_eq!(idx.matched("会议记要.md", 0), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(idx.matched("vsc.rs", 3), [0, 6, 12, 16, 17, 18]);
+    assert!(idx.search("会议记要.pdf").is_empty());
+    assert_eq!(
+        idx.ranked(&QuickQuery::new("plinht.md"), true, None)[0].1,
+        2
+    );
+}
+
+#[test]
+fn path_terms_combine_directories_and_file_names_without_joining_scattered_characters() {
+    let mut idx = index(&[
+        "归档/会议纪要.md",
+        "归档/项目/会议纪要.md",
+        "项目/会议纪要.md",
+        "归档/会议纪要.txt",
+        "周末/报销.md",
+    ]);
+    for query in [
+        "归档 hyjy.md",
+        "hyjy 归档",
+        "gd hyjy",
+        "归档 会议记要.md",
+        "归档/hyjy.md",
+        "gd\\会议记要.md",
+        "归档/项目/hyjy.md",
+    ] {
+        let hits = idx.search(query);
+        assert!(!hits.is_empty(), "{query}");
+        assert!(
+            hits.iter()
+                .all(|&i| i != 2 && (i != 3 || !query.ends_with(".md"))),
+            "{query}: {hits:?}"
+        );
+    }
+    assert_eq!(idx.search("归档 hyjy.md"), [0, 1]);
+    assert_eq!(idx.search("归档/hyjy.md"), [0]);
+    assert_eq!(idx.search("归档/项目/hyjy.md"), [1]);
+    assert_eq!(idx.matched("归档 hyjy", 0), [0, 1, 3, 4, 5, 6]);
+    assert_eq!(idx.matched("归档/hyjy.md", 0), [0, 1, 3, 4, 5, 6, 7, 8, 9]);
+    assert!(
+        idx.ranked(&QuickQuery::new("归档 hyjy"), true, None)
+            .is_empty()
+    );
+    assert!(idx.search("周报").is_empty());
+    assert!(!idx.search("zb").contains(&4));
+}
+
+#[test]
+fn character_index_keeps_all_brute_force_matches_including_typos_and_polyphones() {
+    let sample = [
+        "年度/重庆银行.md",
+        "日记/会议纪要.md",
+        "Æ/项目计划.md",
+        "src/VisualStudioCode.rs",
+        "src/Plinth.md",
+        "归档/测试.md",
+        "xyz/女儿.md",
+        "图文/Meeting Notes.md",
+        "z/README",
+    ];
+    let files: Vec<_> = sample.into_iter().cycle().take(137).collect();
+    let mut idx = index(&files);
+    for query in [
+        "cqyh",
+        "zqyh",
+        "chongqing",
+        "xmjh",
+        "hyjy",
+        "vsc",
+        "plimth",
+        "plinht",
+        "plinnth",
+        "plnth",
+        "会议记要",
+        "项木计划",
+        "归档",
+        "nver",
+        "md",
+        "src",
+        "meetingnotes",
+        "归档 cs",
+        "hyjy.md",
+        "plinth.md",
+        "nohit",
+    ] {
+        let mut q = QuickQuery::new(query);
+        let slow: Vec<_> = (0..idx.len())
+            .filter(|&i| q.score_file(idx.file(i).unwrap(), false).is_some())
+            .collect();
+        let mut fast = idx.search(query);
+        fast.sort_unstable();
+        assert_eq!(fast, slow, "{query}");
+    }
+}

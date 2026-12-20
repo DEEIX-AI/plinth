@@ -9,12 +9,14 @@ use plinth_core::Lines as _;
 use plinth_preview::base::{EvaluatedView, NoteRecord};
 
 use super::{COVER_EDGE, COVER_MAX_BYTES, MAX_SCANNED_NOTES, resolve_cover_path};
-use crate::app::workspace::note_io::{MAX_NOTE_SCAN_BYTES, read_note_file};
+use crate::app::workspace::note_io::{MAX_NOTE_SCAN_BYTES, read_complete_note};
+use crate::app::workspace::scan::{ScanReport, markdown_paths};
 use crate::app::{App, UserEvent};
 use plinth_preview::image::{self, Pixels};
 use plinth_preview::svg;
 
 pub(super) struct BaseScanResult {
+    report: ScanReport,
     pub(super) scan_gen: u64,
     pub(super) root: PathBuf,
     pub(super) records: Vec<NoteRecord>,
@@ -39,6 +41,11 @@ impl App {
         let mut open_docs: HashMap<PathBuf, String> = HashMap::new();
         for doc in &self.editor.documents {
             if let Some(path) = doc.path.as_deref()
+                && !doc.is_pending()
+                && !matches!(
+                    doc.encoding,
+                    plinth_editor::Encoding::Lossy | plinth_editor::Encoding::Binary
+                )
                 && plinth_preview::markdown::is_markdown(path)
             {
                 let canon =
@@ -78,6 +85,15 @@ impl App {
             return;
         }
 
+        let warning = result
+            .report
+            .warning(plinth_i18n::t!("workspace-base-incomplete"));
+        if warning != self.preview.base.scan_warning {
+            if let Some(message) = &warning {
+                self.notify(crate::app::NoticeKind::Warning, message.clone());
+            }
+            self.preview.base.scan_warning = warning;
+        }
         self.compute_field_metadata(&result.records);
         self.preview.base.disk_cache = result.disk_cache;
         self.preview.base.records = Arc::new(result.records);
@@ -173,10 +189,14 @@ fn scan_workspace_records(
     open_docs: HashMap<PathBuf, String>,
     prev_cache: HashMap<PathBuf, (Option<Stamp>, u64, NoteRecord)>,
 ) -> BaseScanResult {
-    let mut paths = Vec::new();
-    collect_markdown_files(&root, &mut paths);
-    paths.sort();
-
+    let mut report = ScanReport::default();
+    let paths = markdown_paths(
+        &root,
+        Some(MAX_SCANNED_NOTES),
+        &[],
+        plinth_preview::markdown::is_markdown,
+        &mut report,
+    );
     let mut records = Vec::with_capacity(paths.len());
     let mut record_paths = Vec::with_capacity(paths.len());
     let mut next_cache = HashMap::with_capacity(paths.len());
@@ -209,13 +229,9 @@ fn scan_workspace_records(
             continue;
         }
 
-        if meta.is_some_and(|m| {
-            m.is_symlink() || !m.is_file() || m.cloud_placeholder || m.len > MAX_NOTE_SCAN_BYTES
-        }) {
-            continue;
-        }
-
-        if let Some((cached_stamp, cached_len, cached_rec)) = prev_cache.get(&path)
+        if meta.is_some_and(|m| m.is_file() && !m.cloud_placeholder && m.len <= MAX_NOTE_SCAN_BYTES)
+            && stamp.is_some()
+            && let Some((cached_stamp, cached_len, cached_rec)) = prev_cache.get(&path)
             && *cached_stamp == stamp
             && *cached_len == len
         {
@@ -228,46 +244,26 @@ fn scan_workspace_records(
             continue;
         }
 
-        if let Ok(note) = read_note_file(&path, MAX_NOTE_SCAN_BYTES) {
-            let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &note.text);
-            next_cache.insert(path.clone(), (stamp, len, rec.clone()));
-            records.push(rec);
-            record_paths.push(path);
-        }
+        let note = match read_complete_note(&path) {
+            Ok(note) => note,
+            Err(error) => {
+                report.record(&path, error);
+                continue;
+            }
+        };
+        let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &note.text);
+        next_cache.insert(path.clone(), (stamp, len, rec.clone()));
+        records.push(rec);
+        record_paths.push(path);
     }
 
     BaseScanResult {
+        report,
         scan_gen,
         root,
         records,
         record_paths,
         disk_cache: next_cache,
-    }
-}
-
-fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if out.len() >= MAX_SCANNED_NOTES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name_str = entry.name.to_string_lossy();
-        if name_str.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        match entry.kind {
-            fs::Kind::Dir => collect_markdown_files(&path, out),
-            fs::Kind::File if plinth_preview::markdown::is_markdown(&path) => {
-                out.push(path);
-                if out.len() >= MAX_SCANNED_NOTES {
-                    return;
-                }
-            }
-            _ => {}
-        }
     }
 }
 
@@ -303,6 +299,61 @@ fn format_stamp(stamp: Stamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_scan_limit_applies_to_the_entire_tree_and_only_on_overflow() {
+        let dir = std::env::temp_dir().join(format!("plinth-base-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nested = dir.join("a/b/c");
+        std::fs::create_dir_all(&nested).unwrap();
+        for i in 0..MAX_SCANNED_NOTES {
+            std::fs::write(nested.join(format!("{i}.md")), "").unwrap();
+        }
+        std::fs::write(dir.join(".ignored.md"), "").unwrap();
+        std::fs::write(dir.join("y.txt"), "").unwrap();
+        let scan = || {
+            let mut report = ScanReport::default();
+            let paths = markdown_paths(
+                &dir,
+                Some(MAX_SCANNED_NOTES),
+                &[],
+                plinth_preview::markdown::is_markdown,
+                &mut report,
+            );
+            assert_eq!(paths.len(), MAX_SCANNED_NOTES);
+            assert!(paths.iter().all(|p| p.starts_with(&nested)));
+            report
+        };
+        assert!(scan().complete());
+        std::fs::write(dir.join("z.md"), "").unwrap();
+        std::fs::write(dir.join("a/z.md"), "").unwrap();
+        assert_eq!(scan().truncated_at, Some(4000));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn incomplete_base_scan_preserves_readable_rows_and_reports_missing_directories() {
+        let dir =
+            std::env::temp_dir().join(format!("plinth-base-incomplete-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ok.md"), "ok").unwrap();
+        std::fs::File::create(dir.join("big.md"))
+            .unwrap()
+            .set_len(MAX_NOTE_SCAN_BYTES + 1)
+            .unwrap();
+        std::fs::write(dir.join("bad.md"), b"\x00\x01\x02\x03\x00\x04\x05\x00").unwrap();
+        let scan =
+            || scan_workspace_records(1, dir.clone(), dir.clone(), HashMap::new(), HashMap::new());
+        let result = scan();
+        assert_eq!(result.record_paths, [dir.join("ok.md")]);
+        let warning = result.report.warning("base").unwrap();
+        assert!(
+            warning.contains("big.md") && warning.contains("bad.md"),
+            "{warning}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!scan().report.complete());
+    }
 
     #[test]
     fn scan_workspace_records_decodes_gbk_and_utf16_and_formats_local_time() {

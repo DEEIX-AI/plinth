@@ -11,6 +11,14 @@ fn quick_open_without_a_workspace_respects_line_numbers_and_cleared_history() {
     std::fs::write(&path, "first\nsecond\n").unwrap();
     app.state.recent_files = vec![path.clone()];
     app.open_picker();
+    app.overlays.picker.input.set_text("word wrap");
+    app.picker_refresh();
+    assert!(matches!(
+        app.overlays.picker.quick_hit(0),
+        Some(crate::app::workspace::picker::QuickHit::Setting(
+            crate::layout::Setting::WordWrap
+        ))
+    ));
     app.overlays.picker.input.set_text("target.txt:2:3");
     app.picker_refresh();
     app.picker_accept();
@@ -19,6 +27,11 @@ fn quick_open_without_a_workspace_respects_line_numbers_and_cleared_history() {
     assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 2));
     app.open_picker();
     assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.overlays.picker.input.set_text("does-not-exist.txt:1");
+    app.picker_refresh();
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.goto.is_none());
     app.clear_recent();
     assert!(!app.overlays.picker.open);
     assert!(app.overlays.picker.locations.is_empty());
@@ -43,7 +56,7 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
         app.overlays
             .picker
             .index
-            .file(app.overlays.picker.hits[i])
+            .file(app.overlays.picker.quick_file(i).unwrap())
             .unwrap()
             .path
             .to_owned()
@@ -158,14 +171,19 @@ fn workspace_excludes_update_the_tree_picker_and_search() {
 }
 
 #[test]
-fn quick_open_only_searches_files_and_explicit_commands_still_require_confirmation() {
+fn quick_open_finds_settings_but_dangerous_commands_require_explicit_mode_and_confirmation() {
     let dir = search_folder("picker-unified");
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     app.open_path(&root.join("src/main.rs"));
 
     app.open_picker();
-    for query in ["word wrap", "Close All"] {
+    app.overlays.picker.input.set_text("word wrap");
+    app.picker_refresh();
+    let word_wrap =
+        crate::app::workspace::picker::QuickHit::Setting(crate::layout::Setting::WordWrap);
+    assert!(app.overlays.picker.quick_hits().any(|hit| hit == word_wrap));
+    for query in ["Clear Recent", "Close All", "Replace All in Files"] {
         app.overlays.picker.input.set_text(query);
         app.picker_refresh();
         assert!(app.overlays.picker.hits.is_empty());
@@ -179,14 +197,13 @@ fn quick_open_only_searches_files_and_explicit_commands_still_require_confirmati
     let close_all_pos = app.overlays.picker.hits.iter().position(|&hi| {
         crate::app::palette().get(hi) == Some(&crate::keymap::Action::CloseAllTabs)
     });
-    if let Some(pos) = close_all_pos {
-        app.overlays.picker.selected = pos;
-        app.picker_accept();
-        assert_eq!(app.overlays.picker.armed_confirm, Some(pos));
-        assert!(app.overlays.picker.open);
-        app.picker_accept();
-        assert!(!app.overlays.picker.open);
-    }
+    let pos = close_all_pos.expect("close all is still available through >");
+    app.overlays.picker.selected = pos;
+    app.picker_accept();
+    assert_eq!(app.overlays.picker.armed_confirm, Some(pos));
+    assert!(app.overlays.picker.open);
+    app.picker_accept();
+    assert!(!app.overlays.picker.open);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -234,18 +251,16 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     app.overlays.picker.input.set_text("nebula_magic");
     app.picker_refresh();
     paint(&mut app);
-    let setup_hit = app.overlays.picker.hits.iter().position(|idx| {
-        app.overlays
-            .picker
-            .index
-            .file(*idx)
-            .is_some_and(|f| f.path == "guides/setup.md")
-    });
-    assert!(
-        setup_hit.is_some(),
-        "body keyword match should include setup.md"
-    );
-    assert!(!app.overlays.picker.body_snippets.is_empty());
+    let picker = &app.overlays.picker;
+    let setup_row = (0..picker.hits.len())
+        .find(|&row| {
+            picker
+                .quick_file(row)
+                .and_then(|i| picker.index.file(i))
+                .is_some_and(|file| file.path == "guides/setup.md")
+        })
+        .expect("body keyword match should include setup.md");
+    assert!(picker.quick_snippet(setup_row).is_some());
 
     // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
     app.press_picker_part(PickerPart::ToggleTitleOnly);
@@ -289,7 +304,7 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
         app.overlays
             .picker
             .index
-            .file(*idx)
+            .file(app.overlays.picker.quick_file(*idx).unwrap())
             .is_some_and(|f| f.path.starts_with("guides/"))
     }));
 
@@ -417,4 +432,260 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
     assert!(!app.overlays.picker.folder_dropdown_open);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing_scope() {
+    use crate::app::workspace::picker::QuickHit;
+    use crate::keymap::Action;
+    use crate::layout::Setting;
+    let (mut app, root) = note_app("quick-mixed");
+    let other = root.parent().unwrap().join("个人知识库");
+    std::fs::create_dir_all(&other).unwrap();
+    app.state.recent = vec![root.clone(), other.clone()];
+    app.config.remember_recent_files = Some(true);
+    app.open_path(&root.join("薄荷.md"));
+    app.open_picker();
+    assert!(
+        app.overlays
+            .picker
+            .quick_hits()
+            .any(|hit| hit == QuickHit::Location(0))
+    );
+    for (text, expected) in [
+        ("grzsk", QuickHit::Location(0)),
+        ("行距", QuickHit::Setting(Setting::LineHeight)),
+        ("dzjms", QuickHit::Setting(Setting::MarkdownTypewriter)),
+        ("typewriter", QuickHit::Setting(Setting::MarkdownTypewriter)),
+        ("自动存储", QuickHit::Setting(Setting::AutoSave)),
+        ("New Window", QuickHit::Command(Action::NewWindow)),
+    ] {
+        app.overlays.picker.input.set_text(text);
+        app.picker_refresh();
+        paint(&mut app);
+        assert_eq!(
+            app.quick_open_selection(),
+            Some(expected),
+            "{text}: {:?}",
+            app.overlays.picker.quick_hits().collect::<Vec<_>>()
+        );
+        app.press_picker_part(PickerPart::ToggleTitleOnly);
+        assert!(app.overlays.picker.hits.is_empty());
+        app.press_picker_part(PickerPart::ToggleTitleOnly);
+    }
+    app.overlays.picker.input.set_text("自动保存");
+    app.picker_refresh();
+    assert!(!app.picker_copy_selected_path());
+    app.picker_accept();
+    assert!(app.settings.open);
+    assert_eq!(app.settings.selected, Setting::AutoSave);
+    assert!(app.settings.keyboard);
+    app.close_settings();
+    app.open_picker();
+    app.overlays.picker.input.set_text("grzsk");
+    app.picker_refresh();
+    app.picker_accept();
+    assert_eq!(app.editor.root(), Some(other.as_path()));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn quick_search_file_wins_ties_and_commands_run_only_when_selected() {
+    use crate::app::workspace::picker::QuickHit;
+    use crate::keymap::Action;
+    use crate::layout::Setting;
+    let dir = sample_folder("quick-ties");
+    let file = dir.join("自动保存.md");
+    std::fs::write(&file, "自动保存").unwrap();
+    std::fs::write(dir.join("会议纪要.md"), "hello").unwrap();
+    for i in 0..28 {
+        std::fs::write(dir.join(format!("history-year-july-yes-{i}.md")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    for q in ["hyjy", "huiyijiyao", "会议记要"] {
+        app.overlays.picker.input.set_text(q);
+        app.picker_refresh();
+        let p = &app.overlays.picker;
+        assert_eq!(
+            p.quick_file(0)
+                .and_then(|i| p.index.file(i))
+                .map(|f| f.name),
+            Some("会议纪要.md"),
+            "{q}"
+        );
+        assert_eq!(app.picker_matched(0), [0, 1, 2, 3]);
+    }
+    app.overlays.picker.input.set_text("自动保存");
+    app.picker_refresh();
+    shoot(&mut app, "quick-file-and-setting");
+    assert!(matches!(
+        app.quick_open_selection(),
+        Some(QuickHit::File(_))
+    ));
+    assert_eq!(
+        app.overlays.picker.quick_hit(1),
+        Some(QuickHit::Setting(Setting::AutoSave))
+    );
+    app.picker_accept();
+    assert_eq!(app.editor.active().unwrap().name(), "自动保存.md");
+    app.open_picker();
+    app.overlays.picker.input.set_text("New File");
+    app.picker_refresh();
+    shoot(&mut app, "quick-command");
+    assert_eq!(
+        app.quick_open_selection(),
+        Some(QuickHit::Command(Action::NewFile))
+    );
+    assert!(app.history.commands.is_empty());
+    app.picker_accept();
+    assert_eq!(app.history.commands.first(), Some(&Action::NewFile));
+    assert!(!app.overlays.picker.open);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn quick_search_prefers_body_phrases_and_highlights_late_matches_over_directory_hits() {
+    let root = sample_folder("quick-body-ranking");
+    std::fs::create_dir_all(root.join("nebula")).unwrap();
+    std::fs::write(root.join("a.md"), "nebula followed by comet").unwrap();
+    std::fs::write(
+        root.join("b.md"),
+        format!("{}Nebula comet", "记录".repeat(2000)),
+    )
+    .unwrap();
+    std::fs::write(root.join("nebula/other.md"), "no match").unwrap();
+    std::fs::write(root.join("nebula/text.md"), "Nebula").unwrap();
+    let mut app = app_with(&root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    let root = app.editor.root().unwrap().to_path_buf();
+    let index = crate::app::workspace::note_search::index_notes(&root, &[]);
+    app.overlays.picker.notebook_cache.index = Some(std::sync::Arc::new(index));
+    app.overlays.picker.input.set_text("nebula comet");
+    app.picker_refresh();
+    let p = &app.overlays.picker;
+    let idx = p.quick_file(0).unwrap();
+    assert_eq!(p.index.file(idx).unwrap().name, "b.md");
+    let snippet = p.quick_snippet(0).unwrap();
+    assert!(app.picker_matched(0).is_empty());
+    assert!(snippet.text.contains("nebula comet"));
+    assert_eq!(snippet.marks.len(), 11);
+    assert_eq!(p.quick_hits().len(), 2);
+    app.overlays.picker.input.set_text("nebula");
+    app.picker_refresh();
+    shoot(&mut app, "quick-body-and-path");
+    let p = &app.overlays.picker;
+    assert_eq!(p.quick_hits().len(), 4);
+    assert_eq!(
+        p.index.file(p.quick_file(3).unwrap()).unwrap().name,
+        "other.md"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn quick_search_keeps_writes_in_the_palette_and_names_ahead_of_commands() {
+    use crate::app::workspace::picker::QuickHit;
+    use crate::keymap::Action;
+    let dir = sample_folder("quick-safe-actions");
+    for name in ["Saved Notes.md", "New File Ideas.md"] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    for (q, expected) in [
+        ("save", "Saved Notes.md"),
+        ("New File", "New File Ideas.md"),
+    ] {
+        app.overlays.picker.input.set_text(q);
+        app.picker_refresh();
+        let p = &app.overlays.picker;
+        assert_eq!(
+            p.index.file(p.quick_file(0).unwrap()).unwrap().name,
+            expected
+        );
+        assert!(
+            !p.quick_hits()
+                .any(|hit| hit == QuickHit::Command(Action::Save))
+        );
+    }
+    let pos = app
+        .overlays
+        .picker
+        .quick_hits()
+        .position(|hit| hit == QuickHit::Command(Action::NewFile))
+        .unwrap();
+    app.overlays.picker.selected = pos;
+    app.picker_accept_in_new_tab();
+    assert!(app.overlays.picker.open);
+    assert!(app.history.commands.is_empty());
+    app.overlays.picker.input.set_text(">save");
+    app.picker_refresh();
+    assert_eq!(
+        crate::app::palette()[app.overlays.picker.hits[0]],
+        Action::Save
+    );
+}
+
+#[test]
+fn quick_search_promotes_recent_files_before_truncating_equal_matches() {
+    let dir = sample_folder("quick-recent-cutoff");
+    for n in 0..=plinth_editor::PICKER_MAX_RESULTS {
+        std::fs::write(dir.join(format!("{n:03}-项目计划.md")), "").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    let last = app.editor.root().unwrap().join(format!(
+        "{:03}-项目计划.md",
+        plinth_editor::PICKER_MAX_RESULTS
+    ));
+    app.open_path(&last);
+    app.config.remember_recent_files = Some(true);
+    app.open_picker();
+    app.overlays.picker.input.set_text("xmjh");
+    app.picker_refresh();
+    let p = &app.overlays.picker;
+    assert_eq!(p.index.absolute(p.quick_file(0).unwrap()), Some(last));
+}
+
+#[test]
+fn quick_search_recent_rows_keep_their_target_and_clear_marks_on_refresh() {
+    let root = sample_folder("quick-recent-rows");
+    for name in ["会议纪要.md", "Plinth.md", "未打开.md"] {
+        std::fs::write(root.join(name), "first\nsecond\n").unwrap();
+    }
+    let mut app = app_with(&root, false);
+    app.open_path(&root.join("会议纪要.md"));
+    app.open_path(&root.join("Plinth.md"));
+    app.open_recent_files();
+    let first_file = |app: &App| {
+        let p = &app.overlays.picker;
+        let i = p.quick_file(0)?;
+        Some(p.index.file(i)?.name.to_owned())
+    };
+    assert_eq!(first_file(&app).as_deref(), Some("Plinth.md"));
+    app.overlays.picker.input.set_text("hyjy");
+    app.picker_refresh();
+    assert_eq!(first_file(&app).as_deref(), Some("会议纪要.md"));
+    assert_eq!(app.picker_matched(0), [0, 1, 2, 3]);
+    app.overlays.picker.input.set_text("");
+    app.picker_refresh();
+    assert_eq!(first_file(&app).as_deref(), Some("Plinth.md"));
+    assert!(app.picker_matched(0).is_empty());
+    app.overlays.picker.input.set_text("未打开:2");
+    app.picker_refresh();
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.goto.is_none());
+    app.close_picker();
+    app.open_picker();
+    app.overlays.picker.input.set_text("未打开:2");
+    app.picker_refresh();
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.name(), "未打开.md");
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 0));
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -4,7 +4,29 @@
 use std::fs;
 
 use super::*;
+use crate::document::encoding::decode;
+use crate::looks_binary;
 use crate::test_util::scratch;
+use plinth_search::for_each_line;
+
+// 仅用于验证编辑器编码往返。产品的磁盘替换需通过应用层写入历史。
+fn replace_in_file(
+    path: &Path,
+    query: &Query,
+    replacement: &str,
+    matches: &[LineMatch],
+) -> Result<usize, String> {
+    let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
+        .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
+    let count =
+        replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
+
+    if count > 0 {
+        doc.save().map_err(|e| e.to_string())?;
+    }
+
+    Ok(count)
+}
 
 fn write(dir: &Path, name: &str, text: &[u8]) {
     let path = dir.join(name);
@@ -125,11 +147,12 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
 
     // 其他编码的文件按原编码写回，未修改的字节保持不变。
     let plain = query("foo");
-    let first = [at(0, 0..3)];
-    assert_eq!(
-        replace_in_file(&dir.join("gbk.txt"), &plain, "x", &first),
-        Ok(1)
-    );
+    let gbk = search(&dir, &plain)
+        .results
+        .into_iter()
+        .find(|file| file.path.ends_with("gbk.txt"))
+        .unwrap();
+    assert_eq!(replace_in_file(&gbk.path, &plain, "x", &gbk.matches), Ok(1));
     assert_eq!(fs::read(dir.join("gbk.txt")).unwrap(), b"x \xC4\xE3\n");
 
     // 无法解码的文件（UTF-8 中有非法字节）不修改，保持原样。
@@ -137,12 +160,17 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     damaged.splice(0..0, b"foo ".iter().copied());
     damaged.push(0xFF);
     write(&dir, "bad.txt", &damaged);
-    assert!(replace_in_file(&dir.join("bad.txt"), &plain, "x", &first).is_err());
+    let bad = search(&dir, &plain)
+        .results
+        .into_iter()
+        .find(|file| file.path.ends_with("bad.txt"))
+        .unwrap();
+    assert!(replace_in_file(&bad.path, &plain, "x", &bad.matches).is_err());
     assert_eq!(fs::read(dir.join("bad.txt")).unwrap(), damaged);
 
     // 已打开的文档：作为一次可撤销的修改，不写盘。
     let mut doc = Document::from_text(DocumentId(1), "foo foo\n");
-    let both = [at(0, 0..3), at(0, 4..7)];
+    let both = [at("foo foo", 0..3), at("foo foo", 4..7)];
     assert_eq!(replace_in_document(&mut doc, &plain, "x", &both), Ok(2));
     assert_eq!(doc.text().substring(0, doc.text().end_pos()), "x x\n");
     doc.execute(crate::Command::Undo, 10, 4);
@@ -151,13 +179,12 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 构造一处匹配（测试用）：只有位置，没有预览。
-fn at(line: usize, cols: Range<usize>) -> LineMatch {
+fn at(line: &str, cols: Range<usize>) -> LineMatch {
     LineMatch {
-        line,
+        line: 0,
+        highlight: cols.clone(),
         cols,
-        preview: String::new(),
-        highlight: 0..0,
+        preview: line.into(),
     }
 }
 
@@ -204,6 +231,9 @@ fn reads_files_exactly_like_opening_them() {
             .collect();
         assert_eq!(lines, opened, "{name}");
         assert_eq!(decoded.encoding, doc.encoding, "{name}");
+        let scanned = plinth_search::text::decode(&bytes);
+        assert_eq!(scanned.text, decoded.text, "{name}");
+        assert_eq!(scanned.lossy(), decoded.lossy(), "{name}");
     }
 
     let _ = fs::remove_dir_all(&dir);
@@ -239,13 +269,10 @@ fn assert_chunk_search(dir_name: &str, sample_name: &str, bytes: &[u8], patterns
     fs::write(&path, bytes).unwrap();
     let doc = Document::open(DocumentId(1), path.clone()).unwrap();
     let text = doc.text();
-    let lines: Vec<String> = (0..text.line_count())
-        .map(|i| text.line_content(i).slice().to_string())
-        .collect();
 
     for pattern in patterns {
         let matcher = Matcher::new(pattern, options).unwrap();
-        let (found, lossy) = search_disk(
+        let (found, lossy) = search_local_file(
             &matcher,
             &mut Vec::new(),
             &path,
@@ -253,15 +280,7 @@ fn assert_chunk_search(dir_name: &str, sample_name: &str, bytes: &[u8], patterns
             &AtomicBool::new(false),
         )
         .unwrap();
-        let found: Vec<(usize, Range<usize>)> =
-            found.into_iter().map(|m| (m.line, m.cols)).collect();
-
-        let mut expected = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
-            let mut out = Vec::new();
-            let _ = collect(&matcher, i, line, &mut out, usize::MAX);
-            expected.extend(out.into_iter().map(|m| (m.line, m.cols)));
-        }
+        let expected = search_lines(&matcher, text, usize::MAX);
         assert_eq!(found, expected, "{sample_name} {pattern}");
         assert_eq!(
             lossy,
@@ -275,8 +294,16 @@ fn assert_chunk_search(dir_name: &str, sample_name: &str, bytes: &[u8], patterns
 
 #[test]
 fn reading_in_chunks_finds_what_the_opened_file_shows() {
-    // 测试中每块只有 `CHUNK`（7）字节：`\r\n`、多字节字符、BOM 都会落在块的边界上。
+    // 让 CRLF 和多字节字符分别跨过实际的 256 KiB 读块边界。
     let samples: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "split-crlf",
+            format!("{}\r\n中", "a".repeat((256 << 10) - 1)).into_bytes(),
+        ),
+        (
+            "split-utf8",
+            format!("{}中\nz", "a".repeat((256 << 10) - 1)).into_bytes(),
+        ),
         ("empty", Vec::new()),
         ("mixed", "中a\nb中\r\n中\rd中\n\n中中中中中中\r".into()),
         ("bom", "\u{feff}中x\r\n\r\n末尾中".into()),
@@ -304,6 +331,86 @@ fn reading_in_chunks_finds_what_the_opened_file_shows() {
 
     for (name, bytes) in samples {
         assert_chunk_search("chunks", name, &bytes, CHUNK_PATTERNS);
+    }
+}
+
+#[test]
+fn legacy_text_after_a_long_ascii_prefix_has_the_same_search_columns_as_opening() {
+    let dir = scratch("legacy-prefix");
+    let path = dir.join("long.txt");
+    // 64 KiB 的样本不能全被行首的 ASCII 占满。表情在 GB18030 中占四字节、在文档中占一列。
+    let prefix = format!("{}模型表文件😀中文名称 ", "a".repeat(70_000));
+    let text = format!("{prefix}END");
+    let (bytes, _, damaged) = encoding_rs::GB18030.encode(&text);
+    assert!(!damaged);
+    fs::write(&path, bytes).unwrap();
+    let doc = Document::open(DocumentId(1), path).unwrap();
+    let found = search(&dir, &query("END"));
+    assert_eq!(found.total(), 1);
+    let hit = &found.results[0].matches[0];
+    let start = prefix.chars().count();
+    assert_eq!(hit.cols, start..start + 3);
+    assert_eq!(doc.encoding, crate::Encoding::Legacy(encoding_rs::GB18030));
+    assert_eq!(doc.text().substring(hit.cols.start, hit.cols.end), "END");
+}
+
+#[test]
+fn anchored_lookaround_finds_interior_lines_on_disk_and_in_memory() {
+    let dir = scratch("search-anchors");
+    let path = dir.join("record.txt");
+    let text = "first\r\n中文\r\nlast";
+    write(&dir, "record.txt", text.as_bytes());
+    let q = Query {
+        regex: true,
+        ..query(r"\A(?=中)中文\z")
+    };
+    for dirty in [vec![], vec![(path.clone(), Rope::from_str(text))]] {
+        let mut found = ProjectSearch::default();
+        found.start(&dir, &q, dirty, || {});
+        found.wait();
+        assert_eq!(found.error(), None);
+        assert_eq!(found.total(), 1);
+        let hit = &found.results[0].matches[0];
+        assert_eq!((hit.line, hit.cols.clone()), (1, 0..2));
+        assert_eq!(&hit.preview[hit.highlight.clone()], "中文");
+    }
+}
+
+#[test]
+fn empty_regex_hits_are_only_in_the_document_without_whole_word() {
+    let dir = scratch("search-empty");
+    write(&dir, "a.txt", b"abc");
+    let doc = Document::open(DocumentId(1), dir.join("a.txt")).unwrap();
+    let q = Query {
+        regex: true,
+        ..query("^")
+    };
+    let mut in_file = q.in_file_search("");
+    in_file.update(&doc);
+    assert_eq!(in_file.matches(), [(0, 0)]);
+    in_file.toggle_whole_word();
+    in_file.update(&doc);
+    assert!(in_file.matches().is_empty());
+    assert_eq!(search(&dir, &q).total(), 0);
+}
+
+#[test]
+fn replace_preview_and_document_agree_on_literal_backslashes_and_groups() {
+    for pattern in [r"(foo)", r"(?=foo)(foo)"] {
+        let q = Query {
+            regex: true,
+            ..query(pattern)
+        };
+        let template = r"\1-$1-\t";
+        let expected = "\\1-foo-\t";
+        let preview = ReplacePreview::new(&q, template);
+        assert_eq!(preview.apply("foo", 0..3), expected);
+        let mut doc = Document::from_text(DocumentId(1), "foo");
+        assert_eq!(
+            replace_in_document(&mut doc, &q, template, &[at("foo", 0..3)]),
+            Ok(1)
+        );
+        assert_eq!(doc.text().rope().unwrap().to_string(), expected);
     }
 }
 
@@ -367,4 +474,76 @@ fn searches_links_to_files_but_does_not_enter_links_to_directories() {
     assert_eq!(files(&found), ["lib/a.rs", "link.rs"]);
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_preview_revalidates_regex_groups_before_writing() {
+    let dir = scratch("changed-preview");
+    let q = Query {
+        regex: true,
+        ..query("foo([0-9])")
+    };
+    write(&dir, "a.txt", b"foo1\nfoo2\n");
+    let file = &search(&dir, &q).results[0];
+    write(&dir, "a.txt", b"foo3\nfoo2\n");
+    assert_eq!(
+        replace_in_file(&file.path, &q, "bar$1", &file.matches),
+        Ok(0)
+    );
+    assert_eq!(fs::read(&file.path).unwrap(), b"foo3\nfoo2\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn incomplete_search_distinguishes_binary_files_and_missing_roots() {
+    let dir = scratch("partial-search");
+    write(&dir, "binary", b"\x00\x01\x02\x03\x00\x04\x05\x00");
+    write(&dir, "found.md", b"abc");
+    let mut engine = search(&dir, &query("abc"));
+    assert!(!engine.incomplete());
+    engine.refresh_file(&dir.join("deleted.md"), None);
+    engine.refresh_file(&dir, None);
+    engine.refresh_file(&dir.join("binary"), None);
+    assert!(!engine.incomplete());
+    assert_eq!(engine.total(), 1);
+    engine.set_extra_folders(vec![dir.join("missing")]);
+    engine.start(&dir, &query("abc"), Vec::new(), || {});
+    engine.wait();
+    assert!(engine.incomplete());
+    assert_eq!(engine.total(), 1);
+    engine.set_extra_folders(Vec::new());
+    engine.start(&dir, &query("abc"), Vec::new(), || {});
+    engine.wait();
+    assert!(!engine.incomplete());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_limit_counts_overflow_across_full_and_incremental_scans() {
+    let dir = scratch("exact-limit");
+    write(&dir, "a.txt", "hit ".repeat(MAX_RESULTS).as_bytes());
+    let mut engine = search(&dir, &query("hit"));
+    assert_eq!(engine.total(), MAX_RESULTS);
+    assert!(!engine.is_truncated());
+    write(&dir, "b.txt", b"hit");
+    engine.refresh_file(&dir.join("b.txt"), None);
+    assert_eq!(engine.total(), MAX_RESULTS);
+    assert!(engine.is_truncated());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_limit_on_open_tabs_requires_an_actual_extra_match() {
+    let mut engine = ProjectSearch::default();
+    for count in [MAX_RESULTS, MAX_RESULTS + 1] {
+        let body = Rope::from_str(&"hit ".repeat(count));
+        engine.start_open_documents(
+            &query("hit"),
+            vec![(DocumentId(1), None, "draft".into(), body)],
+            || {},
+        );
+        engine.wait();
+        assert_eq!(engine.total(), MAX_RESULTS);
+        assert_eq!(engine.is_truncated(), count > MAX_RESULTS);
+    }
 }

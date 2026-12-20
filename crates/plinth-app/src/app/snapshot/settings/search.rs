@@ -52,6 +52,12 @@ fn search_finds_settings_on_every_page() {
     );
     assert_eq!(app.settings.selected, Setting::MarkdownFontSize);
 
+    // 与快速搜索共用的别名也能在设置页中定位选项。
+    search(&mut app, "Line Spacing");
+    assert_eq!(app.settings.selected, Setting::LineHeight);
+    search(&mut app, "自动存储");
+    assert_eq!(app.settings.selected, Setting::AutoSave);
+
     // 说明也参与匹配，不区分大小写：「导出」出现在主题与排版页「内容宽度」的说明中。
     search(&mut app, "导出");
     assert!(listed(&app).0.contains(&Setting::ContentWidth));

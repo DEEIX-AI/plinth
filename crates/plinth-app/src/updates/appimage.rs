@@ -1,5 +1,5 @@
 //! Linux 等 Unix 平台：以 AppImage 运行时（环境变量 `APPIMAGE` 指向 AppImage 文件）由应用自己
-//! 更新。更新包是新版的 AppImage，下载到原文件旁边，核对后改名替换原文件；重新启动时等本进程
+//! 更新。更新包是新版的 AppImage，下载到原文件旁边，核对后暂存，退出前才替换原文件；重新启动时等本进程
 //! 结束后运行新文件。
 
 #![allow(
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ed25519_dalek::VerifyingKey;
 
-use super::{Item, Prepared, download, verify};
+use super::{Item, PackageError, Prepared, UpdateState, download_verified};
 
 /// appcast 中本平台更新包的 `sparkle:os`。
 pub const OS: &str = "linux";
@@ -34,35 +34,17 @@ pub fn locate() -> Option<PathBuf> {
         .filter(|p| p.is_absolute() && p.is_file())
 }
 
-/// 下载 `item` 到 `appimage` 旁边，核对长度和签名后替换 `appimage`，返回重新启动时运行的
-/// 程序（即 `appimage`）；失败时不留下文件。下载期间把已下载的百分比交给 `progress`。
-///
-/// # Errors
-///
-/// `appimage` 没有所在目录或文件名、写不了下载的文件、`url` 取不到、长度或签名不对、改名失败时
-/// 返回错误说明。
-pub fn prepare(
+/// 下载并验签，成功时保留原文件和已验证的暂存文件，直到退出时由 `commit` 替换。
+pub(super) fn prepare(
     item: &Item,
     appimage: &Path,
     key: &VerifyingKey,
-    progress: &dyn Fn(u8),
-) -> Result<Prepared, String> {
-    let mut prepared = prepare_cancellable(item, appimage, key, progress, &|| true)?;
-    commit(&prepared)?;
-    prepared.staged = None;
-    Ok(prepared)
-}
-
-pub(super) fn prepare_cancellable(
-    item: &Item,
-    appimage: &Path,
-    key: &VerifyingKey,
-    progress: &dyn Fn(u8),
+    progress: &dyn Fn(UpdateState),
     should_commit: &dyn Fn() -> bool,
-) -> Result<Prepared, String> {
+) -> Result<Prepared, PackageError> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let dir = appimage.parent().ok_or("AppImage 没有所在目录")?;
-    let name = appimage.file_name().ok_or("AppImage 没有文件名")?;
+    let dir = appimage.parent().ok_or(PackageError::Storage)?;
+    let name = appimage.file_name().ok_or(PackageError::Storage)?;
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let part = dir.join(format!(
         ".{}.update-{}-{seq}",
@@ -75,18 +57,15 @@ pub(super) fn prepare_cancellable(
         .create_new(true)
         .mode(0o600)
         .open(&part)
-        .map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
-    let result = download(&item.url, &part, item.length, progress, should_commit).and_then(|()| {
-        let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
-        verify(item, &bytes, key)?;
-        let sha256 = plinth_config::sha256_hex(&bytes);
+        .map_err(|_| PackageError::Storage)?;
+    let result = download_verified(item, &part, key, progress, should_commit).and_then(|sha256| {
         // 保留原文件权限位且仅确保属主读写执行，绝不放宽组/其他用户权限。
         let orig = std::fs::metadata(appimage).map_or(0o700, |m| m.permissions().mode());
         let mode = (orig & 0o777) | 0o700;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| PackageError::Storage)?;
         if !should_commit() {
-            return Err("更新通道已切换".to_owned());
+            return Err(PackageError::Download(None));
         }
         Ok(Prepared {
             path: appimage.to_owned(),

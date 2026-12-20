@@ -137,25 +137,6 @@ impl App {
         }
     }
 
-    /// 激活第 `index` 个扩展界面语言包。
-    pub(in crate::app) fn set_external_locale(&mut self, index: usize) {
-        if !self.extensions_enabled() {
-            return;
-        }
-        // Registered languages have already passed the same checks used on activation.
-        let Some(key) = self
-            .extensions
-            .localizations
-            .get(index)
-            .map(|loc| loc.key.clone())
-        else {
-            return;
-        };
-        if self.edit_extension_state(|state| state.active_locale = Some(key)) {
-            self.sync_extensions();
-        }
-    }
-
     /// 解析当前激活的扩展键位覆盖层（若开启且有效）。
     pub(in crate::app) fn active_extension_keymap_layer(&self) -> Option<Custom> {
         if !self.extensions_enabled() {
@@ -179,6 +160,9 @@ impl App {
 
     /// 切换 `experimental.extensions` 开关并同步全量扩展能力。
     pub(in crate::app) fn set_experimental_extensions(&mut self, on: bool) {
+        if !on {
+            self.advance_language_choice();
+        }
         self.config.experimental_extensions = Some(on);
         self.sync_extensions();
     }

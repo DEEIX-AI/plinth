@@ -7,6 +7,8 @@
 use plinth_core::Lines;
 use plinth_i18n::t;
 
+#[cfg(test)]
+mod tests;
 mod writing;
 
 use super::*;
@@ -358,9 +360,9 @@ enum UpdateIcon {
     Download,
     /// 正在下载，已下载的百分比。
     Progress(u8),
-    /// 已经装好（Windows 上为已下载），点了重新启动。
+    /// 更新包已就绪，点了重启并安装。
     Restart,
-    /// 下载或安装失败，点了重试。
+    /// 准备更新包失败，点了重试。
     Retry,
 }
 
@@ -406,11 +408,15 @@ fn update_button(app: &App) -> Option<UpdateButton> {
         UpdateState::Downloading(_, percent) => {
             (UpdateIcon::Progress(*percent), format!("{percent}%"))
         }
+        UpdateState::Verifying(_) => (
+            UpdateIcon::Progress(100),
+            t!("workspace-status-update-verifying").to_owned(),
+        ),
         UpdateState::Ready(_) => (
             UpdateIcon::Restart,
             t!("workspace-status-update-restart").to_owned(),
         ),
-        UpdateState::InstallFailed(_) => (
+        UpdateState::PrepareFailed(_) => (
             UpdateIcon::Retry,
             t!("workspace-status-update-retry").to_owned(),
         ),
@@ -443,7 +449,7 @@ fn found_text(version: &str) -> String {
     t!("settings-updates-found", version = version)
 }
 
-/// 「关于」页「更新」一行下方的状态文字和颜色；也是状态栏更新按钮的悬停提示（见
+/// 「通用」页「更新」一行下方的状态文字和颜色；也是状态栏更新按钮的悬停提示（见
 /// [`update_tooltip`]）。
 pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
     use crate::plinth::UpdateState;
@@ -454,8 +460,13 @@ pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
         UpdateState::Checking => (t!("settings-updates-checking").to_owned(), p.text_muted),
         UpdateState::Latest => (t!("settings-updates-latest").to_owned(), p.text_muted),
         UpdateState::Found(version) => (found_text(version), p.accent),
-        UpdateState::Failed(None) => (t!("settings-updates-failed").to_owned(), p.text_muted),
-        UpdateState::Failed(Some(failure)) => (
+        UpdateState::Failed { reason: None, .. } => {
+            (t!("settings-updates-failed").to_owned(), p.text_muted)
+        }
+        UpdateState::Failed {
+            reason: Some(failure),
+            ..
+        } => (
             t!(
                 "settings-updates-failed-because",
                 reason = failure.message()
@@ -470,28 +481,50 @@ pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
             ),
             p.text_muted,
         ),
+        UpdateState::Verifying(version) => (
+            t!("settings-updates-verifying", version = version.as_str()),
+            p.text_muted,
+        ),
         UpdateState::Ready(version) => (
             t!("settings-updates-ready", version = version.as_str()),
             p.accent,
         ),
-        UpdateState::InstallFailed(error) => (
-            t!("settings-updates-install-failed", error = error.as_str()),
-            p.error,
-        ),
+        UpdateState::PrepareFailed(error) => {
+            use crate::plinth::PackageError;
+            let text = match error {
+                PackageError::Download(Some(reason)) => {
+                    t!(
+                        "settings-updates-download-because",
+                        reason = reason.message()
+                    )
+                }
+                PackageError::Download(None) => t!("settings-updates-download-failed").to_owned(),
+                PackageError::Size => t!("settings-updates-package-size").to_owned(),
+                PackageError::Signature => t!("settings-updates-package-signature").to_owned(),
+                PackageError::Installation => {
+                    t!("settings-updates-package-installation").to_owned()
+                }
+                PackageError::Storage => t!("settings-updates-package-storage").to_owned(),
+            };
+            (text, p.error)
+        }
     }
 }
 
-/// 返回更新按钮的悬停提示：与「关于」页的更新状态相同，写明版本号、进度或失败的原因。
+/// 返回更新按钮的悬停提示：与「通用」页的更新状态相同，写明版本号、进度或失败的原因。
 ///
-/// 找到新版本后再次检查失败时，按钮仍是「更新」，提示仍写找到的版本。
+/// 再次检查时，在结果返回前仍保留上一次找到的版本信息。
 pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     use crate::plinth::UpdateState;
     let version = app.link.shared.update.borrow().clone()?;
     let tip = match &*app.link.shared.update_state.borrow() {
-        UpdateState::Downloading(..) | UpdateState::Ready(_) | UpdateState::InstallFailed(_) => {
+        UpdateState::Downloading(..)
+        | UpdateState::Verifying(_)
+        | UpdateState::Ready(_)
+        | UpdateState::PrepareFailed(_) => {
             return Some(update_status(app).0);
         }
-        _ => t!("settings-updates-found", version = version.as_str()),
+        _ => found_text(&version),
     };
     Some(tip)
 }

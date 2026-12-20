@@ -2,6 +2,26 @@
 
 use super::*;
 
+impl Plinth {
+    /// Only the initiating window gets a dialog. Sharing the status must not replay it.
+    pub(crate) fn apply_update_state(&mut self, mut state: UpdateState) {
+        if !matches!(state, UpdateState::Ready(_)) {
+            self.shared.restart_after_update.set(false);
+        }
+        if let UpdateState::Failed { reason, requester } = &mut state
+            && let Some(key) = requester.take()
+            && let Some(app) = self.by_key(key)
+            && !app.window.hidden
+        {
+            app.show_update_failure(reason.as_ref());
+        }
+        *self.shared.update_state.borrow_mut() = state;
+        for slot in self.windows.iter_mut().chain(&mut self.settings) {
+            slot.app.request_redraw();
+        }
+    }
+}
+
 impl ApplicationHandler<Envelope> for Plinth {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
@@ -33,15 +53,7 @@ impl ApplicationHandler<Envelope> for Plinth {
                     slot.app.request_redraw();
                 }
             }
-            UserEvent::UpdateState(state) => {
-                if !matches!(state, UpdateState::Ready(_)) {
-                    self.shared.restart_after_update.set(false);
-                }
-                *self.shared.update_state.borrow_mut() = state;
-                for slot in self.windows.iter_mut().chain(&mut self.settings) {
-                    slot.app.request_redraw();
-                }
-            }
+            UserEvent::UpdateState(state) => self.apply_update_state(state),
             // 设置是各窗口同步的，看哪个窗口都一样。
             UserEvent::UpdateTick => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -52,11 +64,11 @@ impl ApplicationHandler<Envelope> for Plinth {
                         .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
                     #[cfg(target_os = "macos")]
                     if on {
-                        crate::macos::check_for_updates(false);
+                        crate::macos::check_for_updates(None);
                     }
                     #[cfg(not(target_os = "macos"))]
                     if on {
-                        crate::updates::check();
+                        crate::updates::check(None);
                     }
                 }
             }
@@ -72,12 +84,17 @@ impl ApplicationHandler<Envelope> for Plinth {
                 }
             }
             #[cfg(target_os = "macos")]
-            UserEvent::DesktopMenuAction(action) => {
+            event @ (UserEvent::DesktopMenuAction(_) | UserEvent::CheckForUpdates) => {
                 if let Some(app) = self.desktop_menu_window().and_then(|key| self.by_key(key)) {
-                    if app.window.hidden && action != crate::keymap::Action::NewWindow {
+                    if app.window.hidden
+                        && !matches!(
+                            event,
+                            UserEvent::DesktopMenuAction(crate::keymap::Action::NewWindow)
+                        )
+                    {
                         app.user_event(event_loop, UserEvent::Reopen);
                     }
-                    app.user_event(event_loop, UserEvent::DesktopMenuAction(action));
+                    app.user_event(event_loop, event);
                 }
             }
             event => {
@@ -111,11 +128,11 @@ impl ApplicationHandler<Envelope> for Plinth {
         {
             let (_, target) = self.pending_activations.remove(index);
             match target {
-                ActivationTarget::Settings(from, page) => {
+                ActivationTarget::Settings(from, target) => {
                     self.open_or_raise_settings(
                         event_loop,
                         from,
-                        page,
+                        target,
                         Some(token.clone().into_raw()),
                     );
                 }

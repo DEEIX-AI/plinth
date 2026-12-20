@@ -493,7 +493,12 @@ fn tree_delete_symlink_closes_canonical_tab_and_restores_new_tab() {
     // 通过符号链接打开文件，再在写作工作区从文件树删除该符号链接：应关闭干净标签并回到新标签页。
     app.open_path(&symlink_path);
     assert_eq!(app.editor.documents.len(), 1);
-    app.delete_entries(std::slice::from_ref(&symlink_path), true);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.ask_delete_all(vec![root.join(symlink_path.file_name().unwrap())], true);
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false
+    ));
 
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(

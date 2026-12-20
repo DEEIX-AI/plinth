@@ -7,17 +7,14 @@
 
 mod matches;
 mod replace;
-mod scan;
 mod walk;
 
 use matches::*;
 pub use replace::*;
-use scan::*;
 use walk::*;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -31,8 +28,9 @@ use web_time::{Duration, Instant};
 use ignore::WalkState;
 #[cfg(not(target_arch = "wasm32"))]
 use ignore::overrides::{Override, OverrideBuilder};
-use memchr::{memchr_iter, memchr2_iter};
 use plinth_core::Lines;
+pub use plinth_search::LineMatch;
+use plinth_search::{Matcher, Options, Pattern, Replacement, search_lines, search_local_file};
 use ropey::Rope;
 
 #[cfg(target_arch = "wasm32")]
@@ -46,43 +44,25 @@ pub(super) enum WalkState {
 #[derive(Clone, Default)]
 pub(super) struct Override;
 
-use crate::document::editing::search::{
-    Matcher, Options, Pattern, Search, count_chars, joined, unescape,
-};
-use crate::document::encoding::{UTF8_BOM, decode, utf16_text};
-use crate::document::large::{LINE_CAP, visible_len};
-use crate::document::{BINARY_SNIFF, Document, OPEN_LIMIT, looks_binary};
+use crate::DocumentId;
+use crate::document::Document;
+use crate::document::editing::search::Search;
 #[cfg(target_arch = "wasm32")]
 use crate::workspace::tree::natural_cmp;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::workspace::tree::{is_listed_file, natural_cmp, walker, walker_with_ignored};
-use crate::{DocumentId, LARGE_FILE};
 
 /// 最多记录的匹配数（处）；达到后停止搜索，并提示结果不全。
 ///
-/// 经验值：每处匹配只保存行号、列和最多 `PREVIEW_CHARS` 个字符的预览（按实际长度分配），
+/// 经验值：每处匹配只保存行号、列和截短的预览（按实际长度分配），
 /// 该上限使结果占用的内存保持在数 MB 以内。
 pub const MAX_RESULTS: usize = 20_000;
-/// 预览中保留匹配之前的最大字符数（字符）；更长时前面用「…」代替。
-const PREVIEW_BEFORE: usize = 24;
-/// 预览的最大字符数（个，经验值，够显示一行的大部分内容）。
-const PREVIEW_CHARS: usize = 160;
 /// 搜索过程中唤醒界面线程的最短间隔（50 毫秒），避免大量结果使事件队列积压。
 const WAKE_INTERVAL: Duration = Duration::from_millis(50);
 /// 并行读文件的线程数上限（个，含遍历目录的线程）。
 ///
 /// 每个线程同一时刻最多处理一个文件。
 pub const MAX_THREADS: usize = 4;
-/// 读文件时每块的大小（字节，256 KiB；测试中为 7 字节）。
-///
-/// 文件按块读取、按块搜索，内存中只有当前块加上尚未读完的那一行，与文件大小无关。测试中取很小的值，
-/// 使换行符、`\r\n` 和多字节字符落在块的边界上。
-const CHUNK: usize = if cfg!(test) { 7 } else { 256 << 10 };
-/// 读文件的缓冲容量上限（字节，1 MiB，经验值）。
-///
-/// 超长行使缓冲容量超过该值时，搜索完当前文件后释放缓冲，避免每个工作线程长期持有大块内存。
-const BUFFER_MAX: usize = 1 << 20;
-
 /// 全局搜索的条件：查询文本、匹配选项和路径过滤规则。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
@@ -146,19 +126,6 @@ pub struct FileResult {
     pub lossy: bool,
 }
 
-/// 搜索结果中的一处匹配：行号、列范围、预览文本和匹配在预览中的位置。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineMatch {
-    /// 行号（从 0 起），与打开文件后文档中的行号一致。
-    pub line: usize,
-    /// 匹配在该行内的列范围（字符偏移，从 0 起）。
-    pub cols: Range<usize>,
-    /// 该行的预览文本：已去掉行首空白，过长时截去两端，制表符换成空格。
-    pub preview: String,
-    /// 匹配在 `preview` 中的字节范围（UTF-8 字节偏移）。
-    pub highlight: Range<usize>,
-}
-
 /// 搜索条件有误的原因，各带一句给用户看的说明（[`ProjectSearch::error`] 返回其中的说明）。
 enum SearchError {
     /// 搜索的文字（或正则表达式）有误。
@@ -179,6 +146,7 @@ struct Job {
     remote: Arc<RemoteRun>,
     cancel: Arc<AtomicBool>,
     truncated: Arc<AtomicBool>,
+    incomplete: Arc<AtomicBool>,
     receiver: Receiver<Message>,
     /// 后台重新搜索一批文件时的请求；为 `None` 时是从头开始的整体搜索。
     refresh: Option<Refresh>,
@@ -227,6 +195,7 @@ pub struct ProjectSearch {
     error: Option<SearchError>,
     job: Option<Job>,
     remote_failed: bool,
+    incomplete: bool,
     remote_gave_up: bool,
     /// 结果每变化一次加 1，界面据此判断是否需要重新排列结果列表。
     version: u64,
@@ -294,6 +263,7 @@ impl ProjectSearch {
             remote: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             truncated: Arc::new(AtomicBool::new(false)),
+            incomplete: Arc::default(),
             receiver,
             refresh: None,
         };
@@ -303,10 +273,10 @@ impl ProjectSearch {
         crate::background::spawn(move || {
             let mut remaining = MAX_RESULTS;
             for (id, path, name, text) in docs {
-                if cancel.load(Relaxed) || remaining == 0 {
+                if cancel.load(Relaxed) {
                     break;
                 }
-                let (matches, found) = if file_names {
+                let (mut matches, found) = if file_names {
                     (
                         Vec::new(),
                         matcher
@@ -314,12 +284,19 @@ impl ProjectSearch {
                             .is_break(),
                     )
                 } else {
-                    let matches = matches::search_lines(&matcher, &text, remaining);
+                    let matches = search_lines(&matcher, &text, remaining + 1);
                     let found = !matches.is_empty();
                     (matches, found)
                 };
                 if found {
-                    remaining = remaining.saturating_sub(matches.len().max(1));
+                    if matches.len().max(1) > remaining {
+                        truncated.store(true, Relaxed);
+                        if remaining == 0 {
+                            break;
+                        }
+                        matches.truncate(remaining);
+                    }
+                    remaining -= matches.len().max(1);
                     let path = path.unwrap_or_else(|| PathBuf::from(format!("./draft-{}", id.0)));
                     if sender
                         .send(Message::File(FileResult {
@@ -334,9 +311,11 @@ impl ProjectSearch {
                         return;
                     }
                     wake();
+                    if truncated.load(Relaxed) {
+                        break;
+                    }
                 }
             }
-            truncated.store(remaining == 0, Relaxed);
             let _ = sender.send(Message::Done);
             wake();
         });
@@ -400,6 +379,7 @@ impl ProjectSearch {
         self.total = 0;
         self.truncated = false;
         self.remote_failed = false;
+        self.incomplete = false;
         self.remote_gave_up = false;
         self.error = None;
     }
@@ -448,6 +428,9 @@ impl ProjectSearch {
     ///
     /// 重新搜索一批文件时，送来的结果先存起来，搜完时才替换这些文件原有的结果（见 [`Refresh`]）。
     fn finish(&mut self, batch: Vec<FileResult>, done: bool) -> bool {
+        if done && let Some(job) = &self.job {
+            self.incomplete |= job.incomplete.load(Relaxed);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if done && let Some(job) = &self.job {
             self.remote_failed |= job.remote.failed.load(Relaxed);
@@ -503,6 +486,12 @@ impl ProjectSearch {
         self.version
     }
 
+    /// 搜索启动时的目录范围，不受下次搜索配置的影响。
+    pub fn searched_folders(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.root.as_path())
+            .chain(self.labelled.iter().map(|(_, path)| path.as_path()))
+    }
+
     /// 是否还有搜索在进行中：整体搜索，或后台重新搜索一批文件（见 [`Self::refresh_files`]）。
     pub fn is_running(&self) -> bool {
         self.job.is_some()
@@ -533,6 +522,11 @@ impl ProjectSearch {
     /// 当前查询是否有远端目录因连接或协议错误未搜索完。
     pub fn remote_failed(&self) -> bool {
         self.remote_failed
+    }
+
+    /// 目录遍历或内容读取失败时，当前命中无法代表整个搜索范围。完整重搜后重置。
+    pub fn incomplete(&self) -> bool {
+        self.remote_failed || self.incomplete
     }
 
     /// 返回正则表达式或 glob 有误时的说明；没有错误时返回 `None`。
@@ -587,15 +581,16 @@ impl ProjectSearch {
             name_result(roots, matcher, path)
         } else {
             let found = match rope {
-                Some(rope) => Some((search_lines(matcher, rope, MAX_RESULTS), false)),
-                None => search_disk(
+                Some(rope) => Some((search_lines(matcher, rope, MAX_RESULTS + 1), false)),
+                None => search_local_file(
                     matcher,
                     &mut Vec::new(),
                     path,
-                    MAX_RESULTS,
+                    MAX_RESULTS + 1,
                     &AtomicBool::new(false),
                 ),
             };
+            self.incomplete |= found.is_none();
             let content =
                 found.and_then(|(matches, lossy)| file_result(roots, path, matches, lossy));
             if self.query.as_ref().is_some_and(|query| query.hybrid) {
@@ -662,6 +657,18 @@ impl ProjectSearch {
         });
 
         if self.results.len() != before || !fresh.is_empty() {
+            // 增量刷新还要扣除其他文件已经占用的额度。
+            let mut remaining = MAX_RESULTS
+                .saturating_sub(self.results.iter().map(|f| f.matches.len().max(1)).sum());
+            let mut fresh = fresh;
+            fresh.retain_mut(|file| {
+                let count = file.matches.len().max(1);
+                self.truncated |= count > remaining;
+                let keep = remaining != 0;
+                file.matches.truncate(remaining);
+                remaining = remaining.saturating_sub(count);
+                keep
+            });
             let rank = self
                 .query
                 .as_ref()

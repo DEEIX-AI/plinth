@@ -170,7 +170,7 @@ pub enum UserEvent {
     PluginFinished(Result<String, String>),
     /// 在语言菜单选择的离线语言包已经安装。
     #[cfg(not(target_arch = "wasm32"))]
-    LanguageInstalled(Result<(String, String), String>),
+    LanguageInstalled(Result<settings::LanguageInstall, String>),
     /// 用户同意启用指定版本的本机插件。
     #[cfg(not(target_arch = "wasm32"))]
     PluginGrant(String, String),
@@ -234,8 +234,8 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
-    /// 删除确认框中确认了删除，参数是要删除的各个路径、是否不经废纸篓直接删除，以及是否勾选了「不再询问」。
-    Delete(Vec<PathBuf>, bool, bool),
+    /// 已确认的删除计划，以及是否勾选了「不再询问」。
+    Delete(input::context_menu::DeletePlan, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
@@ -385,8 +385,8 @@ pub enum UserEvent {
     Replaced,
     /// 大文件的后台断行已完成。
     Wrapped,
-    /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
-    ReplaceAllConfirmed(usize),
+    /// 确认框打开时用户看到的替换范围及搜索版本。
+    ReplaceAllConfirmed(std::sync::Arc<workspace::global::ReplacePlan>),
 }
 
 /// 编辑区顶部输入条的当前用途。

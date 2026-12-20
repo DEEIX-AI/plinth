@@ -3,6 +3,9 @@ name: Release · macOS
 on:
   workflow_call:
     inputs:
+      update-track:
+        type: string
+        required: true
       source-sha:
         required: true
         type: string
@@ -24,7 +27,9 @@ jobs:
           - target: x86_64-apple-darwin
             platform: macos-x64
     env:
+      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
+      PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}
     defaults:
       run:
@@ -50,10 +55,10 @@ jobs:
           SIGN_AND_NOTARIZE_HELPER_URL: ${{ secrets.SIGN_AND_NOTARIZE_HELPER_URL }}
         run: bash release/macos/configure-signing.sh
       - name: Configure build
-        env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+        id: plan
         run: |
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
+          node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
           cargo build --release --locked --target "$TARGET" -p plinth -p plinth-pty
@@ -84,19 +89,17 @@ jobs:
         run: bash release/macos/package.sh sign-dmg "$TARGET"
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
         run: bash release/macos/package.sh appcast "$TARGET"
       - name: Verify DMG
         run: bash release/macos/package.sh verify "$TARGET"
       - name: Stage release assets
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
           node release/common/collect-assets.mjs --platform "$PLATFORM" \
             --bundle "target/$TARGET/release/bundle" --out "$RUNNER_TEMP/release-assets"
       - uses: actions/upload-artifact@v7
         with:
-          name: release-assets-${{ matrix.platform }}
+          name: ${{ steps.plan.outputs.artifact }}
           path: ${{ runner.temp }}/release-assets
           compression-level: 0
           if-no-files-found: error

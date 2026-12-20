@@ -223,12 +223,10 @@ impl ExtensionRegistry {
 
     /// 从磁盘读取 `extensions-state.json`。
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn load_state(&mut self) {
-        let Some(path) = plinth_config::files::extensions_state_path() else {
-            self.state = ExtensionsState::default();
-            return;
-        };
-        self.state = plinth_plugin::commands::read_state(&path).unwrap_or_default();
+    pub(crate) fn saved_state() -> ExtensionsState {
+        plinth_config::files::extensions_state_path()
+            .and_then(|path| plinth_plugin::commands::read_state(&path).ok())
+            .unwrap_or_default()
     }
 
     /// 仅用当前窗口实际读过的快照提交更改，不能用旧窗口覆盖新配置。
@@ -253,7 +251,7 @@ impl ExtensionRegistry {
     /// 先读取资源，再选定宿主语言，最后解析清单标题并注册命令。每次刷新只扫描一次目录。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reload(&mut self, choice: plinth_i18n::LocaleChoice) -> Result<(), String> {
-        self.load_state();
+        self.state = Self::saved_state();
         let pending = if let Some(root) = self.effective_dir() {
             self.scan_assets(&root)
         } else {

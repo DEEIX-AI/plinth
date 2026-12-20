@@ -10,7 +10,7 @@ use memchr::{memchr_iter, memchr2_iter};
 use crate::file::{BINARY_SNIFF, LARGE_FILE, LINE_CAP, OPEN_LIMIT, looks_binary, visible_len};
 use crate::lines::{LineMatch, collect, for_each_line, joined_matches, joined_text};
 use crate::matcher::Matcher;
-use crate::text::{Encoding, UTF8_BOM, decode, file_encoding, unicode_escapes_view, utf16_text};
+use crate::text::{Encoding, UTF8_BOM, decode, detect_large_gb18030, file_encoding, utf16_text};
 
 /// 读文件时每块的大小（字节，256 KiB；测试中为 7 字节）。
 ///
@@ -35,6 +35,46 @@ pub fn search_file(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
+    scan(matcher, buffer, path, limit, cancel, LargeFile::Host)
+}
+
+/// 本机工作区仅在无法完整读取时返回 `None`，包括仅在线的云盘占位文件。
+/// 二进制附件、目录和增量刷新中已删除的文件按零命中处理，不阻止其他文件替换。
+pub fn search_local_file(
+    matcher: &Matcher,
+    buffer: &mut Vec<u8>,
+    path: &Path,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Option<(Vec<LineMatch>, bool)> {
+    match plinth_backend::fs::symlink_metadata(path) {
+        Ok(meta) if meta.cloud_placeholder => return None,
+        Ok(meta) if meta.is_dir() => return Some((Vec::new(), false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some((Vec::new(), false));
+        }
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    scan(matcher, buffer, path, limit, cancel, LargeFile::Editor)
+}
+
+#[derive(PartialEq, Eq)]
+enum LargeFile {
+    /// 桌面端还支持 GB18030，网页端只按 UTF-8 读取。
+    Editor,
+    /// 服务端还支持 UTF-16 等其他编码。
+    Host,
+}
+
+fn scan(
+    matcher: &Matcher,
+    buffer: &mut Vec<u8>,
+    path: &Path,
+    limit: usize,
+    cancel: &AtomicBool,
+    large_file: LargeFile,
+) -> Option<(Vec<LineMatch>, bool)> {
     let mut opened = plinth_backend::fs::open(path, 0).ok()?;
     let size = opened.metadata.len;
     if size > OPEN_LIMIT {
@@ -49,38 +89,10 @@ pub fn search_file(
     read_chunk(&mut file, buffer, &mut left, CHUNK.max(BINARY_SNIFF)).ok()?;
     let wide = utf16_text(buffer);
     if looks_binary(buffer) {
-        return None;
+        return (large_file == LargeFile::Editor).then(|| (Vec::new(), false));
     }
-
-    // `.properties` 的 `\uXXXX` 转义按打开后显示的字符查找（见 `unicode_escapes_view`），行号和
-    // 列与打开后一致。
-    if !large && is_properties(path) {
-        let mut bytes = std::mem::take(buffer);
-        bytes.try_reserve_exact(size as usize + 1).ok()?;
-        file.read_to_end(&mut bytes).ok()?;
-        let decoded = decode(&bytes);
-        let shown = unicode_escapes_view(&decoded.text, decoded.encoding, None);
-        let text = shown
-            .as_ref()
-            .map_or(&*decoded.text, |(shown, ..)| shown.as_str());
-        let matches = if matcher.is_multiline() {
-            let (text, starts) = joined_text(text);
-            joined_matches(matcher, &text, &starts, limit)
-        } else {
-            let mut matches = Vec::new();
-            let _ = for_each_line(text, 0, true, |index, line| {
-                collect(matcher, index, line, &mut matches, limit)
-            });
-            matches
-        };
-        let lossy = decoded.lossy();
-        drop(decoded);
-        *buffer = bytes;
-        buffer.clear();
-        if buffer.capacity() > BUFFER_MAX {
-            *buffer = Vec::new();
-        }
-        return Some((matches, lossy));
+    if large && wide && large_file == LargeFile::Editor {
+        return None;
     }
 
     // 跨行查找需要整个文件的内容；大文件（按需从磁盘读取）不支持跨行查找，与文件内查找相同。
@@ -125,14 +137,14 @@ pub fn search_file(
         // 有非法字节）时，按打开时的规则识别整个文件的编码；需要解码的从头逐块解码再搜一遍，
         // 不写临时文件。合法的 UTF-8 不再读第二遍。
         _ if large
+            && (large_file == LargeFile::Host || !cfg!(target_arch = "wasm32"))
             && !cancel.load(Relaxed)
             && (wide
                 || streamed.is_some()
                     && (search.lossy || search.saw_non_ascii && search.matches.len() >= limit)) =>
         {
             let first = (!wide).then_some((search.matches, search.lossy));
-            let handle = opened.into_handle();
-            search_decoded(matcher, buffer, &handle, size, limit, cancel, first)
+            search_decoded(matcher, buffer, opened, large_file, limit, cancel, first)
         }
         Some(()) => Some((search.matches, search.lossy)),
         // 不是 UTF-8：整个读入内存并识别编码，从头重新搜索（文件不超过 `LARGE_FILE`）。
@@ -164,8 +176,8 @@ pub fn search_file(
 fn search_decoded(
     matcher: &Matcher,
     buffer: &mut Vec<u8>,
-    file: &plinth_backend::fs::Handle,
-    size: u64,
+    mut opened: plinth_backend::fs::Opened,
+    large_file: LargeFile,
     limit: usize,
     cancel: &AtomicBool,
     first: Option<(Vec<LineMatch>, bool)>,
@@ -174,8 +186,19 @@ fn search_decoded(
         true => Err(std::io::Error::other("search cancelled")),
         false => Ok(()),
     };
-    let found = file_encoding(file, size, None, &check).ok()?;
-    let Some(mut reader) = found.reader(file, size, &check) else {
+    let chosen = match large_file {
+        LargeFile::Editor => {
+            let Some(codec) = detect_large_gb18030(&mut opened, &check).ok()? else {
+                return first;
+            };
+            Some(Encoding::Legacy(codec))
+        }
+        LargeFile::Host => None,
+    };
+    let size = opened.metadata.len;
+    let file = opened.into_handle();
+    let found = file_encoding(&file, size, chosen, &check).ok()?;
+    let Some(mut reader) = found.reader(&file, size, &check) else {
         return first.map(|(matches, lossy)| (matches, lossy || found.encoding == Encoding::Lossy));
     };
     let mut search = Stream {
@@ -190,13 +213,14 @@ fn search_decoded(
     let mut left = u64::MAX;
     read_chunk(&mut reader, buffer, &mut left, CHUNK.max(BINARY_SNIFF)).ok()?;
     search.run(buffer, &mut reader, left, true, cancel)?;
-    // 自动识别出的旧式编码有无法解码的字节时，打开后按有损 UTF-8 显示，与第一遍相同。
-    match first {
-        Some((matches, _)) if reader.damaged() && matches!(found.encoding, Encoding::Legacy(_)) => {
-            Some((matches, true))
+    // 命中上限不能代替编码校验。损坏的旧编码文件打开后按有损 UTF-8 显示，与第一遍相同。
+    if matches!(found.encoding, Encoding::Legacy(_)) {
+        reader.validate_remaining().ok()?;
+        if reader.damaged() {
+            return first.map(|(matches, _)| (matches, true));
         }
-        _ => Some((search.matches, search.lossy || reader.damaged())),
     }
+    Some((search.matches, search.lossy || reader.damaged()))
 }
 
 /// 按块读取并搜索一个文件的状态。
@@ -440,12 +464,6 @@ fn count_breaks(bytes: &[u8]) -> usize {
     memchr2_iter(b'\n', b'\r', bytes)
         .filter(|&i| !(bytes[i] == b'\n' && i > 0 && bytes[i - 1] == b'\r'))
         .count()
-}
-
-/// 是否是 Java 的 `.properties` 文件：其中的 `\uXXXX` 转义打开后显示为字符。
-fn is_properties(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("properties"))
 }
 
 #[cfg(test)]

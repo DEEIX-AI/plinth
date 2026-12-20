@@ -87,6 +87,9 @@ impl App {
         let stop_terminal = terminal_module && new.terminal_enabled == Some(false);
         let experimental_extensions_changed =
             old.experimental_extensions != new.experimental_extensions;
+        if language || (experimental_extensions_changed && !self.extensions_enabled()) {
+            self.advance_language_choice();
+        }
 
         if fonts || language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。

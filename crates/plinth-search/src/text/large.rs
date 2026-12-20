@@ -1,14 +1,56 @@
 //! 大文件与普通文件使用相同的编码判断，分块校验和解码。
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Read};
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::{Seek, Write};
 
 use plinth_backend::fs::Handle;
 
 use super::{
-    DETECT_SAMPLE, Encoding, UTF8_BOM, Utf8Counts, codec_and_bom, guess_legacy, region,
-    unicode_encoding,
+    DETECT_SAMPLE, Encoding, Utf8Counts, codec_and_bom, guess_legacy, region, unicode_encoding,
 };
+
+/// 桌面端大文件在 UTF-8 校验失败后只尝试 GBK / GB18030。跳过开头的 ASCII，
+/// 从第一个非 ASCII 字节取样。调用方仍须确认整个文件能无损解码。
+///
+/// # Errors
+///
+/// 读取失败或 `check` 取消时返回错误。
+pub fn detect_large_gb18030(
+    opened: &mut plinth_backend::fs::Opened,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<Option<&'static encoding_rs::Encoding>> {
+    let mut read = opened.reader()?;
+    let mut chunk = vec![0; DETECT_SAMPLE];
+    let mut sample = Vec::with_capacity(DETECT_SAMPLE);
+    let mut eof = false;
+    while sample.len() < DETECT_SAMPLE {
+        check()?;
+        let n = read.read(&mut chunk)?;
+        if n == 0 {
+            eof = true;
+            break;
+        }
+        let mut text = &chunk[..n];
+        if sample.is_empty() {
+            let Some(at) = text.iter().position(|b| !b.is_ascii()) else {
+                continue;
+            };
+            text = &text[at..];
+        }
+        sample.extend_from_slice(&text[..(DETECT_SAMPLE - sample.len()).min(text.len())]);
+    }
+    // 样本截断的 UTF-8 字符不能作为旧编码的证据。
+    let mut counts = Utf8Counts::default();
+    counts.feed(&sample, eof);
+    if sample.starts_with(&super::UTF8_BOM) || counts.mostly() {
+        return Ok(None);
+    }
+    let codec = guess_legacy(&sample, eof, None);
+    Ok((codec == encoding_rs::GB18030).then_some(codec))
+}
 
 /// 识别出的大文件编码，以及读取时是否需要解码。
 pub struct FileEncoding {
@@ -110,6 +152,14 @@ impl Decoding<'_> {
         self.damaged
     }
 
+    /// 匹配提前结束时，仍须确认剩余字节能无损解码。损坏或取消后不再读取。
+    pub(crate) fn validate_remaining(&mut self) -> io::Result<()> {
+        while !self.done && !self.damaged {
+            self.fill()?;
+        }
+        Ok(())
+    }
+
     /// 读入并解码下一块。
     fn fill(&mut self) -> io::Result<()> {
         let n = read_block(self.file, self.size, self.at, &mut self.input, self.check)?;
@@ -144,6 +194,7 @@ impl Read for Decoding<'_> {
 }
 
 /// 解码结果。原文件可直接按 UTF-8（包括有损 UTF-8）读取时无需副本。
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DecodedFile {
     /// 用于显示及写回的编码；损坏的输入记为只读。
     pub encoding: Encoding,
@@ -158,6 +209,7 @@ pub struct DecodedFile {
 /// # Errors
 ///
 /// 同 [`file_encoding`]；副本无法创建或写入时也返回错误。
+#[cfg(not(target_arch = "wasm32"))]
 pub fn decode_file(
     file: &Handle,
     size: u64,
@@ -174,7 +226,7 @@ pub fn decode_file(
     };
     let guessed = chosen.is_none() && matches!(found.encoding, Encoding::Legacy(_));
     let mut copy = plinth_backend::local::scratch_file()?;
-    copy.write_all(&UTF8_BOM)?;
+    copy.write_all(&super::UTF8_BOM)?;
     let mut block = vec![0; DETECT_SAMPLE];
     loop {
         let n = reader.read(&mut block)?;

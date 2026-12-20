@@ -4,8 +4,9 @@
 use super::*;
 use crate::app::Hover;
 use crate::app::animation::LinkTooltip;
-use crate::app::workspace::note_links::{Wiki, WikiResult, wiki_target};
-use plinth_preview::note_links::WIKI_TARGET;
+use plinth_preview::links::WikiResult;
+pub(super) use plinth_preview::links::local_target;
+use plinth_preview::note_links::{WIKI_TARGET, Wiki, wiki_target};
 
 /// 正文链接无法打开的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,7 @@ impl App {
                     .then_some(Broken::Heading)
             }
             None => match wiki {
-                Some(Wiki::Note(name, _)) => match self.wiki_note(name) {
+                Some(Wiki::Note(name, _)) => match self.wiki_note(name, false) {
                     Some(WikiResult::Missing) => Some(Broken::File),
                     Some(WikiResult::Ambiguous(_)) => Some(Broken::Ambiguous),
                     _ => None,
@@ -330,36 +331,33 @@ impl App {
         }
     }
 
-    fn embed_target(&self, name: &str) -> Option<WikiResult<'_>> {
-        let path = self.editor.active()?.path.as_deref()?;
-        Some(
-            self.note_links
-                .index
-                .as_ref()?
-                .resolve_embed(self.editor.root()?, path, name),
-        )
-    }
-
     pub(super) fn note_embed(&self, name: &str) -> plinth_typeset::NoteEmbed {
         use plinth_typeset::NoteEmbed;
-        match self.embed_target(name) {
-            Some(WikiResult::Found(path)) => NoteEmbed::Found(
-                path.strip_prefix(self.editor.root().unwrap_or(Path::new("")))
-                    .unwrap_or(path)
-                    .to_path_buf(),
-            ),
+        let Some(root) = self.active_folder() else {
+            return NoteEmbed::Missing;
+        };
+        match self.wiki_note(name, true) {
+            Some(WikiResult::Found(path)) => {
+                NoteEmbed::Found(path.strip_prefix(root).unwrap_or(path).to_path_buf())
+            }
             Some(WikiResult::Missing) => NoteEmbed::Missing,
             Some(WikiResult::Ambiguous(_)) => NoteEmbed::Ambiguous,
-            None if self.editor.root().is_some() => NoteEmbed::Pending,
-            None => NoteEmbed::Missing,
+            None => NoteEmbed::Pending,
         }
     }
 
-    fn wiki_note(&self, name: &str) -> Option<WikiResult<'_>> {
+    fn wiki_note(&self, name: &str, embed: bool) -> Option<WikiResult<'_>> {
         let path = self.editor.active()?.path.as_deref()?;
-        let root = self.editor.root()?;
+        let root = self.active_folder()?;
+        if self.note_links.root.as_deref() != Some(root) {
+            return None;
+        }
         let index = self.note_links.index.as_ref()?;
-        Some(index.resolve_wiki(root, path, name))
+        Some(if embed {
+            index.resolve_embed(root, path, name)
+        } else {
+            index.resolve_wiki(root, path, name)
+        })
     }
 
     fn open_wiki(&mut self, target: &str, embed: bool) {
@@ -368,12 +366,7 @@ impl App {
             Wiki::Note(name, heading) => {
                 let anchor =
                     heading.map(|heading| format!("#{}", plinth_preview::markdown::slug(heading)));
-                let destination = if embed {
-                    self.embed_target(name)
-                } else {
-                    self.wiki_note(name)
-                };
-                match destination {
+                match self.wiki_note(name, embed) {
                     Some(WikiResult::Found(path)) => {
                         let path = path.to_path_buf();
                         self.open_markdown_file(&path, anchor.as_deref().unwrap_or_default());
@@ -383,7 +376,7 @@ impl App {
                         self.choose_wiki_note(&paths, anchor);
                     }
                     _ if embed => self.flash(t!("preview-markdown-link-file-not-found")),
-                    None if self.editor.root().is_some() && self.note_links.index.is_none() => {
+                    None if self.editor.root().is_some() => {
                         let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                         if let Some(root) = self.base_query_root(active_path) {
                             let direct = root.join(name);
@@ -472,53 +465,6 @@ impl App {
             .sync_after_programmatic_edit(editing, true, current);
         self.request_redraw();
     }
-}
-
-/// 返回文档 `doc` 中地址 `url` 指向的本地文件；网址、`mailto:` 等返回 `None`。
-///
-/// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`
-/// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
-/// 时会运行这些文件。
-pub(crate) fn local_target(doc: Option<&Path>, url: &str) -> Option<PathBuf> {
-    let (is_file_url, url) = match url
-        .get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
-        .map(|_| &url[7..])
-    {
-        Some(rest) => (true, &rest[rest.find('/')?..]),
-        None if url.is_empty()
-            || url.contains("://")
-            || plinth_preview::note_links::is_web(url)
-            || url.starts_with("mailto:")
-            || url.starts_with("data:") =>
-        {
-            return None;
-        }
-        None => (false, url),
-    };
-    let path = url.split(['#', '?']).next().unwrap_or_default();
-    if path.is_empty() {
-        return None;
-    }
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut path = percent_decode(path);
-    #[cfg(windows)]
-    if is_file_url
-        && matches!(
-            path.as_bytes(),
-            [b'/', drive, b':', b'/' | b'\\', ..] | [b'/', drive, b':'] if drive.is_ascii_alphabetic()
-        )
-    {
-        path.remove(0);
-    }
-    #[cfg(not(windows))]
-    let _ = is_file_url;
-    let path = Path::new(&path);
-    Some(if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        doc?.parent()?.join(path)
-    })
 }
 
 /// 还原网址里 `%xx` 形式的转义；不是合法 UTF-8 时原样返回。

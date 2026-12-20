@@ -73,6 +73,8 @@ pub(crate) mod kind {
     pub(crate) const WRITE: u8 = 11;
     /// 改名：载荷是原路径和新路径，应答为空。
     pub(crate) const RENAME: u8 = 12;
+    /// 与 RENAME 载荷相同，旧服务端不支持时让操作失败，禁止降级。
+    pub(crate) const RENAME_NO_REPLACE: u8 = 30;
     /// 复制文件：载荷是源路径和目标路径，应答是复制的字节数（`u64`）。
     pub(crate) const COPY: u8 = 13;
     /// 把符号链接复制为指向同一目标的链接：载荷是源路径和目标路径，应答为空。

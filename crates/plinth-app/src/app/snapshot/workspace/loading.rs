@@ -113,3 +113,39 @@ fn changes_on_disk_while_reading_are_picked_up() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn quick_search_waits_for_an_open_external_tab_before_jumping_to_a_line() {
+    use crate::app::workspace::picker::QuickHit;
+    let dir = sample_folder("quick-search-pending");
+    let root = dir.join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let current = root.join("current.txt");
+    let target = dir.join("归档/会议纪要.txt");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&current, numbered(4)).unwrap();
+    std::fs::write(&target, numbered(120)).unwrap();
+    let mut app = app_with(&root, false);
+    app.open_path(&current);
+    let load = open_unloaded(&mut app, &target);
+    let other = tab_of(&app, &current).unwrap();
+    app.activate_tab(other);
+    app.open_picker();
+    app.overlays.picker.input.set_text("归档/hyjy.txt:100:3");
+    app.picker_refresh();
+    assert_eq!(
+        app.overlays.picker.quick_hit(0),
+        Some(QuickHit::Open(load.0))
+    );
+    app.picker_accept();
+    assert!(app.editor.active().unwrap().is_pending());
+    assert_eq!(app.disk.loads.then.len(), 1);
+    app.activate_tab(other);
+    deliver(&mut app, load);
+    assert_eq!(app.editor.active().unwrap().selection.head, 0);
+    app.activate_tab(tab_of(&app, &target).unwrap());
+    app.run_when_loaded();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (99, 2));
+    assert!(app.disk.loads.then.is_empty());
+}

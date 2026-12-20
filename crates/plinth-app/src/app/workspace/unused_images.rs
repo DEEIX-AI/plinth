@@ -12,14 +12,7 @@ use plinth_preview::note_links::extract_raw_targets;
 use super::*;
 
 const IGNORED_DIRS: &[&str] = &["node_modules", "target"];
-const MARKDOWN_EXTS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn"];
 const MAX_PREVIEW_LIST: usize = 10;
-
-fn is_markdown_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| MARKDOWN_EXTS.iter().any(|m| ext.eq_ignore_ascii_case(m)))
-}
 
 fn canonical_or_lexical(path: &Path) -> PathBuf {
     plinth_config::files::canonicalize(path).unwrap_or_else(|_| normalize_lexical(path))
@@ -73,7 +66,7 @@ fn collect_dir(
                 collect_dir(&path, visited_dirs, md_files, images)?;
             }
         } else if metadata.is_file() {
-            if is_markdown_file(&path) {
+            if plinth_preview::markdown::is_markdown(&path) {
                 md_files.push(path);
             } else if !metadata.cloud_placeholder && plinth_editor::paste::is_markdown_image(&path)
             {
@@ -305,12 +298,20 @@ fn scan_unused_images(
     scope_canon: &Path,
     open_docs: &[NoteSnapshot],
     protected_dirs: &[PathBuf],
+    folders: &[PathBuf],
 ) -> std::io::Result<(Vec<PathBuf>, usize)> {
     // 插入图片的目录可能由多个工作区共用。只在能同时扫描笔记引用的范围内收集候选。
     let mut visited_dirs = HashSet::from([scope_canon.to_path_buf()]);
     let mut md_files = Vec::new();
     let mut images = Vec::new();
     collect_dir(scope_root, &mut visited_dirs, &mut md_files, &mut images)?;
+
+    // 其余已附加目录只提供引用，绝不扩大候选图片范围。
+    for folder in folders {
+        if visited_dirs.insert(plinth_config::files::canonicalize(folder)?) {
+            collect_dir(folder, &mut visited_dirs, &mut md_files, &mut Vec::new())?;
+        }
+    }
 
     let mut unique_images = Vec::new();
     let mut seen_imgs = HashSet::new();
@@ -365,11 +366,11 @@ fn scan_unused_images(
         }
     }
     for md in md_files {
-        let note = super::note_io::read_note_file(&md, super::note_io::MAX_NOTE_SCAN_BYTES)
-            .map_err(super::note_io::NoteReadError::into_io_error)?;
-        if note.is_lossy() {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
+        let note = super::note_io::read_complete_note(&md).map_err(|error| {
+            let mut report = super::scan::ScanReport::default();
+            report.record(&md, error);
+            io::Error::other(report.details())
+        })?;
         mark_note(md.parent().unwrap_or(scope_root), &note.text);
     }
 
@@ -436,6 +437,7 @@ impl ImageVersion {
 pub struct CleanupPlan {
     root: PathBuf,
     canonical_root: PathBuf,
+    folders: Vec<PathBuf>,
     images: BTreeMap<PathBuf, ImageVersion>,
     skipped_shared: usize,
 }
@@ -444,6 +446,7 @@ impl CleanupPlan {
     fn scan(
         root: PathBuf,
         notes: &[NoteSnapshot],
+        folders: Vec<PathBuf>,
         other_roots: &[PathBuf],
         global_image_folder: Option<&str>,
     ) -> io::Result<Self> {
@@ -451,7 +454,7 @@ impl CleanupPlan {
         let protected_dirs =
             resolve_shared_attachment_dirs(&canonical_root, other_roots, global_image_folder);
         let (unused, skipped_shared) =
-            scan_unused_images(&root, &canonical_root, notes, &protected_dirs)?;
+            scan_unused_images(&root, &canonical_root, notes, &protected_dirs, &folders)?;
         let images = unused
             .into_iter()
             .map(|path| ImageVersion::read(&path).map(|version| (path, version)))
@@ -459,6 +462,7 @@ impl CleanupPlan {
         Ok(Self {
             root,
             canonical_root,
+            folders,
             images,
             skipped_shared,
         })
@@ -475,15 +479,17 @@ pub struct ScanResult {
 
 impl App {
     fn cleanup_root(&self) -> Option<PathBuf> {
-        self.editor
-            .root()
+        self.active_folder()
             .or_else(|| self.editor.active()?.path.as_deref()?.parent())
             .map(Path::to_path_buf)
     }
 
     fn cleanup_notes(&self) -> impl Iterator<Item = NoteSnapshot> + '_ {
         self.editor.documents.iter().filter_map(|doc| {
-            if !doc.path.as_deref().is_some_and(is_markdown_file)
+            if !doc
+                .path
+                .as_deref()
+                .is_some_and(plinth_preview::markdown::is_markdown)
                 && doc.highlighter.language().id != "markdown"
             {
                 return None;
@@ -506,6 +512,14 @@ impl App {
     }
 
     /// 收集内存中已知的其他工作区根目录（不触发磁盘 I/O，交由后台线程只读解析）。
+    fn cleanup_folders(&self) -> Vec<PathBuf> {
+        self.editor
+            .workspace
+            .as_ref()
+            .map(|ws| ws.folders().map(Path::to_path_buf).collect())
+            .unwrap_or_default()
+    }
+
     fn known_other_workspace_roots(&self) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         let mut seen = HashSet::new();
@@ -534,6 +548,7 @@ impl App {
         CleanupPlan::scan(
             root,
             &self.cleanup_notes().collect::<Vec<_>>(),
+            self.cleanup_folders(),
             &other_roots,
             global_image_folder,
         )
@@ -567,8 +582,15 @@ impl App {
         let other_roots = self.known_other_workspace_roots();
         let global_image_folder = self.config.markdown_image_folder.clone();
         let notes: Vec<_> = self.cleanup_notes().collect();
+        let folders = self.cleanup_folders();
         let scan = move || ScanResult {
-            result: CleanupPlan::scan(root, &notes, &other_roots, global_image_folder.as_deref()),
+            result: CleanupPlan::scan(
+                root,
+                &notes,
+                folders,
+                &other_roots,
+                global_image_folder.as_deref(),
+            ),
             notes: notes.into_iter().map(|doc| doc.key).collect(),
             confirmed,
         };
@@ -584,14 +606,17 @@ impl App {
 
     pub(in crate::app) fn finish_image_scan(&mut self, scan: ScanResult) {
         self.tasks.scanning_images = false;
-        let Ok(plan) = scan.result else {
-            self.notify(
-                NoticeKind::Warning,
-                t!("workspace-unused-images-incomplete"),
-            );
-            return;
+        let plan = match scan.result {
+            Ok(plan) => plan,
+            Err(error) => {
+                let title = t!("workspace-unused-images-incomplete");
+                let message = format!("{title}\n{error}");
+                self.notify(NoticeKind::Warning, message);
+                return;
+            }
         };
         if self.cleanup_root().as_ref() != Some(&plan.root)
+            || self.cleanup_folders() != plan.folders
             || self.cleanup_notes().map(|d| d.key).ne(scan.notes)
             || scan.confirmed.as_deref().is_some_and(|old| old != &plan)
         {
@@ -600,7 +625,7 @@ impl App {
         }
         if let Some(confirmed) = scan.confirmed {
             let paths: Vec<_> = plan.images.into_keys().collect();
-            self.delete_entries_checked(&paths, false, move |path| {
+            self.trash_checked_images(paths, move |path| {
                 let actual = plinth_backend::fs::symlink_metadata(path)?;
                 if !plinth_config::files::canonicalize(path)?.starts_with(&confirmed.canonical_root)
                     || confirmed

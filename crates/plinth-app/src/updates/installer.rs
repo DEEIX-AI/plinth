@@ -1,4 +1,4 @@
-//! Windows：按安装包留下的标记区分 NSIS、MSI，便携版不检查更新。
+//! Windows：按安装包留下的标记区分 NSIS、MSI，便携版只提示更新。
 //!
 //! 更新包通过签名核对后交给独立的 PowerShell 进程；它等应用退出后运行相应的静默安装命令，
 //! 要求过重新启动时再启动新版本。MSI 的计算机级安装在需要时请求提升权限。
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ed25519_dalek::VerifyingKey;
 
-use super::{Item, Prepared, download, verify};
+use super::{Item, PackageError, Prepared, UpdateState, download_verified};
 
 /// appcast 中本平台更新包的系统名称。
 pub const OS: &str = "windows";
@@ -81,24 +81,27 @@ pub fn locate() -> Option<PathBuf> {
 ///
 /// # Errors
 /// 安装类型不明、无法创建私有目录、下载或签名核对失败时返回原因。
-pub fn prepare_cancellable(
+pub(super) fn prepare(
     item: &Item,
     exe: &Path,
     key: &VerifyingKey,
-    progress: &dyn Fn(u8),
+    progress: &dyn Fn(UpdateState),
     should_commit: &dyn Fn() -> bool,
-) -> Result<Prepared, String> {
+) -> Result<Prepared, PackageError> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let kind = kind_at(exe).ok_or("无法识别安装类型")?;
+    let kind = kind_at(exe).ok_or(PackageError::Installation)?;
     let root = plinth_config::files::cache_dir()
         .or_else(plinth_config::files::state_dir)
         .map(|base| base.join("updates"))
-        .ok_or("无法确定私有更新目录")?;
-    plinth_config::files::ensure_private_dir(&root)
-        .map_err(|e| format!("无法写入「{}」：{e}", root.display()))?;
+        .ok_or(PackageError::Storage)?;
+    plinth_config::files::ensure_private_dir(&root).map_err(|_| PackageError::Storage)?;
+    // 通道切换后，旧下载可能仍在收尾。各自清理自己的目录，避免误删本进程的新任务。
+    let own_prefix = format!("run-{}-", std::process::id());
     if let Ok(entries) = std::fs::read_dir(&root) {
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with("run-") {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("run-") && !name.starts_with(&own_prefix) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -108,27 +111,19 @@ pub fn prepare_cancellable(
     prepare_in(&dir, item, key, kind, progress, should_commit)
 }
 
-/// [`prepare_cancellable`]，显式指定输出目录和安装类型，供隔离测试使用。
+/// [`prepare`]，显式指定输出目录和安装类型，供隔离测试使用。
 fn prepare_in(
     dir: &Path,
     item: &Item,
     key: &VerifyingKey,
     kind: Kind,
-    progress: &dyn Fn(u8),
+    progress: &dyn Fn(UpdateState),
     should_commit: &dyn Fn() -> bool,
-) -> Result<Prepared, String> {
+) -> Result<Prepared, PackageError> {
     let _ = std::fs::remove_dir_all(dir);
-    plinth_config::files::ensure_private_dir(dir)
-        .map_err(|e| format!("无法写入「{}」：{e}", dir.display()))?;
+    plinth_config::files::ensure_private_dir(dir).map_err(|_| PackageError::Storage)?;
     let setup = dir.join(format!("plinth-setup.{}", kind.extension()));
-    let result = download(&item.url, &setup, item.length, progress, should_commit).and_then(|()| {
-        let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
-        verify(item, &bytes, key)?;
-        if !should_commit() {
-            return Err("更新通道已切换".to_owned());
-        }
-        Ok(plinth_config::sha256_hex(&bytes))
-    });
+    let result = download_verified(item, &setup, key, progress, should_commit);
     match result {
         Ok(sha256) => Ok(Prepared {
             path: setup,

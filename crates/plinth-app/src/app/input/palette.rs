@@ -1,7 +1,7 @@
 //! 命令面板（`⇧⌘P`）。
 //!
-//! 命令面板与快速打开共用同一张卡片：输入框以 `>` 开头时列出命令，否则列出文件。
-//! 命令列表和快捷键都来自键位表。本模块同时提供命令、符号两种列表共用的模糊匹配函数
+//! 命令面板与快速打开共用同一张卡片：输入框以 `>` 开头时列出命令，否则进入快速搜索。
+//! 命令列表和快捷键都来自键位表。本模块同时提供符号等专用列表使用的匹配函数
 //! [`needle`] 和 [`rate`]。
 
 use super::*;
@@ -21,26 +21,29 @@ pub fn palette() -> &'static [Action] {
     })
 }
 
+pub(in crate::app) fn action_rank(
+    query: &mut plinth_editor::QuickQuery,
+    action: Action,
+) -> Option<plinth_editor::MatchRank> {
+    [action.title(), action.english()]
+        .into_iter()
+        .filter_map(|name| query.score(name))
+        .min()
+}
+
 /// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
 ///
-/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好。匹配不区分大小写，
-/// 忽略空白字符。`query` 为空时按原顺序返回全部命令。
+/// 匹配本地化标题和英文名，沿用快速搜索的拼音、分词和容错规则。`query` 为空时按原顺序返回全部命令。
 pub fn search_palette(query: &str) -> Vec<usize> {
-    let needle = needle(query);
-    if needle.is_empty() {
+    if query.trim().is_empty() {
         return (0..palette().len()).collect();
     }
 
-    let mut scored: Vec<(u32, usize)> = palette()
+    let mut matcher = plinth_editor::QuickQuery::new(query);
+    let mut scored: Vec<_> = palette()
         .iter()
         .enumerate()
-        .filter_map(|(i, action)| {
-            let best = [action.title(), action.english()]
-                .into_iter()
-                .filter_map(|text| super::pinyin::fuzzy_score_with_pinyin(&needle, text))
-                .min()?;
-            Some((best, i))
-        })
+        .filter_map(|(i, &action)| action_rank(&mut matcher, action).map(|rank| (rank, i)))
         .collect();
     scored.sort();
     scored.into_iter().map(|(_, i)| i).collect()
@@ -116,10 +119,12 @@ pub(in crate::app) fn matched(needle: &[char], text: &str) -> Vec<usize> {
 impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
-        matched(
-            &needle(self.overlays.picker.input.text().trim_start_matches('>')),
-            text,
-        )
+        let mut query = plinth_editor::QuickQuery::new(
+            self.overlays.picker.input.text().trim_start_matches('>'),
+        );
+        query
+            .score(text)
+            .map_or_else(Vec::new, |_| query.positions().to_vec())
     }
 
     /// 打开命令面板（`⇧⌘P`）。
@@ -182,7 +187,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         if self.extensions_enabled() {
             let base = palette().len();
-            let q = needle(&query);
+            let mut matcher = plinth_editor::QuickQuery::new(&query);
             let mut extra = self
                 .extensions
                 .items
@@ -194,13 +199,15 @@ impl App {
                     {
                         return None;
                     }
-                    let score = if q.is_empty() {
-                        0
+                    let score = if query.trim().is_empty() {
+                        None
                     } else {
-                        [entry.title.as_str(), entry.id.as_str(), entry.key.as_str()]
-                            .into_iter()
-                            .filter_map(|s| super::pinyin::fuzzy_score_with_pinyin(&q, s))
-                            .min()?
+                        Some(
+                            [entry.title.as_str(), entry.id.as_str(), entry.key.as_str()]
+                                .into_iter()
+                                .filter_map(|s| matcher.score(s))
+                                .min()?,
+                        )
                     };
                     Some((score, base + i))
                 })
@@ -209,6 +216,15 @@ impl App {
             hits.extend(extra.into_iter().map(|(_, i)| i));
         }
         self.overlays.picker.hits = hits;
+    }
+
+    pub(in crate::app) fn execute_palette_action(&mut self, action: Action) {
+        self.close_picker();
+        self.history.commands.retain(|&a| a != action);
+        self.history.commands.insert(0, action);
+        self.history.commands.truncate(5);
+        self.run_action(action);
+        self.request_redraw();
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）；危险操作需二次回车确认。
@@ -225,13 +241,7 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            self.overlays.picker.armed_confirm = None;
-            self.close_picker();
-            self.history.commands.retain(|&a| a != action);
-            self.history.commands.insert(0, action);
-            self.history.commands.truncate(5);
-            self.run_action(action);
-            self.request_redraw();
+            self.execute_palette_action(action);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]

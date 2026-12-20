@@ -141,15 +141,6 @@ impl Worker<'_> {
                 } => {
                     let path = crate::workspace::listing::checked_path(root, &at.target, &path)
                         .ok_or(io::ErrorKind::InvalidData)?;
-                    let matches = matches
-                        .into_iter()
-                        .map(|m| LineMatch {
-                            line: m.line,
-                            cols: m.cols,
-                            preview: m.preview,
-                            highlight: m.highlight,
-                        })
-                        .collect();
                     FileResult {
                         relative: crate::workspace::tree::labelled_path(
                             &walk.root,

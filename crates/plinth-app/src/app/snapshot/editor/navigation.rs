@@ -127,7 +127,7 @@ fn command_palette_runs_commands_and_remembers_them() {
         .overlays
         .picker
         .index
-        .file(app.overlays.picker.hits[0])
+        .file(app.overlays.picker.quick_file(0).unwrap())
         .unwrap()
         .path
         .to_owned();

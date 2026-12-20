@@ -684,6 +684,22 @@ impl Setting {
         }
     }
 
+    /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
+    pub(crate) fn search_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::LineHeight => &["行距", "line spacing", "line height"],
+            Self::BodyFont => &["正文字体", "body font"],
+            Self::MarkdownFontSize => &["字体大小", "font size"],
+            Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
+            Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
+            Self::WordWrap => &["自动换行", "word wrap"],
+            Self::Theme => &["主题", "背景颜色", "theme"],
+            Self::KeySearch => &["快捷键", "keyboard shortcuts"],
+            _ => &[],
+        }
+    }
+
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
     pub fn found(query: &str, modules: Modules) -> Vec<Setting> {

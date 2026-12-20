@@ -268,7 +268,7 @@ pub(super) fn install(
             }
             remove(root, pkg)?;
         }
-        fs::rename(&stage, &dest)?;
+        plinth_backend::fs::rename_no_replace(&stage, &dest)?;
         load(root, pkg).inspect_err(|_| {
             let _ = remove(root, pkg);
         })

@@ -273,10 +273,10 @@ pub(crate) fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
     let from = normalize_path(from);
     let to = normalize_path(to);
-    if from == to {
+    if replace && from == to {
         return Ok(());
     }
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
@@ -287,6 +287,9 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     else {
         return Err(io::Error::from(io::ErrorKind::NotFound));
     };
+    if !replace && guard.entries.contains_key(&to) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
     if src_is_dir && to.starts_with(&from) {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }

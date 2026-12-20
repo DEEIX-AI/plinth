@@ -17,6 +17,7 @@ pub mod export;
 pub mod image;
 pub mod import;
 pub mod json;
+pub mod links;
 pub use plinth_markdown as markdown;
 pub use plinth_markdown::base;
 pub use plinth_markdown::note_links;

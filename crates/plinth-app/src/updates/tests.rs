@@ -4,6 +4,7 @@
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::*;
+use plinth_update::signed_part;
 
 /// 测试用的签名密钥。
 fn signing_key() -> SigningKey {
@@ -49,15 +50,6 @@ pub(super) fn file_url(path: &Path) -> String {
     }
 }
 
-/// 有没有 `curl`：下载类的测试要用它，没有时跳过这些测试。
-#[cfg(windows)]
-pub(super) fn has_curl() -> bool {
-    crate::web::command("curl")
-        .arg("--version")
-        .output()
-        .is_ok()
-}
-
 /// 整个 appcast。
 fn appcast(items: &[String]) -> String {
     format!(
@@ -74,6 +66,23 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
         "{feed}<!-- sparkle-signatures:\nedSignature: {signature}\nlength: {}\n-->\n",
         feed.len()
     )
+}
+
+#[test]
+fn installed_channel_templates_resolve_separate_stable_feeds() {
+    let feeds =
+        parse_feeds("stable=https://example.org/current-{feed} beta=https://example.org/beta");
+    assert_eq!(
+        feeds.stable,
+        [format!("https://example.org/current-{FEED_FILE}")]
+    );
+    assert_eq!(
+        feeds.beta,
+        [format!("https://example.org/beta/{FEED_FILE}")]
+    );
+    let legacy = parse_feeds("stable=https://example.org/");
+    assert_eq!(legacy.stable, [format!("https://example.org/{FEED_FILE}")]);
+    assert!(legacy.beta.is_empty());
 }
 
 #[test]
@@ -162,9 +171,8 @@ fn msi_channel_switch_cannot_reinstall_the_shared_winc_family() {
 fn a_verified_download_replaces_the_appimage() {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = std::env::temp_dir().join(format!("plinth-update-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let appimage = dir.join("plinth.AppImage");
     std::fs::write(&appimage, b"old version").unwrap();
     std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -177,10 +185,9 @@ fn a_verified_download_replaces_the_appimage() {
         url: file_url(&new),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
-        manual_only: false,
     };
     let leftovers = || {
-        std::fs::read_dir(&dir)
+        std::fs::read_dir(dir)
             .unwrap()
             .filter(|e| {
                 e.as_ref()
@@ -199,26 +206,48 @@ fn a_verified_download_replaces_the_appimage() {
 
     // 别的密钥签的、长度不对的：报错，原文件不动。
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    let error = appimage::prepare(&item, &appimage, &other, &|_| {}).unwrap_err();
-    assert!(error.contains("签名"), "{error}");
+    let error = appimage::prepare(&item, &appimage, &other, &|_| {}, &|| true).unwrap_err();
+    assert_eq!(error, PackageError::Signature);
     let long = Item {
         length: 999,
         ..item.clone()
     };
-    assert!(appimage::prepare(&long, &appimage, &key.verifying_key(), &|_| {}).is_err());
+    let error =
+        appimage::prepare(&long, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap_err();
+    assert_eq!(error, PackageError::Size);
     let missing = Item {
         url: file_url(&dir.join("missing")),
         ..item.clone()
     };
-    assert!(appimage::prepare(&missing, &appimage, &key.verifying_key(), &|_| {}).is_err());
+    assert!(
+        appimage::prepare(&missing, &appimage, &key.verifying_key(), &|_| {}, &|| true).is_err()
+    );
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
     assert_eq!(leftovers(), 0);
 
     // 下载期间报告的百分比不超过 100，也不倒退。
     let reported = std::cell::RefCell::new(Vec::new());
-    let progress = |percent: u8| reported.borrow_mut().push(percent);
-    let program = appimage::prepare(&item, &appimage, &key.verifying_key(), &progress).unwrap();
-    let reported = reported.into_inner();
+    let progress = |state| reported.borrow_mut().push(state);
+    let program =
+        appimage::prepare(&item, &appimage, &key.verifying_key(), &progress, &|| true).unwrap();
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+    assert_eq!(
+        std::fs::read(program.staged.as_ref().unwrap()).unwrap(),
+        bytes
+    );
+    appimage::commit(&program).unwrap();
+    let mut states = reported.into_inner();
+    assert_eq!(
+        states.pop(),
+        Some(UpdateState::Verifying(item.version.clone()))
+    );
+    let reported: Vec<_> = states
+        .into_iter()
+        .map(|state| match state {
+            UpdateState::Downloading(_, percent) => percent,
+            other => panic!("unexpected state before verification: {other:?}"),
+        })
+        .collect();
     assert!(reported.windows(2).all(|w| w[0] <= w[1]), "{reported:?}");
     assert!(reported.iter().all(|&p| p <= 100), "{reported:?}");
     assert_eq!(program.path, appimage);
@@ -228,7 +257,6 @@ fn a_verified_download_replaces_the_appimage() {
     let mode = std::fs::metadata(&appimage).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     assert_eq!(leftovers(), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// appcast 的签名：签的是注释之前的内容；改动内容、换了密钥、没有签名都不认。
@@ -261,21 +289,48 @@ fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
     assert!(!offer_update("0.0.8", "0.0.8", Stable));
     assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
     assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
+    assert!(!offer_update("0.1.0-beta.7", "0.1.0-beta.4", Stable));
+    for from in [
+        "0.0.1",
+        "0.0.8",
+        "0.0.11",
+        "0.1.0-beta.2",
+        "0.1.0-beta.3",
+        "0.1.0-beta.7",
+    ] {
+        assert!(offer_update("0.1.0", from, Stable));
+    }
+    assert!(!offer_update("0.1.0", "0.1.0", Stable));
+    assert!(offer_update("0.1.1", "0.1.0", Stable));
     assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
 }
 
 #[test]
 fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
-    let make = |version: &str, manual_only| Item {
-        version: version.into(),
-        url: "https://example.com/pkg".into(),
-        length: 1,
-        signature: [0; 64],
-        manual_only,
+    let make = |version: &str| {
+        AvailableUpdate::Package(Item {
+            version: version.into(),
+            url: "https://example.com/pkg".into(),
+            length: 1,
+            signature: [0; 64],
+        })
     };
-    let beta = make("0.1.0-beta.7", false);
-    let stable = make("0.1.0", false);
-    let legacy = make("0.0.11", true);
+    let manual = || Ok(Some(AvailableUpdate::ManualRollback("0.0.11".into())));
+    let primary = || Ok(Some(make("0.1.0")));
+    for results in [[manual(), primary()], [primary(), manual()]] {
+        assert!(matches!(
+            prefer_installable(results),
+            Ok(Some(AvailableUpdate::Package(_)))
+        ));
+    }
+    assert!(matches!(
+        prefer_installable([manual(), Err(Failure::Invalid)]),
+        Ok(Some(AvailableUpdate::ManualRollback(_)))
+    ));
+    assert!(matches!(prefer_installable([manual(), Ok(None)]), Ok(None)));
+    let beta = make("0.1.0-beta.7");
+    let stable = make("0.1.0");
+    let legacy = AvailableUpdate::ManualRollback("0.0.11".into());
 
     assert_eq!(
         effective_delivery(Delivery::Install, Some(&legacy)),
@@ -307,9 +362,8 @@ fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
 #[cfg(unix)]
 #[test]
 fn staged_appimage_waits_for_commit_and_discards_cleanly() {
-    let dir = std::env::temp_dir().join(format!("plinth-update-staged-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let appimage = dir.join("plinth.AppImage");
     std::fs::write(&appimage, b"old version").unwrap();
     let new = dir.join("served.bin");
@@ -321,10 +375,9 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
         url: file_url(&new),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
-        manual_only: false,
     };
     let leftovers = || {
-        std::fs::read_dir(&dir)
+        std::fs::read_dir(dir)
             .unwrap()
             .filter(|e| {
                 e.as_ref()
@@ -338,8 +391,7 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
 
     // 1. Staged prepare leaves original AppImage untouched until commit().
     let prepared =
-        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
-            .unwrap();
+        appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
     assert!(prepared.staged.is_some());
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
     assert_eq!(leftovers(), 1);
@@ -349,29 +401,181 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
 
     // 2. Tampering with the staged file before commit() aborts cleanly.
     let tampered =
-        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
-            .unwrap();
+        appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
     let staged_path = tampered.staged.clone().unwrap();
     std::fs::write(&staged_path, b"corrupted").unwrap();
-    assert!(appimage::commit(&tampered).is_err());
+    assert_eq!(
+        appimage::commit(&tampered),
+        Err("更新包校验不匹配".to_owned())
+    );
     assert_eq!(leftovers(), 0);
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
 
     // 3. Cancellation flag aborts without leaving staged files.
-    assert!(
-        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| false)
-            .is_err()
-    );
+    assert!(appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| false).is_err());
     assert_eq!(leftovers(), 0);
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
 
     // 4. Untampered staged file commits atomically.
     let ready =
-        appimage::prepare_cancellable(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true)
-            .unwrap();
+        appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
     appimage::commit(&ready).unwrap();
     assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
     assert_eq!(leftovers(), 0);
+}
 
-    let _ = std::fs::remove_dir_all(&dir);
+#[test]
+fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("appcast.xml");
+    let key = signing_key().verifying_key();
+    let feed = appcast(&[item_xml(
+        "1.0.0",
+        std::env::consts::ARCH,
+        "https://example.org/app",
+        1,
+        &encode_base64(&[1; 64]),
+    )]);
+    std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
+    let result = race(
+        &[file_url(&path)],
+        &key,
+        plinth_config::UpdateChannel::Stable,
+    );
+    assert!(
+        matches!(result, Err(Failure::UpdateSignature)),
+        "the signature failure lost its reason"
+    );
+}
+
+#[test]
+fn update_check_does_not_report_latest_for_broken_package_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("appcast.xml");
+    let key = signing_key();
+    let feed = appcast(&[item_xml(
+        "1.0.0",
+        std::env::consts::ARCH,
+        "https://example.org/app",
+        1,
+        "bad-signature",
+    )]);
+    std::fs::write(&path, sign_feed(&feed, &key)).unwrap();
+    assert!(matches!(
+        race(
+            &[file_url(&path)],
+            &key.verifying_key(),
+            plinth_config::UpdateChannel::Stable
+        ),
+        Err(Failure::Invalid)
+    ));
+}
+
+#[test]
+fn update_check_mirror_failures_preserve_signature_reason_without_masking_success() {
+    let wrong = || Err(Failure::UpdateSignature);
+    let offline = || Err(Failure::Network);
+    for results in [[wrong(), offline()], [offline(), wrong()]] {
+        assert!(matches!(
+            prefer_installable(results),
+            Err(Failure::UpdateSignature)
+        ));
+    }
+    assert!(matches!(prefer_installable([wrong(), Ok(None)]), Ok(None)));
+}
+
+#[test]
+fn update_check_manual_request_joins_background_work_but_not_an_install() {
+    let mut app = crate::plinth::Plinth::new(None, None);
+    let id = app.add_detached(crate::app::App::new(
+        plinth_editor::Editor::default(),
+        None,
+        crate::bench::Bench::off(),
+        plinth_config::Config::default(),
+    ));
+    let mut work = Work::default();
+    assert!(work.begin_check(None));
+    assert!(!work.begin_check(Some(id)));
+    assert!(!work.begin_check(None));
+    assert!(matches!(work.activity, Activity::Checking(Some(owner)) if owner == id));
+    work.activity = Activity::Preparing;
+    assert!(!work.begin_check(Some(id)));
+    assert!(matches!(work.activity, Activity::Preparing));
+}
+
+#[test]
+fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_work() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
+    let mut work = Work {
+        channel: Some(Beta),
+        activity: Activity::Preparing,
+        ..Work::default()
+    };
+    let epoch = work.epoch;
+    let package = Prepared {
+        path: "test".into(),
+        staged: None,
+        sha256: String::new(),
+    };
+    assert!(work.switch_channel(Beta).is_none());
+    assert!(work.switch_channel(Stable).is_some());
+    assert!(work.switch_channel(Beta).is_some());
+    assert!(work.begin_check(None));
+
+    let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package.clone()), |_| {
+        panic!("stale restart")
+    });
+    assert_eq!(discarded, Some(package));
+    assert!(
+        work.finish_preparation(
+            epoch,
+            "0.1.0".into(),
+            Err(PackageError::Signature),
+            |_| panic!("stale failure")
+        )
+        .is_none()
+    );
+    assert!(work.ready.is_none());
+    assert!(matches!(work.activity, Activity::Checking(None)));
+}
+
+#[test]
+fn update_restart_requires_a_verified_package_from_this_channel() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
+    let mut work = Work {
+        channel: Some(Beta),
+        activity: Activity::Preparing,
+        ..Work::default()
+    };
+    let mut states = Vec::new();
+    let package = Prepared {
+        path: "test".into(),
+        staged: None,
+        sha256: String::new(),
+    };
+    work.finish_preparation(
+        work.epoch,
+        "0.1.0".into(),
+        Err(PackageError::Signature),
+        |state| states.push(state),
+    );
+    assert_eq!(
+        states,
+        [UpdateState::PrepareFailed(PackageError::Signature)]
+    );
+    assert!(work.ready.is_none());
+    assert!(matches!(work.activity, Activity::Idle));
+
+    work.activity = Activity::Preparing;
+    work.finish_preparation(work.epoch, "0.1.0".into(), Ok(package.clone()), |state| {
+        states.push(state)
+    });
+    assert_eq!(states.last(), Some(&UpdateState::Ready("0.1.0".into())));
+    assert_eq!(work.ready.as_ref(), Some(&package));
+    assert!(!work.begin_check(None));
+    assert_eq!(work.switch_channel(Stable).unwrap().ready, Some(package));
+    assert!(work.ready.is_none());
+    assert!(work.begin_check(None));
 }

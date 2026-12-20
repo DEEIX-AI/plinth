@@ -1,0 +1,22 @@
+{
+  "testdata/markdown/mermaid-all-diagrams.md": ["plinth-typeset"],
+  "testdata/markdown/mermaid-variants.md": ["plinth-typeset"],
+  "testdata/markdown/epidemic-modeling/index.md": ["plinth-markdown", "plinth-app", "xtask"],
+  "testdata/fonts/Inter-Regular.ttf": ["plinth-render", "plinth-theme", "plinth-app"],
+  "testdata/theme-reading.md": ["plinth-app"],
+  "crates/plinth-app/language-packs/ja-JP/ui/main.ftl": ["plinth-app", "plinth-i18n", "plinth-plugin"],
+  "crates/plinth-app/assets/icon.svg": ["plinth-app", "xtask"],
+  "crates/plinth-app/assets/plinth.ico": ["plinth-app", "xtask"],
+  "release/windows/installer.nsi": ["xtask"],
+  "release/windows/installer.wxs": ["xtask"],
+  "release/windows/icons/markdown.ico": ["xtask"],
+  "release/linux/plinth.desktop": ["xtask"],
+  "release/common/fixtures/appcasts/0.0.11.xml": ["plinth-app"],
+  "release/common/fixtures/appcasts/0.1.0-beta.3.xml": ["plinth-app"],
+  "release/common/fixtures/appcasts/0.1.0-beta.7.xml": ["plinth-app"],
+  "docs/public/example-zh/声学与波谱/示例.md": ["plinth-web"],
+  "docs/examples/plugins/transform/plugin.json": ["plinth-plugin", "plinth-app"],
+  "testdata/markdown/new document.md": [],
+  "testdata/markdown/mermaid-variants.md.bak": [],
+  "testdata/fonts/new.ttf": []
+}

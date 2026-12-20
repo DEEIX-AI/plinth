@@ -179,13 +179,13 @@ impl UpdateConfig {
         let stable: Vec<_> = self
             .channels
             .iter()
-            .filter(|(name, _)| !is_beta_channel_name(name))
+            .filter(|(name, _)| !plinth_update::is_beta_channel_name(name))
             .map(|(name, base)| (name, base))
             .collect();
         let beta: Vec<_> = self
             .channels
             .iter()
-            .filter(|(name, _)| is_beta_channel_name(name))
+            .filter(|(name, _)| plinth_update::is_beta_channel_name(name))
             .map(|(name, base)| (name, base))
             .collect();
         let primary_feeds: Vec<_> = if stable.is_empty() {
@@ -217,19 +217,12 @@ impl UpdateConfig {
     }
 }
 
-/// 通道名是否属于 Beta 预发布通道（`beta`、`beta-*` 或 `beta_*`，不区分大小写）。
-fn is_beta_channel_name(name: &str) -> bool {
-    name.get(..4)
-        .is_some_and(|p| p.eq_ignore_ascii_case("beta"))
-        && matches!(name.as_bytes().get(4), None | Some(b'-' | b'_'))
-}
-
 /// 返回通道 `base` 中 macOS 版架构 `arch` 的 appcast 地址。
 ///
 /// `arch` 取 `arm64` 或 `x86_64`。两种架构的安装包和 appcast 都分开：同一版本在一个 appcast
 /// 中有两项时，Sparkle 无法可靠地挑出本机架构的那一项，Apple 芯片的 Mac 可能装上 Intel 版。
 pub fn feed_url(base: &str, arch: &str) -> String {
-    format!("{base}/appcast-macos-{arch}.xml")
+    plinth_update::feed_url(base, &format!("appcast-macos-{arch}.xml"))
 }
 
 fn xml_escape(text: &str) -> String {

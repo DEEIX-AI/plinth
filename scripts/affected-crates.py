@@ -2,9 +2,12 @@
 """Compute cargo package flags for crates affected by a git diff."""
 
 import argparse
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +21,10 @@ def embedded_owners(path: str) -> set[str]:
     return {owner for owner, name in EMBEDDED_INPUTS if path == name or path.startswith(name + "/")}
 
 
+def direct_readers(members: list[tuple[str, str, set[str], bool]], path: str) -> set[str]:
+    return embedded_owners(path) | {name for name, prefix, _, _ in members if path.startswith(prefix)}
+
+
 IGNORED_FILES = {
     "LICENSE",
     "NOTICE",
@@ -28,34 +35,34 @@ IGNORED_PREFIXES = (".github/ISSUE_TEMPLATE/",)
 
 def load_members(root: Path) -> list[tuple[str, str, set[str], bool]]:
     """Return `(name, dir_prefix, internal_deps, has_lib)` for every workspace crate."""
-    dirs: list[Path] = []
-    crates_dir = root / "crates"
-    if crates_dir.is_dir():
-        for entry in sorted(crates_dir.iterdir()):
-            if (entry / "Cargo.toml").is_file():
-                dirs.append(Path("crates") / entry.name)
-    if (root / "xtask" / "Cargo.toml").is_file():
-        dirs.append(Path("xtask"))
+    # Match xtask's layer check, including optional and target-specific declarations.
+    cargo = os.environ.get("CARGO", "cargo")
+    metadata = json.loads(subprocess.check_output(
+        [cargo, "metadata", "--format-version=1", "--no-deps", "--offline", "--locked"],
+        cwd=root,
+    ))
+    ids = set(metadata["workspace_members"])
+    packages = {
+        Path(pkg["manifest_path"]).parent: pkg
+        for pkg in metadata["packages"] if pkg["id"] in ids
+    }
+    if len(packages) != len(ids):
+        raise RuntimeError("Missing workspace members in cargo metadata")
 
     members: list[tuple[str, str, set[str], bool]] = []
-    for rel_dir in dirs:
-        manifest = (root / rel_dir / "Cargo.toml").read_text(encoding="utf-8")
-        name: str | None = None
+    lib_kinds = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+    for directory, pkg in sorted(packages.items()):
+        rel_dir = directory.relative_to(metadata["workspace_root"])
+        prefix = rel_dir.as_posix() + "/" if rel_dir.parts else ""
         deps: set[str] = set()
-        for raw_line in manifest.splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
+        for dep in pkg["dependencies"]:
+            if dep["name"] == pkg["name"] or not dep.get("path"):
                 continue
-            if name is None and line.startswith("name = "):
-                name = line.split("=", 1)[1].strip().strip('"')
-                continue
-            key = line.replace(".", " ").replace("=", " ").split()[0]
-            if key.startswith("plinth-") and key != name:
-                deps.add(key)
-        if not name:
-            raise RuntimeError(f"Missing package name in {rel_dir}/Cargo.toml")
-        has_lib = (root / rel_dir / "src" / "lib.rs").is_file() or "[lib]" in manifest
-        members.append((name, rel_dir.as_posix() + "/", deps, has_lib))
+            target = packages.get(Path(dep["path"]))
+            if target and target["name"] == dep["name"]:
+                deps.add(dep["name"])
+        has_lib = any(lib_kinds.intersection(t["kind"]) for t in pkg["targets"])
+        members.append((pkg["name"], prefix, deps, has_lib))
     return members
 
 
@@ -80,18 +87,13 @@ def compute_test_args(
     if not code_files:
         return "--workspace"
 
+    names = {name for name, _, _, _ in members}
     chosen: set[str] = set()
     for path in code_files:
-        owners = embedded_owners(path)
-        chosen.update(owners)
-        matched = bool(owners)
-        for name, prefix, _, _ in members:
-            if path.startswith(prefix):
-                chosen.add(name)
-                matched = True
-                break
-        if not matched:
+        owners = direct_readers(members, path)
+        if not owners or not owners <= names:
             return "--workspace"
+        chosen.update(owners)
 
     # Expand transitive reverse dependencies so downstream crates are also tested.
     while True:
@@ -118,7 +120,29 @@ def git_changed_files(root: Path, base: str, head: str) -> list[str]:
     return [name for name in output.split("\0") if name]
 
 
+def test_workspace_dependencies() -> None:
+    fixture = ROOT / "xtask/tests/dependency-workspace.json"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for path, lines in json.loads(fixture.read_text(encoding="utf-8")).items():
+            file = root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("\n".join(lines), encoding="utf-8")
+        members = load_members(root)
+        assert members == [
+            ("plinth-markdown", "crates/md/", set(), True),
+            ("plinth-core", "crates/other/", set(), True),
+            ("plinth-theme", "crates/theme/", {"plinth-markdown"}, True),
+            ("widget", "tools/widget/", {"plinth-theme"}, True),
+            ("xtask", "xtask/", {"plinth-theme", "widget"}, False),
+        ], members
+        files = ["crates/md/src/lib.rs"]
+        assert compute_test_args(members, files) == "-p plinth-markdown -p plinth-theme -p widget -p xtask"
+        assert compute_test_args(members, files, doc_only=True) == "-p plinth-markdown -p plinth-theme -p widget"
+
+
 def run_self_test() -> None:
+    test_workspace_dependencies()
     members = load_members(ROOT)
 
     assert compute_test_args(members, ["crates/plinth/src/main.rs"]) == "-p plinth"
@@ -140,6 +164,22 @@ def run_self_test() -> None:
 
     for owner, path in EMBEDDED_INPUTS:
         assert owner in compute_test_args(members, [path]).split(), path
+    stale = [member for member in members if member[0] != "plinth-typeset"]
+    assert compute_test_args(stale, ["testdata/markdown/mermaid-variants.md"]) == "--workspace"
+    # Independent examples shared with xtask. An empty reader list means an unknown fixture.
+    cases = json.loads((ROOT / "xtask/tests/affected-inputs.json").read_text(encoding="utf-8"))
+    dirs = {name: prefix for name, prefix, _, _ in members}
+    for path, readers in cases.items():
+        assert direct_readers(members, path) == set(readers), path
+        for doc_only in (False, True):
+            expected = "--workspace"
+            if readers:
+                expected = compute_test_args(members, [dirs[name] for name in readers], doc_only)
+                assert expected != "--workspace", path
+            else:
+                mixed = [path, "crates/plinth/src/main.rs"]
+                assert compute_test_args(members, mixed, doc_only) == "--workspace", path
+            assert compute_test_args(members, [path], doc_only) == expected, path
     assert compute_test_args(members, ["Cargo.toml"]) == "--workspace"
     assert compute_test_args(members, [".github/workflows/ci.yml"]) == "--workspace"
     assert compute_test_args(members, ["crates/plinth/src/main.rs", "README.md"]) == "-p plinth"

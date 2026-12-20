@@ -1,39 +1,26 @@
-<!-- Open pull requests against `dev`. Use a `type: subject` or `type(scope): subject` title
-     in printable ASCII, for example `fix: keep the cursor column after undo`. -->
+<!-- Target `dev`. Use an English imperative title in printable ASCII, such as
+     `fix: preserve the cursor column after undo`. An issue link is optional.
+     Remove sections that do not apply. -->
 
-## Summary
+## Change
 
-<!-- What does this change, and why? Link the issue it resolves, for example "Closes #123":
-     a pull request without one becomes a draft. -->
+<!-- Describe what someone can do differently and why. Link related work if useful.
+     Include before and after screenshots for visible changes. -->
 
-Closes #
+## Failure and recovery
 
-## Change type
+<!-- Which originals, recovery copies or caches could change? Where do moved or deleted
+     items go? What survives a failed write, partial scan, concurrent edit or revoked
+     permission? How can someone tell what happened and recover? -->
 
-- [ ] Bug fix
-- [ ] Feature
-- [ ] Performance
-- [ ] Refactor
-- [ ] Documentation
-- [ ] Build / tooling
+## Regression coverage
+
+<!-- Name the test that fails on the previous implementation and what it asserts.
+     List related paths checked, such as GUI, CLI, shortcuts, drag and drop,
+     individual operations and batches. Explain any remaining gaps. -->
 
 ## Verification
 
-<!-- Check what you ran, and name the platforms you tested on. -->
-
-- [ ] `cargo fmt --all --check`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo xtask test --all`
-- [ ] Tested by hand on: <!-- macOS / Linux / Windows -->
-
-## Screenshots
-
-<!-- For visible changes, add before and after screenshots. Delete this section otherwise. -->
-
-## Checklist
-
-- [ ] The resolved issue was created/claimed before coding and is linked above (or this is an exempt maintenance/release-prep PR).
-- [ ] The change is small, focused on a single concern, and excludes unrelated refactoring or formatting.
-- [ ] Tests cover the fixed bug or the new behavior.
-- [ ] New interface text is added in both English and Simplified Chinese.
-- [ ] Startup time, memory use, and large files are not made slower (run `cargo xtask bench` when in doubt).
+<!-- List the commands and platforms you actually tested, with results. Separate skipped
+     and blocked checks. Mention bilingual UI text and performance checks when relevant.
+     See .github/CONTRIBUTING.md for local checks. -->

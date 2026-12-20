@@ -13,6 +13,8 @@ on:
         type: string
         default: ""
     outputs:
+      update-tracks:
+        value: ${{ jobs.resolve.outputs.update-tracks }}
       source-sha:
         value: ${{ jobs.resolve.outputs.source-sha }}
       release-tag:
@@ -28,6 +30,7 @@ jobs:
     name: Resolve source and version
     runs-on: ubuntu-24.04
     outputs:
+      update-tracks: ${{ steps.source.outputs.update-tracks }}
       source-sha: ${{ steps.source.outputs.sha }}
       release-tag: ${{ steps.source.outputs.release-tag }}
       create-tag: ${{ steps.source.outputs.create-tag }}
@@ -49,6 +52,7 @@ jobs:
           import { checkRelease } from './release/common/check-release.mjs';
           import { mainReleaseTag } from './release/common/main-release.mjs';
           import { currentReleaseSource } from './release/common/source.mjs';
+          import { updateTracks } from './release/common/update-compat.mjs';
           import { workspaceVersion } from './release/common/version.mjs';
           const { sha, releaseTag: tag } = currentReleaseSource();
           const version = workspaceVersion();
@@ -59,6 +63,7 @@ jobs:
           });
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
           if (newTag || tag) checkRelease();
+          appendFileSync(process.env.GITHUB_OUTPUT, `update-tracks=${JSON.stringify(updateTracks(version))}\n`);
           const channel = version.includes('-') ? 'beta' : 'stable';
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
@@ -67,14 +72,13 @@ jobs:
         if: steps.source.outputs.release-tag != ''
         env:
           PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
         run: |
           : "${PUBLIC_RELEASE_TOKEN:?Set the PUBLIC_RELEASE_TOKEN secret (Fine-grained PAT with Contents: Read and write on DEEIX-AI/plinth)}"
-          : "${PLINTH_UPDATE_PRIVATE_KEY:?Set the PLINTH_UPDATE_PRIVATE_KEY secret for update manifest signing}"
       - name: Check compatibility with installed update keys
         if: steps.source.outputs.release-tag != ''
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ contains(fromJSON(steps.source.outputs.update-tracks), 'current') && secrets.PLINTH_UPDATE_PRIVATE_KEY || '' }}
+          PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ contains(fromJSON(steps.source.outputs.update-tracks), 'legacy') && secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY || '' }}
         run: node release/common/update-compat.mjs
       - name: Check that the new version is unused
         if: steps.source.outputs.create-tag == 'true'

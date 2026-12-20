@@ -116,18 +116,15 @@ pub(crate) fn trash_into(trash: &Path, path: &Path, private: bool) -> io::Result
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        // 记录已存在但 `files/` 中没有同名内容时，该记录是其他程序遗留的；`files/` 中也可能
-        // 已有同名内容，因此改试下一个名字。
-        if fs::symlink_metadata(&target).is_ok() {
-            drop(file);
-            let _ = fs::remove_file(&record);
-            continue;
-        }
         let moved = file
             .write_all(contents.as_bytes())
-            .and_then(|()| fs::rename(path, &target));
+            .and_then(|()| plinth_backend::fs::rename_no_replace(path, &target));
         if let Err(e) = moved {
+            drop(file);
             let _ = fs::remove_file(&record);
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                continue;
+            }
             return Err(e);
         }
         return Ok(target);
