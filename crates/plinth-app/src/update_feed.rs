@@ -29,12 +29,14 @@ pub fn resolve_available_channel(
     }
 }
 
-/// Transitional legacy-key fallback is active only while running a `0.1.0-*` prerelease
-/// checking the `Stable` channel (auto-sunsets once `VERSION` reaches `0.1.0` or later).
+/// Only the shipped B builds had a read-only fallback to the A stable channel.
+/// In particular a C release candidate must reject A exactly like any other wrong key.
 pub fn allows_legacy_stable_feed(current_version: &str, channel: UpdateChannel) -> bool {
     channel == UpdateChannel::Stable
-        && current_version.starts_with("0.1.0-")
-        && UpdateChannel::for_version(current_version) == UpdateChannel::Beta
+        && matches!(
+            current_version,
+            "0.1.0-beta.4" | "0.1.0-beta.5" | "0.1.0-beta.6" | "0.1.0-beta.7"
+        )
 }
 
 /// A `LEGACY_PUBLIC_KEY`-signed feed may only advertise `0.0.x` maintenance releases.
@@ -291,6 +293,15 @@ mod tests {
             classify(maintenance, &current, "0.1.0", Stable),
             Err(Failure::UpdateSignature)
         ));
+        for old in [maintenance.as_slice(), beta.as_slice()] {
+            let unified = public_key("3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=").unwrap();
+            for channel in [Stable, Beta] {
+                assert!(matches!(
+                    verify_appcast(old, &unified, "0.1.0-rc.1", channel, "macos", "arm64"),
+                    Err(Failure::UpdateSignature)
+                ));
+            }
+        }
         assert!(classify(maintenance, &current, "0.1.0-beta.7", Beta).is_err());
         assert!(classify(old_beta, &current, "0.1.0-beta.7", Stable).is_err());
         assert!(classify(beta, &legacy, "0.1.0-beta.3", Beta).is_err());
@@ -302,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_stable_fallback_sunsets_at_0_1_0_and_only_accepts_0_0_x_stable() {
+    fn legacy_stable_fallback_only_applies_to_shipped_betas_and_0_0_x_stable() {
         assert!(allows_legacy_stable_feed(
             "0.1.0-beta.7",
             UpdateChannel::Stable

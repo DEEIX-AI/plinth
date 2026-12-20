@@ -3,14 +3,16 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { publicKey, signingKey, verificationKey, verifyFeed } from "./update-signing.mjs";
-import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
+import { parseSemver, workspaceVersion } from "./version.mjs";
 
 export const legacyKey = "vlC31KFoASByCFI3dyI8DYNW1nWaIbmhBEl4U6TQavU=";
 export const currentKey = "PNSBtPPEuRhGgfXBl75FPBbFoCgkQ5vDm1utBoujopI=";
+export const unifiedKey = "3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=";
 const archivedBetas = ["0.1.0-beta.2", "0.1.0-beta.3"];
+const historicalBetas = ["0.1.0-beta.4", "0.1.0-beta.5", "0.1.0-beta.6", "0.1.0-beta.7"];
 const installed = [
   { key: legacyKey, versions: [...Array.from({ length: 11 }, (_, i) => `0.0.${i + 1}`), ...archivedBetas] },
-  { key: currentKey, versions: ["0.1.0-beta.4", "0.1.0-beta.5", "0.1.0-beta.6", "0.1.0-beta.7"] },
+  { key: currentKey, versions: historicalBetas },
 ];
 
 export function checkHistoricalFeeds() {
@@ -24,15 +26,16 @@ export function checkHistoricalFeeds() {
   }
 }
 
-// Track order also selects the default downloads. An installed application must keep
-// its verifier AND its feed address across an upgrade, including the next check.
-export const pinnedKeys = Object.freeze({ current: currentKey, legacy: legacyKey });
+// "current" is the historical beta.4–7 signer. Never infer a key from the
+// environment or the public key supplied by the build being checked.
+export const pinnedKeys = Object.freeze({ current: currentKey, legacy: legacyKey, unified: unifiedKey });
 
 export function updateTracks(version) {
-  // Preserve the historical owner. Neither archived Beta may publish into today's Beta branch.
-  if (archivedBetas.includes(version)) return ["legacy"];
-  if (isPrerelease(version)) return ["current"];
-  return compareSemver(version, "0.1.0") < 0 ? ["legacy"] : ["current", "legacy"];
+  parseSemver(version);
+  if (version === "0.1.0-beta.1") throw new Error("Unverified signing history for beta.1");
+  if (archivedBetas.includes(version) || /^0\.0\.\d+$/.test(version)) return ["legacy"];
+  if (historicalBetas.includes(version)) return ["current"];
+  return ["unified"];
 }
 
 export function buildTrack(version, track = process.env.PLINTH_UPDATE_TRACK ?? updateTracks(version)[0]) {
@@ -57,12 +60,8 @@ export function checkUpdateCompatibility(version, candidates) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const version = workspaceVersion();
-    const candidates = {};
-    for (const track of updateTracks(version)) {
-      const name = track === "legacy" ? "PLINTH_LEGACY_UPDATE_PRIVATE_KEY" : "PLINTH_UPDATE_PRIVATE_KEY";
-      if (!process.env[name]) throw new Error(`Missing ${name} for ${track}`);
-      candidates[track] = publicKey(signingKey({ PLINTH_UPDATE_PRIVATE_KEY: process.env[name] }));
-    }
+    if (buildTrack(version) !== "unified") throw new Error("Historical signing groups are read-only");
+    const candidates = { unified: publicKey(signingKey()) };
     console.log(`Verified update signing tracks: ${checkUpdateCompatibility(version, candidates).join(", ")}`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

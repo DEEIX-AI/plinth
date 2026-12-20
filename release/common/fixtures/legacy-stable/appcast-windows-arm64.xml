@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>plinth</title>
+    <item>
+      <title>0.0.11</title>
+      <sparkle:version>0.0.11</sparkle:version>
+      <sparkle:shortVersionString>0.0.11</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.0.11/Plinth-0.0.11-windows-arm64-setup.exe" length="6244238" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="nsis" sparkle:edSignature="GMehSnqYVpOhcuDyjW609jAmM+uhlvMQGDmxlpdgF9enlnwG+b/w0pNMQPMhut4DXuxLMmx6Mgt2pEZ2vxq/DQ=="/>
+    </item>
+    <item>
+      <title>0.0.11</title>
+      <sparkle:version>0.0.11</sparkle:version>
+      <sparkle:shortVersionString>0.0.11</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.0.11/Plinth-0.0.11-windows-arm64.msi" length="9167852" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="msi" sparkle:edSignature="tnnkATOJGytsk7jZ3WplM++OA4Fmxi67sIPAv6RJZg5atWxBk9Ri2PZsTiRgZsz1CBi4fwcTGaUr8ZBrDVC0Cw=="/>
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: tjWXaphRgEjQTiWeu9f0y58W3sBzkyV9fQM7rr4s5jo0A47MNPKe47tHS9hVA4KkXrjan0FziqQ/IjAJ0s4cBw==
+length: 1190
+-->

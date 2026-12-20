@@ -98,7 +98,7 @@ macOS 和 Linux 用 `cargo xtask test --all` 覆盖默认构建，Windows 用 `c
   2. `file://` URL 转本地路径时，Windows 盘符前不保留前导 `/`。
   3. 更新器下载安装包到当前用户私有目录。在以更高权限启动安装前，重新校验包的哈希或签名，避免校验与使用之间被替换。
   4. Unix 上创建应用自有文件用 `create_new`，不跟随已存在的符号链接，权限不得被 `mode | 0o755` 之类放宽。
-  5. 自动更新仅信任安装包内的公钥。清单、目标安装包和重启后使用的地址必须属于同一签名组。旧签名的 0.0.x 在新组 0.1.0 预发布版中仅可产生手动回退提示。见[升级矩阵](../../release/update-migration.md)。
+  5. 自动更新仅信任安装包内的公钥。正常更新的清单、安装包和重启后地址属于同一签名组。仅 0.1.0 正式版的 Windows 和 AppImage 过渡清单允许旧密钥为已通过 C 验签的相同安装包另签一次。重启后只用 C。Mac 旧版需手动覆盖安装。旧签名的 0.0.x 仅在 beta.4–7 中可产生手动回退提示。见[升级矩阵](../../release/update-migration.md)。
 - **部分覆盖**　`updater_security_invariants_hold` 检查 PowerShell 脚本的校验顺序，`production_source_obeys_project_rules` 检查更新器的 Rust 调用。摘要不符时必须中止启动。`file_url_strips_windows_drive_leading_slash_and_keeps_unix_root` 覆盖路径转换。Windows 运行 `a_verified_installer_is_kept_for_exit`，Unix 运行 `a_verified_download_replaces_the_appimage`。提权、签名安装和重启仍需在目标系统验证。
 
 ### SI-8 构造网络请求要编码

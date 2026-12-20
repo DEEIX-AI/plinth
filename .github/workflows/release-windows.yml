@@ -3,9 +3,8 @@ name: Release · Windows
 on:
   workflow_call:
     secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
-        required: false
-      PLINTH_UPDATE_PRIVATE_KEY:
+      # Resolved by the signing environment. The caller never passes this key.
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
         required: false
       WINDOWS_CERTIFICATE:
         required: false
@@ -105,7 +104,7 @@ jobs:
         run: ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
         run: |
           node release/common/sign-updates.mjs --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Check embedded updater and signed packages

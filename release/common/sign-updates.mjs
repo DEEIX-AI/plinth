@@ -23,17 +23,25 @@ function appcastXml(platform, version, packages, payload) {
   return `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>plinth</title>\n${items.join("")}  </channel>\n</rss>\n`;
 }
 
-export function signUpdates({ platform, version, bundle, key, track }) {
-  const specs = releaseAssets(platform, version, track);
-  const packages = specs.filter((spec) => spec.update);
-  const xml = appcastXml(platform, version, packages, (spec) => {
-    const path = join(bundle, spec.directory, spec.sourceName);
-    requireFile(path);
-    const bytes = readFileSync(path);
+// A migration feed signs the same verified C payload under its historical
+// verifier. Sign the exact bytes that passed validation, never a second read.
+export function signedAppcast({ platform, version, specs, key, read }) {
+  const xml = appcastXml(platform, version, specs.filter(spec => spec.update), spec => {
+    const bytes = read(spec);
     return { signature: signBytes(bytes, key), length: bytes.length };
   });
   const feed = signFeed(xml, key);
   if (!verifyFeed(feed, verificationKey(publicKey(key)))) throw new Error("Invalid appcast signature");
+  return feed;
+}
+
+export function signUpdates({ platform, version, bundle, key, track }) {
+  const specs = releaseAssets(platform, version, track);
+  const feed = signedAppcast({ platform, version, specs, key, read(spec) {
+    const path = join(bundle, spec.directory, spec.sourceName);
+    requireFile(path);
+    return readFileSync(path);
+  } });
   const spec = specs.find((spec) => spec.feed);
   mkdirSync(join(bundle, spec.directory), { recursive: true });
   writeFileSync(join(bundle, spec.directory, spec.sourceName), feed);
@@ -45,21 +53,29 @@ export function signUpdates({ platform, version, bundle, key, track }) {
 export function verifyStagedUpdates({ platform, version, directory, key, track }) {
   const specs = releaseAssets(platform, version, track);
   const name = specs.find(spec => spec.feed).name;
-  const feed = readFileSync(join(directory, name));
+  return verifiedPayloads({ platform, version, specs, key, feed: readFileSync(join(directory, name)),
+    read: spec => readFileSync(join(directory, spec.name)) });
+}
+
+export function verifiedPayloads({ platform, version, specs, key, feed, read }) {
+  const name = specs.find(spec => spec.feed).name;
   if (!verifyFeed(feed, key)) throw new Error(`Incompatible or invalid update signature in ${name}`);
+  const verified = new Map();
   const signatures = feed.toString("utf8").matchAll(/sparkle:edSignature="([A-Za-z0-9+/=]+)"/g);
   const xml = appcastXml(platform, version, specs.filter(spec => spec.update), (spec) => {
-    const bytes = readFileSync(join(directory, spec.name));
+    const bytes = read(spec);
     const signature = signatures.next().value?.[1];
     if (!signature || Buffer.from(signature, "base64").toString("base64") !== signature
         || !verify(null, bytes, key, Buffer.from(signature, "base64"))) {
       throw new Error(`Invalid update payload signature for ${spec.name}`);
     }
+    verified.set(spec.name, bytes);
     return { signature, length: bytes.length };
   });
   if (!feed.subarray(0, feed.lastIndexOf("<!-- sparkle-signatures:")).equals(Buffer.from(xml))) {
     throw new Error(`Unexpected appcast contents in ${name}`);
   }
+  return verified;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 
 import { allReleaseAssets, buildPlan, collectReleaseAssets, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
-import { BETA_CHANNEL_BASE, MIRROR_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
+import { betaBase, betaBranch, BETA_CHANNEL_BASE, MIRROR_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
 import { api } from "./published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { signUpdates } from "./sign-updates.mjs";
-import { updateTracks } from "./update-compat.mjs";
+import { migrationFeeds } from "./migration-bridge.mjs";
+import { pinnedKeys, updateTracks } from "./update-compat.mjs";
 import { publicKey, signFeed, verificationKey, verifyFeed } from "./update-signing.mjs";
 import { extractAssetSizes, websiteRelease } from "./sync-website.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
@@ -22,7 +23,7 @@ const commit = "a".repeat(40);
 const refs = [{ ref: "refs/heads/update-channels", object: { sha: head } }];
 const noWrites = { run: () => assert.fail("unexpected gh call"), create: () => assert.fail("unexpected R2 write") };
 
-function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
+function fixture(t, version = "0.1.0-beta.7", signers = {}) {
   const tag = `v${version}`;
   const directory = mkdtempSync(join(tmpdir(), "plinth-test-release-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -37,14 +38,15 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
       const bundle = join(directory, plan.artifact);
       for (const asset of releaseAssets(platform, version, track).filter(a => a.update || plan[a.directory])) {
         mkdirSync(join(bundle, asset.directory), { recursive: true });
-        const payload = asset.update && !duplicate
+        const payload = asset.update
           ? JSON.stringify({ version, key: keys[track], channels: updateChannels(version, track), name: asset.name })
           : asset.sourceName;
         writeFileSync(join(bundle, asset.directory, asset.sourceName), payload);
       }
       signUpdates({ platform, version, track, bundle, key: privateKey });
-      collectReleaseAssets({ platform, version, track, bundle, out });
-      for (const { name } of releaseAssets(platform, version, track)) files.set(name, readFileSync(join(out, name)));
+      for (const path of collectReleaseAssets({ platform, version, track, bundle, out })) {
+        files.set(basename(path), readFileSync(path));
+      }
     }
   }
   files.set("SHA256SUMS", Buffer.from(formatChecksums([...files].map(([name, bytes]) => ({ name, sha256: sha256(bytes) })))));
@@ -63,9 +65,9 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
     urls.set(url, bytes);
     if (name.endsWith(".xml")) {
       if (!release.prerelease) urls.set(`${STABLE_CHANNEL_BASE}/${name}`, bytes);
-      if (release.prerelease || name.startsWith("current-")) {
-        const betaFile = name.replace(/^current-/, "");
-        for (const base of [BETA_CHANNEL_BASE, BETA_CHANNEL_BASE.replace("update-channels", head)]) {
+      if (release.prerelease || name.startsWith("unified-")) {
+        const betaFile = name.replace(/^unified-/, "");
+        for (const base of [betaBase(version), betaBase(version).replace(betaBranch(version), head)]) {
           urls.set(`${base}/${betaFile}`, bytes);
         }
       }
@@ -88,7 +90,7 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
 test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {
   for (const version of ["0.1.0-beta.7", "0.0.11", "0.1.0", "0.1.1"]) {
     const { check, urls, release, files } = fixture(t, version);
-    assert.equal(files.size, release.prerelease ? 21 : version === "0.0.11" ? 23 : 37);
+    assert.equal(files.size, release.prerelease ? 21 : version === "0.0.11" ? 23 : 29);
     await check();
     urls.set(`${release.prerelease ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE}/appcast-linux.xml`, Buffer.from("old"));
     await assert.rejects(check(), release.prerelease ? /Beta: length/ : /Stable: length/);
@@ -266,74 +268,105 @@ test("R2 checks all files before creating only missing keys and verifies served 
   await check({ repair: "r2" });
 });
 
-test("both installed groups can graduate and check the next release with the same key", async (t) => {
-  const signers = { legacy: generateKeyPairSync("ed25519"), current: generateKeyPairSync("ed25519") };
+test("both historical groups reach C and verify the next release after restart", async t => {
+  const signers = Object.fromEntries(["legacy", "current", "unified"].map(track => [track, generateKeyPairSync("ed25519")]));
+  const keys = Object.fromEntries(Object.entries(signers).map(([name, signer]) => [name, publicKey(signer.privateKey)]));
   const first = fixture(t, "0.1.0", signers);
   const next = fixture(t, "0.1.1", signers);
   await first.check();
   await next.check();
-  for (const platform of releasePlatforms) {
-    const file = releaseAssets(platform, "0.1.0").find(asset => asset.feed).sourceName;
-    for (const track of ["legacy", "current"]) {
-      const key = signers[track].publicKey;
-      let url = `${track === "legacy" ? STABLE_CHANNEL_BASE : BETA_CHANNEL_BASE}/${file}`;
+  for (const from of ["legacy", "current"]) {
+    const options = { from, directory: first.out, key: signers[from].privateKey };
+    const feeds = migrationFeeds(options, keys);
+    assert.equal(feeds.size, 4);
+    const folder = mkdtempSync(join(tmpdir(), "plinth-bridge-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const audit = () => migrationFeeds({ from, directory: first.out, verify: folder }, keys);
+    assert.throws(audit, /four migration feeds/);
+    for (const [name, feed] of feeds) writeFileSync(join(folder, name), feed);
+    assert.deepEqual(audit(), feeds);
+    const wrong = from === "current" ? "legacy" : "current";
+    assert.throws(() => migrationFeeds({ from: wrong, directory: first.out, verify: folder }, keys), /signature/);
+    writeFileSync(join(folder, "appcast-linux.xml"), feeds.get("appcast-linux-arm64.xml"));
+    assert.throws(audit, /signature|Unexpected/);
+    writeFileSync(join(folder, "appcast-macos-arm64.xml"), "invalid");
+    assert.throws(audit, /four migration feeds/);
+    assert.throws(() => migrationFeeds({ ...options, key: signers.unified.privateKey }, keys), /historical/);
+    assert.throws(() => migrationFeeds({ ...options, directory: next.out }, keys), /ENOENT|Invalid|Unexpected/);
+    for (const platform of releasePlatforms) {
+      const specs = releaseAssets(platform, "0.1.0");
+      const file = specs.find(asset => asset.feed).sourceName;
+      const mac = platform.startsWith("macos");
+      const manual = first.urls.get(`${STABLE_CHANNEL_BASE}/unified-${file}`);
+      assert.ok(!verifyFeed(manual, signers[from].publicKey));
+      assert.equal(feeds.has(file), !mac);
+      let feed = mac ? manual : feeds.get(file);
+      let key = mac ? signers.unified.publicKey : signers[from].publicKey;
       for (const release of [first, next]) {
-        const feed = release.urls.get(url);
-        assert.ok(verifyFeed(feed, key), url);
+        assert.ok(verifyFeed(feed, key));
         const items = [...feed.toString().matchAll(/<enclosure url="([^"]+)" length="(\d+)" [^>]*sparkle:edSignature="([^"]+)"/g)];
         assert.equal(items.length, platform.startsWith("windows") ? 2 : 1);
+        let stable;
         for (const [, download, length, signature] of items) {
           const bytes = release.urls.get(download);
           assert.equal(bytes.length, Number(length));
           assert.ok(verify(null, bytes, key, Buffer.from(signature, "base64")));
           const installed = JSON.parse(bytes);
-          assert.equal(installed.key, first.keys[track]);
+          assert.equal(installed.key, keys.unified);
           assert.equal(installed.version, release.tag.slice(1));
-          const base = installed.channels.split(" ")[0].slice("stable=".length);
-          url = base.endsWith("{feed}") ? base.replace("{feed}", file) : `${base}/${file}`;
-          assert.equal(url, `${STABLE_CHANNEL_BASE}/${track === "current" ? "current-" : ""}${file}`);
+          stable = installed.channels.split(" ")[0].slice("stable=".length).replace("{feed}", file);
+          assert.equal(stable, `${STABLE_CHANNEL_BASE}/unified-${file}`);
         }
+        key = signers.unified.publicKey;
+        feed = next.urls.get(stable);
+        assert.ok(!verifyFeed(feed, signers[from].publicKey));
       }
     }
   }
+  const options = { from: "legacy", directory: first.out, key: signers.legacy.privateKey };
+  const file = join(first.out, "Plinth-0.1.0-windows-x64.msi");
+  writeFileSync(file, "bad");
+  assert.throws(() => migrationFeeds(options, keys), /payload signature/);
 });
 
-test("dual releases reject cross-signed, duplicated and misrouted payloads before recovery", async (t) => {
+test("C releases reject wrong keys, misrouted feeds and modified frozen responses", async t => {
   const version = "0.1.0";
-  const { check, keys, urls, files, release } = fixture(t, version);
-  await assert.rejects(check({ keys: { legacy: keys.current, current: keys.legacy } }), /invalid update signature/);
-  await assert.rejects(check({ keys: { current: keys.current, legacy: keys.current } }), /invalid update signature/);
-  const clone = fixture(t, version, {}, true);
-  await assert.rejects(inspectRelease({ version, tag: clone.tag, directory: clone.out }, clone.keys), /Identical/);
+  const { check, urls, files, release, out, tag, keys } = fixture(t, version);
+  for (const old of [pinnedKeys.legacy, pinnedKeys.current]) {
+    await assert.rejects(check({ keys: { unified: old } }), /invalid update signature/);
+  }
   const file = "appcast-windows-arm64.xml";
   const legacy = files.get(file);
-  const current = files.get(`current-${file}`);
-  urls.set(`${STABLE_CHANNEL_BASE}/current-${file}`, legacy);
-  await assert.rejects(check({ repair: "beta" }), /current-appcast-windows-arm64.xml: exceeds/);
-  urls.set(`${STABLE_CHANNEL_BASE}/current-${file}`, current);
-  urls.set(`${BETA_CHANNEL_BASE}/${file}`, legacy);
-  await assert.rejects(check(), /beta\/appcast-windows-arm64.xml: exceeds/);
+  const unified = files.get(`unified-${file}`);
+  urls.set(`${STABLE_CHANNEL_BASE}/unified-${file}`, legacy);
+  await assert.rejects(check({ repair: "beta" }), /length|exceeds/);
+  urls.set(`${STABLE_CHANNEL_BASE}/unified-${file}`, unified);
+  urls.set(`${betaBase(version)}/${file}`, legacy);
+  await assert.rejects(check(), /length|exceeds/);
+  writeFileSync(join(out, file), unified);
+  await assert.rejects(inspectRelease({ directory: out, version, tag }, keys), /frozen/);
   const sizes = extractAssetSizes(release.assets.toReversed().map(a => ({ name: a.name, size: a.name.includes("-legacy") ? 1 : 2 })));
   assert.ok(Object.values(sizes).every(size => size === 2));
   const maintenance = fixture(t, "0.0.11");
   await assert.rejects(maintenance.check({ repair: "beta" }), /roll back/);
 });
 
-test("repair copies only current signatures to the six original Beta filenames", async (t) => {
+test("repair copies only C signatures to the dedicated Beta branch", async (t) => {
   const { check, keys, urls } = fixture(t, "0.1.0");
-  urls.set(`${BETA_CHANNEL_BASE.replace("update-channels", head)}/appcast-linux.xml`, 404);
+  urls.set(`${betaBase("0.1.0").replace("update-channels-c", head)}/appcast-linux.xml`, 404);
   let blobs = 0;
   const run = (args, input) => {
-    if (args[1].includes("matching-refs")) return JSON.stringify(refs);
+    if (args[1].includes("matching-refs")) return JSON.stringify([...refs, { ref: "refs/heads/update-channels-c", object: { sha: head } }]);
+    if (args[1] === "--method" && args[2] === "PATCH") assert.ok(args[3].endsWith("/heads/update-channels-c"));
     const body = JSON.parse(input);
     if (args[3].endsWith("/blobs")) {
       const xml = Buffer.from(body.content, "base64");
-      assert.ok(verifyFeed(xml, verificationKey(keys.current)));
-      assert.ok(!verifyFeed(xml, verificationKey(keys.legacy)));
+      assert.ok(verifyFeed(xml, verificationKey(keys.unified)));
+      assert.ok(!verifyFeed(xml, verificationKey(pinnedKeys.current)));
       blobs++;
     }
     if (args[3].endsWith("/trees")) {
-      const expected = allReleaseAssets("0.1.0").filter(a => a.track === "current" && a.feed);
+      const expected = allReleaseAssets("0.1.0").filter(a => a.track === "unified" && a.feed);
       assert.deepEqual(body.tree.map(a => a.path), expected.map(a => `beta/${a.sourceName}`));
     }
     return JSON.stringify({ sha: "2".repeat(40) });
@@ -357,9 +390,9 @@ test("GitHub-only RC cannot own or repair a channel or supersede its active Beta
   const { tag, check, published, urls, request } = fixture(t, version);
   assert.equal(shouldSyncBetaChannel(version, published), false);
   assert.equal(shouldSyncBetaChannel("0.1.0-beta.7", published), true);
-  assert.equal(shouldSyncBetaChannel("0.1.0", published, { hasBetaBranch: true }), true);
+  assert.equal(shouldSyncBetaChannel("0.1.0", published), true);
   for (const url of urls.keys()) {
-    if (url.startsWith(BETA_CHANNEL_BASE) || url.startsWith(MIRROR_BASE)) urls.delete(url);
+    if (url.startsWith(betaBase(version)) || url.startsWith(BETA_CHANNEL_BASE) || url.startsWith(MIRROR_BASE)) urls.delete(url);
   }
   await check();
   for (const repair of ["beta", "r2"]) await assert.rejects(check({ repair }), /GitHub-only/);

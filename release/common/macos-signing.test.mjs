@@ -188,3 +188,26 @@ for (const mode of ["adhoc", "external"]) {
     assert.deepEqual(calls.map(c => c[0]), ["cargo"]);
   });
 }
+
+bashTest("Sparkle verification receives the test seed on stdin only, without a plaintext file", t => {
+  const { dir, run } = fixture(t);
+  writeFileSync(join(dir, "cargo"), '#!/bin/bash\nset -eu\n[[ -z "${PLINTH_UPDATE_PRIVATE_KEY:-}" ]] || exit 41\nprintf "%s\\n" "$PWD"\n', { mode: 0o755 });
+  writeFileSync(join(dir, "release/common/sign-updates.mjs"), `
+    import { mkdirSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    if (process.env.PLINTH_UPDATE_PRIVATE_KEY !== "sample") process.exit(3);
+    const dir = join(process.argv.at(-1), "updates");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "appcast-macos-arm64.xml"), 'sparkle:edSignature="test"');
+  `);
+  writeFileSync(join(dir, "sign_update"), `#!/bin/bash
+set -eu
+[[ "$1" == --ed-key-file && "$2" == - && "$3" == --verify ]] || exit 42
+[[ -z "\${PLINTH_UPDATE_PRIVATE_KEY:-}" && "$(cat)" == sample ]] || exit 43
+printf 'verify\\t%s\\n' "$4" >> "$CALLS"
+`, { mode: 0o755 });
+  const calls = run("appcast", { SIGNING_MODE: "adhoc", PLINTH_UPDATE_PRIVATE_KEY: "sample" });
+  assert.equal(calls.length, 2);
+  assert.match(calls[0][1], /\.dmg$/);
+  assert.match(calls[1][1], /\.xml$/);
+});

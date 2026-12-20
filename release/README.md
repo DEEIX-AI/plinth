@@ -42,7 +42,7 @@ The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` o
 
    The tag lookup on `origin` must return empty before creating the tag.
 
-   To inspect one job locally, run `node release/common/collect-assets.mjs --platform linux-x64 --plan`. This reads `VERSION` and prints the upload name and optional packages without building or publishing anything. Set `PLINTH_UPDATE_TRACK=legacy` to inspect the legacy job of a dual release. The workflow regression tests use Ruby's standard YAML library. They report a skip locally if Ruby is absent and are required on Linux CI.
+   To inspect one job locally, run `node release/common/collect-assets.mjs --platform linux-x64 --plan`. This reads `VERSION` and prints the upload name and optional packages without building or publishing anything. The workflow regression tests use Ruby’s standard YAML library and run on Linux CI.
 
 ### 2. Verify the candidate and choose a release mode
 
@@ -60,7 +60,7 @@ Record the Intel Mac result separately. `passed` means the macOS job ran Intel t
 
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
-Run [Release](../.github/workflows/release.yml) on the reviewed `main` or `release/*` commit. Check the selected repository, ref and SHA before dispatch.
+Run [Release](../.github/workflows/release.yml) on the reviewed `main` commit. The signing environment currently admits only `main`. Other release refs, including existing tags, require separate protection and explicit environment access before dispatch.
 
 | Mode | Inputs and effects |
 | --- | --- |
@@ -100,10 +100,10 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 - **Core versions**: `0.0.x` during early incubation, `0.x.y` before `1.0.0`, `1.x.y` for stable API/UX lines.
 - **Prereleases**: `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N` with a trailing positive integer (`N >= 1`), e.g. `0.1.0-beta.1` -> `0.1.0-beta.2` -> `0.1.0`. Windows MSI maps the trailing integer to its 4th numeric field (`major.minor.patch.N`).
 - **Update feeds**:
-  - **Stable** releases from 0.1.0 build twice from one SHA. The default installers use `releases/latest/download/current-appcast-*.xml` on GitHub. The legacy build stays on `releases/latest/download/appcast-*.xml` and only offers Stable. Maintenance releases on 0.0.x use the original names and legacy key only.
-  - **Beta** uses `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/appcast-*.xml`. The highest active release supplies the current group's feeds under these original filenames. Maintenance releases never sync Beta. Preserve the frozen `releases/download/beta` assets.
+  - **Stable** clients with key C use `releases/latest/download/unified-appcast-*.xml`. Preserve the signed A responses under the original unprefixed names. Build one set of installers with C.
+  - **Beta** clients with key C use `update-channels-c/beta/appcast-*.xml` on raw.githubusercontent.com. Keep B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets separate. Only the highest eligible version owns C’s Beta feeds.
 
-For dual releases, both tracks build and verify all signed update payloads and feeds. Only the current track builds Debian, RPM, Arch and Windows portable downloads for both architectures. A legacy-only `0.0.x` stable release still builds the full set of downloads.
+For the one-time transition and manual installs, follow the [upgrade matrix](update-migration.md). The offline bridge tool accepts only the C-signed Windows and AppImage packages for 0.1.0. Keep historical signing material out of normal release jobs.
 
 ## Workflow & Directory Layout
 
@@ -125,15 +125,15 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |
-| `signing` | `PLINTH_UPDATE_PRIVATE_KEY`, `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | Separate Sparkle signing seeds. Preparation and signing select the required group for each build. |
+| `signing` | `PLINTH_UNIFIED_UPDATE_PRIVATE_KEY` | C signing seed. Only preparation and native signing steps map it to the process variable `PLINTH_UPDATE_PRIVATE_KEY`. |
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secret `CLOUDFLARE_API_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. With a token configured, both variables must be set. Use the same destination for recovery. |
 | `website` | Secret `PLINTH_SITE_SYNC_TOKEN` and variables `PLINTH_SITE_REPO`, `PLINTH_SITE_BRANCH` | Scope writes to the website repository. Set the repository to `owner/name`. The branch defaults to `main`. |
 
-Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or either update key without a coordinated migration plan.
+Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or the pinned update keys without a coordinated migration plan.
 
-Follow the [upgrade matrix](update-migration.md) for the two signing groups. Preparation checks every required signer against the pinned public keys. Each native job builds with its public configuration, receives only its own update secret at signing time and checks the packaged configuration before staging. The publisher validates both groups before uploading and checks GitHub’s latest release before syncing Beta. Use the normal filenames for manual downloads, Scoop and the website.
+Preparation checks C against the pinned public key. Each native job builds with its public configuration and verifies the packaged verifier and feed URLs before staging. Publication verifies the new packages and byte-for-byte continuity of the legacy responses. Preserve an encrypted backup and keep the recovery password separately.
 
 ### Local Apple signing
 
@@ -161,7 +161,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 ## Artifacts & Failure Recovery
 
-- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`. From 0.1.0 stable releases also include six `current-appcast-*.xml` files and eight legacy payloads with `-legacy` after the platform. Expect 37 GitHub files, 12 Stable feeds, six Beta feeds when active and 25 non-feed files on R2. Prereleases keep the existing 21-file layout.
+- **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), six C feeds, six frozen A feeds for stable releases and `SHA256SUMS`. Expect 29 stable GitHub files and 17 non-feed files on R2. Prereleases have 21 files. GitHub-only releases never update R2.
 - For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
 - **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R DEEIX-AI/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and request a fresh version rather than moving an already-built tag.

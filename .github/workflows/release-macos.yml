@@ -3,6 +3,9 @@ name: Release · macOS
 on:
   workflow_call:
     secrets:
+      # Resolved by the signing environment. The caller never passes this key.
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
+        required: false
       APPLE_CERTIFICATE:
         required: false
       APPLE_CERTIFICATE_PASSWORD:
@@ -10,10 +13,6 @@ on:
       APPLE_ID:
         required: false
       APPLE_PASSWORD:
-        required: false
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
-        required: false
-      PLINTH_UPDATE_PRIVATE_KEY:
         required: false
       SIGN_AND_NOTARIZE_API_TOKEN:
         required: false
@@ -112,7 +111,7 @@ jobs:
         run: bash release/macos/package.sh sign-dmg "$TARGET"
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
         run: bash release/macos/package.sh appcast "$TARGET"
       - name: Verify DMG
         run: bash release/macos/package.sh verify "$TARGET"

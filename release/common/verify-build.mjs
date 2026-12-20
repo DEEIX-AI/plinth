@@ -10,7 +10,9 @@ export function verifyBuild({ version, track, bytes, arch }) {
   if (!arch) {
     // Windows and AppImage use option_env! to embed these two string constants.
     // The old key can also occur as a read-only rollback verifier in early Betas.
-    if (!bytes.includes(channels) || !bytes.includes(key)
+    const mixed = track === "unified" && [pinnedKeys.current, BETA_CHANNEL_BASE, "current-{feed}", "stable-legacy="]
+      .some(value => bytes.includes(value));
+    if (mixed || !bytes.includes(channels) || !bytes.includes(key)
         || (track === "legacy" && (bytes.includes(pinnedKeys.current) || bytes.includes(BETA_CHANNEL_BASE) || bytes.includes("current-{feed}")))) {
       throw new Error(`Unexpected ${track} update configuration in packaged executable`);
     }

@@ -29,21 +29,21 @@ export const PUBLIC_REPOSITORY = "DEEIX-AI/plinth";
 export const MIRROR_BASE = "https://dl.plinthwrite.com";
 const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 
-// Stable clients read appcasts from GitHub's latest release; beta clients read the orphan `update-channels` branch.
+// Stable uses GitHub latest. Beta readers keep their signing group's branch.
 export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
+export const betaBranch = version => updateTracks(version)[0] === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
+export const betaBase = version => `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${betaBranch(version)}/beta`;
 export const BETA_CHANNEL_BASE = `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${UPDATE_CHANNELS_BRANCH}/beta`;
 export const channelOf = (version) => isPrerelease(version) ? "beta" : "stable";
-export const channelBase = (version) => isPrerelease(version) ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE;
+export const channelBase = (version) => isPrerelease(version) ? betaBase(version) : STABLE_CHANNEL_BASE;
 
 export function updateChannels(version, track = updateTracks(version)[0]) {
   if (buildTrack(version, track) === "legacy") return `stable=${STABLE_CHANNEL_BASE}`;
-  const stable = `stable=${STABLE_CHANNEL_BASE}/current-{feed}`;
-  const beta = `beta=${BETA_CHANNEL_BASE}`;
-  // Before the first dual release only the old stable feed exists. The client may
-  // display a manual rollback to a verified 0.0.x, never install it with this key.
-  const fallback = version.startsWith("0.1.0-") ? ` stable-legacy=${STABLE_CHANNEL_BASE}` : "";
-  return isPrerelease(version) ? `${beta} ${stable}${fallback}` : `${stable} ${beta}`;
+  const beta = `beta=${betaBase(version)}`;
+  if (track === "current") return `${beta} stable=${STABLE_CHANNEL_BASE}/current-{feed} stable-legacy=${STABLE_CHANNEL_BASE}`;
+  const stable = `stable=${STABLE_CHANNEL_BASE}/unified-{feed}`;
+  return isPrerelease(version) ? `${beta} ${stable}` : `${stable} ${beta}`;
 }
 
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;

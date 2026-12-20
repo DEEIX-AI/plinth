@@ -68,9 +68,6 @@ jobs:
       release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
       expected-version: ${{ inputs.expected_version || '' }}
       expected-sha: ${{ inputs.expected_sha || '' }}
-    secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY }}
-      PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
 
   macos:
     name: macOS (${{ matrix.track }})
@@ -87,8 +84,6 @@ jobs:
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY }}
-      PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
       SIGN_AND_NOTARIZE_API_TOKEN: ${{ secrets.SIGN_AND_NOTARIZE_API_TOKEN }}
       SIGN_AND_NOTARIZE_BASE_URL: ${{ secrets.SIGN_AND_NOTARIZE_BASE_URL }}
       SIGN_AND_NOTARIZE_HELPER_URL: ${{ secrets.SIGN_AND_NOTARIZE_HELPER_URL }}
@@ -107,9 +102,6 @@ jobs:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
-    secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY }}
-      PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
 
   windows:
     name: Windows ${{ matrix.arch }} (${{ matrix.track }})
@@ -129,8 +121,6 @@ jobs:
       update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
     secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY }}
-      PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UPDATE_PRIVATE_KEY }}
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 

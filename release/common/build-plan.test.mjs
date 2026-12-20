@@ -18,15 +18,14 @@ for (const version of ["0.0.11", "0.1.0-beta.7", "0.1.0", "0.1.1"]) {
         assert.equal(plan.artifact, `release-assets-${platform}-${track}`);
         assert.ok(!uploads.has(plan.artifact), plan.artifact);
         uploads.add(plan.artifact);
-        const full = version === "0.0.11" || track === "current";
         const linux = platform.startsWith("linux-");
-        assert.equal(plan.deb, full && linux);
-        assert.equal(plan.rpm, full && linux);
-        assert.equal(plan.arch, full && linux && !version.includes("-"));
-        assert.equal(plan.portable, full && platform.startsWith("windows-"));
+        assert.equal(plan.deb, linux);
+        assert.equal(plan.rpm, linux);
+        assert.equal(plan.arch, linux && !version.includes("-"));
+        assert.equal(plan.portable, platform.startsWith("windows-"));
       }
     }
-    assert.equal(uploads.size, version === "0.1.0" || version === "0.1.1" ? 12 : 6);
+    assert.equal(uploads.size, 6);
   });
 }
 
@@ -44,7 +43,7 @@ test("the plan CLI uses the same track and version as signing and staging", () =
 });
 
 test("the plan rejects unknown targets, incompatible tracks and staging options", () => {
-  assert.throws(() => buildPlan("linux-unknown", "0.1.0", "current"), /unsupported release platform/);
+  assert.throws(() => buildPlan("linux-unknown", "0.1.0", "unified"), /unsupported release platform/);
   assert.throws(() => buildPlan("windows-x64", "0.1.0-beta.7", "legacy"), /Invalid update track/);
   const mixed = spawnSync(process.execPath, [
     "release/common/collect-assets.mjs", "--plan", "--platform", "linux-x64", "--out", "out",
@@ -75,7 +74,8 @@ function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
   const source = prepare.resolve.steps.find(step => step.id === "source");
   assert.match(source.run, /JSON\.stringify\(updateTracks\(version\)\)/);
   const keys = prepare.resolve.steps.find(step => step.run === "node release/common/update-compat.mjs").env;
-  assert.ok(keys.PLINTH_LEGACY_UPDATE_PRIVATE_KEY.includes("secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY"));
+  assert.deepEqual(keys, { PLINTH_UPDATE_PRIVATE_KEY: "${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}" });
+  assert.doesNotMatch(JSON.stringify(parent), /UPDATE_PRIVATE_KEY/);
   const targets = [];
   for (const [os, { build }] of Object.entries({ macos, linux, windows })) {
     const job = parent[os];
@@ -97,7 +97,7 @@ function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
     const signing = build.steps.filter(s => s.env?.PLINTH_UPDATE_PRIVATE_KEY);
     assert.equal(signing.length, 1);
     assert.equal(signing[0].env.PLINTH_UPDATE_PRIVATE_KEY,
-      "${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}");
+      "${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}");
     const plan = build.steps.find(s => s.id === "plan");
     assert.equal(plan.if, undefined);
     assert.match(plan.run, /^\s*node release\/common\/collect-assets\.mjs --platform "\$PLATFORM" --plan >> "\$GITHUB_OUTPUT"$/m);
@@ -203,8 +203,10 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   for (const [name, job] of Object.entries({ prepare: "resolve", macos: "build", linux: "build", windows: "build" })) {
     assert.deepEqual(Object.keys(events(flows[name])), ["workflow_call"]);
     assert.equal(flows[name].jobs[job].environment, "signing");
-    const declared = events(flows[name]).workflow_call.secrets;
-    assert.deepEqual(Object.keys(parent[name].secrets).sort(), Object.keys(declared).sort());
+    const { PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: unified, ...declared } = events(flows[name]).workflow_call.secrets;
+    assert.equal(unified.required, false);
+    assert.equal(JSON.stringify(flows[name].jobs).match(/secrets\.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY/g)?.length, 1);
+    assert.deepEqual(Object.keys(parent[name].secrets ?? {}).sort(), Object.keys(declared).sort());
     for (const secret of Object.keys(declared)) {
       assert.equal(parent[name].secrets[secret], "$" + "{{ secrets." + secret + " }}");
       assert.doesNotMatch(secret, /CLOUDFLARE|SITE_SYNC|PUBLIC_RELEASE_TOKEN/);

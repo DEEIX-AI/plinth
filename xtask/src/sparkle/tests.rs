@@ -115,13 +115,13 @@ fn incomplete_cached_sparkle_directory_is_not_intact() {
 fn new_stable_feed_names_do_not_change_beta_or_legacy_urls() {
     for arch in ["arm64", "x86_64"] {
         let config = UpdateConfig::parse(
-            "PLINTH_UPDATE_CHANNELS=\"stable=https://x/current-{feed} beta=https://x/beta\"\nPLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
+            "PLINTH_UPDATE_CHANNELS=\"stable=https://x/unified-{feed} beta=https://x/beta\"\nPLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
             |_| None,
         );
         let plist = config.plist_entries(arch);
         assert_eq!(
             plist
-                .matches(&format!("https://x/current-appcast-macos-{arch}.xml"))
+                .matches(&format!("https://x/unified-appcast-macos-{arch}.xml"))
                 .count(),
             2
         );

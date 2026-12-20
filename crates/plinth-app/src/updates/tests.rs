@@ -71,10 +71,10 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
 #[test]
 fn installed_channel_templates_resolve_separate_stable_feeds() {
     let feeds =
-        parse_feeds("stable=https://example.org/current-{feed} beta=https://example.org/beta");
+        parse_feeds("stable=https://example.org/unified-{feed} beta=https://example.org/beta");
     assert_eq!(
         feeds.stable,
-        [format!("https://example.org/current-{FEED_FILE}")]
+        [format!("https://example.org/unified-{FEED_FILE}")]
     );
     assert_eq!(
         feeds.beta,

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Build the app, sign and notarize it, package it as a dmg, and write the signed appcast. The dmg
 # is both the installer and the in-app update payload.
+set +x
 set -euo pipefail
+# Keep the update seed out of subprocesses except the portable signer.
+export -n PLINTH_UPDATE_PRIVATE_KEY
 phase="${1:?a packaging phase is required}"
 target="${2:?a Rust target triple is required}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -148,16 +151,13 @@ case "$phase" in
     ;;
   appcast)
     [[ -s "$dmg" ]] || fail "missing $dmg"
-    node release/common/sign-updates.mjs --platform "macos-$arch" --bundle "$bundle"
+    PLINTH_UPDATE_PRIVATE_KEY="$PLINTH_UPDATE_PRIVATE_KEY" node release/common/sign-updates.mjs --platform "macos-$arch" --bundle "$bundle"
     # Cross-check the portable signer with Sparkle's own verifier before upload.
-    make_workdir
-    printf '%s' "$PLINTH_UPDATE_PRIVATE_KEY" > "$workdir/update-key"
-    chmod 600 "$workdir/update-key"
     sparkle_tools="$(cargo xtask sparkle)"
     feed="$bundle/updates/appcast-macos-$binary_arch.xml"
     signature="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$feed" | head -1)"
-    "$sparkle_tools/sign_update" --ed-key-file "$workdir/update-key" --verify "$dmg" "$signature"
-    "$sparkle_tools/sign_update" --ed-key-file "$workdir/update-key" --verify "$feed"
+    printf '%s\n' "$PLINTH_UPDATE_PRIVATE_KEY" | "$sparkle_tools/sign_update" --ed-key-file - --verify "$dmg" "$signature"
+    printf '%s\n' "$PLINTH_UPDATE_PRIVATE_KEY" | "$sparkle_tools/sign_update" --ed-key-file - --verify "$feed"
     ;;
   verify)
     bash "$script_dir/verify.sh" --arch "$binary_arch" "$dmg"

@@ -3,9 +3,8 @@ name: Release · Prepare
 on:
   workflow_call:
     secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
-        required: false
-      PLINTH_UPDATE_PRIVATE_KEY:
+      # Resolved by the signing environment. The caller never passes this key.
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
         required: false
     inputs:
       release-tag:
@@ -80,11 +79,9 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
           JS
-      - name: Check compatibility with installed update keys
-        if: steps.source.outputs.release-tag != ''
+      - name: Check the unified signing key
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ contains(fromJSON(steps.source.outputs.update-tracks), 'current') && secrets.PLINTH_UPDATE_PRIVATE_KEY || '' }}
-          PLINTH_LEGACY_UPDATE_PRIVATE_KEY: ${{ contains(fromJSON(steps.source.outputs.update-tracks), 'legacy') && secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY || '' }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
         run: node release/common/update-compat.mjs
       - name: Check that the new version is unused
         if: steps.source.outputs.create-tag == 'true'

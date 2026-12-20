@@ -1,19 +1,25 @@
-# 0.1.0 升级与更新签名兼容
+# Plinth 更新签名迁移到 C
 
 ## 用户如何升级
 
-从 0.1.0 正式版起，同一份源码分别生成两组更新包。自动更新沿用已安装客户端的公钥。普通下载、官网、Scoop 和系统包管理器使用新组。两组共用应用标识、文档和设置目录。下面的升级路径以正式版已发布为前提。
+从 0.1.0-rc.1 起，新安装包只内置 C 作为更新公钥。已安装的旧版仍然只信任各自的密钥。生成 C、配置发布环境和发布 GitHub 预览版都不会改变旧版的信任关系。
 
-| 已安装版本 | 首次获取正式版 | 安装后再次检查 |
+| 已安装版本 | 签名组 | 首次迁移方式 |
 | --- | --- | --- |
-| 0.0.x，包含仅支持正式版的 0.0.9–11 | 在正式版通道检查 | 旧签名、原正式版地址 |
-| 0.1.0-beta.2、beta.3 | 先选正式版，再检查 | 旧签名、原正式版地址 |
-| 0.1.0-beta.4–7 | 先选测试版，等正式版同步到该通道后升级 | 新签名，可切到新的正式版地址 |
-| 新组后续预发布版 | 用正式版通道，或在测试版通道收到正式版 | 新签名、新正式版地址 |
+| 0.0.1–11、0.1.0-beta.2–3 | A（`legacy`） | 手动覆盖安装。Windows 和 AppImage 的过渡清单启用后可从正式版通道升级 |
+| 0.1.0-beta.4–7 | B（`current`） | 手动覆盖安装。Windows 和 AppImage 的过渡清单启用后可从测试版通道升级 |
+| 0.1.0-beta.1 | 未确认 | 只有历史标签，缺少可验证的签名样本，使用手动安装 |
+| 0.1.0-rc.1 及后续新版本 | C（`unified`） | 只接受 C 签名的更新清单和安装包 |
 
-### Linux AppImage 的重启注意事项
+**手动安装**　先保存文档、退出所有 Plinth 窗口。从[公开发布页](https://github.com/DEEIX-AI/plinth/releases)选择已发布的目标版本，按原有架构和安装方式下载。核对同一版本的 SHA256SUMS 后再安装。保留原有文档、配置和工作区，不要删除用户数据。重启后核对版本、最近工作区、草稿和首选项。
 
-在 Linux ARM64 上实测，0.0.11（旧签名组）和 0.1.0-beta.7（新签名组）都可能在设置页点击「重新启动」后仍停留在旧版本。这两个版本显示「已安装」时，磁盘上的 AppImage 已替换，正在运行的仍是旧进程。请先保存文档，按上表选择通道，再完成以下步骤。
+- macOS 用户将新版应用覆盖到原位置。已核验的 0.0.11 与 beta.7 Apple 芯片版均采用临时签名。Sparkle 在解压前验签模式下轮换密钥需要连续的 Developer ID 签名和已公证、附票的磁盘映像。两组均不提供直接自动换钥的 DMG。保留 `SURequireSignedFeed` 和 `SUVerifyUpdateBeforeExtraction`，参见 [Sparkle 的轮换要求](https://sparkle-project.org/documentation/#rotating-signing-keys)。
+- Windows 用户沿用 MSI、NSIS 或便携版。便携版保留原有数据目录。Linux AppImage 用户退出应用后替换原路径的文件并检查执行权限。系统包管理器用户沿用原方式。
+- 0.1.0-rc.1 仅限 GitHub 手动下载。首次发布 C 通道清单前，检查更新可能报告通道不可用。请按发布页提示操作，不要关闭验签。
+
+### 旧版 Linux AppImage 使用自动更新时的重启注意事项
+
+在 Linux ARM64 上实测，0.0.11（A 组）和 0.1.0-beta.7（B 组）都可能在设置页点击「重新启动」后仍停留在旧版本。这两个版本显示「已安装」时，磁盘上的 AppImage 已替换，正在运行的仍是旧进程。请先保存文档，按上表选择通道，再完成以下步骤。
 
 1. 推荐使用窗口底部的状态栏。若状态栏隐藏，在「设置 → 界面与动效 → 状态栏样式」选择「底部固定」。关闭设置窗口，在状态栏点击「更新」。等按钮变成「重新启动」后，再点击它。
 2. 如果已经在设置页点击「重新启动」但程序没有退出，关闭设置窗口，再关闭所有 Plinth 主窗口，按提示保存更改。旧进程完全退出后，更新器会自动重新打开 Plinth。若未自动打开，可手动运行原路径的 AppImage。
@@ -23,26 +29,29 @@
 
 deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打开 Plinth。
 
-### 手动升级与旧通道
+## 发布与恢复
 
-若旧版不能切换通道、测试通道已经有更高版本，或希望从旧组转到新组，请先保存文档并退出应用。从[官方正式版下载页](https://github.com/DEEIX-AI/plinth/releases/latest)选择与本机架构、安装方式匹配的普通安装包，核对同页 `SHA256SUMS` 后再安装。不要手动选择带 `-legacy` 的包。由系统包管理器安装的应用继续用原方式更新。不要删除工作区和配置。
+- 普通构建只需要 `signing` 环境里的 `PLINTH_UNIFIED_UPDATE_PRIVATE_KEY`。公钥 SHA-256 的前 16 位为 `4ba253fc32ff358d`。在生成安装包之前检查密钥，打包后复核公钥、通道、版本、架构、签名和安装类型。A、B 不进入新的公开构建任务。
+- C 正式版清单使用 `releases/latest/download/unified-appcast-*.xml`。C 测试版使用独立分支 `update-channels-c` 下的 `beta/appcast-*.xml`。只同步最高可用版本，跳过仅在 GitHub 发布的 RC。首次正式发布也会初始化 C 的测试入口。修复时只操作选中组的分支，禁止强制覆盖。
+- A 组固定访问 `releases/latest/download/appcast-*.xml`。正式发布同时带上 `fixtures/legacy-stable` 中由 A 签名的六份原始清单，默认指回 0.0.11。B 组保留 `update-channels/beta`。更旧的 `releases/download/beta` 冻结不动。beta.2 与 beta.3 用户应选正式版，因为旧测试地址无法同时满足两组验签。
+- C 正式版包含 16 个安装文件、6 份 C 清单、6 份历史清单和 SHA256SUMS，共 29 个文件。镜像仅同步 17 个非清单文件。预发布版 21 个文件，GitHub 专用 RC 不同步镜像、官网、Stable 或 Beta。
 
-0.0.8 和 beta.2 的旧测试地址 `releases/download/beta` 仍指向新签名的 beta.5。beta.3 又与 beta.4–7 共用 `update-channels/beta`。这些已安装的客户端无法通过一个静态清单同时验证两把公钥。发布及修复流程保留旧测试地址原样，不把旧组清单同步到新组测试通道。
+### 离线准备 Windows 和 Linux 过渡清单
 
-## 发布规则
+此步骤与正常发布分离。它只接受目标版本 **0.1.0 正式版**。先按[发布手册](README.md)核对来源和完整构建，保存 0.1.0 的 C 签名产物。不要用 RC、未验证的下载或重新打包的文件代替。迁移前先记录旧入口、各文件摘要和所在的提交。
 
-| 版本 | 构建及签名 | 正式版入口 | 测试版同步 |
-| --- | --- | --- | --- |
-| 0.0.x 维护版 | 仅 `legacy`，原文件名 | `appcast-*.xml` | 禁止 |
-| 新预发布版 | 仅 `current`，原文件名 | 不改变 latest | 仅同步最高版本 |
-| 0.1.0 及以上正式版 | 同一提交、两个独立构建 | 旧组 `appcast-*.xml`，新组 `current-appcast-*.xml` | 仅同步最高版本的新组清单，去掉文件名前缀 `current-`，保留签名字节 |
+1. 在原签名环境中分别选择 A（`legacy`）或 B（`current`），仅向签名进程注入原有的 `PLINTH_UPDATE_PRIVATE_KEY`。留在原环境的密钥无需导出到其他仓库。不要把密钥写在命令、日志或文件里。
+2. 运行下列第一条命令，输出目录必须尚不存在。第二条命令只用公钥，可在另一台机器上独立复核。将两条命令里的 `legacy` 一起替换为 `current` 即可处理 B 组。
 
-两组正式版入口均在 `https://github.com/DEEIX-AI/plinth/releases/latest/download/`。测试版入口在 `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/`。新组的正式版配置用 `current-{feed}` 指定文件名，构建 macOS 应用和启动 Windows、Linux 客户端时分别展开。旧组只配置正式版。新组 0.1.0 预发布版在独立正式版入口尚不可用时，允许把旧签名的 0.0.x 显示为手动回退提示。该提示不携带可安装对象，不抢先覆盖本组成功的检查结果。0.1.0 正式版及之后终止此回退。
+   ```sh
+   node release/common/migration-bridge.mjs --from legacy --dir release-assets --out bridge-legacy
+   node release/common/migration-bridge.mjs --from legacy --dir release-assets --verify bridge-legacy
+   ```
 
-- `PLINTH_UPDATE_PRIVATE_KEY` 对应新组，`PLINTH_LEGACY_UPDATE_PRIVATE_KEY` 对应旧组。只在发布环境配置这两项。准备任务从所需密钥推导公钥并对照历史记录，缺失、混用或陌生密钥均中止。各平台配置步骤只用公钥，签名步骤按组选择一个密钥。
-- 每个构建独立核对包内公钥、通道、架构和签名。macOS 核对最终 DMG 内的 `Info.plist`，Windows 和 Linux 检查可执行文件中的构建配置。旧组兼容包在平台名后加 `-legacy`。例如，旧清单引用 `Plinth-0.1.0-windows-x64-legacy.msi`，新组清单引用 `Plinth-0.1.0-windows-x64.msi`。旧组不重复发布 deb、rpm、Arch 包和便携包。
-- 正式版应有 37 个 GitHub 文件，含 12 份清单、24 个安装文件和 `SHA256SUMS`。汇总时按固定公钥核对清单、版本、架构、URL、长度和载荷签名，拒绝重复使用同一个更新包。R2 只同步 25 个非清单文件。发布后的核验、Beta 修复和 R2 补传均使用相同的清单与文件映射。
-- 保留 `SURequireSignedFeed` 和 `SUVerifyUpdateBeforeExtraction`。未来如需合并密钥，先单独规划 Developer ID 签名、公证和中间版本，参见 [Sparkle 密钥轮换说明](https://sparkle-project.org/documentation/#rotating-signing-keys)。
+3. 两次验证都校验 C 清单和原始安装包，再用旧公钥校验四份过渡清单和完全相同的六个安装包。Windows 同时核验两种安装程序。工具只写本地新目录，不发布文件。失败时整组停用。A 的历史私钥有暴露风险，默认使用手动迁移，启用前单独评审。
+4. 在隔离环境模拟 A 的原正式版地址及 B 的原测试版地址。按原安装方式完成首次升级、重启和数据核对。再使用只由 C 签名的 0.1.1 测试包检查第二次更新。两个阶段都要测试错误签名和文件被替换的情况。
+5. 只有发布获准、0.1.0 安装包可下载且实装验证通过后，才启用已复核的过渡清单。A 的四份清单随下一次正式版通过 `release/common/fixtures/legacy-stable/` 携带，B 的四份清单只替换旧 `update-channels/beta/` 中同名文件。保留两份 Mac 清单、已发布安装包和 C 的分支。不要修改已发布版本的文件。若无法满足这些条件，继续提供手动安装。
+6. 迁移只签这一次，保留精确指向 0.1.0 的清单供跳版用户使用。此后无需旧密钥参与日常发布。历史入口出现异常时停止迁移，保留已发布资产，使用事前留存的签名清单恢复。
 
 ## 验证依据
 
@@ -50,8 +59,8 @@ deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打�
 
 | 签名组 | 指纹 | 已核对公开清单 | 已核对 Apple 芯片 DMG 中的公钥 |
 | --- | --- | --- | --- |
-| 旧组 | `ee00ed414af56892` | 0.0.1–11，beta.2–3 | 0.0.8–11，beta.2–3 |
-| 新组 | `b259659f9e27ed2d` | beta.4–7 | beta.4–7 |
+| A 组 | `ee00ed414af56892` | 0.0.1–11，beta.2–3 | 0.0.8–11，beta.2–3 |
+| B 组 | `b259659f9e27ed2d` | beta.4–7 | beta.4–7 |
 
 0.0.8、beta.3 和 beta.4 的四个平台清单曾分别通过 SHA256SUMS 和 Ed25519 验证。本轮另核对 0.0.9–11、beta.6–7 的 24 份多平台清单，以及这五个版本的 Apple 芯片 DMG 摘要、签名和包内更新配置。
 
@@ -59,7 +68,7 @@ deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打�
 
 ## 候选版验证
 
-`node release/common/check-release.mjs` 核验 17 份历史清单。`node --test release/common/*.test.mjs` 用临时密钥模拟两组从历史入口获取 0.1.0、读取安装后配置并检查 0.1.1，同时验证缺包、错签、串组、清单损坏、较新 Beta 和单通道修复。`cargo xtask test --all` 检查客户端、打包工具和平台行为。
+`node release/common/check-release.mjs` 核验 17 份历史清单。`node --test release/common/*.test.mjs` 用临时密钥模拟 A、B 过渡到 C、Mac 手动安装和再次检查 0.1.1，覆盖缺包、错签、串组、清单损坏、较新 Beta 和单通道修复。模拟校验不代替系统安装。`cargo xtask test --all` 检查客户端、打包工具和平台行为。
 
 在候选提交的独立暂存目录汇集真实构建产物后，执行下列命令。它重建该目录的 `SHA256SUMS`，不会上传。
 
@@ -88,7 +97,7 @@ node release/common/publish.mjs --tag "v$(cat VERSION)" --sha "$(git rev-parse H
 
 06:46 复查时，beta.5 已标为预发布，稳定入口恢复到 0.0.8。四个平台的稳定清单均通过旧公钥验证，均被新公钥拒绝。Apple 芯片版的两条测试入口仍返回使用新密钥签名的 beta.5。表中两列按固定版本对比，发版时应另查实际入口。
 
-## Linux AppImage 的安装时机验证
+## Linux AppImage 的安装时机验证（历史双签名组方案）
 
 2026-12-20 在断开外网的 Ubuntu 24.04 ARM64 容器中，用临时密钥、回环 HTTPS 服务、隔离配置和本地 AppImage 调试包复测。使用修复后的源码分别构建三个版本，以便验证客户端自身的行为。这里的 beta.7 是本地重建版本，公开历史包的重启步骤见上文。
 

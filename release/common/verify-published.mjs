@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { BETA_CHANNEL_BASE, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { betaBase, betaBranch, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE } from "./config.mjs";
 import { betaBranchHead, checkSourceLink, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { checkBytes, download, publicJSON, validateMetadata, withPublished } from "./published.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
-import { pinnedKeys } from "./update-compat.mjs";
+import { pinnedKeys, updateTracks } from "./update-compat.mjs";
 import { verificationKey, verifyFeed } from "./update-signing.mjs";
 import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
 
@@ -27,7 +27,7 @@ async function releases(request) {
 }
 
 async function verifyFeeds({ assets, request }, channel, base) {
-  const feeds = assets.filter(asset => asset.feed && (channel !== "Beta" || asset.track === "current"));
+  const feeds = assets.filter(asset => asset.feed && (channel !== "Beta" || asset.track !== "legacy"));
   for (const asset of feeds) {
     const file = channel === "Beta" ? asset.sourceName : asset.name;
     const bytes = await download(request, `${base}/${file}`, asset.size);
@@ -63,14 +63,15 @@ async function checkStable(release, published) {
 
 async function repairBeta(release, run) {
   const { directory, version, assets, request, keys = pinnedKeys } = release;
-  const key = verificationKey(keys.current);
+  const track = updateTracks(version)[0];
+  const key = verificationKey(keys[track]);
   const repository = PUBLIC_REPOSITORY;
-  const betaBranchSha = betaBranchHead({ gh: run, repository });
+  const betaBranchSha = betaBranchHead({ gh: run, repository, version });
   let changed = !betaBranchSha;
   // Read the exact parent commit. An old CDN response must never trigger a rollback.
   if (betaBranchSha) {
-    for (const asset of assets.filter(item => item.feed && item.track === "current")) {
-      const base = BETA_CHANNEL_BASE.replace(`/${UPDATE_CHANNELS_BRANCH}/`, `/${betaBranchSha}/`);
+    for (const asset of assets.filter(item => item.feed && item.track === track)) {
+      const base = betaBase(version).replace(`/${betaBranch(version)}/`, `/${betaBranchSha}/`);
       const current = await download(request, `${base}/${asset.sourceName}`, 1024 * 1024, { optional: true });
       if (current?.equals(readFileSync(join(directory, asset.name)))) continue;
       if (current) {
@@ -85,7 +86,7 @@ async function repairBeta(release, run) {
   if (!changed) return;
   const current = await releases(request);
   checkActiveRelease(release, current);
-  if (!shouldSyncBetaChannel(version, current, { hasBetaBranch: Boolean(betaBranchSha) })) {
+  if (!shouldSyncBetaChannel(version, current)) {
     throw new Error(`Beta: ${release.tag} is no longer the active release`);
   }
   // The ref update is a fast-forward from the inspected head. Never force a concurrent writer out.
@@ -103,9 +104,9 @@ export async function verifyPublished({ tag, version = workspaceVersion(), repai
     await checkStable(release, published);
     if (githubOnly(version)) return console.log("GitHub-only release verified. No Beta feed or R2 mirror expected.");
     if (repair === "r2") return verifyMirror(release, { create });
-    if (shouldSyncBetaChannel(version, published, { hasBetaBranch: true })) {
+    if (shouldSyncBetaChannel(version, published)) {
       if (repair === "beta") await repairBeta(release, run);
-      await verifyFeeds(release, "Beta", BETA_CHANNEL_BASE);
+      await verifyFeeds(release, "Beta", betaBase(version));
     } else if (repair) {
       throw new Error(`Beta: refusing to roll back to ${tag}`);
     } else {

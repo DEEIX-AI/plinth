@@ -1,5 +1,5 @@
 // Stage verified native bundles under their public release file names.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { msiVersion, version as currentVersion } from "./config.mjs";
@@ -44,26 +44,31 @@ export function releaseAssets(platform, version, track = updateTracks(version)[0
       name: `plinth-${version}-1-${archMachine}.pkg.tar.zst`,
     });
   }
-  // Bundlers and native verification always use the original filenames in isolated jobs.
-  // Only publication renames them. The legacy feed URL is hard-coded in shipped clients.
-  const dual = updateTracks(version).length === 2;
-  const compatibilityBuild = dual && track === "legacy";
-  return assets.filter(asset => !compatibilityBuild || asset.feed || asset.update).map(asset => {
-    const sourceName = asset.name;
-    let name = sourceName;
-    if (dual && asset.feed && track === "current") name = `current-${sourceName}`;
-    if (compatibilityBuild && asset.update) name = `Plinth-${version}-${platform}-legacy${asset.extension}`;
-    return { ...asset, track, name, sourceName };
+  return assets.map(asset => {
+    const prefix = track === "unified" && asset.feed && !version.includes("-") ? "unified-" : "";
+    return { ...asset, track, name: prefix + asset.name, sourceName: asset.name };
   });
 }
 
-export function allReleaseAssets(version) {
-  return updateTracks(version).flatMap(track =>
-    releasePlatforms.flatMap(platform => releaseAssets(platform, version, track)));
+// The A client always asks GitHub latest for the unprefixed name. Carry
+// the last signed response verbatim so it never receives an incompatible feed.
+function frozenAsset(platform, version) {
+  if (updateTracks(version)[0] !== "unified" || version.includes("-")) return undefined;
+  return releaseAssets(platform, "0.0.11").find(asset => asset.feed);
 }
 
-// Derive optional downloads from the same list used for staging. A legacy-only
-// maintenance build still needs them, unlike the legacy half of a dual release.
+export function frozenAssets(version) {
+  return releasePlatforms.map(platform => frozenAsset(platform, version)).filter(Boolean);
+}
+
+export function frozenFile(name) {
+  return new URL(`./fixtures/legacy-stable/${name}`, import.meta.url);
+}
+
+export function allReleaseAssets(version) {
+  return [...releasePlatforms.flatMap(platform => releaseAssets(platform, version)), ...frozenAssets(version)];
+}
+
 export function buildPlan(platform, version, track = buildTrack(version)) {
   const files = releaseAssets(platform, version, track);
   const has = directory => files.some(file => file.directory === directory);
@@ -85,12 +90,14 @@ export function collectReleaseAssets({ platform, version, bundle, out, track = b
     if (matches.length !== 1 || matches[0] !== spec.sourceName) throw new Error(`expected one ${spec.sourceName} in ${directory}`);
     plan.push({ from: join(directory, spec.sourceName), to: join(out, spec.name) });
   }
+  const frozen = frozenAsset(platform, version);
+  if (frozen) plan.push({ from: frozenFile(frozen.name), to: join(out, frozen.name) });
   for (const { from, to } of plan) {
     requireFile(from);
     if (existsSync(to)) throw new Error(`release asset already staged: ${to}`);
   }
   mkdirSync(out, { recursive: true });
-  for (const { from, to } of plan) copyFileSync(from, to);
+  for (const { from, to } of plan) copyFileSync(from, to, constants.COPYFILE_EXCL);
   return plan.map(({ to }) => to);
 }
 

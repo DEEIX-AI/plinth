@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>plinth</title>
+    <item>
+      <title>0.0.11</title>
+      <sparkle:version>0.0.11</sparkle:version>
+      <sparkle:shortVersionString>0.0.11</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.0.11/Plinth-0.0.11-linux-x64.AppImage" length="10574328" type="application/octet-stream" sparkle:os="linux" arch="x86_64" sparkle:edSignature="f7TNzPvxWF7l7BvQGL/pX+4jSscaarOMhSI0VYxBW1Bng3qV2AQ23ENH2bepAtLByueQUiOS53xcI/5ouGcyCQ=="/>
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: 2m4U/nJSiP9g8F1S/FjlCarmz9PT4KAF90xnLbNKKiQPnMUCCci8kyKilLo/9hQFdK+uIZQ8l2HjsGR/K+shBQ==
+length: 667
+-->

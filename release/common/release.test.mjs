@@ -12,7 +12,7 @@ import { buildTrack, checkUpdateCompatibility, currentKey, legacyKey, pinnedKeys
 import { publicKey, signFeed, verifyFeed, verificationKey } from "./update-signing.mjs";
 import { verifyBuild } from "./verify-build.mjs";
 import { checkRelease } from "./check-release.mjs";
-import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
+import { betaBase, BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
 import { prepareDraft, verifySourceTag, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
@@ -131,29 +131,29 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
   assert.equal(
     updateChannels("0.1.0"),
-    `stable=${STABLE_CHANNEL_BASE}/current-{feed} beta=${BETA_CHANNEL_BASE}`,
+    `stable=${STABLE_CHANNEL_BASE}/unified-{feed} beta=${betaBase("0.1.0")}`,
   );
   assert.equal(
     updateChannels("0.1.0-beta.8"),
-    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed} stable-legacy=${STABLE_CHANNEL_BASE}`,
+    `beta=${betaBase("0.1.0-beta.8")} stable=${STABLE_CHANNEL_BASE}/unified-{feed}`,
   );
 });
 
 test("checkRelease validates version, prerelease format, and categorized changelogs", () => {
   const dir = mkdtempSync(join(tmpdir(), "plinth-release-check-"));
   try {
-    writeFileSync(join(dir, "VERSION"), "0.1.0-beta.1\n");
+    writeFileSync(join(dir, "VERSION"), "0.1.0-rc.1\n");
     writeFileSync(
       join(dir, "CHANGELOG.md"),
-      "## 0.1.0-beta.1 · 2026-12-05\n\n### ✨ Feature\n\n- Beta 1.\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### ✨ Feature\n\n- Beta 1.\n",
     );
     writeFileSync(
       join(dir, "CHANGELOG.zh-CN.md"),
-      "## 0.1.0-beta.1 · 2026-12-05\n\n### ✨ 新功能\n\n- 测试版 1。\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### ✨ 新功能\n\n- 测试版 1。\n",
     );
 
     const ok = checkRelease({ directory: dir });
-    assert.equal(ok.version, "0.1.0-beta.1");
+    assert.equal(ok.version, "0.1.0-rc.1");
     assert.equal(ok.channel, "beta");
     assert.equal(ok.msiVersion, "0.1.0.1");
 
@@ -170,7 +170,7 @@ test("checkRelease validates version, prerelease format, and categorized changel
       /CHANGELOG\.md is missing heading/,
     );
 
-    writeFileSync(join(dir, "CHANGELOG.md"), "## 0.1.0-beta.1 · 2026-12-05\n\n- Uncategorized.\n");
+    writeFileSync(join(dir, "CHANGELOG.md"), "## 0.1.0-rc.1 · 2026-12-05\n\n- Uncategorized.\n");
     assert.throws(
       () => checkRelease({ directory: dir }),
       /must include at least one category heading/,
@@ -178,7 +178,7 @@ test("checkRelease validates version, prerelease format, and categorized changel
 
     writeFileSync(
       join(dir, "CHANGELOG.md"),
-      "## 0.1.0-beta.1 · 2026-12-05\n\n### What's new\n\n- Wrong heading.\n",
+      "## 0.1.0-rc.1 · 2026-12-05\n\n### What's new\n\n- Wrong heading.\n",
     );
     assert.throws(
       () => checkRelease({ directory: dir }),
@@ -262,19 +262,19 @@ test("shouldMarkLatest and shouldSyncBetaChannel handle beta, graduation, and ho
     draft,
   });
 
-  // 1. First beta (0.1.0-beta.1) after 0.0.2 -> makeLatest=false, syncBeta=true
+  // The beta.1 tag has no verified signer.
   assert.equal(shouldMarkLatest("0.1.0-beta.1", [rel("v0.0.2")]), false);
-  assert.equal(shouldSyncBetaChannel("0.1.0-beta.1", [rel("v0.0.2")]), true);
+  assert.equal(shouldSyncBetaChannel("0.1.0-beta.1", [rel("v0.0.2")]), false);
 
   // 2. Stable 0.1.0 graduating 0.1.0-beta.2 when beta channel exists -> makeLatest=true, syncBeta=true
   const withBeta = [rel("v0.0.2"), rel("v0.1.0-beta.2"), rel("beta", true)];
   assert.equal(shouldMarkLatest("0.1.0", withBeta), true);
   assert.equal(shouldSyncBetaChannel("0.1.0", withBeta), true);
-  assert.equal(shouldSyncBetaChannel("0.1.0", [rel("v0.0.8"), rel("v0.1.0-beta.2")], { hasBetaBranch: true }), true);
+  assert.equal(shouldSyncBetaChannel("0.1.0", [rel("v0.0.8"), rel("v0.1.0-beta.2")]), true);
 
-  // 3. Stable 0.1.0 when no beta release exists yet -> makeLatest=true, syncBeta=false
+  // 3. Seed the dedicated C Beta endpoint even on its first stable release.
   assert.equal(shouldMarkLatest("0.1.0", [rel("v0.0.2")]), true);
-  assert.equal(shouldSyncBetaChannel("0.1.0", [rel("v0.0.2")]), false);
+  assert.equal(shouldSyncBetaChannel("0.1.0", [rel("v0.0.2")]), true);
 
   // 4. Hotfix 0.1.1 when 0.2.0 is already published -> makeLatest=false, syncBeta=false
   const after020 = [rel("v0.1.0"), rel("v0.2.0"), rel("beta", true)];
@@ -641,10 +641,10 @@ test("historical trust split is explicit and a third signer cannot enter either 
   assert.deepEqual(checkUpdateCompatibility(version, { current: currentKey }), ["current"]);
   assert.deepEqual(checkUpdateCompatibility("0.0.11", { legacy: legacyKey }), ["legacy"]);
   assert.equal(updateChannels("0.0.11"), `stable=${STABLE_CHANNEL_BASE}`);
-  assert.equal(updateChannels("0.1.0", "legacy"), `stable=${STABLE_CHANNEL_BASE}`);
-  assert.equal(updateChannels("0.2.0-rc.1"), `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}/current-{feed}`);
-  assert.deepEqual(checkUpdateCompatibility("0.1.0", pinnedKeys), ["current", "legacy"]);
-  assert.deepEqual(updateTracks("1.0.0"), ["current", "legacy"]);
+  assert.throws(() => updateChannels("0.1.0", "legacy"), /Invalid update track/);
+  assert.equal(updateChannels("0.2.0-rc.1"), `beta=${betaBase("0.2.0-rc.1")} stable=${STABLE_CHANNEL_BASE}/unified-{feed}`);
+  assert.deepEqual(checkUpdateCompatibility("0.1.0", pinnedKeys), ["unified"]);
+  assert.deepEqual(updateTracks("1.0.0"), ["unified"]);
   for (const [v, track] of [["0.0.11", "current"], [version, "legacy"], ["0.1.0", "other"]]) {
     assert.throws(() => buildTrack(v, track), /Invalid update track/);
   }
@@ -655,10 +655,10 @@ test("historical trust split is explicit and a third signer cannot enter either 
   ]) assert.throws(() => checkUpdateCompatibility("0.1.0", candidates), /incompatible/);
   assert.throws(() => checkUpdateCompatibility(version, { current: legacyKey }), /incompatible/);
   assert.throws(() => checkUpdateCompatibility("0.0.11", { legacy: currentKey }), /incompatible/);
-  assert.equal(shouldSyncBetaChannel("0.0.11", [], { hasBetaBranch: true }), false);
+  assert.equal(shouldSyncBetaChannel("0.0.11", []), false);
   for (const historical of ["0.1.0-beta.2", "0.1.0-beta.3"]) {
     assert.deepEqual(updateTracks(historical), ["legacy"]);
-    assert.equal(shouldSyncBetaChannel(historical, [], { hasBetaBranch: true }), false);
+    assert.equal(shouldSyncBetaChannel(historical, []), false);
     assert.throws(() => checkUpdateCompatibility(historical, pinnedKeys), /archived Beta/);
   }
   assert.throws(() => syncBetaChannel({ version: "0.0.11" }), /Invalid update track/);
@@ -788,22 +788,23 @@ test("the native build gate checks the installed key, signed-feed flags and next
     const other = track === "legacy" ? "current" : "legacy";
     const executable = Buffer.from(`${updateChannels(version, track)}\0${pinnedKeys[track]}`);
     verifyBuild({ track, version, bytes: executable });
-    assert.throws(() => verifyBuild({ track: other, version, bytes: executable }), /configuration/);
-    if (track === "legacy") {
-      const legacyBeta = Buffer.concat([executable, Buffer.from(` beta=${BETA_CHANNEL_BASE}`)]);
-      assert.throws(() => verifyBuild({ track, version, bytes: legacyBeta }), /configuration/);
+    assert.throws(() => verifyBuild({ track: other, version, bytes: executable }), /Invalid update track/);
+    for (const old of ["0.0.11", "0.1.0-beta.7"]) {
+      const swapped = Buffer.from(`${updateChannels(old)}\0${pinnedKeys[track]}`);
+      assert.throws(() => verifyBuild({ track, version, bytes: swapped }), /configuration/);
+      if (old.includes("beta")) {
+        assert.throws(() => verifyBuild({ track, version, bytes: Buffer.concat([executable, swapped]) }), /configuration/);
+      }
     }
-    const swapped = Buffer.from(`${updateChannels(version, other)}\0${pinnedKeys[track]}`);
-    assert.throws(() => verifyBuild({ track, version, bytes: swapped }), /configuration/);
     for (const arch of ["arm64", "x86_64"]) {
       const file = `appcast-macos-${arch}.xml`;
-      const stable = `${STABLE_CHANNEL_BASE}/${track === "legacy" ? "" : "current-"}${file}`;
-      const beta = `${BETA_CHANNEL_BASE}/${file}`;
+      const stable = `${STABLE_CHANNEL_BASE}/unified-${file}`;
+      const beta = `${betaBase(version)}/${file}`;
       const plist = {
         CFBundleIdentifier: "io.github.loosand.plinth", CFBundleShortVersionString: version, CFBundleVersion: version,
         SUPublicEDKey: pinnedKeys[track], SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
         SUFeedURL: stable, PlinthUpdateFeeds: [stable],
-        ...(track === "legacy" ? {} : { PlinthUpdateBetaFeeds: [beta] }),
+        PlinthUpdateBetaFeeds: [beta],
       };
       const verify = overrides => verifyBuild({ track, version, arch, bytes: Buffer.from(JSON.stringify({ ...plist, ...overrides })) });
       verify({});

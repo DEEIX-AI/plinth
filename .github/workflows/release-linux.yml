@@ -3,9 +3,8 @@ name: Release · Linux
 on:
   workflow_call:
     secrets:
-      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
-        required: false
-      PLINTH_UPDATE_PRIVATE_KEY:
+      # Resolved by the signing environment. The caller never passes this key.
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
         required: false
     inputs:
       update-track:
@@ -91,7 +90,7 @@ jobs:
       # downloaded programs and do not need it.
       - name: Sign the update feed
         env:
-          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}
+          PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
         run: node release/common/sign-updates.mjs --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Check the update feed against the packages
         run: bash release/linux/baseline.sh cargo run --locked --package xtask -- verify-updates --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"

@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { extractChangelogSection } from "./check-release.mjs";
-import { allReleaseAssets, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { channelOf, githubOnly, PUBLIC_REPOSITORY, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { allReleaseAssets, frozenAssets, frozenFile, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
+import { betaBranch, githubOnly, PUBLIC_REPOSITORY, releaseAssetUrl } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verifyStagedUpdates } from "./sign-updates.mjs";
 import { checkHistoricalFeeds, pinnedKeys, updateTracks } from "./update-compat.mjs";
@@ -69,11 +69,10 @@ export async function inspectRelease(options, keys = pinnedKeys) {
     }
   }
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
-  // Signing one binary twice strands one group on the next launch.
-  const hashes = new Map(entries.map(({ name, sha256 }) => [name, sha256]));
-  for (const asset of allReleaseAssets(options.version)) {
-    if (asset.update && asset.name !== asset.sourceName && hashes.get(asset.name) === hashes.get(asset.sourceName)) {
-      throw new Error(`Identical current and legacy update payloads: ${asset.name}`);
+  for (const { name } of frozenAssets(options.version)) {
+    const bytes = readFileSync(join(options.directory, name));
+    if (!bytes.equals(readFileSync(frozenFile(name))) || !verifyFeed(bytes, verificationKey(pinnedKeys.legacy))) {
+      throw new Error(`Invalid frozen Stable response in ${name}`);
     }
   }
   return { files, checksums: Buffer.from(formatChecksums(entries)) };
@@ -108,21 +107,21 @@ export function shouldMarkLatest(version, publishedReleases) {
   return true;
 }
 
-export function shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch = false } = {}) {
-  if (githubOnly(version) || !updateTracks(version).includes("current")) return false;
+export function shouldSyncBetaChannel(version, publishedReleases) {
+  if (githubOnly(version) || version === "0.1.0-beta.1" || updateTracks(version).includes("legacy")) return false;
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
     return other !== null && !githubOnly(other) && compareSemver(other, version) > 0;
   });
-  if (hasNewerPublished) return false;
-  if (channelOf(version) === "beta") return true;
-  return hasBetaBranch || publishedReleases.some((item) => !item?.draft && item?.tag_name === "beta");
+  // Seed C's branch on its first eligible release, even when that is a stable.
+  return !hasNewerPublished;
 }
 
-export function betaBranchHead({ gh, repository }) {
-  const refs = JSON.parse(gh(["api", `repos/${repository}/git/matching-refs/heads/${UPDATE_CHANNELS_BRANCH}`]));
-  const ref = refs.find((item) => item.ref === `refs/heads/${UPDATE_CHANNELS_BRANCH}`);
+export function betaBranchHead({ gh, repository, version = workspaceVersion() }) {
+  const branch = betaBranch(version);
+  const refs = JSON.parse(gh(["api", `repos/${repository}/git/matching-refs/heads/${branch}`]));
+  const ref = refs.find((item) => item.ref === `refs/heads/${branch}`);
   if (!ref) return null;
   if (!/^[0-9a-f]{40}$/.test(ref.object?.sha)) throw new Error("Invalid Beta branch head");
   return ref.object.sha;
@@ -130,17 +129,20 @@ export function betaBranchHead({ gh, repository }) {
 
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
   if (githubOnly(version)) throw new Error("GitHub-only releases cannot update Beta");
-  const key = verificationKey(keys.current);
+  const branch = betaBranch(version);
+  const track = updateTracks(version)[0];
+  if (track === "legacy") throw new Error("Invalid update track for Beta");
+  const key = verificationKey(keys[track]);
   const feeds = releasePlatforms.map(platform => {
-    const feed = releaseAssets(platform, version, "current").find(asset => asset.feed);
+    const feed = releaseAssets(platform, version, track).find(asset => asset.feed);
     const bytes = readFileSync(join(directory, feed.name));
     if (!verifyFeed(bytes, key) || !bytes.includes(`<sparkle:version>${version}</sparkle:version>`)) {
-      throw new Error(`Beta: invalid current signature or version for ${feed.name}`);
+      throw new Error(`Beta: invalid ${track} signature or version for ${feed.name}`);
     }
     return { name: feed.sourceName, bytes };
   });
 
-  // Commit the active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
+  // Keep each signing group's branch independent. Rebuild only that group's tree.
   const entries = feeds.map(({ name, bytes }) => {
     const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
       content: bytes.toString("base64"),
@@ -162,19 +164,19 @@ export function syncBetaChannel({ gh, repository, directory, version, betaBranch
     parents: betaBranchSha ? [betaBranchSha] : [],
   })));
   if (betaBranchSha) {
-    gh(["api", "--method", "PATCH", `repos/${repository}/git/refs/heads/${UPDATE_CHANNELS_BRANCH}`, "--input", "-"], JSON.stringify({
+    gh(["api", "--method", "PATCH", `repos/${repository}/git/refs/heads/${branch}`, "--input", "-"], JSON.stringify({
       sha: commit.sha,
     }));
   } else {
     gh(["api", "--method", "POST", `repos/${repository}/git/refs`, "--input", "-"], JSON.stringify({
-      ref: `refs/heads/${UPDATE_CHANNELS_BRANCH}`,
+      ref: `refs/heads/${branch}`,
       sha: commit.sha,
     }));
   }
 
   // Clients on releases/download/beta trust the legacy key. Never copy the
   // current signer's feeds there, even if that release already exists.
-  return `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`;
+  return `https://github.com/${repository}/tree/${branch}/beta`;
 }
 
 export function buildReleasePayload({ tag, version, body, sha }) {
@@ -305,10 +307,15 @@ export function releaseNotes(version, {
     const zhNotes = formatReleaseChangelog(zhContent, version);
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
   }
-  const migration = updateTracks(version).length === 2 ? `
-**Upgrading to stable** · On 0.0.x or 0.1.0-beta.2–3, select Stable. On 0.1.0-beta.4–7, use Beta for this upgrade, then select Stable. If the channel is unavailable, quit Plinth and install the matching download above after verifying SHA256SUMS. Files marked \`-legacy\` are for automatic updates only.
+  const manualOnly = githubOnly(version) ? `
+This candidate is a manual download. Update checks may report an unavailable channel until the first signed C feeds go live.
 
-**升级到正式版** · 0.0.x 和 0.1.0-beta.2–3 请选正式版。0.1.0-beta.4–7 请先从测试版通道升级，再切回正式版。若通道不可用，请退出 Plinth，核对 SHA256SUMS 后安装上表对应的文件。带 \`-legacy\` 的文件仅供自动更新使用。
+本候选版需手动下载。首份新签名清单上线之前，检查更新可能提示通道不可用。
+` : "";
+  const migration = updateTracks(version).includes("unified") ? `
+**Update signing key change** · From 0.0.x or 0.1.0-beta.2–7, save your work and quit Plinth. Verify SHA256SUMS, then install the matching download over your existing app once. Keep your workspace and settings. Use the same architecture and installer type. Managed installations should use their package manager.
+
+**更新签名已切换** · 从 0.0.x 或 0.1.0-beta.2–7 升级时，请保存文档并退出 Plinth。核对 SHA256SUMS，选择相同架构和安装方式的文件覆盖安装一次。保留工作区和配置。通过包管理器安装的用户请沿用原方式。
 ` : "";
   return `${notes}
 
@@ -328,7 +335,7 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}${linuxArm.arch
 | Windows · ARM64 · Portable | ${windowsArm.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
-${migration}${licenseSection}
+${migration}${manualOnly}${licenseSection}
 For security concerns, use [private reporting](https://github.com/DEEIX-AI/plinth/security) when available. Otherwise [contact the team](mailto:contact@plinthwrite.com) to request a private channel before sharing details.
 
 如需报告安全问题，请优先使用[私密报告](https://github.com/DEEIX-AI/plinth/security)。若入口不可用，请先[联系团队](mailto:contact@plinthwrite.com)确认私密渠道，再提供详情。
@@ -385,9 +392,9 @@ async function main() {
     checkSourceLink(release, sha);
   }
   if (!keepDraft && !githubOnly(version)) {
-    const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     const current = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"])).flat();
-    if (shouldSyncBetaChannel(version, current, { hasBetaBranch: Boolean(betaBranchSha) })) {
+    if (shouldSyncBetaChannel(version, current)) {
+      const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo, version });
       const branchUrl = syncBetaChannel({
         gh,
         repository: releaseRepo,
