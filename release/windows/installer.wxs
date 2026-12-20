@@ -200,23 +200,25 @@
                SystemFileAssociations so their default program stays unchanged, and "Open in Plinth" on
                a folder and on the empty space inside one (also the desktop), where %V is that folder.
                Windows 11 shows these under "Show more options". -->
+          <!-- Menu features install independently of Main. Use the resolved target directory
+               for the mandatory executable to avoid cross-feature file references (ICE69). -->
           <Component Id="FolderMenu" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Value="Open in Plinth" Type="string" KeyPath="yes"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%V&quot;" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth" Name="Icon" Value="[INSTALLFOLDER]plinth.exe,0" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\plinth\command" Value="&quot;[INSTALLFOLDER]plinth.exe&quot; &quot;%V&quot;" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Value="Open in Plinth" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%V&quot;" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth" Name="Icon" Value="[INSTALLFOLDER]plinth.exe,0" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\plinth\command" Value="&quot;[INSTALLFOLDER]plinth.exe&quot; &quot;%V&quot;" Type="string"/>
           </Component>
           <Component Id="FileMenu" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Menu" Type="integer" Value="1" KeyPath="yes"/>
             <?foreach Type in $(var.FileTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Value="Open with Plinth" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Name="Position" Value="Bottom" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Name="Icon" Value="[#PlinthExe],0" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth" Name="Icon" Value="[INSTALLFOLDER]plinth.exe,0" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.$(var.Type)\shell\plinth\command" Value="&quot;[INSTALLFOLDER]plinth.exe&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
           </Component>
           <!-- The plinth: URL scheme: plinth://file/<absolute path>[:line[:column]] opens a file or

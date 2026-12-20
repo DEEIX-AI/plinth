@@ -37,6 +37,7 @@ function Assert-ShellIntegration([bool]$FileMenu, [bool]$FolderMenu) {
         if (-not $enabled) { continue }
         $verb = Get-ItemProperty -LiteralPath $key
         if (-not $verb.'(default)' -or $verb.Position -ne 'Bottom') { throw "${kind}: invalid label or position under $path" }
+        if ($verb.Icon -ne "$directory\plinth.exe,0") { throw "${kind}: wrong icon under ${path}: $($verb.Icon)" }
         $argument = if ($folder) { '%V' } else { '%1' }
         $command = (Get-ItemProperty -LiteralPath "$key\command").'(default)'
         if ($command -ne "`"$directory\plinth.exe`" `"$argument`"") { throw "${kind}: wrong command under ${path}: $command" }
