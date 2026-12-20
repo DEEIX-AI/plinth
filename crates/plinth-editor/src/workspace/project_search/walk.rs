@@ -142,7 +142,7 @@ impl Walk {
             .min(MAX_THREADS);
         #[cfg(target_arch = "wasm32")]
         let threads = 1;
-        let queue = Arc::new(Queue::default());
+        let queue = Arc::new(plinth_search::SearchQueue::default());
 
         let helpers = {
             let (walk, queue, sender) = (Arc::clone(&self), Arc::clone(&queue), sender.clone());
@@ -293,59 +293,6 @@ impl Walk {
             *last = Some(Instant::now());
             drop(last);
             (self.wake)();
-        }
-    }
-}
-
-/// 遍历线程放入、读取线程取走的待搜索文件队列。
-///
-/// 遍历结束后关闭队列，取空后读取线程退出。
-#[derive(Default)]
-struct Queue {
-    state: Mutex<(std::collections::VecDeque<PathBuf>, bool)>,
-    ready: std::sync::Condvar,
-}
-
-/// 队列中待搜索文件的最大数量（个，经验值）。
-///
-/// 遍历目录比读文件快，不加限制时整个目录的路径都会堆积在队列里；该值只影响队列的内存占用。
-/// 队列已满时的处理见 [`Queue::push`]。
-const QUEUE_MAX: usize = 1024;
-
-impl Queue {
-    /// 把 `path` 放入队列；队列已满时取出最早的一个返回，由遍历线程自己处理。
-    ///
-    /// 这样即使帮手线程都在忙，遍历线程也总有文件可处理。
-    fn push(&self, path: PathBuf) -> Option<PathBuf> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = (state.0.len() >= QUEUE_MAX)
-            .then(|| state.0.pop_front())
-            .flatten();
-        state.0.push_back(path);
-        self.ready.notify_one();
-        full
-    }
-
-    /// 关闭队列：不再放入新文件，取空后 [`Queue::pop`] 返回 `None`。
-    fn close(&self) {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
-        self.ready.notify_all();
-    }
-
-    /// 取出一个文件；队列为空时阻塞等待，队列已关闭且取空时返回 `None`。
-    fn pop(&self) -> Option<PathBuf> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(path) = state.0.pop_front() {
-                return Some(path);
-            }
-            if state.1 {
-                return None;
-            }
-            state = self
-                .ready
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 }

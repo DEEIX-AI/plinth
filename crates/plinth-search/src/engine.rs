@@ -1,14 +1,13 @@
 //! 并行搜索一批文件：一个线程取出要搜索的文件，若干线程读文件并匹配，匹配总数有上限。
 
-use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
 use plinth_core::Lines;
 
+use crate::SearchQueue;
 use crate::lines::{LineMatch, search_lines};
 use crate::matcher::Matcher;
 use crate::query::Filter;
@@ -21,11 +20,6 @@ use crate::walk::{
 ///
 /// 每个线程同一时刻最多处理一个文件；读文件和匹配受磁盘与内存带宽所限，更多线程收益很小。
 pub const MAX_THREADS: usize = 4;
-/// 队列中待搜索文件的最大数量（个，取自调参）。
-///
-/// 遍历目录比读文件快，不加限制时整个目录的路径都会堆积在队列里；该值只影响队列的内存占用。
-/// 队列已满时的处理见 [`Queue::push`]。
-const QUEUE_MAX: usize = 1024;
 
 /// 搜索哪些文件。
 pub enum Scope {
@@ -222,7 +216,7 @@ pub fn search_parallel(
     let threads = thread::available_parallelism()
         .map_or(2, |n| n.get())
         .min(MAX_THREADS);
-    let queue = Queue::default();
+    let queue = SearchQueue::default();
     let handle = |searcher: &mut Searcher<'_>, path: &Path| {
         if !budget.stopped() && visit(searcher, path).is_break() {
             budget.stop();
@@ -254,51 +248,4 @@ pub fn search_parallel(
             handle(&mut searcher, &path);
         }
     });
-}
-
-/// 取文件的线程放入、读文件的线程取走的待搜索文件队列。
-///
-/// 取完文件后关闭队列，取空后读文件的线程退出。
-#[derive(Default)]
-struct Queue {
-    state: Mutex<(VecDeque<PathBuf>, bool)>,
-    ready: Condvar,
-}
-
-impl Queue {
-    /// 把 `path` 放入队列；队列已满时取出最早的一个返回，由取文件的线程自己处理。
-    ///
-    /// 这样即使别的线程都在忙，取文件的线程也总有文件可处理。
-    fn push(&self, path: PathBuf) -> Option<PathBuf> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = (state.0.len() >= QUEUE_MAX)
-            .then(|| state.0.pop_front())
-            .flatten();
-        state.0.push_back(path);
-        self.ready.notify_one();
-        full
-    }
-
-    /// 关闭队列：不再放入新文件，取空后 [`Queue::pop`] 返回 `None`。
-    fn close(&self) {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
-        self.ready.notify_all();
-    }
-
-    /// 取出一个文件；队列为空时阻塞等待，队列已关闭且取空时返回 `None`。
-    fn pop(&self) -> Option<PathBuf> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some(path) = state.0.pop_front() {
-                return Some(path);
-            }
-            if state.1 {
-                return None;
-            }
-            state = self
-                .ready
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
 }
