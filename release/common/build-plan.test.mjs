@@ -75,7 +75,12 @@ function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
   assert.match(source.run, /JSON\.stringify\(updateTracks\(version\)\)/);
   const keys = prepare.resolve.steps.find(step => step.run === "node release/common/update-compat.mjs").env;
   assert.deepEqual(keys, { PLINTH_UPDATE_PRIVATE_KEY: "${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}" });
-  assert.doesNotMatch(JSON.stringify(parent), /UPDATE_PRIVATE_KEY/);
+  for (const name of ["prepare", "macos", "linux", "windows"]) {
+    assert.equal(parent[name].secrets?.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY,
+      "${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}", name + " must pass the named signer");
+  }
+  assert.doesNotMatch(JSON.stringify(parent), /PLINTH_(?:LEGACY_)?UPDATE_PRIVATE_KEY/);
+  assert.doesNotMatch(JSON.stringify([parent.publish, parent.dispatch]), /UPDATE_PRIVATE_KEY/);
   const targets = [];
   for (const [os, { build }] of Object.entries({ macos, linux, windows })) {
     const job = parent[os];
@@ -124,6 +129,11 @@ test("all native jobs consume the plan and reject missing or colliding architect
   const jobs = workflows(t);
   if (!jobs) return;
   checkWorkflows(jobs);
+  for (const name of ["prepare", "macos", "linux", "windows"]) {
+    const missing = structuredClone(jobs);
+    delete missing.release[name].secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY;
+    assert.throws(() => checkWorkflows(missing), /must pass the named signer/);
+  }
   const duplicate = structuredClone(jobs);
   duplicate.release.linux.strategy.matrix.arch = ["x64", "x64"];
   assert.throws(() => checkWorkflows(duplicate), /unexpected release targets/);
@@ -203,8 +213,8 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   for (const [name, job] of Object.entries({ prepare: "resolve", macos: "build", linux: "build", windows: "build" })) {
     assert.deepEqual(Object.keys(events(flows[name])), ["workflow_call"]);
     assert.equal(flows[name].jobs[job].environment, "signing");
-    const { PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: unified, ...declared } = events(flows[name]).workflow_call.secrets;
-    assert.equal(unified.required, false);
+    const declared = events(flows[name]).workflow_call.secrets;
+    assert.equal(declared.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY.required, true);
     assert.equal(JSON.stringify(flows[name].jobs).match(/secrets\.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY/g)?.length, 1);
     assert.deepEqual(Object.keys(parent[name].secrets ?? {}).sort(), Object.keys(declared).sort());
     for (const secret of Object.keys(declared)) {

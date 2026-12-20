@@ -3,9 +3,9 @@ name: Release · macOS
 on:
   workflow_call:
     secrets:
-      # Resolved by the signing environment. The caller never passes this key.
+      # The caller passes the name. The signing environment supplies the value.
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
-        required: false
+        required: true
       APPLE_CERTIFICATE:
         required: false
       APPLE_CERTIFICATE_PASSWORD:

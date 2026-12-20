@@ -121,7 +121,7 @@ For the one-time transition and manual installs, follow the [upgrade matrix](upd
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The reusable jobs declare their named secret inputs. The publisher alone needs write access to release contents. Configure the website token only in the website environment.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher alone needs write access to release contents. Configure the website token only in the website environment.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |

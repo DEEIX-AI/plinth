@@ -68,6 +68,8 @@ jobs:
       release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
       expected-version: ${{ inputs.expected_version || '' }}
       expected-sha: ${{ inputs.expected_sha || '' }}
+    secrets:
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
 
   macos:
     name: macOS (${{ matrix.track }})
@@ -80,6 +82,7 @@ jobs:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       update-track: ${{ matrix.track }}
     secrets:
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -102,6 +105,8 @@ jobs:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
       update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
+    secrets:
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
 
   windows:
     name: Windows ${{ matrix.arch }} (${{ matrix.track }})
@@ -121,6 +126,7 @@ jobs:
       update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
     secrets:
+      PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
