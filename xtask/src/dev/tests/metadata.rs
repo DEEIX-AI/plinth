@@ -1,4 +1,4 @@
-//! 与 scripts/affected-crates.py 共同用真实清单核对工作区边界和依赖方向。
+//! 与 xtask/scripts/affected-crates.py 共同用真实清单核对工作区边界和依赖方向。
 
 use super::*;
 use std::collections::BTreeMap;

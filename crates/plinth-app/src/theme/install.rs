@@ -287,7 +287,7 @@ mod tests {
         let manifest = source.join("theme.toml");
         fs::write(
             &manifest,
-            include_str!("../../../../examples/themes/plinth.han/theme.toml"),
+            include_str!("../../../plinth-theme/testdata/plinth.han/theme.toml"),
         )
         .unwrap();
         let id = local(&manifest, &target).unwrap();
@@ -333,7 +333,7 @@ mod tests {
         let source = root.join("source/plinth.han");
         let target = root.join("target");
         fs::create_dir_all(&source).unwrap();
-        let original = include_str!("../../../../examples/themes/plinth.han/theme.toml");
+        let original = include_str!("../../../plinth-theme/testdata/plinth.han/theme.toml");
         fs::write(source.join("theme.toml"), original).unwrap();
         fs::write(source.join("stale.txt"), "old-extra").unwrap();
 

@@ -1,7 +1,4 @@
-//! R1：富文本编辑行为覆盖矩阵（纯内核无 GUI 测试）。
-//!
-//! 对照 `docs/specs/richtext-matrix.md` 中的 M-1 ~ M-7 行为矩阵，系统化检验
-//! `plinth-richtext` 与 `plinth-preview::markdown` 的结构编辑、行内显隐、坐标映射、
+//! 覆盖 `plinth-richtext` 与 `plinth-markdown` 的结构编辑、行内显隐、坐标映射、
 //! 装饰层、会话导航、输入规则、表格剪贴板以及中文 / Emoji / CRLF / 增量解析契约。
 
 use plinth_core::{Change, History, LineEnding, Selection};

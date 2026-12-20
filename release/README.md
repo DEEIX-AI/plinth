@@ -7,11 +7,11 @@ The [Plinth repository](https://github.com/DEEIX-AI/plinth) hosts development an
 Install the [platform prerequisites](../.github/CONTRIBUTING.md#build-a-development-copy). The repository pins the Rust toolchain and dependencies. A desktop build includes the terminal helper.
 
 ```sh
-bash scripts/build-release.sh -p plinth -p plinth-pty
+bash release/build.sh -p plinth -p plinth-pty
 ./target/release/plinth --version
 ```
 
-The release script uses Bash (Git Bash on Windows) and remaps compiler paths so packaged binaries omit the build account’s home directory. Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash scripts/build-web.sh`. None of these commands requires production credentials.
+The release script uses Bash (Git Bash on Windows) and remaps compiler paths so packaged binaries omit the build account’s home directory. Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash release/web/build.sh`. None of these commands requires production credentials.
 
 ## GitHub-only release candidates
 
@@ -23,7 +23,7 @@ The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` o
 
 1. Land changes on `dev` (or a `release/*` branch for hotfixes) after local verification.
 2. Update root `VERSION` to an unused version (`X.Y.Z` for stable, `X.Y.Z-beta.N` for beta).
-3. Add matching `## <version> · YYYY-MM-DD` sections at the top of both `CHANGELOG.md` and `CHANGELOG.zh-CN.md`:
+3. Add matching `## <version> · YYYY-MM-DD` sections at the top of both [English](../docs/changelog/en.md) and [Simplified Chinese](../docs/changelog/zh-CN.md) release notes:
    - English headings: `### ✨ Feature`, `### ⚡ Optimization`, `### 🐛 Fixed`
    - Chinese headings: `### ✨ 新功能`, `### ⚡ 优化与性能`, `### 🐛 问题修复`
    - Write for people using Plinth. Lead with the feature or task and describe what the reader can do in one short sentence. For a fix, name the situation and the new behavior. Keep both languages aligned and cover only changes available in the release build.
@@ -36,11 +36,11 @@ The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` o
    cargo xtask test --all
    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
    node release/common/check-release.mjs
-   node --test release/common/*.test.mjs
-   git ls-remote --tags origin "refs/tags/v$(node release/common/version.mjs)"
+   node --test release/tests/*.test.mjs
+   git ls-remote --tags https://github.com/DEEIX-AI/plinth.git "refs/tags/v$(node release/common/version.mjs)"
    ```
 
-   The tag lookup on `origin` must return empty before creating the tag.
+   The tag lookup on the public repository must return empty before creating the tag.
 
    To inspect one job locally, run `node release/common/collect-assets.mjs --platform linux-x64 --plan`. This reads `VERSION` and prints the upload name and optional packages without building or publishing anything. The workflow regression tests use Ruby’s standard YAML library and run on Linux CI.
 
@@ -75,27 +75,57 @@ Publication uses the repository's `GITHUB_TOKEN`. The publisher checks that the 
 
 ```sh
 gh release view "$tag" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelease,publishedAt,assets,url
-node release/common/verify-published.mjs --tag "$tag" --sha "$sha"
+node release/distribution/verify-published.mjs --tag "$tag" --sha "$sha"
 ```
 
 Check that the release source link resolves to the approved commit and contains `Cargo.lock`, `LICENSE`, `NOTICE`, the workspace crates and the build scripts. Record the tag, commit and download link alongside the installer checksums.
 
-The read-only Verify public downloads job runs after publication without access to signing credentials. It checks GitHub and the update feeds. Check the optional R2 mirror separately from the candidate checkout. For new releases it resolves the tag and checks the corresponding source link against the exact commit. Pass `--sha` to compare against an independently approved commit. Archived versions through 0.0.11 and 0.1.0-beta.1 to beta.7 predate this link. Omit `--sha` for those historical audits. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+The read-only **Verify public downloads** job checks GitHub and the active feeds without signing credentials. It checks the tag against `VERSION`, resolves the source link and compares it with the approved `--sha`. It verifies the asset list, lengths, GitHub digests, signed feeds, payloads and `SHA256SUMS`. Pass `--dir release-assets` to compare the original build directory as well.
+
+The local command also checks R2. A redirect to GitHub keeps the website download usable but counts as a missing mirror object. Pass `--skip-r2` when the mirror is disabled. For a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+
+To audit the two frozen entries from a newer checkout, run these read-only checks. Both archives predate the source link. Earlier versions have different asset sets and use offline fixtures.
+
+```bash
+node release/distribution/verify-published.mjs --tag v0.0.11 --skip-r2
+node release/distribution/verify-published.mjs --tag v0.1.0-beta.7 --skip-r2
+```
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-For a new stable release on a protected `release/*` branch, the final job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
+For a new stable release on a protected `release/*` branch, the promotion job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
 
 Keep `main` protected against deletion and force pushes. Require the push CI check, `release/published`, `release/verified` and a successful deployment to `release`. Check the resulting SHA against the peeled tag and revoke temporary environment access. If promotion fails, inspect the checks and retry only the failed job. Never republish a public version or force the branch.
 
 ### 4. Update the website and Scoop
 
-- After publication, dispatch [Sync website](../.github/workflows/release-sync-website.yml) on `main` with the published tag as `release_tag`. Both channels rebuild WebAssembly from the verified commit in a job without website credentials. A separate job rechecks the release before copying the bundle, `LICENSE`, `NOTICE` and `SOURCE.txt` into `public/wasm`. Only the latest stable release may update the fallback download metadata. Verify the website links to the corresponding source for the browser build.
+[Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Eligible prereleases can refresh the editor without moving `main`. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
+
+The separate run checks the `website` deployment policy before building the browser editor from the tagged commit without website credentials. The write job uses tooling from protected `main`. It rechecks the tag, source archive, active releases and public download routes before staging files. Each route must serve the expected size or redirect to the exact GitHub release asset.
+
+The newest eligible release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. Only the latest stable updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit so an offline build can still show the correct release notes. A stable hotfix can refresh downloads while a newer Beta keeps its editor.
+
+A push to the website's `main` triggers its separate Cloudflare deployment. Check the sync run, website commit and deployment result. Verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt` on the deployed site. The download pages are generated at build time. If a retry has no file changes, it makes no commit and triggers no deployment.
+
+For a sync retry, dispatch **Sync website** on protected `main` with `release_tag` and the approved `expected_sha`. If only deployment failed, retry the website deployment for the synced commit. Leave the publisher alone.
+
 - For the latest stable release, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. The manifest requires both CPU architectures from 0.0.11 onward. Verify both hashes and the license for the exact version, then run `node release/windows/scoop.mjs --check`. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
 
 ## Writing performance
 
-Follow the [writing performance standard](../docs/specs/writing-performance.md) for the local release review. Compare a clean candidate with a fixed baseline from the same machine. Keep the complete JSONL and the separate stress history together.
+Measure the baseline and candidate serially on the same idle machine, power source, display, scale and window size. Use the same sample set and a clean checkout for each build. Keep the original baseline for retries. Record the commits, binary and sample hashes, display refresh rate, JSONL output and separate stress history, including failures.
+
+```sh
+# Baseline checkout
+cargo xtask bench 20 --record /path/to/reference.jsonl
+# Candidate checkout on the same machine
+cargo xtask bench 20 --compare /path/to/reference.jsonl --record target/candidate.jsonl --terminal
+cargo xtask markdown --latency
+```
+
+[Daily writing (P0)](../xtask/src/bench.rs) uses absolute budgets. [Heavy workloads (P1)](../xtask/src/bench/history.rs) must exceed both the relative and absolute thresholds to count as a regression. Document missing baselines. Stress results (P2) track trends. Crashes, timeouts and invalid readings fail the run in every tier.
+
+On macOS, pin a unique physical display with `PLINTH_BENCH_DISPLAY=2560x1440` when needed. For a two-hour session, sample the same process with `python3 xtask/scripts/bench/writing_memory.py "$pid" > target/writing-memory.csv`. Repeat typing, composition, paste, scrolling and search every 20 minutes, then close extra documents and compare idle memory. Verify system IME and frame presentation on the device. The latency test replays input offscreen.
 
 ## Versioning and Update Channels
 
@@ -107,7 +137,7 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
   - **Stable** clients with key C use `releases/latest/download/unified-appcast-*.xml`. Preserve the signed A responses under the original unprefixed names. Build one set of installers with C.
   - **Beta** clients with key C use `update-channels-c/beta/appcast-*.xml` on raw.githubusercontent.com. Keep B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets separate. Only the highest eligible version owns C’s Beta feeds.
 
-For the one-time transition and manual installs, follow the [upgrade matrix](update-migration.md). The offline bridge tool accepts only the C-signed Windows and AppImage packages for 0.1.0. Keep historical signing material out of normal release jobs.
+New builds sign only with C. A and B clients need one manual installation. Preserve their archived responses and keep historical signing material out of the release jobs. See the [upgrade matrix](../docs/zh-CN/upgrade.md).
 
 ## Workflow & Directory Layout
 
@@ -115,17 +145,22 @@ For the one-time transition and manual installs, follow the [upgrade matrix](upd
 | --- | --- |
 | `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
-| `.github/workflows/release-sync-website.yml` | Manual (`workflow_dispatch`) WASM rebuild and fallback metadata sync to the configured website repository |
+| `.github/workflows/release-sync-website.yml` | Verified website sync, automatically dispatched with manual retries |
 | `.github/workflows/ci.yml` | Read-only PR checks and full push or manual CI |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, Apple signing setup |
 | `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates, `scoop.mjs` |
-| `release/common/` | Shared scripts: `version.mjs`, `config.mjs`, `check-release.mjs`, `update-signing.mjs`, `collect-assets.mjs`, `publish.mjs` |
+| `release/build.sh` | Shared release build with compiler path remapping for native and web targets |
+| `release/web/` | Browser editor build and website sync. A website retry for the historical `v0.1.0` tag uses that tag’s original build script. |
+| `release/common/` | Shared release planning, signing and publication |
+| `release/distribution/` | Public GitHub downloads, active feed verification and R2 mirroring |
+| `release/common/legacy-stable/` | Six signed responses copied byte for byte into stable releases |
+| `release/tests/` | Offline workflow and packaging tests, including historical samples in `appcasts/` |
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The final job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website token only in the website environment.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The promotion job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website token only in the website environment.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |
@@ -133,7 +168,14 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secret `CLOUDFLARE_API_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. With a token configured, both variables must be set. Use the same destination for recovery. |
-| `website` | Secret `PLINTH_SITE_SYNC_TOKEN` and variables `PLINTH_SITE_REPO`, `PLINTH_SITE_BRANCH` | Scope writes to the website repository. Set the repository to `owner/name`. The branch defaults to `main`. |
+| `website` | Variable `PLINTH_SITE_REPO` | Set `owner/name` for the separate website repository. Omit `PLINTH_SITE_BRANCH` or set it to `main`, the deployment branch. |
+| `website` | Secret `PLINTH_WEBSITE_PUSH_TOKEN` | Grant Contents read/write only on the website repository. The identity must be allowed to push to its `main`. |
+
+### Enable website sync
+
+1. Create the `website` environment in the public Plinth repository. Under **Selected branches and tags**, allow exactly the branch `main` and no tags. The workflow checks this before requesting the environment.
+2. Set the destination and a new scoped credential in that environment only. Remove and revoke the previous repository-level `PLINTH_SITE_SYNC_TOKEN` after checking its consumers. Keep the new name out of repository and organization secrets.
+3. Confirm the reviewed workflow is on the default branch and on protected `main` through normal stable promotion. The old workflow does not accept `expected_sha`. Wait for promotion before syncing a prerelease or retrying a sync. Never advance `main` solely to deploy the website.
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or the pinned update keys without a coordinated migration plan.
 
@@ -143,7 +185,7 @@ Preparation checks C against the pinned public key. Each native job builds with 
 
 For Developer ID signing, provide a base64-encoded P12 in `APPLE_CERTIFICATE` or set `APPLE_CERTIFICATE_PATH` locally. The file takes precedence for identity detection, app signing and DMG signing. Keep it outside the build directory. Set `APPLE_CERTIFICATE_PASSWORD` if the P12 needs one. Notarization uses `APPLE_ID` and `APPLE_PASSWORD`.
 
-For local iCloud builds, pass a base64-encoded `APPLE_PROVISIONING_PROFILE` to the `app` phase. Only the outer app receives the profile and iCloud entitlements. Run `node --test release/common/macos-signing.test.mjs` to exercise both paths offline. The tests use stand-ins for the keychain, signing and notarization tools. Verify the final signed DMG separately with `release/macos/verify.sh` and `APPLE_TEAM_ID` set to the expected team.
+For local iCloud builds, pass a base64-encoded `APPLE_PROVISIONING_PROFILE` to the `app` phase. Only the outer app receives the profile and iCloud entitlements. Run `node --test release/tests/macos-signing.test.mjs` to exercise both paths offline. The tests use stand-ins for the keychain, signing and notarization tools. Verify the final signed DMG separately with `release/macos/verify.sh` and `APPLE_TEAM_ID` set to the expected team.
 
 ### File managers and default apps
 
@@ -167,7 +209,7 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 - **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), six C feeds, six frozen A feeds for stable releases and `SHA256SUMS`. Expect 29 stable GitHub files and 17 non-feed files on R2. Prereleases have 21 files. GitHub-only releases never update R2.
 - For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
-- **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R DEEIX-AI/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
+- **Existing tag without release**: verify the public tag points to the intended commit, then run `gh workflow run release.yml -R DEEIX-AI/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
 - **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and request a fresh version rather than moving an already-built tag.
 
 ### Recover one channel after publication
@@ -176,9 +218,9 @@ Run the read-only check first. Resolve any GitHub asset or signature mismatch be
 
 ```bash
 # Beta branch only, using gh authenticated for the public repository
-node release/common/verify-published.mjs --tag "$tag" --repair beta
+node release/distribution/verify-published.mjs --tag "$tag" --repair beta
 # Missing mirror keys only. Export CLOUDFLARE_ACCOUNT_ID and R2_BUCKET first.
-AWS_PROFILE=plinth-r2 node release/common/verify-published.mjs --tag "$tag" --repair r2
+AWS_PROFILE=plinth-r2 node release/distribution/verify-published.mjs --tag "$tag" --repair r2
 ```
 
-Beta recovery compares the pinned branch head, rejects a newer release or conflicting same-version feed and uses a non-forced update. R2 recovery checks every public mirror file before writing and uses [conditional creation](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) through `aws s3api put-object --if-none-match '*'`. Use an AWS CLI version with this option and R2 S3 credentials. The normal workflow uses its existing Cloudflare API token for the initial sync. If a key already exists or cached content remains stale, inspect the origin and wait for cache propagation. Run the full read-only check again after recovery.
+Beta recovery only writes `update-channels-c`. It compares the pinned branch head, rejects a newer release or conflicting same-version feed and uses a non-forced update. R2 recovery checks every public mirror file before writing and uses [conditional creation](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) through `aws s3api put-object --if-none-match '*'`. Use an AWS CLI version with this option and R2 S3 credentials. The normal workflow uses its existing Cloudflare API token for the initial sync. If a key already exists or cached content remains stale, inspect the origin and wait for cache propagation. Run the full read-only check again after recovery.

@@ -32,8 +32,8 @@ pub enum Scope {
 /// 读取随应用附带的本地化日志并按 `scope` 筛选。
 pub(crate) fn load(locale: Locale, scope: &Scope, missing: &str) -> Option<String> {
     let text = match locale {
-        Locale::ZhCn => include_str!("../../../CHANGELOG.zh-CN.md"),
-        Locale::EnUs => include_str!("../../../CHANGELOG.md"),
+        Locale::ZhCn => include_str!("../../../docs/changelog/zh-CN.md"),
+        Locale::EnUs => include_str!("../../../docs/changelog/en.md"),
     };
     select(text, scope, plinth_version::VERSION, missing)
 }

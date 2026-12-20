@@ -1,4 +1,9 @@
 //! 配置、状态和文档共用的文件操作：plinth 的配置目录、原子写入用的临时文件和落盘。
+//!
+//! 迁移和清理时，先按用途区分路径。State 下的 backups、discarded-drafts、local-history
+//! 和 sync-state 可能是用户正文的唯一副本。Data 下也可能有用户导入的字体。只有 Cache
+//! 可以整体重建。旧位置的数据保留原样，运行时锁只协调同机进程。
+//! 测试进程先清除各层路径覆盖和独立锁目录，再设置专用的 `PLINTH_DATA_ROOT`。
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;

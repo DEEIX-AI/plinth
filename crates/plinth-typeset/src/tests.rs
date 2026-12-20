@@ -757,8 +757,8 @@ fn optimized_prose_preserves_source_positions_and_wraps_the_same_when_focused() 
 fn mermaid_preview_matrix_renders_all_examples() {
     let mut n = 0;
     for text in [
-        include_str!("../../../testdata/markdown/mermaid-all-diagrams.md"),
-        include_str!("../../../testdata/markdown/mermaid-variants.md"),
+        include_str!("../testdata/mermaid-all-diagrams.md"),
+        include_str!("../testdata/mermaid-variants.md"),
     ] {
         for block in text.split("```mermaid\n").skip(1) {
             let src = block.split_once("```").unwrap().0;

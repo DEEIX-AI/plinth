@@ -194,7 +194,7 @@ fn winc_git_status_uses_an_isolated_terminal() {
 }
 
 fn mapping() -> String {
-    include_str!("../../../../../docs/examples/plugins/transform/plugin.json")
+    include_str!("../../../../plinth-plugin/testdata/transform/plugin.json")
         .replace("example.transform", "test.words")
 }
 
@@ -432,7 +432,7 @@ fn stale_resource_toggle_cannot_overwrite_another_windows_plugin_settings() {
 
 fn example(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/examples/plugins")
+        .join("../plinth-plugin/testdata")
         .join(name)
         .join("plugin.json");
     fs::read_to_string(path)
@@ -538,7 +538,7 @@ fn escape_stops_typing_at_mirror_cursors() {
 #[test]
 fn notebook_theme_slash_and_palette_selection() {
     let dir = sample_folder("plugin-notebook");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/notebook");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plinth-plugin/testdata/notebook");
     let root = dir.join("extensions");
     let dest = root.join("example.notebook");
     fs::create_dir_all(&dest).unwrap();
@@ -793,7 +793,7 @@ fn desktop_plugin_archive_confirmation_permissions_and_recovery() {
 fn plugin_manager_bounds_sources_and_ignores_disabled_or_late_confirmations() {
     use crate::layout::{PluginAction, SettingsPart};
     let (mut app, root) = manager("plugin-desktop-guard");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/plugins/notebook");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plinth-plugin/testdata/notebook");
     app.settings.standalone = true;
     app.frame
         .renderer

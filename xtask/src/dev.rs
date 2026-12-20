@@ -269,7 +269,7 @@ fn changed_files(root: &Path, base: Option<&str>) -> Result<Vec<PathBuf>, String
     Ok(files.into_iter().collect())
 }
 
-/// 编译时嵌入或运行时读取包外文件的包，和 scripts/affected-crates.py 共用。
+/// 编译时嵌入或运行时读取包外文件的包，和 xtask/scripts/affected-crates.py 共用。
 fn embedded_owners(path: &Path) -> impl Iterator<Item = &str> {
     include_str!("../embedded-inputs.txt")
         .lines()
@@ -298,16 +298,19 @@ fn global_input(path: &Path) -> bool {
 }
 
 /// 先选改动所在的包和直接读取文件的包，再沿反向依赖扩展。
-/// 根目录 testdata 下的每个样本都要单独判断，其他文件有归属也不能掩盖未知样本。
+/// 删除 crate 或迁移旧样本时，其他改动不能掩盖已失去归属的输入。
 fn affected(members: &[Member], changed: &[PathBuf]) -> Vec<String> {
     let all = || members.iter().map(|m| m.name.clone()).collect();
     let mut chosen = HashSet::new();
     for path in changed {
-        let mut owners = direct_readers(members, path).peekable();
-        if global_input(path) || (path.starts_with("testdata") && owners.peek().is_none()) {
+        // 跨包读取者仍在，也不能代替已移除的所属包。
+        if global_input(path)
+            || path.starts_with("testdata")
+            || (path.starts_with("crates") && !members.iter().any(|m| path.starts_with(&m.dir)))
+        {
             return all();
         }
-        for owner in owners {
+        for owner in direct_readers(members, path) {
             if !members.iter().any(|m| m.name == owner) {
                 return all();
             }
@@ -419,10 +422,10 @@ pub fn test(args: &[String]) -> Result<bool, String> {
         .success();
 
     let mut passed = passed;
-    // Web 样例只在 wasm32 下编译，宿主测试无法发现缺失的文件。
+    // Web 样例随 wasm32 应用分发，资源改动也要检查目标平台。
     if changes
         .iter()
-        .any(|path| embedded_owners(path).any(|p| p == "plinth-web"))
+        .any(|path| path.starts_with("crates/plinth-web/assets"))
     {
         passed &= Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
             .current_dir(&root)
@@ -441,7 +444,7 @@ pub fn test(args: &[String]) -> Result<bool, String> {
     // 只有发版说明需要额外校验。普通测试样本也可能由 plinth-app 读取。
     if changes
         .iter()
-        .any(|path| matches!(path.to_str(), Some("CHANGELOG.md" | "CHANGELOG.zh-CN.md")))
+        .any(|path| path.starts_with("docs/changelog"))
     {
         passed &= Command::new("node")
             .current_dir(&root)

@@ -39,7 +39,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           TITLE: ${{ github.event.pull_request.title }}
-        run: bash scripts/check-commits.sh "$BASE" "$HEAD" "$TITLE"
+        run: bash .githooks/check-commits.sh "$BASE" "$HEAD" "$TITLE"
 
   changes:
     name: Changes
@@ -95,8 +95,7 @@ jobs:
             ':!*.md' ':!.github/ISSUE_TEMPLATE/')"
           if [[ -z "${code}" ]]; then
             code="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- \
-              crates/ testdata/ docs/public/example/ docs/public/example-zh/ \
-              CHANGELOG.md CHANGELOG.zh-CN.md)"
+              crates/ testdata/ docs/changelog/)"
           fi
           has_code=$([[ -n "${code}" || "$HAS_FULL_LABEL" == true ]] && echo true || echo false)
           echo "code=${has_code}" >> "$GITHUB_OUTPUT"
@@ -106,6 +105,11 @@ jobs:
             crates/plinth-app/src/windows.rs \
             crates/plinth-app/src/macos/ \
             crates/plinth-app/src/windows/ \
+            crates/plinth-app/src/update_feed.rs \
+            crates/plinth-app/src/updates.rs \
+            crates/plinth-app/src/updates/ \
+            crates/plinth-update/ \
+            xtask/src/verify_updates.rs \
             crates/plinth-pty/ \
             crates/plinth/ \
             release/ \
@@ -127,8 +131,8 @@ jobs:
             test_args="--workspace"
             doc_args="--workspace"
           elif [[ "${has_code}" == "true" ]]; then
-            test_args="$(python3 scripts/affected-crates.py --base "${BASE}" --head "${HEAD}")"
-            doc_args="$(python3 scripts/affected-crates.py --base "${BASE}" --head "${HEAD}" --doc)"
+            test_args="$(python3 xtask/scripts/affected-crates.py --base "${BASE}" --head "${HEAD}")"
+            doc_args="$(python3 xtask/scripts/affected-crates.py --base "${BASE}" --head "${HEAD}" --doc)"
           else
             test_args="--workspace"
             doc_args="--workspace"
@@ -164,18 +168,20 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
-      - name: Verify crate selection and bundled language packs
+      - name: Test development tools and check bundled language packs
         if: runner.os == 'Linux'
         run: |
-          python3 -B scripts/affected-crates.py --self-test
-          python3 scripts/language-packs.py check
-          python3 -B scripts/test-language-packs.py
+          python3 -B xtask/scripts/affected-crates.py --self-test
+          python3 xtask/scripts/language-packs.py check
+          python3 -B xtask/scripts/test-language-packs.py
+          python3 -B xtask/scripts/test-markdown-editor.py
+          python3 -B xtask/scripts/test-data-compat.py
 
       - name: Release metadata
         if: runner.os == 'Linux'
         run: |
           node release/common/check-release.mjs
-          node --test release/common/*.test.mjs
+          node --test release/tests/*.test.mjs
 
       # Formatting is the same on every platform, so it is checked once, on Linux.
       - name: rustfmt
@@ -285,7 +291,7 @@ jobs:
 
       - name: Test Apple signing with the system Bash
         if: runner.os == 'macOS'
-        run: node --test release/common/macos-signing.test.mjs
+        run: node --test release/tests/macos-signing.test.mjs
 
       - name: Detect Rosetta
         id: rosetta

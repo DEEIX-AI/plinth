@@ -11,9 +11,6 @@ on:
       WINDOWS_CERTIFICATE_PASSWORD:
         required: false
     inputs:
-      update-track:
-        type: string
-        required: true
       source-sha:
         required: true
         type: string
@@ -33,7 +30,6 @@ jobs:
     runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     timeout-minutes: 60
     env:
-      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
       ARCH: ${{ inputs.arch }}
       PLATFORM: windows-${{ inputs.arch }}
@@ -81,7 +77,7 @@ jobs:
           node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
-          bash scripts/build-release.sh --target "$TARGET" -p plinth -p plinth-pty
+          bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
           cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Fetch console host
         shell: pwsh
@@ -109,7 +105,7 @@ jobs:
           node release/common/sign-updates.mjs --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Check embedded updater and signed packages
         run: |
-          node release/common/verify-build.mjs "target/$TARGET/release/plinth.exe"
+          node release/common/config.mjs --verify "target/$TARGET/release/plinth.exe"
           cargo run --locked --package xtask -- verify-updates --platform "$PLATFORM" --bundle "target/$TARGET/release/bundle"
       - name: Verify Windows signatures
         shell: pwsh

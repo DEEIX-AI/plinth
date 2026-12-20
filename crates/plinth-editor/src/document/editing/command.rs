@@ -399,6 +399,34 @@ impl Document {
         self.transaction_at(command, tab_width, self.selection)
     }
 
+    /// 按结构编辑计划原样替换，只统一换行符。保留撤销时的真实选区，跳过键入配对和粘贴缩进。
+    ///
+    /// # Errors
+    /// 只读文档、越界范围或超过编辑大小限制时返回提示，不改动文档。
+    pub fn literal_replacement(
+        &self,
+        range: std::ops::Range<usize>,
+        inserted: &str,
+    ) -> Result<Transaction, &'static str> {
+        if let Some(reason) = self.readonly_reason() {
+            return Err(reason);
+        }
+        if range.start > range.end
+            || range.end > self.text.end_pos()
+            || !self.fits_edit(range.start, range.end)
+        {
+            return Err(t!("editor-selection-too-large-to-edit"));
+        }
+        let mut tx = edit::replace_selection(
+            &self.text,
+            Selection::new(range.start, range.end),
+            &normalize_newlines(inserted, self.line_ending.as_str()),
+            EditKind::Other,
+        );
+        tx.before = self.selection;
+        Ok(tx)
+    }
+
     /// Plan an edit over a structural range while retaining the actual selection for undo.
     pub fn transaction_with_range(
         &self,

@@ -4,7 +4,7 @@ set -euo pipefail
 remote_name="${1:-}"
 destination="${2:-}"
 remote_url="$(printf '%s' "$destination" | tr '[:upper:]' '[:lower:]')"
-check_commits="$(dirname "$0")/../scripts/check-commits.sh"
+check_commits="$(dirname "$0")/check-commits.sh"
 zero=0000000000000000000000000000000000000000
 
 # During migration the secondary remote is read-only, including when addressed

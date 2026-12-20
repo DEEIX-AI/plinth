@@ -162,7 +162,8 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     );
     assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
 
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/examples/plugins/git-status");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/plinth-plugin/testdata/git-status");
     let source = fixture.to_str().unwrap();
     let pkg = run(&["install", source], true);
     let hash = pkg["grantHash"].as_str().unwrap();
@@ -199,4 +200,26 @@ fn import_markdown_uses_the_developer_command_without_workspace_setup() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["documents_imported"], 1);
     assert!(!dir.path().join("out/.plinth").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn script_commands_find_the_checkout_and_preserve_arguments_and_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        isolated_xtask(dir.path())
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["check-data-compat", "--help"]);
+    assert!(help.status.success(), "{help:?}");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--staged"));
+    let checked = run(&["language-packs", "check"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let missing = run(&["language-packs", "check", "--dist", "missing catalog"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing catalog"));
+    assert_eq!(run(&["markdown", "--unknown"]).status.code(), Some(2));
 }

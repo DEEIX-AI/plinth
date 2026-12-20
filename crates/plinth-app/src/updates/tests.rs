@@ -4,29 +4,20 @@
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::*;
-use plinth_update::signed_part;
+use base64ct::{Base64, Encoding};
+use plinth_update::{SPARKLE_NS as SPARKLE, signed_part};
 
 /// 测试用的签名密钥。
 fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
 }
 
-/// 标准 base64 编码（测试中生成 appcast 用）。
-fn encode_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n =
-            chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b)) << (8 * (3 - chunk.len()));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Option<Item> {
+    crate::update_feed::newest_for_installer(xml, platform::OS, arch, installer)
+}
+
+fn newest(xml: &str, arch: &str) -> Option<Item> {
+    newest_for_installer(xml, arch, None)
 }
 
 /// 一项 appcast 条目的 XML。
@@ -61,7 +52,7 @@ fn appcast(items: &[String]) -> String {
 
 /// 在 `feed` 末尾加上 Sparkle 格式的签名注释，用 `key` 签。
 fn sign_feed(feed: &str, key: &SigningKey) -> String {
-    let signature = encode_base64(&key.sign(feed.as_bytes()).to_bytes());
+    let signature = Base64::encode_string(&key.sign(feed.as_bytes()).to_bytes());
     format!(
         "{feed}<!-- sparkle-signatures:\nedSignature: {signature}\nlength: {}\n-->\n",
         feed.len()
@@ -87,7 +78,7 @@ fn installed_channel_templates_resolve_separate_stable_feeds() {
 
 #[test]
 fn the_newest_item_for_this_architecture_wins() {
-    let sig = encode_base64(&[1; 64]);
+    let sig = Base64::encode_string(&[1; 64]);
     let xml = appcast(&[
         item_xml("0.1.9", "x86_64", "https://x/9", 10, &sig),
         item_xml("0.1.10", "x86_64", "https://x/10", 20, &sig),
@@ -107,18 +98,22 @@ fn the_newest_item_for_this_architecture_wins() {
         "x86_64",
         "https://x",
         1,
-        &encode_base64(&[1; 8]),
+        &Base64::encode_string(&[1; 8]),
     )]);
     assert_eq!(newest(&short, "x86_64"), None);
     let mac = appcast(&[item_xml("1.0.0", "x86_64", "https://x", 1, &sig)
         .replace(&format!(" sparkle:os=\"{}\"", platform::OS), "")]);
     assert_eq!(newest(&mac, "x86_64"), None);
     assert_eq!(newest("not xml", "x86_64"), None);
+    let conflict = appcast(&[item_xml("1.0.0", "x86_64", "https://x", 1, &sig)
+        .replace("<sparkle:version>1.0.0", "<sparkle:version>2.0.0")]);
+    assert_eq!(newest(&conflict, "x86_64"), None);
+    assert_eq!(newest(&xml.replace("rss", "not-rss"), "x86_64"), None);
 }
 
 #[test]
 fn installation_type_selects_its_own_payload() {
-    let sig = encode_base64(&[1; 64]);
+    let sig = Base64::encode_string(&[1; 64]);
     let tagged = |version, kind, url| {
         item_xml(version, "x86_64", url, 42, &sig)
             .replace(" arch=", &format!(" installer=\"{kind}\" arch="))
@@ -147,7 +142,7 @@ fn installation_type_selects_its_own_payload() {
 
 #[test]
 fn msi_channel_switch_cannot_reinstall_the_shared_winc_family() {
-    let sig = encode_base64(&[1; 64]);
+    let sig = Base64::encode_string(&[1; 64]);
     let tagged = |version, kind| {
         item_xml(version, "x86_64", "https://x/setup", 42, &sig)
             .replace(" arch=", &format!(" installer=\"{kind}\" arch="))
@@ -268,7 +263,7 @@ fn feeds_must_carry_a_matching_signature() {
         "x86_64",
         "https://x",
         1,
-        &encode_base64(&[1; 64]),
+        &Base64::encode_string(&[1; 64]),
     )]);
     let signed = sign_feed(&feed, &key);
     let part = signed_part(signed.as_bytes(), &key.verifying_key()).unwrap();
@@ -305,36 +300,22 @@ fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
     assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
 }
 
-#[test]
-fn effective_delivery_routes_manual_and_beta_pkg_managers_to_download() {
-    let make = |version: &str| {
-        AvailableUpdate::Package(Item {
-            version: version.into(),
-            url: "https://example.com/pkg".into(),
-            length: 1,
-            signature: [0; 64],
-        })
-    };
-    let manual = || Ok(Some(AvailableUpdate::ManualRollback("0.0.11".into())));
-    let primary = || Ok(Some(make("0.1.0")));
-    for results in [[manual(), primary()], [primary(), manual()]] {
-        assert!(matches!(
-            prefer_installable(results),
-            Ok(Some(AvailableUpdate::Package(_)))
-        ));
+fn update_item(version: &str) -> Item {
+    Item {
+        version: version.into(),
+        url: "https://example.com/pkg".into(),
+        length: 1,
+        signature: [0; 64],
     }
-    assert!(matches!(
-        prefer_installable([manual(), Err(Failure::Invalid)]),
-        Ok(Some(AvailableUpdate::ManualRollback(_)))
-    ));
-    assert!(matches!(prefer_installable([manual(), Ok(None)]), Ok(None)));
-    let beta = make("0.1.0-beta.7");
-    let stable = make("0.1.0");
-    let legacy = AvailableUpdate::ManualRollback("0.0.11".into());
+}
 
+#[test]
+fn effective_delivery_routes_beta_pkg_managers_to_download() {
+    let beta = update_item("0.1.0-beta.7");
+    let stable = update_item("0.1.0");
     assert_eq!(
-        effective_delivery(Delivery::Install, Some(&legacy)),
-        Delivery::Download
+        effective_delivery(Delivery::Install, Some(&stable)),
+        Delivery::Install
     );
     assert_eq!(
         effective_delivery(Delivery::Scoop, Some(&beta)),
@@ -434,7 +415,7 @@ fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
         std::env::consts::ARCH,
         "https://example.org/app",
         1,
-        &encode_base64(&[1; 64]),
+        &Base64::encode_string(&[1; 64]),
     )]);
     std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
     let result = race(
@@ -477,11 +458,12 @@ fn update_check_mirror_failures_preserve_signature_reason_without_masking_succes
     let offline = || Err(Failure::Network);
     for results in [[wrong(), offline()], [offline(), wrong()]] {
         assert!(matches!(
-            prefer_installable(results),
+            first_verified(results),
             Err(Failure::UpdateSignature)
         ));
     }
-    assert!(matches!(prefer_installable([wrong(), Ok(None)]), Ok(None)));
+    let item = update_item("0.1.0");
+    assert_eq!(first_verified([wrong(), Ok(item.clone())]), Ok(item));
 }
 
 #[test]

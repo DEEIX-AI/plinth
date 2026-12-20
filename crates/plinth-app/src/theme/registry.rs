@@ -313,7 +313,7 @@ fn broken_update_preserves_existing_theme_and_restored_update_replaces_it() {
     let dir = root.join("plinth.ash");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("theme.toml");
-    let source = include_str!("../../../../examples/themes/plinth.ash/theme.toml");
+    let source = include_str!("../../../plinth-theme/testdata/plinth.ash/theme.toml");
     fs::write(&path, source).unwrap();
     let mut registry = ThemeRegistry::default();
 

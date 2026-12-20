@@ -32,7 +32,7 @@ fn rejects_unknown_fields_tokens_and_variant_geometry() {
         let error = resolve_theme(parse_manifest(&source).unwrap()).unwrap_err();
         assert!(error.to_string().contains(field), "{error}");
     }
-    let auto = include_str!("../../../examples/themes/plinth.ash/theme.toml");
+    let auto = include_str!("../testdata/plinth.ash/theme.toml");
     let auto = format!("{auto}\n[dark.elements.h3]\nrule = \"double\"");
     assert!(
         resolve_theme(parse_manifest(&auto).unwrap())
@@ -121,7 +121,7 @@ fn checks_font_paths_and_package_size() {
     fs::write(&manifest, source("fonts/regular.ttf")).unwrap();
     assert!(!load_dir(&dir).1.passed(), "missing font");
     let absolute = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/fonts/Inter-Regular.ttf");
+        .join("../plinth-render/testdata/fonts/Inter-Regular.ttf");
     fs::copy(&absolute, &font).unwrap();
     let (theme, report) = load_dir(&dir);
     assert_eq!(theme.unwrap().fonts.assets.len(), 1);

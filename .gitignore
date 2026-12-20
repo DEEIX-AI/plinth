@@ -3,6 +3,8 @@
 samples/
 .DS_Store
 release/out/
+/release-assets/
+/.website-sync/
 /docs/local/
 .idea/
 .vscode/

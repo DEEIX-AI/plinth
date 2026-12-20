@@ -11,7 +11,7 @@ body:
       description: >-
         Link to the page or file (README, release notes), or name the screen where the
         text appears.
-      placeholder: "README.md#build-from-source, Settings → Appearance, CHANGELOG.md"
+      placeholder: "README.md#build-from-source, Settings → Appearance, docs/changelog/en.md"
     validations:
       required: true
   - type: textarea

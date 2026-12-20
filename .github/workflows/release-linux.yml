@@ -7,9 +7,6 @@ on:
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY:
         required: true
     inputs:
-      update-track:
-        type: string
-        required: true
       source-sha:
         required: true
         type: string
@@ -28,7 +25,6 @@ jobs:
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
-      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
       ARCH: ${{ inputs.arch }}
       PLATFORM: linux-${{ inputs.arch }}
@@ -71,7 +67,7 @@ jobs:
       # Compiled against the oldest supported glibc (release/linux/baseline.env), not the runner's.
       - name: Compile
         run: |
-          bash release/linux/baseline.sh bash scripts/build-release.sh --target "$TARGET" -p plinth -p plinth-pty
+          bash release/linux/baseline.sh bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
           bash release/linux/baseline.sh cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Verify glibc baseline
         run: bash release/linux/verify-baseline.sh "target/$TARGET/release/plinth" "target/$TARGET/release/plinth-pty"
@@ -108,7 +104,7 @@ jobs:
           for name in LICENSE NOTICE; do
             cmp "$name" "$workdir/squashfs-root/usr/share/doc/plinth/$name"
           done
-          node release/common/verify-build.mjs "$workdir/squashfs-root/usr/bin/plinth"
+          node release/common/config.mjs --verify "$workdir/squashfs-root/usr/bin/plinth"
           test -d "$workdir/squashfs-root/usr/lib"
           if find "$workdir/squashfs-root/usr/lib" -name 'libwayland*' -print -quit | grep -q .; then
             echo "::error::AppImage still bundles Wayland libraries"

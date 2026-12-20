@@ -1,6 +1,6 @@
 # Contributing to Plinth
 
-English · [简体中文](CONTRIBUTING.zh-CN.md) · [Project map](../docs/README.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+English · [简体中文](../docs/zh-CN/CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
 Plinth is a Markdown editor. Some of its most useful regression tests start as two lines of text and a keystroke. You can contribute a reproduction, a translation, a theme or a code change.
 
@@ -12,7 +12,7 @@ Include the Plinth version, OS and editor view. Replace personal notes with a sm
 
 > **Example** — A second Enter at the start of a paragraph adds too many blank lines.
 >
-> Start with `甲|乙`, where `|` marks the caret and `¶` marks a newline. Press Enter twice. The expected document is `甲¶¶¶|乙`. One Backspace should restore `甲¶¶|乙`. Undo should restore the extra newline.
+> Start with `甲 |乙`, where `|` marks the caret and `¶` marks a newline. Press Enter twice. The expected document is `甲 ¶¶¶|乙`. One Backspace should restore `甲 ¶¶|乙`. Undo should restore the extra newline.
 
 This case lives in [the rich-text command tests](../crates/plinth-richtext/src/commands/tests.rs). A reproduction like this lets a reviewer check both the text and the caret without guessing from a screenshot.
 
@@ -22,7 +22,29 @@ For a new feature or substantial interaction change, open an issue and discuss t
 
 1. Start from the latest `dev`, the default branch. Fork the repository if you need a place to push your branch. Maintainers fast-forward `main` to the exact tagged commit after verifying the signed release.
 2. Create a short-lived branch with `git switch -c fix/paragraph-breaks`. Use a lowercase, hyphenated topic with a prefix such as `feat/`, `fix/`, `perf/`, `refactor/`, `docs/` or `chore/`.
-3. Read [AGENTS.md](../AGENTS.md) and any module-specific notes. Keep the change focused enough to show which behavior it affects.
+3. Use the same naming convention in linked worktrees. Do not use the `codex/` prefix. See [AGENTS.md](../AGENTS.md) for repository rules.
+
+## Where changes belong
+
+| Content | Location |
+| --- | --- |
+| Product code and test data | Put fixtures in the owning crate’s `testdata/` directory. Register readers in other crates as described below. |
+| Themes, plugins and branding | Maintain examples and author guides in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions). See [schemas](../docs/schemas) and [brand assets](assets/brand). |
+| Development commands | Use `cargo xtask`. [Helper scripts](../xtask/scripts) also run directly in CI before Rust is built. |
+| Packaging and distribution | [Release guide](../release/README.md), [release tests](../release/tests) and [Scoop manifest](../bucket/plinth.json). |
+
+### Source map
+
+| Area | Crates |
+| --- | --- |
+| Text and editing | [core](../crates/plinth-core) · [editor](../crates/plinth-editor) |
+| Markdown | [markdown](../crates/plinth-markdown) · [richtext](../crates/plinth-richtext) |
+| Layout and drawing | [typeset](../crates/plinth-typeset) · [render](../crates/plinth-render) · [cpui](../crates/plinth-cpui) · [emoji](../crates/plinth-emoji) |
+| Preview and search | [preview](../crates/plinth-preview) · [syntax](../crates/plinth-syntax) · [search](../crates/plinth-search) |
+| Files and processes | [backend](../crates/plinth-backend) · [watch](../crates/plinth-watch) · [server](../crates/plinth-server) · [pty](../crates/plinth-pty) |
+| Settings and extensions | [config](../crates/plinth-config) · [theme](../crates/plinth-theme) · [i18n](../crates/plinth-i18n) · [ext](../crates/plinth-ext) · [plugin](../crates/plinth-plugin) · [lsp](../crates/plinth-lsp) |
+| Application | [plinth](../crates/plinth) · [app](../crates/plinth-app) · [web](../crates/plinth-web) |
+| Builds and updates | [xtask](../xtask) · [version](../crates/plinth-version) · [update](../crates/plinth-update) |
 
 <a id="build"></a>
 
@@ -33,12 +55,25 @@ Install rustup. Running Cargo in this checkout selects the [pinned toolchain](..
 ```sh
 cargo build --locked -p plinth -p plinth-pty
 cargo run --locked -p plinth -- --version
-cargo run --locked -p plinth -- --new-instance examples/workspace
+cargo run --locked -p plinth -- --new-instance crates/plinth-web/assets/en
 ```
 
-The last command opens a small linked notebook. Use a disposable copy for tests that move, overwrite or delete files. `--new-instance` starts another process. For isolated settings and backups, set `PLINTH_DATA_ROOT` to an empty temporary directory and check for [more specific overrides](../docs/specs/storage-spec.md). On macOS, `python3 scripts/dev.py --once` launches the isolated development app. Omit `--once` to rebuild on changes.
+The last command opens the English notebook used by the web demo. Use a disposable copy for tests that change files. `--new-instance` starts a separate process. On macOS, `cargo xtask dev --once` launches the isolated development app. Omit `--once` to rebuild on changes.
+
+### Test isolation
+
+Check `plinth config path`. Before manual tests, clear inherited `PLINTH_CONFIG_PATH`, `PLINTH_LOCK_DIR` and `PLINTH_{CONFIG,STATE,CACHE,LOGS,RUNTIME}_DIR` values. Point `PLINTH_DATA_ROOT` at a dedicated empty directory. Per-directory overrides take priority. Data and State share `state/`. The Windows portable directory and system defaults come last. See [path resolution](../crates/plinth-config/src/files.rs).
+
+### Files and external access
+
+- Use `plinth_backend::fs`. Never redirect a failed remote operation to a local path. Recheck the revision before publishing through `fs::save`. Test hard links, concurrent writes and interrupted saves. Honor ignore rules, skip cloud placeholders, bound reads, handle legacy encodings and report truncated scans.
+- Canonicalize local resources with `plinth_config::files::canonicalize` and test symlink escapes. Notes and workspace settings cannot authorize commands, network access or extra paths. Recheck identity, revision, scope and permissions before applying async results. Use exclusive creation and private Unix modes (`0700` directories, `0600` files).
+- Use `web::curl` for proxy and platform defaults. Validate document URLs and every redirect, encode parameters and bound time and size. Verify HTTPS downloads and recheck installers before elevation. Test Windows home directories, drive letters and hidden subprocess windows.
+- Use protocol time zones on the wire and local time in the UI. Check protocol fixtures in a non-UTC zone and record device results. Handle non-finite numbers explicitly and use `total_cmp` for sorting. Explain exceptions at the call site and add regression tests.
 
 ## Test the behavior you changed
+
+Keep originals, recovery copies and caches separate. Preserve originals if recovery fails and confirm permanent deletion separately. Never overwrite a new move target. Lock every affected workspace and report incomplete scans, successes and skips. Check bytes, recovery and messages after failure. Automate repeatable checks in tests, Clippy or xtask.
 
 Start with a test that fails before the fix. For the paragraph example, this command should select one test.
 
@@ -50,12 +85,12 @@ Check that the runner actually selected the test. Then cover related paths.
 
 | Area | Things to verify | Where to start |
 | --- | --- | --- |
-| Markdown and input | Text, caret, selection and undo with LF and CRLF. For IME, check composition, commit and cancellation. | `scripts/check-markdown-editor.sh --quick` in Bash · [behavior matrix](../docs/specs/richtext-matrix.md) |
-| File operations | Check the original and recovery copy after a failed write, a concurrent edit and a partial scan. Try both UI and CLI where applicable. | [File safety](../docs/specs/safety-and-platform-invariants.md) · [workspaces](../docs/specs/workspace-spec.md) |
-| UI strings | Update [English](../crates/plinth-i18n/locales/en-US) and [Simplified Chinese](../crates/plinth-i18n/locales/zh-CN) Fluent messages together. Check narrow layouts in both languages. | `python3 scripts/language-packs.py check` · `python3 -B scripts/test-language-packs.py` |
-| Themes and plugins | Check both appearances, missing fonts and malformed packages. | [Theme authoring](../skills/plinth-theme-author/SKILL.md) · [plugin examples](../docs/examples/plugins) |
+| Markdown and input | Text, caret, selection and undo with LF and CRLF. For IME, check composition, commit and cancellation. | `cargo xtask markdown --quick` in Bash · [kernel tests](../crates/plinth-richtext/tests/coverage_matrix) · [key replay](../crates/plinth-app/src/app/snapshot/preview/replay.rs) |
+| File operations | Check the original and recovery copy after a failed write, a concurrent edit and a partial scan. Try both UI and CLI where applicable. | [Save](../crates/plinth-backend/src/fs/save.rs) · [workspace locks](../crates/plinth-config/src/workspace.rs) |
+| UI strings | Update [English](../crates/plinth-i18n/locales/en-US) and [Simplified Chinese](../crates/plinth-i18n/locales/zh-CN) Fluent messages together. Check narrow layouts in both languages. | `cargo xtask language-packs check` · `python3 -B xtask/scripts/test-language-packs.py` |
+| Themes and plugins | Check both appearances, missing fonts and malformed packages. | [Theme examples](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/themes) · [plugin examples](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/plugins) |
 | Web editor | Build the browser target after changing a shared crate or embedded sample. | `rustup target add wasm32-unknown-unknown` then `cargo check --locked -p plinth-web --target wasm32-unknown-unknown` |
-| Performance | Record the input, hardware, display refresh rate and build profile. Compare on the same machine. | `cargo xtask bench` · [measurement protocol](../docs/specs/writing-performance.md) |
+| Performance | Record the input, hardware, display refresh rate and build profile. Compare on the same machine. | `cargo xtask bench` · [measurement protocol](../release/README.md#writing-performance) |
 
 On macOS and Linux, `cargo xtask test` finds changed crates relative to HEAD and their dependents. After committing, use `cargo xtask test --base HEAD^` for the most recent commit. Use a short temporary path on Unix so socket tests have room for file names.
 
@@ -67,10 +102,18 @@ On macOS and Linux, `cargo xtask test` finds changed crates relative to HEAD and
 ```sh
 cargo test --locked -p xtask dev::tests::metadata
 cargo test --locked -p xtask dev::tests::inputs
-python3 -B scripts/affected-crates.py --self-test
+python3 -B xtask/scripts/affected-crates.py --self-test
 ```
 
-The two Rust test modules run on Unix. An unrecognized input under `testdata/` selects the whole workspace.
+Both Rust modules run on Unix. The package selector includes each fixture’s crate, registered readers and their dependents. If the crate is gone or a registered reader is missing, it selects the whole workspace.
+
+Use `cargo xtask check-save-failures` on Unix to test interrupted writes with disposable files. By default `cargo xtask check-data-compat` tests `v0.0.8` → committed `HEAD` → `v0.0.8`. To test the index before a commit against all three baselines, run the following command with the corresponding tags available locally.
+
+```sh
+cargo xtask check-data-compat --staged --from v0.0.8 v0.0.11 v0.1.0-beta.7
+```
+
+Each tag gets separate temporary data. The command checks drafts, original note bytes, local history and settings. It prints the candidate Git tree so you can compare it with `git write-tree`. Unstaged changes are excluded.
 
 </details>
 
@@ -84,7 +127,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo xtask test --all
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 node release/common/check-release.mjs
-node --test release/common/*.test.mjs
+node --test release/tests/*.test.mjs
 ```
 
 On Windows, use `cargo test --locked --workspace --no-fail-fast` for the test step. In PowerShell set `$env:RUSTDOCFLAGS = "-D warnings"` before running Cargo doc. For changes to native macOS APIs, record which of Apple silicon and Intel you exercised. For experimental modules also run `cargo test --locked -p plinth-app --features experimental-modules --lib`.
@@ -99,10 +142,10 @@ Use the [pull request template](pull_request_template.md) to explain the observe
 
 After a merge, review `git status` and `git worktree list` before removing the task branch. Keep any worktree with uncommitted files until the work is accounted for.
 
-Keep version changes in [VERSION](../VERSION) for release work. Changes to public formats or behavior should update the corresponding [specification](../docs/specs), [schema](../docs/schemas) or [privacy notes](../docs/privacy.md). Keep third-party attributions in [NOTICE](../NOTICE). See the [project license](../LICENSE).
+Keep version changes in [VERSION](../VERSION) for release work. Changes to public formats or behavior should update the corresponding behavior test, [schema](../docs/schemas) or [privacy notes](../docs/privacy.md). Keep third-party attributions in [NOTICE](../NOTICE). See the [project license](../LICENSE).
 
 ## Collaboration and releases
 
 To enable the optional local checks in a fresh clone, run `git config core.hooksPath .githooks`. The hooks check formatting and release metadata before a commit and verify commit subjects for branches being pushed. Pull requests run read-only CI when ready for review. Maintainers can request the full matrix with the `ci: full` label.
 
-Plinth uses [GPL-3.0-or-later](../LICENSE). Confirm you can contribute your changes under those terms and preserve third-party credits and licenses in [NOTICE](../NOTICE). See the [release guide](../release/README.md) for the signing tracks and recovery checks. Leave release tags and update feeds to the release workflow.
+Plinth uses [GPL-3.0-or-later](../LICENSE). Confirm you can contribute your changes under those terms and preserve third-party credits and licenses in [NOTICE](../NOTICE). See the [release guide](../release/README.md) for update verification, archived feeds and recovery checks. Leave release tags and update feeds to the release workflow.

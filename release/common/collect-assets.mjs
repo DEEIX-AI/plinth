@@ -1,9 +1,10 @@
 // Stage verified native bundles under their public release file names.
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
-import { msiVersion, version as currentVersion } from "./config.mjs";
-import { buildTrack, updateTracks } from "./update-compat.mjs";
+import { msiVersion, signingGroup, requireUnified } from "./config.mjs";
+import { isPrerelease, workspaceVersion } from "./version.mjs";
 
 // Each platform's files: [bundle directory, file suffix, role]. "update" payloads are listed in the
 // platform's signed appcast; "feed" is the appcast itself, under its fixed name.
@@ -29,8 +30,8 @@ const specifications = {
 };
 export const releasePlatforms = Object.keys(specifications);
 
-export function releaseAssets(platform, version, track = updateTracks(version)[0]) {
-  buildTrack(version, track);
+export function releaseAssets(platform, version) {
+  const track = signingGroup(version);
   msiVersion(version);
   if (!Object.hasOwn(specifications, platform)) throw new Error(`unsupported release platform: ${platform}`);
   const assets = specifications[platform].map(([directory, suffix, role]) => ({
@@ -38,14 +39,14 @@ export function releaseAssets(platform, version, track = updateTracks(version)[0
     name: role === "feed" ? suffix : `Plinth-${version}-${platform}${suffix}`,
   }));
   const archMachine = { "linux-x64": "x86_64", "linux-arm64": "aarch64" }[platform];
-  if (archMachine && /^\d+\.\d+\.\d+$/.test(version)) {
+  if (archMachine && !isPrerelease(version)) {
     assets.push({
       directory: "arch", extension: ".pkg.tar.zst", update: false, feed: false,
       name: `plinth-${version}-1-${archMachine}.pkg.tar.zst`,
     });
   }
   return assets.map(asset => {
-    const prefix = track === "unified" && asset.feed && !version.includes("-") ? "unified-" : "";
+    const prefix = track === "unified" && asset.feed && !isPrerelease(version) ? "unified-" : "";
     return { ...asset, track, name: prefix + asset.name, sourceName: asset.name };
   });
 }
@@ -53,7 +54,7 @@ export function releaseAssets(platform, version, track = updateTracks(version)[0
 // The A client always asks GitHub latest for the unprefixed name. Carry
 // the last signed response verbatim so it never receives an incompatible feed.
 function frozenAsset(platform, version) {
-  if (updateTracks(version)[0] !== "unified" || version.includes("-")) return undefined;
+  if (signingGroup(version) !== "unified" || isPrerelease(version)) return undefined;
   return releaseAssets(platform, "0.0.11").find(asset => asset.feed);
 }
 
@@ -62,18 +63,18 @@ export function frozenAssets(version) {
 }
 
 export function frozenFile(name) {
-  return new URL(`./fixtures/legacy-stable/${name}`, import.meta.url);
+  return new URL(`./legacy-stable/${name}`, import.meta.url);
 }
 
 export function allReleaseAssets(version) {
   return [...releasePlatforms.flatMap(platform => releaseAssets(platform, version)), ...frozenAssets(version)];
 }
 
-export function buildPlan(platform, version, track = buildTrack(version)) {
-  const files = releaseAssets(platform, version, track);
+export function buildPlan(platform, version) {
+  const files = releaseAssets(platform, version);
   const has = directory => files.some(file => file.directory === directory);
   return {
-    artifact: `release-assets-${platform}-${track}`,
+    artifact: `release-assets-${platform}`,
     deb: has("deb"), rpm: has("rpm"), arch: has("arch"), portable: has("portable"),
   };
 }
@@ -82,9 +83,9 @@ export function requireFile(file) {
   if (!existsSync(file) || !statSync(file).isFile() || !statSync(file).size) throw new Error(`missing or empty release asset: ${file}`);
 }
 
-export function collectReleaseAssets({ platform, version, bundle, out, track = buildTrack(version) }) {
+export function collectReleaseAssets({ platform, version, bundle, out }) {
   const plan = [];
-  for (const spec of releaseAssets(platform, version, track)) {
+  for (const spec of releaseAssets(platform, version)) {
     const directory = join(bundle, spec.directory);
     const matches = existsSync(directory) ? readdirSync(directory).filter((name) => spec.feed ? name === spec.sourceName : name.endsWith(spec.extension)) : [];
     if (matches.length !== 1 || matches[0] !== spec.sourceName) throw new Error(`expected one ${spec.sourceName} in ${directory}`);
@@ -103,17 +104,18 @@ export function collectReleaseAssets({ platform, version, bundle, out, track = b
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const args = process.argv.slice(2);
-    const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-    const platform = value("--platform");
+    const { values: { platform, bundle, out, plan } } = parseArgs({ options: {
+      platform: { type: "string" }, bundle: { type: "string" }, out: { type: "string" }, plan: { type: "boolean" },
+    } });
     if (!platform) throw new Error("missing --platform");
-    const version = currentVersion();
-    if (args.includes("--plan")) {
-      if (args.includes("--bundle") || args.includes("--out")) throw new Error("--plan cannot stage assets");
+    const version = workspaceVersion();
+    requireUnified(version);
+    if (plan) {
+      if (bundle || out) throw new Error("--plan cannot stage assets");
       for (const [key, entry] of Object.entries(buildPlan(platform, version))) console.log(`${key}=${entry}`);
     } else {
-      for (const flag of ["--bundle", "--out"]) if (!value(flag)) throw new Error(`missing ${flag}`);
-      console.log(collectReleaseAssets({ platform, version, bundle: value("--bundle"), out: value("--out") }).join("\n"));
+      if (!bundle || !out) throw new Error("missing --bundle or --out");
+      console.log(collectReleaseAssets({ platform, version, bundle, out }).join("\n"));
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

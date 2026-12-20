@@ -243,16 +243,22 @@ impl App {
                 insert,
                 caret,
             } => {
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.collapse_selections();
-                    doc.selection = plinth_core::Selection::new(range.start, range.end);
+                // 结构删除可能跨过隐藏标记或整对 CRLF。用原选区记录撤销位置，替换范围单独传入。
+                let Some(doc) = self.editor.active() else {
+                    return;
+                };
+                let mut tx = match doc.literal_replacement(range, &insert) {
+                    Ok(tx) => tx,
+                    Err(reason) => {
+                        self.flash(reason);
+                        return;
+                    }
+                };
+                if let Some(pos) = caret {
+                    tx.after = plinth_core::Selection::point(pos);
                 }
-                self.run_source_edit(plinth_editor::Command::Insert(insert));
-                if let Some(pos) = caret
-                    && let Some(doc) = self.editor.active_mut()
-                {
-                    doc.selection = plinth_core::Selection::point(pos);
-                }
+                self.commit_live_transaction(tx, false);
+                self.reset_blink();
                 self.finish_live_edit();
                 self.request_redraw();
             }
@@ -332,24 +338,15 @@ impl App {
         ) else {
             return false;
         };
-        match action {
-            DeleteAction::Consume => {}
-            DeleteAction::MoveCaret(pos) => {
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.selection = plinth_core::Selection::point(pos);
-                }
-                self.finish_live_edit();
-                self.request_redraw();
-            }
-            DeleteAction::Delete(range) => {
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.selection = plinth_core::Selection::new(range.start, range.end);
-                }
-                self.run_source_edit(plinth_editor::Command::Insert(String::new()));
-                self.finish_live_edit();
-                self.request_redraw();
-            }
-        }
+        self.apply_backspace_action(match action {
+            DeleteAction::Consume => BackspaceAction::Consume,
+            DeleteAction::MoveCaret(pos) => BackspaceAction::MoveCaret(pos),
+            DeleteAction::Delete(range) => BackspaceAction::Replace {
+                range,
+                insert: String::new(),
+                caret: None,
+            },
+        });
         true
     }
 

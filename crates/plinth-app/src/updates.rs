@@ -12,12 +12,12 @@ use std::process::{Child, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
+use plinth_update::{Item, PayloadError};
 
 use crate::plinth::{PackageError, UpdateState, WindowKey};
 use crate::update_feed::{
-    SPARKLE_NS as SPARKLE, VerifiedFeed, offer_update, public_key, remember_failure,
-    resolve_available_channel, verify_appcast,
+    offer_update, public_key, remember_failure, resolve_available_channel, verify_appcast,
 };
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
@@ -46,34 +46,6 @@ const PROGRESS_POLL: Duration = Duration::from_millis(200);
 ///
 /// 超过该时长仍未返回时按下载失败处理；该时长按慢速网络下传输完整个安装包留出余量。
 const DOWNLOAD_TIMEOUT: u64 = 1800;
-
-/// appcast 中的一个更新包。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Item {
-    /// 版本号，如 `0.1.369`。
-    pub version: String,
-    /// 下载地址。
-    pub url: String,
-    /// 文件大小（字节）。
-    pub length: u64,
-    /// 整个文件的 Ed25519 签名。
-    pub signature: [u8; 64],
-}
-
-#[derive(Clone)]
-enum AvailableUpdate {
-    Package(Item),
-    ManualRollback(String),
-}
-
-impl AvailableUpdate {
-    fn version(&self) -> &str {
-        match self {
-            Self::Package(item) => &item.version,
-            Self::ManualRollback(version) => version,
-        }
-    }
-}
 
 /// 应用交给更新器的回调。持有 WORK 锁时只向事件循环投递消息，不得同步回调更新器。
 struct Hooks {
@@ -163,7 +135,7 @@ struct Work {
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
     activity: Activity,
     /// 上次检查找到的更新包。
-    item: Option<AvailableUpdate>,
+    item: Option<Item>,
     /// 已验签的暂存文件，退出时才替换 AppImage 或启动 Windows 安装程序。
     ready: Option<Prepared>,
 }
@@ -321,17 +293,13 @@ pub fn delivery() -> Option<Delivery> {
     Some(work(|w| effective_delivery(base, w.item.as_ref())))
 }
 
-fn effective_delivery(base: Delivery, item: Option<&AvailableUpdate>) -> Delivery {
-    if let Some(item) = item {
-        if matches!(item, AvailableUpdate::ManualRollback(_)) {
-            return Delivery::Download;
-        }
-        if matches!(base, Delivery::Pacman | Delivery::Scoop)
-            && plinth_config::UpdateChannel::for_version(item.version())
-                == plinth_config::UpdateChannel::Beta
-        {
-            return Delivery::Download;
-        }
+fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
+    if let Some(item) = item
+        && matches!(base, Delivery::Pacman | Delivery::Scoop)
+        && plinth_config::UpdateChannel::for_version(&item.version)
+            == plinth_config::UpdateChannel::Beta
+    {
+        return Delivery::Download;
     }
     base
 }
@@ -386,8 +354,8 @@ pub fn check(requester: Option<WindowKey>) {
     let feeds = updater.feeds.exact(channel).to_vec();
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key, channel).map(|found| {
-            found.filter(|item| offer_update(item.version(), plinth_version::VERSION, channel))
+        let newer = race(&feeds, &updater.key, channel).map(|item| {
+            offer_update(&item.version, plinth_version::VERSION, channel).then_some(item)
         });
         // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
         work(|w| {
@@ -406,12 +374,12 @@ pub fn check(requester: Option<WindowKey>) {
                 Ok(item) => {
                     w.item = item;
                     match &w.item {
-                        Some(item) => UpdateState::Found(item.version().to_owned()),
+                        Some(item) => UpdateState::Found(item.version.clone()),
                         None => UpdateState::Latest,
                     }
                 }
             };
-            (updater.hooks.found)(w.item.as_ref().map(|item| item.version().to_owned()));
+            (updater.hooks.found)(w.item.as_ref().map(|item| item.version.clone()));
             report(state);
         });
     });
@@ -432,9 +400,7 @@ pub fn install() {
         if !matches!(w.activity, Activity::Idle) || w.ready.is_some() {
             return None;
         }
-        let AvailableUpdate::Package(item) = w.item.as_ref()? else {
-            return None;
-        };
+        let item = w.item.as_ref()?;
         w.activity = Activity::Preparing;
         report(UpdateState::Downloading(item.version.clone(), 0));
         Some((item.clone(), w.epoch))
@@ -498,58 +464,42 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
     ChannelFeeds { stable, beta }
 }
 
-/// 只在本组所有清单都不可用时，才向用户展示旧版手动回退提示。
+/// 返回首个通过验签且适用于本机的更新包。
 fn race(
     feeds: &[String],
     key: &VerifyingKey,
     channel: plinth_config::UpdateChannel,
-) -> Result<Option<AvailableUpdate>, Failure> {
+) -> Result<Item, Failure> {
     let (tx, rx) = mpsc::channel();
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
         std::thread::spawn(move || {
             let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
                 let arch = std::env::consts::ARCH;
-                match verify_appcast(
-                    &bytes,
-                    &key,
-                    plinth_version::VERSION,
-                    channel,
-                    platform::OS,
-                    arch,
-                )? {
-                    VerifiedFeed::Installable(xml) => newest(xml, arch)
-                        .map(|item| Some(AvailableUpdate::Package(item)))
-                        .ok_or(Failure::Invalid),
-                    VerifiedFeed::ManualRollback(version) => {
-                        Ok(Some(AvailableUpdate::ManualRollback(version)))
-                    }
-                }
+                #[cfg(windows)]
+                let installer = platform::current_kind().map(|kind| kind.name());
+                #[cfg(not(windows))]
+                let installer = None;
+                verify_appcast(&bytes, &key, channel, platform::OS, arch, installer)
             });
             let _ = tx.send(body);
         });
     }
     drop(tx);
-    prefer_installable(rx)
+    first_verified(rx)
 }
 
-fn prefer_installable(
-    responses: impl IntoIterator<Item = Result<Option<AvailableUpdate>, Failure>>,
-) -> Result<Option<AvailableUpdate>, Failure> {
+fn first_verified(
+    responses: impl IntoIterator<Item = Result<Item, Failure>>,
+) -> Result<Item, Failure> {
     let mut reason = None;
-    let mut fallback = None;
-    for body in responses {
-        match body {
-            Ok(Some(item @ AvailableUpdate::ManualRollback(_))) => fallback = Some(item),
-            Ok(found) => return Ok(found),
-            Err(failure) => {
-                remember_failure(&mut reason, failure);
-            }
+    for response in responses {
+        match response {
+            Ok(item) => return Ok(item),
+            Err(failure) => remember_failure(&mut reason, failure),
         }
     }
-    fallback
-        .map(Some)
-        .ok_or_else(|| reason.unwrap_or(Failure::Invalid))
+    Err(reason.unwrap_or(Failure::Invalid))
 }
 
 /// 两种安装方式使用相同的下载和验证步骤。传输结束后仍需核对整个文件。
@@ -722,63 +672,10 @@ pub(crate) fn percent(done: u64, length: u64) -> u8 {
 ///
 /// 长度或签名不符时返回错误信息。
 fn verify(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), PackageError> {
-    if bytes.len() as u64 != item.length {
-        return Err(PackageError::Size);
-    }
-    key.verify_strict(bytes, &Signature::from_bytes(&item.signature))
-        .map_err(|_| PackageError::Signature)
-}
-
-/// 返回 appcast 中本机架构 `arch`（如 `x86_64`）上版本号最大的一项。
-///
-/// 没有匹配的更新项或格式不符合时返回 `None`。
-///
-/// 每项一个 `enclosure`：`sparkle:os` 为本平台（`platform` 模块的 `OS`），`arch` 为架构，
-/// `length` 和 `sparkle:edSignature`。
-pub fn newest(xml: &str, arch: &str) -> Option<Item> {
-    #[cfg(windows)]
-    let installer = platform::current_kind().map(|kind| kind.name());
-    #[cfg(not(windows))]
-    let installer = None;
-    newest_for_installer(xml, arch, installer)
-}
-
-/// 按架构和安装类型筛选更新包；不需要安装包的平台不指定安装类型。
-fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Option<Item> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
-    let items = doc.descendants().filter(|n| n.has_tag_name("item"));
-    let parsed = items.filter_map(|node| {
-        let text = |name: &str| {
-            node.children()
-                .find(|c| c.has_tag_name((SPARKLE, name)))
-                .and_then(|c| c.text())
-                .map(str::trim)
-        };
-        let version = text("shortVersionString").or_else(|| text("version"))?;
-        // 切回稳定通道可能降级。旧 MSI 与 Winc 共用 UpgradeCode，运行它会卸载 Winc，
-        // 也无法替换已迁移到独立 UpgradeCode 的 Plinth。允许退回修复后的稳定版。
-        if installer == Some("msi")
-            && (plinth_config::compare_versions(version, "0.0.8").is_le()
-                || (version.starts_with("0.1.0-beta.")
-                    && plinth_config::compare_versions(version, "0.1.0-beta.4").is_le()))
-        {
-            return None;
-        }
-        let enclosure = node.children().find(|c| {
-            c.has_tag_name("enclosure")
-                && c.attribute((SPARKLE, "os")) == Some(platform::OS)
-                && c.attribute("arch") == Some(arch)
-                && installer.is_none_or(|kind| c.attribute("installer") == Some(kind))
-        })?;
-        let signature = enclosure.attribute((SPARKLE, "edSignature"))?;
-        Some(Item {
-            version: version.to_owned(),
-            url: enclosure.attribute("url")?.to_owned(),
-            length: enclosure.attribute("length")?.parse().ok()?,
-            signature: plinth_update::signature_bytes(signature)?,
-        })
-    });
-    parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
+    item.verify(bytes, key).map_err(|error| match error {
+        PayloadError::Size => PackageError::Size,
+        PayloadError::Signature => PackageError::Signature,
+    })
 }
 
 #[cfg(unix)]

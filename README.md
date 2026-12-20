@@ -1,8 +1,10 @@
-<p align="center">
-  <img src="./.github/assets/icon.svg" alt="Plinth" width="112" />
-</p>
-
-<h1 align="center">Plinth</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/brand/plinth-on-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/assets/brand/plinth-on-light.svg" />
+    <img src="./.github/assets/brand/plinth.svg" alt="Plinth" width="288" />
+  </picture>
+</h1>
 
 <p align="center">
   <b>A local-first Markdown editor for macOS, Windows and Linux, built in Rust.</b><br />
@@ -10,7 +12,7 @@
 </p>
 
 <p align="center">
-  English · <a href="./README.zh-CN.md">简体中文</a>
+  English · <a href="./docs/zh-CN/README.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -51,7 +53,7 @@
 
 Open a folder of notes and start writing. Plinth parses Markdown, lays out text and draws the page locally without a WebView. The live editor, source view and split preview share one document and undo history.
 
-Try the [sample workspace](examples/workspace). Follow `[[Route-notes]]` from `Field-notes.md`, then search for `lookout`. Edit a sentence and inspect the change with Git.
+Open the [studio notebook](crates/plinth-web/assets/en), search for `harmonic` and jump between matches. Edit a sentence and inspect the change with Git.
 
 ## Features
 
@@ -73,7 +75,7 @@ Press `⌘P` to jump to a file by name or path. You can also use pinyin for Chin
 
 ### Keep reference material beside your notes
 
-Open the [studio notebook](docs/public/example) and explore the [JSON routing graph](docs/public/example/studio-rig-routing.json). You can also preview images, SVG, CSV, XLSX, DOCX and PDF files. Format support varies by platform.
+Open the [studio notebook](crates/plinth-web/assets/en) and explore the [JSON routing graph](crates/plinth-web/assets/en/studio-rig-routing.json). You can also preview images, SVG, CSV, XLSX, DOCX and PDF files. Format support varies by platform.
 
 <p align="center">
   <img src="./.github/assets/readme-reference.webp" width="100%" alt="Plinth displaying plinth-config.json as an interactive, zoomable JSON node graph beside the workspace tree." />
@@ -81,7 +83,7 @@ Open the [studio notebook](docs/public/example) and explore the [JSON routing gr
 
 ## Performance
 
-Run `cargo xtask bench 20 --record target/reference.jsonl` to measure startup, first input, scrolling and memory use locally. Keep the machine, display, scaling and samples fixed when comparing builds. See [Writing performance](docs/specs/writing-performance.md).
+Run `cargo xtask bench 20 --record target/reference.jsonl` to measure startup, first input, scrolling and memory use locally. Keep the machine, display, scaling and samples fixed when comparing builds. See [Writing performance](release/README.md#writing-performance).
 
 ## Get Started
 
@@ -100,14 +102,29 @@ Install rustup and your platform's build tools. Run the following commands at th
 ```sh
 cargo build --locked -p plinth -p plinth-pty
 cargo run --locked -p plinth -- --version
-cargo run --locked -p plinth -- --new-instance examples/workspace
+cargo run --locked -p plinth -- --new-instance crates/plinth-web/assets/en
 ```
+
+### Command line
+
+Run `plinth --help` to see the available commands. On macOS, install **Launcher Command (plinth)** in **Settings → General**. For a source build, use `target/debug/plinth`. Other editors and AI assistants can open the same folder directly. Save pending edits before an external tool changes a note and review any conflicts in Plinth.
+
+```sh
+plinth open notes/draft.md:12:3
+plinth workspaces
+plinth workspaces "My Notes"
+plinth config path
+plinth mv --dry-run notes/Old.md archive/New.md
+plinth mv notes/Old.md archive/New.md
+```
+
+Line and column numbers start at 1. Use the workspace ID if names repeat. Save your notes and preview the move from the workspace root before updating links. Moves preserve existing destinations. Rewrites skip ignored notes, ambiguous wiki links and files changed since the scan. Check whether the move completed before retrying. Use `plinth -- mv` to open a file named `mv`.
 
 ### Contribute
 
 [Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) and pull requests are welcome. For editing bugs, include a short example, the starting caret position and the keystrokes. Replace personal notes with synthetic text. Report security issues [privately](.github/SECURITY.md).
 
-[Contributing](.github/CONTRIBUTING.md) · [Project map](docs/README.md) · [Builds and releases](release/README.md) · [CLI](docs/AGENT_INSTALL.md) · [Privacy](docs/privacy.md) · [Changelog](CHANGELOG.md)
+[Contributing](.github/CONTRIBUTING.md) · [Builds and releases](release/README.md) · [Privacy](docs/privacy.md) · [Changelog](docs/changelog/en.md)
 
 ## License & Attribution
 

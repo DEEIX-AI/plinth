@@ -169,6 +169,80 @@ fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) {
 }
 
 #[test]
+fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
+    let enter = Key(NamedKey::Enter);
+    let backspace = Key(NamedKey::Backspace);
+    let actions = [
+        enter, enter, backspace, backspace, Undo, Undo, Undo, Undo, Redo, Redo, Redo, Redo,
+    ];
+    for eol in ["\n", "\r\n"] {
+        // 保留末尾换行，让编辑器识别原文件的换行格式。
+        let source = format!("甲 乙{eol}");
+        for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
+            let states = run(&source, "甲 ", &actions, schedule);
+            let breaks = [2, 3, 2, 0, 2, 3, 2, 0, 2, 3, 2, 0, 0];
+            assert_eq!(states.len(), breaks.len());
+            for (state, count) in states.iter().zip(breaks) {
+                let prefix = format!("甲 {}", eol.repeat(count));
+                assert_eq!(state.text, format!("{prefix}乙{eol}"));
+                assert_eq!(
+                    state.selection,
+                    plinth_core::Selection::point(prefix.chars().count())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
+    for eol in ["\n", "\r\n"] {
+        for boundary in [eol.repeat(2), "![图](missing.png)".to_owned()] {
+            let source = format!("甲{boundary}乙{eol}");
+            for (key, anchor) in [
+                (NamedKey::Delete, "甲".to_owned()),
+                (NamedKey::Backspace, format!("甲{boundary}")),
+            ] {
+                let states = run(&source, &anchor, &[Key(key), Undo, Redo], Schedule::Burst);
+                assert_eq!(states[0].text, format!("甲乙{eol}"));
+                assert_eq!(states[0].selection, plinth_core::Selection::point(1));
+                assert_eq!(states[1].text, source);
+                assert_eq!(
+                    states[1].selection,
+                    plinth_core::Selection::point(anchor.chars().count())
+                );
+                assert_eq!(states[2], states[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
+    for eol in ["\n", "\r\n"] {
+        let source = format!("1. 甲{eol}2. {eol}3. 乙{eol}");
+        let anchor = format!("1. 甲{eol}2. ");
+        let states = run(
+            &source,
+            &anchor,
+            &[Key(NamedKey::Backspace), Undo, Redo],
+            Schedule::Frame,
+        );
+        assert_eq!(states[1].text, source);
+        assert_eq!(
+            states[1].selection,
+            plinth_core::Selection::point(anchor.chars().count())
+        );
+        assert_eq!(states[0], states[2]);
+        assert_eq!(states[0].text, format!("1. 甲{eol}{eol}2. 乙{eol}"));
+        assert_eq!(
+            states[0].selection,
+            plinth_core::Selection::point(anchor.chars().count() - 3)
+        );
+    }
+}
+
+#[test]
 fn image_boundary() {
     for key in [NamedKey::ArrowRight, NamedKey::Delete] {
         compare(
@@ -347,6 +421,27 @@ fn delete_stops_at_a_table_and_backspace_stops_at_code() {
             Type("x"),
         ],
     );
+}
+
+#[test]
+fn unwrapping_a_fence_keeps_literal_content_and_restores_the_caret() {
+    for eol in ["\n", "\r\n"] {
+        for content in ["(", "[", "\"", "  x\n    y"] {
+            let content = content.replace('\n', eol);
+            let source = format!("~~~{eol}{content}{eol}~~~");
+            let states = run(
+                &source,
+                "~~~",
+                &[Key(NamedKey::Backspace), Undo, Redo],
+                Schedule::Frame,
+            );
+            assert_eq!(states[0].text, content.as_str());
+            assert_eq!(states[0].selection, plinth_core::Selection::point(0));
+            assert_eq!(states[1].text, source.as_str());
+            assert_eq!(states[1].selection, plinth_core::Selection::point(3));
+            assert_eq!(states[2], states[0]);
+        }
+    }
 }
 
 #[test]

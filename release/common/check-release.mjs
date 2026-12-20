@@ -1,18 +1,18 @@
 // Validate release version, MSI mapping, prerelease convention, and bilingual changelogs.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { channelBase, channelOf, msiVersion } from "./config.mjs";
-import { checkHistoricalFeeds } from "./update-compat.mjs";
 import { isPrerelease, root, workspaceVersion } from "./version.mjs";
 
 const PRERELEASE_PATTERN = /^\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$/;
-const CHANGELOG_FILES = ["CHANGELOG.md", "CHANGELOG.zh-CN.md"];
+export const CHANGELOG = { en: "docs/changelog/en.md", zh: "docs/changelog/zh-CN.md" };
 
 export const CHANGELOG_CATEGORIES = {
-  "CHANGELOG.md": ["### ✨ Feature", "### ⚡ Optimization", "### 🐛 Fixed"],
-  "CHANGELOG.zh-CN.md": ["### ✨ 新功能", "### ⚡ 优化与性能", "### 🐛 问题修复"],
+  [CHANGELOG.en]: ["### ✨ Feature", "### ⚡ Optimization", "### 🐛 Fixed"],
+  [CHANGELOG.zh]: ["### ✨ 新功能", "### ⚡ 优化与性能", "### 🐛 问题修复"],
 };
 
 function escapeRegExp(text) {
@@ -88,7 +88,7 @@ export function checkRelease({ directory = root, version, requireChangelog = tru
   }
 
   if (requireChangelog) {
-    for (const fileName of CHANGELOG_FILES) {
+    for (const fileName of Object.values(CHANGELOG)) {
       const content = readFileSync(join(directory, fileName), "utf8");
       const section = extractChangelogSection(content, resolved);
       if (section === null) {
@@ -108,9 +108,8 @@ export function checkRelease({ directory = root, version, requireChangelog = tru
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const args = process.argv.slice(2);
-    checkHistoricalFeeds();
-    const result = checkRelease({ requireChangelog: !args.includes("--skip-changelog") });
+    const { values } = parseArgs({ options: { "skip-changelog": { type: "boolean" } } });
+    const result = checkRelease({ requireChangelog: !values["skip-changelog"] });
     console.log(
       `Release check passed: version=${result.version} channel=${result.channel} msi=${result.msiVersion} updateBase=${result.updateBase}`,
     );

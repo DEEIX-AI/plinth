@@ -4,15 +4,14 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, createReadStream, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
-import { extractChangelogSection } from "./check-release.mjs";
+import { CHANGELOG, extractChangelogSection } from "./check-release.mjs";
 import { allReleaseAssets, frozenAssets, frozenFile, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { betaBranch, githubOnly, PUBLIC_REPOSITORY, releaseAssetUrl } from "./config.mjs";
+import { betaBranch, githubOnly, pinnedKeys, PUBLIC_REPOSITORY, releaseAssetUrl, requireUnified, signingGroup } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
-import { verifyStagedUpdates } from "./sign-updates.mjs";
-import { checkHistoricalFeeds, pinnedKeys, updateTracks } from "./update-compat.mjs";
-import { verificationKey, verifyFeed } from "./update-signing.mjs";
+import { verificationKey, verifyFeed, verifyStagedUpdates } from "./sign-updates.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -59,15 +58,9 @@ function releaseFiles({ version, tag, directory }) {
 }
 
 export async function inspectRelease(options, keys = pinnedKeys) {
-  checkHistoricalFeeds();
   const files = releaseFiles(options);
-  const tracks = updateTracks(options.version);
-  for (const track of tracks) {
-    const key = verificationKey(keys[track]);
-    for (const platform of releasePlatforms) {
-      verifyStagedUpdates({ ...options, platform, track, key });
-    }
-  }
+  const key = verificationKey(keys[signingGroup(options.version)]);
+  for (const platform of releasePlatforms) verifyStagedUpdates({ ...options, platform, key });
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
   for (const { name } of frozenAssets(options.version)) {
     const bytes = readFileSync(join(options.directory, name));
@@ -79,6 +72,7 @@ export async function inspectRelease(options, keys = pinnedKeys) {
 }
 
 async function assembleRelease(options) {
+  requireUnified(options.version);
   const { files, checksums } = await inspectRelease(options);
   writeFileSync(join(options.directory, CHECKSUMS_FILE), checksums);
   return [...files, CHECKSUMS_FILE];
@@ -108,7 +102,7 @@ export function shouldMarkLatest(version, publishedReleases) {
 }
 
 export function shouldSyncBetaChannel(version, publishedReleases) {
-  if (githubOnly(version) || version === "0.1.0-beta.1" || updateTracks(version).includes("legacy")) return false;
+  if (githubOnly(version) || version === "0.1.0-beta.1" || signingGroup(version) !== "unified") return false;
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
@@ -129,20 +123,16 @@ export function betaBranchHead({ gh, repository, version = workspaceVersion() })
 
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
   if (githubOnly(version)) throw new Error("GitHub-only releases cannot update Beta");
+  requireUnified(version);
   const branch = betaBranch(version);
-  const track = updateTracks(version)[0];
-  if (track === "legacy") throw new Error("Invalid update track for Beta");
-  const key = verificationKey(keys[track]);
+  const key = verificationKey(keys.unified);
+  // Recheck the exact bytes being uploaded, including the platform and every enclosure.
   const feeds = releasePlatforms.map(platform => {
-    const feed = releaseAssets(platform, version, track).find(asset => asset.feed);
-    const bytes = readFileSync(join(directory, feed.name));
-    if (!verifyFeed(bytes, key) || !bytes.includes(`<sparkle:version>${version}</sparkle:version>`)) {
-      throw new Error(`Beta: invalid ${track} signature or version for ${feed.name}`);
-    }
+    const feed = releaseAssets(platform, version).find(asset => asset.feed);
+    const bytes = verifyStagedUpdates({ platform, version, directory, key });
     return { name: feed.sourceName, bytes };
   });
 
-  // Keep each signing group's branch independent. Rebuild only that group's tree.
   const entries = feeds.map(({ name, bytes }) => {
     const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
       content: bytes.toString("base64"),
@@ -254,7 +244,7 @@ export function publishDraft({ gh, repository, id, version, publishedReleases })
     }
     const stable = releaseTagSemver(latest.tag_name);
     if (!stable || isPrerelease(stable) || latest.prerelease || latest.draft) {
-      console.warn(`::warning::Stable channel still points to ${latest.tag_name}. See release/update-migration.md.`);
+      console.warn(`::warning::Stable channel still points to ${latest.tag_name}. See docs/zh-CN/upgrade.md.`);
     }
   }
   return release;
@@ -263,10 +253,10 @@ export function publishDraft({ gh, repository, id, version, publishedReleases })
 const RELEASE_TAG_LINK_RE =
   /^\[[^\]]+\]\(https:\/\/github\.com\/DEEIX-AI\/plinth\/releases\/tag\/v[^)]+\)$/;
 
-export function formatReleaseChangelog(changelogContent, version) {
+export function formatReleaseChangelog(changelogContent, version, file = CHANGELOG.en) {
   const section = extractChangelogSection(changelogContent, version);
   if (section === null) {
-    throw new Error(`CHANGELOG.md is missing heading "## ${version} · YYYY-MM-DD"`);
+    throw new Error(`${file} is missing heading "## ${version} · YYYY-MM-DD"`);
   }
   const filtered = section
     .split(/\r?\n/)
@@ -274,7 +264,7 @@ export function formatReleaseChangelog(changelogContent, version) {
     .join("\n")
     .trim();
   if (!filtered) {
-    throw new Error(`CHANGELOG.md (${version}) has no release notes content`);
+    throw new Error(`${file} (${version}) has no release notes content`);
   }
   return filtered;
 }
@@ -287,7 +277,7 @@ export function releaseNotes(version, {
   embedZhChangelog = false,
   sourceRef = `v${version}`,
 } = {}) {
-  const changelogContent = changelog ?? readFileSync(join(directory, "CHANGELOG.md"), "utf8");
+  const changelogContent = changelog ?? readFileSync(join(directory, CHANGELOG.en), "utf8");
   const notes = formatReleaseChangelog(changelogContent, version);
   const links = (platform) => Object.fromEntries(releaseAssets(platform, version)
     .filter((asset) => !asset.feed)
@@ -298,13 +288,13 @@ export function releaseNotes(version, {
   const linuxArm = links("linux-arm64");
   const windows = links("windows-x64");
   const windowsArm = links("windows-arm64");
-  const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
+  const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/${CHANGELOG.zh}`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
   const sourceUrl = sourceArchive(sourceRef);
   const licenseSection = `\nGPL-3.0-or-later · [Corresponding source and build scripts / 对应源码和构建脚本](${sourceUrl})\n`;
   if (embedZhChangelog) {
-    const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
-    const zhNotes = formatReleaseChangelog(zhContent, version);
+    const zhContent = zhChangelog ?? readFileSync(join(directory, CHANGELOG.zh), "utf8");
+    const zhNotes = formatReleaseChangelog(zhContent, version, CHANGELOG.zh);
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
   }
   const manualOnly = githubOnly(version) ? `
@@ -312,7 +302,7 @@ This candidate is a manual download. Update checks may report an unavailable cha
 
 本候选版需手动下载。首份新签名清单上线之前，检查更新可能提示通道不可用。
 ` : "";
-  const migration = updateTracks(version).includes("unified") ? `
+  const migration = ["0.1.0", "0.1.0-rc.1"].includes(version) ? `
 **Update signing key change** · Versions 0.0.1–0.0.5 use a retired update address and require a manual upgrade. Users of 0.0.6–0.0.11 and 0.1.0-beta.2–7 can use the same steps. Save your work, quit Plinth, verify SHA256SUMS and install the matching download over the old app once. Keep your data and settings. Use the same architecture and installer type. For managed installations, use your package manager.
 
 **更新签名已切换** · 0.0.1–0.0.5 使用的旧更新地址已停用，需要手动升级。0.0.6–0.0.11 和 0.1.0-beta.2–7 也可直接按此方式升级。保存文档并退出 Plinth，核对 SHA256SUMS，选择相同架构和安装方式的文件覆盖安装一次。保留工作区和配置。通过包管理器安装的用户请沿用原方式。
@@ -345,20 +335,19 @@ ${zhSection}
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  const value = (flag) => args[args.indexOf(flag) + 1];
-  for (const flag of ["--tag", "--sha", "--dir"]) {
-    if (!args.includes(flag) || !value(flag)) throw new Error(`missing ${flag}`);
-  }
-  const tag = value("--tag");
-  const sha = value("--sha");
+  const { values } = parseArgs({ options: {
+    tag: { type: "string" }, sha: { type: "string" }, dir: { type: "string" },
+    "dry-run": { type: "boolean" }, draft: { type: "boolean" },
+  } });
+  if (values["dry-run"] && values.draft) throw new Error("Cannot combine --dry-run and --draft");
+  for (const name of ["tag", "sha", "dir"]) if (!values[name]) throw new Error(`missing --${name}`);
+  const { tag, sha, dir: directory, draft: keepDraft = false } = values;
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("--sha must be an immutable Git commit");
   const releaseRepo = process.env.GH_REPO;
-  const directory = value("--dir");
   const version = workspaceVersion(process.cwd());
   const files = await assembleRelease({ version, tag, directory });
   // A dry run exercises manifest/checksum generation without a GitHub write.
-  if (args.includes("--dry-run")) {
+  if (values["dry-run"]) {
     console.log(files.join("\n"));
     return;
   }
@@ -372,7 +361,6 @@ async function main() {
   }
   const checkTag = () => verifySourceTag({ gh, repository: releaseRepo, tag, sha });
   checkTag();
-  const keepDraft = args.includes("--draft");
   const evidence = requireReleaseCI({ repository: releaseRepo, sha, version, draft: keepDraft });
   if (evidence) console.log(evidence);
   const pages = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"]));
@@ -392,9 +380,10 @@ async function main() {
     checkSourceLink(release, sha);
   }
   if (!keepDraft && !githubOnly(version)) {
+    // Pin the parent first so a concurrent channel advance cannot be overwritten.
+    const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo, version });
     const current = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"])).flat();
     if (shouldSyncBetaChannel(version, current)) {
-      const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo, version });
       const branchUrl = syncBetaChannel({
         gh,
         repository: releaseRepo,

@@ -142,7 +142,7 @@ fn ime_caret_matches_the_settled_frame() {
 }
 
 #[test]
-#[ignore = "串行测量 8 组各 300 帧，使用 scripts/check-markdown-editor.sh --latency"]
+#[ignore = "串行测量 8 组各 300 帧，使用 cargo xtask markdown --latency"]
 fn long_document_ime_latency() {
     for (name, count) in [
         ("prose", 320),
