@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { extractChangelogSection } from "./check-release.mjs";
 import { allReleaseAssets, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { channelOf, PUBLIC_REPOSITORY, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verifyStagedUpdates } from "./sign-updates.mjs";
 import { checkHistoricalFeeds, pinnedKeys, updateTracks } from "./update-compat.mjs";
@@ -18,24 +18,6 @@ import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./ve
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
 // `Get-FileHash <file> -Algorithm SHA256`).
 export const CHECKSUMS_FILE = "SHA256SUMS";
-export const RELEASE_STUB_BRANCH = "release-stub";
-
-const RELEASE_STUB_README = `# Plinth Release Downloads
-
-This tag points to a minimal distribution stub generated automatically for closed-source \`v0.1.0+\` releases.
-
-- **Download compiled installers** (macOS, Linux, Windows): <https://github.com/DEEIX-AI/plinth/releases>
-- **License**: \`v0.1.0+\` installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices in \`NOTICE\`).
-- **Legacy \`v0.0.8\` open-source archive** (Apache-2.0): <https://github.com/DEEIX-AI/plinth/tree/main>
-
----
-
-此标签指向用于闭源 \`v0.1.0+\` 跨仓发布的极简分发占位分支（不包含新版本源码）。
-
-- **下载各平台正式安装包**（macOS / Linux / Windows）：<https://github.com/DEEIX-AI/plinth/releases>
-- **许可协议**：\`v0.1.0+\` 安装包为闭源专有软件，适用随应用分发的 \`LICENSE\` 条款（第三方开源声明见 \`NOTICE\`）。
-- **查看旧版 \`v0.0.8\` 开源归档代码**（Apache-2.0）：<https://github.com/DEEIX-AI/plinth/tree/main>
-`;
 
 function hashFile(path) {
   return new Promise((resolve, reject) => {
@@ -194,52 +176,17 @@ export function syncBetaChannel({ gh, repository, directory, version, betaBranch
   return `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`;
 }
 
-export function ensureReleaseStubBranch({ gh, repository }) {
-  try {
-    const ref = JSON.parse(gh(["api", `repos/${repository}/git/ref/heads/${RELEASE_STUB_BRANCH}`]));
-    if (ref?.object?.sha) return RELEASE_STUB_BRANCH;
-  } catch {
-    // Initialize the orphan stub branch once when it does not exist yet.
-  }
-  const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
-    content: Buffer.from(RELEASE_STUB_README, "utf8").toString("base64"),
-    encoding: "base64",
-  })));
-  const tree = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/trees`, "--input", "-"], JSON.stringify({
-    tree: [{
-      path: "README.md",
-      mode: "100644",
-      type: "blob",
-      sha: blob.sha,
-    }],
-  })));
-  const commit = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/commits`, "--input", "-"], JSON.stringify({
-    message: "chore(release): initialize release-stub branch for cross-repo releases",
-    tree: tree.sha,
-    parents: [],
-  })));
-  gh(["api", "--method", "POST", `repos/${repository}/git/refs`, "--input", "-"], JSON.stringify({
-    ref: `refs/heads/${RELEASE_STUB_BRANCH}`,
-    sha: commit.sha,
-  }));
-  return RELEASE_STUB_BRANCH;
+export function buildReleasePayload({ tag, version, body, sha }) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Expected the source commit SHA");
+  return { tag_name: tag, name: tag, draft: true, prerelease: isPrerelease(version), body, target_commitish: sha };
 }
 
-export function buildReleasePayload({
-  tag,
-  version,
-  body,
-  isCrossRepo = false,
-  targetCommitish = RELEASE_STUB_BRANCH,
-}) {
-  return {
-    tag_name: tag,
-    name: tag,
-    draft: true,
-    prerelease: isPrerelease(version),
-    body,
-    ...(isCrossRepo && targetCommitish ? { target_commitish: targetCommitish } : {}),
-  };
+// An old public tag may still resolve to a download stub. Never move or reuse it.
+export function verifySourceTag({ gh, repository, tag, sha }) {
+  if (repository !== PUBLIC_REPOSITORY) throw new Error("Releases require the public source repository");
+  const ref = encodeURIComponent(`refs/tags/${tag}`);
+  const commit = JSON.parse(gh(["api", `repos/${repository}/commits/${ref}`]));
+  if (commit.sha !== sha) throw new Error(`${tag} does not match the build commit (${sha} -> ${commit.sha})`);
 }
 
 export function existingDraft(releases, tag) {
@@ -303,6 +250,7 @@ export function releaseNotes(version, {
   zhChangelog,
   zhChangelogUrl,
   embedZhChangelog = false,
+  sourceRef = `v${version}`,
 } = {}) {
   const changelogContent = changelog ?? readFileSync(join(directory, "CHANGELOG.md"), "utf8");
   const notes = formatReleaseChangelog(changelogContent, version);
@@ -317,12 +265,12 @@ export function releaseNotes(version, {
   const windowsArm = links("windows-arm64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
-  let licenseSection = "";
+  const sourceUrl = `https://github.com/${PUBLIC_REPOSITORY}/archive/${sourceRef}.tar.gz`;
+  const licenseSection = `\nGPL-3.0-or-later · [Corresponding source and build scripts / 对应源码和构建脚本](${sourceUrl})\n`;
   if (embedZhChangelog) {
     const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
     const zhNotes = formatReleaseChangelog(zhContent, version);
     zhSection = `<details>\n<summary>简体中文更新日志</summary>\n\n${zhNotes}\n\n</details>`;
-    licenseSection = `\nPlinth v0.1.0+ installers are proprietary software governed by the \`LICENSE\` file distributed with the application (third-party notices are in \`NOTICE\`).\n`;
   }
   const migration = updateTracks(version).length === 2 ? `
 **Upgrading to stable** · On 0.0.x or 0.1.0-beta.2–3, select Stable. On 0.1.0-beta.4–7, use Beta for this upgrade, then select Stable. If the channel is unavailable, quit Plinth and install the matching download above after verifying SHA256SUMS. Files marked \`-legacy\` are for automatic updates only.
@@ -366,8 +314,6 @@ async function main() {
   const sha = value("--sha");
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("--sha must be an immutable Git commit");
   const releaseRepo = process.env.RELEASE_REPO || process.env.GH_REPO;
-  const sourceRepo = process.env.SOURCE_REPO || releaseRepo;
-  const isCrossRepo = releaseRepo !== sourceRepo;
   const directory = value("--dir");
   const version = workspaceVersion(process.cwd());
   const files = await assembleRelease({ version, tag, directory });
@@ -376,22 +322,15 @@ async function main() {
     console.log(files.join("\n"));
     return;
   }
-  const gh = (cmdArgs, input, token) => execFileSync("gh", cmdArgs, {
+  const gh = (cmdArgs, input) => execFileSync("gh", cmdArgs, {
     encoding: "utf8",
     input,
     maxBuffer: 16 * 1024 * 1024,
-    env: token ? { ...process.env, GH_TOKEN: token } : process.env,
   });
-  const sourceToken = process.env.SOURCE_GH_TOKEN || process.env.GH_TOKEN;
-  // Resolve the actual tag, including annotated tags, never a same-named branch.
-  const commit = JSON.parse(gh(
-    ["api", `repos/${sourceRepo}/commits/${encodeURIComponent(`refs/tags/${tag}`)}`],
-    undefined,
-    sourceToken,
-  ));
-  if (commit.sha !== sha) throw new Error(`${tag} moved since the build started (${sha} -> ${commit.sha})`);
+  const checkTag = () => verifySourceTag({ gh, repository: releaseRepo, tag, sha });
+  checkTag();
   const keepDraft = args.includes("--draft");
-  const evidence = requireReleaseCI({ repository: sourceRepo, sha, version, draft: keepDraft });
+  const evidence = requireReleaseCI({ repository: releaseRepo, sha, version, draft: keepDraft });
   if (evidence) console.log(evidence);
   const pages = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"]));
   const allReleases = pages.flat();
@@ -400,25 +339,17 @@ async function main() {
   if (unexpected.length) {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
   }
+  const body = releaseNotes(version, { sourceRef: sha, embedZhChangelog: true });
   if (!release) {
-    // When publishing cross-repo, point target_commitish at the minimal orphan `release-stub` branch
-    // on releaseRepo so GitHub's auto-generated Source code archives stay tiny instead of bundling the
-    // frozen v0.0.8 archive tree on `main`.
-    const targetCommitish = isCrossRepo
-      ? ensureReleaseStubBranch({ gh, repository: releaseRepo })
-      : undefined;
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"], JSON.stringify(
-      buildReleasePayload({
-        tag,
-        version,
-        body: releaseNotes(version, { directory: process.cwd(), embedZhChangelog: isCrossRepo }),
-        isCrossRepo,
-        targetCommitish,
-      }),
-    )));
+    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"],
+      JSON.stringify(buildReleasePayload({ tag, version, body, sha }))));
+  } else if (release.body !== body) {
+    // A resumed draft must offer the same source as a newly created release.
+    gh(["api", "--method", "PATCH", `repos/${releaseRepo}/releases/${release.id}`, "--input", "-"], JSON.stringify({ body }));
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", releaseRepo, "--clobber"]);
   if (!keepDraft) {
+    checkTag();
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
     release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });

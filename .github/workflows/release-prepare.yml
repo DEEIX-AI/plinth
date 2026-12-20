@@ -2,6 +2,11 @@ name: Release · Prepare
 
 on:
   workflow_call:
+    secrets:
+      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
+        required: false
+      PLINTH_UPDATE_PRIVATE_KEY:
+        required: false
     inputs:
       release-tag:
         type: string
@@ -27,6 +32,7 @@ permissions:
 
 jobs:
   resolve:
+    environment: signing
     name: Resolve source and version
     runs-on: ubuntu-24.04
     outputs:
@@ -38,6 +44,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Verify bundled language packs
         run: python3 scripts/language-packs.py check
       - name: Verify source
@@ -68,12 +75,6 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
           JS
-      - name: Verify publication secrets
-        if: steps.source.outputs.release-tag != ''
-        env:
-          PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
-        run: |
-          : "${PUBLIC_RELEASE_TOKEN:?Set the PUBLIC_RELEASE_TOKEN secret (Fine-grained PAT with Contents: Read and write on DEEIX-AI/plinth)}"
       - name: Check compatibility with installed update keys
         if: steps.source.outputs.release-tag != ''
         env:

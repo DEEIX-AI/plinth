@@ -207,9 +207,11 @@ test("R2 checks all files before creating only missing keys and verifies served 
     paths.push(item.path);
     createMissing(item, (cmd, args) => {
       assert.equal(cmd, "aws");
+      assert.equal(args[args.indexOf("--endpoint-url") + 1], `https://${"a".repeat(32)}.r2.cloudflarestorage.com`);
+      assert.equal(args[args.indexOf("--bucket") + 1], "test-recovery");
       assert.equal(args[args.indexOf("--if-none-match") + 1], "*");
       assert.equal(args[args.indexOf("--key") + 1], `${tag}/${first}`);
-    });
+    }, { CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), R2_BUCKET: "test-recovery" });
     urls.set(url, readFileSync(item.path));
   } });
   assert.equal(paths.length, 1);
@@ -291,4 +293,14 @@ test("repair copies only current signatures to the six original Beta filenames",
   };
   await check({ repair: "beta" }, { ...noWrites, run });
   assert.equal(blobs, 6);
+});
+
+test("R2 recovery cannot write to a fallback account or bucket", () => {
+  const item = { name: "SHA256SUMS", tag: "v0.1.0", path: "unused" };
+  const id = "a".repeat(32);
+  for (const config of [{}, { CLOUDFLARE_ACCOUNT_ID: id }, { R2_BUCKET: "example" },
+    { CLOUDFLARE_ACCOUNT_ID: "other.host", R2_BUCKET: "example" },
+    { CLOUDFLARE_ACCOUNT_ID: id, R2_BUCKET: "../other" }]) {
+    assert.throws(() => createMissing(item, () => assert.fail("attempted a write"), config), /CLOUDFLARE_ACCOUNT_ID|R2_BUCKET/);
+  }
 });

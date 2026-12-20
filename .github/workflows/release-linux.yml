@@ -2,6 +2,11 @@ name: Release · Linux
 
 on:
   workflow_call:
+    secrets:
+      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
+        required: false
+      PLINTH_UPDATE_PRIVATE_KEY:
+        required: false
     inputs:
       update-track:
         type: string
@@ -19,6 +24,7 @@ permissions:
 
 jobs:
   build:
+    environment: signing
     # Each architecture is built and packaged on a runner of its own kind, never cross-compiled.
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
@@ -35,6 +41,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Validate architecture
         run: '[[ "$ARCH" == arm64 || "$ARCH" == x64 ]]'
       - uses: ./.github/actions/build-setup

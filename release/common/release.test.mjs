@@ -14,7 +14,7 @@ import { verifyBuild } from "./verify-build.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
-import { RELEASE_STUB_BRANCH, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
+import { verifySourceTag, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -37,7 +37,7 @@ test("main publication requires the approved version, commit and dispatch contex
   }
 });
 
-test("stable publication needs one successful full CI run on the same private source SHA", () => {
+test("stable publication needs one successful full CI run on the same source SHA", () => {
   const sha = "a".repeat(40);
   const repository = "owner/source";
   const repo = { full_name: repository };
@@ -231,14 +231,21 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
     "",
     "- 新增分组发布日志",
   ].join("\n");
+  const sourceRef = "a".repeat(40);
   const embeddedBody = releaseNotes("0.2.0", {
+    sourceRef,
     changelog: sample,
     zhChangelog: zhSample,
     embedZhChangelog: true,
   });
   assert.match(embeddedBody, /<details>\n<summary>简体中文更新日志<\/summary>/);
   assert.match(embeddedBody, /新增分组发布日志/);
-  assert.match(embeddedBody, /proprietary software governed by the `LICENSE` file.*`NOTICE`/);
+  assert.ok(body.includes("https://github.com/DEEIX-AI/plinth/archive/v0.2.0.tar.gz"));
+  assert.ok(embeddedBody.includes(`https://github.com/DEEIX-AI/plinth/archive/${sourceRef}.tar.gz`));
+  for (const notes of [body, embeddedBody]) {
+    assert.match(notes, /GPL-3.0-or-later/);
+    assert.doesNotMatch(notes, /proprietary|release-stub/i);
+  }
   assert.doesNotMatch(embeddedBody, /blob\/v0\.2\.0\/CHANGELOG\.zh-CN\.md/);
 });
 
@@ -283,6 +290,12 @@ test("shouldMarkLatest and shouldSyncBetaChannel handle beta, graduation, and ho
 test("checked-in Scoop manifest passes validation", () => {
   const manifest = JSON.parse(readFileSync(join(root, "bucket", "plinth.json"), "utf8"));
   validateScoopManifest(manifest);
+  const cli = join(root, "release/windows/scoop.mjs");
+  const output = execFileSync(process.execPath, [cli, "--check"], { cwd: tmpdir(), encoding: "utf8" });
+  assert.ok(output.includes(`version=${manifest.version}`));
+  const guide = readFileSync(join(root, "release/README.md"), "utf8");
+  assert.ok(guide.includes('node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`'));
+  assert.ok(guide.includes("(../bucket/plinth.json)"));
 });
 
 test("parsePortableChecksum and updateScoopManifest validate and update version and digest", () => {
@@ -304,7 +317,7 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
     writeFileSync(manifestPath, readFileSync(join(root, "bucket", "plinth.json"), "utf8"));
     const updated = updateScoopManifest({ version: "0.1.0", sha256: digest, arm64Sha256: armDigest, manifestPath });
     assert.equal(updated.version, "0.1.0");
-    assert.equal(updated.license, "Proprietary");
+    assert.equal(updated.license, "GPL-3.0-or-later");
     assert.equal(
       updated.architecture["64bit"].url,
       "https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0/Plinth-0.1.0-windows-x64-portable.zip",
@@ -321,6 +334,9 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
     );
     validateScoopManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
 
+    for (const [version, license] of [["0.0.11", "Proprietary"], ["0.0.10", "Apache-2.0"]]) {
+      assert.equal(updateScoopManifest({ version, sha256: digest, manifestPath }).license, license);
+    }
     const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
     assert.equal(legacy.license, "Apache-2.0");
     assert.equal(legacy.architecture.arm64, undefined);
@@ -494,9 +510,6 @@ test("Linux glibc baseline is pinned to 2.28 for x86_64 and aarch64", () => {
 
   const linuxWorkflow = readFileSync(join(root, ".github/workflows/release-linux.yml"), "utf8");
   assert.match(linuxWorkflow, /cache-key:\s*\$\{\{\s*env\.TARGET\s*\}\}-\$\{\{\s*hashFiles\('release\/linux\/baseline\.env'\)\s*\}\}/);
-
-  const releaseReadme = readFileSync(join(root, "release/README.md"), "utf8");
-  assert.match(releaseReadme, /scoop\.mjs.*--manifest <public-worktree>\/bucket\/plinth\.json/);
 });
 
 test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
@@ -515,27 +528,16 @@ test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versi
   }
 });
 
-test("buildReleasePayload sets target_commitish to release-stub only for cross-repo releases", () => {
-  assert.equal(RELEASE_STUB_BRANCH, "release-stub");
-
-  const crossBeta = buildReleasePayload({
-    tag: "v0.1.0-beta.5",
-    version: "0.1.0-beta.5",
-    body: "notes",
-    isCrossRepo: true,
-  });
-  assert.equal(crossBeta.target_commitish, "release-stub");
-  assert.equal(crossBeta.prerelease, true);
-  assert.equal(crossBeta.draft, true);
-
-  const sameRepoStable = buildReleasePayload({
-    tag: "v0.1.0",
-    version: "0.1.0",
-    body: "notes",
-    isCrossRepo: false,
-  });
-  assert.equal("target_commitish" in sameRepoStable, false);
-  assert.equal(sameRepoStable.prerelease, false);
+test("release drafts are bound to the source commit, never an archive placeholder", () => {
+  const sha = "a".repeat(40);
+  for (const version of ["0.1.0-beta.8", "0.1.0"]) {
+    const inputs = { tag: `v${version}`, version, body: "notes" };
+    const draft = buildReleasePayload({ ...inputs, sha });
+    assert.equal(draft.target_commitish, sha);
+    assert.equal(draft.prerelease, isPrerelease(version));
+    assert.equal(draft.draft, true);
+    assert.throws(() => buildReleasePayload({ ...inputs, sha: "release-stub" }), /commit/);
+  }
 });
 
 test("publishing a reused draft explicitly sets the channel and checks GitHub's response", () => {
@@ -662,14 +664,19 @@ test("publication rejects unsigned bytes, wrong keys, substituted feeds and dama
   }
 });
 
-test("repository license is pure ASCII proprietary terms and NOTICE preserves third-party texts", () => {
+test("repository license is ASCII GPLv3 and NOTICE preserves third-party texts", () => {
   const license = readFileSync(join(root, "LICENSE"), "utf8");
   assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(license), false, "LICENSE must stay pure ASCII for WiX RTF");
-  assert.match(license, /^Plinth Software License Agreement/m);
+  assert.match(license, /GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007/);
+  assert.match(license, /END OF TERMS AND CONDITIONS/);
   assert.doesNotMatch(license, /This product is licensed under the Apache License|TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/);
 
   const notice = readFileSync(join(root, "NOTICE"), "utf8");
-  assert.match(notice, /Plinth \(version 0\.1\.0 and later\) is proprietary software/);
+  assert.match(notice, /GPL-3.0-or-later/);
+  assert.match(notice, /d39271e3341c4b79a7cb2645ad6fc85c3ada9bcb/);
+  for (const file of ["Cargo.toml", "release/linux/arch/PKGBUILD", "release/linux/rpm/plinth.spec"]) {
+    assert.match(readFileSync(join(root, file), "utf8"), /GPL-3.0-or-later/, file);
+  }
   assert.match(notice, /MingCute Icons/);
   assert.match(notice, /MIT License/);
   assert.match(notice, /Apache License\s+Version 2\.0, January 2004/);
@@ -765,4 +772,16 @@ test("the native build gate checks the installed key, signed-feed flags and next
       ]) assert.throws(() => verify(override), /Unexpected/);
     }
   }
+});
+
+test("the public tag must identify the exact source even for a resumed release", () => {
+  const sha = "f".repeat(40);
+  const options = { repository: "DEEIX-AI/plinth", sha, tag: "v0.1.0" };
+  const gh = args => {
+    assert.deepEqual(args, ["api", "repos/DEEIX-AI/plinth/commits/refs%2Ftags%2Fv0.1.0"]);
+    return JSON.stringify({ sha });
+  };
+  verifySourceTag({ gh, ...options });
+  assert.throws(() => verifySourceTag({ gh, ...options, sha: "e".repeat(40) }), /does not match/);
+  assert.throws(() => verifySourceTag({ gh, ...options, repository: "fork/plinth" }), /public source/);
 });

@@ -1,8 +1,19 @@
-# Releasing Plinth (Private Build -> Public Distribution)
+# Building and releasing Plinth
 
-Plinth builds and packages releases inside the **private** source repository (`Loosand/plinth`, remote `origin`) and publishes installers, checksums, and update feeds cross-repo to the **public** distribution repository (`DEEIX-AI/plinth`, remote `public`) without exposing private `v0.1.0+` source code.
+The [Plinth repository](https://github.com/DEEIX-AI/plinth) hosts development and official releases. Check out the source commit linked from a release to rebuild it. Older editions carry their original licenses and some historic tags contain only a download page. Leave those tags, `release-stub` and the existing update feeds intact.
 
-## Cross-Repo Release Runbook
+## Build without publishing
+
+Install the [platform prerequisites](../.github/CONTRIBUTING.md#build-a-development-copy). The repository pins the Rust toolchain and dependencies. A desktop build includes the terminal helper.
+
+```sh
+cargo build --locked --release -p plinth -p plinth-pty
+./target/release/plinth --version
+```
+
+Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash scripts/build-web.sh`. None of these commands requires production credentials.
+
+## Prepare a release
 
 ### 1. Prepare `VERSION` and bilingual changelogs
 
@@ -12,7 +23,7 @@ Plinth builds and packages releases inside the **private** source repository (`L
    - English headings: `### ✨ Feature`, `### ⚡ Optimization`, `### 🐛 Fixed`
    - Chinese headings: `### ✨ 新功能`, `### ⚡ 优化与性能`, `### 🐛 问题修复`
    - Write for people using Plinth. Lead with the feature or task and describe what the reader can do in one short sentence. For a fix, name the situation and the new behavior. Keep both languages aligned and cover only changes available in the release build.
-   - Omit empty categories; omit external Issue/PR links when internal or unavailable (`release/common/publish.mjs` handles private-to-public notes cleanly).
+   - Omit empty categories; omit private or inaccessible links.
 4. Run full local verification before committing and tagging:
 
    ```bash
@@ -29,24 +40,15 @@ Plinth builds and packages releases inside the **private** source repository (`L
 
    To inspect one job locally, run `node release/common/collect-assets.mjs --platform linux-x64 --plan`. This reads `VERSION` and prints the upload name and optional packages without building or publishing anything. Set `PLINTH_UPDATE_TRACK=legacy` to inspect the legacy job of a dual release. The workflow regression tests use Ruby's standard YAML library. They report a skip locally if Ruby is absent and are required on Linux CI.
 
-### 2. Commit, tag, and trigger `Release` on `origin`
+### 2. Verify the candidate and choose a release mode
 
-Push the candidate commit to `origin` first. Routine pushes and PRs keep CI manual. For a stable publication, dispatch [CI](../.github/workflows/ci.yml) on the candidate ref and wait for it to finish. Use the source branch that actually contains the approved commit.
+The release workflow runs in `DEEIX-AI/plinth`. Protect `main`, maintenance branches and version tags before enabling release credentials. Run [CI](../.github/workflows/ci.yml) manually for the exact stable source SHA. Automatic PR and push checks provide feedback, but the stable-release check requires a successful manual run of Changes, both lint jobs, the three platform tests and the CI summary on that commit.
 
-```bash
-git push origin dev
+```sh
 sha="$(git rev-parse HEAD)"
 version="$(node release/common/version.mjs)"
 tag="v$version"
-# Stable candidates only
-gh workflow run ci.yml -R Loosand/plinth --ref dev
-gh run list -R Loosand/plinth --workflow ci.yml --commit "$sha"
-```
-
-Run the following read-only check before tagging. The latest manual run for that exact SHA must pass Changes, both lint jobs, all three platform tests and the CI summary. The workflow checks before automatic tag creation and the publisher checks again before public writes. Drafts, prereleases and artifact-only builds keep their existing CI policy. Preserve the independent [update compatibility check](update-migration.md).
-
-```bash
-GH_REPO=Loosand/plinth SOURCE_SHA="$sha" node release/common/main-release.mjs
+GH_REPO=DEEIX-AI/plinth SOURCE_SHA="$sha" node release/common/main-release.mjs
 gh api repos/DEEIX-AI/plinth/private-vulnerability-reporting --jq .enabled
 ```
 
@@ -54,41 +56,34 @@ Record the Intel Mac result separately. `passed` means the macOS job ran Intel t
 
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
-Pushing a version tag to `origin` triggers the release workflow. Tag the verified SHA explicitly.
+Run [Release](../.github/workflows/release.yml) on the reviewed `main` or `release/*` commit. Check the selected repository, ref and SHA before dispatch.
 
-```bash
-git tag -a "$tag" "$sha" -m "Release $tag"
-git push origin "$tag"
+| Mode | Inputs and effects |
+| --- | --- |
+| Artifacts only | On a branch, leave all inputs empty. This runs native packaging and feed signing without creating a tag or release. |
+| New version | Provide `expected_sha` and `expected_version` together. Preparation rejects an existing tag. After all platforms pass, the workflow validates the assets, creates an annotated tag and assembles a GitHub release. |
+| Draft | Set `draft` when requesting a release to stop before publication, update-feed changes and R2 sync. The tag and uploaded files can already exist. |
+| Existing release tag | Provide `release_tag` alone on a branch to dispatch in that tag's context. A version tag event also enters the release path. Only use a tag containing the approved source and workflow. |
+
+Publication uses the repository's `GITHUB_TOKEN`. The publisher checks that the tag resolves to the build SHA before uploading and again before making the draft public. It includes a link to the exact source archive and build scripts in the release notes, including when resuming a draft. Keep the corresponding source available to recipients of mirrored downloads and the browser build under [GPL-3.0-or-later](../LICENSE).
+
+### 3. Verify the published release
+
+```sh
+gh release view "$tag" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelease,publishedAt,assets,url
+node release/common/verify-published.mjs --tag "$tag"
 ```
 
-You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`:
-- Leave all inputs empty on a **branch** to run an **artifact-only** build. Selecting a version tag enters the release path even with empty inputs.
-- Pass `release_tag=vX.Y.Z` to re-run packaging/publishing in that existing tag's context.
-- Pass `expected_version` and `expected_sha` on `main` / `release/*` to validate, build, create the tag, and publish.
-
-On the release path, `draft=true` can still create a tag and upload assets to a draft in the distribution repository. For local validation of an assembled directory, `node release/common/publish.mjs --tag "v$(node release/common/version.mjs)" --sha "$(git rev-parse HEAD)" --dir release-assets --dry-run` verifies the files and writes local checksums without publishing.
-
-### 3. Verify the published release on `DEEIX-AI/plinth`
-
-Watch the workflow on `origin` (`Loosand/plinth`), then verify the published release on `DEEIX-AI/plinth`:
-
-```bash
-gh run list -R Loosand/plinth --workflow release.yml --limit 5
-gh run watch <run-id> -R Loosand/plinth --exit-status
-gh release view "v$version" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelease,publishedAt,assets,url
-node release/common/verify-published.mjs --tag "v$version"
-```
-
-`publish.mjs` verifies that `RELEASE_REPO` (`DEEIX-AI/plinth`) receives all expected platform assets, `SHA256SUMS`, and signed appcasts, ensures the orphan `release-stub` branch exists on `DEEIX-AI/plinth` and passes `target_commitish: "release-stub"` (so GitHub's auto-generated `Source code` archives contain only a tiny download notice rather than the frozen `v0.0.8` `main` branch), and embeds `CHANGELOG.zh-CN.md` inside a `<details>` block (instead of linking to private source blobs).
+Check that the release source link resolves to the approved commit and contains `Cargo.lock`, `LICENSE`, `NOTICE`, the workspace crates and the build scripts. Record the tag, commit and download link alongside the installer checksums.
 
 The verifier only reads remote state by default. Run it from the candidate checkout. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-### 4. Post-release steps (stable releases)
+### 4. Update the website and Scoop
 
-- **Sync website (`Loosand/plinth-site`)**: manually dispatch `.github/workflows/release-sync-website.yml` on `origin` (`gh workflow run release-sync-website.yml -R Loosand/plinth --ref "v$version" -f "release_tag=v$version"`), or run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` locally with the `wasm-bindgen` version pinned in `Cargo.lock`.
-- **Scoop manifest (`bucket/plinth.json`)**: if updating Scoop on `public` (`DEEIX-AI/plinth`), use a dedicated worktree branched from `public/main` (`v0.0.8` archive), run `node <origin-repo>/release/windows/scoop.mjs --version <version> --checksums <path-to-SHA256SUMS> --manifest <public-worktree>/bucket/plinth.json` (so it uses the latest script rather than the frozen `v0.0.8` copy on `public/main`), and push from that worktree with `ALLOW_PUBLIC_PUSH=1 git push public <archive-branch>:main`.
+- After publication, dispatch [Sync website](../.github/workflows/release-sync-website.yml) on `main` with the published tag as `release_tag`. Both channels refresh the WebAssembly bundle. Only stable releases update the fallback download metadata. Verify the site offers the corresponding source for its browser build.
+- For stable releases, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. Review both architectures, hashes and the license for that version. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
 
 ## Writing performance
 
@@ -110,28 +105,27 @@ For dual releases, both tracks build and verify all signed update payloads and f
 
 | Path | Contents |
 | --- | --- |
-| `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and cross-repo publish |
+| `.github/workflows/release.yml` | Entry point (`v*` tag push or manual dispatch): prepare, platform builds, and publication from the same repository |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
-| `.github/workflows/release-sync-website.yml` | Manual (`workflow_dispatch`) WASM rebuild and fallback metadata sync to `Loosand/plinth-site` |
-| `.github/workflows/ci.yml` | Manual (`workflow_dispatch`) multi-platform CI check suite |
+| `.github/workflows/release-sync-website.yml` | Manual (`workflow_dispatch`) WASM rebuild and fallback metadata sync to the configured website repository |
+| `.github/workflows/ci.yml` | Read-only PR checks and full push or manual CI |
 | `.github/actions/build-setup/` | Shared source check and Rust toolchain setup |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, Apple signing setup |
 | `release/linux/` | `baseline.{env,sh}`, `verify-baseline.sh` (`glibc >= 2.28`), `target.sh`, `package.sh` (AppImage, deb), `rpm/`, `arch/`, desktop entry, AppRun |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `verify.ps1`, installer templates, `scoop.mjs` |
 | `release/common/` | Shared scripts: `version.mjs`, `config.mjs`, `check-release.mjs`, `update-signing.mjs`, `collect-assets.mjs`, `publish.mjs` |
 
-## Required & Optional Secrets (`Loosand/plinth`)
+## Release environments
 
-Configure Actions secrets in **`Loosand/plinth`** (not in `DEEIX-AI/plinth`):
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The reusable jobs declare their named secret inputs. The publisher alone needs write access to release contents.
 
-| Secret | Scope | Purpose |
+| Environment | Setting | Purpose |
 | --- | --- | --- |
-| `PLINTH_UPDATE_PRIVATE_KEY` | Prereleases and stable 0.1.0+ | Base64-encoded 32-byte Sparkle seed for the current group |
-| `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | Stable releases | Separate Sparkle seed for 0.0.x and legacy builds of 0.1.0+ |
-| `PUBLIC_RELEASE_TOKEN` | Required for publishing | Fine-grained PAT with `Contents: Read and write` on `DEEIX-AI/plinth` used by `publish.mjs` to create releases and update `update-channels`. |
-| `PLINTH_SITE_SYNC_TOKEN` | Website sync | Fine-grained PAT with `Contents: Read and write` on `Loosand/plinth-site` used by `release-sync-website.yml`. |
-| `SIGN_AND_NOTARIZE_*` / `APPLE_*` | Optional (macOS) | External or local Apple Developer ID signing & notarization credentials (otherwise ad-hoc signed). |
-| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional (Windows) | Base64 PFX & password for Authenticode signing (otherwise unsigned installers). |
+| `signing` | `PLINTH_UPDATE_PRIVATE_KEY`, `PLINTH_LEGACY_UPDATE_PRIVATE_KEY` | Separate Sparkle signing seeds. Preparation and signing select the required group for each build. |
+| `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
+| `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
+| `release` | Secret `CLOUDFLARE_API_TOKEN` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. With a token configured, both variables must be set. Use the same destination for recovery. |
+| `website` | Secret `PLINTH_SITE_SYNC_TOKEN` and variables `PLINTH_SITE_REPO`, `PLINTH_SITE_BRANCH` | Scope writes to the website repository. Set the repository to `owner/name`. The branch defaults to `main`. |
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or either update key without a coordinated migration plan.
 
@@ -165,8 +159,8 @@ The old family `00FDC6A5-D527-59AE-B4A5-E051B25222F3` is Winc's. Plinth now uses
 
 - **Built assets (`Plinth-<version>-`)**: `macos-arm64.dmg`, `macos-x64.dmg`, `linux-x64.{AppImage,deb,rpm}`, `linux-arm64.{AppImage,deb,rpm}`, `windows-x64{-setup.exe,.msi,-portable.zip}`, `windows-arm64{-setup.exe,.msi,-portable.zip}`, stable Arch packages (`plinth-<version>-1-{x86_64,aarch64}.pkg.tar.zst`), plus six `appcast-*.xml` files and `SHA256SUMS`. From 0.1.0 stable releases also include six `current-appcast-*.xml` files and eight legacy payloads with `-legacy` after the platform. Expect 37 GitHub files, 12 Stable feeds, six Beta feeds when active and 25 non-feed files on R2. Prereleases keep the existing 21-file layout.
 - For a transient runner or upload failure, rerun failed jobs only while the release is absent or still a draft. Once public, preserve the installation assets and use the scoped recovery steps below.
-- **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R Loosand/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
-- **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and push a fresh tag rather than moving an already-built tag.
+- **Existing tag without release**: verify `origin` tag points to the intended commit, then run `gh workflow run release.yml -R DEEIX-AI/plinth --ref "refs/tags/$tag" -f "release_tag=$tag"`.
+- **Source bug found after tagging**: bump `VERSION`, fix on `dev`, and request a fresh version rather than moving an already-built tag.
 
 ### Recover one channel after publication
 
@@ -175,7 +169,7 @@ Run the read-only check first. Resolve any GitHub asset or signature mismatch be
 ```bash
 # Beta branch only, using gh authenticated for the public repository
 node release/common/verify-published.mjs --tag "$tag" --repair beta
-# Missing mirror keys only, using an AWS CLI profile scoped to the R2 bucket
+# Missing mirror keys only. Export CLOUDFLARE_ACCOUNT_ID and R2_BUCKET first.
 AWS_PROFILE=plinth-r2 node release/common/verify-published.mjs --tag "$tag" --repair r2
 ```
 

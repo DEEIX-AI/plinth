@@ -15,13 +15,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-sync-website-${{ inputs.release_tag || github.event.release.tag_name }}
+  group: release-sync-website-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:
   sync:
     name: Build WASM and sync website
-    if: github.repository == 'Loosand/plinth'
+    if: github.repository == 'DEEIX-AI/plinth' && github.ref == 'refs/heads/main'
+    environment: website
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -33,8 +34,9 @@ jobs:
       - name: Guard tag and token
         id: guard
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           SYNC_TOKEN: ${{ secrets.PLINTH_SITE_SYNC_TOKEN }}
           SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
           SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
@@ -47,81 +49,63 @@ jobs:
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             is_stable=true
           fi
-          repo="${SITE_REPO:-Loosand/plinth-site}"
+          : "${SYNC_TOKEN:?Configure PLINTH_SITE_SYNC_TOKEN}"
+          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
           branch="${SITE_BRANCH:-main}"
+          git check-ref-format --branch "$branch"
+          [[ "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" == false ]]
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "is_stable=$is_stable" >> "$GITHUB_OUTPUT"
-          echo "site_repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "site_repo=$SITE_REPO" >> "$GITHUB_OUTPUT"
           echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
-          if [ -z "$SYNC_TOKEN" ]; then
-            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              echo "::error::Configure the PLINTH_SITE_SYNC_TOKEN secret to sync $repo."
-              exit 1
-            fi
-            {
-              echo "Skipped website sync for \`$RELEASE_TAG\`: repository secret \`PLINTH_SITE_SYNC_TOKEN\` is not configured."
-              echo "Configure a fine-grained token with \`Contents: Read and write\` on \`$repo\` to enable automatic sync."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
-        if: steps.guard.outputs.ready == 'true'
         with:
           ref: ${{ github.sha }}
           path: .sync-helper
           sparse-checkout: release/common/sync-website.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Stage sync helper
-        if: steps.guard.outputs.ready == 'true'
         run: |
           cp .sync-helper/release/common/sync-website.mjs "$RUNNER_TEMP/sync-website.mjs"
           rm -rf .sync-helper
 
       - uses: actions/checkout@v7
-        if: steps.guard.outputs.ready == 'true'
         with:
           ref: refs/tags/${{ steps.guard.outputs.tag }}
           persist-credentials: false
 
       - name: Resolve tagged commit
-        if: steps.guard.outputs.ready == 'true'
         id: source
         run: |
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v7
-        if: steps.guard.outputs.ready == 'true'
         with:
           node-version: "26.12.1"
           package-manager-cache: false
 
       - name: Install Rust
-        if: steps.guard.outputs.ready == 'true'
         run: |
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
       # Never write caches from release-tag jobs into branch scopes.
       - uses: Swatinem/rust-cache@v2
-        if: steps.guard.outputs.ready == 'true'
         with:
           key: release-web-wasm
           save-if: false
 
       - name: Resolve wasm-bindgen version
-        if: steps.guard.outputs.ready == 'true'
         id: wasm-tools
         run: |
           version=$(node "$RUNNER_TEMP/sync-website.mjs" --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore web build tools cache
-        if: steps.guard.outputs.ready == 'true'
         id: wasm-bindgen-cache
         uses: actions/cache@v6
         with:
@@ -129,7 +113,6 @@ jobs:
           key: web-wasm-tools-linux-${{ steps.wasm-tools.outputs.version }}-binaryen-133
 
       - name: Install web build tools
-        if: steps.guard.outputs.ready == 'true'
         env:
           WASM_BINDGEN_VERSION: ${{ steps.wasm-tools.outputs.version }}
           WASM_BINDGEN_CACHE_HIT: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
@@ -150,8 +133,10 @@ jobs:
           "$RUNNER_TEMP/wasm-tools/bin/wasm-bindgen" --version
           "$RUNNER_TEMP/wasm-tools/binaryen/bin/wasm-opt" --version
 
+      - name: Build plinth-web WASM bundle
+        run: bash scripts/build-web.sh "$RUNNER_TEMP/plinth-wasm"
+
       - uses: actions/checkout@v7
-        if: steps.guard.outputs.ready == 'true'
         with:
           repository: ${{ steps.guard.outputs.site_repo }}
           ref: ${{ steps.guard.outputs.site_branch }}
@@ -159,15 +144,16 @@ jobs:
           token: ${{ secrets.PLINTH_SITE_SYNC_TOKEN }}
           persist-credentials: true
 
-      - name: Build plinth-web WASM bundle
-        if: steps.guard.outputs.ready == 'true'
-        run: bash scripts/build-web.sh "$GITHUB_WORKSPACE/.website-sync/public/wasm"
+      - name: Stage generated browser assets
+        run: |
+          mkdir -p .website-sync/public/wasm
+          cp "$RUNNER_TEMP/plinth-wasm"/plinth_web* .website-sync/public/wasm/
 
       - name: Update website fallback release metadata
-        if: steps.guard.outputs.ready == 'true' && steps.guard.outputs.is_stable == 'true'
+        if: steps.guard.outputs.is_stable == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: DEEIX-AI/plinth
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.guard.outputs.tag }}
         run: |
           gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json publishedAt,assets > "$RUNNER_TEMP/release.json"
@@ -177,7 +163,6 @@ jobs:
             --release-json "$RUNNER_TEMP/release.json"
 
       - name: Commit and push website sync
-        if: steps.guard.outputs.ready == 'true'
         env:
           RELEASE_TAG: ${{ steps.guard.outputs.tag }}
           SOURCE_SHORT_SHA: ${{ steps.source.outputs.short_sha }}

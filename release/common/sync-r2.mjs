@@ -8,8 +8,14 @@ import { checkBytes, download, forAssets, withPublished } from "./published.mjs"
 import { workspaceVersion } from "./version.mjs";
 import { join } from "node:path";
 
-const DEFAULT_ACCOUNT_ID = "664554cbfd3ee14f04d0628163c80883";
-const DEFAULT_BUCKET = "plinth-releases";
+// The API upload and the S3 recovery path must resolve the same explicit target.
+export function mirrorTarget(env = process.env) {
+  const account = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const bucket = env.R2_BUCKET?.trim();
+  if (!/^[a-f0-9]{32}$/.test(account ?? "")) throw new Error("Set CLOUDFLARE_ACCOUNT_ID to the R2 account ID");
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? "")) throw new Error("Set R2_BUCKET to a valid bucket name");
+  return { account, bucket };
+}
 
 const MIME_BY_SUFFIX = [
   [".dmg", "application/x-apple-diskimage"],
@@ -38,11 +44,12 @@ function metadata(name) {
 }
 
 // Recovery uses S3's conditional create, including when a stale CDN 404 hides an existing key.
-export function createMissing({ name, tag, path }, run = execFileSync) {
+export function createMissing({ name, tag, path }, run = execFileSync, env = process.env) {
+  const { account, bucket } = mirrorTarget(env);
   const { type, cache } = metadata(name);
   run("aws", [
-    "s3api", "put-object", "--region", "auto", "--endpoint-url", `https://${DEFAULT_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    "--bucket", DEFAULT_BUCKET, "--key", `${tag}/${name}`, "--body", path,
+    "s3api", "put-object", "--region", "auto", "--endpoint-url", `https://${account}.r2.cloudflarestorage.com`,
+    "--bucket", bucket, "--key", `${tag}/${name}`, "--body", path,
     "--content-type", type, "--cache-control", cache, "--if-none-match", "*",
   ], { timeout: 120_000 });
 }
@@ -83,8 +90,7 @@ async function main() {
     return;
   }
   const version = workspaceVersion();
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || DEFAULT_ACCOUNT_ID;
-  const bucket = process.env.R2_BUCKET?.trim() || DEFAULT_BUCKET;
+  const { account, bucket } = mirrorTarget();
   const url = (name) => `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
   const headers = { Authorization: `Bearer ${token}` };
   await withPublished({ version, tag, expectedDirectory: dir }, (release) => verifyMirror(release, {

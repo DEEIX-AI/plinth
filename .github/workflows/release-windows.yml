@@ -2,6 +2,15 @@ name: Release · Windows
 
 on:
   workflow_call:
+    secrets:
+      PLINTH_LEGACY_UPDATE_PRIVATE_KEY:
+        required: false
+      PLINTH_UPDATE_PRIVATE_KEY:
+        required: false
+      WINDOWS_CERTIFICATE:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
     inputs:
       update-track:
         type: string
@@ -21,6 +30,7 @@ permissions:
 
 jobs:
   build:
+    environment: signing
     runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     timeout-minutes: 60
     env:
@@ -36,6 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Validate architecture
         run: '[[ "$ARCH" == arm64 || "$ARCH" == x64 ]]'
       - uses: ./.github/actions/build-setup

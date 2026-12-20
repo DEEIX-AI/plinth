@@ -55,10 +55,10 @@ test("the plan rejects unknown targets, incompatible tracks and staging options"
 
 // Parse the real workflow steps, not comments or occurrences of a template in the file.
 // Ruby's standard library is available on the hosted Linux runner. No npm install is needed.
-function workflows(t) {
-  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci"];
+function workflows(t, full = false) {
+  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website"];
   const result = spawnSync("ruby", ["--disable-gems", "-rjson", "-ryaml", "-e",
-    'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)).fetch("jobs") })',
+    'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)) })',
     ...files.map(file => join(root, ".github/workflows", file + ".yml"))], { encoding: "utf8" });
   if (result.error?.code === "ENOENT" && !process.env.GITHUB_ACTIONS) {
     t.skip("Ruby is needed to parse the workflow YAML. CI runs this check on Linux.");
@@ -67,7 +67,7 @@ function workflows(t) {
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   const jobs = JSON.parse(result.stdout);
-  return Object.fromEntries(files.map((file, i) => [file.replace(/^release-/, ""), jobs[i]]));
+  return Object.fromEntries(files.map((file, i) => [file.replace(/^release-/, ""), full ? jobs[i] : jobs[i].jobs]));
 }
 
 function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
@@ -153,4 +153,48 @@ test("the Intel CI step rejects an empty test selection and records real coverag
   assert.notEqual(run(10, 1).status, 0);
   assert.equal(run(10, 0).status, 0);
   assert.match(readFileSync(join(dir, "summary"), "utf8"), /10 passed/);
+});
+
+test("public pull requests run read-only CI and releases use protected jobs", t => {
+  const flows = workflows(t, true);
+  if (!flows) return;
+  const events = workflow => workflow.on ?? workflow.true; // Psych may parse 'on' as a boolean.
+  assert.deepEqual(Object.keys(events(flows.ci)).sort(), ["pull_request", "push", "workflow_dispatch"]);
+  assert.deepEqual(flows.ci.permissions, { contents: "read" });
+  assert.ok(events(flows.ci).pull_request.types.includes("ready_for_review"));
+  assert.doesNotMatch(JSON.stringify(flows.ci.jobs), /secrets[.\[]|pull_request_target/);
+  for (const job of Object.values(flows.ci.jobs)) {
+    for (const step of job.steps.filter(s => s.uses?.startsWith("actions/checkout@"))) {
+      assert.equal(step.with?.["persist-credentials"], false);
+    }
+  }
+  const parent = flows.release.jobs;
+  assert.deepEqual(Object.keys(events(flows.release)).sort(), ["push", "workflow_dispatch"]);
+  for (const name of ["dispatch", "prepare"]) assert.match(parent[name].if, /github.repository == 'DEEIX-AI\/plinth'/);
+  for (const [name, job] of Object.entries({ prepare: "resolve", macos: "build", linux: "build", windows: "build" })) {
+    assert.deepEqual(Object.keys(events(flows[name])), ["workflow_call"]);
+    assert.equal(flows[name].jobs[job].environment, "signing");
+    const declared = events(flows[name]).workflow_call.secrets;
+    assert.deepEqual(Object.keys(parent[name].secrets).sort(), Object.keys(declared).sort());
+    for (const secret of Object.keys(declared)) {
+      assert.equal(parent[name].secrets[secret], "$" + "{{ secrets." + secret + " }}");
+      assert.doesNotMatch(secret, /CLOUDFLARE|SITE_SYNC|PUBLIC_RELEASE_TOKEN/);
+    }
+  }
+  assert.equal(parent.publish.environment, "release");
+  const upload = parent.publish.steps.find(s => s.name === "Upload release assets");
+  assert.equal(upload.env.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
+  const mirrorSteps = parent.publish.steps.filter(step => step.run?.includes("sync-r2.mjs"));
+  assert.equal(mirrorSteps.length, 2);
+  assert.ok(parent.publish.steps.indexOf(mirrorSteps[0]) < parent.publish.steps.indexOf(upload));
+  assert.ok(parent.publish.steps.indexOf(mirrorSteps[1]) > parent.publish.steps.indexOf(upload));
+  for (const step of mirrorSteps) {
+    assert.equal(step.env.CLOUDFLARE_ACCOUNT_ID, "${{ vars.CLOUDFLARE_ACCOUNT_ID }}");
+    assert.equal(step.env.R2_BUCKET, "${{ vars.R2_BUCKET }}");
+  }
+  assert.doesNotMatch(JSON.stringify(flows), /PUBLIC_RELEASE_TOKEN/);
+  const site = flows["sync-website"];
+  assert.deepEqual(Object.keys(events(site)), ["workflow_dispatch"]);
+  assert.equal(site.jobs.sync.environment, "website");
+  assert.match(site.jobs.sync.if, /github.repository == 'DEEIX-AI\/plinth'/);
 });
