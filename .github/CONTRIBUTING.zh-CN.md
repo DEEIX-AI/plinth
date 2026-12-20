@@ -18,7 +18,7 @@
 
 ## 创建分支
 
-新文件格式、渲染机制或落盘结构有变化时，先在 Issue 里给出一份小样本和期望结果，方便讨论兼容性。范围明确的修复和文档改动可以直接发 PR。
+新功能和较大的交互改动，请先开 Issue 讨论，等方向和范围明确后再动手。说清楚你想完成什么、现有流程在哪一步遇到了问题。涉及文件格式、渲染机制或落盘结构时，附上一个小样本和期望结果。小修复和文档改动可以直接发 PR。详见 [#317 贡献说明](https://github.com/DEEIX-AI/plinth/issues/317)。
 
 1. 从默认分支 `dev` 的最新提交开始。维护者在签名发布并核验成功后才将 `main` 快进到版本标签对应的提交。无写权限时，把开发分支推到自己的 fork。
 2. 运行 `git switch -c fix/paragraph-breaks` 创建任务分支。主题用小写英文和连字符，按用途选择 `feat/`、`fix/`、`perf/`、`refactor/`、`docs/` 或 `chore/` 等前缀。
@@ -93,7 +93,7 @@ Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShe
 
 ## 提交与评审
 
-标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，有相关 Issue 时附上链接。
+标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，在 **Change** 一栏链接讨论过范围的 Issue。小修复和文档改动如已有相关 Issue，也请附上链接。
 
 按照 [PR 模板](pull_request_template.md)写明原来的表现、期望结果和验证方式。界面变化附前后截图。涉及用户文件时，说明操作中断后各文件的位置、用户能看到什么，以及如何恢复。分别列出已验证、跳过和受阻的平台。
 
