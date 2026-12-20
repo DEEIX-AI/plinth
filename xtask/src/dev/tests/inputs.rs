@@ -1,10 +1,19 @@
-//! 与 scripts/affected-crates.py 共享独立于登记清单的样例。空读者列表表示未知输入。
+//! 与 xtask/scripts/affected-crates.py 共享独立于登记清单的样例。空读者列表表示未知输入。
 use super::*;
 use plinth_config::files::canonicalize;
 use proc_macro2::{TokenStream, TokenTree};
 use std::collections::BTreeMap;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
+
+#[test]
+fn registered_inputs_exist_in_the_checkout() {
+    let root = root();
+    for line in include_str!("../../../embedded-inputs.txt").lines() {
+        let (_, input) = line.split_once(' ').unwrap();
+        assert!(root.join(input).exists(), "missing embedded input: {input}");
+    }
+}
 
 #[test]
 fn fixtures_select_their_readers_and_downstream_packages() {
@@ -43,7 +52,7 @@ fn fixtures_select_their_readers_and_downstream_packages() {
 fn unknown_testdata_cannot_be_hidden_by_a_known_change() {
     let members = members(&root()).unwrap();
     let files = [
-        "testdata/theme-reading.md".into(),
+        "crates/plinth-app/testdata/theme-reading.md".into(),
         "testdata/new-fixture.bin".into(),
     ];
     assert_eq!(affected(&members, &files).len(), members.len());
@@ -51,11 +60,17 @@ fn unknown_testdata_cannot_be_hidden_by_a_known_change() {
 }
 
 #[test]
-fn stale_reader_does_not_silently_drop_a_fixture() {
-    let mut members = members(&root()).unwrap();
-    members.retain(|m| m.name != "plinth-typeset");
-    let path = "testdata/markdown/mermaid-variants.md".into();
-    assert_eq!(affected(&members, &[path]).len(), members.len());
+fn missing_crate_or_reader_cannot_be_masked_by_another_reader() {
+    for missing in ["plinth-render", "plinth-theme"] {
+        let mut members = members(&root()).unwrap();
+        members.retain(|m| m.name != missing);
+        let path = "crates/plinth-render/testdata/fonts/Inter-Regular.ttf".into();
+        assert_eq!(
+            affected(&members, &[path]).len(),
+            members.len(),
+            "{missing}"
+        );
+    }
 }
 
 // 只识别参数为字符串字面量的宏。递归处理其他宏内的调用，跳过注释、示例字符串和动态路径。

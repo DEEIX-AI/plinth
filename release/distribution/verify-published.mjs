@@ -1,0 +1,117 @@
+// Default to a read-only client-side audit. Repairs target exactly one channel.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+
+import { pinnedKeys, requireUnified, betaBase, betaBranch, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE } from "../common/config.mjs";
+import { betaBranchHead, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
+import { checkActiveRelease, checkBytes, download, latestStable, publicReleases, withPublished } from "./published.mjs";
+import { createMissing, verifyMirror } from "./sync-r2.mjs";
+import { verificationKey, verifyFeed } from "../common/sign-updates.mjs";
+import { compareSemver, workspaceVersion } from "../common/version.mjs";
+
+function gh(args, input) {
+  return execFileSync("gh", args, { input, encoding: "utf8", timeout: 60_000 });
+}
+
+async function verifyFeeds({ assets, request }, channel, base) {
+  const feeds = assets.filter(asset => asset.feed && (channel !== "Beta" || asset.track !== "legacy"));
+  for (const asset of feeds) {
+    const file = channel === "Beta" ? asset.sourceName : asset.name;
+    const bytes = await download(request, `${base}/${file}`, asset.size);
+    checkBytes(asset, bytes, channel);
+  }
+  console.log(`${channel}: verified ${feeds.length} public appcasts`);
+}
+
+async function checkStable(release, published) {
+  const { tag, request, version } = release;
+  const latest = await latestStable(published, request);
+  if (shouldMarkLatest(version, published)) {
+    if (latest.tag_name !== tag) throw new Error(`Stable: expected ${tag}, got ${latest.tag_name}`);
+    await verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
+  } else if (version === "0.0.11") {
+    // Stable still serves A at the original, unprefixed URLs.
+    await verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
+  } else {
+    console.log(`Stable: latest is ${latest.tag_name}, ${tag} does not own this channel`);
+  }
+}
+
+async function repairBeta(release, run) {
+  const { directory, version, assets, request, keys = pinnedKeys } = release;
+  const key = verificationKey(keys.unified);
+  const repository = PUBLIC_REPOSITORY;
+  const betaBranchSha = betaBranchHead({ gh: run, repository, version });
+  let changed = !betaBranchSha;
+  // Read the exact parent commit. An old CDN response must never trigger a rollback.
+  if (betaBranchSha) {
+    for (const asset of assets.filter(item => item.feed && item.track === "unified")) {
+      const base = betaBase(version).replace(`/${betaBranch(version)}/`, `/${betaBranchSha}/`);
+      const current = await download(request, `${base}/${asset.sourceName}`, 1024 * 1024, { optional: true });
+      if (current?.equals(readFileSync(join(directory, asset.name)))) continue;
+      if (current) {
+        const versions = [...current.toString().matchAll(/<sparkle:version>([^<]+)<\/sparkle:version>/g)];
+        if (!verifyFeed(current, key) || !versions.length || versions.some((match) => compareSemver(match[1], version) >= 0)) {
+          throw new Error(`Beta: refusing to replace unknown, conflicting or newer ${asset.name}`);
+        }
+      }
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const current = await publicReleases(request);
+  checkActiveRelease(release, current);
+  if (!shouldSyncBetaChannel(version, current)) {
+    throw new Error(`Beta: ${release.tag} is no longer the active release`);
+  }
+  // The ref update is a fast-forward from the inspected head. Never force a concurrent writer out.
+  syncBetaChannel({ gh: run, repository, directory, version, betaBranchSha, keys });
+}
+
+export async function verifyPublished({ tag, version, repair, skipR2, ...source },
+  { run = gh, create = createMissing } = {}) {
+  // Only the two frozen entries can be audited independently of the release checkout.
+  const archive = (tag === "v0.0.11" || tag === "v0.1.0-beta.7")
+    && repair === undefined && source.expectedSha === undefined && source.expectedDirectory === undefined;
+  version ??= archive ? tag.slice(1) : workspaceVersion();
+  if (repair !== undefined && !["beta", "r2"].includes(repair)) throw new Error("--repair must name beta or r2");
+  if (repair && githubOnly(version)) throw new Error("GitHub-only releases have no channel or mirror to repair");
+  if (repair === "beta") requireUnified(version);
+  if (repair && skipR2) throw new Error("--skip-r2 only applies to read-only checks");
+  await withPublished({ tag, version, ...source }, async (release) => {
+    const published = await publicReleases(release.request);
+    checkActiveRelease(release, published);
+    await checkStable(release, published);
+    if (githubOnly(version)) return console.log("GitHub-only release verified. No Beta feed or R2 mirror expected.");
+    if (repair === "r2") return verifyMirror(release, { create });
+    // B remains independently auditable after C has taken over new releases.
+    if (version === "0.1.0-beta.7" || shouldSyncBetaChannel(version, published)) {
+      if (repair === "beta") await repairBeta(release, run);
+      await verifyFeeds(release, "Beta", betaBase(version));
+    } else if (repair) {
+      throw new Error(`Beta: refusing to roll back to ${tag}`);
+    } else {
+      console.log(`Beta: ${tag} does not own this channel, skipped`);
+    }
+    if (repair) return;
+    if (skipR2) console.log("R2: skipped by request");
+    else await verifyMirror(release);
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const { values } = parseArgs({ options: {
+      tag: { type: "string" }, sha: { type: "string" }, repair: { type: "string" }, "skip-r2": { type: "boolean" }, dir: { type: "string" },
+    } });
+    await verifyPublished({
+      tag: values.tag, expectedSha: values.sha, repair: values.repair, skipR2: values["skip-r2"], expectedDirectory: values.dir,
+    });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

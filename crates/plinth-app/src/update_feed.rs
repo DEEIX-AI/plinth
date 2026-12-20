@@ -5,16 +5,6 @@ use ed25519_dalek::VerifyingKey;
 use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
 
-/// XML namespace for Sparkle elements and attributes inside appcast feeds.
-pub const SPARKLE_NS: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
-
-/// Ed25519 public key embedded in legacy `0.0.8`–`0.0.11` stable clients.
-///
-/// Used strictly for read-only authenticity checks when a `currentKey` beta client checks the
-/// `Stable` feed while `0.0.x` is still `Latest`, so users see a manual download prompt instead
-/// of a signature error. Never used to automatically download or install binaries.
-pub const LEGACY_PUBLIC_KEY: &str = "vlC31KFoASByCFI3dyI8DYNW1nWaIbmhBEl4U6TQavU=";
-
 /// Resolves the channel a build can actually check without silently falling back across channels.
 pub fn resolve_available_channel(
     requested: UpdateChannel,
@@ -27,23 +17,6 @@ pub fn resolve_available_channel(
         (false, true) => Some(UpdateChannel::Beta),
         (false, false) => None,
     }
-}
-
-/// Only the shipped B builds had a read-only fallback to the A stable channel.
-/// In particular a C release candidate must reject A exactly like any other wrong key.
-pub fn allows_legacy_stable_feed(current_version: &str, channel: UpdateChannel) -> bool {
-    channel == UpdateChannel::Stable
-        && matches!(
-            current_version,
-            "0.1.0-beta.4" | "0.1.0-beta.5" | "0.1.0-beta.6" | "0.1.0-beta.7"
-        )
-}
-
-/// A `LEGACY_PUBLIC_KEY`-signed feed may only advertise `0.0.x` maintenance releases.
-pub fn is_legacy_0_0_stable(candidate: &str) -> bool {
-    candidate
-        .strip_prefix("0.0.")
-        .is_some_and(|patch| patch.parse::<u64>().is_ok_and(|n| n.to_string() == patch))
 }
 
 /// Returns whether installing `candidate` over `current` lowers the `SemVer` core version.
@@ -66,12 +39,6 @@ pub fn offer_update(candidate: &str, current: &str, channel: UpdateChannel) -> b
         && plinth_config::compare_versions_for_channel(current, candidate, channel).is_lt()
 }
 
-/// A verified rollback notice never exposes its URL or enclosure to the installer.
-pub enum VerifiedFeed<'a> {
-    Installable(&'a str),
-    ManualRollback(String),
-}
-
 /// A failed mirror must not hide a signature failure from another mirror.
 pub fn remember_failure(reason: &mut Option<Failure>, failure: Failure) {
     if reason.is_none() || failure == Failure::UpdateSignature {
@@ -79,78 +46,49 @@ pub fn remember_failure(reason: &mut Option<Failure>, failure: Failure) {
     }
 }
 
-/// Use the installed key for all packages. Only a pre-graduation Beta checking Stable
-/// can additionally display a legacy maintenance version, even if a mirror returns first.
-pub fn verify_appcast<'a>(
-    bytes: &'a [u8],
+/// Verify with the installed key before reading either the version or the enclosure.
+pub fn verify_appcast(
+    bytes: &[u8],
     key: &VerifyingKey,
-    current: &str,
     channel: UpdateChannel,
     os: &str,
     arch: &str,
-) -> Result<VerifiedFeed<'a>, Failure> {
+    installer: Option<&str>,
+) -> Result<plinth_update::Item, Failure> {
     if !bytes.windows(4).any(|w| w == b"<rss") {
         return Err(Failure::Invalid);
     }
-    let parse = |body: &'a [u8]| {
-        let xml = std::str::from_utf8(body).map_err(|_| Failure::Invalid)?;
-        let version = highest_appcast_version(xml, os, arch).ok_or(Failure::Invalid)?;
-        Ok((xml, version))
-    };
-    if let Some(body) = signed_part(bytes, key) {
-        let (xml, version) = parse(body)?;
-        if channel == UpdateChannel::Stable
-            && UpdateChannel::for_version(&version) != UpdateChannel::Stable
-        {
-            return Err(Failure::Invalid);
-        }
-        return Ok(VerifiedFeed::Installable(xml));
-    }
-    if allows_legacy_stable_feed(current, channel)
-        && let Some(legacy) = public_key(LEGACY_PUBLIC_KEY).filter(|legacy| legacy != key)
-        && let Some(body) = signed_part(bytes, &legacy)
+    let body = signed_part(bytes, key).ok_or(Failure::UpdateSignature)?;
+    let xml = std::str::from_utf8(body).map_err(|_| Failure::Invalid)?;
+    let item = newest_for_installer(xml, os, arch, installer).ok_or(Failure::Invalid)?;
+    if channel == UpdateChannel::Stable
+        && UpdateChannel::for_version(&item.version) != UpdateChannel::Stable
     {
-        let (_, version) = parse(body)?;
-        if is_legacy_0_0_stable(&version) {
-            return Ok(VerifiedFeed::ManualRollback(version));
-        }
+        return Err(Failure::Invalid);
     }
-    Err(Failure::UpdateSignature)
+    Ok(item)
 }
 
-/// Returns the highest version present in `xml` with an `<enclosure>` matching `os` and `arch`.
-pub fn highest_appcast_version(xml: &str, os: &str, arch: &str) -> Option<String> {
+pub(super) fn newest_for_installer(
+    xml: &str,
+    os: &str,
+    arch: &str,
+    installer: Option<&str>,
+) -> Option<plinth_update::Item> {
     let doc = roxmltree::Document::parse(xml).ok()?;
-    if !doc.root_element().has_tag_name("rss") {
-        return None;
-    }
-    doc.descendants()
-        .filter(|node| node.has_tag_name("item"))
-        .filter_map(|node| {
-            let has_match = node.children().any(|c| {
-                c.has_tag_name("enclosure")
-                    && c.attribute((SPARKLE_NS, "os")) == Some(os)
-                    && c.attribute("arch") == Some(arch)
-            });
-            if !has_match {
-                return None;
-            }
-            let text = |name: &str| {
-                node.children()
-                    .find(|c| c.has_tag_name((SPARKLE_NS, name)))
-                    .and_then(|c| c.text())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            };
-            let version = text("version");
-            let short = text("shortVersionString");
-            if version.is_some() && short.is_some() && version != short {
-                return None;
-            }
-            version.or(short).map(str::to_owned)
+    plinth_update::appcast_items(&doc, os, arch, installer)
+        .filter(|item| {
+            // Early MSI builds share Winc's UpgradeCode. Installing them could uninstall Winc.
+            installer != Some("msi")
+                || !(plinth_config::compare_versions(&item.version, "0.0.8").is_le()
+                    || (item.version.starts_with("0.1.0-beta.")
+                        && plinth_config::compare_versions(&item.version, "0.1.0-beta.4").is_le()))
         })
-        .max_by(|a, b| plinth_config::compare_versions(a, b))
+        .max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
 }
+
+#[cfg(test)]
+pub(crate) const LEGACY_PUBLIC_KEY: &str = "vlC31KFoASByCFI3dyI8DYNW1nWaIbmhBEl4U6TQavU=";
 
 #[cfg(test)]
 mod tests {
@@ -158,23 +96,8 @@ mod tests {
 
     use super::*;
 
-    fn encode_base64(bytes: &[u8]) -> String {
-        const TABLE: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for chunk in bytes.chunks(3) {
-            let n = chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b))
-                << (8 * (3 - chunk.len()));
-            for i in 0..4 {
-                if i <= chunk.len() {
-                    out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
-                } else {
-                    out.push('=');
-                }
-            }
-        }
-        out
-    }
+    use base64ct::{Base64, Encoding};
+    use plinth_update::SPARKLE_NS;
 
     #[test]
     fn resolve_available_channel_avoids_silent_cross_channel_fallback_when_both_exist() {
@@ -211,17 +134,21 @@ mod tests {
 
     #[test]
     fn highest_appcast_version_filters_by_os_and_arch() {
+        let sig = Base64::encode_string(&[1; 64]);
+        let highest_appcast_version = |xml: &str, os: &str, arch: &str| {
+            newest_for_installer(xml, os, arch, None).map(|item| item.version)
+        };
         let xml = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
              <rss version=\"2.0\" xmlns:sparkle=\"{SPARKLE_NS}\"><channel>\
              <item><sparkle:version>0.0.10</sparkle:version>\
-             <enclosure sparkle:os=\"macos\" arch=\"arm64\" length=\"1\" url=\"https://x/10\"/></item>\
+             <enclosure sparkle:os=\"macos\" arch=\"arm64\" sparkle:edSignature=\"{sig}\" length=\"1\" url=\"https://x/10\"/></item>\
              <item><sparkle:shortVersionString>0.0.11</sparkle:shortVersionString>\
-             <enclosure sparkle:os=\"macos\" arch=\"arm64\" length=\"1\" url=\"https://x/11\"/></item>\
+             <enclosure sparkle:os=\"macos\" arch=\"arm64\" sparkle:edSignature=\"{sig}\" length=\"1\" url=\"https://x/11\"/></item>\
              <item><sparkle:version>9.9.9</sparkle:version>\
-             <enclosure sparkle:os=\"macos\" arch=\"x86_64\" length=\"1\" url=\"https://x/x64\"/></item>\
+             <enclosure sparkle:os=\"macos\" arch=\"x86_64\" sparkle:edSignature=\"{sig}\" length=\"1\" url=\"https://x/x64\"/></item>\
              <item><sparkle:version>8.8.8</sparkle:version>\
-             <enclosure sparkle:os=\"linux\" arch=\"arm64\" length=\"1\" url=\"https://x/linux\"/></item>\
+             <enclosure sparkle:os=\"linux\" arch=\"arm64\" sparkle:edSignature=\"{sig}\" length=\"1\" url=\"https://x/linux\"/></item>\
              </channel></rss>"
         );
         assert_eq!(
@@ -239,7 +166,7 @@ mod tests {
     fn signed_part_accepts_only_valid_sparkle_comments() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let body = b"<rss><channel/></rss>";
-        let sig = encode_base64(&key.sign(body).to_bytes());
+        let sig = Base64::encode_string(&key.sign(body).to_bytes());
         let signed = format!(
             "{}<!-- sparkle-signatures:\nedSignature: {sig}\nlength: {}\n-->\n",
             std::str::from_utf8(body).unwrap(),
@@ -267,82 +194,44 @@ mod tests {
     }
 
     #[test]
-    fn published_feeds_preserve_the_installed_signer_and_limit_rollback_to_a_notice() {
+    fn published_feeds_preserve_the_installed_signer_across_channels() {
         use UpdateChannel::{Beta, Stable};
         let current = public_key("PNSBtPPEuRhGgfXBl75FPBbFoCgkQ5vDm1utBoujopI=").unwrap();
         let legacy = public_key(LEGACY_PUBLIC_KEY).unwrap();
-        let maintenance = include_bytes!("../../../release/common/fixtures/appcasts/0.0.11.xml");
-        let old_beta = include_bytes!("../../../release/common/fixtures/appcasts/0.1.0-beta.3.xml");
-        let beta = include_bytes!("../../../release/common/fixtures/appcasts/0.1.0-beta.7.xml");
-        let classify = |feed: &'static [u8], key, version, channel| {
-            verify_appcast(feed, key, version, channel, "macos", "arm64")
+        let maintenance = include_bytes!("../../../release/tests/appcasts/0.0.11.xml");
+        let old_beta = include_bytes!("../../../release/tests/appcasts/0.1.0-beta.3.xml");
+        let beta = include_bytes!("../../../release/tests/appcasts/0.1.0-beta.7.xml");
+        let unified = public_key("3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=").unwrap();
+        let classify = |feed: &'static [u8], key, channel| {
+            verify_appcast(feed, key, channel, "macos", "arm64", None)
         };
-        assert!(matches!(
-            classify(maintenance, &legacy, "0.0.8", Stable),
-            Ok(VerifiedFeed::Installable(_))
-        ));
-        assert!(matches!(
-            classify(beta, &current, "0.1.0-beta.4", Beta),
-            Ok(VerifiedFeed::Installable(_))
-        ));
-        assert!(
-            matches!(classify(maintenance, &current, "0.1.0-beta.7", Stable),
-            Ok(VerifiedFeed::ManualRollback(version)) if version == "0.0.11")
+        assert_eq!(
+            classify(maintenance, &legacy, Stable).unwrap().version,
+            "0.0.11"
         );
-        assert!(matches!(
-            classify(maintenance, &current, "0.1.0", Stable),
-            Err(Failure::UpdateSignature)
-        ));
-        for old in [maintenance.as_slice(), beta.as_slice()] {
-            let unified = public_key("3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=").unwrap();
+        assert_eq!(
+            classify(old_beta, &legacy, Beta).unwrap().version,
+            "0.1.0-beta.3"
+        );
+        assert_eq!(
+            classify(beta, &current, Beta).unwrap().version,
+            "0.1.0-beta.7"
+        );
+        for (feed, other) in [
+            (maintenance.as_slice(), &current),
+            (old_beta.as_slice(), &current),
+            (beta.as_slice(), &legacy),
+        ] {
             for channel in [Stable, Beta] {
-                assert!(matches!(
-                    verify_appcast(old, &unified, "0.1.0-rc.1", channel, "macos", "arm64"),
-                    Err(Failure::UpdateSignature)
-                ));
+                for key in [other, &unified] {
+                    assert_eq!(classify(feed, key, channel), Err(Failure::UpdateSignature));
+                }
             }
         }
-        assert!(classify(maintenance, &current, "0.1.0-beta.7", Beta).is_err());
-        assert!(classify(old_beta, &current, "0.1.0-beta.7", Stable).is_err());
-        assert!(classify(beta, &legacy, "0.1.0-beta.3", Beta).is_err());
-        assert!(matches!(
-            classify(beta, &current, "0.1.0-beta.4", Stable),
+        assert_eq!(classify(beta, &current, Stable), Err(Failure::Invalid));
+        assert_eq!(
+            verify_appcast(beta, &current, Beta, "macos", "x86_64", None),
             Err(Failure::Invalid)
-        ));
-        assert!(verify_appcast(beta, &current, "0.1.0-beta.4", Beta, "macos", "x86_64").is_err());
-    }
-
-    #[test]
-    fn legacy_stable_fallback_only_applies_to_shipped_betas_and_0_0_x_stable() {
-        assert!(allows_legacy_stable_feed(
-            "0.1.0-beta.7",
-            UpdateChannel::Stable
-        ));
-        assert!(!allows_legacy_stable_feed(
-            "0.1.0-beta.7",
-            UpdateChannel::Beta
-        ));
-        assert!(!allows_legacy_stable_feed("0.1.0", UpdateChannel::Stable));
-        assert!(!allows_legacy_stable_feed(
-            "0.2.0-beta.1",
-            UpdateChannel::Stable
-        ));
-        assert!(!allows_legacy_stable_feed("0.0.11", UpdateChannel::Stable));
-
-        for invalid in [
-            "",
-            "garbage",
-            "0.0.",
-            "0.0.-1",
-            "0.0.01",
-            "0.0.11+foo",
-            "0.0.10.1",
-        ] {
-            assert!(!is_legacy_0_0_stable(invalid));
-        }
-        assert!(is_legacy_0_0_stable("0.0.11"));
-        assert!(!is_legacy_0_0_stable("0.1.0-alpha.1"));
-        assert!(!is_legacy_0_0_stable("0.1.0"));
-        assert!(!is_legacy_0_0_stable("0.1.0-beta.7"));
+        );
     }
 }

@@ -176,7 +176,7 @@ pub(super) fn install(root: &Path, source: &Path) -> Result<Vec<FontFamily>, Fai
 mod tests {
     use super::*;
     use crate::test_zip::stored_zip;
-    const INTER: &[u8] = include_bytes!("../../../../testdata/fonts/Inter-Regular.ttf");
+    const INTER: &[u8] = include_bytes!("../../../plinth-render/testdata/fonts/Inter-Regular.ttf");
     #[test]
     fn imported_pack_restores_regular_family_and_leaves_original_intact() {
         let tmp = std::env::temp_dir().join(format!("plinth-font-import-{}", std::process::id()));

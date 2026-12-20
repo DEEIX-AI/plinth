@@ -1,4 +1,9 @@
 //! 基准（`cargo xtask bench`）：构建 release，测启动时间、空载内存和滚动帧耗时，对照预算。
+//!
+//! P0 用绝对预算约束日常写作。首字包含首屏后的预览排版和一次编辑出帧，额外预留
+//! 50 ms。输入慢帧以 120 Hz 为参考，初始上限为样本的 5%。系统输入法和显示链路另做实测。
+//! P1 在同机对照下同时检查相对增幅和绝对差值，避免把计时抖动当成退化。P2 记录压力
+//! 趋势。三档都拒绝超时和无效读数。判定逻辑由 `bench::tests` 覆盖。
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -211,7 +216,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     let formula = dir.join("formula-2k.md");
     let stress = dir.join("stress-5m.md");
     let readme = root().join("README.md");
-    let showcase = root().join("testdata/markdown/epidemic-modeling/index.md");
+    let showcase = root().join("crates/plinth-markdown/testdata/epidemic-modeling/index.md");
     let large = dir.join("large.rs");
     let huge_rs = dir.join("huge.rs");
     let huge_txt = dir.join("huge.txt");

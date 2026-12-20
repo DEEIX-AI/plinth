@@ -20,7 +20,7 @@ runs:
       shell: bash
       env:
         SOURCE_SHA: ${{ inputs.source-sha }}
-      run: node release/common/source.mjs
+      run: node release/common/main-release.mjs --source
     - uses: actions/setup-node@v7
       with:
         node-version: "26.12.1"

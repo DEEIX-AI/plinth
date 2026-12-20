@@ -54,13 +54,13 @@ fn collect_math_errors(node: &math::Node, out: &mut Vec<String>) {
     }
 }
 
-/// 真实场景样本（`testdata/markdown/epidemic-modeling/index.md`）的全量格式覆盖与无未识别内容校验。
+/// 真实场景样本（`crates/plinth-markdown/testdata/epidemic-modeling/index.md`）的全量格式覆盖与无未识别内容校验。
 #[test]
 fn real_sample_epidemic_modeling_covers_all_supported_syntax() {
     use std::collections::HashSet;
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/markdown/epidemic-modeling/index.md");
+        .join("testdata/epidemic-modeling/index.md");
     let source = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("无法读取真实场景样本 {}: {e}", path.display()));
     let doc = parse(&source);

@@ -432,12 +432,9 @@ wide-directory crates/
 wide-directory crates/plinth-app/src/
 wide-directory crates/plinth-app/src/app/
 wide-directory crates/plinth-app/src/app/editor/
-wide-directory crates/plinth-app/src/app/git/
-wide-directory crates/plinth-app/src/app/git/commit/
 wide-directory crates/plinth-app/src/app/lifecycle/
 wide-directory crates/plinth-app/src/app/preview/markdown/
 wide-directory crates/plinth-app/src/app/snapshot/
-wide-directory crates/plinth-app/src/app/snapshot/git/
 wide-directory crates/plinth-app/src/app/snapshot/preview/
 wide-directory crates/plinth-app/src/app/snapshot/workspace/
 wide-directory crates/plinth-app/src/app/terminal/
@@ -448,5 +445,4 @@ wide-directory crates/plinth-app/src/view/editor/
 wide-directory crates/plinth-editor/src/
 wide-directory crates/plinth-editor/src/git/
 wide-directory crates/plinth-preview/src/
-wide-directory crates/plinth-preview/src/markdown/
 wide-directory xtask/src/

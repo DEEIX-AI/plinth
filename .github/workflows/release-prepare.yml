@@ -19,8 +19,6 @@ on:
     outputs:
       github-only:
         value: ${{ jobs.resolve.outputs.github-only }}
-      update-tracks:
-        value: ${{ jobs.resolve.outputs.update-tracks }}
       source-sha:
         value: ${{ jobs.resolve.outputs.source-sha }}
       release-tag:
@@ -38,7 +36,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       github-only: ${{ steps.source.outputs.github-only }}
-      update-tracks: ${{ steps.source.outputs.update-tracks }}
       source-sha: ${{ steps.source.outputs.sha }}
       release-tag: ${{ steps.source.outputs.release-tag }}
       create-tag: ${{ steps.source.outputs.create-tag }}
@@ -48,7 +45,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify bundled language packs
-        run: python3 scripts/language-packs.py check
+        run: python3 xtask/scripts/language-packs.py check
       - name: Verify source
         id: source
         env:
@@ -60,9 +57,7 @@ jobs:
           import { appendFileSync } from 'node:fs';
           import { githubOnly } from './release/common/config.mjs';
           import { checkRelease } from './release/common/check-release.mjs';
-          import { mainReleaseTag } from './release/common/main-release.mjs';
-          import { currentReleaseSource } from './release/common/source.mjs';
-          import { updateTracks } from './release/common/update-compat.mjs';
+          import { currentReleaseSource, mainReleaseTag } from './release/common/main-release.mjs';
           import { workspaceVersion } from './release/common/version.mjs';
           const { sha, releaseTag: tag } = currentReleaseSource();
           const version = workspaceVersion();
@@ -74,7 +69,6 @@ jobs:
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
           if (newTag || tag) checkRelease();
           appendFileSync(process.env.GITHUB_OUTPUT, `github-only=${githubOnly(version)}\n`);
-          appendFileSync(process.env.GITHUB_OUTPUT, `update-tracks=${JSON.stringify(updateTracks(version))}\n`);
           const channel = version.includes('-') ? 'beta' : 'stable';
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
@@ -82,7 +76,7 @@ jobs:
       - name: Check the unified signing key
         env:
           PLINTH_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
-        run: node release/common/update-compat.mjs
+        run: node release/common/sign-updates.mjs --check-key
       - name: Check that the new version is unused
         if: steps.source.outputs.create-tag == 'true'
         env:

@@ -19,8 +19,8 @@ use plinth_config::UpdateChannel;
 use super::files::{ns_string, rust_string};
 use crate::plinth::{UpdateState, WindowKey};
 use crate::update_feed::{
-    VerifiedFeed, highest_appcast_version, is_core_downgrade, offer_update, public_key,
-    remember_failure, resolve_available_channel, verify_appcast,
+    is_core_downgrade, offer_update, public_key, remember_failure, resolve_available_channel,
+    verify_appcast,
 };
 use crate::web::Failure;
 
@@ -82,7 +82,7 @@ struct Hooks {
     state: Box<dyn Fn(UpdateState)>,
     /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
     tick: Box<dyn Fn()>,
-    /// 需要引导用户从发布页手动覆盖安装（例如跨核心版本退回或旧密钥清单）。
+    /// 需要引导用户从发布页手动覆盖安装（跨核心版本退回）。
     manual: Box<dyn Fn(String)>,
 }
 
@@ -336,16 +336,11 @@ fn classify_appcast_response(
         "x86_64"
     };
     let current = plinth_version::VERSION;
-    match verify_appcast(bytes, &bundle_key, current, channel, "macos", arch)? {
-        VerifiedFeed::ManualRollback(version) => Ok(FeedChoice::ManualRollback(version)),
-        VerifiedFeed::Installable(xml) => {
-            let version = highest_appcast_version(xml, "macos", arch).ok_or(Failure::Invalid)?;
-            if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
-                return Ok(FeedChoice::ManualRollback(version));
-            }
-            Ok(FeedChoice::SparkleFeed(feed.to_owned()))
-        }
+    let version = verify_appcast(bytes, &bundle_key, channel, "macos", arch, None)?.version;
+    if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
+        return Ok(FeedChoice::ManualRollback(version));
     }
+    Ok(FeedChoice::SparkleFeed(feed.to_owned()))
 }
 
 /// 并发请求 `feeds`，优先将本组验证通过的清单送回主线程（`plinthRaced:`）。
@@ -944,7 +939,7 @@ mod tests {
         let check = |bytes| classify_appcast_response(bytes, "local", UpdateChannel::Beta, key);
         assert_eq!(check(b"<html>server error</html>"), Err(Failure::Invalid));
         assert_eq!(check(b"<rss/>"), Err(Failure::UpdateSignature));
-        let wrong = include_bytes!("../../../../release/common/fixtures/appcasts/0.1.0-beta.7.xml");
+        let wrong = include_bytes!("../../../../release/tests/appcasts/0.1.0-beta.7.xml");
         assert_eq!(check(wrong), Err(Failure::UpdateSignature));
     }
 }

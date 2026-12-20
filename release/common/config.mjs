@@ -1,10 +1,33 @@
 // Release build inputs: update channel and public key, signing thumbprint, and MSI version.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { buildTrack, pinnedKeys, updateTracks } from "./update-compat.mjs";
-import { isPrerelease, workspaceVersion } from "./version.mjs";
+import { parseArgs } from "node:util";
+import { isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
-export const version = () => workspaceVersion();
+// A and B describe archived releases. Only C is available to new builds.
+export const pinnedKeys = Object.freeze({
+  legacy: "vlC31KFoASByCFI3dyI8DYNW1nWaIbmhBEl4U6TQavU=",
+  current: "PNSBtPPEuRhGgfXBl75FPBbFoCgkQ5vDm1utBoujopI=",
+  unified: "3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=",
+});
+
+function releaseVersion(version) {
+  const parsed = parseSemver(version);
+  if (parsed.build) throw new Error("Release tags and update channels do not support build metadata");
+  return parsed;
+}
+
+export function signingGroup(version) {
+  releaseVersion(version);
+  if (version === "0.1.0-beta.1") throw new Error("Unverified signing history for beta.1");
+  if (/^0\.0\.\d+$|^0\.1\.0-beta\.[23]$/.test(version)) return "legacy";
+  if (/^0\.1\.0-beta\.[4-7]$/.test(version)) return "current";
+  return "unified";
+}
+
+export function requireUnified(version) {
+  if (signingGroup(version) !== "unified") throw new Error("Historical signing groups are read-only");
+}
 
 // Keep this distribution decision with the release history. A later audit or
 // recovery must not promote a manual download into an automatic update.
@@ -13,14 +36,11 @@ export function githubOnly(version) {
 }
 
 export function msiVersion(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
-  if (!match) throw new Error(`not a semantic version: ${version}`);
-  const [major, minor, patch] = match.slice(1, 4).map(Number);
+  const { major, minor, patch, prerelease } = releaseVersion(version);
   if (major > 255 || minor > 255 || patch > 65535) throw new Error(`${version} exceeds the MSI limits (255.255.65535)`);
   const core = `${major}.${minor}.${patch}`;
-  if (!match[4]) return core;
-  const numbers = match[4].split(".").filter((part) => /^\d+$/.test(part));
-  const revision = numbers.length ? Number(numbers.at(-1)) : 0;
+  if (!prerelease.length) return core;
+  const revision = prerelease.findLast(part => typeof part === "number") ?? 0;
   if (revision > 65535) throw new Error(`${version}: prerelease number exceeds 65535`);
   return `${core}.${revision}`;
 }
@@ -32,7 +52,7 @@ const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 // Stable uses GitHub latest. Beta readers keep their signing group's branch.
 export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
-export const betaBranch = version => updateTracks(version)[0] === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
+export const betaBranch = version => signingGroup(version) === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
 // Historical addresses describe installed clients. An identical verification key
 // cannot redirect a client that still polls a retired repository.
 const stableBase = version => /^0\.0\.[1-5]$/.test(version)
@@ -43,8 +63,8 @@ export const BETA_CHANNEL_BASE = `https://raw.githubusercontent.com/${PUBLIC_REP
 export const channelOf = (version) => isPrerelease(version) ? "beta" : "stable";
 export const channelBase = (version) => isPrerelease(version) ? betaBase(version) : stableBase(version);
 
-export function updateChannels(version, track = updateTracks(version)[0]) {
-  buildTrack(version, track);
+export function updateChannels(version) {
+  const track = signingGroup(version);
   const stable = `stable=${stableBase(version)}${track === "unified" ? "/unified-{feed}" : ""}`;
   if (track === "legacy" && !isPrerelease(version) && version !== "0.0.8") return stable;
   const beta = `beta=${betaBase(version)}`;
@@ -54,21 +74,58 @@ export function updateChannels(version, track = updateTracks(version)[0]) {
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;
 
 function releaseConfig({ version, thumbprint }) {
-  const track = buildTrack(version);
-  const updatePublicKey = pinnedKeys[track];
+  requireUnified(version);
   if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error("--thumbprint must be a 40-digit SHA-1 certificate thumbprint");
   return {
     version, channel: channelOf(version), productName: "plinth", identifier: "io.github.loosand.plinth",
     msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
-    updateChannels: updateChannels(version, track), updatePublicKey,
+    updateChannels: updateChannels(version), updatePublicKey: pinnedKeys.unified,
   };
 }
 
+// Check what is actually embedded, independently of the environment used for signing.
+export function verifyBuild({ version, bytes, arch }) {
+  requireUnified(version);
+  const channels = updateChannels(version);
+  if (!arch) {
+    const obsolete = [pinnedKeys.legacy, pinnedKeys.current, BETA_CHANNEL_BASE, "current-{feed}", "stable-legacy="];
+    if (!bytes.includes(channels) || !bytes.includes(pinnedKeys.unified) || obsolete.some(value => bytes.includes(value))) {
+      throw new Error("Unexpected update configuration in packaged executable");
+    }
+    return;
+  }
+  if (!["arm64", "x86_64"].includes(arch)) throw new Error("Invalid macOS architecture");
+  const file = `appcast-macos-${arch}.xml`;
+  const feeds = channels.split(" ").map(pair => {
+    const [name, base] = pair.split("=");
+    return { beta: name === "beta", url: base.includes("{feed}") ? base.replace("{feed}", file) : `${base}/${file}` };
+  });
+  const plist = JSON.parse(bytes);
+  const expected = {
+    CFBundleIdentifier: "io.github.loosand.plinth",
+    CFBundleShortVersionString: version, CFBundleVersion: version,
+    SUPublicEDKey: pinnedKeys.unified, SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
+    SUFeedURL: feeds[0].url,
+    PlinthUpdateFeeds: feeds.filter(feed => !feed.beta).map(feed => feed.url),
+    PlinthUpdateBetaFeeds: feeds.some(feed => feed.beta) ? feeds.filter(feed => feed.beta).map(feed => feed.url) : undefined,
+  };
+  for (const [field, value] of Object.entries(expected)) {
+    if (JSON.stringify(plist[field]) !== JSON.stringify(value)) throw new Error(`Unexpected ${field} in DMG`);
+  }
+}
+
 function main() {
-  const args = process.argv.slice(2);
-  const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-  const config = releaseConfig({ version: version(), thumbprint: value("--thumbprint") });
-  if (value("--output")) writeFileSync(value("--output"), `${JSON.stringify(config)}\n`);
+  const { values: { thumbprint, output, verify, arch } } = parseArgs({ options: {
+    thumbprint: { type: "string" }, output: { type: "string" }, verify: { type: "string" }, arch: { type: "string" },
+  } });
+  const version = workspaceVersion();
+  if (verify) {
+    if (output || thumbprint) throw new Error("--verify cannot generate build configuration");
+    return verifyBuild({ version, bytes: readFileSync(verify === "-" ? 0 : verify), arch });
+  }
+  if (arch) throw new Error("--arch requires --verify");
+  const config = releaseConfig({ version, thumbprint });
+  if (output) writeFileSync(output, `${JSON.stringify(config)}\n`);
   else process.stdout.write(`${JSON.stringify(config)}\n`);
   if (process.env.GITHUB_ENV) {
     appendFileSync(process.env.GITHUB_ENV,

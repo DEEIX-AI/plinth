@@ -1,6 +1,11 @@
 //! 开发自动化：生成测试样本、测量启动与内存、打包 macOS 应用。
 //!
 //! ```text
+//! cargo xtask dev [--once]    构建并启动隔离的 macOS 开发应用
+//! cargo xtask markdown [--quick | --latency] 运行 Markdown 回归
+//! cargo xtask language-packs check|sync [--dist 目录] 校验或同步语言包
+//! cargo xtask check-save-failures  在临时目录验证 Unix 保存失败处理
+//! cargo xtask check-data-compat [--staged] [--from 标签…] 验证旧版数据往返
 //! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
 //! cargo xtask samples          生成测试样本到 target/samples/
 //! cargo xtask bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件]
@@ -43,6 +48,13 @@ fn main() -> ExitCode {
 
     let result = match args.first().map(String::as_str) {
         Some(cmd @ ("plugin" | "theme" | "import")) => return commands::run(cmd, &args[1..]),
+        Some("dev") => return script("dev.py", &args[1..]),
+        Some("markdown") => return script("check-markdown-editor.sh", &args[1..]),
+        Some("language-packs") => return script("language-packs.py", &args[1..]),
+        Some("check-save-failures") if args.len() == 1 => {
+            return script("check-save-failures.py", &[]);
+        }
+        Some("check-data-compat") => return script("check-data-compat.py", &args[1..]),
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("server") => server::build(&args[1..]).map(|_| true),
         Some("app") => app_options(&args[1..])
@@ -79,7 +91,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask dev [--once] | markdown [--quick | --latency] | language-packs check|sync [--dist 目录] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }
@@ -90,6 +102,31 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("xtask：{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// 工具路径相对当前工作树，--dist 等用户参数仍相对调用目录。
+fn script(name: &str, args: &[String]) -> ExitCode {
+    let mut command = if name.ends_with(".sh") {
+        Command::new("bash")
+    } else {
+        let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        python.arg("-B");
+        python
+    };
+    match command
+        .arg(root().join("xtask/scripts").join(name))
+        .args(args)
+        .status()
+    {
+        Ok(status) => status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .map_or(ExitCode::FAILURE, ExitCode::from),
+        Err(error) => {
+            eprintln!("xtask：无法运行 {name}：{error}");
             ExitCode::FAILURE
         }
     }
@@ -196,7 +233,7 @@ fn build_release(targets: &[&str]) -> Result<(), String> {
     // 本机打包与 CI 共用路径映射。其他平台的本地基准仍可在没有 Bash 时运行。
     let mut command = if cfg!(target_os = "macos") {
         let mut command = Command::new("/bin/bash");
-        command.arg("scripts/build-release.sh");
+        command.arg("release/build.sh");
         command
     } else {
         let mut command = Command::new(env!("CARGO"));

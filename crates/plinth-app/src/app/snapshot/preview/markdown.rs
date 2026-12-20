@@ -251,7 +251,7 @@ fn a_fence_with_a_literal_quote_marker_is_not_empty() {
     }
 }
 
-const THEME_SAMPLE: &str = include_str!("../../../../../../testdata/theme-reading.md");
+const THEME_SAMPLE: &str = include_str!("../../../../testdata/theme-reading.md");
 
 fn theme_reading_workspace(folder: &str) -> App {
     let sample = THEME_SAMPLE;

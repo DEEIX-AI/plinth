@@ -23,9 +23,6 @@ on:
       SIGN_AND_NOTARIZE_SCRIPT_URL:
         required: false
     inputs:
-      update-track:
-        type: string
-        required: true
       source-sha:
         required: true
         type: string
@@ -48,7 +45,6 @@ jobs:
           - target: x86_64-apple-darwin
             platform: macos-x64
     env:
-      PLINTH_UPDATE_TRACK: ${{ inputs.update-track }}
       CARGO_INCREMENTAL: 0
       PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}
@@ -83,7 +79,7 @@ jobs:
           node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
-          bash scripts/build-release.sh --target "$TARGET" -p plinth -p plinth-pty
+          bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
           cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Bundle app
         # The external provider receives an ad-hoc app; local Apple signing is

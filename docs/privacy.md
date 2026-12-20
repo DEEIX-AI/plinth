@@ -1,6 +1,6 @@
 # Privacy and feedback
 
-[简体中文](privacy.zh-CN.md)
+[简体中文](zh-CN/privacy.md)
 
 Plinth opens your existing folders. Your notes remain ordinary Markdown files on disk. The app also
 keeps settings, recent files, recovery copies and crash logs locally. Plinth includes no built-in telemetry,
@@ -11,6 +11,8 @@ include them in a feedback report.
 
 - Installed builds with an update source check it for releases. You can turn automatic checks off in Settings, or set `"update": {"autoCheck": false}` in your user configuration.
 - Markdown previews load remote images by default. The image host receives a request when the image is downloaded. Set `"markdown": {"remoteImages": false}` in your user configuration to disable these downloads.
+- Browsing the extension catalog or downloading extensions or fonts contacts the catalog or download host. The built-in language packs work offline.
+- In builds that support workspace sync, syncing a folder sends files to the service you configure.
 - Opening an external link, importing an article, or choosing a remote Git or SSH operation can contact the relevant service. In-app release notes are bundled with the app and can be read offline.
 
 Merge these keys into your existing `config.json` so your other settings are preserved. Its usual
@@ -29,7 +31,7 @@ Linux defaults to `~/.local/state` and `~/.cache`. The Windows portable ZIP keep
 
 On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/plinth/fonts` (by default `~/.local/share/plinth/fonts`). If only the older `$XDG_STATE_HOME/plinth/fonts` directory exists, Plinth continues to use it.
 
-Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [storage layout](specs/storage-spec.md) for directory overrides.
+Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [test isolation guide](../.github/CONTRIBUTING.md#test-isolation) for directory overrides.
 
 ## Reporting a problem
 

@@ -2,10 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ed25519_dalek::{Signature, VerifyingKey};
-use plinth_update::{public_key, signature_bytes, signed_part};
-
-const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
+use plinth_update::{PayloadError, appcast_items, public_key, signed_part};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -120,7 +117,8 @@ pub fn verify_bundle(
         .map_err(|e| format!("无法解析 {}：{e}", feed_path.display()))?;
 
     for &(installer, directory, suffix) in platform.packages() {
-        let item = newest_for_installer(&doc, platform.os(), platform.arch(), installer)
+        let item = appcast_items(&doc, platform.os(), platform.arch(), installer)
+            .max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
             .ok_or_else(|| {
                 format!(
                     "{} 中找不到 os={} arch={} installer={:?} 的更新条目",
@@ -140,59 +138,19 @@ pub fn verify_bundle(
         let payload_path = bundle.join(directory).join(name);
         let payload = std::fs::read(&payload_path)
             .map_err(|e| format!("无法读取 {}：{e}", payload_path.display()))?;
-        verify_payload(&item, &payload, &key)
-            .map_err(|e| format!("{} 校验失败：{e}", payload_path.display()))?;
+        item.verify(&payload, &key).map_err(|error| {
+            let reason = match error {
+                PayloadError::Size => format!(
+                    "大小不对：应为 {} 字节，实际 {} 字节",
+                    item.length,
+                    payload.len()
+                ),
+                PayloadError::Signature => "签名不对".to_owned(),
+            };
+            format!("{} 校验失败：{reason}", payload_path.display())
+        })?;
     }
     Ok(())
-}
-
-struct Item {
-    version: String,
-    length: u64,
-    signature: [u8; 64],
-}
-
-fn newest_for_installer(
-    doc: &roxmltree::Document<'_>,
-    os: &str,
-    arch: &str,
-    installer: Option<&str>,
-) -> Option<Item> {
-    let items = doc.descendants().filter(|n| n.has_tag_name("item"));
-    let parsed = items.filter_map(|node| {
-        let text = |name: &str| {
-            node.children()
-                .find(|c| c.has_tag_name((SPARKLE, name)))
-                .and_then(|c| c.text())
-                .map(str::trim)
-        };
-        let version = text("shortVersionString").or_else(|| text("version"))?;
-        let enclosure = node.children().find(|c| {
-            c.has_tag_name("enclosure")
-                && c.attribute((SPARKLE, "os")) == Some(os)
-                && c.attribute("arch") == Some(arch)
-                && installer.is_none_or(|kind| c.attribute("installer") == Some(kind))
-        })?;
-        let signature = enclosure.attribute((SPARKLE, "edSignature"))?;
-        Some(Item {
-            version: version.to_owned(),
-            length: enclosure.attribute("length")?.parse().ok()?,
-            signature: signature_bytes(signature)?,
-        })
-    });
-    parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
-}
-
-fn verify_payload(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), String> {
-    if bytes.len() as u64 != item.length {
-        return Err(format!(
-            "大小不对：应为 {} 字节，实际 {} 字节",
-            item.length,
-            bytes.len()
-        ));
-    }
-    key.verify_strict(bytes, &Signature::from_bytes(&item.signature))
-        .map_err(|_| "签名不对".to_owned())
 }
 
 #[cfg(test)]
@@ -201,26 +159,11 @@ mod tests {
 
     use super::*;
 
-    fn encode_base64(bytes: &[u8]) -> String {
-        const TABLE: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for chunk in bytes.chunks(3) {
-            let n = chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b))
-                << (8 * (3 - chunk.len()));
-            for i in 0..4 {
-                if i <= chunk.len() {
-                    out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
-                } else {
-                    out.push('=');
-                }
-            }
-        }
-        out
-    }
+    use base64ct::{Base64, Encoding};
+    use plinth_update::SPARKLE_NS as SPARKLE;
 
     fn sign_feed(xml: &str, key: &SigningKey) -> String {
-        let sig = encode_base64(&key.sign(xml.as_bytes()).to_bytes());
+        let sig = Base64::encode_string(&key.sign(xml.as_bytes()).to_bytes());
         format!(
             "{xml}<!-- sparkle-signatures:\nedSignature: {sig}\nlength: {}\n-->\n",
             xml.len()
@@ -238,7 +181,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("msi")).unwrap();
 
         let key = SigningKey::from_bytes(&[9; 32]);
-        let pub_b64 = encode_base64(key.verifying_key().as_bytes());
+        let pub_b64 = Base64::encode_string(key.verifying_key().as_bytes());
         let ver = "1.2.3";
 
         let appimage = b"fake-appimage-bytes";
@@ -256,7 +199,7 @@ mod tests {
              type=\"application/octet-stream\" sparkle:os=\"linux\" arch=\"x86_64\" \
              sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
             appimage.len(),
-            encode_base64(&key.sign(appimage).to_bytes())
+            Base64::encode_string(&key.sign(appimage).to_bytes())
         );
         std::fs::write(
             dir.join("updates/appcast-linux.xml"),
@@ -264,6 +207,24 @@ mod tests {
         )
         .unwrap();
         verify_bundle(Platform::LinuxX64, &dir, &pub_b64, ver).unwrap();
+
+        for invalid in [
+            linux_xml.replace("<sparkle:version>1.2.3", "<sparkle:version>1.2.4"),
+            linux_xml.replace(" url=\"https://example.com/a\"", ""),
+            linux_xml.replace("rss", "not-rss"),
+        ] {
+            std::fs::write(
+                dir.join("updates/appcast-linux.xml"),
+                sign_feed(&invalid, &key),
+            )
+            .unwrap();
+            assert!(verify_bundle(Platform::LinuxX64, &dir, &pub_b64, ver).is_err());
+        }
+        std::fs::write(
+            dir.join("updates/appcast-linux.xml"),
+            sign_feed(&linux_xml, &key),
+        )
+        .unwrap();
 
         let nsis = b"fake-nsis";
         let msi = b"fake-msi-bytes";
@@ -287,9 +248,9 @@ mod tests {
              type=\"application/octet-stream\" sparkle:os=\"windows\" arch=\"x86_64\" \
              installer=\"msi\" sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
             nsis.len(),
-            encode_base64(&key.sign(nsis).to_bytes()),
+            Base64::encode_string(&key.sign(nsis).to_bytes()),
             msi.len(),
-            encode_base64(&key.sign(msi).to_bytes()),
+            Base64::encode_string(&key.sign(msi).to_bytes()),
         );
         std::fs::write(
             dir.join("updates/appcast-windows.xml"),
@@ -313,7 +274,7 @@ mod tests {
              type=\"application/octet-stream\" sparkle:os=\"linux\" arch=\"aarch64\" \
              sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
             arm_appimage.len(),
-            encode_base64(&key.sign(arm_appimage).to_bytes())
+            Base64::encode_string(&key.sign(arm_appimage).to_bytes())
         );
         std::fs::write(
             dir.join("updates/appcast-linux-arm64.xml"),
@@ -348,9 +309,9 @@ mod tests {
              type=\"application/octet-stream\" sparkle:os=\"windows\" arch=\"aarch64\" \
              installer=\"msi\" sparkle:edSignature=\"{}\"/></item></channel></rss>\n",
             arm_nsis.len(),
-            encode_base64(&key.sign(arm_nsis).to_bytes()),
+            Base64::encode_string(&key.sign(arm_nsis).to_bytes()),
             arm_msi.len(),
-            encode_base64(&key.sign(arm_msi).to_bytes()),
+            Base64::encode_string(&key.sign(arm_msi).to_bytes()),
         );
         std::fs::write(
             dir.join("updates/appcast-windows-arm64.xml"),

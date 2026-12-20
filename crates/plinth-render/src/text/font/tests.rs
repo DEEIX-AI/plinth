@@ -247,8 +247,8 @@ fn fonts_without_stated_heights_measure_their_letters() {
 
 #[test]
 fn non_regular_weight_ranks_behind_regular_within_family() {
-    let inter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/fonts/Inter-Regular.ttf");
+    let inter =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fonts/Inter-Regular.ttf");
     let data = crate::text::face::load(&inter).unwrap();
     let (_, font) = crate::text::face::fonts(&data).next().unwrap();
     let rank = crate::text::font_list::regular_rank(&font);
@@ -462,8 +462,8 @@ fn real_bold_weight_resolves_for_latin_and_cjk_and_falls_back_when_missing() {
 #[test]
 fn theme_font_slots_load_local_files_and_fall_back() {
     let family = "Example emphasis".to_owned();
-    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/fonts/Inter-Regular.ttf");
+    let font =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fonts/Inter-Regular.ttf");
     let theme = plinth_theme::ThemeFonts {
         assets: vec![plinth_theme::FontAsset {
             family: family.clone(),
@@ -611,8 +611,7 @@ fn system_fallback_negative_cache_throttles_misses_and_dedups_files() {
     // Loading a real font via `system_fallback_with` caches both its slot and `FontFile`.
     let mut fresh_fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
     let valid_file = FontFile::first(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/fonts/Inter-Regular.ttf"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fonts/Inter-Regular.ttf"),
     );
     let loaded =
         fresh_fonts.system_fallback_with('A', |_| vec![unopenable.clone(), valid_file.clone()]);

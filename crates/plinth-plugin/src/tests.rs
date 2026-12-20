@@ -394,7 +394,7 @@ fn interface_resolves_only_own_commands_and_dialogs() {
         interface::{Place, Target},
     };
     let root = scratch("interface");
-    let src=include_str!("../../../docs/examples/plugins/transform/plugin.json")
+    let src=include_str!("../testdata/transform/plugin.json")
         .replace(r#""platforms": ["macos", "linux"],"#,"")
         .replace(r#""menus": ["#,r#""menus": [{"where":["editor"],"command":"other.plugin.translate"},{"where":["editor"],"command":"copy"},"#);
     fs::write(root.join("plugin.json"), src).unwrap();

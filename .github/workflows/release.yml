@@ -72,15 +72,11 @@ jobs:
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
 
   macos:
-    name: macOS (${{ matrix.track }})
+    name: macOS
     needs: prepare
-    strategy:
-      matrix:
-        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-macos.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
-      update-track: ${{ matrix.track }}
     secrets:
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -93,29 +89,26 @@ jobs:
       SIGN_AND_NOTARIZE_SCRIPT_URL: ${{ secrets.SIGN_AND_NOTARIZE_SCRIPT_URL }}
 
   linux:
-    name: Linux ${{ matrix.arch }} (${{ matrix.track }})
+    name: Linux ${{ matrix.arch }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     uses: ./.github/workflows/release-linux.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
-      update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
     secrets:
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
 
   windows:
-    name: Windows ${{ matrix.arch }} (${{ matrix.track }})
+    name: Windows ${{ matrix.arch }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-        track: ${{ fromJSON(needs.prepare.outputs.update-tracks) }}
     permissions:
       contents: read
       id-token: write
@@ -123,7 +116,6 @@ jobs:
     uses: ./.github/workflows/release-windows.yml
     with:
       source-sha: ${{ needs.prepare.outputs.source-sha }}
-      update-track: ${{ matrix.track }}
       arch: ${{ matrix.arch }}
     secrets:
       PLINTH_UNIFIED_UPDATE_PRIVATE_KEY: ${{ secrets.PLINTH_UNIFIED_UPDATE_PRIVATE_KEY }}
@@ -147,7 +139,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
           RELEASE_TAG: ${{ needs.prepare.outputs.create-tag != 'true' && needs.prepare.outputs.release-tag || '' }}
-        run: node release/common/source.mjs
+        run: node release/common/main-release.mjs --source
       - uses: actions/setup-node@v7
         with:
           node-version: "26.12.1"
@@ -173,7 +165,7 @@ jobs:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
         run: |
           node --input-type=module <<'JS'
-          import { mirrorTarget } from './release/common/sync-r2.mjs';
+          import { mirrorTarget } from './release/distribution/sync-r2.mjs';
           if (process.env.CLOUDFLARE_API_TOKEN?.trim()) mirrorTarget();
           JS
       - name: Validate assets and create the version tag
@@ -201,7 +193,7 @@ jobs:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
-        run: node release/common/sync-r2.mjs --tag "$RELEASE_TAG" --dir release-assets
+        run: node release/distribution/sync-r2.mjs --tag "$RELEASE_TAG" --dir release-assets
 
   verify:
     name: Verify public downloads
@@ -224,7 +216,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
-        run: node release/common/verify-published.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --skip-r2
+        run: node release/distribution/verify-published.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --skip-r2
 
   promote:
     name: Advance main to the verified stable release
@@ -253,3 +245,28 @@ jobs:
               -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
           done
           gh api "$repo/git/refs/heads/main" -X PATCH -f sha="$GITHUB_SHA" -F force=false
+
+  website:
+    name: Queue website sync on main
+    needs: [prepare, publish, verify, promote]
+    # A skipped promotion is normal for Beta and for a release already on main.
+    if: >-
+      !cancelled() && !inputs.draft && needs.prepare.outputs.create-tag == 'true' &&
+      needs.prepare.outputs.github-only == 'false' && needs.publish.result == 'success' &&
+      needs.verify.result == 'success' &&
+      (needs.promote.result == 'success' || (needs.promote.result == 'skipped' &&
+       (github.ref == 'refs/heads/main' || contains(needs.prepare.outputs.release-tag, '-'))))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch verified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+        run: |
+          gh workflow run release-sync-website.yml --ref main \
+            -f "release_tag=$RELEASE_TAG" -f "expected_sha=$SOURCE_SHA"
+          echo "Queued website sync for $RELEASE_TAG at $SOURCE_SHA. Check the separate Sync website run for its result." >> "$GITHUB_STEP_SUMMARY"

@@ -76,14 +76,14 @@ fn oversized_markdown_edit_defers_full_parse_even_if_the_last_parse_was_fast() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 不变量 18：全格式实战样稿（`testdata/markdown/epidemic-modeling/index.md`，只读副本）
+/// 不变量 18：全格式实战样稿（`crates/plinth-markdown/testdata/epidemic-modeling/index.md`，只读副本）
 /// 必须覆盖全部核心 Markdown 格式，并在完整滚动与点击/光标查询下零崩溃、几何稳定。
 #[test]
 fn invariant_18_showcase_document_format_coverage_and_stability() {
     use plinth_preview::markdown::{Block, Style, parse};
 
     let showcase = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/markdown/epidemic-modeling/index.md");
+        .join("../../crates/plinth-markdown/testdata/epidemic-modeling/index.md");
     let content = std::fs::read_to_string(&showcase)
         .unwrap_or_else(|err| panic!("无法读取回归样稿 {}: {err}", showcase.display()));
 
