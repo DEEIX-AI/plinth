@@ -1,0 +1,116 @@
+name: Bug report
+description: Report a reproducible defect in Plinth.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Report vulnerabilities through our [private security channel](https://github.com/DEEIX-AI/plinth/security/policy).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of Plinth where the problem appears.
+      options:
+        - Markdown / Live preview
+        - Editor
+        - Properties / Frontmatter
+        - Tables / Math / Diagrams
+        - Workspace / Sidebar
+        - Search
+        - Sync / Files
+        - Import / Export
+        - Themes / Interface
+        - Settings / Shortcuts
+        - Terminal
+        - CLI / Attribution
+        - Extensions
+        - Performance
+        - Install / Update
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: The operating system where the problem occurs.
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version
+      description: >-
+        The system version, and the desktop environment on Linux.
+      placeholder: "macOS 15.1 / Ubuntu 24.04, GNOME on Wayland / Windows 11 23H2"
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Settings → About, or by running `plinth --version`.
+      placeholder: "0.0.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      description: How Plinth was installed. Needed for install and update problems.
+      options:
+        - macOS disk image
+        - Linux AppImage
+        - Linux deb
+        - Arch repository
+        - Windows installer (NSIS)
+        - Windows installer (MSI)
+        - Windows portable ZIP
+        - Windows Scoop
+        - Built from source
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, what you expected, and what happened instead.
+      placeholder: |
+        1.
+        2.
+        3.
+
+        Expected:
+        Actual:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs
+      description: >-
+        Optional. Preview screenshots and attachments before posting. For a crash, include the
+        version, operating system, and a short reviewed excerpt if it helps. Remove usernames,
+        private file paths, document content, remote host names, tokens, and credentials. Avoid
+        attaching the entire crash log or workspace. See docs/privacy.md in this repository.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submit checklist
+      description: Duplicate issues are closed in favor of the earlier one.
+      options:
+        - label: I searched existing issues and pull requests.
+          required: true
+        - label: I removed private code, file paths, and personal data from this report.
+          required: true
+        - label: This is not a security vulnerability report.
+          required: false

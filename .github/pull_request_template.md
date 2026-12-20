@@ -1,4 +1,4 @@
-<!-- Target `dev`. Use an English imperative title in printable ASCII, such as
+<!-- Target the integration branch (dev where available). Use an English imperative title in printable ASCII, such as
      `fix: preserve the cursor column after undo`. An issue link is optional.
      Remove sections that do not apply. -->
 
