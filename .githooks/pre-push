@@ -30,7 +30,7 @@ fi
 while read -r local_ref local_sha remote_ref remote_sha; do
     if "$official"; then
         case "$remote_ref" in
-            refs/tags/*|refs/heads/update-channels|refs/heads/release-stub)
+            refs/tags/*|refs/heads/update-channels|refs/heads/update-channels-c|refs/heads/release-stub)
                 echo "Use the release workflow for distribution refs: $remote_ref" >&2
                 exit 1 ;;
             refs/heads/main|refs/heads/dev)

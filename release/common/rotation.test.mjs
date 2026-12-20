@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { checkUpdateCompatibility, pinnedKeys, updateTracks } from "./update-compat.mjs";
-import { releaseAssetUrl, updateChannels } from "./config.mjs";
+import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
 import { frozenFile, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
 import { betaBranchHead, releaseNotes } from "./publish.mjs";
 import { verificationKey, verifyFeed } from "./update-signing.mjs";
@@ -67,6 +67,31 @@ test("RC notes explain the one-time install and the inactive feeds", () => {
   const changelog = "## " + version + " · 2026-12-20\n\n### ✨ Feature\n\n- Example.\n";
   const notes = releaseNotes(version, { changelog });
   assert.match(notes, /manual download/);
+  assert.match(notes, /0\.0\.1[–-]0\.0\.5.*manual/i);
+  assert.match(notes, /0\.0\.1[–-]0\.0\.5.*手动/);
   assert.match(notes, /覆盖安装一次/);
   assert.match(notes, /通道不可用/);
+});
+
+test("the same A verifier does not imply the same reachable Stable URL", () => {
+  for (let patch = 1; patch <= 11; patch++) {
+    const version = `0.0.${patch}`;
+    const feed = readFileSync(new URL(`./fixtures/appcasts/${version}.xml`, import.meta.url));
+    assert.ok(verifyFeed(feed, verificationKey(pinnedKeys.legacy)));
+    const repository = patch <= 5 ? "Loosand" : "DEEIX-AI";
+    assert.ok(feed.includes(`https://github.com/${repository}/plinth/releases/download/v${version}/`));
+    const channels = updateChannels(version).split(" ");
+    assert.equal(channels[0], `stable=https://github.com/${repository}/plinth/releases/latest/download`);
+    assert.equal(channels.includes(`stable=${STABLE_CHANNEL_BASE}`), patch >= 6);
+    assert.equal(channels.length, patch === 8 ? 2 : 1);
+  }
+});
+
+test("B readers must use Beta for the bridge and A readers must use Stable", () => {
+  for (let patch = 2; patch <= 7; patch++) {
+    const version = `0.1.0-beta.${patch}`;
+    const beta = patch === 2 ? STABLE_CHANNEL_BASE.replace("latest/download", "download/beta") : BETA_CHANNEL_BASE;
+    assert.equal(updateChannels(version), `beta=${beta} stable=${STABLE_CHANNEL_BASE}`);
+    assert.deepEqual(updateTracks(version), [patch <= 3 ? "legacy" : "current"]);
+  }
 });

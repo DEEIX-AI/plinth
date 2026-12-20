@@ -33,7 +33,7 @@ test("pre-push separates the migration checkout from ordinary public clones", { 
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(check(update("heads/topic", good, zero)).status, 0);
   assert.notEqual(check(update("heads/topic", bad, zero)).status, 0);
-  for (const ref of ["heads/update-channels", "heads/release-stub", "tags/v0.0.11", "tags/v0.1.789"]) {
+  for (const ref of ["heads/update-channels", "heads/update-channels-c", "heads/release-stub", "tags/v0.0.11", "tags/v0.1.789"]) {
     assert.notEqual(check(update("heads/main") + update(ref, good, zero)).status, 0, ref);
   }
   assert.notEqual(check(update("heads/dev", zero)).status, 0);

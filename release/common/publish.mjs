@@ -313,9 +313,9 @@ This candidate is a manual download. Update checks may report an unavailable cha
 本候选版需手动下载。首份新签名清单上线之前，检查更新可能提示通道不可用。
 ` : "";
   const migration = updateTracks(version).includes("unified") ? `
-**Update signing key change** · From 0.0.x or 0.1.0-beta.2–7, save your work and quit Plinth. Verify SHA256SUMS, then install the matching download over your existing app once. Keep your workspace and settings. Use the same architecture and installer type. Managed installations should use their package manager.
+**Update signing key change** · Versions 0.0.1–0.0.5 use a retired update address and require a manual upgrade. Users of 0.0.6–0.0.11 and 0.1.0-beta.2–7 can use the same steps. Save your work, quit Plinth, verify SHA256SUMS and install the matching download over the old app once. Keep your data and settings. Use the same architecture and installer type. For managed installations, use your package manager.
 
-**更新签名已切换** · 从 0.0.x 或 0.1.0-beta.2–7 升级时，请保存文档并退出 Plinth。核对 SHA256SUMS，选择相同架构和安装方式的文件覆盖安装一次。保留工作区和配置。通过包管理器安装的用户请沿用原方式。
+**更新签名已切换** · 0.0.1–0.0.5 使用的旧更新地址已停用，需要手动升级。0.0.6–0.0.11 和 0.1.0-beta.2–7 也可直接按此方式升级。保存文档并退出 Plinth，核对 SHA256SUMS，选择相同架构和安装方式的文件覆盖安装一次。保留工作区和配置。通过包管理器安装的用户请沿用原方式。
 ` : "";
   return `${notes}
 

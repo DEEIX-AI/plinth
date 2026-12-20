@@ -105,4 +105,4 @@ Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShe
 
 在新克隆的仓库中，可用 `git config core.hooksPath .githooks` 启用本地检查。提交前检查格式和版本声明，推送前检查待推送分支的提交标题。PR 使用只读权限。标记为「可供评审」后运行相关测试，维护者可加 `ci: full` 标签运行完整矩阵。
 
-Plinth 采用 [GPL-3.0-or-later](../LICENSE)。提交前确认你有权按该许可贡献改动，并在 [NOTICE](../NOTICE) 中保留第三方署名和原始许可。发布工作流、双签名组验证及历史版本恢复见[发布手册](../release/README.md)。请勿手工推送版本标签或改动更新清单。
+Plinth 采用 [GPL-3.0-or-later](../LICENSE)。提交前确认你有权按该许可贡献改动，并在 [NOTICE](../NOTICE) 中保留第三方署名和原始许可。发布工作流、更新签名迁移与验证及历史版本恢复见[发布手册](../release/README.md)。请勿手工推送版本标签或改动更新清单。

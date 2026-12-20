@@ -13,7 +13,8 @@ export function verifyBuild({ version, track, bytes, arch }) {
     const mixed = track === "unified" && [pinnedKeys.current, BETA_CHANNEL_BASE, "current-{feed}", "stable-legacy="]
       .some(value => bytes.includes(value));
     if (mixed || !bytes.includes(channels) || !bytes.includes(key)
-        || (track === "legacy" && (bytes.includes(pinnedKeys.current) || bytes.includes(BETA_CHANNEL_BASE) || bytes.includes("current-{feed}")))) {
+        || (track === "legacy" && (bytes.includes(pinnedKeys.current) || bytes.includes("current-{feed}") ||
+          (!channels.includes(BETA_CHANNEL_BASE) && bytes.includes(BETA_CHANNEL_BASE))))) {
       throw new Error(`Unexpected ${track} update configuration in packaged executable`);
     }
     return;
@@ -31,7 +32,7 @@ export function verifyBuild({ version, track, bytes, arch }) {
     SUPublicEDKey: key, SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
     SUFeedURL: feeds[0].url,
     PlinthUpdateFeeds: feeds.filter(feed => !feed.beta).map(feed => feed.url),
-    PlinthUpdateBetaFeeds: track === "legacy" ? undefined : feeds.filter(feed => feed.beta).map(feed => feed.url),
+    PlinthUpdateBetaFeeds: feeds.some(feed => feed.beta) ? feeds.filter(feed => feed.beta).map(feed => feed.url) : undefined,
   };
   for (const [field, value] of Object.entries(expected)) {
     if (JSON.stringify(plist[field]) !== JSON.stringify(value)) throw new Error(`Unexpected ${field} in ${track} DMG`);

@@ -6,7 +6,8 @@
 
 | 已安装版本 | 签名组 | 首次迁移方式 |
 | --- | --- | --- |
-| 0.0.1–11、0.1.0-beta.2–3 | A（`legacy`） | 手动覆盖安装。Windows 和 AppImage 的过渡清单启用后可从正式版通道升级 |
+| 0.0.1–0.0.5 | A（`legacy`） | 旧地址已停用，手动安装一次 C 版，无需先安装 0.0.11 |
+| 0.0.6–0.0.11、0.1.0-beta.2–3 | A（`legacy`） | 手动覆盖安装。Windows 安装版和 AppImage 的过渡清单启用后可从正式版通道升级 |
 | 0.1.0-beta.4–7 | B（`current`） | 手动覆盖安装。Windows 和 AppImage 的过渡清单启用后可从测试版通道升级 |
 | 0.1.0-beta.1 | 未确认 | 只有历史标签，缺少可验证的签名样本，使用手动安装 |
 | 0.1.0-rc.1 及后续新版本 | C（`unified`） | 只接受 C 签名的更新清单和安装包 |
@@ -33,7 +34,8 @@ deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打�
 
 - 普通构建只需要 `signing` 环境里的 `PLINTH_UNIFIED_UPDATE_PRIVATE_KEY`。公钥 SHA-256 的前 16 位为 `4ba253fc32ff358d`。在生成安装包之前检查密钥，打包后复核公钥、通道、版本、架构、签名和安装类型。A、B 不进入新的公开构建任务。
 - C 正式版清单使用 `releases/latest/download/unified-appcast-*.xml`。C 测试版使用独立分支 `update-channels-c` 下的 `beta/appcast-*.xml`。只同步最高可用版本，跳过仅在 GitHub 发布的 RC。首次正式发布也会初始化 C 的测试入口。修复时只操作选中组的分支，禁止强制覆盖。
-- A 组固定访问 `releases/latest/download/appcast-*.xml`。正式发布同时带上 `fixtures/legacy-stable` 中由 A 签名的六份原始清单，默认指回 0.0.11。B 组保留 `update-channels/beta`。更旧的 `releases/download/beta` 冻结不动。beta.2 与 beta.3 用户应选正式版，因为旧测试地址无法同时满足两组验签。
+- 0.0.1–0.0.5 固定访问旧仓库。四种清单地址匿名访问均返回 HTTP 404。切换 public 的清单不能改变这些已安装客户端的请求地址。0.0.6 开始使用现有公开仓库。0.0.8 如果选了测试版，先切回正式版。0.0.6–0.0.10 的 Windows 和 Linux 安装包只有 x64，0.0.11 新增这两个平台的 ARM64 包。
+- 0.0.6 起的 A 组正式版入口为 `releases/latest/download/appcast-*.xml`。正式发布同时带上 `fixtures/legacy-stable` 中由 A 签名的六份原始清单，默认指回 0.0.11。B 组保留 `update-channels/beta`。更旧的 `releases/download/beta` 冻结不动。beta.2 与 beta.3 用户应选正式版，因为旧测试地址无法同时满足两组验签。
 - C 正式版包含 16 个安装文件、6 份 C 清单、6 份历史清单和 SHA256SUMS，共 29 个文件。镜像仅同步 17 个非清单文件。预发布版 21 个文件，GitHub 专用 RC 不同步镜像、官网、Stable 或 Beta。
 
 ### 离线准备 Windows 和 Linux 过渡清单

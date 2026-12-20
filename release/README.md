@@ -15,7 +15,7 @@ The release script uses Bash (Git Bash on Windows) and remaps compiler paths so 
 
 ## GitHub-only release candidates
 
-The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` on GitHub. The signed packages remain manual downloads. Publication, recovery and website sync must leave Stable, Beta, the mirror and the website build untouched. Keep this historical exception when shipping later versions so the active Beta can still be verified. Compare the latest stable release, the `update-channels` head and the frozen `beta` tag before and after publication.
+The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` on GitHub. The signed packages remain manual downloads. Publication, recovery and website sync must leave Stable, Beta, the mirror and the website build untouched. Keep this historical exception when shipping later versions so the active Beta can still be verified. Compare the latest stable release, the heads of `update-channels` and `update-channels-c` (including absence) and the frozen `beta` tag before and after publication.
 
 ## Prepare a release
 

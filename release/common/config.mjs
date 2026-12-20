@@ -33,16 +33,21 @@ const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
 export const betaBranch = version => updateTracks(version)[0] === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
-export const betaBase = version => `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${betaBranch(version)}/beta`;
+// Historical addresses describe installed clients. An identical verification key
+// cannot redirect a client that still polls a retired repository.
+const stableBase = version => /^0\.0\.[1-5]$/.test(version)
+  ? "https://github.com/Loosand/plinth/releases/latest/download" : STABLE_CHANNEL_BASE;
+export const betaBase = version => ["0.0.8", "0.1.0-beta.2"].includes(version)
+  ? `${releases}/download/beta` : `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${betaBranch(version)}/beta`;
 export const BETA_CHANNEL_BASE = `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${UPDATE_CHANNELS_BRANCH}/beta`;
 export const channelOf = (version) => isPrerelease(version) ? "beta" : "stable";
-export const channelBase = (version) => isPrerelease(version) ? betaBase(version) : STABLE_CHANNEL_BASE;
+export const channelBase = (version) => isPrerelease(version) ? betaBase(version) : stableBase(version);
 
 export function updateChannels(version, track = updateTracks(version)[0]) {
-  if (buildTrack(version, track) === "legacy") return `stable=${STABLE_CHANNEL_BASE}`;
+  buildTrack(version, track);
+  const stable = `stable=${stableBase(version)}${track === "unified" ? "/unified-{feed}" : ""}`;
+  if (track === "legacy" && !isPrerelease(version) && version !== "0.0.8") return stable;
   const beta = `beta=${betaBase(version)}`;
-  if (track === "current") return `${beta} stable=${STABLE_CHANNEL_BASE}/current-{feed} stable-legacy=${STABLE_CHANNEL_BASE}`;
-  const stable = `stable=${STABLE_CHANNEL_BASE}/unified-{feed}`;
   return isPrerelease(version) ? `${beta} ${stable}` : `${stable} ${beta}`;
 }
 
