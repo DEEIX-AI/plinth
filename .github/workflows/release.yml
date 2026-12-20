@@ -225,3 +225,31 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
         run: node release/common/verify-published.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --skip-r2
+
+  promote:
+    name: Advance main to the verified stable release
+    needs: [prepare, publish, verify]
+    if: >-
+      needs.prepare.outputs.create-tag == 'true' && !inputs.draft &&
+      !contains(needs.prepare.outputs.release-tag, '-') && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - name: Report the verified release and fast-forward main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release-tag }}
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = "$TAG"
+          test "$(gh api "$repo/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "$repo/compare/$GITHUB_SHA...dev" --jq .merge_base_commit.sha)" = "$GITHUB_SHA"
+          # Branch rules do not count workflow_dispatch check runs. Report the two completed jobs.
+          for context in release/published release/verified; do
+            gh api "$repo/statuses/$GITHUB_SHA" -f context="$context" -f state=success \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          done
+          gh api "$repo/git/refs/heads/main" -X PATCH -f sha="$GITHUB_SHA" -F force=false

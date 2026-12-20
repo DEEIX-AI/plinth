@@ -84,7 +84,9 @@ The read-only Verify public downloads job runs after publication without access 
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
-After the signed release is public and verified, confirm the peeled version tag, the CI run and the release job all identify the same commit on `dev`. Fast-forward `main` to that exact commit. Stop on divergence or a changed tag. A draft or an artifact build cannot promote a commit. Keep the protections against force pushes and deletion, require CI, Publish release, Verify public downloads and a successful release deployment, and remove the temporary release branch’s environment access.
+For a new stable release on a protected `release/*` branch, the final job checks Latest, the tag and the commit's ancestry on `dev`. It reports the completed publication and verification jobs as commit statuses because [GitHub branch rules filter manually triggered checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). It then fast-forwards `main` to the verified commit. Drafts, prereleases, artifact builds and tag reruns do not advance `main`.
+
+Keep `main` protected against deletion and force pushes. Require the push CI check, `release/published`, `release/verified` and a successful deployment to `release`. Check the resulting SHA against the peeled tag and revoke temporary environment access. If promotion fails, inspect the checks and retry only the failed job. Never republish a public version or force the branch.
 
 ### 4. Update the website and Scoop
 
@@ -123,7 +125,7 @@ For the one-time transition and manual installs, follow the [upgrade matrix](upd
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher alone needs write access to release contents. Configure the website token only in the website environment.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The final job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website token only in the website environment.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |
