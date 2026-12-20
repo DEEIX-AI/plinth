@@ -32,8 +32,7 @@ const LIST_ROW_H: f32 = 34.0;
 const GROUP_H: f32 = 30.0;
 
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let p = &app.palette.clone();
-    frame.rect(area, p.editor_bg);
+    super::background(app, frame, area);
     app.preview.base.layout.area = area;
     app.preview.base.layout.hits.clear();
     app.preview.base.layout.popover_hits.clear();

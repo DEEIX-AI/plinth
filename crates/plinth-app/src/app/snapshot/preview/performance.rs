@@ -1,6 +1,63 @@
 use super::*;
 
 #[test]
+fn preview_reuses_opaque_paper_without_changing_pixels() {
+    let (mut app, _dir) = live_doc("preview-paper", "# 预览\n\n正文");
+    for mode in [PreviewMode::Preview, PreviewMode::Split] {
+        app.set_preview_mode(mode);
+        paint(&mut app);
+        let mut renderer = app.frame.renderer.take().unwrap();
+        let split = mode == PreviewMode::Split;
+        let area = if split {
+            app.layout.split
+        } else {
+            app.layout.editor
+        };
+        assert!(area.w > 0.0 && area.h > 0.0);
+        let original = app.palette.clone();
+        let opaque = original.editor_bg;
+        for (target, color, needs_fill) in [
+            (area, opaque, false),
+            (area, opaque.alpha(0.5), true),
+            (
+                plinth_render::Rect {
+                    w: area.w / 2.0,
+                    ..area
+                },
+                opaque,
+                true,
+            ),
+        ] {
+            let mut base = original.base;
+            base.editor_bg = color;
+            app.palette =
+                crate::theme::Palette::resolve(base, app.theme_variant(), &app.active_theme.layout);
+            let mut draw = |reference: bool| {
+                app.declare_base(&mut renderer);
+                renderer.draw(|frame| {
+                    frame.base(&crate::view::base(&app));
+                    if split {
+                        frame.rect(area, app.palette.editor_bg);
+                    }
+                    if reference {
+                        frame.rect(target, color);
+                    } else {
+                        assert_eq!(
+                            crate::view::preview::background(&app, frame, target),
+                            needs_fill
+                        );
+                    }
+                });
+                renderer.image().unwrap().pixels.clone()
+            };
+            assert!(draw(true) == draw(false));
+        }
+        app.palette = original;
+        app.frame.renderer = Some(renderer);
+    }
+}
+
+#[test]
 fn oversized_markdown_edit_defers_full_parse_even_if_the_last_parse_was_fast() {
     let text = "- 一段常见的 Markdown 列表内容\n".repeat(4_000);
     let (mut app, dir) = live_doc("md-inline-budget", &text);

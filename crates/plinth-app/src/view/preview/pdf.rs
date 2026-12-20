@@ -26,7 +26,7 @@ const STRIP_MIN_AREA: f32 = 560.0;
 /// 在 `area`（窗口坐标）里画当前标签的 PDF。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette;
-    frame.rect(area, p.editor_bg);
+    super::background(app, frame, area);
     app.preview.pdf.area = area;
     let Some(Ok(pages)) = app.preview.pdf.pages.clone() else {
         return;
