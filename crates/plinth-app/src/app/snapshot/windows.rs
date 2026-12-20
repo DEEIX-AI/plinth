@@ -578,3 +578,134 @@ fn nested_folders_are_not_opened_in_two_windows_at_once() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&sibling);
 }
+
+#[test]
+fn quitting_only_standalone_documents_preserves_the_workspace_session() {
+    let dir = sample_folder("standalone-restore");
+    let root = plinth_config::files::canonicalize(&dir).unwrap();
+    let other = root.join("src");
+    let path = root.join("state.json");
+    let mut state = State::default();
+    state.set_session(plinth_config::Session {
+        folder: root.clone(),
+        ..Default::default()
+    });
+    state.last = Some(root.clone());
+    state.others = vec![other.clone()];
+    state.save_to(&path).unwrap();
+    let mut windows = Plinth::new(
+        None,
+        Some(crate::plinth::Template {
+            config_path: None,
+            state_path: Some(path.clone()),
+            backup_root: None,
+        }),
+    );
+    let mut app = blank_app(false);
+    app.state = State::load_from(&path);
+    app.store.state_path = Some(path.clone());
+    app.init_standalone_doc();
+    let key = windows.add_detached(app);
+    windows.app(key).prepare_exit();
+    windows.remember_windows_for_test();
+    let stored = State::load_from(&path);
+    assert_eq!(stored.last, Some(root));
+    assert_eq!(stored.others, [other]);
+}
+
+#[test]
+fn a_hidden_document_must_not_replace_the_reopened_workspace_frame() {
+    use plinth_config::{Session, WindowFrame};
+    let dir = sample_folder("reused-workspace");
+    let root = plinth_config::files::canonicalize(&dir).unwrap();
+    let workspace = WindowFrame {
+        position: Some((210.0, 120.0)),
+        width: 1000.0,
+        height: 720.0,
+        scale: 2.0,
+        maximized: false,
+    };
+    let document = WindowFrame {
+        position: Some((900.0, 256.0)),
+        width: 660.0,
+        ..workspace
+    };
+    let mut app = blank_app(false);
+    app.state.set_session(Session {
+        folder: root.clone(),
+        window: Some(workspace),
+        ..Default::default()
+    });
+    app.init_standalone_doc();
+    app.window.frame = Some(document);
+    app.hide_window();
+    app.open_folder_now(&root);
+    app.raise();
+    assert!(!app.window.standalone_doc);
+    app.prepare_exit();
+    assert_eq!(
+        app.state.session_for(&root).unwrap().window,
+        Some(workspace)
+    );
+}
+
+#[test]
+fn an_external_open_reuses_a_tab_restored_from_a_draft() {
+    use crate::plinth::ExternalOpenPlan;
+    let dir = sample_folder("recovered-tab-routing");
+    let path = plinth_config::files::canonicalize(dir.join("short.rs")).unwrap();
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.editor.open(&path);
+    app.run(Command::Insert("unsaved text".into()));
+    let id = app.editor.active().unwrap().id;
+    app.editor.new_untitled();
+    app.state.register_notebook(path.parent().unwrap());
+    let mut windows = Plinth::new(None, None);
+    let key = windows.add_detached(app);
+    let targets = [crate::cli::Target {
+        path,
+        line: None,
+        col: None,
+    }];
+    assert_eq!(
+        windows.external_open_plan_for_test(&targets),
+        ExternalOpenPlan::ExistingWindow(key)
+    );
+    let app = windows.app(key);
+    app.open_files(&targets);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.editor.documents.len(), 2);
+    assert!(app.editor.root().is_none());
+}
+
+#[test]
+fn opening_a_known_folder_uses_its_own_position_before_cascading() {
+    use plinth_config::{Session, WindowFrame};
+    let dir = sample_folder("workspace-cascade");
+    let root = plinth_config::files::canonicalize(&dir).unwrap();
+    let mut app = blank_app(false);
+    let saved = WindowFrame {
+        position: Some((140.0, 200.0)),
+        width: 1000.0,
+        height: 740.0,
+        scale: 2.0,
+        maximized: true,
+    };
+    app.state.set_session(Session {
+        folder: root.clone(),
+        window: Some(saved),
+        ..Default::default()
+    });
+    app.open_folder_now(&root);
+    let offset = (330.0, 420.0);
+    app.opening.cascade = Some((offset, 1.0));
+    assert_eq!(app.opening_window_frame(1280., 820.), Some(saved));
+    app.config.restore_window = Some(false);
+    app.opening.cascade = Some((offset, 1.0));
+    let frame = app.opening_window_frame(1280., 820.).unwrap();
+    assert_eq!(frame.position, Some(offset));
+    assert!(!frame.maximized);
+}

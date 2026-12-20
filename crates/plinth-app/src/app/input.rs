@@ -912,7 +912,7 @@ impl App {
                     PreviewMode::Source
                 };
                 self.focus = Focus::Editor;
-                self.set_preview_mode(mode);
+                self.switch_editor_mode(mode);
             }
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),

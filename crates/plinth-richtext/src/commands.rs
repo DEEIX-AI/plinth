@@ -667,10 +667,20 @@ pub fn plan_enter(
     } else {
         (from, to)
     };
+    // 父项与子列表间已有空行时用它续项。空项之后再留空行会把子列表解析成顶层列表。
+    let reuse_gap = !shift
+        && selection.is_empty()
+        && from_line == to_line
+        && after.is_empty()
+        && edit.before == 0
+        && edit.text.starts_with('\n')
+        && gap_before_children(rope, to_line + 1);
     let (a_byte, b_byte) = if remove_before.is_some() {
         (from, to)
     } else {
-        let b = if edit.after > after.len() && to_line + 1 < rope.len_lines() {
+        let b = if reuse_gap {
+            rope.char_to_byte(line_end(rope, to_line + 1))
+        } else if edit.after > after.len() && to_line + 1 < rope.len_lines() {
             rope.line_to_byte(to_line + 1)
         } else {
             (to + edit.after).min(rope.len_bytes())
@@ -711,8 +721,10 @@ pub fn plan_enter(
     let opens_empty_paragraph =
         a == b && selection.is_empty() && after.is_empty() && edit.text == "\n\n";
     let caret = a + caret_len - remove_before.as_ref().map_or(0, Range::len);
-    let explicit_transaction =
-        insert_line > to_line || text.len() > primary_len || op_range != selection.range();
+    let explicit_transaction = reuse_gap
+        || insert_line > to_line
+        || text.len() > primary_len
+        || op_range != selection.range();
     Some(EnterPlan {
         replace: a..b,
         remove_before,
@@ -1263,6 +1275,17 @@ fn prev_line_in_same_list(
     false
 }
 
+/// 父项和第一个子项之间的空行可能被排版折叠，没有可见的行槽。
+fn gap_before_children(rope: &Rope, line: usize) -> bool {
+    if line == 0
+        || line + 1 >= rope.len_lines()
+        || !rope.line(line).chars().all(char::is_whitespace)
+    {
+        return false;
+    }
+    enter::is_child_item(&line_text(rope, line - 1), &line_text(rope, line + 1))
+}
+
 fn is_intra_list_blank(
     rope: &Rope,
     parsed: Option<&Markdown>,
@@ -1272,7 +1295,7 @@ fn is_intra_list_blank(
     line: usize,
 ) -> bool {
     if let Some(md) = parsed.filter(|_| checked == Some(revision)) {
-        return md.blank_rows.contains_in_block(caret_byte);
+        return md.blank_rows.contains_in_block(caret_byte) || gap_before_children(rope, line);
     }
     is_list_blank_fallback(rope, line)
 }

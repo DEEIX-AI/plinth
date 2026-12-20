@@ -286,8 +286,14 @@ impl App {
         }
         let table_control_link = matches!(target, Target::MarkdownLink(i)
             if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
+        // 缺列单元格没有对应的源码位置，勾选任务时也要保留它的插入点。
+        let keep_missing_cell = matches!(target, Target::MarkdownLink(i)
+            if self.hits.markdown_links.get(i).is_some_and(|(_, url)|
+                url.starts_with(crate::app::preview::markdown::laid::TASK))
+                && self.selected_missing_cell().is_some());
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
+            && !keep_missing_cell
             && self.preview.markdown.table_selection.is_some()
         {
             self.clear_table_selection_overlay();

@@ -395,8 +395,14 @@ enum ActivationTarget {
     Window(WindowKey),
 }
 
+#[cfg(target_os = "macos")]
+type InitialWindow = Box<dyn FnOnce(&mut Plinth)>;
+
 /// 整个应用：所有窗口，和当前是哪个（最近获得焦点或按下鼠标的）。
 pub struct Plinth {
+    /// Finder 交来启动文件后、创建首个原生窗口前执行一次。
+    #[cfg(target_os = "macos")]
+    initial_window: Option<InitialWindow>,
     /// 事件循环的代理；测试中没有事件循环，为 `None`。
     proxy: Option<EventLoopProxy<Envelope>>,
     /// 所有窗口，以及本层为它们记下的东西。
@@ -433,6 +439,8 @@ impl Plinth {
             shared.font_library.borrow_mut().restore();
         }
         Plinth {
+            #[cfg(target_os = "macos")]
+            initial_window: None,
             proxy,
             windows: Vec::new(),
             settings: None,
@@ -1009,6 +1017,16 @@ impl Plinth {
         targets: &[Target],
         mut token: Option<String>,
     ) {
+        // Finder 一次交来的文件可能分属不同工作区，不能让第一篇决定所有文件的去向。
+        if targets.len() > 1
+            && self.active_external_file_open() == plinth_config::ExternalFileOpen::Standalone
+            && targets.iter().all(|t| !plinth_backend::fs::is_dir(&t.path))
+        {
+            for target in targets {
+                self.open_targets(event_loop, std::slice::from_ref(target), token.take());
+            }
+            return;
+        }
         let key = match self.external_open_plan(targets) {
             standalone::ExternalOpenPlan::ExistingWindow(key) => key,
             standalone::ExternalOpenPlan::NewWindow(folder) => {
@@ -1403,6 +1421,13 @@ impl Plinth {
     ///
     /// 设置里关掉了「启动时打开上次的目录」时不记。
     fn remember_windows(&mut self) {
+        if self
+            .windows
+            .iter()
+            .all(|slot| slot.app.window.standalone_doc)
+        {
+            return;
+        }
         let Some(path) = self.template.as_ref().and_then(|t| t.state_path.clone()) else {
             return;
         };
@@ -1417,7 +1442,13 @@ impl Plinth {
             .filter(|slot| reopen && Some(slot.key) != active)
             .filter_map(|slot| slot.app.editor.root().map(Path::to_path_buf))
             .collect();
-        let (_, result) = State::update(&path, |state| state.others = others);
+        let (_, result) = State::update(&path, |state| {
+            // 退出时焦点可能在独立文档上，最后保存的工作区已由 last 负责恢复。
+            state.others = others
+                .into_iter()
+                .filter(|folder| Some(folder) != state.last.as_ref())
+                .collect();
+        });
         if let Err(e) = result {
             eprintln!("plinth: 无法记下开着的窗口：{e}");
         }

@@ -150,6 +150,14 @@ impl App {
         self.set_occluded(true);
     }
 
+    /// 外部再次打开已经恢复的标签时应回到原文档，保留尚未落盘的内容。
+    pub(crate) fn has_open_document(&self, canonical: &Path) -> bool {
+        self.editor
+            .documents
+            .iter()
+            .any(|doc| doc.path.as_deref() == Some(canonical))
+    }
+
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
@@ -162,6 +170,7 @@ impl App {
                 .editor
                 .root()
                 .is_none_or(|root| !canon.starts_with(root))
+                && !self.has_open_document(&canon)
                 && let Some(ws_root) = self.state.recorded_workspace_for(first_file)
                 && self.writing_workspace()
                 && self
@@ -631,6 +640,7 @@ impl App {
             self.adopt_restored(restored);
             self.load_active_in_background();
         }
+        self.restore_hidden_frame();
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();

@@ -76,3 +76,17 @@ fn windows_work_area_keeps_a_full_size_window_and_limits_oversized_bounds() {
         assert_eq!((placed.width, placed.height), (1536.0, 832.0));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_validates_saved_logical_positions_at_the_current_screen_scale() {
+    let monitor = Screen { x: 0.0, ..LEFT };
+    let old = frame(Some((2600.0, 600.0)), 600.0, 520.0, 2.0);
+    assert_eq!(place(&old, &[monitor]).position, old.position);
+    let retina = Screen {
+        scale: 2.0,
+        ..monitor
+    };
+    let offscreen = frame(Some((1300.0, 300.0)), 600.0, 520.0, 1.0);
+    assert_eq!(place(&offscreen, &[retina]).position, None);
+}

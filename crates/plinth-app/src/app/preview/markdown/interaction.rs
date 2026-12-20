@@ -80,7 +80,7 @@ impl App {
                     && doc.extra_selections().is_empty()
             })
         {
-            self.set_preview_mode(PreviewMode::Preview);
+            self.switch_editor_mode(PreviewMode::Preview);
             return true;
         }
         let Some(area) = self.markdown_shown_area() else {

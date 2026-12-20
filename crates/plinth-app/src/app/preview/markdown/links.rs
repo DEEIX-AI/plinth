@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::Hover;
 use crate::app::animation::LinkTooltip;
+use plinth_core::edit::{Change, EditKind, Transaction};
 use plinth_preview::links::WikiResult;
 pub(super) use plinth_preview::links::local_target;
 use plinth_preview::note_links::{WIKI_TARGET, Wiki, wiki_target};
@@ -442,28 +443,11 @@ impl App {
             "[x]" | "[X]" => " ",
             _ => return,
         };
-        let pos = rope.byte_to_char(at) + 1;
-        let (selections, primary) = doc.selections();
-        let editing = self.live_caret_shown();
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = plinth_core::Selection::new(pos, pos + 1);
-        }
-        self.run_source_edit(plinth_editor::Command::Insert(next.to_owned()));
-        if let Some(doc) = self.editor.active_mut() {
-            // 替换的只有一个字符，其前后的位置均不变。
-            doc.set_selections(selections, primary);
-        }
-        let current = self
-            .live_caret_source()
-            .zip(self.editor.active())
-            .map(|(source, d)| (d.id, source, d.revision));
-        self.preview
-            .markdown
-            .session
-            .live
-            .sync_after_programmatic_edit(editing, true, current);
-        self.request_redraw();
+        self.apply_task_changes(vec![Change {
+            start: rope.byte_to_char(at) + 1,
+            removed: mark[1..2].to_owned(),
+            inserted: next.to_owned(),
+        }]);
     }
 }
 
@@ -474,11 +458,9 @@ pub(crate) fn percent_decode(text: &str) -> String {
 
 impl App {
     pub(in crate::app) fn toggle_selected_markdown_tasks(&mut self) {
-        use plinth_core::edit::{Change, EditKind, Transaction};
-        let editing = self.live_caret_shown();
         let Some(doc) = self
             .editor
-            .active_mut()
+            .active()
             .filter(|doc| doc.readonly_reason().is_none())
         else {
             return;
@@ -486,9 +468,8 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return;
         };
-        let (selections, primary) = doc.selections();
-        let lines: Vec<_> = selections
-            .iter()
+        let lines: Vec<_> = std::iter::once(&doc.selection)
+            .chain(doc.extra_selections())
             .map(|selection| {
                 let from = rope.char_to_line(selection.from());
                 let end = selection
@@ -512,27 +493,28 @@ impl App {
                 })
             })
             .collect();
-        if changes.is_empty() {
+        self.apply_task_changes(changes);
+    }
+
+    /// 勾选只替换标记中的一个字符。事务的前后选区都属于用户，不能让撤销选中标记。
+    fn apply_task_changes(&mut self, changes: Vec<Change>) {
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        if changes.is_empty() || !doc.edits_text() {
             return;
         }
-        let selection = selections[primary];
-        let mut edit = Transaction::new(changes, selection, selection, EditKind::Other);
-        edit.extra_before = selections
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, selection)| (index != primary).then_some(selection))
-            .collect();
+        if let Some(reason) = doc.readonly_reason() {
+            self.flash(reason);
+            return;
+        }
+        let selection = doc.selection;
+        let revision = doc.revision;
+        let mut edit = Transaction::new(changes, selection, selection, EditKind::InPlace);
+        edit.extra_before = doc.extra_selections().to_vec();
         edit.extra_after.clone_from(&edit.extra_before);
         doc.apply(edit);
-        let current = self
-            .live_caret_source()
-            .zip(self.editor.active())
-            .map(|(source, doc)| (doc.id, source, doc.revision));
-        self.preview
-            .markdown
-            .session
-            .live
-            .sync_after_programmatic_edit(editing, true, current);
+        self.sync_unchanged_markdown_caret(revision);
         self.request_redraw();
     }
 

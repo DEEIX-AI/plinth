@@ -84,6 +84,16 @@ impl App {
         }
     }
 
+    /// 用户从源码切回排版时继续编辑。自动打开预览时仍保持阅读状态。
+    pub(in crate::app) fn switch_editor_mode(&mut self, mode: PreviewMode) {
+        self.set_preview_mode(mode);
+        if mode == PreviewMode::Preview && self.markdown_live() {
+            self.focus = crate::app::Focus::Editor;
+            self.start_live_editing();
+            self.reset_blink();
+        }
+    }
+
     /// 当前标签换成 `mode` 显示（标签栏右端的三段切换）。
     pub(in crate::app) fn set_preview_mode(&mut self, mode: PreviewMode) {
         // 换了显示方式，键盘先回到文字（只看预览时本来就对着预览）。

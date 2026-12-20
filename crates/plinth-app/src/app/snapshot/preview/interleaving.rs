@@ -49,6 +49,270 @@ fn task_undo_keeps_the_same_row_in_the_viewport() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn character_key(app: &mut App, text: &str, code: winit::keyboard::KeyCode, command: bool) {
+    use crate::app::input::keyboard::KeyPress;
+    use winit::keyboard::{Key, KeyLocation, PhysicalKey};
+    if command {
+        app.pointer.modifiers = command_modifiers();
+    }
+    let key = KeyPress {
+        state: winit::event::ElementState::Pressed,
+        logical_key: Key::Character(text.into()),
+        physical_key: PhysicalKey::Code(code),
+        location: KeyLocation::Standard,
+        text: (!command).then(|| text.to_owned()),
+        repeat: false,
+    };
+    app.on_key_press(&key, text, None);
+    app.pointer.modifiers = Default::default();
+}
+
+#[test]
+fn task_click_and_history_keep_the_real_caret_and_scroll() {
+    let prefix = format!("开头\n\n{}", "上方正文\n\n".repeat(50));
+    for mark in [" ", "x", "X"] {
+        let text = format!("{prefix}- [{mark}] 待办\n\n{}", "下方正文\n\n".repeat(40));
+        let (mut app, _dir) = live_doc("task-history-caret", &text);
+        put_caret(&mut app, "开头", true);
+        let caret = app.editor.active().unwrap().selection;
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let top = laid.top(laid.block_at_source(prefix.len() + 2).unwrap());
+        app.scroll_markdown_to(top - app.preview.markdown.area.h / 2.0);
+        settle(&mut app);
+        let y = app.preview.markdown.scroll();
+        assert!(y > app.preview.markdown.area.h);
+        let at = first_task(&app);
+        super::click(&mut app, at);
+        let toggled = text.replacen(
+            &format!("[{mark}]"),
+            if mark == " " { "[x]" } else { "[ ]" },
+            1,
+        );
+        for (cmd, expected) in [
+            (None, &toggled),
+            (Some(Command::Undo), &text),
+            (Some(Command::Redo), &toggled),
+            (Some(Command::Undo), &text),
+        ] {
+            if let Some(cmd) = cmd {
+                if cmd == Command::Undo {
+                    character_key(&mut app, "z", winit::keyboard::KeyCode::KeyZ, true);
+                } else {
+                    app.run(cmd);
+                }
+            }
+            settle(&mut app);
+            assert_eq!(doc_text(&app), *expected);
+            assert_eq!(app.editor.active().unwrap().selection, caret);
+            assert!((app.preview.markdown.scroll() - y).abs() <= 1.0);
+        }
+        character_key(&mut app, "g", winit::keyboard::KeyCode::KeyG, false);
+        app.on_ime(Ime::Commit("续写".into()));
+        assert_eq!(doc_text(&app), text.replacen("开头", "开头g续写", 1));
+    }
+}
+
+#[test]
+fn source_round_trip_resumes_typing_at_the_source_caret() {
+    use winit::keyboard::KeyCode;
+    let (mut app, _dir) = live_doc("live-source-focus", "开头\n\n甲乙丙\n");
+    app.window.focused = true;
+    put_caret(&mut app, "甲", true);
+    character_key(&mut app, "/", KeyCode::Slash, true);
+    settle(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+    named_key(&mut app, NamedKey::ArrowRight);
+    settle(&mut app);
+    character_key(&mut app, "/", KeyCode::Slash, true);
+    settle(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.live_caret_shown());
+    assert!(app.ime.cursor.is_some());
+    assert_eq!(with_caret(&app), "开头\n\n甲乙|丙\n");
+    app.on_ime(Ime::Preedit("xin".into(), Some((3, 3))));
+    app.on_ime(Ime::Commit("新".into()));
+    assert_eq!(doc_text(&app), "开头\n\n甲乙新丙\n");
+}
+
+#[test]
+fn removing_an_empty_sibling_keeps_children_nested_on_the_next_enter() {
+    for gap in ["", "\n"] {
+        let text = format!("- Parent\n{gap}  - Child\n  - Second\n- Other\n");
+        let (mut app, _dir) = live_doc("list-backspace-caret", &text);
+        put_caret(&mut app, "Parent", true);
+        let child_x = |app: &App| {
+            let shown = app.preview.markdown.full_text().unwrap();
+            point_of(app, shown.find("Child").unwrap() + 1).0
+        };
+        let x = child_x(&app);
+        for _ in 0..2 {
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            assert_eq!(child_x(&app), x);
+            for _ in 0..2 {
+                named_key(&mut app, NamedKey::Backspace);
+                settle(&mut app);
+            }
+            assert_eq!(
+                with_caret(&app),
+                "- Parent|\n  - Child\n  - Second\n- Other\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_history_does_not_resurrect_a_dismissed_selection() {
+    let text = "保留这段\n\n- [ ] 待办\n\n继续";
+    let (mut app, _dir) = live_doc("task-history-moved", text);
+    app.select(4, 0);
+    settle(&mut app);
+    let at = first_task(&app);
+    super::click(&mut app, at);
+    assert_eq!(doc_text(&app), text.replace("[ ]", "[x]"));
+    put_caret(&mut app, "继续", true);
+    character_key(&mut app, "z", winit::keyboard::KeyCode::KeyZ, true);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), text);
+    app.on_ime(Ime::Commit("输入".into()));
+    assert_eq!(doc_text(&app), format!("{text}输入"));
+}
+
+#[test]
+fn task_undo_keeps_typing_on_the_empty_line_below_the_document() {
+    let text = "- [ ] 待办\n\n上段";
+    let (mut app, _dir) = live_doc("task-virtual-tail", text);
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let below = (
+        laid.column_bounds().0 + 10.0,
+        app.preview.markdown.area.y + laid.height() + 20.0,
+    );
+    super::click(&mut app, below);
+    settle(&mut app);
+    assert!(app.virtual_tail_active());
+    let at = first_task(&app);
+    super::click(&mut app, at);
+    assert_eq!(doc_text(&app), text.replace("[ ]", "[x]"));
+    settle(&mut app);
+    character_key(&mut app, "z", winit::keyboard::KeyCode::KeyZ, true);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), text);
+    character_key(&mut app, "g", winit::keyboard::KeyCode::KeyG, false);
+    assert_eq!(doc_text(&app), format!("{text}\n\ng"));
+}
+
+#[test]
+fn forward_delete_undo_shows_the_restored_text_after_scrolling_away() {
+    let text = format!("开头正文\n\n{}", "下方正文\n\n".repeat(60));
+    let (mut app, _dir) = live_doc("undo-delete-in-place", &text);
+    put_caret(&mut app, "开头", true);
+    named_key(&mut app, NamedKey::Delete);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), text.replacen("开头正文", "开头文", 1));
+    app.scroll_markdown_to(app.preview.markdown.max_scroll());
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > app.preview.markdown.area.h);
+    character_key(&mut app, "z", winit::keyboard::KeyCode::KeyZ, true);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), text);
+    assert!(app.preview.markdown.scroll() < app.preview.markdown.area.h);
+}
+
+#[test]
+fn leaving_split_source_with_escape_preserves_edit_focus() {
+    let (mut app, _dir) = live_doc("split-source-focus", "甲乙丙\n");
+    app.window.focused = true;
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    put_caret(&mut app, "甲", true);
+    named_key(&mut app, NamedKey::Escape);
+    settle(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
+    assert!(app.live_caret_shown());
+    assert!(app.ime.cursor.is_some());
+}
+
+#[test]
+fn task_undo_keeps_typing_in_a_table_cell_without_source_yet() {
+    let text = "- [ ] 待办\n\n| A | B | C |\n|---|---|---|\n| 雨棚 |\n| 灯架 | 10 | 小宁 |\n";
+    let (mut app, _dir) = live_doc("task-missing-cell", text);
+    put_caret(&mut app, "雨棚", false);
+    named_key(&mut app, NamedKey::Tab);
+    settle(&mut app);
+    assert!(app.selected_missing_cell().is_some());
+    let at = first_task(&app);
+    super::click(&mut app, at);
+    assert_eq!(doc_text(&app), text.replace("[ ]", "[x]"));
+    character_key(&mut app, "z", winit::keyboard::KeyCode::KeyZ, true);
+    settle(&mut app);
+    assert!(app.selected_missing_cell().is_some());
+    app.on_ime(Ime::Commit("文字".into()));
+    assert_eq!(doc_text(&app), text.replace("| 雨棚 |", "| 雨棚 | 文字 |"));
+}
+
+#[test]
+fn task_shortcut_preserves_current_cursors_across_undo_and_redo() {
+    use plinth_core::Selection;
+    let text = "- [ ] 甲\r\n- [X] 乙\r\n";
+    let (mut app, _dir) = live_doc("task-cursors", text);
+    let original = vec![Selection::new(7, 6), Selection::point(16)];
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_selections(original.clone(), 1);
+    app.toggle_selected_markdown_tasks();
+    let changed = "- [x] 甲\r\n- [ ] 乙\r\n";
+    assert_eq!(doc_text(&app), changed);
+    assert_eq!(app.editor.active().unwrap().selections(), (original, 1));
+    let current = vec![Selection::point(6), Selection::new(16, 15)];
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_selections(current.clone(), 0);
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    assert_eq!(
+        app.editor.active().unwrap().selections(),
+        (current.clone(), 0)
+    );
+    app.run(Command::Redo);
+    assert_eq!(doc_text(&app), changed);
+    assert_eq!(app.editor.active().unwrap().selections(), (current, 0));
+    app.editor.active_mut().unwrap().selection = Selection::point(7);
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor.active().unwrap().selections(),
+        (vec![Selection::point(7)], 0)
+    );
+}
+
+#[test]
+fn nested_ordered_items_after_blank_lines_remain_nested_when_numbers_grow() {
+    let text = "9. 甲\r\n\r\n   - 乙\r\n10. 丙\r\n";
+    let (mut app, _dir) = live_doc("ordered-list-gap", text);
+    put_caret(&mut app, "甲", true);
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "9. 甲\r\n10. |\r\n    - 乙\r\n11. 丙\r\n");
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), text);
+}
+
+#[test]
+fn enter_keeps_the_gap_before_a_slightly_indented_peer() {
+    let text = "- 甲\n\n - 同级\n";
+    let (mut app, _dir) = live_doc("list-peer-gap", text);
+    put_caret(&mut app, "甲", true);
+    named_key(&mut app, NamedKey::Enter);
+    assert_eq!(doc_text(&app), "- 甲\n- \n\n - 同级\n");
+}
+
 #[test]
 fn wiki_image_uses_only_an_unambiguous_local_reference_in_this_document() {
     let dir = sample_folder("md-wiki-image");

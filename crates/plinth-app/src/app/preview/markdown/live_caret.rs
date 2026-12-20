@@ -528,6 +528,24 @@ impl App {
         self.preview.markdown.session.live.finish_edit(doc, true);
     }
 
+    /// 光标未动的事务只更新跟随记录，避免新版本触发滚动或唤醒阅读中的光标。
+    pub(in crate::app) fn sync_unchanged_markdown_caret(&mut self, previous: u64) {
+        let (Some(doc), Some(source)) = (self.editor.active(), self.live_caret_source()) else {
+            return;
+        };
+        let md = &mut self.preview.markdown;
+        let live = &mut md.session.live;
+        if live.is_virtual_tail(doc.id, previous) {
+            live.enter_virtual_tail(doc.id, doc.revision);
+        }
+        if let Some(sel) = &mut md.table_selection
+            && sel.matches(doc.id, previous)
+        {
+            sel.revision = doc.revision;
+        }
+        live.advance_followed(Some((doc.id, source, doc.revision)));
+    }
+
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
     pub(crate) fn follow_live_caret(&mut self, drawer_changed: bool) {
