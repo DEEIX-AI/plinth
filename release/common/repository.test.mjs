@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { root } from "./version.mjs";
 
@@ -72,4 +72,27 @@ printf '%s\\n' "$@" > "$HOME/args"
     assert.deepEqual(readFileSync(args, "utf8").trim().split("\n"), ["build", "--locked", "--release", "-p", "plinth"]);
   }
   assert.match(readFileSync(join(root, "scripts/build-web.sh"), "utf8"), /bash scripts\/build-release\.sh -p plinth-web/);
+});
+
+test("a CRLF checkout preserves executable scripts and Windows package inputs", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "plinth-eol-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "core.autocrlf=true", ...args], {
+    cwd, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" },
+    stdio: "pipe",
+  });
+  git("init", "-q");
+  const scripts = [
+    "release/windows/plinth", "release/linux/AppRun", "release/linux/file-manager/configure",
+    "scripts/build-release.sh", "scripts/affected-crates.py", "release/common/sync-r2.mjs", ".githooks/pre-push",
+  ];
+  const windows = ["release/windows/plinth.cmd", "release/windows/portable-data-readme.txt"];
+  for (const file of [".gitattributes", ...scripts, ...windows]) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), readFileSync(join(root, file)));
+  }
+  git("add", "-f", ".");
+  git("checkout-index", "--all", "--prefix=out/");
+  for (const file of scripts) assert.ok(!readFileSync(join(cwd, "out", file)).includes(13), file);
+  for (const file of windows) assert.deepEqual(readFileSync(join(cwd, "out", file)), readFileSync(join(root, file)), file);
 });

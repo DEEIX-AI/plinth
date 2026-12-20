@@ -1,5 +1,10 @@
-# Release scripts are sourced by Bash, including Git Bash on Windows.
+# Scripts run under Unix, WSL or Git Bash even when checked out on Windows.
 *.sh text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+release/linux/AppRun text eol=lf
+release/linux/file-manager/configure text eol=lf
+release/windows/plinth text eol=lf
 .githooks/* text eol=lf
 # Preserve the exact terminal recordings and Windows package inputs.
 crates/plinth-pty/tests/fixtures/*.out -text
