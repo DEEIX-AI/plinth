@@ -31,7 +31,7 @@ pub(crate) struct LinkRewriteFile {
 
 /// 将工作区内的 `path` 移入 `<root>/.trash/`（保留相对目录结构并在重名时追加 `-2` 等后缀）。
 ///
-/// 若 `path` 本身已处于 `.trash/` 内，则直接永久移除；若 `path` 不属于 `root` 下方则返回错误。
+/// 这里只允许可恢复的移动，永久删除由确认流程单独处理。
 pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::io::Result<()> {
     let rel = path.strip_prefix(root).map_err(|_| {
         std::io::Error::new(
@@ -39,8 +39,11 @@ pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::
             "path is outside workspace root",
         )
     })?;
-    if rel.starts_with(TRASH_DIR_NAME) {
-        return plinth_backend::fs::remove_all(path);
+    if rel.as_os_str().is_empty()
+        || rel.starts_with(TRASH_DIR_NAME)
+        || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
 
     let trash_root = root.join(TRASH_DIR_NAME);
@@ -357,6 +360,10 @@ mod tests {
             std::fs::read_to_string(dir.join(".trash/sub/note-2.md")).unwrap(),
             "second"
         );
+        // 再次移入回收站不能绕过永久删除的确认流程。
+        let trashed = dir.join(".trash/sub/note.md");
+        assert!(move_to_workspace_trash(&dir, &trashed).is_err());
+        assert_eq!(std::fs::read_to_string(trashed).unwrap(), "first");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

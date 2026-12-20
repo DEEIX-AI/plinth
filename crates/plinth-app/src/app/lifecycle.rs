@@ -195,6 +195,7 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,
+    pub(crate) preparing_delete: bool,
     pub(crate) deleting: bool,
     pub(crate) scanning_images: bool,
     pub(crate) paste_localize_rxs:

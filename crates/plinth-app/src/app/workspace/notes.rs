@@ -3,7 +3,7 @@
 use plinth_editor::{DirEntry, EntryKind, list_dir};
 use plinth_preview::markdown::{self, Align, Block, IMAGE_MARK, is_markdown};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use unicode_segmentation::UnicodeSegmentation;
 
 const PREVIEW_LINES: usize = 14;
@@ -40,6 +40,20 @@ pub(super) fn entries(folder: &Path) -> io::Result<Vec<DirEntry>> {
             && (entry.kind == EntryKind::Dir || is_markdown(&entry.path))
     });
     Ok(entries)
+}
+
+/// 反向链接与移动改写共用可见笔记名，是否读取正文由调用方决定。
+pub(super) fn visit_markdown_paths(root: &Path, mut visit: impl FnMut(PathBuf)) {
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in entries(&dir).unwrap_or_default() {
+            if entry.kind == EntryKind::Dir {
+                dirs.push(entry.path);
+            } else {
+                visit(entry.path);
+            }
+        }
+    }
 }
 
 pub(crate) fn preview_lines(text: &str) -> Vec<PreviewLine> {

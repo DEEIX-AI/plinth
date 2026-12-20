@@ -43,10 +43,16 @@ fn resource_switch_is_independent_and_reload_rechecks_the_entire_manifest() {
 
 #[test]
 fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin() {
+    use winit::keyboard::{Key, NamedKey};
+
     if !super::language_tests::isolated() {
         return;
     }
     let mut app = blank_app(false);
+    let root = sample_folder("localized-permanent-delete");
+    fs::write(root.join("draft.md"), "keep").unwrap();
+    app.open_path(&root);
+    let draft = app.editor.workspace.as_ref().unwrap().root.join("draft.md");
     app.set_experimental_extensions(true);
     for (index, tag) in ["ja-JP", "ko-KR", "de-DE", "fr-FR"].iter().enumerate() {
         let language = &super::languages::AVAILABLE[index];
@@ -71,10 +77,16 @@ fn offline_language_switch_uses_trusted_confirmations_and_restores_the_builtin()
     plinth_i18n::set_external_locale("fr-FR", &[("ui/main.ftl",
         "common-delete-button = Supprimer\ncommon-delete-confirm-item = Supprimer { $name } ?\ncommon-delete-confirm-detail = Suppression"
     )]).unwrap();
-    let (title, detail, action) = app.delete_prompt(&["draft.md".into()], true);
-    assert!(title.contains("Permanently delete") && title.contains("draft.md"));
-    assert!(detail.contains("can’t be undone"));
-    assert_eq!(action, "Delete Permanently");
+    assert_eq!(plinth_i18n::t!("common-delete-button"), "Supprimer");
+    app.config.confirm_delete = Some(false);
+    app.ask_delete_all(vec![draft.clone()], true);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.message.contains("Permanently delete") && alert.message.contains("draft.md"));
+    assert!(alert.detail.contains("can’t be undone"));
+    assert_eq!(alert.buttons[0].title, "Delete Permanently");
+    assert!(alert.suppression.is_none());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert_eq!(fs::read_to_string(draft).unwrap(), "keep");
     app.set_experimental_extensions(false);
     assert!(plinth_i18n::external_locale().is_none());
 }

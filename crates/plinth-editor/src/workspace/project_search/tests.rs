@@ -128,11 +128,12 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
 
     // 其他编码的文件按原编码写回，未修改的字节保持不变。
     let plain = query("foo");
-    let first = [at(0, 0..3)];
-    assert_eq!(
-        replace_in_file(&dir.join("gbk.txt"), &plain, "x", &first),
-        Ok(1)
-    );
+    let gbk = search(&dir, &plain)
+        .results
+        .into_iter()
+        .find(|file| file.path.ends_with("gbk.txt"))
+        .unwrap();
+    assert_eq!(replace_in_file(&gbk.path, &plain, "x", &gbk.matches), Ok(1));
     assert_eq!(fs::read(dir.join("gbk.txt")).unwrap(), b"x \xC4\xE3\n");
 
     // 无法解码的文件（UTF-8 中有非法字节）不修改，保持原样。
@@ -140,12 +141,17 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     damaged.splice(0..0, b"foo ".iter().copied());
     damaged.push(0xFF);
     write(&dir, "bad.txt", &damaged);
-    assert!(replace_in_file(&dir.join("bad.txt"), &plain, "x", &first).is_err());
+    let bad = search(&dir, &plain)
+        .results
+        .into_iter()
+        .find(|file| file.path.ends_with("bad.txt"))
+        .unwrap();
+    assert!(replace_in_file(&bad.path, &plain, "x", &bad.matches).is_err());
     assert_eq!(fs::read(dir.join("bad.txt")).unwrap(), damaged);
 
     // 已打开的文档：作为一次可撤销的修改，不写盘。
     let mut doc = Document::from_text(DocumentId(1), "foo foo\n");
-    let both = [at(0, 0..3), at(0, 4..7)];
+    let both = [at("foo foo", 0..3), at("foo foo", 4..7)];
     assert_eq!(replace_in_document(&mut doc, &plain, "x", &both), Ok(2));
     assert_eq!(doc.text().substring(0, doc.text().end_pos()), "x x\n");
     doc.execute(crate::Command::Undo, 10, 4);
@@ -154,13 +160,13 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 构造一处匹配（测试用）：只有位置，没有预览。
-fn at(line: usize, cols: Range<usize>) -> LineMatch {
+fn at(line: &str, cols: Range<usize>) -> LineMatch {
     LineMatch {
-        line,
+        line: 0,
+        highlight: cols.clone(),
+        multiline_digest: None,
         cols,
-        preview: String::new(),
-        highlight: 0..0,
+        preview: line.into(),
     }
 }
 
@@ -383,7 +389,7 @@ fn replace_preview_and_document_agree_on_literal_backslashes_and_groups() {
         assert_eq!(preview.apply("foo", 0..3), expected);
         let mut doc = Document::from_text(DocumentId(1), "foo");
         assert_eq!(
-            replace_in_document(&mut doc, &q, template, &[at(0, 0..3)]),
+            replace_in_document(&mut doc, &q, template, &[at("foo", 0..3)]),
             Ok(1)
         );
         assert_eq!(doc.text().rope().unwrap().to_string(), expected);
@@ -433,6 +439,94 @@ fn regexes_with_newlines_match_across_lines_in_every_file() {
     assert_eq!(fs::read(&file.path).unwrap(), b"x\r\nfn z() {\r\n}");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_preview_revalidates_regex_groups_before_writing() {
+    let dir = scratch("changed-preview");
+    let q = Query {
+        regex: true,
+        ..query("foo([0-9])")
+    };
+    write(&dir, "a.txt", b"foo1\nfoo2\n");
+    let file = &search(&dir, &q).results[0];
+    write(&dir, "a.txt", b"foo3\nfoo2\n");
+    assert_eq!(
+        replace_in_file(&file.path, &q, "bar$1", &file.matches),
+        Ok(0)
+    );
+    assert_eq!(fs::read(&file.path).unwrap(), b"foo3\nfoo2\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multiline_replace_rejects_same_length_changes_after_the_first_line() {
+    let dir = scratch("multiline-stale-preview");
+    let q = Query {
+        regex: true,
+        ..query(r"标题\n编号：([0-9]+)")
+    };
+    let path = dir.join("note.md");
+    let old = "标题\r\n编号：123\r\n标题\r\n编号：789\r\n";
+    let changed = old.replace("123", "456");
+    fs::write(&path, old).unwrap();
+    let result = search(&dir, &q);
+    let matches = &result.results[0].matches;
+    assert_eq!(matches.len(), 2);
+    fs::write(&path, &changed).unwrap();
+    assert_eq!(replace_in_file(&path, &q, "ID=$1", matches), Ok(0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(&path, old).unwrap();
+    assert_eq!(replace_in_file(&path, &q, "ID=$1", matches), Ok(2));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ID=123\r\nID=789\r\n");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn remote_multiline_matches_guard_open_documents_and_preserve_single_line_hits() {
+    use plinth_search::host::{Record, read_record, write_record};
+
+    let q = Query {
+        regex: true,
+        ..query(r"foo\n([0-9]+)|bar")
+    };
+    let matcher = Matcher::new(&q.text, q.options()).unwrap();
+    for newline in ["\n", "\r", "\r\n"] {
+        let old = format!("foo{newline}123{newline}bar");
+        let matches = search_lines(&matcher, &Rope::from_str(&old), 10);
+        assert_eq!(matches.len(), 2);
+        assert!(matches[0].multiline_digest.is_some());
+        assert!(matches[1].multiline_digest.is_none());
+        let record = Record::File {
+            path: b"file.md".to_vec(),
+            matches,
+            lossy: false,
+        };
+        let mut stream = Vec::new();
+        write_record(&mut stream, &record).unwrap();
+        let decoded = read_record(&mut stream.as_slice()).unwrap().unwrap();
+        assert_eq!(record, decoded);
+        let Record::File { mut matches, .. } = decoded else {
+            unreachable!()
+        };
+        let changed = old.replace("123", "456");
+        let mut doc = Document::from_text(DocumentId(1), &changed);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(0));
+        assert_eq!(doc.text().rope().unwrap().to_string(), changed);
+
+        let mut doc = Document::from_text(DocumentId(2), &old);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(2));
+        assert_eq!(
+            doc.text().rope().unwrap().to_string(),
+            format!("x{newline}x")
+        );
+
+        // 旧版远端没有跨行摘要，仍能显示和替换独立的单行匹配。
+        matches[0].multiline_digest = None;
+        let mut doc = Document::from_text(DocumentId(3), &old);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(0));
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches[1..]), Ok(1));
+    }
 }
 
 #[cfg(unix)]

@@ -251,6 +251,7 @@ mod tests {
             cols: 0..5,
             preview: "hello world".into(),
             highlight: 0..5,
+            multiline_digest: None,
         }];
 
         let layout = plinth_config::WorkspaceLayout::new(&ws);

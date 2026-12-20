@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use plinth_editor::EntryKind;
 use plinth_preview::links::{WikiNames, WikiResult, local_target, normalize_path};
 use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract, wiki_target};
 
@@ -87,16 +86,7 @@ fn scan(root: &Path, notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, start: &
     if !start.starts_with(root) {
         return;
     }
-    let mut dirs = vec![start.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in notes::entries(&dir).unwrap_or_default() {
-            if entry.kind == EntryKind::Dir {
-                dirs.push(entry.path);
-            } else {
-                read_note(notes, entry.path);
-            }
-        }
-    }
+    notes::visit_markdown_paths(start, |path| read_note(notes, path));
 }
 
 fn read_note(notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, path: PathBuf) {

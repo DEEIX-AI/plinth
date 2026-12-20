@@ -150,6 +150,39 @@ fn wiki_relocation_counts_preview_only_names_without_rewriting_those_files() {
 }
 
 #[test]
+fn wiki_relocation_counts_excluded_directory_names_without_editing_their_notes() {
+    for excluded in ["target", "node_modules"] {
+        let root = sample_folder(&format!("wiki-excluded-{excluded}"));
+        let nested = root.join("project").join(excluded);
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(root.join("A")).unwrap();
+        let source = root.join("A/Index.md");
+        let from = root.join("A/Draft.md");
+        let to = root.join("A/Plan.md");
+        let other = nested.join("Plan.md");
+        fs::write(&from, "# Draft").unwrap();
+        fs::write(&other, "[[Draft]]").unwrap();
+        fs::write(&source, "![[Draft]] [[Draft]]").unwrap();
+        plan_links(&root, &from, &to, false, |path| {
+            assert!(!path.starts_with(&nested), "不应读取 {}", path.display());
+            disk_note(path)
+        });
+        let index = move_and_reindex(&root, &from, &to);
+        assert_eq!(fs::read_to_string(&other).unwrap(), "[[Draft]]");
+        assert!(matches!(
+            index.resolve_embed(&root, &source, "Plan"),
+            WikiResult::Ambiguous(_)
+        ));
+        assert_eq!(fs::read_to_string(&source).unwrap(), "![[A/Plan]] [[Plan]]");
+        assert_eq!(
+            index.resolve_embed(&root, &source, "A/Plan"),
+            WikiResult::Found(&to)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn wiki_relocation_distinguishes_attachments_from_notes_with_dotted_names() {
     let root = sample_folder("wiki-attachment");
     let source = root.join("Index.md");

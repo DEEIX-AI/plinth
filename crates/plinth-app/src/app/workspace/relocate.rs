@@ -139,7 +139,9 @@ pub(crate) fn plan_links(
     mut read: impl FnMut(&Path) -> Option<LoadedNote>,
 ) -> Vec<LinkRewriteFile> {
     let moving_markdown = !dir_move && is_markdown(to);
-    let paths = collect_markdown_notes(root);
+    let mut paths = Vec::new();
+    notes::visit_markdown_paths(root, |path| paths.push(path));
+    paths.sort();
     let mut relocation = Relocation::new(root, from, to, moving_markdown);
     for path in &paths {
         relocation.add_note(path);
@@ -147,7 +149,7 @@ pub(crate) fn plan_links(
     let mut edits = Vec::new();
     // 所有预览可见的笔记名参与消歧。正文扫描和写回仍限于工作区约定的两种后缀。
     for path in paths {
-        if !is_rewrite_source(&path) {
+        if !is_rewrite_source(root, &path) {
             continue;
         }
         let Some(note) = read(&path) else { continue };
@@ -184,31 +186,17 @@ fn relative_pair(
     Some((strip(from, from_canon)?, strip(to, to_canon)?))
 }
 
-fn collect_markdown_notes(root: &Path) -> Vec<PathBuf> {
-    let mut notes = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = plinth_backend::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.name.to_str().unwrap_or_default();
-            if name.starts_with('.') || matches!(name, "node_modules" | "target") {
-                continue;
-            }
-            let path = entry.path();
-            if entry.kind == plinth_backend::fs::Kind::Dir {
-                stack.push(path);
-            } else if entry.kind == plinth_backend::fs::Kind::File && is_markdown(&path) {
-                notes.push(path);
-            }
-        }
+fn is_rewrite_source(root: &Path, path: &Path) -> bool {
+    // 依赖和构建目录中的同名笔记参与消歧，但不读取或改写它们的正文。
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    if relative
+        .iter()
+        .any(|part| part == "node_modules" || part == "target")
+    {
+        return false;
     }
-    notes.sort();
-    notes
-}
-
-fn is_rewrite_source(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))

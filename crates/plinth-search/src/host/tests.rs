@@ -49,6 +49,7 @@ fn malformed_data_is_rejected() {
                 cols: 0..1,
                 preview: "é=1;".into(),
                 highlight,
+                multiline_digest: None,
             }],
             lossy: false,
         };

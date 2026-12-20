@@ -20,18 +20,19 @@ use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
 mod anchors;
+mod delete;
 mod labels;
 mod menus;
 mod popup;
 mod present;
 mod run;
 
+pub(crate) use delete::{DeletePlan, TrashOutcome};
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
     PopupRow, WorkspaceMenuIcon, folder_rows,
 };
-pub(crate) use run::TrashOutcome;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
 

@@ -4,6 +4,7 @@ use std::ops::{ControlFlow, Range};
 
 use memchr::{memchr_iter, memchr2_iter};
 use plinth_core::Lines;
+use sha2::{Digest, Sha256};
 
 use crate::matcher::{Matcher, count_chars, joined};
 
@@ -23,6 +24,33 @@ pub struct LineMatch {
     pub preview: String,
     /// 匹配在 `preview` 中的字节范围（UTF-8 字节偏移）。
     pub highlight: Range<usize>,
+    /// 跨行时预览只显示首行，另存完整匹配的摘要供替换前复核。普通匹配不分配。
+    pub multiline_digest: Option<Box<[u8; 32]>>,
+}
+
+impl LineMatch {
+    /// 按搜索时的换行规则核对跨行匹配。旧版远端没有提供摘要时无法确认。
+    pub fn matches_multiline(&self, current: &str) -> bool {
+        self.multiline_digest
+            .as_deref()
+            .is_some_and(|expected| *expected == multiline_digest(current))
+    }
+}
+
+fn multiline_digest(text: &str) -> [u8; 32] {
+    // 搜索用按 LF 拼接的文本，替换前读到的原文还可能包含 CRLF 或 CR。
+    if !text.as_bytes().contains(&b'\r') {
+        return Sha256::digest(text.as_bytes()).into();
+    }
+    let mut hash = Sha256::new();
+    let _ = for_each_line(text, 0, true, |index, line| {
+        if index > 0 {
+            hash.update(b"\n");
+        }
+        hash.update(line.as_bytes());
+        ControlFlow::Continue(())
+    });
+    hash.finalize().into()
 }
 
 /// 搜索内存中的文本（已打开且有未保存修改的文档），最多收 `limit` 处。
@@ -67,6 +95,8 @@ pub(crate) fn joined_matches(
             cols: m.range.0 - start..m.range.1 - start,
             preview,
             highlight,
+            multiline_digest: (m.bytes.1 > line_end)
+                .then(|| Box::new(multiline_digest(&text[m.bytes.0..m.bytes.1]))),
         });
         if out.len() >= limit {
             ControlFlow::Break(())
@@ -124,6 +154,7 @@ pub(crate) fn collect(
             cols: start..col,
             preview,
             highlight,
+            multiline_digest: None,
         });
 
         if out.len() >= limit {
@@ -136,13 +167,13 @@ pub(crate) fn collect(
 
 /// 返回匹配所在的预览文本，以及匹配在预览中的字节范围。
 ///
-/// `start`、`end` 是匹配在 `line` 中的字节范围。预览去掉行首空白；匹配之前超过
-/// [`PREVIEW_BEFORE`] 个字符时截去前面的部分并以「…」代替；总长有上限（[`PREVIEW_CHARS`]）。
+/// `start`、`end` 是匹配在 `line` 中的字节范围。预览去掉行首空白，用「…」标记
+/// 匹配前被截去的文字。为显示完整匹配，预览可以延长，但过长的匹配也会被截断。
 ///
 /// # Panics
 ///
 /// `start` 或 `end` 不在 `line` 的字符边界上时 panic。
-fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
+pub fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
     let indent = line.len() - line.trim_start().len();
     let start = start.max(indent);
     let end = end.max(start);
