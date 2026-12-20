@@ -20,7 +20,7 @@ use crate::view::{center, draw_toolbar_button, ui_baseline};
 use plinth_render::{FontKind, Frame, Rect};
 
 /// 预览开始绘制前保证纸面有底色，返回是否需要实际填充。
-/// 分栏由 draw_split 铺底，完整预览复用窗口的最后一层不透明纸面。
+/// 分栏由 `draw_split` 铺底，完整预览复用窗口的最后一层不透明纸面。
 pub(crate) fn background(app: &App, frame: &mut Frame<'_>, area: Rect) -> bool {
     let color = app.palette.editor_bg;
     if color.a == 1.0 {
