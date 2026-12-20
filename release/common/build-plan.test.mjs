@@ -281,3 +281,44 @@ test("publication follows the source distribution policy and required PR checks 
   assert.equal(flows.ci.jobs.commits.name, "Commit messages");
   assert.match(flows.ci.jobs.commits.steps.at(-1).run, /scripts\/check-commits.sh/);
 });
+
+test("main advances only after verification of the latest stable on dev", { skip: process.platform === "win32" }, t => {
+  const jobs = workflows(t);
+  if (!jobs) return;
+  const sync = jobs.release.promote;
+  assert.deepEqual(sync.needs, ["prepare", "publish", "verify"]);
+  assert.match(sync.if, /create-tag == 'true' && !inputs.draft/);
+  assert.match(sync.if, /!contains\(needs.prepare.outputs.release-tag, '-'\)/);
+  assert.match(sync.if, /startsWith\(github.ref, 'refs\/heads\/release\/'\)/);
+  assert.deepEqual(sync.permissions, { contents: "write", statuses: "write" });
+  assert.equal(sync.steps.length, 1);
+  const step = sync.steps[0];
+  assert.equal(step.env.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
+  assert.equal(step.env.TAG, "${{ needs.prepare.outputs.release-tag }}");
+  const run = overrides => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", `
+    gh() {
+      case "$2" in
+        */releases/latest) echo "$LATEST" ;;
+        */commits/v0.1.0) echo "$TAG_SHA" ;;
+        */compare/*...dev) echo "$BASE" ;;
+        */statuses/*) echo "$*"; [[ "$REPORT" == ok ]] ;;
+        */git/refs/heads/main) echo "$*"; [[ "$FF" == ok ]] ;;
+        *) exit 2 ;;
+      esac
+    }
+    ${step.run}`], {
+    env: { PATH: "/usr/bin:/bin", GITHUB_REPOSITORY: "example/test", GITHUB_SHA: "abc", TAG: "v0.1.0",
+      LATEST: "v0.1.0", TAG_SHA: "abc", BASE: "abc", REPORT: "ok", FF: "ok", ...overrides },
+    encoding: "utf8",
+  });
+  for (const conflict of [{ LATEST: "v0.2.0" }, { TAG_SHA: "def" }, { BASE: "def" }, { REPORT: "failed" }]) {
+    const blocked = run(conflict);
+    assert.notEqual(blocked.status, 0);
+    assert.doesNotMatch(blocked.stdout, /git\/refs/);
+  }
+  assert.notEqual(run({ FF: "rejected" }).status, 0);
+  const synced = run({});
+  assert.equal(synced.status, 0, synced.stderr);
+  assert.match(synced.stdout, /statuses\/abc .*context=release\/published.*\n.*statuses\/abc .*context=release\/verified/);
+  assert.match(synced.stdout, /git\/refs\/heads\/main -X PATCH -f sha=abc -F force=false/);
+});
