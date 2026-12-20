@@ -35,10 +35,14 @@ fn recent_file_path_line_opens_the_same_entry_as_its_title() {
     shoot(&mut app, "recent-workspace");
     let parts = picker_parts(&app, app.picker_rect());
     let picker = &app.overlays.picker;
-    let index = picker
-        .hits
-        .iter()
-        .position(|&i| picker.index.absolute(i).as_ref() == Some(&tea))
+    let index = (0..picker.hits.len())
+        .position(|row| {
+            picker
+                .quick_file(row)
+                .and_then(|i| picker.index.absolute(i))
+                .as_ref()
+                == Some(&tea)
+        })
         .unwrap();
     let row = parts.row(index, 0.0);
     assert!(row.h >= 34.0);

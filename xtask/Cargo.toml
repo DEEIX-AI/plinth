@@ -13,6 +13,7 @@ tempfile.workspace = true
 plinth-ext.workspace = true
 plinth-editor.workspace = true
 plinth-plugin.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 ed25519-dalek.workspace = true
 plinth-update.workspace = true

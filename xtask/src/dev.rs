@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::root;
+use metadata::members;
+
+mod metadata;
 
 /// workspace 里的一个 crate：包名、所在目录（相对根目录）、依赖的 workspace 内的包。
 struct Member {
@@ -17,8 +20,8 @@ struct Member {
     name: String,
     /// 所在目录（相对 workspace 根目录）。
     dir: PathBuf,
-    /// 依赖的 workspace 内包名。
-    deps: Vec<String>,
+    /// 工作区内直接依赖的真实包名，同一包在多个目标或依赖表出现时只记一次。
+    deps: BTreeSet<String>,
 }
 
 /// 各 crate 允许依赖的 workspace 内的包；未列出的 crate 不允许依赖任何内部包。
@@ -223,45 +226,6 @@ fn layer_violations(members: &[Member]) -> Vec<String> {
         }
     }
     violations
-}
-
-/// 读出 workspace 的成员：`crates/` 下的每个目录和 `xtask`。
-///
-/// 依赖取每行第一个以 `plinth-` 开头、且不同于包自身的标识符；写成 `名字.workspace = true` 或
-/// `名字 = …` 都能识别。
-///
-/// # Errors
-///
-/// 读不到 `crates/` 或某个 `Cargo.toml`、包里没有包名时返回原因。
-fn members(root: &Path) -> Result<Vec<Member>, String> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("crates"))
-        .map_err(|e| format!("无法读取 crates/：{e}"))?
-        .flatten()
-        .map(|e| PathBuf::from("crates").join(e.file_name()))
-        .filter(|d| root.join(d).join("Cargo.toml").is_file())
-        .collect();
-    dirs.push(PathBuf::from("xtask"));
-    dirs.sort();
-
-    let mut members = Vec::new();
-    for dir in dirs {
-        let manifest = std::fs::read_to_string(root.join(&dir).join("Cargo.toml"))
-            .map_err(|e| format!("无法读取 {}/Cargo.toml：{e}", dir.display()))?;
-        let name = manifest
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("name = "))
-            .map(|n| n.trim_matches('"').to_owned())
-            .ok_or_else(|| format!("{}/Cargo.toml 里没有包名", dir.display()))?;
-        let deps = manifest
-            .lines()
-            .filter_map(|l| {
-                let key = l.split(['=', '.', ' ']).next()?.trim();
-                (key.starts_with("plinth-") && key != name).then(|| key.to_owned())
-            })
-            .collect();
-        members.push(Member { name, dir, deps });
-    }
-    Ok(members)
 }
 
 /// 返回和 `HEAD` 相比改动过的文件（相对根目录），包括还没跟踪的新文件。

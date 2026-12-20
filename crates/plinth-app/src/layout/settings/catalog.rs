@@ -684,10 +684,30 @@ impl Setting {
         }
     }
 
+    /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
+    pub(crate) fn search_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::LineHeight => &["行距", "line spacing", "line height"],
+            Self::BodyFont => &["正文字体", "body font"],
+            Self::MarkdownFontSize => &["字体大小", "font size"],
+            Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
+            Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
+            Self::WordWrap => &["自动换行", "word wrap"],
+            Self::Theme => &["主题", "背景颜色", "theme"],
+            Self::KeySearch => &["快捷键", "keyboard shortcuts"],
+            _ => &[],
+        }
+    }
+
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
         has(self.label())
+            || self
+                .search_aliases()
+                .iter()
+                .any(|alias| alias.contains(query))
             || self.description().is_some_and(has)
             || (matches!(self, Self::ThemePalette { .. }) && has(t!("settings-palette")))
     }

@@ -331,6 +331,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             self.relayout();
+            // 快速搜索可在设置窗口创建前指定选项。用实际字体和窗口高度重新定位后再绘制首帧。
+            if settings && self.settings.keyboard {
+                self.settings_scroll_setting_into_view(self.settings.selected);
+            }
             self.ensure_caret_visible();
 
             // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
