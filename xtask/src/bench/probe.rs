@@ -9,6 +9,8 @@ use super::{epoch_ms, field, parse_footprint};
 pub(super) struct Probe {
     home: PathBuf,
     exe: PathBuf,
+    #[cfg(target_os = "macos")]
+    pub(super) conditions: super::conditions::Conditions,
 }
 
 impl Drop for Probe {
@@ -19,13 +21,20 @@ impl Drop for Probe {
 
 impl Probe {
     pub(super) fn new(exe: PathBuf) -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        let conditions = super::conditions::Conditions::current()?;
         let home = std::env::temp_dir().join(format!(
             "plinth-bench-{}-{}",
             std::process::id(),
             epoch_ms() as u64
         ));
         std::fs::create_dir(&home).map_err(|e| e.to_string())?;
-        Ok(Self { home, exe })
+        Ok(Self {
+            home,
+            exe,
+            #[cfg(target_os = "macos")]
+            conditions,
+        })
     }
 
     pub(super) fn notes(&self, count: usize) -> std::io::Result<PathBuf> {
@@ -53,10 +62,27 @@ impl Probe {
 
     fn command(&self, file: Option<&Path>, mode: &str) -> Command {
         let mut cmd = Command::new(&self.exe);
+        // 覆盖 HOME 仍会继承宿主的便携目录、配置与绘制诊断开关。
+        for name in [
+            "PLINTH_CONFIG_PATH",
+            "PLINTH_CONFIG_DIR",
+            "PLINTH_STATE_DIR",
+            "PLINTH_CACHE_DIR",
+            "PLINTH_RUNTIME_DIR",
+            "PLINTH_LOCK_DIR",
+            "PLINTH_LOGS_DIR",
+            "PLINTH_THEME",
+            "PLINTH_FONT",
+            "PLINTH_FULL_REDRAW",
+            "PLINTH_FRAME_LOG",
+            "PLINTH_BENCH_HUD",
+            "PLINTH_PTY",
+        ] {
+            cmd.env_remove(name);
+        }
         cmd.args(file)
+            .env("PLINTH_DATA_ROOT", self.home.join("data"))
             .env("PLINTH_BENCH", mode)
-            .env_remove("PLINTH_BENCH_HUD")
-            .env_remove("PLINTH_PTY")
             .env("HOME", &self.home)
             .env("CFFIXED_USER_HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
@@ -71,6 +97,8 @@ impl Probe {
     }
 
     pub(super) fn run(&self, file: Option<&Path>, mode: &str) -> Result<(f64, String), String> {
+        #[cfg(target_os = "macos")]
+        self.conditions.settle()?;
         let mut cmd = self.command(file, mode);
         let start = Instant::now();
         let epoch = epoch_ms();
@@ -86,11 +114,15 @@ impl Probe {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        let wall = epoch_ms() - epoch;
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
         if !output.status.success() {
             return Err(format!("{mode} {file:?} 异常退出 {}", output.status));
         }
-        Ok((epoch, String::from_utf8_lossy(&output.stdout).into_owned()))
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        validate_timing(epoch, elapsed, wall, &text).map_err(|e| format!("{mode} {file:?} {e}"))?;
+        Ok((epoch, text))
     }
 
     pub(super) fn timed(
@@ -102,6 +134,18 @@ impl Probe {
         let (start, output) = self.run(file, mode)?;
         let value =
             field(&output, metric).ok_or_else(|| format!("{mode} {file:?} 缺少 {metric}"))?;
+        if mode == "startup"
+            && let Some(parts) = startup_phases(start, &output)?
+        {
+            println!("  启动分段 ms {parts:.3?}");
+        }
+        if metric == "progress_ms" {
+            let frames = field(&output, "progress_frames")
+                .filter(|n| n.fract() == 0.0 && *n >= 2.0)
+                .ok_or("首搜缺少结果呈现帧")?;
+            let cpu = field(&output, "progress_cpu_ms").ok_or("缺少首搜 CPU 时间")?;
+            println!("  首搜 {value:.1}ms {frames} 帧 CPU {cpu:.1}ms");
+        }
         let elapsed = if metric.ends_with("_epoch_ms") {
             value - start
         } else {
@@ -114,6 +158,8 @@ impl Probe {
     }
 
     pub(super) fn memory(&self, file: &Path, mode: &str) -> Result<(f64, f64), String> {
+        #[cfg(target_os = "macos")]
+        self.conditions.settle()?;
         let mut child = self
             .command(Some(file), mode)
             .stdout(Stdio::null())
@@ -127,12 +173,118 @@ impl Probe {
         let _ = child.wait();
         let footprint = footprint.map_err(|e| e.to_string())?;
         let rss = rss.map_err(|e| e.to_string())?;
+        if !footprint.status.success() || !rss.status.success() {
+            return Err(format!("{mode} 内存采样失败"));
+        }
         let mb = parse_footprint(&String::from_utf8_lossy(&footprint.stdout))
             .ok_or("无法解析 footprint 输出")?;
         let kb: f64 = String::from_utf8_lossy(&rss.stdout)
             .trim()
             .parse()
             .map_err(|_| "无法解析 ps 输出")?;
+        if !kb.is_finite() || kb <= 0.0 {
+            return Err("无效的 RSS".into());
+        }
         Ok((mb, kb / 1024.0))
+    }
+}
+
+// 已归档的旧程序没有分段时间。新程序一旦报告分段就必须完整、有序。
+fn startup_phases(start: f64, output: &str) -> Result<Option<[f64; 7]>, &'static str> {
+    let keys = [
+        "main_entry_epoch_ms",
+        "event_loop_start_epoch_ms",
+        "event_loop_ready_epoch_ms",
+        "window_start_epoch_ms",
+        "window_ready_epoch_ms",
+        "hidden_draw_epoch_ms",
+        "first_present_epoch_ms",
+    ];
+    if !keys[1..6].iter().any(|key| output.contains(key)) {
+        return Ok(None);
+    }
+    let mut parts = [0.0; 7];
+    let mut prev = start;
+    for (part, key) in parts.iter_mut().zip(keys) {
+        let at = field(output, key)
+            .filter(|v| *v >= prev)
+            .ok_or("启动分段缺失或顺序错误")?;
+        *part = at - prev;
+        prev = at;
+    }
+    Ok(Some(parts))
+}
+
+// 子进程上报绝对时间戳，父进程用单调时钟交叉检查，避免时钟跳变使启动虚快或虚慢。
+fn validate_timing(start: f64, elapsed: f64, wall: f64, output: &str) -> Result<(), &'static str> {
+    if (wall - elapsed).abs() > 5.0 {
+        return Err("采样期间系统时钟跳变");
+    }
+    let entry = field(output, "main_entry_epoch_ms").ok_or("缺少进程入口时间")?;
+    let shown = field(output, "first_present_epoch_ms").ok_or("缺少首帧时间")?;
+    if entry < start || shown < entry || shown > start + wall {
+        return Err("进程入口或首帧时间超出采样区间");
+    }
+    if let Some(edit) = field(output, "edit_present_epoch_ms")
+        && !(shown..=start + wall).contains(&edit)
+    {
+        return Err("编辑呈现时间超出采样区间");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_stages_include_process_launch_and_the_visible_frame() {
+        let legacy = "PLINTH main_entry_epoch_ms=110 first_present_epoch_ms=170";
+        assert_eq!(startup_phases(100.0, legacy).unwrap(), None);
+        let record = format!(
+            "{legacy} event_loop_start_epoch_ms=120 event_loop_ready_epoch_ms=130 window_start_epoch_ms=140 window_ready_epoch_ms=150 hidden_draw_epoch_ms=160"
+        );
+        assert_eq!(startup_phases(100.0, &record).unwrap(), Some([10.0; 7]));
+        assert!(startup_phases(100.0, &record.replace("150", "130")).is_err());
+        assert!(startup_phases(100.0, &record.replace("window_start_epoch_ms=140", "")).is_err());
+    }
+
+    #[test]
+    fn clock_jump_and_out_of_order_frames_invalidate_the_sample() {
+        let output = "PLINTH main_entry_epoch_ms=110 first_present_epoch_ms=125";
+        assert!(validate_timing(100.0, 30.0, 30.0, output).is_ok());
+        assert!(validate_timing(100.0, 30.0, 80.0, output).is_err());
+        assert!(validate_timing(100.0, 20.0, 20.0, output).is_err());
+        assert!(validate_timing(120.0, 30.0, 30.0, output).is_err());
+        assert!(
+            validate_timing(
+                100.0,
+                30.0,
+                30.0,
+                &format!("{output} edit_present_epoch_ms=120")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn child_uses_a_private_data_root_even_with_parent_overrides() {
+        let probe = Probe::new("plinth".into()).unwrap();
+        let cmd = probe.command(None, "startup");
+        let vars: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        let key = std::ffi::OsStr::new("PLINTH_DATA_ROOT");
+        assert_eq!(
+            vars.get(key).copied().flatten(),
+            Some(probe.home.join("data").as_os_str())
+        );
+        for key in [
+            "PLINTH_CONFIG_DIR",
+            "PLINTH_FULL_REDRAW",
+            "PLINTH_FRAME_LOG",
+            "PLINTH_THEME",
+            "PLINTH_LOCK_DIR",
+        ] {
+            assert_eq!(vars.get(std::ffi::OsStr::new(key)), Some(&None), "{key}");
+        }
     }
 }

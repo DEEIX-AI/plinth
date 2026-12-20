@@ -186,3 +186,31 @@ fn invalid_samples_cannot_pass_as_fast_frames() {
         assert!(FrameStats::parse(&format!("p50_ms=1 p95_ms={value}")).is_err());
     }
 }
+
+#[test]
+fn frames_require_a_complete_consistent_sample() {
+    for line in [
+        "PLINTH p50_ms=1 p95_ms=2",
+        "PLINTH scroll_frames=299 p50_ms=1 p95_ms=2",
+        "PLINTH scroll_frames=300 p50_ms=3 p95_ms=2",
+        "PLINTH scroll_frames=300 p50_ms=1 p95_ms=2 p95_ms=3",
+    ] {
+        assert!(FrameStats::parse(line).is_err(), "{line}");
+    }
+}
+
+#[test]
+fn footprint_rejects_invalid_numbers() {
+    for value in ["NaN", "-1", "inf", "0", "1e308 GB"] {
+        assert!(parse_footprint(&format!("Footprint: {value} MB")).is_none());
+    }
+}
+
+#[test]
+fn concurrent_benchmarks_cannot_share_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = lock_bench(dir.path()).unwrap();
+    assert!(lock_bench(dir.path()).is_err());
+    drop(guard);
+    assert!(lock_bench(dir.path()).is_ok());
+}

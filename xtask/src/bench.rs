@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::samples::{samples, samples_dir};
 use crate::{build_release, root};
 
+#[cfg(target_os = "macos")]
+mod conditions;
 mod history;
 mod probe;
 use history::{
@@ -55,8 +57,14 @@ struct FrameStats {
 impl FrameStats {
     /// 从 `plinth` 的标准输出解析帧耗时与分阶段 p95 字段。
     fn parse(output: &str) -> Result<Self, String> {
+        if field(output, "scroll_frames") != Some(300.0) {
+            return Err("未采满 300 帧".into());
+        }
         let p50 = field(output, "p50_ms").ok_or("plinth 没有输出滚动耗时")?;
         let p95 = field(output, "p95_ms").ok_or("plinth 没有输出滚动耗时")?;
+        if p95 < p50 {
+            return Err("帧耗时 P95 低于中位数".into());
+        }
         Ok(Self {
             p50,
             p95,
@@ -129,14 +137,29 @@ fn stress_record(record: &BenchRecord) -> BenchRecord {
 
 /// 用一次预热排除首次加载影响。每次启动都从创建进程前计时。
 fn median(runs: usize, mut measure: impl FnMut() -> Result<f64, String>) -> Result<f64, String> {
-    measure()?;
+    let warmup = measure()?;
     let mut times = Vec::with_capacity(runs);
     for _ in 0..runs {
         std::thread::sleep(Duration::from_millis(200));
         times.push(measure()?);
     }
+    println!("  预热 {warmup:.3}ms，按采样顺序 {times:.3?}ms");
     times.sort_by(f64::total_cmp);
     Ok(times[(runs - 1) / 2].midpoint(times[runs / 2]))
+}
+
+fn lock_bench(dir: &std::path::Path) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("bench.lock"))
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|e| format!("无法独占基准目录，请检查其他测量任务 {e}"))?;
+    Ok(file)
 }
 
 /// 按写作体验分层执行基准，主记录保留全部指标，另存 P2 压力档案。
@@ -146,6 +169,7 @@ fn median(runs: usize, mut measure: impl FnMut() -> Result<f64, String>) -> Resu
 /// 构建、采样或历史文件读写失败时返回错误，任何层级的崩溃、缺失或超时都不冒充通过。
 pub fn bench(options: BenchOptions) -> Result<bool, String> {
     use Policy::{Core, Heavy, Stress};
+    let _lock = lock_bench(&root().join("target"))?;
     let baseline = read_latest(
         options
             .compare_path
@@ -207,6 +231,9 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         metrics.push(m);
     };
 
+    println!(
+        "启动分段依次为进程入口、配置与打开、事件循环、启动通知与应用状态、创建窗口、预绘、显示后呈现"
+    );
     for (key, file, policy) in [
         ("startup_blank_ms", None, Core(200.0)),
         ("startup_article_ms", Some(&article), Core(200.0)),
@@ -287,7 +314,9 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         println!("  p50={:.2}ms", stats.p50);
         stats.print_phases();
         if mode == "live-ime" {
-            let slow = field(&text, "ime_over_120hz_frames").ok_or("缺少中文输入慢帧数")?;
+            let slow = field(&text, "ime_over_120hz_frames")
+                .filter(|frames| frames.fract() == 0.0 && *frames <= 300.0)
+                .ok_or("中文输入慢帧数缺失或越界")?;
             add(Core(15.0), "ime_article_over_120hz", slow, "frames");
         }
     }
@@ -366,6 +395,8 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         println!("未测物理内存，footprint 仅在 macOS 上可用");
     }
 
+    #[cfg(target_os = "macos")]
+    probe.conditions.check_power()?;
     let mut record = BenchRecord {
         commit,
         timestamp_s: (epoch_ms() / 1000.0) as u64,
@@ -434,13 +465,11 @@ fn epoch_ms() -> f64 {
 
 /// 返回从 plinth 的输出里取到的 `PLINTH <key>=<value>` 中的数值。
 fn field(output: &str, key: &str) -> Option<f64> {
-    output.split_whitespace().find_map(|w| {
-        w.strip_prefix(key)?
-            .strip_prefix('=')?
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite() && *v >= 0.0)
-    })
+    let mut values = output
+        .split_whitespace()
+        .filter_map(|word| word.strip_prefix(key)?.strip_prefix('='));
+    let value = values.next()?.parse::<f64>().ok()?;
+    (values.next().is_none() && value.is_finite() && value >= 0.0).then_some(value)
 }
 
 /// 解析 `footprint` 的一行输出，把内存量换算为 MB。
@@ -450,12 +479,13 @@ fn parse_footprint(output: &str) -> Option<f64> {
     let rest = output.split("Footprint:").nth(1)?.trim_start();
     let mut parts = rest.split_whitespace();
     let value: f64 = parts.next()?.parse().ok()?;
-    match parts.next()? {
-        "KB" => Some(value / 1024.0),
-        "MB" => Some(value),
-        "GB" => Some(value * 1024.0),
-        _ => None,
-    }
+    let mb = match parts.next()? {
+        "KB" => value / 1024.0,
+        "MB" => value,
+        "GB" => value * 1024.0,
+        _ => return None,
+    };
+    (mb.is_finite() && mb > 0.0).then_some(mb)
 }
 
 #[cfg(test)]
