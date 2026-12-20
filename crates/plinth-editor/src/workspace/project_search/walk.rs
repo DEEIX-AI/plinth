@@ -26,6 +26,7 @@ impl ProjectSearch {
             remote: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             truncated: Arc::new(AtomicBool::new(false)),
+            incomplete: Arc::default(),
             receiver,
             refresh,
         };
@@ -48,6 +49,7 @@ impl ProjectSearch {
             dirty,
             cancel: Arc::clone(&job.cancel),
             truncated: Arc::clone(&job.truncated),
+            incomplete: Arc::clone(&job.incomplete),
             count: Arc::new(AtomicUsize::new(0)),
             wake: Arc::clone(wake),
             last_wake: Arc::new(Mutex::new(None)),
@@ -120,6 +122,7 @@ pub(super) struct Walk {
     dirty: Arc<HashMap<PathBuf, Rope>>,
     cancel: Arc<AtomicBool>,
     truncated: Arc<AtomicBool>,
+    incomplete: Arc<AtomicBool>,
     /// 已记录的匹配数，由多个线程共用。
     count: Arc<AtomicUsize>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -155,11 +158,16 @@ impl Walk {
 
         #[cfg(target_arch = "wasm32")]
         let paths: Vec<PathBuf> = {
-            fn collect_vfs(dir: &Path, out: &mut Vec<PathBuf>) {
+            fn collect_vfs(dir: &Path, out: &mut Vec<PathBuf>, incomplete: &AtomicBool) {
                 let Ok(entries) = plinth_backend::fs::read_dir(dir) else {
+                    incomplete.store(true, Relaxed);
                     return;
                 };
-                for entry in entries.flatten() {
+                for entry in entries {
+                    let Ok(entry) = entry else {
+                        incomplete.store(true, Relaxed);
+                        continue;
+                    };
                     let Some(name) = entry.name.to_str() else {
                         continue;
                     };
@@ -170,7 +178,7 @@ impl Walk {
                     if entry.kind.is_file() {
                         out.push(path);
                     } else if entry.kind.is_dir() {
-                        collect_vfs(&path, out);
+                        collect_vfs(&path, out, incomplete);
                     }
                 }
             }
@@ -180,7 +188,7 @@ impl Walk {
                     for dir in
                         std::iter::once(&self.root).chain(self.extra.iter().map(|(_, dir)| dir))
                     {
-                        collect_vfs(dir, &mut out);
+                        collect_vfs(dir, &mut out, &self.incomplete);
                     }
                 }
                 Source::Files(files) => out.extend(files.iter().cloned()),
@@ -188,12 +196,19 @@ impl Walk {
                     for root in std::iter::once(&self.root).chain(self.extra.iter().map(|(_, d)| d))
                     {
                         for folder in dependency_folders(root) {
-                            collect_vfs(&folder, &mut out);
+                            collect_vfs(&folder, &mut out, &self.incomplete);
                         }
                     }
                 }
             }
             out
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let checked = |entry: Result<ignore::DirEntry, ignore::Error>| {
+            if !entry.as_ref().is_ok_and(|entry| entry.error().is_none()) {
+                self.incomplete.store(true, Relaxed);
+            }
+            entry.ok()
         };
         #[cfg(not(target_arch = "wasm32"))]
         let paths: Box<dyn Iterator<Item = PathBuf> + '_> = match &self.source {
@@ -209,7 +224,7 @@ impl Walk {
                         }
                         .overrides(overrides.clone())
                         .build()
-                        .flatten()
+                        .filter_map(checked)
                         .filter(|entry| {
                             entry
                                 .file_type()
@@ -231,7 +246,7 @@ impl Walk {
                     .flat_map(|dir| dependency_folders(dir))
                     .collect();
                 Box::new(folders.into_iter().flat_map(move |dir| {
-                    (walker_with_ignored(&dir).build().flatten())
+                    (walker_with_ignored(&dir).build().filter_map(checked))
                         .filter(|entry| {
                             (entry.file_type()).is_some_and(|t| is_listed_file(t, entry.path()))
                         })
@@ -405,7 +420,7 @@ impl<'a> Worker<'a> {
             return WalkState::Quit;
         }
 
-        let full = before + count >= MAX_RESULTS;
+        let full = before + count > MAX_RESULTS;
         file.matches.truncate(MAX_RESULTS - before);
 
         if self.sender.send(Message::File(file)).is_err() {
@@ -430,7 +445,13 @@ impl<'a> Worker<'a> {
             path,
             limit,
             &self.walk.cancel,
-        )?;
+        )
+        .or_else(|| {
+            if !self.walk.cancel.load(Relaxed) {
+                self.walk.incomplete.store(true, Relaxed);
+            }
+            None
+        })?;
         file_result((&self.walk.root, &self.walk.extra), path, matches, lossy)
     }
 
@@ -440,12 +461,9 @@ impl<'a> Worker<'a> {
         file_result((&self.walk.root, &self.walk.extra), path, matches, false)
     }
 
-    /// 返回离 [`MAX_RESULTS`] 还差的匹配数（处）；已经达到上限时返回 `None`。
-    ///
-    /// 单个文件收满该数量之后不必再往下找：单个文件（例如压缩后的大文件）可能含远多于上限的匹配，
-    /// 每处还带一段预览。
+    /// 多查一处，用来区分恰好达到上限和真正截断。
     fn remaining(&self) -> Option<usize> {
-        let left = MAX_RESULTS.saturating_sub(self.walk.count.load(Relaxed));
+        let left = (MAX_RESULTS + 1).saturating_sub(self.walk.count.load(Relaxed));
         (left > 0).then_some(left)
     }
 }

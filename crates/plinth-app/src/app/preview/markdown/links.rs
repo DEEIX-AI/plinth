@@ -87,7 +87,7 @@ impl App {
                     .then_some(Broken::Heading)
             }
             None => match wiki {
-                Some(Wiki::Note(name, _)) => match self.wiki_note(name) {
+                Some(Wiki::Note(name, _)) => match self.wiki_note(name, false) {
                     Some(WikiResult::Missing) => Some(Broken::File),
                     Some(WikiResult::Ambiguous(_)) => Some(Broken::Ambiguous),
                     _ => None,
@@ -331,36 +331,33 @@ impl App {
         }
     }
 
-    fn embed_target(&self, name: &str) -> Option<WikiResult<'_>> {
-        let path = self.editor.active()?.path.as_deref()?;
-        Some(
-            self.note_links
-                .index
-                .as_ref()?
-                .resolve_embed(self.editor.root()?, path, name),
-        )
-    }
-
     pub(super) fn note_embed(&self, name: &str) -> plinth_typeset::NoteEmbed {
         use plinth_typeset::NoteEmbed;
-        match self.embed_target(name) {
-            Some(WikiResult::Found(path)) => NoteEmbed::Found(
-                path.strip_prefix(self.editor.root().unwrap_or(Path::new("")))
-                    .unwrap_or(path)
-                    .to_path_buf(),
-            ),
+        let Some(root) = self.active_folder() else {
+            return NoteEmbed::Missing;
+        };
+        match self.wiki_note(name, true) {
+            Some(WikiResult::Found(path)) => {
+                NoteEmbed::Found(path.strip_prefix(root).unwrap_or(path).to_path_buf())
+            }
             Some(WikiResult::Missing) => NoteEmbed::Missing,
             Some(WikiResult::Ambiguous(_)) => NoteEmbed::Ambiguous,
-            None if self.editor.root().is_some() => NoteEmbed::Pending,
-            None => NoteEmbed::Missing,
+            None => NoteEmbed::Pending,
         }
     }
 
-    fn wiki_note(&self, name: &str) -> Option<WikiResult<'_>> {
+    fn wiki_note(&self, name: &str, embed: bool) -> Option<WikiResult<'_>> {
         let path = self.editor.active()?.path.as_deref()?;
-        let root = self.editor.root()?;
+        let root = self.active_folder()?;
+        if self.note_links.root.as_deref() != Some(root) {
+            return None;
+        }
         let index = self.note_links.index.as_ref()?;
-        Some(index.resolve_wiki(root, path, name))
+        Some(if embed {
+            index.resolve_embed(root, path, name)
+        } else {
+            index.resolve_wiki(root, path, name)
+        })
     }
 
     fn open_wiki(&mut self, target: &str, embed: bool) {
@@ -369,12 +366,7 @@ impl App {
             Wiki::Note(name, heading) => {
                 let anchor =
                     heading.map(|heading| format!("#{}", plinth_preview::markdown::slug(heading)));
-                let destination = if embed {
-                    self.embed_target(name)
-                } else {
-                    self.wiki_note(name)
-                };
-                match destination {
+                match self.wiki_note(name, embed) {
                     Some(WikiResult::Found(path)) => {
                         let path = path.to_path_buf();
                         self.open_markdown_file(&path, anchor.as_deref().unwrap_or_default());
@@ -384,7 +376,7 @@ impl App {
                         self.choose_wiki_note(&paths, anchor);
                     }
                     _ if embed => self.flash(t!("preview-markdown-link-file-not-found")),
-                    None if self.editor.root().is_some() && self.note_links.index.is_none() => {
+                    None if self.editor.root().is_some() => {
                         let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                         if let Some(root) = self.base_query_root(active_path) {
                             let direct = root.join(name);

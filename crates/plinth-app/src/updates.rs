@@ -4,23 +4,21 @@
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `PLINTH_UPDATE_CHANNELS`、`PLINTH_UPDATE_PUBLIC_KEY` 给出，两者
 //! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
-//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动。
+//! 设置页或状态栏的更新按钮后才下载（[`install`]），核对长度和签名后提示重新启动。
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
-use crate::plinth::UpdateState;
+use crate::plinth::{PackageError, UpdateState, WindowKey};
 use crate::update_feed::{
-    LEGACY_PUBLIC_KEY, SPARKLE_NS as SPARKLE, allows_legacy_stable_feed, decode_base64,
-    is_beta_channel_name, is_legacy_0_0_stable, public_key, resolve_available_channel,
+    SPARKLE_NS as SPARKLE, VerifiedFeed, offer_update, public_key, remember_failure,
+    resolve_available_channel, verify_appcast,
 };
-pub use crate::update_feed::{offer_update, signed_part};
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
 use appimage as platform;
@@ -60,11 +58,24 @@ pub struct Item {
     pub length: u64,
     /// 整个文件的 Ed25519 签名。
     pub signature: [u8; 64],
-    /// 仅提示用户去官方发布页手动覆盖安装（例如由旧密钥签名的稳定版清单）。
-    pub manual_only: bool,
 }
 
-/// 应用交给更新器的回调，可在任意线程调用。
+#[derive(Clone)]
+enum AvailableUpdate {
+    Package(Item),
+    ManualRollback(String),
+}
+
+impl AvailableUpdate {
+    fn version(&self) -> &str {
+        match self {
+            Self::Package(item) => &item.version,
+            Self::ManualRollback(version) => version,
+        }
+    }
+}
+
+/// 应用交给更新器的回调。持有 WORK 锁时只向事件循环投递消息，不得同步回调更新器。
 struct Hooks {
     /// 通知应用找到的新版本号；没有新版本时为 `None`，应用据此撤下提示。
     found: Box<dyn Fn(Option<String>) + Send + Sync>,
@@ -135,47 +146,88 @@ pub(super) struct Prepared {
     pub(super) sha256: String,
 }
 
+#[derive(Default)]
+enum Activity {
+    #[default]
+    Idle,
+    Checking(Option<WindowKey>),
+    Preparing,
+}
+
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
+    /// 当前通道和它的代次。切回同一通道也不能接受之前的下载结果。
+    channel: Option<plinth_config::UpdateChannel>,
+    epoch: u64,
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
-    busy: bool,
+    activity: Activity,
     /// 上次检查找到的更新包。
-    item: Option<Item>,
-    /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
+    item: Option<AvailableUpdate>,
+    /// 已验签的暂存文件，退出时才替换 AppImage 或启动 Windows 安装程序。
     ready: Option<Prepared>,
+}
+
+impl Work {
+    /// 通道改变时交还旧任务，调用者在锁外删除其中的暂存包。
+    fn switch_channel(&mut self, channel: plinth_config::UpdateChannel) -> Option<Self> {
+        if self.channel == Some(channel) {
+            return None;
+        }
+        let next = Self {
+            channel: Some(channel),
+            epoch: self.epoch.wrapping_add(1),
+            ..Self::default()
+        };
+        Some(std::mem::replace(self, next))
+    }
+
+    /// 核对代次、记录暂存包、发送事件必须与切换通道互斥。过期的包交给调用者清理。
+    fn finish_preparation(
+        &mut self,
+        epoch: u64,
+        version: String,
+        result: Result<Prepared, PackageError>,
+        notify: impl FnOnce(UpdateState),
+    ) -> Option<Prepared> {
+        if self.epoch != epoch || !matches!(self.activity, Activity::Preparing) {
+            return result.ok();
+        }
+        self.activity = Activity::Idle;
+        match result {
+            Ok(program) => {
+                self.ready = Some(program);
+                notify(UpdateState::Ready(version));
+            }
+            Err(e) => notify(UpdateState::PrepareFailed(e)),
+        }
+        None
+    }
+
+    /// 菜单触发的检查可以加入定时检查，反过来定时检查不会吞掉用户的请求。
+    fn begin_check(&mut self, requester: Option<WindowKey>) -> bool {
+        match &mut self.activity {
+            Activity::Checking(pending) => {
+                *pending = requester.or(*pending);
+                false
+            }
+            Activity::Idle if self.ready.is_none() => {
+                self.activity = Activity::Checking(requester);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 static WORK: Mutex<Work> = Mutex::new(Work {
-    busy: false,
+    channel: None,
+    epoch: 0,
+    activity: Activity::Idle,
     item: None,
     ready: None,
 });
-const CHANNEL_UNSET: u8 = u8::MAX;
-const CHANNEL_STABLE: u8 = 0;
-const CHANNEL_BETA: u8 = 1;
-static CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_UNSET);
-static EPOCH: AtomicU64 = AtomicU64::new(0);
-
-fn encode_channel(channel: plinth_config::UpdateChannel) -> u8 {
-    match channel {
-        plinth_config::UpdateChannel::Stable => CHANNEL_STABLE,
-        plinth_config::UpdateChannel::Beta => CHANNEL_BETA,
-    }
-}
-
-fn decode_channel(raw: u8) -> plinth_config::UpdateChannel {
-    match raw {
-        CHANNEL_STABLE => plinth_config::UpdateChannel::Stable,
-        CHANNEL_BETA => plinth_config::UpdateChannel::Beta,
-        _ => plinth_config::UpdateChannel::for_version(plinth_version::VERSION),
-    }
-}
-
-fn current_channel() -> plinth_config::UpdateChannel {
-    decode_channel(CHANNEL.load(Ordering::Relaxed))
-}
 
 /// 当前构建是否同时包含稳定版与测试版两个更新源。
 pub fn has_both_channels() -> bool {
@@ -184,21 +236,15 @@ pub fn has_both_channels() -> bool {
 
 /// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果或待装包。
 pub fn set_channel(channel: plinth_config::UpdateChannel) {
-    let next = encode_channel(channel);
-    let prev = CHANNEL.swap(next, Ordering::Relaxed);
-    if prev == CHANNEL_UNSET || decode_channel(prev) == channel {
-        return;
-    }
-    EPOCH.fetch_add(1, Ordering::AcqRel);
     let discarded = work(|w| {
-        w.item = None;
-        w.ready.take()
+        let previous = w.switch_channel(channel)?;
+        if let Some(updater) = UPDATER.get() {
+            (updater.hooks.found)(None);
+            report(UpdateState::Idle);
+        }
+        previous.ready
     });
     discard_prepared(discarded);
-    if let Some(updater) = UPDATER.get() {
-        (updater.hooks.found)(None);
-        report(UpdateState::Idle);
-    }
 }
 
 #[allow(clippy::disallowed_methods, reason = "只清理本机更新器暂存的安装包")]
@@ -275,13 +321,13 @@ pub fn delivery() -> Option<Delivery> {
     Some(work(|w| effective_delivery(base, w.item.as_ref())))
 }
 
-fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
+fn effective_delivery(base: Delivery, item: Option<&AvailableUpdate>) -> Delivery {
     if let Some(item) = item {
-        if item.manual_only {
+        if matches!(item, AvailableUpdate::ManualRollback(_)) {
             return Delivery::Download;
         }
         if matches!(base, Delivery::Pacman | Delivery::Scoop)
-            && plinth_config::UpdateChannel::for_version(&item.version)
+            && plinth_config::UpdateChannel::for_version(item.version())
                 == plinth_config::UpdateChannel::Beta
         {
             return Delivery::Download;
@@ -316,60 +362,58 @@ fn from_scoop(exe: &Path) -> bool {
     has("scoop-install.json") || (has("install.json") && has("manifest.json"))
 }
 
-/// 在后台检查更新。
-pub fn check() {
+/// 在后台线程检查更新，只有手动检查记录发起窗口。
+pub fn check(requester: Option<WindowKey>) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
-    if !begin() {
-        return;
-    }
-    let epoch = EPOCH.load(Ordering::Acquire);
-    let Some(channel) = resolve_available_channel(
-        current_channel(),
-        !updater.feeds.stable.is_empty(),
-        !updater.feeds.beta.is_empty(),
-    ) else {
-        work(|w| w.busy = false);
+    let Some((channel, epoch)) = work(|w| {
+        let channel = resolve_available_channel(
+            w.channel.unwrap_or_else(|| {
+                plinth_config::UpdateChannel::for_version(plinth_version::VERSION)
+            }),
+            !updater.feeds.stable.is_empty(),
+            !updater.feeds.beta.is_empty(),
+        )?;
+        if !w.begin_check(requester) {
+            return None;
+        }
+        report(UpdateState::Checking);
+        Some((channel, w.epoch))
+    }) else {
         return;
     };
     let feeds = updater.feeds.exact(channel).to_vec();
-    let allow_legacy_manual = allows_legacy_stable_feed(plinth_version::VERSION, channel);
-    report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key, allow_legacy_manual).map(|(xml, manual_only)| {
-            newest(&xml, std::env::consts::ARCH)
-                .filter(|item| !manual_only || is_legacy_0_0_stable(&item.version))
-                .filter(|item| offer_update(&item.version, plinth_version::VERSION, channel))
-                .map(|mut item| {
-                    item.manual_only = manual_only;
-                    item
-                })
+        let newer = race(&feeds, &updater.key, channel).map(|found| {
+            found.filter(|item| offer_update(item.version(), plinth_version::VERSION, channel))
         });
-        if EPOCH.load(Ordering::Acquire) != epoch {
-            work(|w| w.busy = false);
-            (updater.hooks.found)(None);
-            report(UpdateState::Idle);
-            return;
-        }
+        // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
         work(|w| {
-            w.busy = false;
-            if let Ok(found) = &newer {
-                w.item.clone_from(found);
+            if w.epoch != epoch {
+                return;
             }
+            let Activity::Checking(requester) = w.activity else {
+                return;
+            };
+            w.activity = Activity::Idle;
+            let state = match newer {
+                Err(failure) => {
+                    w.item = None;
+                    UpdateState::check_failed(failure, requester)
+                }
+                Ok(item) => {
+                    w.item = item;
+                    match &w.item {
+                        Some(item) => UpdateState::Found(item.version().to_owned()),
+                        None => UpdateState::Latest,
+                    }
+                }
+            };
+            (updater.hooks.found)(w.item.as_ref().map(|item| item.version().to_owned()));
+            report(state);
         });
-        match newer {
-            Err(failure) => report(UpdateState::Failed(Some(failure))),
-            Ok(None) => {
-                (updater.hooks.found)(None);
-                report(UpdateState::Latest);
-            }
-            Ok(Some(item)) => {
-                (updater.hooks.found)(Some(item.version.clone()));
-                report(UpdateState::Found(item.version));
-            }
-        }
     });
 }
 
@@ -384,48 +428,32 @@ pub fn install() {
     let Some(target) = &updater.target else {
         return;
     };
-    let Some(item) = work(|w| w.item.clone()) else {
+    let Some((item, epoch)) = work(|w| {
+        if !matches!(w.activity, Activity::Idle) || w.ready.is_some() {
+            return None;
+        }
+        let AvailableUpdate::Package(item) = w.item.as_ref()? else {
+            return None;
+        };
+        w.activity = Activity::Preparing;
+        report(UpdateState::Downloading(item.version.clone(), 0));
+        Some((item.clone(), w.epoch))
+    }) else {
         return;
     };
-    if item.manual_only {
-        return;
-    }
-    if !begin() {
-        return;
-    }
-    let epoch = EPOCH.load(Ordering::Acquire);
-    report(UpdateState::Downloading(item.version.clone(), 0));
     std::thread::spawn(move || {
-        // 百分比变了才通知应用，每次通知都会重画各个窗口。
-        let shown = std::cell::Cell::new(0);
-        let progress = |percent: u8| {
-            if EPOCH.load(Ordering::Acquire) == epoch && percent != shown.replace(percent) {
-                report(UpdateState::Downloading(item.version.clone(), percent));
-            }
+        let progress = |state| {
+            work(|w| {
+                if w.epoch == epoch {
+                    report(state);
+                }
+            });
         };
-        let result = platform::prepare_cancellable(&item, target, &updater.key, &progress, &|| {
-            EPOCH.load(Ordering::Acquire) == epoch
+        let result = platform::prepare(&item, target, &updater.key, &progress, &|| {
+            work(|w| w.epoch == epoch)
         });
-        if EPOCH.load(Ordering::Acquire) != epoch {
-            discard_prepared(result.ok());
-            work(|w| w.busy = false);
-            (updater.hooks.found)(None);
-            report(UpdateState::Idle);
-            return;
-        }
-        work(|w| {
-            w.busy = false;
-            if let Ok(program) = &result {
-                w.ready = Some(program.clone());
-            }
-        });
-        match result {
-            Ok(_) => report(UpdateState::Ready(item.version)),
-            Err(e) => {
-                eprintln!("plinth: 无法安装更新 {}：{e}", item.version);
-                report(UpdateState::InstallFailed(e));
-            }
-        }
+        let discarded = work(|w| w.finish_preparation(epoch, item.version, result, report));
+        discard_prepared(discarded);
     });
 }
 
@@ -448,11 +476,6 @@ fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
     f(&mut WORK.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// 标记开始一项任务，返回是否成功开始；已有任务在进行时返回 `false`。
-fn begin() -> bool {
-    work(|w| !std::mem::replace(&mut w.busy, true))
-}
-
 /// 由以空格分隔的 `名字=地址` 通道列表按发布通道分组，得出各通道 appcast 的完整地址。
 fn parse_feeds(channels: &str) -> ChannelFeeds {
     let mut stable = Vec::new();
@@ -465,8 +488,8 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
         if base.is_empty() {
             continue;
         }
-        let url = format!("{base}/{FEED_FILE}");
-        if is_beta_channel_name(name) {
+        let url = plinth_update::feed_url(base, FEED_FILE);
+        if plinth_update::is_beta_channel_name(name) {
             beta.push(url);
         } else {
             stable.push(url);
@@ -475,51 +498,84 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
     ChannelFeeds { stable, beta }
 }
 
-/// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分及是否为旧密钥清单。
-///
-/// 内容须以 `<rss>` 为根元素；所有通道都失败时返回最先失败的原因。
+/// 只在本组所有清单都不可用时，才向用户展示旧版手动回退提示。
 fn race(
     feeds: &[String],
     key: &VerifyingKey,
-    allow_legacy_manual: bool,
-) -> Result<(String, bool), Failure> {
-    let legacy = allow_legacy_manual
-        .then(|| public_key(LEGACY_PUBLIC_KEY))
-        .flatten()
-        .filter(|k| k != key);
+    channel: plinth_config::UpdateChannel,
+) -> Result<Option<AvailableUpdate>, Failure> {
     let (tx, rx) = mpsc::channel();
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
         std::thread::spawn(move || {
             let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
-                let verified = signed_part(&bytes, &key).map(|b| (b, false)).or_else(|| {
-                    legacy
-                        .as_ref()
-                        .and_then(|lk| signed_part(&bytes, lk).map(|b| (b, true)))
-                });
-                verified
-                    .and_then(|(part, manual)| {
-                        String::from_utf8(part.to_vec())
-                            .ok()
-                            .map(|text| (text, manual))
-                    })
-                    .filter(|(text, _)| text.contains("<rss") && text.contains("</rss>"))
-                    .ok_or(Failure::Invalid)
+                let arch = std::env::consts::ARCH;
+                match verify_appcast(
+                    &bytes,
+                    &key,
+                    plinth_version::VERSION,
+                    channel,
+                    platform::OS,
+                    arch,
+                )? {
+                    VerifiedFeed::Installable(xml) => newest(xml, arch)
+                        .map(|item| Some(AvailableUpdate::Package(item)))
+                        .ok_or(Failure::Invalid),
+                    VerifiedFeed::ManualRollback(version) => {
+                        Ok(Some(AvailableUpdate::ManualRollback(version)))
+                    }
+                }
             });
             let _ = tx.send(body);
         });
     }
     drop(tx);
-    let mut first = None;
-    for body in rx {
+    prefer_installable(rx)
+}
+
+fn prefer_installable(
+    responses: impl IntoIterator<Item = Result<Option<AvailableUpdate>, Failure>>,
+) -> Result<Option<AvailableUpdate>, Failure> {
+    let mut reason = None;
+    let mut fallback = None;
+    for body in responses {
         match body {
+            Ok(Some(item @ AvailableUpdate::ManualRollback(_))) => fallback = Some(item),
             Ok(found) => return Ok(found),
             Err(failure) => {
-                first.get_or_insert(failure);
+                remember_failure(&mut reason, failure);
             }
         }
     }
-    Err(first.unwrap_or(Failure::Invalid))
+    fallback
+        .map(Some)
+        .ok_or_else(|| reason.unwrap_or(Failure::Invalid))
+}
+
+/// 两种安装方式使用相同的下载和验证步骤。传输结束后仍需核对整个文件。
+#[allow(clippy::disallowed_methods, reason = "只读取本机更新器的暂存文件")]
+fn download_verified(
+    item: &Item,
+    path: &Path,
+    key: &VerifyingKey,
+    progress: &dyn Fn(UpdateState),
+    should_commit: &dyn Fn() -> bool,
+) -> Result<String, PackageError> {
+    let shown = std::cell::Cell::new(0);
+    let show_percent = |percent| {
+        if percent != shown.replace(percent) {
+            progress(UpdateState::Downloading(item.version.clone(), percent));
+        }
+    };
+    download(&item.url, path, item.length, &show_percent, should_commit)?;
+    progress(UpdateState::Verifying(item.version.clone()));
+    let bytes = std::fs::read(path).map_err(|_| PackageError::Storage)?;
+    verify(item, &bytes, key)?;
+    let digest = plinth_config::sha256_hex(&bytes);
+    if !should_commit() {
+        return Err(PackageError::Download(None));
+    }
+    Ok(digest)
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
@@ -529,14 +585,14 @@ fn race(
 ///
 /// # Errors
 ///
-/// 命令无法运行或下载失败时返回给用户看的原因。
+/// 命令无法运行或下载失败时返回错误类型。
 fn download(
     url: &str,
     path: &Path,
     length: u64,
     progress: &dyn Fn(u8),
     should_commit: &dyn Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), PackageError> {
     let deadline = Instant::now() + Duration::from_secs(DOWNLOAD_TIMEOUT);
     let timeout = DOWNLOAD_TIMEOUT.to_string();
     let max_size = (length > 0).then(|| length.to_string());
@@ -575,7 +631,7 @@ fn download(
     let (child, wget) = match curl {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if !cfg!(test) && !url.starts_with("https://") {
-                return Err("更新下载地址必须使用 HTTPS".to_owned());
+                return Err(PackageError::Download(None));
             }
             let mut cmd = wget();
             cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
@@ -590,17 +646,28 @@ fn download(
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("curl、wget 都无法运行：{e}"))?;
+                .map_err(|_| PackageError::Download(None))?;
             (child, true)
         }
-        result => (result.map_err(|e| format!("无法运行 curl：{e}"))?, false),
+        result => (result.map_err(|_| PackageError::Download(None))?, false),
     };
     let output =
-        watch(child, path, length, deadline, progress, should_commit).map_err(|e| e.to_string())?;
+        watch(child, path, length, deadline, progress, should_commit).map_err(|e| {
+            match e.kind() {
+                io::ErrorKind::InvalidData => PackageError::Size,
+                io::ErrorKind::TimedOut => PackageError::Download(Some(Failure::Timeout)),
+                _ => PackageError::Download(None),
+            }
+        })?;
     if output.status.success() {
         return Ok(());
     }
-    Err(crate::web::failure(&output, wget, proxied).message())
+    // curl 也可能在轮询发现超限之前就因 --max-filesize 退出。
+    Err(match (wget, output.status.code()) {
+        (false, Some(63)) => PackageError::Size,
+        (false, Some(23)) | (true, Some(3)) => PackageError::Storage,
+        _ => PackageError::Download(crate::web::failure(&output, wget, proxied).public_reason()),
+    })
 }
 
 /// 等下载命令 `child` 结束，期间按 `path` 的大小报告进度（见 [`download`]），返回命令的输出。
@@ -654,16 +721,12 @@ pub(crate) fn percent(done: u64, length: u64) -> u8 {
 /// # Errors
 ///
 /// 长度或签名不符时返回错误信息。
-fn verify(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), String> {
+fn verify(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), PackageError> {
     if bytes.len() as u64 != item.length {
-        return Err(format!(
-            "大小不对：应为 {} 字节，下载到 {} 字节",
-            item.length,
-            bytes.len()
-        ));
+        return Err(PackageError::Size);
     }
     key.verify_strict(bytes, &Signature::from_bytes(&item.signature))
-        .map_err(|_| "签名不对".to_owned())
+        .map_err(|_| PackageError::Signature)
 }
 
 /// 返回 appcast 中本机架构 `arch`（如 `x86_64`）上版本号最大的一项。
@@ -712,8 +775,7 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
             version: version.to_owned(),
             url: enclosure.attribute("url")?.to_owned(),
             length: enclosure.attribute("length")?.parse().ok()?,
-            signature: decode_base64(signature)?.try_into().ok()?,
-            manual_only: false,
+            signature: plinth_update::signature_bytes(signature)?,
         })
     });
     parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))

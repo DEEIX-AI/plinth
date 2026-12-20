@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
+pub use plinth_backend::fs::rename_no_replace;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plinth_backend::local::{create_temporary, replace_file, sync_dir, sync_file};
 

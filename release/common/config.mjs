@@ -1,8 +1,8 @@
 // Release build inputs: update channel and public key, signing thumbprint, and MSI version.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { publicKey, signingKey } from "./update-signing.mjs";
-import { workspaceVersion } from "./version.mjs";
+import { buildTrack, pinnedKeys, updateTracks } from "./update-compat.mjs";
+import { isPrerelease, workspaceVersion } from "./version.mjs";
 
 export const version = () => workspaceVersion();
 
@@ -19,34 +19,44 @@ export function msiVersion(version) {
   return `${core}.${revision}`;
 }
 
-const releases = "https://github.com/DEEIX-AI/plinth/releases";
+export const PUBLIC_REPOSITORY = "DEEIX-AI/plinth";
+export const MIRROR_BASE = "https://dl.plinthwrite.com";
+const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 
 // Stable clients read appcasts from GitHub's latest release; beta clients read the orphan `update-channels` branch.
 export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
-export const BETA_CHANNEL_BASE = "https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta";
-export const channelOf = (version) => version.includes("-") ? "beta" : "stable";
-export const channelBase = (version) => channelOf(version) === "beta" ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE;
-export const updateChannels = (version) => (
-  channelOf(version) === "beta"
-    ? `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}`
-    : `stable=${STABLE_CHANNEL_BASE} beta=${BETA_CHANNEL_BASE}`
-);
+export const BETA_CHANNEL_BASE = `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${UPDATE_CHANNELS_BRANCH}/beta`;
+export const channelOf = (version) => isPrerelease(version) ? "beta" : "stable";
+export const channelBase = (version) => isPrerelease(version) ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE;
+
+export function updateChannels(version, track = updateTracks(version)[0]) {
+  if (buildTrack(version, track) === "legacy") return `stable=${STABLE_CHANNEL_BASE}`;
+  const stable = `stable=${STABLE_CHANNEL_BASE}/current-{feed}`;
+  const beta = `beta=${BETA_CHANNEL_BASE}`;
+  // Before the first dual release only the old stable feed exists. The client may
+  // display a manual rollback to a verified 0.0.x, never install it with this key.
+  const fallback = version.startsWith("0.1.0-") ? ` stable-legacy=${STABLE_CHANNEL_BASE}` : "";
+  return isPrerelease(version) ? `${beta} ${stable}${fallback}` : `${stable} ${beta}`;
+}
+
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;
 
-function releaseConfig({ version, thumbprint, key }) {
+function releaseConfig({ version, thumbprint }) {
+  const track = buildTrack(version);
+  const updatePublicKey = pinnedKeys[track];
   if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error("--thumbprint must be a 40-digit SHA-1 certificate thumbprint");
   return {
     version, channel: channelOf(version), productName: "plinth", identifier: "io.github.loosand.plinth",
     msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
-    updateChannels: updateChannels(version), updatePublicKey: publicKey(key),
+    updateChannels: updateChannels(version, track), updatePublicKey,
   };
 }
 
 function main() {
   const args = process.argv.slice(2);
   const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-  const config = releaseConfig({ version: version(), thumbprint: value("--thumbprint"), key: signingKey() });
+  const config = releaseConfig({ version: version(), thumbprint: value("--thumbprint") });
   if (value("--output")) writeFileSync(value("--output"), `${JSON.stringify(config)}\n`);
   else process.stdout.write(`${JSON.stringify(config)}\n`);
   if (process.env.GITHUB_ENV) {

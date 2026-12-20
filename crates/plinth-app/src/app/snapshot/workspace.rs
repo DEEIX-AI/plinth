@@ -13,6 +13,7 @@ pub(super) mod outline;
 mod panes;
 pub(super) mod picker;
 pub(super) mod recent;
+mod safety;
 pub(super) mod search;
 pub(super) mod selection;
 pub(super) mod session;
@@ -22,6 +23,22 @@ pub(super) mod tabs;
 pub(super) mod tree;
 mod tree_drag;
 pub(super) mod watch;
+
+fn attached_workspace(tag: &str) -> (App, PathBuf, PathBuf) {
+    let dir = sample_folder(tag);
+    let a = dir.join("A");
+    let b = dir.join("B");
+    for root in [&a, &b] {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("note.md"), "p1needle\n").unwrap();
+    }
+    let mut app = app_with(&a, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.add_folder(&b);
+    let a = app.editor.workspace.as_ref().unwrap().root.clone();
+    let b = app.extra_folders().pop().unwrap();
+    (app, a, b)
+}
 
 fn note_app(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);

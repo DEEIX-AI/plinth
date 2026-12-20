@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { buildPlan, releasePlatforms } from "./collect-assets.mjs";
+import { updateTracks } from "./update-compat.mjs";
+import { root, workspaceVersion } from "./version.mjs";
+
+for (const version of ["0.0.11", "0.1.0-beta.7", "0.1.0", "0.1.1"]) {
+  test(`build plan for ${version} has distinct uploads and builds each download once`, () => {
+    const uploads = new Set();
+    for (const platform of releasePlatforms) {
+      for (const track of updateTracks(version)) {
+        const plan = buildPlan(platform, version, track);
+        assert.equal(plan.artifact, `release-assets-${platform}-${track}`);
+        assert.ok(!uploads.has(plan.artifact), plan.artifact);
+        uploads.add(plan.artifact);
+        const full = version === "0.0.11" || track === "current";
+        const linux = platform.startsWith("linux-");
+        assert.equal(plan.deb, full && linux);
+        assert.equal(plan.rpm, full && linux);
+        assert.equal(plan.arch, full && linux && !version.includes("-"));
+        assert.equal(plan.portable, full && platform.startsWith("windows-"));
+      }
+    }
+    assert.equal(uploads.size, version === "0.1.0" || version === "0.1.1" ? 12 : 6);
+  });
+}
+
+test("the plan CLI uses the same track and version as signing and staging", () => {
+  const version = workspaceVersion();
+  for (const track of updateTracks(version)) {
+    const plan = execFileSync(process.execPath, ["release/common/collect-assets.mjs", "--plan", "--platform", "linux-x64"], {
+      cwd: root, env: { PLINTH_UPDATE_TRACK: track }, encoding: "utf8",
+    });
+    const actual = Object.fromEntries(plan.trim().split("\n").map(line => line.split("=")));
+    for (const [key, value] of Object.entries(buildPlan("linux-x64", version, track))) {
+      assert.equal(actual[key], String(value));
+    }
+  }
+});
+
+test("the plan rejects unknown targets, incompatible tracks and staging options", () => {
+  assert.throws(() => buildPlan("linux-unknown", "0.1.0", "current"), /unsupported release platform/);
+  assert.throws(() => buildPlan("windows-x64", "0.1.0-beta.7", "legacy"), /Invalid update track/);
+  const mixed = spawnSync(process.execPath, [
+    "release/common/collect-assets.mjs", "--plan", "--platform", "linux-x64", "--out", "out",
+  ], { cwd: root, encoding: "utf8" });
+  assert.equal(mixed.status, 1);
+  assert.match(mixed.stderr, /--plan cannot stage assets/);
+});
+
+// Parse the real workflow steps, not comments or occurrences of a template in the file.
+// Ruby's standard library is available on the hosted Linux runner. No npm install is needed.
+function workflows(t) {
+  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci"];
+  const result = spawnSync("ruby", ["--disable-gems", "-rjson", "-ryaml", "-e",
+    'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)).fetch("jobs") })',
+    ...files.map(file => join(root, ".github/workflows", file + ".yml"))], { encoding: "utf8" });
+  if (result.error?.code === "ENOENT" && !process.env.GITHUB_ACTIONS) {
+    t.skip("Ruby is needed to parse the workflow YAML. CI runs this check on Linux.");
+    return;
+  }
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const jobs = JSON.parse(result.stdout);
+  return Object.fromEntries(files.map((file, i) => [file.replace(/^release-/, ""), jobs[i]]));
+}
+
+function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
+  assert.equal(parent.publish.if, "needs.prepare.outputs.release-tag != ''");
+  const source = prepare.resolve.steps.find(step => step.id === "source");
+  assert.match(source.run, /JSON\.stringify\(updateTracks\(version\)\)/);
+  const keys = prepare.resolve.steps.find(step => step.run === "node release/common/update-compat.mjs").env;
+  assert.ok(keys.PLINTH_LEGACY_UPDATE_PRIVATE_KEY.includes("secrets.PLINTH_LEGACY_UPDATE_PRIVATE_KEY"));
+  const targets = [];
+  for (const [os, { build }] of Object.entries({ macos, linux, windows })) {
+    const job = parent[os];
+    assert.ok(parent.publish.needs.includes(os));
+    assert.deepEqual(Object.keys(job.strategy.matrix).sort(), os === "macos" ? ["track"] : ["arch", "track"]);
+    assert.equal(job.uses, "./.github/workflows/release-" + os + ".yml");
+    assert.equal(job.strategy.matrix.track, "${{ fromJSON(needs.prepare.outputs.update-tracks) }}");
+    assert.equal(job.with["update-track"], "${{ matrix.track }}");
+    assert.equal(build.env.PLINTH_UPDATE_TRACK, "${{ inputs.update-track }}");
+    if (os === "macos") {
+      assert.equal(build.env.PLATFORM, "${{ matrix.platform }}");
+      assert.deepEqual(Object.keys(build.strategy.matrix), ["include"]);
+      targets.push(...build.strategy.matrix.include.map(row => row.platform));
+    } else {
+      assert.equal(job.with.arch, "${{ matrix.arch }}");
+      assert.equal(build.env.PLATFORM, os + "-${{ inputs.arch }}");
+      targets.push(...job.strategy.matrix.arch.map(arch => os + "-" + arch));
+    }
+    const signing = build.steps.filter(s => s.env?.PLINTH_UPDATE_PRIVATE_KEY);
+    assert.equal(signing.length, 1);
+    assert.equal(signing[0].env.PLINTH_UPDATE_PRIVATE_KEY,
+      "${{ secrets[inputs.update-track == 'legacy' && 'PLINTH_LEGACY_UPDATE_PRIVATE_KEY' || 'PLINTH_UPDATE_PRIVATE_KEY'] }}");
+    const plan = build.steps.find(s => s.id === "plan");
+    assert.equal(plan.if, undefined);
+    assert.match(plan.run, /^\s*node release\/common\/collect-assets\.mjs --platform "\$PLATFORM" --plan >> "\$GITHUB_OUTPUT"$/m);
+    const uploads = build.steps.filter(s => s.uses?.startsWith("actions/upload-artifact@"));
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].if, undefined);
+    assert.equal(uploads[0].with.name, "${{ steps.plan.outputs.artifact }}", os + " must use the planned artifact name");
+    assert.ok(build.steps.indexOf(plan) < build.steps.indexOf(uploads[0]));
+  }
+  assert.deepEqual(targets.sort(), [...releasePlatforms].sort(), "unexpected release targets");
+  const linuxStep = cmd => linux.build.steps.find(s => s.run?.includes(cmd));
+  for (const [cmd, flag] of [["arch/package.sh", "arch"], ["rpm/package.sh", "rpm"], ["dpkg-deb --info", "deb"]]) {
+    assert.equal(linuxStep(cmd).if, "steps.plan.outputs." + flag + " == 'true'");
+  }
+  assert.equal(linuxStep("release/linux/package.sh").env.PLINTH_BUILD_DEB, "${{ steps.plan.outputs.deb }}");
+  const windowsStep = cmd => windows.build.steps.find(s => s.run?.includes(cmd));
+  assert.equal(windowsStep("-Phase portable").if, "steps.plan.outputs.portable == 'true'");
+  assert.equal(windowsStep("release/windows/verify.ps1").env.PLINTH_VERIFY_PORTABLE, "${{ steps.plan.outputs.portable }}");
+  assert.equal(windowsStep("-Phase installers").if, undefined);
+  assert.equal(windowsStep("release/windows/verify.ps1").if, undefined);
+}
+
+test("all native jobs consume the plan and reject missing or colliding architectures", t => {
+  const jobs = workflows(t);
+  if (!jobs) return;
+  checkWorkflows(jobs);
+  const duplicate = structuredClone(jobs);
+  duplicate.release.linux.strategy.matrix.arch = ["x64", "x64"];
+  assert.throws(() => checkWorkflows(duplicate), /unexpected release targets/);
+  for (const os of ["macos", "linux", "windows"]) {
+    const wrongName = structuredClone(jobs);
+    const upload = wrongName[os].build.steps.find(s => s.uses?.startsWith("actions/upload-artifact@"));
+    upload.with.name = "release-assets-" + os + "-${{ inputs.update-track }}";
+    assert.throws(() => checkWorkflows(wrongName), /planned artifact name/);
+  }
+});
+
+test("the Intel CI step rejects an empty test selection and records real coverage", { skip: process.platform === "win32" }, t => {
+  const jobs = workflows(t);
+  if (!jobs) return;
+  const step = jobs.ci.test.steps.find(s => s.name === "Run Intel Mac platform tests with Rosetta");
+  assert.equal(step.if, "steps.rosetta.outputs.available == 'true'");
+  const dir = mkdtempSync(join(tmpdir(), "plinth intel "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (count, code) => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", `
+    rustup() { :; }
+    cargo() { echo "test result: ok. ${count} passed; 0 failed"; return ${code}; }
+    ${step.run}`], {
+    env: { PATH: "/usr/bin:/bin", RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "summary") },
+    encoding: "utf8",
+  });
+  assert.equal(run(0, 0).status, 1);
+  assert.notEqual(run(10, 1).status, 0);
+  assert.equal(run(10, 0).status, 0);
+  assert.match(readFileSync(join(dir, "summary"), "utf8"), /10 passed/);
+});

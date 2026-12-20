@@ -50,6 +50,7 @@ workspace-tree-move-confirm-many = { $count ->
     }
 workspace-tree-move = Move
 workspace-tree-dont-ask = Don’t ask again
+workspace-tree-copy-retained = Copy published at { $path }. Could not finish moving the original to trash. Check both locations. { $error }
 workspace-tree-move-failed = Couldn’t move “{ $name }”: { $error }
 workspace-tree-drag-items = { $count ->
         [one] { $count } item
@@ -368,6 +369,7 @@ workspace-tip-all-tabs = All Tabs
 
 workspace-status-spaces = Spaces: { $size }
 workspace-status-update = Update
+workspace-status-update-verifying = Verifying
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
 workspace-status-update-pacman = Run sudo pacman -Syu to update Plinth
@@ -613,6 +615,18 @@ workspace-new-tab = New tab
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…
 workspace-local-history-empty = No local snapshots for this file yet (created on save)
+workspace-history-unavailable = Local history is unavailable. The file was left unchanged.
+workspace-history-required = Could not save or verify the previous version. The file was left unchanged. { $error }
+workspace-links-incomplete = Link scan incomplete. Some references may still need updating.
+workspace-base-incomplete = The table only shows notes that could be read.
+workspace-backlinks-incomplete = Backlink scan incomplete. Reference counts are unavailable.
+workspace-scan-limit = Only the first { $limit } notes were scanned.
+workspace-scan-large = { $count } notes exceeded the size limit, including { $path }.
+workspace-scan-cloud = { $count } notes need downloading, including { $path }.
+workspace-scan-decode = { $count } notes could not be decoded without loss, including { $path }.
+workspace-scan-permission = Access denied for { $count } entries, including { $path }.
+workspace-search-incomplete = Some folders or files could not be searched. Check permissions, file sizes and offline files, then search again.
+workspace-scan-read = { $count } entries could not be read, including { $path }.
 workspace-local-history-move-failed = The item moved, but some version history could not be moved. Check the file before restoring a version. { $error }
 workspace-local-history-no-file = Save the document before viewing local version history
 workspace-local-history-restored = Restored local snapshot from { $time }

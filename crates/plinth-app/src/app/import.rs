@@ -112,38 +112,43 @@ impl App {
             parent.join(format!("{stem}-imported"))
         };
 
+        let owner = self.workspace_folder_of(&dest);
         let localize_images = self.config.import_localize_images.unwrap_or(true);
         let open_after = self.config.import_open_after.unwrap_or(true);
         let assets_dir = resolve_import_assets_dir(self.effective_image_folder_setting());
 
-        if let Some(proxy) = self.link.proxy.clone() {
-            self.tasks.importing = true;
-            self.flash(t!("import-started"));
-            plinth_editor::background::spawn_blocking(move || {
-                let outcome = run_import_job(
-                    &source,
-                    &dest,
-                    format,
-                    assets_dir,
-                    localize_images,
-                    open_after,
-                );
-                let _ = proxy.send_event(UserEvent::ImportDone(Box::new(outcome)));
-            });
-        } else {
-            let outcome = run_import_job(
+        let run = move || {
+            let _lock = match crate::app::workspace::note_io::acquire_workspace_write_lock(
+                owner.as_deref(),
+            ) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    return ImportOutcome {
+                        open_after,
+                        result: Err(error),
+                    };
+                }
+            };
+            run_import_job(
                 &source,
                 &dest,
                 format,
                 assets_dir,
                 localize_images,
                 open_after,
-            );
-            self.finish_import_done(outcome);
+            )
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.tasks.importing = true;
+            self.flash(t!("import-started"));
+            plinth_editor::background::spawn_blocking(move || {
+                let _ = proxy.send_event(UserEvent::ImportDone(Box::new(run())));
+            });
+        } else {
+            self.finish_import_done(run());
         }
     }
 
-    /// 吸收后台导入完成的结果：提示统计、刷新工作区与库，按需打开主文档。
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn finish_import_done(&mut self, outcome: ImportOutcome) {
         self.tasks.importing = false;

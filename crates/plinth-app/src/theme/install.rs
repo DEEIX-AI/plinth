@@ -191,6 +191,7 @@ fn install(
         }
     };
     let staged = temporary.join(id);
+    let mut keep_backup = false;
     let result = (|| {
         fs::create_dir(&staged).map_err(|e| InstallError::Io(e.to_string()))?;
         write(&staged).map_err(|e| InstallError::Io(e.to_string()))?;
@@ -200,17 +201,28 @@ fn install(
         }
         if check_existing_destination(&destination, id, replace)? {
             let backup = temporary.join(".backup");
-            fs::rename(&destination, &backup).map_err(|e| InstallError::Io(e.to_string()))?;
-            if let Err(err) = fs::rename(&staged, &destination) {
-                let _ = fs::rename(&backup, &destination);
+            plinth_backend::fs::rename_no_replace(&destination, &backup)
+                .map_err(|e| InstallError::Io(e.to_string()))?;
+            if let Err(err) = plinth_backend::fs::rename_no_replace(&staged, &destination) {
+                if let Err(rollback) = plinth_backend::fs::rename_no_replace(&backup, &destination)
+                {
+                    keep_backup = true;
+                    return Err(InstallError::Io(format!(
+                        "{err} ({rollback}, {})",
+                        backup.display()
+                    )));
+                }
                 return Err(InstallError::Io(err.to_string()));
             }
             Ok(())
         } else {
-            fs::rename(&staged, &destination).map_err(|e| InstallError::Io(e.to_string()))
+            plinth_backend::fs::rename_no_replace(&staged, &destination)
+                .map_err(|e| InstallError::Io(e.to_string()))
         }
     })();
-    let _ = fs::remove_dir_all(temporary);
+    if !keep_backup {
+        let _ = fs::remove_dir_all(temporary);
+    }
     result
 }
 

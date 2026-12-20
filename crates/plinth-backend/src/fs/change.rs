@@ -90,6 +90,51 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// 移动文件、目录或链接。提交时若目标已存在则保留双方，绝不退回可覆盖的改名。
+///
+/// # Errors
+///
+/// 目标已存在、跨卷、平台不支持排他改名或文件系统操作失败。
+pub fn rename_no_replace(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    match remote::pair(from, to)? {
+        None => local_rename_no_replace(from, to),
+        Some((connection, from, to)) => connection.rename_no_replace(&from, &to),
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn local_rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn local_rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |p: &Path| -> io::Result<Vec<u16>> {
+        let mut buf: Vec<_> = p.as_os_str().encode_wide().collect();
+        if buf.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        buf.push(0);
+        Ok(buf)
+    };
+    let (src, dst) = (wide(from)?, wide(to)?);
+    // SAFETY: 两段以 NUL 结尾的缓冲区在调用期间有效。不开启覆盖或跨卷复制。
+    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn local_rename_no_replace(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// 把文件 `from` 的内容和权限复制到 `to`，返回复制的字节数；`to` 已存在时覆盖。
 ///
 /// # Errors

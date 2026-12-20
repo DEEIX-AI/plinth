@@ -1,0 +1,16 @@
+[package]
+name = "plinth-update"
+description = "桌面客户端与发布工具共用的更新清单地址和签名验证。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+base64ct = "1.8"
+ed25519-dalek.workspace = true
+
+[lints]
+workspace = true

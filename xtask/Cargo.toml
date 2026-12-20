@@ -14,7 +14,8 @@ plinth-ext.workspace = true
 plinth-editor.workspace = true
 plinth-plugin.workspace = true
 serde_json.workspace = true
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+ed25519-dalek.workspace = true
+plinth-update.workspace = true
 plinth-config.workspace = true
 plinth-theme.workspace = true
 plinth-render.workspace = true
@@ -27,8 +28,8 @@ png.workspace = true
 roxmltree.workspace = true
 
 [dev-dependencies]
-proc-macro2 = "1"
-syn = { version = "2", default-features = false, features = ["parsing"] }
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [lints]
 workspace = true

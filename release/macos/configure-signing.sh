@@ -20,9 +20,16 @@ if ((remote_count == 4)); then
   exit 0
 fi
 
+# Match signing-identity.sh and pass on only the selected certificate source.
+certificate=APPLE_CERTIFICATE
+if [[ -n "${APPLE_CERTIFICATE_PATH:-}" ]]; then
+  certificate=APPLE_CERTIFICATE_PATH
+  [[ "$APPLE_CERTIFICATE_PATH" == /* ]] || APPLE_CERTIFICATE_PATH="$PWD/$APPLE_CERTIFICATE_PATH"
+fi
+inputs=("$certificate" APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD)
 present=0
 missing=()
-for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD; do
+for name in "${inputs[@]}"; do
   if [[ -n "${!name:-}" ]]; then
     present=$((present + 1))
   elif [[ "$name" != APPLE_CERTIFICATE_PASSWORD ]]; then
@@ -39,10 +46,11 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 
+identity="$(bash "$script_dir/signing-identity.sh")"
 echo 'SIGNING_MODE=apple' >> "$GITHUB_ENV"
-for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD; do
+for name in "${inputs[@]}"; do
   delimiter=__SIGNING__
   while [[ "${!name:-}" == *"$delimiter"* ]]; do delimiter+=_; done
   printf '%s<<%s\n%s\n%s\n' "$name" "$delimiter" "${!name:-}" "$delimiter" >> "$GITHUB_ENV"
 done
-bash "$script_dir/signing-identity.sh" >> "$GITHUB_ENV"
+printf '%s\n' "$identity" >> "$GITHUB_ENV"

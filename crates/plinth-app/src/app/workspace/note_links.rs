@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use plinth_editor::EntryKind;
+use super::note_io::{NoteReadError, read_complete_note};
+use super::scan::{ScanReport, markdown_paths};
 use plinth_preview::links::{WikiNames, WikiResult, local_target, normalize_path};
 use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract, wiki_target};
 
@@ -26,6 +27,7 @@ pub(crate) type Backlinks = BTreeMap<PathBuf, Vec<Citation>>;
 
 #[derive(Default)]
 pub(crate) struct Index {
+    report: ScanReport,
     notes: BTreeMap<PathBuf, Arc<Vec<Citation>>>,
     names: WikiNames,
     incoming: BTreeMap<PathBuf, Backlinks>,
@@ -83,81 +85,77 @@ fn citations(text: &str) -> impl Iterator<Item = Citation> + '_ {
     })
 }
 
-fn scan(root: &Path, notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, start: &Path) {
-    if !start.starts_with(root) {
-        return;
+impl Index {
+    fn scan(&mut self, start: &Path) {
+        for path in markdown_paths(
+            start,
+            None,
+            &[],
+            plinth_preview::markdown::is_markdown,
+            &mut self.report,
+        ) {
+            self.read_note(path);
+        }
     }
-    let mut dirs = vec![start.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in notes::entries(&dir).unwrap_or_default() {
-            if entry.kind == EntryKind::Dir {
-                dirs.push(entry.path);
-            } else {
-                read_note(notes, entry.path);
+
+    fn read_note(&mut self, path: PathBuf) {
+        let links = match read_complete_note(&path) {
+            Ok(note) => citations(&note.text).collect(),
+            Err(error) => {
+                // 保留名称用于定位文件，引用数在内容读全前不可用。
+                self.report.record(&path, error);
+                Vec::new()
+            }
+        };
+        self.notes.insert(path, Arc::new(links));
+    }
+
+    fn refresh(&mut self, root: &Path, path: PathBuf) {
+        if !path.starts_with(root) {
+            return;
+        }
+        self.report.forget(&path);
+        if self.notes.remove(&path).is_none() {
+            self.notes
+                .retain(|existing, _| !existing.starts_with(&path));
+        }
+        for parent in path.ancestors().take_while(|p| *p != root) {
+            if parent
+                .file_name()
+                .is_none_or(|name| name.to_string_lossy().starts_with('.'))
+            {
+                return;
+            }
+            match plinth_backend::fs::symlink_metadata(parent) {
+                Ok(meta) if meta.is_symlink() => return,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(error) => {
+                    self.report.record(&path, NoteReadError::Io(error));
+                    return;
+                }
             }
         }
+        if plinth_backend::fs::is_dir(&path) {
+            self.scan(&path);
+        } else if notebook::note_in(root, &path) {
+            self.read_note(path);
+        }
     }
 }
 
-fn read_note(notes: &mut BTreeMap<PathBuf, Arc<Vec<Citation>>>, path: PathBuf) {
-    match super::note_io::read_note_file(&path, super::note_io::MAX_NOTE_SCAN_BYTES) {
-        Ok(note) => {
-            notes.insert(path, Arc::new(citations(&note.text).collect()));
-        }
-        Err(
-            super::note_io::NoteReadError::CloudPlaceholder
-            | super::note_io::NoteReadError::TooLarge,
-        ) => {
-            // Keep the note discoverable by its name so opening a link can download or open it.
-            notes.insert(path, Arc::default());
-        }
-        Err(_) => {}
-    }
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "inspect local paths without following symlinks"
-)]
 fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
-    let mut notes = BTreeMap::new();
+    let mut index = Index::default();
     match (previous, changes) {
         (Some(previous), Changes::Paths(paths)) => {
-            notes.clone_from(&previous.notes);
+            index.notes.clone_from(&previous.notes);
+            index.report.clone_from(&previous.report);
             for path in paths {
-                if !path.starts_with(root) {
-                    continue;
-                }
-                if notes.remove(&path).is_none() {
-                    notes.retain(|existing, _| !existing.starts_with(&path));
-                }
-                // Walk from the root boundary without following hidden or symlink directories.
-                if !path
-                    .ancestors()
-                    .take_while(|parent| *parent != root)
-                    .all(|parent| {
-                        parent
-                            .file_name()
-                            .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
-                            && std::fs::symlink_metadata(parent)
-                                .is_ok_and(|info| !info.is_symlink())
-                    })
-                {
-                    continue;
-                }
-                if path.is_dir() {
-                    scan(root, &mut notes, &path);
-                } else if notebook::note_in(root, &path) && path.is_file() {
-                    read_note(&mut notes, path);
-                }
+                index.refresh(root, path);
             }
         }
-        _ => scan(root, &mut notes, root),
+        _ => index.scan(root),
     }
-    let mut index = Index {
-        notes,
-        ..Index::default()
-    };
     for path in index.notes.keys() {
         index.names.insert(path);
     }
@@ -197,7 +195,7 @@ enum Changes {
 
 #[derive(Default)]
 pub(crate) struct State {
-    root: Option<PathBuf>,
+    pub(in crate::app) root: Option<PathBuf>,
     pub(crate) index: Option<Arc<Index>>,
     queued: Option<Changes>,
     response: Option<mpsc::Receiver<Index>>,
@@ -208,7 +206,7 @@ impl App {
     /// 索引中未命中、索引尚未就绪或路径不在索引覆盖范围内时返回 `None`，由调用方回退到文件系统检查，
     /// 保证新建文件尚未完成增量扫描时不会误报断链。
     pub(crate) fn indexed_note_exists(&self, target: &Path) -> Option<bool> {
-        let root = self.editor.root()?;
+        let root = self.active_folder()?;
         if self.note_links.root.as_deref() != Some(root)
             || self.note_links.response.is_some()
             || self.note_links.queued.is_some()
@@ -232,7 +230,7 @@ impl App {
     }
 
     pub(crate) fn ensure_note_links(&mut self) {
-        let Some(root) = self.editor.root() else {
+        let Some(root) = self.active_folder() else {
             return;
         };
         if self.note_links.root.as_deref() != Some(root) {
@@ -249,7 +247,7 @@ impl App {
         let Some(root) = self.note_links.root.as_deref() else {
             return;
         };
-        if self.editor.root() != Some(root) {
+        if self.active_folder() != Some(root) {
             return;
         }
         if rescan {
@@ -302,6 +300,18 @@ impl App {
             .and_then(|rx| rx.try_recv().ok())
         {
             self.note_links.response = None;
+            if self.note_links.queued.is_none()
+                && self
+                    .note_links
+                    .index
+                    .as_ref()
+                    .is_none_or(|prev| prev.report != index.report)
+                && let Some(message) = index
+                    .report
+                    .warning(plinth_i18n::t!("workspace-backlinks-incomplete"))
+            {
+                self.notify(NoticeKind::Warning, message);
+            }
             self.note_links.index = Some(Arc::new(index));
             // 只有嵌入解析结果发生改变时，预探测才会使旧排版失效。
             self.preview.markdown.preprobed_key = None;
@@ -312,8 +322,12 @@ impl App {
     }
 
     fn note_links_target_path(&self) -> Option<(PathBuf, PathBuf)> {
-        let root = self.editor.root()?;
-        if self.note_links.root.as_deref() != Some(root) {
+        let root = self.active_folder()?;
+        if self.note_links.root.as_deref() != Some(root)
+            || self.note_links.response.is_some()
+            || self.note_links.queued.is_some()
+            || !self.note_links.index.as_ref()?.report.complete()
+        {
             return None;
         }
         let path = self

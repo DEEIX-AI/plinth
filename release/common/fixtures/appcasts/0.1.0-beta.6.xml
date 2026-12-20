@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>plinth</title>
+    <item>
+      <title>0.1.0-beta.6</title>
+      <sparkle:version>0.1.0-beta.6</sparkle:version>
+      <sparkle:shortVersionString>0.1.0-beta.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.0-beta.6/Plinth-0.1.0-beta.6-macos-arm64.dmg" length="8991814" type="application/octet-stream" sparkle:os="macos" arch="arm64" sparkle:edSignature="LBMFD6ZVNcTtUu8UyIrdpdJSqLWpmN3v+HDO94TKXSDbt7ClNailBVR9kkfLzdpCniQnkGabZL37FvF/6h+5Cw=="/>
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: +cCK1HkWOw49HJ/P8t1mD1dw01vFWeQo4+66+jRRdf5m/8j/8Vx+QY+ewFRzQLOpEt8LaYfIgcJMy8F+NJHbAg==
+length: 764
+-->

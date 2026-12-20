@@ -36,6 +36,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("plinth-watch", &["plinth-backend", "plinth-config"]),
     ("plinth-license", &["plinth-config"]),
     ("plinth-theme", &[]),
+    ("plinth-update", &[]),
     ("plinth-ext", &[]),
     // 保持扩展协议可独立用于排版层，桌面与开发工具共享读取、校验和安装插件包的实现。
     (
@@ -80,6 +81,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-syntax",
             "plinth-theme",
             "plinth-typeset",
+            "plinth-update",
             "plinth-version",
         ],
     ),
@@ -155,6 +157,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "plinth-syntax",
             "plinth-theme",
             "plinth-typeset",
+            "plinth-update",
             "plinth-version",
         ],
     ),

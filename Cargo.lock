@@ -2102,13 +2102,14 @@ dependencies = [
  "plinth-syntax",
  "plinth-theme",
  "plinth-typeset",
+ "plinth-update",
  "plinth-version",
  "rfd",
  "ropey",
  "roxmltree",
- "rustix 1.1.6",
  "serde_json",
  "sha2",
+ "tempfile",
  "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
@@ -2127,6 +2128,7 @@ name = "plinth-backend"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "rustix 1.1.6",
  "web-time",
  "windows-sys 0.59.0",
 ]
@@ -2406,6 +2408,14 @@ dependencies = [
  "plinth-theme",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "plinth-update"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "ed25519-dalek",
 ]
 
 [[package]]
@@ -4129,6 +4139,7 @@ dependencies = [
  "plinth-syntax",
  "plinth-theme",
  "plinth-typeset",
+ "plinth-update",
  "plinth-version",
  "png",
  "proc-macro2",

@@ -306,11 +306,11 @@ settings-text-width-wide = Wide
 settings-text-width-full = Full
 settings-check-updates = Check for Updates Automatically
 settings-update-channel = Update Channel
-settings-update-channel-desc = Beta delivers preview builds early; switch back to Stable and check for updates to return to the latest stable release — your local notes and settings stay intact
+settings-update-channel-desc = Beta offers early access to new features. After switching channels, check for updates and choose whether to install.
 settings-update-channel-stable = Stable
 settings-update-channel-beta = Beta
 settings-update-channel-stable-confirm = Switch to the Stable update channel?
-settings-update-channel-stable-confirm-detail = Your local notes and settings will be preserved; only the app version will roll back to the latest stable release after checking for updates.
+settings-update-channel-stable-confirm-detail = To return to Stable, check for updates after switching and follow the installation prompts. Checking alone won’t install anything. Your local notes and settings will be preserved.
 settings-update-channel-stable-confirm-btn = Switch to Stable
 settings-update-manual-rollback-title = Stable version { $version } is available
 settings-update-manual-rollback-detail = Rolling back to an earlier stable version requires downloading the installer from the official Releases page and replacing Plinth after quitting. Your local notes and settings will stay intact.
@@ -384,18 +384,23 @@ settings-updates-off = In-app updates aren’t available in this build
 settings-updates-idle = Not checked yet
 settings-updates-checking = Checking for updates…
 settings-updates-latest = Plinth is up to date
-settings-updates-found = A new version is available: { $version }
-settings-updates-found-download = Version { $version } is available. Click Update in the status bar to open the downloads page
+settings-updates-found = Version { $version } is available
+settings-updates-found-download = { $version } available. Select Update to open downloads.
 settings-updates-found-pacman = Version { $version } is available. Run sudo pacman -Syu to update
 settings-updates-found-scoop = Version { $version } is available. Run scoop update plinth to update
+settings-updates-failed-title = Couldn’t check for updates
+settings-updates-signature = Plinth couldn’t verify the update feed’s signature and blocked the update. Try again later.
 settings-updates-failed = Couldn’t check for updates. Try again later.
 settings-updates-failed-because = Couldn’t check for updates: { $reason }
 settings-updates-downloading = Downloading { $version }: { $percent }%
-settings-updates-ready = { $platform ->
-    [windows] { $version } is downloaded. It installs when you restart or quit Plinth.
-   *[other] { $version } is installed. Restart Plinth to use it.
-}
-settings-updates-install-failed = Couldn’t install the update: { $error }
+settings-updates-verifying = Verifying the { $version } update…
+settings-updates-ready = Downloaded { $version }. Restart or quit Plinth to install.
+settings-updates-download-failed = Couldn’t download the update. Try again.
+settings-updates-download-because = Download failed. { $reason }
+settings-updates-package-size = Update blocked. The package size doesn’t match the feed.
+settings-updates-package-signature = Update blocked. Couldn’t verify the package signature.
+settings-updates-package-installation = Unknown installer type. Check the installation folder.
+settings-updates-package-storage = Can’t save the update. Check disk space and permissions.
 settings-network-proxy-desc = Used for update checks, remote images, and sync
 settings-terminal-copy-on-select-desc = Copy selected text to the clipboard automatically
 settings-terminal-confirm-close-desc = Ask before closing a tab that’s still running a program
@@ -646,7 +651,7 @@ import-web-unsupported = Batch import is not available in the web preview
 ## Planned settings (non-interactive roadmap placeholders).
 
 settings-confirm-delete = Confirm Before Deleting
-settings-confirm-delete-desc = Ask for confirmation before deleting files or folders
+settings-confirm-delete-desc = Ask before moving files or folders to trash. Permanent deletion always requires confirmation.
 settings-confirm-drag = Confirm Before Moving by Drag
 settings-confirm-drag-desc = Ask for confirmation before moving files or folders in the sidebar
 settings-trash-destination = Trash Destination

@@ -112,7 +112,12 @@ fn index_and_search(root: &Path) {
     let mut index = FileIndex::collect_now(root);
     assert!(index.position_of(&note).is_some());
     let moved = dir.join("new note.md");
-    fs::rename(&note, &moved).unwrap();
+    assert_eq!(
+        fs::rename_no_replace(&note, &latest).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(&latest).unwrap(), "原文\n");
+    fs::rename_no_replace(&note, &moved).unwrap();
     index.apply(Changes {
         paths: vec![note.clone(), moved.clone()],
         rescan: false,

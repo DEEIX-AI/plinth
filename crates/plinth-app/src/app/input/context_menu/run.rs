@@ -5,14 +5,6 @@ use plinth_i18n::t;
 
 use super::*;
 
-/// 后台删除或移入废纸篓完成后的结果。
-#[derive(Debug)]
-pub(crate) struct TrashOutcome {
-    targets: Vec<(PathBuf, PathBuf)>,
-    results: Vec<std::io::Result<()>>,
-    permanent: bool,
-}
-
 impl App {
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
@@ -40,13 +32,7 @@ impl App {
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::CheckForUpdates => {
-                    if self.can_check_updates() {
-                        self.settings_check_updates();
-                    } else {
-                        self.open_settings_page(Some(crate::layout::SettingsPage::General));
-                    }
-                }
+                MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
                 MenuCommand::OpenLink(_, url) => {
                     if let Err(error) = crate::system::open_url(url) {
                         self.flash(error.to_string());
@@ -167,7 +153,16 @@ impl App {
                 _ => {}
             },
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
-            MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
+            MenuTarget::SearchResult(path, m, version, replacement) => {
+                let global = &self.panels.global;
+                if matches!(command, MenuCommand::ReplaceResult(_))
+                    && (global.engine.version() != version || global.replace.text() != replacement)
+                {
+                    self.flash(t!("workspace-replace-all-changed"));
+                    return;
+                }
+                self.run_search_result_command(command, path, m);
+            }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Markdown => match command {
                 MenuCommand::SpellReplace(i) => {
@@ -1081,11 +1076,13 @@ impl App {
         // 在此之前改名会使旧路径上重新出现该文件。
         self.wait_for_saves();
 
-        let Some(root) = self.folder_root(path) else {
+        let Some(root) = self.workspace_folder_of(path) else {
             self.close_form_dialog();
             return;
         };
-        let renamed = plinth_editor::rename_at(&root, path, input);
+        let renamed = crate::app::workspace::note_io::with_write_locks([root.as_path()], || {
+            plinth_editor::rename_at(&root, path, input)
+        });
         self.entry_renamed(path, renamed);
     }
 
@@ -1114,290 +1111,6 @@ impl App {
             }
         }
 
-        self.request_redraw();
-    }
-
-    /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。
-    pub(in crate::app) fn ask_delete(&mut self, path: &Path) {
-        self.ask_delete_all(vec![path.to_path_buf()], false);
-    }
-
-    /// 一次删除 `paths` 里的各项（文件树里多选时）；`permanent` 时不经废纸篓，确认时说明无法恢复。
-    ///
-    /// 打开的目录、附加的目录本身和它们以外的路径不删；一项都不剩时什么也不做。
-    pub(in crate::app) fn ask_delete_all(&mut self, mut paths: Vec<PathBuf>, permanent: bool) {
-        let Some(workspace) = &self.editor.workspace else {
-            return;
-        };
-        paths.retain(|path| (workspace.folder_of(path)).is_some_and(|folder| folder != path));
-        if paths.is_empty() {
-            return;
-        }
-
-        let permanent =
-            permanent || self.trash_destination() == plinth_config::TrashDestination::Permanent;
-        if self.window.handle.is_some() && self.confirm_delete_on() {
-            let (message, detail, button) = self.delete_prompt(&paths, permanent);
-            // 移入废纸篓或工作区 `.trash/` 可恢复，允许勾选「不再询问」；永久删除始终保持确认。
-            self.show_confirm_optional_remember(
-                &message,
-                &detail,
-                &button,
-                !permanent,
-                move |ok, never| ok.then(|| UserEvent::Delete(paths.clone(), permanent, never)),
-            );
-            return;
-        }
-
-        // 没有窗口（测试中）或关闭「删除前确认」时直接执行删除。
-        self.delete_entries(&paths, permanent);
-    }
-
-    /// 处理删除确认框的确认结果；移入废纸篓且勾选「不再询问」时关闭删除前确认设置。
-    pub(in crate::app) fn confirm_delete(
-        &mut self,
-        paths: &[PathBuf],
-        permanent: bool,
-        never_ask: bool,
-    ) {
-        if !permanent && never_ask {
-            self.config.confirm_delete = Some(false);
-            self.save_config();
-        }
-        self.delete_entries(paths, permanent);
-    }
-
-    /// 返回删除 `paths` 前确认框的问题、说明和按钮；`permanent` 时说明无法恢复。
-    pub(in crate::app) fn delete_prompt(
-        &self,
-        paths: &[PathBuf],
-        permanent: bool,
-    ) -> (String, String, String) {
-        let workspace_trash = !permanent
-            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash;
-        let message = match paths {
-            [path] => {
-                let name = plinth_editor::display_name(path);
-                // 类别取自文件树：远端的路径不能在界面线程上查询。
-                let folder = self.is_folder(path);
-                match (folder, permanent, workspace_trash) {
-                    (true, true, _) => {
-                        plinth_i18n::trusted!("common-delete-confirm-folder", name = name)
-                    }
-                    (false, true, _) => {
-                        plinth_i18n::trusted!("common-delete-confirm-item", name = name)
-                    }
-                    (true, false, true) => {
-                        plinth_i18n::trusted!("common-trash-workspace-confirm-folder", name = name)
-                    }
-                    (false, false, true) => {
-                        plinth_i18n::trusted!("common-trash-workspace-confirm-item", name = name)
-                    }
-                    (true, false, false) => {
-                        plinth_i18n::trusted!("common-trash-confirm-folder", name = name)
-                    }
-                    (false, false, false) => {
-                        plinth_i18n::trusted!("common-trash-confirm-item", name = name)
-                    }
-                }
-            }
-            many if permanent => {
-                plinth_i18n::trusted!("common-delete-confirm-items", count = many.len())
-            }
-            many if workspace_trash => {
-                plinth_i18n::trusted!("common-trash-workspace-confirm-items", count = many.len())
-            }
-            many => plinth_i18n::trusted!("common-trash-confirm-items", count = many.len()),
-        };
-        let (detail, button) = if permanent {
-            (
-                plinth_i18n::trusted!("common-delete-confirm-detail"),
-                plinth_i18n::trusted!("common-delete-button"),
-            )
-        } else if workspace_trash {
-            (
-                plinth_i18n::trusted!("common-trash-workspace-confirm-detail"),
-                plinth_i18n::trusted!("common-trash-workspace-move"),
-            )
-        } else {
-            (
-                plinth_i18n::trusted!("common-trash-confirm-detail"),
-                plinth_i18n::trusted!("common-trash-move"),
-            )
-        };
-        (message, detail.to_string(), button.to_string())
-    }
-
-    /// 把 `paths` 里的各项删除：`permanent` 时直接删除，否则移到废纸篓。
-    ///
-    /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
-    /// 某一项删除失败时提示原因，其余各项仍然删除。
-    pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
-        self.delete_entries_checked(paths, permanent, |_| Ok(()));
-    }
-
-    /// Recheck a previewed file in the worker immediately before moving it.
-    pub(in crate::app) fn delete_entries_checked(
-        &mut self,
-        paths: &[PathBuf],
-        permanent: bool,
-        check: impl Fn(&Path) -> std::io::Result<()> + Send + 'static,
-    ) {
-        if self.tasks.deleting {
-            self.flash(t!("common-trash-in-progress"));
-            return;
-        }
-        // 先等待后台保存完成，否则已删除的文件会被保存重新写出。
-        self.wait_for_saves();
-        if paths.is_empty() {
-            return;
-        }
-        // 删除前解析规范路径：删除符号链接本身之后磁盘条目已不在，无法再解析其原目标。
-        let targets: Vec<(PathBuf, PathBuf)> = paths
-            .iter()
-            .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
-            .collect();
-        let trash = self.trash;
-        let workspace_trash_root = (!permanent
-            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash)
-            .then(|| self.editor.workspace.as_ref().map(|w| w.root.to_path_buf()))
-            .flatten();
-        let run = move || {
-            let results: Vec<std::io::Result<()>> = targets
-                .iter()
-                .map(|(path, _)| {
-                    check(path)?;
-                    if permanent {
-                        plinth_backend::fs::remove_all(path)
-                    } else if let Some(root) = workspace_trash_root.as_deref()
-                        && path.strip_prefix(root).is_ok()
-                    {
-                        crate::app::workspace::link_rewrite::move_to_workspace_trash(root, path)
-                    } else {
-                        trash(path)
-                    }
-                })
-                .collect();
-            TrashOutcome {
-                targets,
-                results,
-                permanent,
-            }
-        };
-        if let Some(proxy) = self.link.proxy.clone() {
-            self.tasks.deleting = true;
-            plinth_editor::background::spawn_blocking(move || {
-                let outcome = run();
-                let _ = proxy.send_event(crate::app::UserEvent::TrashDone(Box::new(outcome)));
-            });
-        } else {
-            let outcome = run();
-            self.finish_delete_entries(outcome);
-        }
-    }
-
-    pub(in crate::app) fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
-        self.tasks.deleting = false;
-        self.entries_deleted(outcome.targets, outcome.results, outcome.permanent);
-    }
-
-    /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，
-    /// `permanent` 表示没有经过废纸篓。
-    fn entries_deleted(
-        &mut self,
-        paths: Vec<(PathBuf, PathBuf)>,
-        results: Vec<std::io::Result<()>>,
-        permanent: bool,
-    ) {
-        let mut deleted = Vec::new();
-        let mut deleted_orig = Vec::new();
-        for ((path, canonical), result) in paths.into_iter().zip(results) {
-            match result {
-                Ok(()) => {
-                    deleted_orig.push(path.clone());
-                    deleted.push((path, canonical));
-                }
-                Err(e) => {
-                    let name = plinth_editor::display_name(&path);
-                    let error = e.to_string();
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("common-trash-delete-failed", name = name, error = error),
-                    );
-                }
-            }
-        }
-        if deleted.is_empty() {
-            return;
-        }
-
-        let reopen_home = self.writing_workspace()
-            && self.editor.root().is_some()
-            && self.editor.documents.iter().any(|d| {
-                !d.is_dirty()
-                    && d.path.as_ref().is_some_and(|p| {
-                        deleted
-                            .iter()
-                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
-                    })
-            });
-        let ids: Vec<DocumentId> = self
-            .editor
-            .documents
-            .iter()
-            .filter(|d| {
-                !d.is_dirty()
-                    && d.path.as_ref().is_some_and(|p| {
-                        deleted
-                            .iter()
-                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
-                    })
-            })
-            .map(|d| d.id)
-            .collect();
-        self.close_documents(&ids);
-        if reopen_home && self.editor.documents.is_empty() {
-            self.ensure_default_home_tab();
-        }
-
-        // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
-        let mut pruned_pins = false;
-        if let Some(ws) = &mut self.editor.workspace {
-            pruned_pins = ws.prune_pinned_notes(|pin| {
-                deleted
-                    .iter()
-                    .any(|(orig, canon)| pin.starts_with(orig) || pin.starts_with(canon))
-            });
-            let was = ws.rows().iter().position(|e| {
-                deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
-            });
-            ws.refresh();
-            let count = ws.rows().len();
-            ws.select(was.filter(|_| count > 0).map(|i| i.min(count - 1)));
-            self.panels.tree.motion = None;
-            self.clamp_tree_scroll();
-        }
-        if pruned_pins {
-            self.invalidate_flat_notes();
-            self.remember_session();
-        }
-
-        let message = match deleted_orig.as_slice() {
-            [path] if permanent => t!(
-                "common-deleted-item",
-                name = plinth_editor::display_name(path)
-            ),
-            [path] => {
-                let name = plinth_editor::display_name(path);
-                t!("common-trash-moved-item", name = name)
-            }
-            many if permanent => t!("common-deleted-items", count = many.len()),
-            many => t!("common-trash-moved-items", count = many.len()),
-        };
-        self.picker_touched(deleted_orig);
-        self.files_changed_under_results();
-        self.flash(message);
-        self.relayout();
         self.request_redraw();
     }
 

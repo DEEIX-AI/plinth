@@ -12,7 +12,11 @@ fn sample_folder(name: &str) -> PathBuf {
 // 命令行在移动前规划，桌面在移动后规划。两边的结果都要能被真实笔记索引重新解析。
 fn move_and_reindex(root: &Path, from: &Path, to: &Path) -> Index {
     let directory = from.is_dir();
-    let plan = || plan_links(root, from, to, directory, disk_note);
+    let plan = || {
+        let (edits, report) = plan_links(root, from, to, directory, |_| true, disk_note);
+        assert!(report.complete());
+        edits
+    };
     let before = plan();
     fs::rename(from, to).unwrap();
     let after = plan();

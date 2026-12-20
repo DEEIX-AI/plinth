@@ -23,7 +23,7 @@ impl Staging {
     }
 
     fn commit(mut self, destination: &Path) -> io::Result<()> {
-        fs::rename(&self.path, destination)?;
+        plinth_config::files::rename_no_replace(&self.path, destination)?;
         self.moved = true;
         Ok(())
     }
@@ -337,7 +337,7 @@ fn move_to_backup(id: &str, root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(id);
     let backup = Staging::reserve(root, "removed")?;
     let dest = backup.join(id);
-    if let Err(e) = fs::rename(dir, &dest) {
+    if let Err(e) = plinth_config::files::rename_no_replace(dir, &dest) {
         let _ = fs::remove_dir(backup);
         return Err(e.to_string());
     }
@@ -363,7 +363,9 @@ fn commit_update(staging: Staging, root: &Path, id: &str) -> Result<PathBuf, Str
     let dest = root.join(id);
     let backup = move_to_backup(id, root)?;
     if let Err(e) = staging.commit(&dest) {
-        if fs::symlink_metadata(&dest).is_ok() || fs::rename(&backup, &dest).is_err() {
+        if fs::symlink_metadata(&dest).is_ok()
+            || plinth_config::files::rename_no_replace(&backup, &dest).is_err()
+        {
             return Err(format!(
                 "{e}. Previous plugin saved at {}",
                 backup.display()

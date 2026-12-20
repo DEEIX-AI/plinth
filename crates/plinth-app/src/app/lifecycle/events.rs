@@ -620,7 +620,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
-            UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
+            UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
             UserEvent::TerminalClose(id, whole, never_ask) => {
                 if never_ask {
                     self.config.terminal_confirm_close = Some(false);
@@ -699,13 +699,7 @@ impl App {
             }
             UserEvent::OpenSettings => self.open_settings(),
             #[cfg(target_os = "macos")]
-            UserEvent::CheckForUpdates => {
-                if self.can_check_updates() {
-                    self.settings_check_updates();
-                } else {
-                    self.open_settings_page(Some(crate::layout::SettingsPage::General));
-                }
-            }
+            UserEvent::CheckForUpdates => self.check_updates_from_menu(),
             #[cfg(target_os = "macos")]
             UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。
@@ -738,8 +732,8 @@ impl App {
             }
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UserEvent::ConfirmExportPdf(pick) => self.pick(pick),
-            UserEvent::Delete(paths, permanent, never_ask) => {
-                self.confirm_delete(&paths, permanent, never_ask);
+            UserEvent::Delete(plan, never_ask) => {
+                self.confirm_delete(plan, never_ask);
             }
             UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {

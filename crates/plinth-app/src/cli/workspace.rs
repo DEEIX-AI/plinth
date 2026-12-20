@@ -196,12 +196,20 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     }
     // 忽略文件的名称仍参与双链消歧，但不读取或改写这些文件的正文。
     let mut include = plinth_editor::search_filter(layout.root(), &[]);
-    let edits = plan_links(layout.root(), &from, &to, false, |path| {
-        if !include(path.strip_prefix(layout.root()).ok()?, false) {
-            return None;
-        }
-        disk_note(path)
-    });
+    let (edits, report) = plan_links(
+        layout.root(),
+        &from,
+        &to,
+        false,
+        |path| {
+            path.strip_prefix(layout.root())
+                .is_ok_and(|rel| include(rel, false))
+        },
+        disk_note,
+    );
+    if let Some(message) = report.warning(t!("workspace-links-incomplete")) {
+        eprintln!("{message}");
+    }
     for edit in &edits {
         let path = if edit.path == to { &from } else { &edit.path };
         if fs::symlink_metadata(checked_path(&layout, path)?)?.readonly {
@@ -227,16 +235,7 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     fs::create_dir_all(to.parent().ok_or(ErrorKind::InvalidInput)?)?;
     recheck(&from)?;
     recheck(&to)?;
-    // A concurrent creator of the destination must win even after a long scan.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        renameat_with(CWD, &from, CWD, &to, RenameFlags::NOREPLACE)?;
-    }
-    #[cfg(windows)]
-    crate::windows::rename_no_replace(&from, &to)?;
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    fs::rename(&from, &to)?;
+    fs::rename_no_replace(&from, &to)?;
 
     let history_root = plinth_config::files::local_history_dir();
     if let Some(root) = history_root.as_deref()

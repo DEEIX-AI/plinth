@@ -145,7 +145,9 @@ jobs:
 
       - name: Release metadata
         if: runner.os == 'Linux'
-        run: node release/common/check-release.mjs
+        run: |
+          node release/common/check-release.mjs
+          node --test release/common/*.test.mjs
 
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust
@@ -254,6 +256,33 @@ jobs:
       - name: Clippy
         if: runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test Apple signing with the system Bash
+        if: runner.os == 'macOS'
+        run: node --test release/common/macos-signing.test.mjs
+
+      - name: Detect Rosetta
+        id: rosetta
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          if /usr/bin/arch -x86_64 /usr/bin/true; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Rosetta unavailable. Intel Mac platform tests were skipped."
+            echo 'Intel Mac platform tests skipped because Rosetta is unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run Intel Mac platform tests with Rosetta
+        if: steps.rosetta.outputs.available == 'true'
+        shell: bash
+        run: |
+          rustup target add x86_64-apple-darwin
+          log="$RUNNER_TEMP/intel-mac-tests.log"
+          cargo test --locked -p plinth-app --lib --target x86_64-apple-darwin macos:: -- --color never | tee "$log"
+          grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" >> "$GITHUB_STEP_SUMMARY" || {
+            echo "::error::No passing Intel Mac platform tests found"
+            exit 1
+          }
 
       - name: Install nextest
         uses: taiki-e/install-action@nextest

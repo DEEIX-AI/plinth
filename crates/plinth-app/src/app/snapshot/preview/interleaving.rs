@@ -613,7 +613,8 @@ fn wiki_relocation_opens_the_moved_note_from_its_rewritten_embed() {
     std::fs::write(&from, "# 章节").unwrap();
     std::fs::write(dir.join("Plan.v2.md"), "# Other").unwrap();
     std::fs::rename(&from, &to).unwrap();
-    let edits = plan_links(&dir, &from, &to, false, disk_note);
+    let (edits, report) = plan_links(&dir, &from, &to, false, |_| true, disk_note);
+    assert!(report.complete());
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].path, source);
     std::fs::write(&source, &edits[0].next_text).unwrap();

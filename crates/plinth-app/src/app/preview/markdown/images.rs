@@ -1513,6 +1513,7 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
         let dir = path
             .parent()
             .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
+        plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         static CLEANED: std::sync::Once = std::sync::Once::new();
         CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
         if path.is_file() {
@@ -1520,12 +1521,6 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
                 let _ = file.set_modified(std::time::SystemTime::now());
             }
             return Ok(());
-        }
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1538,10 +1533,12 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
         )
         .is_err()
         {
-            let _ = std::fs::remove_file(&part);
             return Err(t!("preview-markdown-download-failed").to_owned());
         }
-        plinth_config::files::replace_file(&part, path).map_err(|e| e.to_string())
+        plinth_config::files::replace_file(&part, path).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.to_string()
+        })
     }
 }
 

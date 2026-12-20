@@ -135,11 +135,14 @@ fn global_search_finds_opens_and_replaces() {
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.panels.global.engine.results.len(), 2);
 
-    // 弹出确认框后结果发生变化（重新搜索后少了一处）时不替换，等待用户重新确认。
+    // 弹出确认框后替换文本变化时不替换，等待用户重新确认。
     app.panels.global.replace_open = true;
     app.panels.global.replace.set_text("settings");
     let total = app.panels.global.engine.total();
-    app.replace_all_confirmed(total + 1);
+    app.ask_replace_all();
+    app.panels.global.replace.set_text("unconfirmed");
+    accept_replacement(&mut app);
+    app.panels.global.replace.set_text("settings");
     assert_eq!(app.panels.global.engine.total(), total);
     assert!(
         std::fs::read_to_string(dir.join("src/main.rs"))
@@ -147,9 +150,8 @@ fn global_search_finds_opens_and_replaces() {
             .contains("config")
     );
 
-    // 没有窗口时不弹系统确认框，直接替换。
     app.ask_replace_all();
-    finish_search(&mut app);
+    accept_replacement(&mut app);
 
     assert_eq!(
         std::fs::read_to_string(dir.join("src/main.rs")).unwrap(),
@@ -259,4 +261,230 @@ fn showing_only_matching_lines_hides_the_rest_until_turned_off() {
     assert_eq!(rows(&app), 201);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn start_replacement(app: &mut App) {
+    app.focus_global_search(true, Some("p1needle".into()));
+    app.panels.global.replace.set_text("changed");
+    app.run_global_search();
+    finish_search(app);
+}
+
+fn accept_replacement(app: &mut App) {
+    use winit::keyboard::{Key, NamedKey};
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    app.poll_replace_all();
+    finish_search(app);
+}
+
+#[test]
+fn attached_replace_row_and_batch_respect_each_root_independently() {
+    let (mut app, a, b) = attached_workspace("replace-owner");
+    start_replacement(&mut app);
+    let path = b.join("note.md");
+    let lock = plinth_config::WorkspaceLayout::new(&b)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    let index = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|file| file.path == path)
+        .unwrap();
+    let row = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|row| *row == ResultRow::File(index))
+        .unwrap();
+    app.press_row_action(row, RowAction::Replace);
+    app.poll_replace_all();
+    finish_search(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "p1needle\n");
+    start_replacement(&mut app);
+    app.ask_replace_all();
+    accept_replacement(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(a.join("note.md")).unwrap(),
+        "changed\n"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "p1needle\n");
+    drop(lock);
+    let _a = plinth_config::WorkspaceLayout::new(&a)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    start_replacement(&mut app);
+    app.ask_replace_all();
+    accept_replacement(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "changed\n");
+}
+
+#[test]
+fn replace_preview_expires_even_if_the_match_count_does_not_change() {
+    for change in [
+        "refresh",
+        "identical-refresh",
+        "edited",
+        "query",
+        "replacement",
+        "scope",
+        "position",
+        "opened",
+    ] {
+        let (mut app, a, b) = attached_workspace(change);
+        if change == "edited" {
+            app.open_path(&b.join("note.md"));
+        }
+        start_replacement(&mut app);
+        assert_eq!(app.panels.global.engine.total(), 2);
+        app.ask_replace_all();
+        assert!(app.overlays.alert.is_some());
+        let path = b.join("note.md");
+        match change {
+            "refresh" => {
+                std::fs::write(&path, "new line\np1needle\n").unwrap();
+                app.panels
+                    .global
+                    .engine
+                    .refresh_files([(path.clone(), None)]);
+                finish_search(&mut app);
+            }
+            "identical-refresh" => {
+                app.panels
+                    .global
+                    .engine
+                    .refresh_files([(path.clone(), None)]);
+                finish_search(&mut app);
+            }
+            "edited" => {
+                app.run(plinth_editor::Command::Insert("prefix ".into()));
+            }
+            "query" => app.panels.global.query.set_text("something else"),
+            "replacement" => app.panels.global.replace.set_text("unseen"),
+            "scope" => {
+                assert!(app.editor.workspace.as_mut().unwrap().remove_folder(&b));
+            }
+            "position" => {
+                app.panels.global.engine.results[0].matches[0].line += 1;
+            }
+            "opened" => app.open_path(&path),
+            _ => unreachable!(),
+        }
+        assert_eq!(app.panels.global.engine.total(), 2);
+        accept_replacement(&mut app);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            if change == "refresh" {
+                "new line\np1needle\n"
+            } else {
+                "p1needle\n"
+            },
+            "{change}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(a.join("note.md")).unwrap(),
+            "p1needle\n",
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn binary_attachments_do_not_block_replace_all_across_folders() {
+    let (mut app, a, b) = attached_workspace("replace-with-attachment");
+    let image = b.join("image.png");
+    let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rp1needle";
+    std::fs::write(&image, bytes).unwrap();
+    start_replacement(&mut app);
+    assert!(!app.panels.global.engine.incomplete());
+    app.ask_replace_all();
+    accept_replacement(&mut app);
+    for root in [a, b] {
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "changed\n"
+        );
+    }
+    assert_eq!(std::fs::read(image).unwrap(), bytes);
+}
+
+#[test]
+fn incomplete_search_never_confirms_replace_all() {
+    let (mut app, a, b) = attached_workspace("incomplete-replace");
+    std::fs::remove_dir_all(&b).unwrap();
+    start_replacement(&mut app);
+    assert!(app.panels.global.engine.incomplete());
+    app.ask_replace_all();
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(
+        std::fs::read_to_string(a.join("note.md")).unwrap(),
+        "p1needle\n"
+    );
+}
+
+#[test]
+fn attached_locked_open_buffer_is_not_edited_by_replace_all() {
+    let (mut app, a, b) = attached_workspace("locked-open-replace");
+    let path = b.join("note.md");
+    app.open_path(&path);
+    start_replacement(&mut app);
+    app.ask_replace_all();
+    let held = plinth_config::WorkspaceLayout::new(&b)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    accept_replacement(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(a.join("note.md")).unwrap(),
+        "changed\n"
+    );
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap(), "p1needle\n");
+    drop(held);
+    start_replacement(&mut app);
+    app.ask_replace_all();
+    accept_replacement(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().text().rope().unwrap(),
+        "changed\n"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "p1needle\n");
+}
+
+#[test]
+fn replace_preview_context_menu_cannot_retarget_the_same_match_index() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    let (mut app, _, _) = attached_workspace("row-menu");
+    start_replacement(&mut app);
+    let index = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|row| matches!(row, ResultRow::Match(_, 0)))
+        .unwrap();
+    let row = app.result_row_rect(index);
+    app.context_click(row.x + 30.0, row.y + 8.0);
+    let MenuTarget::SearchResult(path, Some(0), ..) =
+        &app.overlays.context_menu.as_ref().unwrap().target
+    else {
+        panic!("expected a search match menu");
+    };
+    let path = path.clone();
+    std::fs::write(&path, "moved\np1needle\n").unwrap();
+    app.panels
+        .global
+        .engine
+        .refresh_files([(path.clone(), None)]);
+    finish_search(&mut app);
+    assert!(app.overlays.context_menu.is_some());
+    app.run_menu_command(MenuCommand::ReplaceResult(false));
+    app.poll_replace_all();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "moved\np1needle\n");
 }

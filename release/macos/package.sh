@@ -6,6 +6,10 @@ phase="${1:?a packaging phase is required}"
 target="${2:?a Rust target triple is required}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$script_dir/../.." && pwd)"
+certificate_path="${APPLE_CERTIFICATE_PATH:-}"
+if [[ -n "$certificate_path" && "$certificate_path" != /* ]]; then
+  certificate_path="$PWD/$certificate_path"
+fi
 cd "$root"
 case "$target" in
   aarch64-apple-darwin) arch=arm64; binary_arch=arm64 ;;
@@ -31,13 +35,56 @@ make_workdir() { workdir="$(mktemp -d "$bundle/.package-macos.XXXXXX")"; }
 import_certificate() {
   make_workdir
   keychain="$workdir/signing.keychain-db"
-  local password
+  local password certificate="$certificate_path"
   password="$(openssl rand -hex 24)"
-  printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$workdir/certificate.p12"
+  if [[ -z "$certificate" ]]; then
+    certificate="$workdir/certificate.p12"
+    printf '%s' "${APPLE_CERTIFICATE:?a signing certificate is required}" | base64 --decode > "$certificate"
+  fi
   security create-keychain -p "$password" "$keychain"
   security unlock-keychain -p "$password" "$keychain"
-  security import "$workdir/certificate.p12" -k "$keychain" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign
+  security import "$certificate" -k "$keychain" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+}
+
+notarize() {
+  xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+  xcrun stapler staple "$2"
+}
+
+sign_apple_app() {
+  import_certificate
+  local binary kind nested
+  # Keep the array nonempty: Bash 3.2 with nounset rejects empty array expansions.
+  local -a args=(--force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp)
+  local profile="$workdir/embedded.provisionprofile"
+  if [[ -n "${APPLE_PROVISIONING_PROFILE:-}" ]]; then
+    printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$profile" || fail "invalid provisioning profile encoding"
+    [[ -s "$profile" ]] || fail "empty provisioning profile"
+  fi
+
+  # Sign Mach-O leaves before their containing XPCs, frameworks and app.
+  # A failed find in a process substitution would silently truncate the list.
+  find "$app/Contents" -type f -print0 > "$workdir/files"
+  while IFS= read -r -d '' binary; do
+    kind="$(file -bE "$binary")"
+    if [[ "$kind" == *Mach-O* ]]; then
+      codesign "${args[@]}" "$binary"
+    fi
+  done < "$workdir/files"
+  find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0 > "$workdir/nested"
+  while IFS= read -r -d '' nested; do
+    codesign "${args[@]}" "$nested"
+  done < "$workdir/nested"
+
+  # Only the outer app may receive the iCloud provisioning profile and entitlements.
+  if [[ -f "$profile" ]]; then
+    mv "$profile" "$app/Contents/embedded.provisionprofile"
+    args+=(--entitlements "$script_dir/plinth-icloud.entitlements")
+  fi
+  codesign "${args[@]}" "$app"
+  ditto -c -k --keepParent "$app" "$workdir/app.zip"
+  notarize "$workdir/app.zip" "$app"
 }
 
 sign_external() {
@@ -59,26 +106,7 @@ case "$phase" in
     mkdir -p "$bundle/macos"
     mv "$bundle/plinth.app" "$app"
     if [[ "$mode" == apple ]]; then
-      import_certificate
-      # Optional Developer ID Provisioning Profile + iCloud Ubiquity Container entitlements
-      local -a app_entitlement_args=()
-      if [[ -n "${APPLE_PROVISIONING_PROFILE:-}" ]]; then
-        printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$app/Contents/embedded.provisionprofile"
-        app_entitlement_args=(--entitlements "$root/release/macos/plinth-icloud.entitlements")
-      fi
-      # Sign Mach-O leaves before their containing XPCs, frameworks and app.
-      while IFS= read -r -d '' binary; do
-        if file -b "$binary" | grep -q Mach-O; then
-          codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$binary"
-        fi
-      done < <(find "$app/Contents" -type f -print0)
-      while IFS= read -r -d '' nested; do
-        codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$nested"
-      done < <(find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0)
-      codesign --force --options runtime "${app_entitlement_args[@]}" --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$app"
-      ditto -c -k --keepParent "$app" "$workdir/app.zip"
-      xcrun notarytool submit "$workdir/app.zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-      xcrun stapler staple "$app"
+      sign_apple_app
     fi
     ;;
   sign-app)
@@ -113,8 +141,7 @@ case "$phase" in
     elif [[ "$mode" == apple ]]; then
       import_certificate
       codesign --force --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$dmg"
-      xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-      xcrun stapler staple "$dmg"
+      notarize "$dmg" "$dmg"
     else
       fail "sign-dmg requires an Apple signing provider"
     fi

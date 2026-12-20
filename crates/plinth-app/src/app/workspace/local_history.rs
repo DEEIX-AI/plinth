@@ -1,5 +1,6 @@
 //! 单文档本地版本历史：保存时记录轻量快照，并在快速打开卡片中浏览与按撤销栈恢复。
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -7,7 +8,7 @@ use crate::app::input::palette::{matched, needle, rate};
 
 /// 每个文档最多保留的本地历史快照数量。
 pub(crate) const MAX_SNAPSHOTS: usize = 30;
-/// 单个快照允许写入的最大字节数（2 MB），避免大文件频繁保存占满磁盘。
+/// 日常保存的快照上限。批量修改前的恢复副本另受编辑器文件上限约束。
 pub(crate) const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const SNAPSHOT_EXT: &str = "snap";
 
@@ -60,12 +61,13 @@ fn preview_snippet(bytes: &[u8]) -> String {
     }
 }
 
-fn collect_snap_files(dir: &Path) -> Vec<(u64, PathBuf)> {
-    let Ok(entries) = plinth_backend::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+fn collect_snap_files(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
     let mut snaps = Vec::new();
-    for entry in entries.flatten() {
+    for entry in plinth_backend::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.kind.is_file() {
+            continue;
+        }
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some(SNAPSHOT_EXT) {
             continue;
@@ -80,54 +82,71 @@ fn collect_snap_files(dir: &Path) -> Vec<(u64, PathBuf)> {
         snaps.push((ts, path));
     }
     snaps.sort_by_key(|a| std::cmp::Reverse(a.0));
-    snaps
+    Ok(snaps)
 }
 
 /// 若内容与最新快照不同且不超过 [`MAX_SNAPSHOT_BYTES`]，为 `doc_path` 写入一条新快照并裁剪旧记录。
-pub(crate) fn record_snapshot(
+pub(crate) fn record_snapshot(root: &Path, doc_path: &Path, content: &[u8], now_ms: u64) -> bool {
+    content.len() <= MAX_SNAPSHOT_BYTES
+        && ensure_snapshot(root, doc_path, content, now_ms).unwrap_or(false)
+}
+
+/// 成功时返回是否新建。只有逐字节相同的现存快照可以复用。
+pub(super) fn ensure_snapshot(
     root: &Path,
     doc_path: &Path,
     content: &[u8],
     mut now_ms: u64,
-) -> bool {
-    if content.len() > MAX_SNAPSHOT_BYTES || plinth_config::files::ensure_private_dir(root).is_err()
-    {
-        return false;
+) -> io::Result<bool> {
+    use plinth_backend::fs;
+    if content.len() as u64 > plinth_editor::LARGE_FILE {
+        return Err(io::ErrorKind::FileTooLarge.into());
     }
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
-    let mut existing = collect_snap_files(&dir);
-    if let Some((_, latest_path)) = existing.first()
-        && plinth_backend::fs::read(latest_path).ok().as_deref() == Some(content)
-    {
-        return false;
+    for parent in [root, &dir] {
+        plinth_config::files::ensure_private_dir(parent)?;
+        if !fs::symlink_metadata(parent)?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
     }
-    if plinth_config::files::ensure_private_dir(&dir).is_err() {
-        return false;
+    let mut existing = collect_snap_files(&dir)?;
+    let matches = |path: &Path| -> io::Result<bool> {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(meta.is_file() && meta.len == content.len() as u64 && fs::read(path)? == content)
+    };
+    if let Some((_, latest)) = existing.first()
+        && matches(latest)?
+    {
+        return Ok(false);
     }
     if let Some((latest, _)) = existing.first() {
         now_ms = now_ms.max(latest.saturating_add(1));
     }
     let snap_path = loop {
         let path = dir.join(format!("{now_ms}.{SNAPSHOT_EXT}"));
-        match plinth_backend::fs::create_new(&path, content) {
+        match plinth_config::local_history::create_snapshot(&path, content) {
             Ok(()) => break path,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && now_ms < u64::MAX => {
                 now_ms += 1
             }
-            Err(_) => return false,
+            Err(error) => return Err(error),
         }
     };
+    if !matches(&snap_path)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     existing.insert(0, (now_ms, snap_path));
     for (_, old_path) in existing.into_iter().skip(MAX_SNAPSHOTS) {
         let _ = plinth_backend::fs::remove_file(old_path);
     }
-    true
+    Ok(true)
 }
 
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
 pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapshot> {
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
     collect_snap_files(&dir)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
             let bytes = plinth_backend::fs::read(&path).ok()?;
@@ -168,7 +187,7 @@ fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
 }
 
 impl App {
-    pub(super) fn local_history_root(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn local_history_root(&self) -> Option<PathBuf> {
         self.history
             .local_history_root
             .clone()
@@ -216,7 +235,7 @@ impl App {
         let mut entries = Vec::new();
         let mut seen_hashes = std::collections::HashSet::new();
 
-        if let Some(ws_root) = self.editor.root() {
+        if let Some(ws_root) = self.workspace_folder_of(&path).as_deref() {
             let layout = plinth_config::WorkspaceLayout::new(ws_root);
             if let Some(rel) = layout.normalize_relative(&path) {
                 let human_label = plinth_i18n::t!("workspace-history-author-human");
@@ -377,6 +396,37 @@ mod tests {
             b"previous owner"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn required_snapshots_reject_oversize_and_only_reuse_equal_regular_files() {
+        let root = temp_root("required");
+        let file = root.join("note.md");
+        std::fs::write(&file, "body").unwrap();
+        let large = vec![b'a'; MAX_SNAPSHOT_BYTES + 1];
+        assert!(!record_snapshot(&root, &file, &large, 10));
+        assert!(ensure_snapshot(&root, &file, &large, 11).unwrap());
+        assert!(!ensure_snapshot(&root, &file, &large, 12).unwrap());
+        let dir = plinth_config::local_history::snapshot_dir(&root, &file);
+        let latest = dir.join("11.snap");
+        std::fs::write(&latest, vec![b'b'; large.len()]).unwrap();
+        assert!(ensure_snapshot(&root, &file, &large, 13).unwrap());
+        assert_eq!(std::fs::read(dir.join("13.snap")).unwrap(), large);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&file, dir.join("14.snap")).unwrap();
+            assert!(ensure_snapshot(&root, &file, b"body", 15).unwrap());
+            assert!(dir.join("15.snap").is_file());
+        }
+        let oversized = vec![0; plinth_editor::LARGE_FILE as usize + 1];
+        assert_eq!(
+            ensure_snapshot(&root, &file, &oversized, 16)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        assert!(!dir.join("16.snap").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

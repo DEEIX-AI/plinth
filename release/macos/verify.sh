@@ -90,6 +90,9 @@ and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate lea
 verify_app() {
   local app="$1" plist minimum executable binary archs minos
   plist="$app/Contents/Info.plist"
+  if [[ -n "${PLINTH_UPDATE_TRACK:-}" ]]; then
+    plutil -convert json -o - "$plist" | node "$(dirname "$0")/../common/verify-build.mjs" - "$arch"
+  fi
   if [[ -n "${PLINTH_UPDATE_PUBLIC_KEY:-}" ]]; then
     [[ "$(plutil -extract SUPublicEDKey raw -o - "$plist")" == "$PLINTH_UPDATE_PUBLIC_KEY" ]] || fail "unexpected Sparkle public key in final DMG"
     for flag in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do

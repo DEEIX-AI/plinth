@@ -124,7 +124,7 @@ Unix 上，创建敏感目录时设置 `0700`，桌面启动维护时也收紧�
 1. **macOS 大小写兼容**：仅有旧小写目录时沿用。若两目录已各自存在，优先使用 `Plinth/`，不自动合并或删除另一份数据。
 2. **旧历史**：保留 `local-history/` 及已有 `.plinth/history/`。本轮不导入新对象库，不删除旧桶。
 3. **缓存、日志和锁**：新写入按 §3.1 分层。旧位置的图片缓存、日志及状态目录下的旧工作区锁原样保留。升级时请同时更新 GUI 与 CLI，以便二者使用相同的锁目录。
-4. **不可变平台标识**：迁移不得改变已发布的 `io.github.loosand.plinth`（macOS Bundle ID / Sparkle key account）、`iCloud.io.github.loosand.plinth`、Windows MSI `UpgradeCode` 或 `PLINTH_UPDATE_PRIVATE_KEY`。
+4. **不可变平台标识**：迁移不得改变已发布的 `io.github.loosand.plinth`（macOS Bundle ID / Sparkle key account）、`iCloud.io.github.loosand.plinth`、Windows MSI `UpgradeCode` 或更新签名密钥 `PLINTH_UPDATE_PRIVATE_KEY`、`PLINTH_LEGACY_UPDATE_PRIVATE_KEY`。
 5. **Linux 字体库**：若 `$XDG_DATA_HOME/plinth/fonts/` 尚不存在且旧的 `$XDG_STATE_HOME/plinth/fonts/` 已存在，下载字体、导入字体和 `font-tags.json` 均沿用旧库读写。两个目录并存时只使用新库，保留旧库原样。显式指定总根或 State 时只使用该覆盖路径内的字体库。
 
 ---

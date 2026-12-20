@@ -38,7 +38,8 @@ pub fn search_file(
     scan(matcher, buffer, path, limit, cancel, LargeFile::Host)
 }
 
-/// 本机工作区跳过仅在线的云盘占位文件。大文件按编辑器支持的编码分块搜索。
+/// 本机工作区仅在无法完整读取时返回 `None`，包括仅在线的云盘占位文件。
+/// 二进制附件、目录和增量刷新中已删除的文件按零命中处理，不阻止其他文件替换。
 pub fn search_local_file(
     matcher: &Matcher,
     buffer: &mut Vec<u8>,
@@ -46,8 +47,14 @@ pub fn search_local_file(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
-    if plinth_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.cloud_placeholder) {
-        return None;
+    match plinth_backend::fs::symlink_metadata(path) {
+        Ok(meta) if meta.cloud_placeholder => return None,
+        Ok(meta) if meta.is_dir() => return Some((Vec::new(), false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some((Vec::new(), false));
+        }
+        Err(_) => return None,
+        Ok(_) => {}
     }
     scan(matcher, buffer, path, limit, cancel, LargeFile::Editor)
 }
@@ -81,7 +88,10 @@ fn scan(
     let mut left = size;
     read_chunk(&mut file, buffer, &mut left, CHUNK.max(BINARY_SNIFF)).ok()?;
     let wide = utf16_text(buffer);
-    if looks_binary(buffer) || (large && wide && large_file == LargeFile::Editor) {
+    if looks_binary(buffer) {
+        return (large_file == LargeFile::Editor).then(|| (Vec::new(), false));
+    }
+    if large && wide && large_file == LargeFile::Editor {
         return None;
     }
 

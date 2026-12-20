@@ -493,6 +493,8 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         (error.to_owned(), p.error)
     } else if g.query.text().is_empty() {
         (String::new(), p.text_dim)
+    } else if engine.incomplete() && !searching {
+        (t!("workspace-search-incomplete").to_owned(), p.error)
     } else if searching && files == 0 {
         (t!("workspace-search-searching").to_owned(), p.text_dim)
     } else {

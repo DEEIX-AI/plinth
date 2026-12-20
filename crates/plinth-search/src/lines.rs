@@ -142,7 +142,7 @@ pub(crate) fn collect(
 /// # Panics
 ///
 /// `start` 或 `end` 不在 `line` 的字符边界上时 panic。
-fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
+pub fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
     let indent = line.len() - line.trim_start().len();
     let start = start.max(indent);
     let end = end.max(start);

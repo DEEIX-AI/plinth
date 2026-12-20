@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { allReleaseAssets, buildPlan, collectReleaseAssets, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
+import { BETA_CHANNEL_BASE, MIRROR_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
+import { api } from "./published.mjs";
+import { betaBranchHead, existingDraft, formatChecksums, inspectRelease } from "./publish.mjs";
+import { signUpdates } from "./sign-updates.mjs";
+import { updateTracks } from "./update-compat.mjs";
+import { publicKey, signFeed, verificationKey, verifyFeed } from "./update-signing.mjs";
+import { extractAssetSizes } from "./sync-website.mjs";
+import { createMissing } from "./sync-r2.mjs";
+import { verifyPublished } from "./verify-published.mjs";
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const head = "1".repeat(40);
+const refs = [{ ref: "refs/heads/update-channels", object: { sha: head } }];
+const noWrites = { run: () => assert.fail("unexpected gh call"), create: () => assert.fail("unexpected R2 write") };
+
+function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
+  const tag = `v${version}`;
+  const directory = mkdtempSync(join(tmpdir(), "plinth-test-release-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const keys = {};
+  const files = new Map();
+  const out = join(directory, "out");
+  for (const track of updateTracks(version)) {
+    const { privateKey } = signers[track] ?? generateKeyPairSync("ed25519");
+    keys[track] = publicKey(privateKey);
+    for (const platform of releasePlatforms) {
+      const plan = buildPlan(platform, version, track);
+      const bundle = join(directory, plan.artifact);
+      for (const asset of releaseAssets(platform, version, track).filter(a => a.update || plan[a.directory])) {
+        mkdirSync(join(bundle, asset.directory), { recursive: true });
+        const payload = asset.update && !duplicate
+          ? JSON.stringify({ version, key: keys[track], channels: updateChannels(version, track), name: asset.name })
+          : asset.sourceName;
+        writeFileSync(join(bundle, asset.directory, asset.sourceName), payload);
+      }
+      signUpdates({ platform, version, track, bundle, key: privateKey });
+      collectReleaseAssets({ platform, version, track, bundle, out });
+      for (const { name } of releaseAssets(platform, version, track)) files.set(name, readFileSync(join(out, name)));
+    }
+  }
+  files.set("SHA256SUMS", Buffer.from(formatChecksums([...files].map(([name, bytes]) => ({ name, sha256: sha256(bytes) })))));
+  const release = { tag_name: tag, draft: false, prerelease: version.includes("-"), assets: [] };
+  const latest = release.prerelease ? { tag_name: "v0.0.11", draft: false, prerelease: false } : release;
+  const published = release.prerelease ? [release, latest] : [release];
+  const urls = new Map();
+  for (const [name, bytes] of files) {
+    const url = releaseAssetUrl(version, name);
+    release.assets.push({ name, state: "uploaded", size: bytes.length, digest: `sha256:${sha256(bytes)}`, browser_download_url: url });
+    urls.set(url, bytes);
+    if (name.endsWith(".xml")) {
+      if (!release.prerelease) urls.set(`${STABLE_CHANNEL_BASE}/${name}`, bytes);
+      if (release.prerelease || name.startsWith("current-")) {
+        const betaFile = name.replace(/^current-/, "");
+        for (const base of [BETA_CHANNEL_BASE, BETA_CHANNEL_BASE.replace("update-channels", head)]) {
+          urls.set(`${base}/${betaFile}`, bytes);
+        }
+      }
+    } else urls.set(`${MIRROR_BASE}/${tag}/${name}`, bytes);
+  }
+  const request = async (url, options) => {
+    assert.equal(options.method, undefined);
+    if (url === `${api}/releases/tags/${tag}`) return Response.json(release);
+    if (url === `${api}/releases?per_page=100&page=1`) return Response.json(published);
+    if (url === `${api}/releases/latest`) return Response.json(latest);
+    assert.ok(urls.has(url), url);
+    const value = urls.get(url);
+    return typeof value === "number" ? new Response("", { status: value }) : new Response(value);
+  };
+  const check = (overrides = {}, writers = noWrites) =>
+    verifyPublished({ version, tag, keys, request, ...overrides }, writers);
+  return { check, release, published, urls, files, tag, keys, out };
+}
+
+test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {
+  for (const version of ["0.1.0-beta.7", "0.0.11", "0.1.0", "0.1.1"]) {
+    const { check, urls, release, files } = fixture(t, version);
+    assert.equal(files.size, release.prerelease ? 21 : version === "0.0.11" ? 23 : 37);
+    await check();
+    urls.set(`${release.prerelease ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE}/appcast-linux.xml`, Buffer.from("old"));
+    await assert.rejects(check(), release.prerelease ? /Beta: length/ : /Stable: length/);
+  }
+});
+
+test("recovery refuses bad tags, published drafts, duplicate or missing files and unavailable downloads", async (t) => {
+  const { check, release, urls, tag } = fixture(t);
+  assert.throws(() => existingDraft([release], tag), /already published/);
+  await assert.rejects(check({ tag: "v0.0.1", repair: "beta" }), /VERSION/);
+  await assert.rejects(check({ repair: "all" }), /must name/);
+  release.draft = true;
+  await assert.rejects(check({ repair: "r2" }), /expected published/);
+  release.draft = false;
+  const asset = release.assets.pop();
+  await assert.rejects(check(), /asset count/);
+  release.assets.push(release.assets[0]);
+  await assert.rejects(check(), /invalid asset SHA256SUMS/);
+  release.assets.pop();
+  release.assets.push(asset);
+  urls.set(asset.browser_download_url, 403);
+  await assert.rejects(check({ repair: "beta" }), /HTTP 403/);
+  urls.set(asset.browser_download_url, Buffer.alloc(asset.size + 1));
+  await assert.rejects(check({ repair: "r2" }), /exceeds/);
+  urls.set(asset.browser_download_url, Buffer.alloc(asset.size));
+  await assert.rejects(check({ repair: "beta" }), /SHA-256 mismatch/);
+  asset.digest = `sha256:${sha256(Buffer.alloc(asset.size))}`;
+  await assert.rejects(check({ repair: "r2" }), /SHA256SUMS differs/);
+});
+
+test("the optional original build is checked before channel access or recovery", async (t) => {
+  const { check, files } = fixture(t);
+  const expectedDirectory = mkdtempSync(join(tmpdir(), "plinth-build-"));
+  t.after(() => rmSync(expectedDirectory, { recursive: true, force: true }));
+  for (const [name, bytes] of files) writeFileSync(join(expectedDirectory, name), bytes);
+  await check({ expectedDirectory });
+  writeFileSync(join(expectedDirectory, "SHA256SUMS"), "stale");
+  await assert.rejects(check({ expectedDirectory, repair: "r2" }), /Build: length/);
+});
+
+test("matching public digests cannot authorize an invalid update signature", async (t) => {
+  const { check, release, urls } = fixture(t);
+  const feed = release.assets.find((asset) => asset.name.endsWith(".xml"));
+  const corrupt = Buffer.alloc(feed.size);
+  urls.set(feed.browser_download_url, corrupt);
+  feed.digest = `sha256:${sha256(corrupt)}`;
+  await assert.rejects(check({ repair: "beta" }), /invalid update signature/);
+});
+
+test("a prerelease accidentally promoted to latest blocks verification", async (t) => {
+  const { check, published, tag } = fixture(t);
+  published[1].tag_name = tag;
+  for (const repair of [undefined, "beta", "r2"]) {
+    await assert.rejects(check({ repair }), /Stable: unexpected/);
+  }
+});
+
+test("later release metadata cannot silently replace the verified asset set", async (t) => {
+  const { check, published } = fixture(t);
+  const replacement = structuredClone(published[0]);
+  replacement.assets[0].digest = "sha256:" + "0".repeat(64);
+  published[0] = replacement;
+  for (const repair of [undefined, "beta", "r2"]) {
+    await assert.rejects(check({ repair }), /changed during verification/);
+  }
+});
+
+test("Beta repair only fast-forwards stale appcasts and refuses a newer release or head", async (t) => {
+  const current = generateKeyPairSync("ed25519");
+  const { check, urls, published, tag } = fixture(t, "0.1.0-beta.7", { current });
+  const writes = [];
+  const run = (args, input) => {
+    if (args[1].includes("matching-refs")) return JSON.stringify(refs);
+    assert.ok(args[3].includes("/git/"));
+    writes.push({ endpoint: args[3], body: JSON.parse(input) });
+    return JSON.stringify({ sha: "2".repeat(40) });
+  };
+  const repair = () => check({ repair: "beta" }, { ...noWrites, run });
+  await repair();
+  assert.equal(writes.length, 0);
+  published.push({ tag_name: "v0.1.0-beta.8", draft: false, prerelease: true });
+  await assert.rejects(repair(), /roll back/);
+  published.pop();
+  const url = `${BETA_CHANNEL_BASE.replace("update-channels", head)}/appcast-linux.xml`;
+  urls.set(url, Buffer.from("<sparkle:version>0.2.0</sparkle:version>"));
+  await assert.rejects(repair(), /refusing to replace/);
+  urls.set(url, 403);
+  await assert.rejects(repair(), /HTTP 403/);
+  assert.equal(writes.length, 0);
+  const old = "<sparkle:version>0.1.0-beta.6</sparkle:version>";
+  urls.set(url, Buffer.from(old));
+  await assert.rejects(repair(), /refusing to replace/);
+  urls.set(url, Buffer.from(signFeed(old, generateKeyPairSync("ed25519").privateKey)));
+  await assert.rejects(repair(), /refusing to replace/);
+  assert.equal(writes.length, 0);
+  urls.set(url, Buffer.from(signFeed(old, current.privateKey)));
+  await repair();
+  assert.equal(writes.filter((w) => w.endpoint.endsWith("/blobs")).length, 6);
+  assert.deepEqual(writes.at(-2).body.parents, [head]);
+  assert.ok(writes.at(-1).endpoint.endsWith("/refs/heads/update-channels"));
+  assert.equal(writes.at(-1).body.force, undefined);
+  assert.ok(writes.at(-2).body.message.includes(tag));
+  assert.throws(() => betaBranchHead({ gh: () => { throw new Error("denied"); } }), /denied/);
+});
+
+test("R2 checks all files before creating only missing keys and verifies served bytes afterwards", async (t) => {
+  const { check, urls, tag, files } = fixture(t);
+  const first = [...files.keys()][0];
+  const url = `${MIRROR_BASE}/${tag}/${first}`;
+  urls.set(url, 404);
+  await assert.rejects(check(), /R2: missing/);
+  const sums = `${MIRROR_BASE}/${tag}/SHA256SUMS`;
+  urls.set(sums, Buffer.from("wrong"));
+  await assert.rejects(check({ repair: "r2" }), /R2: length/);
+  urls.set(sums, 403);
+  await assert.rejects(check({ repair: "r2" }), /HTTP 403/);
+  urls.set(sums, files.get("SHA256SUMS"));
+  await assert.rejects(check({ repair: "r2" }, { ...noWrites, create: () => {} }), /still missing/);
+  const paths = [];
+  await check({ repair: "r2" }, { ...noWrites, create(item) {
+    assert.equal(item.name, first);
+    paths.push(item.path);
+    createMissing(item, (cmd, args) => {
+      assert.equal(cmd, "aws");
+      assert.equal(args[args.indexOf("--if-none-match") + 1], "*");
+      assert.equal(args[args.indexOf("--key") + 1], `${tag}/${first}`);
+    });
+    urls.set(url, readFileSync(item.path));
+  } });
+  assert.equal(paths.length, 1);
+  assert.equal(existsSync(paths[0]), false);
+  await check({ repair: "r2" });
+});
+
+test("both installed groups can graduate and check the next release with the same key", async (t) => {
+  const signers = { legacy: generateKeyPairSync("ed25519"), current: generateKeyPairSync("ed25519") };
+  const first = fixture(t, "0.1.0", signers);
+  const next = fixture(t, "0.1.1", signers);
+  await first.check();
+  await next.check();
+  for (const platform of releasePlatforms) {
+    const file = releaseAssets(platform, "0.1.0").find(asset => asset.feed).sourceName;
+    for (const track of ["legacy", "current"]) {
+      const key = signers[track].publicKey;
+      let url = `${track === "legacy" ? STABLE_CHANNEL_BASE : BETA_CHANNEL_BASE}/${file}`;
+      for (const release of [first, next]) {
+        const feed = release.urls.get(url);
+        assert.ok(verifyFeed(feed, key), url);
+        const items = [...feed.toString().matchAll(/<enclosure url="([^"]+)" length="(\d+)" [^>]*sparkle:edSignature="([^"]+)"/g)];
+        assert.equal(items.length, platform.startsWith("windows") ? 2 : 1);
+        for (const [, download, length, signature] of items) {
+          const bytes = release.urls.get(download);
+          assert.equal(bytes.length, Number(length));
+          assert.ok(verify(null, bytes, key, Buffer.from(signature, "base64")));
+          const installed = JSON.parse(bytes);
+          assert.equal(installed.key, first.keys[track]);
+          assert.equal(installed.version, release.tag.slice(1));
+          const base = installed.channels.split(" ")[0].slice("stable=".length);
+          url = base.endsWith("{feed}") ? base.replace("{feed}", file) : `${base}/${file}`;
+          assert.equal(url, `${STABLE_CHANNEL_BASE}/${track === "current" ? "current-" : ""}${file}`);
+        }
+      }
+    }
+  }
+});
+
+test("dual releases reject cross-signed, duplicated and misrouted payloads before recovery", async (t) => {
+  const version = "0.1.0";
+  const { check, keys, urls, files, release } = fixture(t, version);
+  await assert.rejects(check({ keys: { legacy: keys.current, current: keys.legacy } }), /invalid update signature/);
+  await assert.rejects(check({ keys: { current: keys.current, legacy: keys.current } }), /invalid update signature/);
+  const clone = fixture(t, version, {}, true);
+  await assert.rejects(inspectRelease({ version, tag: clone.tag, directory: clone.out }, clone.keys), /Identical/);
+  const file = "appcast-windows-arm64.xml";
+  const legacy = files.get(file);
+  const current = files.get(`current-${file}`);
+  urls.set(`${STABLE_CHANNEL_BASE}/current-${file}`, legacy);
+  await assert.rejects(check({ repair: "beta" }), /current-appcast-windows-arm64.xml: exceeds/);
+  urls.set(`${STABLE_CHANNEL_BASE}/current-${file}`, current);
+  urls.set(`${BETA_CHANNEL_BASE}/${file}`, legacy);
+  await assert.rejects(check(), /beta\/appcast-windows-arm64.xml: exceeds/);
+  const sizes = extractAssetSizes(release.assets.toReversed().map(a => ({ name: a.name, size: a.name.includes("-legacy") ? 1 : 2 })));
+  assert.ok(Object.values(sizes).every(size => size === 2));
+  const maintenance = fixture(t, "0.0.11");
+  await assert.rejects(maintenance.check({ repair: "beta" }), /roll back/);
+});
+
+test("repair copies only current signatures to the six original Beta filenames", async (t) => {
+  const { check, keys, urls } = fixture(t, "0.1.0");
+  urls.set(`${BETA_CHANNEL_BASE.replace("update-channels", head)}/appcast-linux.xml`, 404);
+  let blobs = 0;
+  const run = (args, input) => {
+    if (args[1].includes("matching-refs")) return JSON.stringify(refs);
+    const body = JSON.parse(input);
+    if (args[3].endsWith("/blobs")) {
+      const xml = Buffer.from(body.content, "base64");
+      assert.ok(verifyFeed(xml, verificationKey(keys.current)));
+      assert.ok(!verifyFeed(xml, verificationKey(keys.legacy)));
+      blobs++;
+    }
+    if (args[3].endsWith("/trees")) {
+      const expected = allReleaseAssets("0.1.0").filter(a => a.track === "current" && a.feed);
+      assert.deepEqual(body.tree.map(a => a.path), expected.map(a => `beta/${a.sourceName}`));
+    }
+    return JSON.stringify({ sha: "2".repeat(40) });
+  };
+  await check({ repair: "beta" }, { ...noWrites, run });
+  assert.equal(blobs, 6);
+});

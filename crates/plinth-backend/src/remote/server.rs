@@ -478,11 +478,12 @@ fn handle(frame: &Frame) -> io::Result<Vec<u8>> {
             }
             Ok(Vec::new())
         }
-        kind::RENAME | kind::COPY | kind::COPY_SYMLINK => {
+        kind::RENAME | kind::RENAME_NO_REPLACE | kind::COPY | kind::COPY_SYMLINK => {
             let (from, to) = (path(&mut input)?, path(&mut input)?);
             input.finish()?;
             match frame.kind {
                 kind::RENAME => crate::fs::rename(from, to)?,
+                kind::RENAME_NO_REPLACE => crate::fs::rename_no_replace(from, to)?,
                 kind::COPY_SYMLINK => crate::fs::copy_symlink(from, to)?,
                 _ => return Ok(Writer::default().u64(crate::fs::copy(from, to)?).finish()),
             }

@@ -1155,11 +1155,13 @@ impl App {
                 return;
             }
             self.wait_for_saves();
-            let Some(root) = self.folder_root(&old_path) else {
+            let Some(root) = self.workspace_folder_of(&old_path) else {
                 self.finish_close_name_input(return_focus);
                 return;
             };
-            match plinth_editor::rename_at(&root, &old_path, &input) {
+            match super::note_io::with_write_locks([root.as_path()], || {
+                plinth_editor::rename_at(&root, &old_path, &input)
+            }) {
                 Ok(target) => {
                     if target != old_path
                         && let Some(ws) = &mut self.editor.workspace
@@ -1191,7 +1193,7 @@ impl App {
             return;
         }
 
-        let Some(root) = self.folder_root(&entry.dir) else {
+        let Some(root) = self.workspace_folder_of(&entry.dir) else {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             self.finish_close_name_input(entry.return_focus);
             return;
@@ -1214,8 +1216,9 @@ impl App {
             Some(_) => EntryKind::File,
             None => entry.kind,
         };
-        let created =
-            plinth_editor::create_at(&root, &dir, &name, kind, contents.as_deref().unwrap_or(&[]));
+        let created = super::note_io::with_write_locks([root.as_path()], || {
+            plinth_editor::create_at(&root, &dir, &name, kind, contents.as_deref().unwrap_or(&[]))
+        });
         self.entry_created(entry, created);
     }
 

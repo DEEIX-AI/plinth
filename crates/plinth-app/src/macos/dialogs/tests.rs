@@ -1,5 +1,7 @@
 //! `dialogs` 的测试：代码发出的每条 `AppKit` 消息都真实存在且参数编码与传入类型一致。
 
+use objc2::{Encode, runtime::Bool};
+
 use super::*;
 use crate::macos::tests::method_encoding;
 
@@ -9,7 +11,9 @@ fn panel_messages_match_appkit_signatures() {
     // AppKit 中确实存在，且参数类型与传入的一致。
     let encoding = method_encoding;
 
-    let bool_setter = "v@:B";
+    // 与 msg_send! 一样按目标架构编码 BOOL，Apple 芯片上是 B，Intel 上是 c。
+    let objc_bool = Bool::ENCODING;
+    let bool_setter = format!("v@:{objc_bool}");
     for name in [
         sel!(setCanChooseFiles:),
         sel!(setCanChooseDirectories:),
@@ -39,7 +43,7 @@ fn panel_messages_match_appkit_signatures() {
     assert_eq!(encoding(c"NSWindow", sel!(attachedSheet), true), "@@:");
     assert_eq!(
         encoding(c"NSURL", sel!(fileURLWithPath:isDirectory:), false),
-        "@@:@B"
+        format!("@@:@{objc_bool}")
     );
     assert!(encoding(c"NSURL", sel!(fileSystemRepresentation), true).ends_with("*@:"));
 
@@ -72,7 +76,7 @@ fn panel_messages_match_appkit_signatures() {
             sel!(popUpMenuPositioningItem:atLocation:inView:),
             true
         ),
-        "B@:@{CGPoint=dd}@"
+        format!("{objc_bool}@:@{{CGPoint=dd}}@")
     );
     assert_eq!(
         encoding(
@@ -89,15 +93,24 @@ fn panel_messages_match_appkit_signatures() {
     assert_eq!(encoding(c"NSMenuItem", sel!(setTag:), true), "v@:q");
     assert_eq!(encoding(c"NSMenuItem", sel!(setState:), true), "v@:q");
     assert_eq!(encoding(c"NSMenuItem", sel!(tag), true), "q@:");
+    for name in [sel!(setEnabled:), sel!(setAlternate:)] {
+        assert_eq!(encoding(c"NSMenuItem", name, true), bool_setter);
+    }
     assert_eq!(
-        encoding(c"NSMenuItem", sel!(setEnabled:), true),
-        bool_setter
+        encoding(c"NSMenuItem", sel!(isAlternate), true),
+        format!("{objc_bool}@:")
     );
     assert_eq!(encoding(c"NSMenuItem", sel!(setTarget:), true), "v@:@");
     assert_eq!(encoding(c"NSMenuItem", sel!(separatorItem), false), "@@:");
 
     // 最近项目菜单：小字、图标、悬停提示、分栏对齐属性串。
-    assert_eq!(encoding(c"NSMenuItem", sel!(setSubtitle:), true), "v@:@");
+    // 与 fill_menu 一致，macOS 14.4 之前没有 setSubtitle:。
+    if class!(NSMenuItem)
+        .instance_method(sel!(setSubtitle:))
+        .is_some()
+    {
+        assert_eq!(encoding(c"NSMenuItem", sel!(setSubtitle:), true), "v@:@");
+    }
     assert_eq!(
         encoding(c"NSMenuItem", sel!(setAttributedTitle:), true),
         "v@:@"
@@ -137,7 +150,7 @@ fn panel_messages_match_appkit_signatures() {
             sel!(initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:),
             true
         ),
-        "@@:^*qqqqBB@qq"
+        format!("@@:^*qqqq{objc_bool}{objc_bool}@qq")
     );
     assert_eq!(encoding(c"NSBitmapImageRep", sel!(bitmapData), true), "*@:");
     assert_eq!(
@@ -175,6 +188,15 @@ fn panel_messages_match_appkit_signatures() {
         "v@:@@?"
     );
     assert_eq!(encoding(c"NSButton", sel!(setKeyEquivalent:), true), "v@:@");
+    if class!(NSButton)
+        .instance_method(sel!(setHasDestructiveAction:))
+        .is_some()
+    {
+        assert_eq!(
+            encoding(c"NSButton", sel!(setHasDestructiveAction:), true),
+            bool_setter
+        );
+    }
     assert_eq!(
         encoding(c"NSAlert", sel!(setShowsSuppressionButton:), true),
         bool_setter
@@ -195,7 +217,7 @@ fn panel_messages_match_appkit_signatures() {
             sel!(trashItemAtURL:resultingItemURL:error:),
             true
         ),
-        "B@:@^@^@"
+        format!("{objc_bool}@:@^@^@")
     );
     assert_eq!(
         encoding(c"NSError", sel!(localizedDescription), true),

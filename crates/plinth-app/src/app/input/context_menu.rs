@@ -20,18 +20,19 @@ use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
 mod anchors;
+mod delete;
 mod labels;
 mod menus;
 mod popup;
 mod present;
 mod run;
 
+pub(crate) use delete::{DeletePlan, TrashOutcome};
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
     PopupRow, WorkspaceMenuIcon, folder_rows,
 };
-pub(crate) use run::TrashOutcome;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
 
@@ -1066,7 +1067,8 @@ pub enum MenuTarget {
     Terminal(Option<u32>),
     /// 全局搜索结果里的一行：文件的路径和该文件中第几处匹配（`None` 是文件行），和
     /// `GlobalSearch::selected` 的记法相同。
-    SearchResult(PathBuf, Option<usize>),
+    /// 替换还须复核弹出时的搜索版本与替换文本。
+    SearchResult(PathBuf, Option<usize>, u64, String),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
     /// 文档右上角「⋮」更多操作下拉菜单。

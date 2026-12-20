@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
+import { appendFileSync } from "node:fs";
+import { isPrerelease, workspaceVersion } from "./version.mjs";
 
 export function mainReleaseTag({ ref, event, sha, version, expectedSha, expectedVersion, existingTag }) {
   if (!expectedSha && !expectedVersion) return "";
@@ -17,34 +18,58 @@ export function mainReleaseTag({ ref, event, sha, version, expectedSha, expected
   return `v${version}`;
 }
 
-export function mainCIRun(runs, sha, branch = "main") {
-  // The workflow-runs API lists newest runs first. A newer pending or failed run
-  // should take precedence over an older successful run for the same commit.
-  return runs.find((run) => run.head_sha === sha && run.head_branch === branch
-    && (run.event === "push" || run.event === "workflow_dispatch"));
+// Tags and source branches may point at the same commit. A newer pending or failed
+// run takes precedence over an older successful run for that SHA.
+export function mainCIRun(runs, sha, repository) {
+  return runs.find((run) => run.head_sha === sha && run.event === "workflow_dispatch"
+    && run.path === ".github/workflows/ci.yml"
+    && run.head_repository?.full_name === repository && run.repository?.full_name === repository);
 }
 
-async function waitForMainCI({ GH_REPO: repository, SOURCE_SHA: sha, SOURCE_BRANCH: branch = "main" }) {
-  if (!repository || !/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("missing repository or release SHA");
+const requiredJobs = [
+  "Changes", "lint (Linux)", "lint (Windows)", "test (macOS)", "test (Linux)", "test (Windows)", "CI",
+];
 
-  const deadline = Date.now() + 25 * 60_000;
-  while (Date.now() < deadline) {
-    const response = execFileSync("gh", [
-      "api", "--method", "GET", `repos/${repository}/actions/workflows/ci.yml/runs`,
-      "-f", `branch=${branch}`, "-f", `head_sha=${sha}`,
-    ], { encoding: "utf8", timeout: 30_000 });
-    const run = mainCIRun(JSON.parse(response).workflow_runs, sha, branch);
-    if (run?.status === "completed") {
-      if (run.conclusion !== "success") throw new Error(`CI for ${sha} ended with ${run.conclusion}: ${run.html_url}`);
-      console.log(`CI passed for ${sha}: ${run.html_url}`);
-      return;
-    }
-    console.log(run ? `Waiting for ${run.html_url} (${run.status})` : `Waiting for ${branch} CI on ${sha}`);
-    await sleep(15_000);
+function readPages(endpoint) {
+  return JSON.parse(execFileSync("gh", ["api", endpoint, "--paginate", "--slurp"], {
+    encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, GH_TOKEN: process.env.SOURCE_GH_TOKEN || process.env.GH_TOKEN },
+  }));
+}
+
+export function requireReleaseCI({ repository, sha, version, draft = false, read = readPages }) {
+  if (draft || isPrerelease(version)) return;
+  if (!repository || !/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("missing repository or release SHA");
+  const actions = `repos/${repository}/actions`;
+  const runs = read(`${actions}/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${sha}&per_page=100`);
+  const run = mainCIRun(runs.flatMap((page) => page.workflow_runs), sha, repository);
+  if (!run) throw new Error(`Run full ci.yml in ${repository} on ${sha} before publishing`);
+  const passed = (item) => item.status === "completed" && item.conclusion === "success";
+  if (!passed(run) || !Number.isSafeInteger(run.id)) {
+    throw new Error(`CI for ${sha} is ${run.conclusion ?? run.status}: ${run.html_url}`);
   }
-  throw new Error(`timed out waiting for ${branch} CI on ${sha}`);
+  const pages = read(`${actions}/runs/${run.id}/jobs?filter=latest&per_page=100`);
+  const jobs = pages.flatMap((page) => page.jobs);
+  for (const name of requiredJobs) {
+    const named = jobs.filter((job) => job.name === name);
+    if (named.length !== 1 || named[0].run_id !== run.id || named[0].head_sha !== sha || !passed(named[0])) {
+      throw new Error(`Missing or unsuccessful CI job ${name} for ${sha}: ${run.html_url}`);
+    }
+  }
+  // The macOS job can succeed without Rosetta. Only an executed test step
+  // provides Intel coverage, including when reading runs from older workflows.
+  const intel = jobs.find(job => job.name === "test (macOS)").steps?.find(
+    step => step.name === "Run Intel Mac platform tests with Rosetta");
+  const coverage = intel && passed(intel) ? "passed" : intel?.conclusion === "skipped" ? "skipped" : "not recorded";
+  return `Full CI passed for ${sha}: ${run.html_url}\n\nIntel Mac platform tests under Rosetta: ${coverage}.`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await waitForMainCI(process.env);
+  const evidence = requireReleaseCI({
+    repository: process.env.GH_REPO, sha: process.env.SOURCE_SHA, version: workspaceVersion(),
+  });
+  if (evidence) {
+    console.log(evidence);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, evidence + "\n");
+  }
 }
