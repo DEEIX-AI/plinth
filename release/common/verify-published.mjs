@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { BETA_CHANNEL_BASE, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
-import { betaBranchHead, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
+import { betaBranchHead, checkSourceLink, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { checkBytes, download, publicJSON, validateMetadata, withPublished } from "./published.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
 import { pinnedKeys } from "./update-compat.mjs";
@@ -36,10 +36,11 @@ async function verifyFeeds({ assets, request }, channel, base) {
   console.log(`${channel}: verified ${feeds.length} public appcasts`);
 }
 
-function checkActiveRelease({ tag, version, assets }, published) {
+function checkActiveRelease({ tag, version, assets, sourceSha }, published) {
   const current = published.find((item) => !item.draft && item.tag_name === tag);
   if (!current) throw new Error(`GitHub: ${tag} missing from public releases`);
   const latest = validateMetadata(current, version);
+  if (sourceSha) checkSourceLink(current, sourceSha);
   if (latest.some((asset, i) => asset.size !== assets[i].size || asset.digest !== assets[i].digest)) {
     throw new Error(`GitHub: assets for ${tag} changed during verification`);
   }
@@ -117,10 +118,10 @@ export async function verifyPublished({ tag, version = workspaceVersion(), repai
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const { values } = parseArgs({ options: {
-      tag: { type: "string" }, repair: { type: "string" }, "skip-r2": { type: "boolean" }, dir: { type: "string" },
+      tag: { type: "string" }, sha: { type: "string" }, repair: { type: "string" }, "skip-r2": { type: "boolean" }, dir: { type: "string" },
     } });
     await verifyPublished({
-      tag: values.tag, repair: values.repair, skipR2: values["skip-r2"], expectedDirectory: values.dir,
+      tag: values.tag, expectedSha: values.sha, repair: values.repair, skipR2: values["skip-r2"], expectedDirectory: values.dir,
     });
   } catch (error) {
     console.error(error.message);

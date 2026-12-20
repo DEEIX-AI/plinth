@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to sync (for example v0.1.0 or v0.1.0-beta.4)"
+        description: "Release tag to sync (for example v0.1.0 or v0.1.0-beta.8)"
         required: true
         type: string
 
@@ -15,73 +15,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-sync-website-${{ inputs.release_tag }}
+  group: release-sync-website
   cancel-in-progress: false
 
 jobs:
-  sync:
-    name: Build WASM and sync website
+  build:
+    name: Build published browser editor
     if: github.repository == 'DEEIX-AI/plinth' && github.ref == 'refs/heads/main'
-    environment: website
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: 0
-    defaults:
-      run:
-        shell: bash
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
-      - name: Guard tag and token
-        id: guard
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          SYNC_TOKEN: ${{ secrets.PLINTH_SITE_SYNC_TOKEN }}
-          SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
-          SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
-            echo "::error::Expected a vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N release tag, got '$RELEASE_TAG'."
-            exit 1
-          fi
-          is_stable=false
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            is_stable=true
-          fi
-          : "${SYNC_TOKEN:?Configure PLINTH_SITE_SYNC_TOKEN}"
-          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
-          branch="${SITE_BRANCH:-main}"
-          git check-ref-format --branch "$branch"
-          [[ "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" == false ]]
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "is_stable=$is_stable" >> "$GITHUB_OUTPUT"
-          echo "site_repo=$SITE_REPO" >> "$GITHUB_OUTPUT"
-          echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-          path: .sync-helper
-          sparse-checkout: release/common/sync-website.mjs
-          sparse-checkout-cone-mode: false
+          sparse-checkout: release/common
           persist-credentials: false
 
-      - name: Stage sync helper
+      - name: Resolve published source
+        id: resolve
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          cp .sync-helper/release/common/sync-website.mjs "$RUNNER_TEMP/sync-website.mjs"
-          rm -rf .sync-helper
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { websiteRelease } from './release/common/sync-website.mjs';
+          const { sourceSha } = await websiteRelease(process.env.RELEASE_TAG);
+          appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sourceSha}\n`);
+          JS
 
       - uses: actions/checkout@v7
+        id: tagged
         with:
-          ref: refs/tags/${{ steps.guard.outputs.tag }}
+          ref: ${{ steps.resolve.outputs.sha }}
           persist-credentials: false
 
-      - name: Resolve tagged commit
-        id: source
+      - name: Check tagged version
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: |
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "v$(cat VERSION)" = "$RELEASE_TAG"
 
       - uses: actions/setup-node@v7
         with:
@@ -102,7 +80,7 @@ jobs:
       - name: Resolve wasm-bindgen version
         id: wasm-tools
         run: |
-          version=$(node "$RUNNER_TEMP/sync-website.mjs" --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
+          version=$(node release/common/sync-website.mjs --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore web build tools cache
@@ -136,6 +114,59 @@ jobs:
       - name: Build plinth-web WASM bundle
         run: bash scripts/build-web.sh "$RUNNER_TEMP/plinth-wasm"
 
+      - name: Bundle source notices
+        run: cp LICENSE NOTICE "$RUNNER_TEMP/plinth-wasm/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: website-wasm
+          path: ${{ runner.temp }}/plinth-wasm/
+          if-no-files-found: error
+          retention-days: 7
+
+  sync:
+    name: Sync verified browser editor
+    if: github.repository == 'DEEIX-AI/plinth' && github.ref == 'refs/heads/main'
+    needs: build
+    environment: website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Only trusted main-branch tooling runs in the job with website credentials.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: release/common
+          persist-credentials: false
+
+      - name: Recheck release and destination
+        id: guard
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
+          SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
+        run: |
+          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
+          branch="${SITE_BRANCH:-main}"
+          git check-ref-format --branch "$branch"
+          echo "site_repo=$SITE_REPO" >> "$GITHUB_OUTPUT"
+          echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
+          node --input-type=module <<'JS'
+          import { appendFileSync, writeFileSync } from 'node:fs';
+          import { websiteRelease } from './release/common/sync-website.mjs';
+          const { RELEASE_TAG, SOURCE_SHA, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
+          const { release, archive } = await websiteRelease(RELEASE_TAG, { expectedSha: SOURCE_SHA });
+          writeFileSync(`${RUNNER_TEMP}/release.json`, JSON.stringify(release));
+          writeFileSync(`${RUNNER_TEMP}/SOURCE.txt`, `Plinth ${RELEASE_TAG} (GPL-3.0-or-later)\n${archive}\n`);
+          appendFileSync(GITHUB_OUTPUT, `is_stable=${!release.prerelease}\n`);
+          JS
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: website-wasm
+          path: ${{ runner.temp }}/plinth-wasm
+
       - uses: actions/checkout@v7
         with:
           repository: ${{ steps.guard.outputs.site_repo }}
@@ -147,25 +178,23 @@ jobs:
       - name: Stage generated browser assets
         run: |
           mkdir -p .website-sync/public/wasm
-          cp "$RUNNER_TEMP/plinth-wasm"/plinth_web* .website-sync/public/wasm/
+          cp "$RUNNER_TEMP"/plinth-wasm/{plinth_web.js,plinth_web.d.ts,plinth_web_bg.wasm,plinth_web_bg.wasm.d.ts,LICENSE,NOTICE} \
+            "$RUNNER_TEMP/SOURCE.txt" .website-sync/public/wasm/
 
       - name: Update website fallback release metadata
         if: steps.guard.outputs.is_stable == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ steps.guard.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json publishedAt,assets > "$RUNNER_TEMP/release.json"
-          node "$RUNNER_TEMP/sync-website.mjs" \
+          node release/common/sync-website.mjs \
             --update-releases-ts "$GITHUB_WORKSPACE/.website-sync/src/lib/releases.ts" \
             --tag "$RELEASE_TAG" \
             --release-json "$RUNNER_TEMP/release.json"
 
       - name: Commit and push website sync
         env:
-          RELEASE_TAG: ${{ steps.guard.outputs.tag }}
-          SOURCE_SHORT_SHA: ${{ steps.source.outputs.short_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ needs.build.outputs.sha }}
           SITE_REPO: ${{ steps.guard.outputs.site_repo }}
           SITE_BRANCH: ${{ steps.guard.outputs.site_branch }}
         run: |
@@ -177,12 +206,13 @@ jobs:
             public/wasm/plinth_web.d.ts \
             public/wasm/plinth_web_bg.wasm \
             public/wasm/plinth_web_bg.wasm.d.ts \
+            public/wasm/{LICENSE,NOTICE,SOURCE.txt} \
             src/lib/releases.ts
           if git diff --cached --quiet; then
             echo "Website already up to date for \`$RELEASE_TAG\` (\`$SITE_REPO@$SITE_BRANCH\`)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git commit -m "chore: sync website for ${RELEASE_TAG}" -m "Built from ${GITHUB_REPOSITORY}@${SOURCE_SHORT_SHA}."
+          git commit -m "chore: sync website for ${RELEASE_TAG}" -m "Built from ${GITHUB_REPOSITORY}@${SOURCE_SHA}."
           git push origin "HEAD:${SITE_BRANCH}"
           pushed_sha=$(git rev-parse --short=8 HEAD)
           echo "Synced \`$SITE_REPO@$SITE_BRANCH\` to \`$pushed_sha\` for \`$RELEASE_TAG\`." >> "$GITHUB_STEP_SUMMARY"

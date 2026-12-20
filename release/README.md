@@ -7,11 +7,11 @@ The [Plinth repository](https://github.com/DEEIX-AI/plinth) hosts development an
 Install the [platform prerequisites](../.github/CONTRIBUTING.md#build-a-development-copy). The repository pins the Rust toolchain and dependencies. A desktop build includes the terminal helper.
 
 ```sh
-cargo build --locked --release -p plinth -p plinth-pty
+bash scripts/build-release.sh -p plinth -p plinth-pty
 ./target/release/plinth --version
 ```
 
-Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash scripts/build-web.sh`. None of these commands requires production credentials.
+The release script uses Bash (Git Bash on Windows) and remaps compiler paths so packaged binaries omit the build account’s home directory. Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash scripts/build-web.sh`. None of these commands requires production credentials.
 
 ## Prepare a release
 
@@ -71,19 +71,19 @@ Publication uses the repository's `GITHUB_TOKEN`. The publisher checks that the 
 
 ```sh
 gh release view "$tag" -R DEEIX-AI/plinth --json tagName,isDraft,isPrerelease,publishedAt,assets,url
-node release/common/verify-published.mjs --tag "$tag"
+node release/common/verify-published.mjs --tag "$tag" --sha "$sha"
 ```
 
 Check that the release source link resolves to the approved commit and contains `Cargo.lock`, `LICENSE`, `NOTICE`, the workspace crates and the build scripts. Record the tag, commit and download link alongside the installer checksums.
 
-The verifier only reads remote state by default. Run it from the candidate checkout. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+Run the read-only verifier from the candidate checkout. For new releases it resolves the tag and checks the corresponding source link against the exact commit. Pass `--sha` to compare against an independently approved commit. Archived versions through 0.0.11 and 0.1.0-beta.1 to beta.7 predate this link. Omit `--sha` for those historical audits. It compares the tag with `VERSION`, reads the public downloads, checks the exact asset list, lengths, GitHub digests, signed feeds and payloads, and compares the published `SHA256SUMS` byte for byte. Pass `--dir release-assets` to also compare the original build directory including its checksum file. It checks `latest`, the feeds owned by this release, and the [website download mirror](https://dl.plinthwrite.com). For a release without a mirror, `--skip-r2` records the skipped check. On networks that require a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
 
 Save the source SHA, CI and build run links, asset digests, verification output and any skipped checks in the release record. Separately test upgrading from stable and Beta on real devices. Record the version after restart, note and draft contents, and results for cancellation, failed installation and channel switching.
 
 ### 4. Update the website and Scoop
 
-- After publication, dispatch [Sync website](../.github/workflows/release-sync-website.yml) on `main` with the published tag as `release_tag`. Both channels refresh the WebAssembly bundle. Only stable releases update the fallback download metadata. Verify the site offers the corresponding source for its browser build.
-- For stable releases, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. Review both architectures, hashes and the license for that version. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
+- After publication, dispatch [Sync website](../.github/workflows/release-sync-website.yml) on `main` with the published tag as `release_tag`. Both channels rebuild WebAssembly from the verified commit in a job without website credentials. A separate job rechecks the release before copying the bundle, `LICENSE`, `NOTICE` and `SOURCE.txt` into `public/wasm`. Only the latest stable release may update the fallback download metadata. Verify the website links to the corresponding source for the browser build.
+- For the latest stable release, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. The manifest requires both CPU architectures from 0.0.11 onward. Verify both hashes and the license for the exact version, then run `node release/windows/scoop.mjs --check`. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
 
 ## Writing performance
 
@@ -117,7 +117,7 @@ For dual releases, both tracks build and verify all signed update payloads and f
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The reusable jobs declare their named secret inputs. The publisher alone needs write access to release contents.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The reusable jobs declare their named secret inputs. The publisher alone needs write access to release contents. Configure the website token only in the website environment.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |

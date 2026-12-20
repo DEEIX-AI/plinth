@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { allReleaseAssets } from "./collect-assets.mjs";
 import { PUBLIC_REPOSITORY, releaseAssetUrl } from "./config.mjs";
-import { CHECKSUMS_FILE, inspectRelease } from "./publish.mjs";
+import { CHECKSUMS_FILE, checkSourceLink, inspectRelease, tagCommitPath } from "./publish.mjs";
 import { isPrerelease } from "./version.mjs";
 
 export const api = `https://api.github.com/repos/${PUBLIC_REPOSITORY}`;
@@ -79,10 +79,25 @@ export function checkBytes(asset, bytes, layer) {
   }
 }
 
-export async function withPublished({ tag, version, request = fetch, expectedDirectory, keys }, action) {
+// Archived downloads predate the source link. Scope the exception to shipped
+// versions so a new maintenance release gets the same checks as a new stable.
+const historical = /^0\.0\.(?:[1-9]|10|11)$|^0\.1\.0-beta\.[1-7]$/;
+
+export async function publishedRelease({ tag, version, request = fetch, expectedSha, requireSource = false }) {
   if (tag !== `v${version}`) throw new Error(`Expected v${version} from VERSION, got ${tag}`);
   const release = await publicJSON(`releases/tags/${encodeURIComponent(tag)}`, request);
   const assets = validateMetadata(release, version);
+  if (!requireSource && expectedSha === undefined && historical.test(version)) return { release, assets };
+  const { sha } = await publicJSON(tagCommitPath(tag), request);
+  if (expectedSha !== undefined && sha !== expectedSha) {
+    throw new Error(`GitHub: ${tag} does not match the approved source commit`);
+  }
+  checkSourceLink(release, sha);
+  return { release, assets, sourceSha: sha };
+}
+
+export async function withPublished({ tag, version, request = fetch, expectedDirectory, keys, expectedSha }, action) {
+  const { assets, sourceSha } = await publishedRelease({ tag, version, request, expectedSha });
   const directory = mkdtempSync(join(tmpdir(), "plinth-published-"));
   try {
     await forAssets(assets, async (asset) => {
@@ -97,7 +112,7 @@ export async function withPublished({ tag, version, request = fetch, expectedDir
     }
     const sums = assets.find((asset) => asset.name === CHECKSUMS_FILE);
     console.log(`GitHub ${tag}: ${assets.length} downloads, update signatures and SHA256SUMS verified (${sums.digest})`);
-    return await action({ tag, version, assets, directory, request, keys });
+    return await action({ tag, version, assets, directory, request, keys, sourceSha });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

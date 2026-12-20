@@ -93,7 +93,7 @@ async function main() {
   const { account, bucket } = mirrorTarget();
   const url = (name) => `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
   const headers = { Authorization: `Bearer ${token}` };
-  await withPublished({ version, tag, expectedDirectory: dir }, (release) => verifyMirror(release, {
+  await withPublished({ version, tag, expectedSha: process.env.SOURCE_SHA, expectedDirectory: dir }, (release) => verifyMirror(release, {
     read: (asset) => download(fetch, url(asset.name), asset.size, { headers, optional: true, redirect: "error" }),
     async create({ name, path }) {
       const { type, cache } = metadata(name);

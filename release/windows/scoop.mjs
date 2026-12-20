@@ -47,16 +47,27 @@ export function parsePortableChecksum(checksumsText, version, arch = "x64") {
 
 function assertStableSemver(version) {
   const parsed = parseSemver(version);
-  if (isPrerelease(version) || parsed.build !== null) {
+  if (typeof version !== "string" || version !== version.trim() || isPrerelease(version) || parsed.build !== null) {
     throw new Error(`Scoop manifest requires a stable X.Y.Z version: ${version}`);
   }
 }
+
+// Preserve the actual terms of the archived stable installers. Future maintenance
+// builds from this source tree use the same license as the main release line.
+function stableLicense(version) {
+  if (compareSemver(version, "0.0.11") < 0) return "Apache-2.0";
+  return version === "0.0.11" ? "Proprietary" : "GPL-3.0-or-later";
+}
+
+const needsArm64 = version => compareSemver(version, "0.0.11") >= 0;
 
 export function validateScoopManifest(manifest) {
   if (!manifest || typeof manifest !== "object") {
     throw new Error("Scoop manifest must be a JSON object");
   }
   assertStableSemver(manifest.version);
+  const license = stableLicense(manifest.version);
+  if (manifest.license !== license) throw new Error(`Scoop license for ${manifest.version} must be ${license}`);
 
   const arch64 = manifest.architecture?.["64bit"];
   if (!arch64 || typeof arch64 !== "object") {
@@ -71,6 +82,7 @@ export function validateScoopManifest(manifest) {
   }
 
   const arm64 = manifest.architecture?.arm64;
+  if (!arm64 && needsArm64(manifest.version)) throw new Error("Scoop manifest is missing architecture.arm64");
   if (arm64 !== undefined) {
     if (!arm64 || typeof arm64 !== "object") {
       throw new Error("Scoop manifest architecture.arm64 must be an object");
@@ -133,9 +145,7 @@ export function updateScoopManifest({ version, sha256, arm64Sha256 = null, manif
   }
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.version = version;
-  // Scoop only distributes stable builds. Keep the terms shipped with old installers.
-  manifest.license = compareSemver(version, "0.1.0") >= 0 ? "GPL-3.0-or-later"
-    : compareSemver(version, "0.0.11") >= 0 ? "Proprietary" : "Apache-2.0";
+  manifest.license = stableLicense(version);
   manifest.architecture = manifest.architecture ?? {};
   manifest.architecture["64bit"] = {
     url: portableAssetUrl(version, "x64"),
@@ -197,8 +207,7 @@ function main() {
     const checksumsText = readFileSync(checksumsPath, "utf8");
     sha256 = parsePortableChecksum(checksumsText, version, "x64");
     const entries = parseChecksumsMap(checksumsText);
-    const arm64Required = compareSemver(version, "0.1.0") >= 0;
-    if (arm64Required || entries.has(portableAssetName(version, "arm64"))) {
+    if (needsArm64(version) || entries.has(portableAssetName(version, "arm64"))) {
       arm64Sha256 = parsePortableChecksum(checksumsText, version, "arm64");
     }
   }

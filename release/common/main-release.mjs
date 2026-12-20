@@ -33,7 +33,6 @@ const requiredJobs = [
 function readPages(endpoint) {
   return JSON.parse(execFileSync("gh", ["api", endpoint, "--paginate", "--slurp"], {
     encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, GH_TOKEN: process.env.SOURCE_GH_TOKEN || process.env.GH_TOKEN },
   }));
 }
 

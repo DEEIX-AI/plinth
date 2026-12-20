@@ -12,12 +12,13 @@ import { betaBranchHead, existingDraft, formatChecksums, inspectRelease } from "
 import { signUpdates } from "./sign-updates.mjs";
 import { updateTracks } from "./update-compat.mjs";
 import { publicKey, signFeed, verificationKey, verifyFeed } from "./update-signing.mjs";
-import { extractAssetSizes } from "./sync-website.mjs";
+import { extractAssetSizes, websiteRelease } from "./sync-website.mjs";
 import { createMissing } from "./sync-r2.mjs";
 import { verifyPublished } from "./verify-published.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const head = "1".repeat(40);
+const commit = "a".repeat(40);
 const refs = [{ ref: "refs/heads/update-channels", object: { sha: head } }];
 const noWrites = { run: () => assert.fail("unexpected gh call"), create: () => assert.fail("unexpected R2 write") };
 
@@ -51,6 +52,11 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
   const latest = release.prerelease ? { tag_name: "v0.0.11", draft: false, prerelease: false } : release;
   const published = release.prerelease ? [release, latest] : [release];
   const urls = new Map();
+  if (!["0.0.11", "0.1.0-beta.7"].includes(version)) {
+    release.target_commitish = commit;
+    release.body = `GPL-3.0-or-later · [Source](https://github.com/DEEIX-AI/plinth/archive/${commit}.tar.gz)`;
+    urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: commit }));
+  }
   for (const [name, bytes] of files) {
     const url = releaseAssetUrl(version, name);
     release.assets.push({ name, state: "uploaded", size: bytes.length, digest: `sha256:${sha256(bytes)}`, browser_download_url: url });
@@ -76,7 +82,7 @@ function fixture(t, version = "0.1.0-beta.7", signers = {}, duplicate = false) {
   };
   const check = (overrides = {}, writers = noWrites) =>
     verifyPublished({ version, tag, keys, request, ...overrides }, writers);
-  return { check, release, published, urls, files, tag, keys, out };
+  return { check, release, published, urls, files, tag, keys, out, request };
 }
 
 test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {
@@ -87,6 +93,47 @@ test("read-only audit checks client URLs, stable Arch packages and the active Be
     urls.set(`${release.prerelease ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE}/appcast-linux.xml`, Buffer.from("old"));
     await assert.rejects(check(), release.prerelease ? /Beta: length/ : /Stable: length/);
   }
+});
+
+test("public source must match the tag before auditing, mirroring or repairing an open release", async t => {
+  for (const version of ["0.1.0", "0.1.0-beta.8", "0.0.12"]) {
+    const { check, release, urls, tag, published } = fixture(t, version);
+    const valid = release.body;
+    for (const repair of [undefined, "r2", "beta"]) {
+      release.body = valid.replace(commit, tag);
+      await assert.rejects(check({ repair }), /source archive/);
+    }
+    release.body = valid;
+    await assert.rejects(check({ expectedSha: head }), /source commit/);
+    release.target_commitish = head;
+    await assert.rejects(check(), /source commit/);
+    release.target_commitish = commit;
+    urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: head }));
+    await assert.rejects(check(), /source commit/);
+    urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: commit }));
+    published[0] = { ...release, body: "" };
+    await assert.rejects(check({ repair: "r2" }), /source archive/);
+  }
+});
+
+test("website sync pins its build, rejects archive tags and cannot roll back the stable fallback", async t => {
+  for (const version of ["0.1.0", "0.1.0-beta.8"]) {
+    const { tag, request, urls, release } = fixture(t, version);
+    const source = await websiteRelease(tag, { request });
+    assert.equal(source.sourceSha, commit);
+    assert.ok(release.body.includes(source.archive));
+    await assert.rejects(websiteRelease(tag, { request, expectedSha: head }), /source commit/);
+    const newer = (url, options) => url === `${api}/releases/latest`
+      ? Response.json({ tag_name: "v0.1.1", prerelease: false, draft: false }) : request(url, options);
+    if (release.prerelease) await websiteRelease(tag, { request: newer });
+    else await assert.rejects(websiteRelease(tag, { request: newer }), /latest stable/);
+    urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: head }));
+    await assert.rejects(websiteRelease(tag, { request, expectedSha: commit }), /source commit/);
+  }
+  const { request, urls, tag } = fixture(t, "0.0.11");
+  urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: head }));
+  await assert.rejects(websiteRelease(tag, { request }), /source archive/);
+  await assert.rejects(websiteRelease("main", { request }), /Invalid website release tag/);
 });
 
 test("recovery refuses bad tags, published drafts, duplicate or missing files and unavailable downloads", async (t) => {

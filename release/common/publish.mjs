@@ -181,11 +181,23 @@ export function buildReleasePayload({ tag, version, body, sha }) {
   return { tag_name: tag, name: tag, draft: true, prerelease: isPrerelease(version), body, target_commitish: sha };
 }
 
+export const tagCommitPath = tag => `commits/${encodeURIComponent("refs/tags/" + tag)}`;
+export const sourceArchive = sha => `https://github.com/${PUBLIC_REPOSITORY}/archive/${sha}.tar.gz`;
+
+export function checkSourceLink(release, sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "") ||
+      (/^[0-9a-f]{40}$/.test(release.target_commitish ?? "") && release.target_commitish !== sha)) {
+    throw new Error(`GitHub: ${release.tag_name} does not match the source commit`);
+  }
+  if (!release.body?.includes(`](${sourceArchive(sha)})`) || !release.body.includes("GPL-3.0-or-later")) {
+    throw new Error(`GitHub: missing or incorrect GPL source archive for ${release.tag_name}`);
+  }
+}
+
 // An old public tag may still resolve to a download stub. Never move or reuse it.
 export function verifySourceTag({ gh, repository, tag, sha }) {
   if (repository !== PUBLIC_REPOSITORY) throw new Error("Releases require the public source repository");
-  const ref = encodeURIComponent(`refs/tags/${tag}`);
-  const commit = JSON.parse(gh(["api", `repos/${repository}/commits/${ref}`]));
+  const commit = JSON.parse(gh(["api", `repos/${repository}/${tagCommitPath(tag)}`]));
   if (commit.sha !== sha) throw new Error(`${tag} does not match the build commit (${sha} -> ${commit.sha})`);
 }
 
@@ -194,6 +206,26 @@ export function existingDraft(releases, tag) {
   if (matches.length > 1) throw new Error(`${tag} has multiple releases; remove the duplicate drafts before retrying`);
   if (matches[0] && !matches[0].draft) throw new Error(`${tag} is already published; refusing to replace its assets`);
   return matches[0];
+}
+
+export function prepareDraft({ gh, repository, release, tag, version, body, sha }) {
+  const path = `repos/${repository}/releases`;
+  const payload = buildReleasePayload({ tag, version, body, sha });
+  const assertDraft = item => {
+    if (item.draft !== true || item.tag_name !== tag || !Number.isSafeInteger(item.id)) {
+      throw new Error(`GitHub: expected a draft for ${tag}`);
+    }
+  };
+  if (release) assertDraft(release);
+  if (!release) {
+    release = JSON.parse(gh(["api", "--method", "POST", path, "--input", "-"], JSON.stringify(payload)));
+  } else if (release.body !== body || release.target_commitish !== sha) {
+    release = JSON.parse(gh(["api", "--method", "PATCH", `${path}/${release.id}`, "--input", "-"],
+      JSON.stringify({ body, target_commitish: sha })));
+  }
+  assertDraft(release);
+  checkSourceLink(release, sha);
+  return release;
 }
 
 export function publishDraft({ gh, repository, id, version, publishedReleases }) {
@@ -265,7 +297,7 @@ export function releaseNotes(version, {
   const windowsArm = links("windows-arm64");
   const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
   let zhSection = `[简体中文更新日志](${zhLink})`;
-  const sourceUrl = `https://github.com/${PUBLIC_REPOSITORY}/archive/${sourceRef}.tar.gz`;
+  const sourceUrl = sourceArchive(sourceRef);
   const licenseSection = `\nGPL-3.0-or-later · [Corresponding source and build scripts / 对应源码和构建脚本](${sourceUrl})\n`;
   if (embedZhChangelog) {
     const zhContent = zhChangelog ?? readFileSync(join(directory, "CHANGELOG.zh-CN.md"), "utf8");
@@ -313,7 +345,7 @@ async function main() {
   const tag = value("--tag");
   const sha = value("--sha");
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("--sha must be an immutable Git commit");
-  const releaseRepo = process.env.RELEASE_REPO || process.env.GH_REPO;
+  const releaseRepo = process.env.GH_REPO;
   const directory = value("--dir");
   const version = workspaceVersion(process.cwd());
   const files = await assembleRelease({ version, tag, directory });
@@ -327,6 +359,9 @@ async function main() {
     input,
     maxBuffer: 16 * 1024 * 1024,
   });
+  if (execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== sha) {
+    throw new Error("The checkout does not match the source commit");
+  }
   const checkTag = () => verifySourceTag({ gh, repository: releaseRepo, tag, sha });
   checkTag();
   const keepDraft = args.includes("--draft");
@@ -340,18 +375,13 @@ async function main() {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
   }
   const body = releaseNotes(version, { sourceRef: sha, embedZhChangelog: true });
-  if (!release) {
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${releaseRepo}/releases`, "--input", "-"],
-      JSON.stringify(buildReleasePayload({ tag, version, body, sha }))));
-  } else if (release.body !== body) {
-    // A resumed draft must offer the same source as a newly created release.
-    gh(["api", "--method", "PATCH", `repos/${releaseRepo}/releases/${release.id}`, "--input", "-"], JSON.stringify({ body }));
-  }
+  release = prepareDraft({ gh, repository: releaseRepo, release, tag, version, body, sha });
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", releaseRepo, "--clobber"]);
   if (!keepDraft) {
     checkTag();
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
     release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
+    checkSourceLink(release, sha);
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     const current = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"])).flat();
     if (shouldSyncBetaChannel(version, current, { hasBetaBranch: Boolean(betaBranchSha) })) {

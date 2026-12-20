@@ -14,7 +14,7 @@ import { verifyBuild } from "./verify-build.mjs";
 import { checkRelease } from "./check-release.mjs";
 import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { requireReleaseCI, mainReleaseTag } from "./main-release.mjs";
-import { verifySourceTag, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
+import { prepareDraft, verifySourceTag, buildReleasePayload, formatReleaseChangelog, publishDraft, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
 import { parsePortableChecksum, updateScoopManifest, validateScoopManifest } from "../windows/scoop.mjs";
 import { extractAssetSizes, isStableReleaseTag, updateReleasesTs, wasmBindgenVersion } from "./sync-website.mjs";
@@ -298,6 +298,26 @@ test("checked-in Scoop manifest passes validation", () => {
   assert.ok(guide.includes("(../bucket/plinth.json)"));
 });
 
+test("Scoop generation and validation agree on license and required architectures", t => {
+  const dir = mkdtempSync(join(tmpdir(), "plinth-scoop-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifestPath = join(dir, "plinth.json");
+  copyFileSync(join(root, "bucket/plinth.json"), manifestPath);
+  const sha256 = "a".repeat(64);
+  for (const version of ["0.0.11", "0.0.12", "0.1.0"]) {
+    const manifest = updateScoopManifest({ version, sha256, arm64Sha256: "b".repeat(64), manifestPath });
+    assert.equal(manifest.license, version === "0.0.11" ? "Proprietary" : "GPL-3.0-or-later");
+    assert.throws(() => validateScoopManifest({ ...manifest, license: "Apache-2.0" }), /license/);
+    delete manifest.architecture.arm64;
+    assert.throws(() => validateScoopManifest(manifest), /arm64/);
+    const original = readFileSync(manifestPath);
+    assert.throws(() => updateScoopManifest({ version, sha256, manifestPath }), /arm64/);
+    assert.throws(() => execFileSync(process.execPath, [join(root, "release/windows/scoop.mjs"),
+      "--version", version, "--sha256", sha256, "--manifest", manifestPath], { stdio: "pipe" }), /arm64/);
+    assert.deepEqual(readFileSync(manifestPath), original);
+  }
+});
+
 test("parsePortableChecksum and updateScoopManifest validate and update version and digest", () => {
   const digest = "a".repeat(64);
   const armDigest = "c".repeat(64);
@@ -334,15 +354,13 @@ test("parsePortableChecksum and updateScoopManifest validate and update version 
     );
     validateScoopManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
 
-    for (const [version, license] of [["0.0.11", "Proprietary"], ["0.0.10", "Apache-2.0"]]) {
-      assert.equal(updateScoopManifest({ version, sha256: digest, manifestPath }).license, license);
-    }
+    assert.equal(updateScoopManifest({ version: "0.0.10", sha256: digest, manifestPath }).license, "Apache-2.0");
     const legacy = updateScoopManifest({ version: "0.0.8", sha256: digest, manifestPath });
     assert.equal(legacy.license, "Apache-2.0");
     assert.equal(legacy.architecture.arm64, undefined);
     assert.equal(legacy.autoupdate.architecture.arm64, undefined);
 
-    // CLI `--checksums` requires arm64 on >= 0.1.0, allows omitting it on < 0.1.0, and rejects mixing with --arm64-sha256.
+    // Older releases can still have a single portable archive.
     const scoopCli = join(root, "release", "windows", "scoop.mjs");
     const checksums010 = join(dir, "SHA256SUMS-0.1.0");
     writeFileSync(checksums010, `${checksums}\n`);
@@ -538,6 +556,29 @@ test("release drafts are bound to the source commit, never an archive placeholde
     assert.equal(draft.draft, true);
     assert.throws(() => buildReleasePayload({ ...inputs, sha: "release-stub" }), /commit/);
   }
+});
+
+test("draft creation and resume require GitHub to return the correct tag and source", () => {
+  const sha = "a".repeat(40);
+  const repository = "DEEIX-AI/plinth";
+  const tag = "v0.1.0";
+  const body = `GPL-3.0-or-later · [Source](https://github.com/${repository}/archive/${sha}.tar.gz)`;
+  const options = { sha, repository, tag, version: "0.1.0", body };
+  const draft = { id: 42, tag_name: tag, draft: true, body, target_commitish: sha };
+  for (const release of [undefined, { ...draft, target_commitish: "release-stub" }]) {
+    const gh = (args, input) => {
+      assert.equal(args[2], release ? "PATCH" : "POST");
+      assert.equal(JSON.parse(input).target_commitish, sha);
+      assert.equal(JSON.parse(input).body, body);
+      return JSON.stringify(draft);
+    };
+    assert.deepEqual(prepareDraft({ ...options, gh, release }), draft);
+    for (const bad of [{ body: "" }, { target_commitish: "b".repeat(40) }, { draft: false }, { tag_name: "v0.0.8" }]) {
+      assert.throws(() => prepareDraft({ ...options, release, gh: () => JSON.stringify({ ...draft, ...bad }) }), /draft|source/);
+    }
+  }
+  const gh = () => assert.fail("must not edit a published release");
+  assert.throws(() => prepareDraft({ ...options, gh, release: { ...draft, body: "", draft: false } }), /expected a draft/);
 });
 
 test("publishing a reused draft explicitly sets the channel and checks GitHub's response", () => {

@@ -221,9 +221,21 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
     assert.equal(step.env.CLOUDFLARE_ACCOUNT_ID, "${{ vars.CLOUDFLARE_ACCOUNT_ID }}");
     assert.equal(step.env.R2_BUCKET, "${{ vars.R2_BUCKET }}");
   }
-  assert.doesNotMatch(JSON.stringify(flows), /PUBLIC_RELEASE_TOKEN/);
+  assert.doesNotMatch(JSON.stringify(flows), /PUBLIC_RELEASE_TOKEN|DRAFTS_TOKEN/);
   const site = flows["sync-website"];
   assert.deepEqual(Object.keys(events(site)), ["workflow_dispatch"]);
-  assert.equal(site.jobs.sync.environment, "website");
+  const { build, sync } = site.jobs;
+  assert.ok(build, "Tagged source must build outside the website environment");
+  assert.equal(build.environment, undefined);
+  assert.doesNotMatch(JSON.stringify(build), /PLINTH_SITE_SYNC_TOKEN|PLINTH_SITE_REPO/);
+  assert.equal(sync.environment, "website");
+  assert.equal(sync.needs, "build");
+  assert.equal(build.steps.find(s => s.id === "tagged").with.ref, "${{ steps.resolve.outputs.sha }}");
+  assert.equal(sync.steps.find(s => s.id === "guard").env.SOURCE_SHA, "${{ needs.build.outputs.sha }}");
+  const artifact = build.steps.find(s => s.uses?.startsWith("actions/upload-artifact@"));
+  const input = sync.steps.find(s => s.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(artifact.with.name, input.with.name);
+  assert.doesNotMatch(JSON.stringify(sync.steps), /scripts\/build-web|cargo install|refs\/tags/);
+  assert.match(JSON.stringify(sync.steps), /SOURCE\.txt/);
   assert.match(site.jobs.sync.if, /github.repository == 'DEEIX-AI\/plinth'/);
 });

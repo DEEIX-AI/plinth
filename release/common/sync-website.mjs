@@ -3,6 +3,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { publicJSON, publishedRelease } from "./published.mjs";
+import { sourceArchive } from "./publish.mjs";
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_LOCKFILE = join(REPO_ROOT, "Cargo.lock");
 
@@ -30,6 +33,23 @@ const ASSET_MATCHERS = [
 
 export function isStableReleaseTag(tag) {
   return STABLE_TAG_RE.test(tag);
+}
+
+// Run from the trusted workflow checkout, both before building and before staging.
+export async function websiteRelease(tag, { expectedSha, request = fetch } = {}) {
+  if (!/^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$/.test(tag)) {
+    throw new Error(`Invalid website release tag: ${tag}`);
+  }
+  const { release, sourceSha } = await publishedRelease({
+    tag, version: tag.slice(1), expectedSha, requireSource: true, request,
+  });
+  if (!release.prerelease) {
+    const latest = await publicJSON("releases/latest", request);
+    if (latest.tag_name !== tag || latest.draft || latest.prerelease) {
+      throw new Error(`Only the latest stable release can update the website fallback: ${tag}`);
+    }
+  }
+  return { release, sourceSha, archive: sourceArchive(sourceSha) };
 }
 
 export function wasmBindgenVersion(lockfileText) {
