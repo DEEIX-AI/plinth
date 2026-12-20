@@ -183,7 +183,7 @@ fn older_records_compare_by_unit_and_current_tier() {
 #[test]
 fn invalid_samples_cannot_pass_as_fast_frames() {
     for value in ["NaN", "inf", "-0.1"] {
-        assert!(FrameStats::parse(&format!("p50_ms=1 p95_ms={value}")).is_err());
+        assert!(FrameStats::parse(&format!("scroll_frames=300 p50_ms=1 p95_ms={value}")).is_err());
     }
 }
 

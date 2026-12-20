@@ -121,7 +121,8 @@ impl Probe {
             return Err(format!("{mode} {file:?} 异常退出 {}", output.status));
         }
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        validate_timing(epoch, elapsed, wall, &text).map_err(|e| format!("{mode} {file:?} {e}"))?;
+        validate_timing(epoch, elapsed, wall, mode, &text)
+            .map_err(|e| format!("{mode} {file:?} {e}"))?;
         Ok((epoch, text))
     }
 
@@ -140,9 +141,7 @@ impl Probe {
             println!("  启动分段 ms {parts:.3?}");
         }
         if metric == "progress_ms" {
-            let frames = field(&output, "progress_frames")
-                .filter(|n| n.fract() == 0.0 && *n >= 2.0)
-                .ok_or("首搜缺少结果呈现帧")?;
+            let frames = field(&output, "progress_frames").ok_or("首搜缺少结果呈现帧")?;
             let cpu = field(&output, "progress_cpu_ms").ok_or("缺少首搜 CPU 时间")?;
             println!("  首搜 {value:.1}ms {frames} 帧 CPU {cpu:.1}ms");
         }
@@ -216,7 +215,13 @@ fn startup_phases(start: f64, output: &str) -> Result<Option<[f64; 7]>, &'static
 }
 
 // 子进程上报绝对时间戳，父进程用单调时钟交叉检查，避免时钟跳变使启动虚快或虚慢。
-fn validate_timing(start: f64, elapsed: f64, wall: f64, output: &str) -> Result<(), &'static str> {
+fn validate_timing(
+    start: f64,
+    elapsed: f64,
+    wall: f64,
+    mode: &str,
+    output: &str,
+) -> Result<(), &'static str> {
     if (wall - elapsed).abs() > 5.0 {
         return Err("采样期间系统时钟跳变");
     }
@@ -225,10 +230,41 @@ fn validate_timing(start: f64, elapsed: f64, wall: f64, output: &str) -> Result<
     if entry < start || shown < entry || shown > start + wall {
         return Err("进程入口或首帧时间超出采样区间");
     }
-    if let Some(edit) = field(output, "edit_present_epoch_ms")
-        && !(shown..=start + wall).contains(&edit)
-    {
-        return Err("编辑呈现时间超出采样区间");
+    let required = |key| field(output, key).ok_or("采样字段缺失、重复或无效");
+    let frames = |key| {
+        let count = required(key)?;
+        if count.fract() != 0.0 || count < 2.0 {
+            return Err("至少需要两帧才能测量间隔或任务进度");
+        }
+        Ok(())
+    };
+    // edit_ms 和 progress_ms 由子进程的单调时钟给出，允许上面的时钟误差。
+    match mode {
+        "live-first-key" | "live-paste" => {
+            let edit = required("edit_present_epoch_ms")?;
+            if !(shown..=start + wall).contains(&edit) || required("edit_ms")? > edit - shown + 5.0
+            {
+                return Err("编辑呈现时间超出采样区间");
+            }
+        }
+        "wheel" | "wheel-preview" => {
+            frames("wheel_frames")?;
+            if required("interval_p50_ms")? > required("interval_p95_ms")?
+                || required("lag_p95_notches")? > required("lag_max_notches")?
+            {
+                return Err("滚轮间隔或落后格数的统计顺序错误");
+            }
+        }
+        _ if mode == "highlight"
+            || mode.starts_with("find:")
+            || mode.starts_with("first-search:") =>
+        {
+            frames("progress_frames")?;
+            if required("progress_ms")? > start + wall - shown + 5.0 {
+                return Err("任务耗时超出采样区间");
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -252,19 +288,63 @@ mod tests {
     #[test]
     fn clock_jump_and_out_of_order_frames_invalidate_the_sample() {
         let output = "PLINTH main_entry_epoch_ms=110 first_present_epoch_ms=125";
-        assert!(validate_timing(100.0, 30.0, 30.0, output).is_ok());
-        assert!(validate_timing(100.0, 30.0, 80.0, output).is_err());
-        assert!(validate_timing(100.0, 20.0, 20.0, output).is_err());
-        assert!(validate_timing(120.0, 30.0, 30.0, output).is_err());
+        assert!(validate_timing(100.0, 30.0, 30.0, "startup", output).is_ok());
+        assert!(validate_timing(100.0, 30.0, 80.0, "startup", output).is_err());
+        assert!(validate_timing(100.0, 20.0, 20.0, "startup", output).is_err());
+        assert!(validate_timing(120.0, 30.0, 30.0, "startup", output).is_err());
         assert!(
             validate_timing(
                 100.0,
                 30.0,
                 30.0,
-                &format!("{output} edit_present_epoch_ms=120")
+                "live-first-key",
+                &format!("{output} edit_present_epoch_ms=120 edit_ms=1")
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn incomplete_edit_wheel_and_task_samples_cannot_look_fast() {
+        let start = "PLINTH main_entry_epoch_ms=110 first_present_epoch_ms=125";
+        let check = |mode: &str, fields: &str| {
+            validate_timing(100.0, 50.0, 50.0, mode, &format!("{start} {fields}"))
+        };
+        for mode in ["live-first-key", "live-paste"] {
+            for fields in [
+                "edit_ms=1",
+                "edit_present_epoch_ms=NaN edit_ms=1",
+                "edit_present_epoch_ms=126 edit_present_epoch_ms=127 edit_ms=1",
+                "edit_present_epoch_ms=126 edit_ms=80",
+            ] {
+                assert!(check(mode, fields).is_err(), "{fields}");
+            }
+            assert!(check(mode, "edit_present_epoch_ms=130 edit_ms=2").is_ok());
+        }
+        for mode in ["first-search:needle", "find:needle", "highlight"] {
+            for fields in [
+                "progress_frames=1 progress_ms=1",
+                "progress_frames=2.5 progress_ms=1",
+                "progress_frames=2 progress_ms=80",
+            ] {
+                assert!(check(mode, fields).is_err(), "{fields}");
+            }
+            assert!(check(mode, "progress_frames=2 progress_ms=10").is_ok());
+        }
+        for mode in ["wheel", "wheel-preview"] {
+            let wheel = |n, p50, p95, lag, max| {
+                check(
+                    mode,
+                    &format!(
+                        "wheel_frames={n} interval_p50_ms={p50} interval_p95_ms={p95} lag_p95_notches={lag} lag_max_notches={max}"
+                    ),
+                )
+            };
+            assert!(wheel(1, 0, 0, 0, 0).is_err());
+            assert!(wheel(3, 2, 1, 0, 0).is_err());
+            assert!(wheel(3, 1, 2, 1, 0).is_err());
+            assert!(wheel(3, 1, 2, 0, 0).is_ok());
+        }
     }
 
     #[test]
