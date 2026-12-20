@@ -145,6 +145,19 @@ impl ApplicationHandler<UserEvent> for App {
                     .with_fullsize_content_view(true);
             }
 
+            #[cfg(target_os = "macos")]
+            let bench_display = if self.frame.bench.silent() {
+                let Some(monitor) = crate::bench::display::select(event_loop) else {
+                    println!("PLINTH bench_display=unavailable");
+                    event_loop.exit();
+                    return;
+                };
+                attributes = attributes
+                    .with_position(crate::bench::display::center(&monitor, width, height));
+                Some(monitor)
+            } else {
+                None
+            };
             self.frame.bench.startup_checkpoint("window_start");
             let window = match event_loop.create_window(attributes) {
                 Ok(window) => Arc::new(window),
@@ -348,9 +361,14 @@ impl ApplicationHandler<UserEvent> for App {
             self.sync_window_input();
 
             #[cfg(target_os = "macos")]
-            if self.frame.bench.silent() {
+            if let Some(display) = bench_display {
                 // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
                 crate::macos::show_without_focus(&window);
+                if !crate::bench::display::report(&window, &display) {
+                    println!("PLINTH bench_display=misplaced");
+                    event_loop.exit();
+                    return;
+                }
             } else {
                 window.set_visible(true);
             }

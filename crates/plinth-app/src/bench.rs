@@ -17,6 +17,9 @@ use crate::frame_log::FramePhases;
 /// 使 p50、p95 与最大耗时的统计覆盖数百帧。采集满该帧数后输出统计结果并退出。
 const SCROLL_FRAMES: usize = 300;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod display;
+
 /// 滚轮测量送出的格数（格）。
 ///
 /// 取自调参：按 [`WHEEL_INTERVAL`] 送出约需 1.5 秒，使帧间隔和画面落后的统计覆盖上百帧。
