@@ -148,7 +148,9 @@ impl Walk {
             let (walk, queue, sender) = (Arc::clone(&self), Arc::clone(&queue), sender.clone());
             crate::background::crew(threads - 1, move || {
                 let mut worker = Worker::new(&walk, sender.clone());
-                while let Some(path) = queue.pop() {
+                while !walk.cancel.load(Relaxed)
+                    && let Some(path) = queue.pop()
+                {
                     if worker.visit(&path) == WalkState::Quit {
                         walk.cancel.store(true, Relaxed);
                     }
@@ -270,7 +272,9 @@ impl Walk {
         queue.close();
 
         // 遍历结束后，当前线程也从队列取文件处理。
-        while let Some(path) = queue.pop() {
+        while !self.cancel.load(Relaxed)
+            && let Some(path) = queue.pop()
+        {
             if worker.visit(&path) == WalkState::Quit {
                 self.cancel.store(true, Relaxed);
             }

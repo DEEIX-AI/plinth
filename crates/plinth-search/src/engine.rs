@@ -227,7 +227,9 @@ pub fn search_parallel(
         for _ in 1..threads {
             scope.spawn(|| {
                 let mut searcher = Searcher::new(matcher, budget);
-                while let Some(path) = queue.pop() {
+                while !budget.stopped()
+                    && let Some(path) = queue.pop()
+                {
                     handle(&mut searcher, &path);
                 }
             });
@@ -244,7 +246,9 @@ pub fn search_parallel(
         }
         queue.close();
         // 取完之后当前线程也从队列取文件处理。
-        while let Some(path) = queue.pop() {
+        while !budget.stopped()
+            && let Some(path) = queue.pop()
+        {
             handle(&mut searcher, &path);
         }
     });
