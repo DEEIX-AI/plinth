@@ -1,10 +1,10 @@
 //! 安装包声明的文件类型的测试：两种 Windows 安装包的列表和各类型的图标一致，常用类型都在，
 //! 双击即运行的类型不注册。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn release_file(name: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = crate::root();
     let path: PathBuf = root.join("release").join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -62,10 +62,7 @@ fn both_windows_installers_register_the_same_types() {
     }
     // 每个图标都随安装包提供。
     for (kind, icon) in &entries {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join(format!("release/windows/icons/{icon}.ico"));
+        let file = crate::root().join(format!("release/windows/icons/{icon}.ico"));
         assert!(file.is_file(), "{kind} 的图标 {} 不存在", file.display());
     }
     let types = nsis_types();

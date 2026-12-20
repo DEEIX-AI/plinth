@@ -192,13 +192,6 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         println!("使用预先构建的程序 {}，请另存版本和哈希", exe.display());
         (exe, "unknown".to_owned())
     } else {
-        if options.terminal {
-            crate::run(
-                Command::new(env!("CARGO"))
-                    .args(["build", "--locked", "--release", "-p", "plinth-pty"])
-                    .current_dir(root()),
-            )?;
-        }
         build_release(&[])?;
         (
             root()

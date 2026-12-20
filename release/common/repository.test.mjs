@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -38,9 +38,38 @@ test("pre-push separates the migration checkout from ordinary public clones", { 
   }
   assert.notEqual(check(update("heads/dev", zero)).status, 0);
   assert.notEqual(check(update("heads/main", base, good)).status, 0);
+  for (const url of ["ssh://git@ssh.github.com:443/DEEIX-AI/plinth.git", "https://github.com:443/DEEIX-AI/plinth/"]) {
+    assert.notEqual(check(update("tags/v1.0.0", good, zero), "origin", url).status, 0);
+  }
   git("remote", "set-url", "origin", "https://github.com/example/private");
   git("remote", "add", "public", official);
   assert.notEqual(check(update("heads/main"), "public").status, 0);
   assert.notEqual(check(update("heads/main"), "other", "git@github.com:deeix-ai/PLINTH.git").status, 0);
   assert.notEqual(check(update("heads/main"), "origin").status, 0);
+  git("remote", "set-url", "--push", "public", "git@work-git:DEEIX-AI/plinth.git");
+  assert.notEqual(check(update("heads/main"), "alias", "git@work-git:DEEIX-AI/plinth.git").status, 0);
+  assert.equal(check(update("heads/topic"), "origin", "https://github.com/example/private").status, 0);
+});
+
+test("release builds remap source directories without losing flags or splitting paths", { skip: process.platform === "win32" }, t => {
+  const home = mkdtempSync(join(tmpdir(), "plinth build "));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const flags = join(home, "flags");
+  const args = join(home, "args");
+  writeFileSync(join(home, "cargo"), `#!/bin/bash
+printf '%s' "$CARGO_ENCODED_RUSTFLAGS" > "$HOME/flags"
+printf '%s\\n' "$@" > "$HOME/args"
+`, { mode: 0o700 });
+  for (const encoded of [undefined, "-C\x1flink-arg=with spaces"]) {
+    const env = { HOME: home, PATH: home + ":/usr/bin:/bin", RUSTFLAGS: "-D warnings",
+      CARGO_HOME: join(home, "other cargo"), CARGO_ENCODED_RUSTFLAGS: encoded };
+    execFileSync("/bin/bash", [join(root, "scripts/build-release.sh"), "-p", "plinth"], { env });
+    const original = encoded ? encoded.split("\x1f") : ["-D", "warnings"];
+    assert.deepEqual(readFileSync(flags, "utf8").split("\x1f"), [
+      ...original, `--remap-path-prefix=${home}=/home/build`, `--remap-path-prefix=${env.CARGO_HOME}=/cargo`,
+      `--remap-path-prefix=${home}/.rustup=/rustup`, `--remap-path-prefix=${root}=/plinth`,
+    ]);
+    assert.deepEqual(readFileSync(args, "utf8").trim().split("\n"), ["build", "--locked", "--release", "-p", "plinth"]);
+  }
+  assert.match(readFileSync(join(root, "scripts/build-web.sh"), "utf8"), /bash scripts\/build-release\.sh -p plinth-web/);
 });

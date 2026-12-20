@@ -157,12 +157,31 @@ fn dmg_options(args: &[String]) -> Result<(Option<&Path>, Option<&Path>), String
     Ok((app, output))
 }
 
-/// 返回 workspace 根目录。
+/// 共享 target 时，编译 xtask 的工作树可能与本次 cargo run 的工作树不同。
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    workspace_root(manifest.as_deref())
+}
+
+fn workspace_root(runtime: Option<&Path>) -> PathBuf {
+    runtime
+        .filter(|dir| dir.is_absolute() && dir.ends_with("xtask"))
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")))
         .parent()
         .expect("xtask 在 workspace 根目录下")
         .to_path_buf()
+}
+
+#[test]
+fn prefer_the_invoking_checkout_when_cargo_reuses_a_cached_xtask() {
+    let checkout = tempfile::tempdir().unwrap();
+    let manifest = checkout.path().join("xtask");
+    assert_eq!(workspace_root(Some(&manifest)), checkout.path());
+    assert_eq!(workspace_root(Some(checkout.path())), workspace_root(None));
+    assert_eq!(
+        workspace_root(Some(Path::new("xtask"))),
+        workspace_root(None)
+    );
 }
 
 /// 构建 release 版的主程序 `plinth` 和终端辅助进程 `plinth-pty`。
@@ -174,16 +193,20 @@ fn root() -> PathBuf {
 ///
 /// `cargo build` 启动失败或退出状态非零时返回错误描述。
 fn build_release(targets: &[&str]) -> Result<(), String> {
-    let status = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--release",
-            "--locked",
-            "-p",
-            "plinth",
-            "-p",
-            "plinth-pty",
-        ])
+    // 本机打包与 CI 共用路径映射。其他平台的本地基准仍可在没有 Bash 时运行。
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = Command::new("/bin/bash");
+        command.arg("scripts/build-release.sh");
+        command
+    } else {
+        let mut command = Command::new(env!("CARGO"));
+        command.args(["build", "--release", "--locked"]);
+        command
+    };
+    let status = command
+        .args(["-p", "plinth", "-p", "plinth-pty"])
+        .arg("--target-dir")
+        .arg(root().join("target"))
         .args(targets.iter().flat_map(|t| ["--target", t]))
         .current_dir(root())
         .status()

@@ -2,17 +2,26 @@
 set -euo pipefail
 
 remote_name="${1:-}"
-remote_url="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
+destination="${2:-}"
+remote_url="$(printf '%s' "$destination" | tr '[:upper:]' '[:lower:]')"
 check_commits="$(dirname "$0")/../scripts/check-commits.sh"
 zero=0000000000000000000000000000000000000000
 
 # During migration the secondary remote is read-only, including when addressed
 # through a URL or an alias. A fresh public clone uses the normal origin remote.
 official=false
-case "${remote_url%/}" in
-    *github.com[:/]deeix-ai/plinth|*github.com[:/]deeix-ai/plinth.git) official=true ;;
-esac
-if [[ "$remote_name" == public ]] || { "$official" && git config --get remote.public.url >/dev/null; }; then
+if [[ "${remote_url%/}" =~ (^|[@/])(ssh\.)?github\.com(:[0-9]+)?[:/]deeix-ai/plinth(\.git)?$ ]]; then
+    official=true
+fi
+# An SSH alias may hide the host name. Compare the actual configured push URLs too.
+migration_target=false
+if git config --get remote.public.url >/dev/null; then
+    while IFS= read -r url; do
+        if [[ "${url%/}" == "${destination%/}" ]]; then migration_target=true; break; fi
+    done < <(git remote get-url --push --all public)
+    if "$official"; then migration_target=true; fi
+fi
+if [[ "$remote_name" == public ]] || "$migration_target"; then
     echo "The public migration remote is read-only in this checkout." >&2
     exit 1
 fi

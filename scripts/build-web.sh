@@ -43,12 +43,7 @@ cd "$ROOT"
 mkdir -p "$OUT_DIR"
 
 echo "==> Building plinth-web (wasm32-unknown-unknown release)..."
-cargo build \
-  --manifest-path "$ROOT/Cargo.toml" \
-  --locked \
-  -p plinth-web \
-  --target wasm32-unknown-unknown \
-  --release
+bash scripts/build-release.sh -p plinth-web --target wasm32-unknown-unknown
 
 WASM_IN="${CARGO_TARGET_DIR:-$ROOT/target}/wasm32-unknown-unknown/release/plinth_web.wasm"
 

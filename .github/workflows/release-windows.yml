@@ -82,7 +82,7 @@ jobs:
           node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
-          cargo build --release --locked --target "$TARGET" -p plinth -p plinth-pty
+          bash scripts/build-release.sh --target "$TARGET" -p plinth -p plinth-pty
           cargo xtask icons "target/$TARGET/release/bundle/icons"
       - name: Fetch console host
         shell: pwsh
