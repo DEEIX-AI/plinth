@@ -25,11 +25,6 @@ def direct_readers(members: list[tuple[str, str, set[str], bool]], path: str) ->
     return embedded_owners(path) | {name for name, prefix, _, _ in members if path.startswith(prefix)}
 
 
-IGNORED_FILES = {
-    "LICENSE",
-    "NOTICE",
-    ".github/workflows/commits.yml",
-}
 IGNORED_PREFIXES = (".github/ISSUE_TEMPLATE/",)
 
 
@@ -68,7 +63,7 @@ def load_members(root: Path) -> list[tuple[str, str, set[str], bool]]:
 
 def is_doc_only_file(path: str) -> bool:
     """Return True if CI treats `path` as non-code."""
-    if path in IGNORED_FILES or any(path.startswith(p) for p in IGNORED_PREFIXES):
+    if path.startswith(IGNORED_PREFIXES):
         return True
     if path.endswith(".md"):
         if path.startswith(("crates/", "testdata/")) or embedded_owners(path):
@@ -183,6 +178,8 @@ def run_self_test() -> None:
     assert compute_test_args(members, ["Cargo.toml"]) == "--workspace"
     assert compute_test_args(members, [".github/workflows/ci.yml"]) == "--workspace"
     assert compute_test_args(members, ["crates/plinth/src/main.rs", "README.md"]) == "-p plinth"
+    for file in ["LICENSE", "NOTICE", ".github/workflows/commits.yml"]:
+        assert compute_test_args(members, ["crates/plinth/src/main.rs", file]) == "--workspace", file
     assert compute_test_args(members, ["README.md"]) == "--workspace"
     assert compute_test_args(members, ["xtask/src/sparkle.rs"], doc_only=True) == ""
     assert compute_test_args(members, ["crates/plinth/src/main.rs"], doc_only=True) == ""

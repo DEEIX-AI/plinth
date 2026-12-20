@@ -449,5 +449,4 @@ wide-directory crates/plinth-editor/src/
 wide-directory crates/plinth-editor/src/git/
 wide-directory crates/plinth-preview/src/
 wide-directory crates/plinth-preview/src/markdown/
-wide-directory crates/plinth-vim/src/
 wide-directory xtask/src/

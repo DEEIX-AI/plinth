@@ -1,5 +1,11 @@
-# 生成与录制的测试数据：差异中默认折叠，不计入语言统计。
-crates/plinth-vim/fixtures/* linguist-generated=true
+# Release scripts are sourced by Bash, including Git Bash on Windows.
+*.sh text eol=lf
+.githooks/* text eol=lf
+# Preserve the exact terminal recordings and Windows package inputs.
+crates/plinth-pty/tests/fixtures/*.out -text
+crates/plinth-pty/tests/fixtures/*.screen text eol=lf
+release/windows/plinth.cmd -text whitespace=cr-at-eol
+release/windows/portable-data-readme.txt -text whitespace=cr-at-eol
 # shell 集成脚本由 Linux、WSL 和远端主机上的 shell 读取：总以 LF 检出，Windows 上同样如此。
 crates/plinth-pty/shell/* text eol=lf
 # Preserve signed Sparkle appcast bytes on all checkouts.

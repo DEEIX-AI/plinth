@@ -57,7 +57,7 @@ body:
     attributes:
       label: Version
       description: Shown in Settings → About, or by running `plinth --version`.
-      placeholder: "0.0.6"
+      placeholder: "0.1.0-beta.7"
     validations:
       required: true
   - type: dropdown
@@ -69,7 +69,8 @@ body:
         - macOS disk image
         - Linux AppImage
         - Linux deb
-        - Arch repository
+        - Linux RPM
+        - Arch package
         - Windows installer (NSIS)
         - Windows installer (MSI)
         - Windows portable ZIP

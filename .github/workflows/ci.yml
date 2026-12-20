@@ -75,17 +75,17 @@ jobs:
             exit 0
           fi
 
-          code="$(git diff --name-only "${BASE}...${HEAD}" -- . \
+          code="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- . \
             ':!*.md' ':!.github/ISSUE_TEMPLATE/')"
           if [[ -z "${code}" ]]; then
-            code="$(git diff --name-only "${BASE}...${HEAD}" -- \
+            code="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- \
               crates/ testdata/ docs/public/example/ docs/public/example-zh/ \
               CHANGELOG.md CHANGELOG.zh-CN.md)"
           fi
           has_code=$([[ -n "${code}" || "$HAS_FULL_LABEL" == true ]] && echo true || echo false)
           echo "code=${has_code}" >> "$GITHUB_OUTPUT"
 
-          platform_files="$(git diff --name-only "${BASE}...${HEAD}" -- \
+          platform_files="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- \
             crates/plinth-app/src/macos.rs \
             crates/plinth-app/src/windows.rs \
             crates/plinth-app/src/macos/ \
@@ -144,9 +144,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify bundled language packs
+      # Installs the version and components named in rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Verify crate selection and bundled language packs
         if: runner.os == 'Linux'
         run: |
+          python3 -B scripts/affected-crates.py --self-test
           python3 scripts/language-packs.py check
           python3 -B scripts/test-language-packs.py
 
@@ -155,10 +160,6 @@ jobs:
         run: |
           node release/common/check-release.mjs
           node --test release/common/*.test.mjs
-
-      # Installs the version and components named in rust-toolchain.toml.
-      - name: Install Rust
-        run: rustup toolchain install
 
       # Formatting is the same on every platform, so it is checked once, on Linux.
       - name: rustfmt

@@ -144,7 +144,7 @@ impl<'ast> Visit<'ast> for Rules<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        // 仅 web::fetch 用于预设的可信地址。文档下载、POST 和共享命令构造器均须禁止自动跳转。
+        // 仅 web::fetch 用于预设的可信地址。其余路径和共享命令构造器均须禁止自动跳转。
         let previous = self.check_redirect;
         if self.file.ends_with("src/web.rs") && item.sig.ident == "fetch" {
             self.check_redirect = false;

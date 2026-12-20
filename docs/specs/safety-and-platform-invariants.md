@@ -23,7 +23,7 @@
 | xtask | [源码规则](../../xtask/src/dev/tests/source_rules.rs) | 按 Rust 语法检查绘制层引用、滚动位置写入、浮点排序回退、直接构造 curl 和自动跳转参数。跳过测试项后继续扫描，检查字符串字面量及可解析的宏参数。动态参数、宏展开和真实运行效果需另测 |
 | 行为与分发 | 各 crate 的单元及快照测试、[发布手册](../../release/README.md) | 用失败样本核对最终文件、提示、授权和恢复路径。分别检查构建、公开下载、更新清单与实际升级 |
 
-运行 `cargo xtask test --all` 覆盖默认构建。实验模块另跑 `cargo test -p plinth-app --features experimental-modules --lib`，发布脚本用 `node --test release/common/*.test.mjs`。存储位置见[存储规范](storage-spec.md)，富文本行为见[编辑矩阵](richtext-matrix.md)。缺陷台账与每次发布的检查记录留在维护笔记。
+macOS 和 Linux 用 `cargo xtask test --all` 覆盖默认构建，Windows 用 `cargo test --locked --workspace --no-fail-fast`。实验模块另跑 `cargo test -p plinth-app --features experimental-modules --lib`，发布脚本用 `node --test release/common/*.test.mjs`。存储位置见[存储规范](storage-spec.md)，富文本行为见[编辑矩阵](richtext-matrix.md)。缺陷台账与每次发布的检查记录留在维护笔记。
 
 ## 1. 不变量
 
@@ -74,7 +74,7 @@
   3. 含用户内容的临时文件不得放在世界可读目录（如 `/tmp`），应放在应用的运行时或缓存目录，权限 `0600`（见 `storage-spec.md`）。
   4. 下载更新包、字体包等可执行或可安装内容，要求 HTTPS、校验哈希、有总超时与大小上限。
 - **强制**　[文档下载](../../crates/plinth-app/src/web.rs)逐跳验证并限制体积和时间，只有独占创建成功的临时文件才能在失败时清理。同步请求经 `app::sync::curl` 传递认证头，拒绝自动跳转。回归见 `fetch_public_revalidates_redirect_before_contacting_target`、`download_never_unlinks_an_existing_destination` 和 `authenticated_upload_never_follows_redirects`。
-- **部分覆盖**　`production_source_obeys_project_rules` 检查应用层直接启动 curl 的常见写法，以及业务模块、公共下载和 POST 路径的重定向参数。预设更新源和字体源的下载策略单独评审。本机 DNS 查询失败时允许代理解析，校验与实际连接之间不固定解析结果。
+- **部分覆盖**　`production_source_obeys_project_rules` 检查应用层直接启动 curl 的常见写法，以及业务模块、公共下载和共享命令构造器的重定向参数。预设更新源和字体源的下载策略单独评审。本机 DNS 查询失败时允许代理解析，校验与实际连接之间不固定解析结果。
 
 ### SI-5 本地资源路径不得越出边界
 
