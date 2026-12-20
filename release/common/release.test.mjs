@@ -510,6 +510,21 @@ test("Plinth keeps an independent MSI family and only detects the shared legacy 
   );
 });
 
+test("optional MSI context menus resolve commands and icons without cross-feature file references", () => {
+  const source = readFileSync(join(root, "release/windows/installer.wxs"), "utf8");
+  const components = new Map(Array.from(source.matchAll(/<Component Id="([^"]+)"[^>]*>([\s\S]*?)<\/Component>/g),
+    ([, id, body]) => [id, body]));
+  for (const [id, argument, count] of [["FileMenu", "%1", 1], ["FolderMenu", "%V", 2]]) {
+    const menu = components.get(id);
+    assert.ok(menu, id);
+    assert.doesNotMatch(menu, /\[[#$!]/, id + " cannot reference a file or component from Main (ICE69)");
+    const values = Array.from(menu.matchAll(/\bValue="([^"]+)"/g), match => match[1]);
+    for (const value of ["[INSTALLFOLDER]plinth.exe,0", `&quot;[INSTALLFOLDER]plinth.exe&quot; &quot;${argument}&quot;`]) {
+      assert.equal(values.filter(item => item === value).length, count, id + " " + value);
+    }
+  }
+});
+
 test("Linux glibc baseline is pinned to 2.28 for x86_64 and aarch64", () => {
   const env = readFileSync(join(root, "release/linux/baseline.env"), "utf8");
   assert.match(env, /^GLIBC_FLOOR=2\.28$/m);
