@@ -1,17 +1,41 @@
 //! 只在启动子进程前等待空闲，不按采样值丢弃或重测慢样本。
 
+use std::cell::OnceCell;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) struct Conditions {
     power: String,
+    display: OnceCell<String>,
+    requested: Option<String>,
 }
 
 impl Conditions {
     pub(super) fn current() -> Result<Self, String> {
         let power = power_source()?;
         println!("macOS 供电 {power}");
-        Ok(Self { power })
+        let requested = std::env::var_os("PLINTH_BENCH_DISPLAY")
+            .map(|s| s.into_string().map_err(|_| "无法识别 PLINTH_BENCH_DISPLAY"))
+            .transpose()?;
+        Ok(Self {
+            power,
+            display: OnceCell::new(),
+            requested,
+        })
+    }
+
+    pub(super) fn check_display(&self, text: &str) -> Result<(), String> {
+        let marker = display_marker(text, self.requested.as_deref())?;
+        let first = self.display.get_or_init(|| {
+            println!("macOS 基准屏幕 {marker}");
+            marker.to_owned()
+        });
+        if first != marker {
+            return Err(format!(
+                "屏幕、刷新率、缩放或窗口像素发生变化，{first} → {marker}"
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn check_power(&self) -> Result<(), String> {
@@ -55,6 +79,26 @@ impl Conditions {
             });
         }
         self.check_power()
+    }
+}
+
+fn display_marker<'a>(text: &'a str, requested: Option<&str>) -> Result<&'a str, &'static str> {
+    let mut values = text
+        .split_whitespace()
+        .filter_map(|s| s.strip_prefix("bench_display="));
+    let first = values.next();
+    if values.next().is_some() {
+        return Err("基准进程报告了多个显示器");
+    }
+    match first {
+        Some("unavailable" | "") => Err("未能唯一匹配基准显示器，请检查 PLINTH_BENCH_DISPLAY"),
+        Some("misplaced") => Err("基准窗口未在指定显示器上呈现"),
+        Some(marker) if requested.is_some() && marker.split(':').nth(1) != requested => {
+            Err("实际显示器不符合 PLINTH_BENCH_DISPLAY")
+        }
+        Some(marker) => Ok(marker),
+        None if requested.is_some() => Err("被测程序没有确认 PLINTH_BENCH_DISPLAY 指定的显示器"),
+        None => Ok("旧程序未报告，无法核验"),
     }
 }
 
@@ -124,6 +168,44 @@ fn idle_load(snapshot: &str, cores: usize) -> Result<Option<f64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_binaries_cannot_confirm_an_explicit_display() {
+        assert!(display_marker("PLINTH main_entry_epoch_ms=10", None).is_ok());
+        let requested = Some("2560x1440");
+        assert!(display_marker("PLINTH main_entry_epoch_ms=10", requested).is_err());
+        assert!(
+            display_marker(
+                "PLINTH bench_display=1:3024x1964:120000mHz:2560x1640@2",
+                requested
+            )
+            .is_err()
+        );
+        for value in ["", "misplaced", "unavailable", "1 bench_display=1"] {
+            assert!(display_marker(&format!("PLINTH bench_display={value}"), None).is_err());
+        }
+    }
+
+    #[test]
+    fn a_changed_display_scale_or_window_invalidates_the_run() {
+        let conditions = Conditions {
+            power: String::new(),
+            display: OnceCell::new(),
+            requested: None,
+        };
+        let sample = "PLINTH bench_display=1:2560x1440:144000mHz:1280x820@1";
+        conditions.check_display(sample).unwrap();
+        conditions.check_display(sample).unwrap();
+        for (from, to) in [
+            ("1:", "2:"),
+            ("144000", "60000"),
+            ("820", "640"),
+            ("@1", "@2"),
+        ] {
+            assert!(conditions.check_display(&sample.replace(from, to)).is_err());
+        }
+        conditions.check_display(sample).unwrap();
+    }
 
     #[test]
     fn one_idle_snapshot_after_a_spike_cannot_start_a_run() {

@@ -121,6 +121,8 @@ impl Probe {
             return Err(format!("{mode} {file:?} 异常退出 {}", output.status));
         }
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        #[cfg(target_os = "macos")]
+        self.conditions.check_display(&text)?;
         validate_timing(epoch, elapsed, wall, mode, &text)
             .map_err(|e| format!("{mode} {file:?} {e}"))?;
         Ok((epoch, text))
@@ -161,15 +163,22 @@ impl Probe {
         self.conditions.settle()?;
         let mut child = self
             .command(Some(file), mode)
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
         std::thread::sleep(Duration::from_millis(2500));
         let pid = child.id().to_string();
         let footprint = Command::new("footprint").args(["-p", &pid]).output();
         let rss = Command::new("ps").args(["-o", "rss=", "-p", &pid]).output();
+        let running = matches!(child.try_wait(), Ok(None));
         let _ = child.kill();
-        let _ = child.wait();
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        self.conditions
+            .check_display(&String::from_utf8_lossy(&output.stdout))?;
+        if !running || output.status.success() {
+            return Err(format!("{mode} 在内存采样结束前退出"));
+        }
         let footprint = footprint.map_err(|e| e.to_string())?;
         let rss = rss.map_err(|e| e.to_string())?;
         if !footprint.status.success() || !rss.status.success() {
