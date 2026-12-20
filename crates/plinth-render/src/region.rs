@@ -14,6 +14,13 @@ pub(crate) const HISTORY: usize = 4;
 /// 某块矩形区域内像素按物理像素偏移 `(dx, dy)` 搬运的记录。
 pub(crate) type Move = (IRect, (i32, i32));
 
+/// 返回完全覆盖脏区的最上层不透明底色。没有这样的底色时仍须先画窗口背景。
+pub(crate) fn covering_base(rect: IRect, layers: &[(IRect, u32)]) -> Option<usize> {
+    layers
+        .iter()
+        .rposition(|(area, color)| color >> 24 == 0xff && area.intersect(rect) == rect)
+}
+
 /// 一帧对画布造成的变更：先搬运的矩形，随后重绘的脏区。
 #[derive(Clone, Copy)]
 pub(crate) struct Change {
@@ -198,6 +205,22 @@ pub(crate) fn left_behind(rect: IRect, (dx, dy): (i32, i32)) -> [IRect; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_strip_starts_at_the_last_opaque_cover() {
+        let strip = IRect::new(4, 30, 12, 2);
+        let partial = IRect::new(5, 30, 12, 2);
+        let layers = [
+            (IRect::new(0, 0, 20, 40), 0xff001122),
+            (strip, 0xff334455),
+            (partial, 0xff667788),
+            (strip, 0x8099aabb),
+        ];
+        assert_eq!(covering_base(strip, &layers), Some(1));
+        assert_eq!(covering_base(strip, &layers[2..]), None);
+        assert_eq!(covering_base(partial, &layers), Some(2));
+        assert_eq!(covering_base(strip, &[]), None);
+    }
 
     #[test]
     fn region_ignores_empty_and_merges_overlapping_disjointly() {

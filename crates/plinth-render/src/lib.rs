@@ -1116,8 +1116,11 @@ impl Renderer {
                     painted.add(rect);
                     let sub_threads = threads_for(rect.pixels());
                     let mut canvas = canvas.limited(rect).with_threads(sub_threads);
-                    canvas.rect(rect, background | 0xff00_0000, rect, cover);
-                    for &(area, color) in based {
+                    let start = region::covering_base(rect, based);
+                    if start.is_none() {
+                        canvas.rect(rect, background | 0xff00_0000, rect, cover);
+                    }
+                    for &(area, color) in &based[start.unwrap_or(0)..] {
                         canvas.rect(area, color, rect, None);
                     }
                     let mut frame = Frame {

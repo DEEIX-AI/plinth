@@ -981,7 +981,12 @@ fn partial_damage_matches_full_redraw_across_triple_buffers() {
 fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
     let bg = Color::hex(0x18181b);
     let scroll_area = Rect::new(20.0, 20.0, 260.0, 220.0);
+    let layers = [
+        (Rect::new(0.0, 0.0, 320.0, 260.0), bg),
+        (scroll_area, Color::hex(0x1e1e1e)),
+    ];
     let paint_scrolled = |frame: &mut Frame<'_>, scroll_y: f32| {
+        frame.base(&layers);
         let clip = frame.bounds();
         // 滚动区外框线与固定徽章保持不动。
         frame.rect(Rect::new(0.0, 0.0, 320.0, 18.0), Color::hex(0x27272a));
@@ -990,7 +995,6 @@ fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
 
         let cell = frame.metrics(FontKind::Mono, 13.0).cell;
         frame.within(scroll_area, |frame| {
-            frame.rect(scroll_area, Color::hex(0x1e1e1e));
             for row in 0..40usize {
                 let y = scroll_area.y + 8.0 + row as f32 * 20.0 - scroll_y;
                 if y + 20.0 <= scroll_area.y || y >= scroll_area.bottom() {
@@ -1024,6 +1028,7 @@ fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
     let mut reference = Renderer::offscreen(320.0, 260.0, 1.0, bg, None, None).unwrap();
 
     let mut scroll_y = 60.0f32;
+    blitted.base_next_frame(&layers);
     blitted.draw(|frame| paint_scrolled(frame, scroll_y));
     reference.draw(|frame| paint_scrolled(frame, scroll_y));
     assert_eq!(
@@ -1034,6 +1039,7 @@ fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
     // 涵盖向下、向上，以及非整数物理像素滚动自动回退全区标脏。
     for delta_y in [-24.0f32, -12.0, 16.0, -7.3, 20.0] {
         scroll_y -= delta_y;
+        blitted.base_next_frame(&layers);
         blitted.scroll_next_frame(scroll_area, 0.0, delta_y);
         blitted.damage_next_frame(Rect::new(284.0, 20.0, 20.0, 220.0));
         blitted.draw(|frame| paint_scrolled(frame, scroll_y));
