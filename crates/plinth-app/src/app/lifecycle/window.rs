@@ -313,6 +313,7 @@ impl App {
         self.window.focused = false;
         self.window.hidden = false;
         self.window.occluded = false;
+        self.ime.allowed = None;
         self.ime.last_area = None;
         self.settings.scroll_base = None;
     }

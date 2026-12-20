@@ -239,6 +239,13 @@ impl Bench {
         }
     }
 
+    /// 只给启动诊断记录阶段边界。首屏仍取窗口显示后的第二次呈现。
+    pub(crate) fn startup_checkpoint(&self, name: &str) {
+        if self.mode == Mode::Startup {
+            println!("PLINTH {name}_epoch_ms={:.3}", epoch_ms());
+        }
+    }
+
     /// 更新呈现计数与帧耗时，返回下一帧要执行的动作。
     ///
     /// 每次呈现之后调用。
@@ -255,6 +262,9 @@ impl Bench {
             return Next::Continue;
         }
 
+        if presented == 1 {
+            self.startup_checkpoint("hidden_draw");
+        }
         if presented == 2 {
             println!("PLINTH first_present_epoch_ms={:.3}", epoch_ms());
 
@@ -651,4 +661,15 @@ fn first_search_ignores_find_completion_and_waits_for_matches() {
     assert!(!bench.on_progress(true, true));
     assert!(!bench.on_progress(true, false));
     assert!(bench.on_progress(false, true));
+}
+
+#[test]
+fn startup_waits_for_the_first_visible_present() {
+    let mut bench = Bench {
+        mode: Mode::Startup,
+        ..Bench::off()
+    };
+    let frame = FramePhases::default();
+    assert!(matches!(bench.on_present(1, frame, true), Next::Continue));
+    assert!(matches!(bench.on_present(2, frame, true), Next::Exit));
 }

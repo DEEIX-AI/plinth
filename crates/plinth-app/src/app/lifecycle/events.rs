@@ -145,6 +145,7 @@ impl ApplicationHandler<UserEvent> for App {
                     .with_fullsize_content_view(true);
             }
 
+            self.frame.bench.startup_checkpoint("window_start");
             let window = match event_loop.create_window(attributes) {
                 Ok(window) => Arc::new(window),
                 Err(e) => {
@@ -153,6 +154,8 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
             };
+
+            self.frame.bench.startup_checkpoint("window_ready");
 
             if let Some(owner) = settings_owner {
                 super::placement::center_settings(&window, &owner);
@@ -269,7 +272,7 @@ impl ApplicationHandler<UserEvent> for App {
             };
 
             self.frame.renderer = Some(renderer);
-            self.measure_fonts();
+            // sync_zoom 会按实际缩放测量字体，在此之前无需重复测量。
             self.window.handle = Some(window.clone());
             self.sync_window_corners();
             #[cfg(windows)]
@@ -277,7 +280,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.touch.window_input = crate::windows::WindowInput::new(&window);
             }
             self.note_window_frame();
+            // 先启用以覆盖首帧暂缓的情形。后续只在输入焦点实际改变时同步。
             window.set_ime_allowed(true);
+            self.ime.allowed = Some(true);
             #[cfg(target_os = "macos")]
             if !settings {
                 let proxy = self.link.proxy.clone();

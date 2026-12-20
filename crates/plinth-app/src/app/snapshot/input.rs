@@ -155,3 +155,21 @@ fn ime_slash_shortcut_toggles_markdown_source_mode_even_while_composing_on_macos
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_recreated_window_does_not_inherit_ime_state_from_the_old_handle() {
+    let dir = sample_folder("ime-reattach");
+    let mut app = app_with(&dir, false);
+    for allowed in [false, true] {
+        app.ime.allowed = Some(allowed);
+        app.ime.last_area = Some(plinth_render::Rect {
+            x: 12.0,
+            y: 36.0,
+            w: 1.0,
+            h: 20.0,
+        });
+        app.detach_window();
+        assert_eq!(app.ime.allowed, None);
+        assert_eq!(app.ime.last_area, None);
+    }
+}

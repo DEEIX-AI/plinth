@@ -135,5 +135,16 @@ unsafe fn add_raw_method(class: &AnyClass, sel: Sel, imp: Imp, types: &CStr) -> 
     unsafe { ffi::class_addMethod(class, sel, imp, types.as_ptr()).as_bool() }
 }
 
+/// 首个原生窗口创建图层时，`AppKit` 会在主线程枚举 Metal 设备并加载驱动。
+/// 在事件循环建好后与启动通知并行进行。只枚举，不选卡，不持有设备或访问窗口。
+/// 无法创建线程时仍按原路径由系统初始化，主线程无需等待。
+pub(crate) fn prepare_window_graphics() -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("plinth-window-graphics".into())
+        .spawn(|| {
+            objc2::rc::autoreleasepool(|_| drop(objc2_metal::MTLCopyAllDevices()));
+        })
+}
+
 #[cfg(test)]
 mod tests;

@@ -193,6 +193,7 @@ pub fn run() {
             .with_default_menu(false);
     }
 
+    bench.startup_checkpoint("event_loop_start");
     let event_loop = match builder.build() {
         Ok(event_loop) => event_loop,
         Err(e) => {
@@ -203,6 +204,10 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+
+    bench.startup_checkpoint("event_loop_ready");
+    #[cfg(target_os = "macos")]
+    let _ = macos::prepare_window_graphics();
 
     // 拖到程序坞图标上、由系统转交给 plinth 打开的文件和目录。plinth 因此被启动时，系统在启动
     // 完成之前就交来这些路径，因此必须在事件循环开始运行之前注册回调；这些事件在窗口建好以后

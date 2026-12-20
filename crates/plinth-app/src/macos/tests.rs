@@ -26,3 +26,8 @@ pub(super) fn method_encoding(class: &CStr, selector: Sel, instance: bool) -> St
     text.retain(|c| !c.is_ascii_digit());
     text
 }
+
+#[test]
+fn window_graphics_can_be_prepared_off_main_without_a_window() {
+    prepare_window_graphics().unwrap().join().unwrap();
+}
