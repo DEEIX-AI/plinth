@@ -122,7 +122,8 @@ impl Probe {
         }
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         #[cfg(target_os = "macos")]
-        self.conditions.check_display(&text)?;
+        self.conditions
+            .check_display(&text, file.is_some_and(Path::is_file))?;
         validate_timing(epoch, elapsed, wall, mode, &text)
             .map_err(|e| format!("{mode} {file:?} {e}"))?;
         Ok((epoch, text))
@@ -175,7 +176,7 @@ impl Probe {
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
         self.conditions
-            .check_display(&String::from_utf8_lossy(&output.stdout))?;
+            .check_display(&String::from_utf8_lossy(&output.stdout), file.is_file())?;
         if !running || output.status.success() {
             return Err(format!("{mode} 在内存采样结束前退出"));
         }

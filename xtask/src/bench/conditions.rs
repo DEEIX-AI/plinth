@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Conditions {
     power: String,
     display: OnceCell<String>,
+    document: OnceCell<String>,
+    workspace: OnceCell<String>,
     requested: Option<String>,
 }
 
@@ -20,20 +22,40 @@ impl Conditions {
         Ok(Self {
             power,
             display: OnceCell::new(),
+            document: OnceCell::new(),
+            workspace: OnceCell::new(),
             requested,
         })
     }
 
-    pub(super) fn check_display(&self, text: &str) -> Result<(), String> {
+    pub(super) fn check_display(&self, text: &str, document: bool) -> Result<(), String> {
         let marker = display_marker(text, self.requested.as_deref())?;
-        let first = self.display.get_or_init(|| {
-            println!("macOS 基准屏幕 {marker}");
-            marker.to_owned()
+        // 同一屏幕上的独立文档窗口和工作区窗口各自有不同的默认尺寸。
+        let (screen, pixels) = if marker == LEGACY {
+            (marker.to_owned(), marker)
+        } else {
+            let (screen, window) = marker.rsplit_once(':').ok_or("缺少窗口像素")?;
+            let (pixels, scale) = window.split_once('@').ok_or("缺少窗口缩放")?;
+            if screen.is_empty() || pixels.is_empty() || scale.is_empty() {
+                return Err("显示器报告不完整".into());
+            }
+            (format!("{screen}@{scale}"), pixels)
+        };
+        let first = self.display.get_or_init(|| screen.clone());
+        if first != &screen {
+            return Err(format!("屏幕、刷新率或缩放发生变化，{first} → {screen}"));
+        }
+        let (kind, size) = if document {
+            ("独立文档", &self.document)
+        } else {
+            ("工作区", &self.workspace)
+        };
+        let expected = size.get_or_init(|| {
+            println!("macOS 基准屏幕 {kind} {marker}");
+            pixels.to_owned()
         });
-        if first != marker {
-            return Err(format!(
-                "屏幕、刷新率、缩放或窗口像素发生变化，{first} → {marker}"
-            ));
+        if expected != pixels {
+            return Err(format!("{kind}窗口像素发生变化，{expected} → {pixels}"));
         }
         Ok(())
     }
@@ -82,6 +104,8 @@ impl Conditions {
     }
 }
 
+const LEGACY: &str = "旧程序未报告，无法核验";
+
 fn display_marker<'a>(text: &'a str, requested: Option<&str>) -> Result<&'a str, &'static str> {
     let mut values = text
         .split_whitespace()
@@ -98,7 +122,7 @@ fn display_marker<'a>(text: &'a str, requested: Option<&str>) -> Result<&'a str,
         }
         Some(marker) => Ok(marker),
         None if requested.is_some() => Err("被测程序没有确认 PLINTH_BENCH_DISPLAY 指定的显示器"),
-        None => Ok("旧程序未报告，无法核验"),
+        None => Ok(LEGACY),
     }
 }
 
@@ -191,20 +215,36 @@ mod tests {
         let conditions = Conditions {
             power: String::new(),
             display: OnceCell::new(),
+            document: OnceCell::new(),
+            workspace: OnceCell::new(),
             requested: None,
         };
         let sample = "PLINTH bench_display=1:2560x1440:144000mHz:1280x820@1";
-        conditions.check_display(sample).unwrap();
-        conditions.check_display(sample).unwrap();
+        conditions.check_display(sample, false).unwrap();
+        conditions.check_display(sample, false).unwrap();
+        let doc = sample.replace("1280x820", "660x880");
+        assert!(
+            conditions
+                .check_display(&doc.replace("@1", "@2"), true)
+                .is_err()
+        );
+        conditions.check_display(&doc, true).unwrap();
+        assert!(conditions.check_display(sample, true).is_err());
+        assert!(conditions.check_display(&doc, false).is_err());
+        assert!(conditions.check_display("", false).is_err());
         for (from, to) in [
             ("1:", "2:"),
             ("144000", "60000"),
             ("820", "640"),
             ("@1", "@2"),
         ] {
-            assert!(conditions.check_display(&sample.replace(from, to)).is_err());
+            assert!(
+                conditions
+                    .check_display(&sample.replace(from, to), false)
+                    .is_err()
+            );
         }
-        conditions.check_display(sample).unwrap();
+        conditions.check_display(sample, false).unwrap();
     }
 
     #[test]
