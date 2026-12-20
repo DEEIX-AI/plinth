@@ -148,18 +148,21 @@ fn median(runs: usize, mut measure: impl FnMut() -> Result<f64, String>) -> Resu
     Ok(times[(runs - 1) / 2].midpoint(times[runs / 2]))
 }
 
-fn lock_bench(dir: &std::path::Path) -> Result<std::fs::File, String> {
+struct BenchLock(std::fs::File);
+
+impl Drop for BenchLock {
+    fn drop(&mut self) {
+        // 与工作区锁相同，显式解锁，避免并发启动的子进程延长锁的生命周期。
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_bench(dir: &std::path::Path) -> Result<BenchLock, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join("bench.lock"))
-        .map_err(|e| e.to_string())?;
-    file.try_lock()
-        .map_err(|e| format!("无法独占基准目录，请检查其他测量任务 {e}"))?;
-    Ok(file)
+    plinth_config::files::lock_file(&dir.join("bench.lock"), false)
+        .map_err(|e| format!("无法打开或锁定基准目录 {e}"))?
+        .map(BenchLock)
+        .ok_or_else(|| "无法独占基准目录，请检查其他测量任务".to_owned())
 }
 
 /// 按写作体验分层执行基准，主记录保留全部指标，另存 P2 压力档案。

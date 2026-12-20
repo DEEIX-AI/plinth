@@ -214,3 +214,30 @@ fn concurrent_benchmarks_cannot_share_a_workspace() {
     drop(guard);
     assert!(lock_bench(dir.path()).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn releasing_a_benchmark_does_not_wait_for_an_inherited_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = lock_bench(dir.path()).unwrap();
+    // 模拟另一线程创建子进程时，子进程尚未关闭的文件描述符。
+    let inherited = guard.0.try_clone().unwrap();
+    assert!(lock_bench(dir.path()).is_err());
+    drop(guard);
+    let next = lock_bench(dir.path()).unwrap();
+    drop(inherited);
+    assert!(lock_bench(dir.path()).is_err());
+    drop(next);
+    lock_bench(dir.path()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn benchmark_lock_rejects_symlinks_without_touching_the_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("notes.md");
+    std::fs::write(&target, b"keep").unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join("bench.lock")).unwrap();
+    assert!(lock_bench(dir.path()).is_err());
+    assert_eq!(std::fs::read(target).unwrap(), b"keep");
+}
