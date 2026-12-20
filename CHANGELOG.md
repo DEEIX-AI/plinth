@@ -1,3 +1,21 @@
+## 0.1.0-rc.1 · 2026-12-20
+
+This release candidate is available only on GitHub. Stable and Beta update feeds remain unchanged. Back up your workspace before testing.
+
+### ✨ Feature
+
+- Plinth is open source again under GPL-3.0-or-later. You can browse its development history, build it from source and contribute changes.
+
+### ⚡ Optimization
+
+- Get results sooner on the first search in large workspaces. On macOS, graphics initialization now overlaps with startup.
+
+### 🐛 Fixed
+
+- Keep the original file when a move encounters a new destination, and report incomplete workspace scans before applying bulk changes.
+- Keep window controls and sidebar actions responsive as the pointer moves across the header.
+- Restart through the normal quit flow when applying an update from Settings.
+
 ## 0.1.0-beta.7 · 2026-12-19
 
 ### ✨ Feature
