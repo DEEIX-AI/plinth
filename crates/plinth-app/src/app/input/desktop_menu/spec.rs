@@ -232,7 +232,10 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         MarkdownToggleTask => t!("menu-toggle-task"),
         MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
         FormatCjkSpacing => t!("menu-auto-space-cjk"),
-        DeleteFile => t!("menu-move-to-trash"),
+        // macOS 沿用原生菜单译名，其他平台使用区分 Recycle Bin 和 Trash 的系统用语。
+        // 这里只显示菜单项。真正执行删除前的确认文案仍由应用提供。
+        DeleteFile if cfg!(target_os = "macos") => t!("menu-move-to-trash"),
+        DeleteFile => t!("common-trash-move"),
         AlwaysOnTop => t!("menu-always-on-top"),
         ToggleReadOnly => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
