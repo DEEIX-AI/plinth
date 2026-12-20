@@ -24,9 +24,17 @@ pub(crate) fn center(monitor: &MonitorHandle, width: f64, height: f64) -> Logica
     let origin = monitor.position().to_logical::<f64>(scale);
     let size = monitor.size().to_logical::<f64>(scale);
     LogicalPosition::new(
-        origin.x + ((size.width - width) / 2.0).max(0.0),
-        origin.y + ((size.height - height) / 2.0).max(0.0),
+        origin.x + ((size.width - width) / 2.0).max(0.0).floor(),
+        origin.y + ((size.height - height) / 2.0).max(0.0).floor(),
     )
+}
+
+/// `AppKit` 有时会把新窗口放到当前活动桌面。先在初始化渲染器前复位，
+/// 上屏时再复核一次。只移动当前测量窗口，不激活窗口、切换桌面或重启采样。
+pub(crate) fn align(window: &Window, monitor: &MonitorHandle, position: LogicalPosition<f64>) {
+    if window.current_monitor().as_ref() != Some(monitor) {
+        window.set_outer_position(position);
+    }
 }
 
 /// 上屏后回读实际落点，包括内存测量。跨进程校验使用屏幕编号、像素、缩放和刷新率。

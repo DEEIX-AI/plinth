@@ -152,9 +152,9 @@ impl ApplicationHandler<UserEvent> for App {
                     event_loop.exit();
                     return;
                 };
-                attributes = attributes
-                    .with_position(crate::bench::display::center(&monitor, width, height));
-                Some(monitor)
+                let position = crate::bench::display::center(&monitor, width, height);
+                attributes = attributes.with_position(position);
+                Some((monitor, position))
             } else {
                 None
             };
@@ -169,6 +169,11 @@ impl ApplicationHandler<UserEvent> for App {
             };
 
             self.frame.bench.startup_checkpoint("window_ready");
+
+            #[cfg(target_os = "macos")]
+            if let Some((monitor, position)) = &bench_display {
+                crate::bench::display::align(&window, monitor, *position);
+            }
 
             if let Some(owner) = settings_owner {
                 super::placement::center_settings(&window, &owner);
@@ -361,9 +366,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.sync_window_input();
 
             #[cfg(target_os = "macos")]
-            if let Some(display) = bench_display {
+            if let Some((display, position)) = bench_display {
                 // 测量时窗口显示但不抢占焦点（窗口已设为透明）。
                 crate::macos::show_without_focus(&window);
+                crate::bench::display::align(&window, &display, position);
                 if !crate::bench::display::report(&window, &display) {
                     println!("PLINTH bench_display=misplaced");
                     event_loop.exit();
