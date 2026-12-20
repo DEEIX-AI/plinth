@@ -18,6 +18,8 @@ on:
         type: string
         default: ""
     outputs:
+      github-only:
+        value: ${{ jobs.resolve.outputs.github-only }}
       update-tracks:
         value: ${{ jobs.resolve.outputs.update-tracks }}
       source-sha:
@@ -36,6 +38,7 @@ jobs:
     name: Resolve source and version
     runs-on: ubuntu-24.04
     outputs:
+      github-only: ${{ steps.source.outputs.github-only }}
       update-tracks: ${{ steps.source.outputs.update-tracks }}
       source-sha: ${{ steps.source.outputs.sha }}
       release-tag: ${{ steps.source.outputs.release-tag }}
@@ -56,6 +59,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
+          import { githubOnly } from './release/common/config.mjs';
           import { checkRelease } from './release/common/check-release.mjs';
           import { mainReleaseTag } from './release/common/main-release.mjs';
           import { currentReleaseSource } from './release/common/source.mjs';
@@ -70,6 +74,7 @@ jobs:
           });
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
           if (newTag || tag) checkRelease();
+          appendFileSync(process.env.GITHUB_OUTPUT, `github-only=${githubOnly(version)}\n`);
           appendFileSync(process.env.GITHUB_OUTPUT, `update-tracks=${JSON.stringify(updateTracks(version))}\n`);
           const channel = version.includes('-') ? 'beta' : 'stable';
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);

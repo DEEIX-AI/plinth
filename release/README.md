@@ -13,6 +13,10 @@ bash scripts/build-release.sh -p plinth -p plinth-pty
 
 The release script uses Bash (Git Bash on Windows) and remaps compiler paths so packaged binaries omit the build account’s home directory. Windows binaries have an `.exe` suffix. Keep the two executables together. On macOS, `cargo xtask app` creates a local app. To build the browser editor install the `wasm32-unknown-unknown` target and the `wasm-bindgen-cli` version matching `Cargo.lock`, then run `bash scripts/build-web.sh`. None of these commands requires production credentials.
 
+## GitHub-only release candidates
+
+The distribution policy in [config.mjs](common/config.mjs) keeps `v0.1.0-rc.1` on GitHub. The signed packages remain manual downloads. Publication, recovery and website sync must leave Stable, Beta, the mirror and the website build untouched. Keep this historical exception when shipping later versions so the active Beta can still be verified. Compare the latest stable release, the `update-channels` head and the frozen `beta` tag before and after publication.
+
 ## Prepare a release
 
 ### 1. Prepare `VERSION` and bilingual changelogs

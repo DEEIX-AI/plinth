@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { BETA_CHANNEL_BASE, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { BETA_CHANNEL_BASE, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
 import { betaBranchHead, checkSourceLink, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { checkBytes, download, publicJSON, validateMetadata, withPublished } from "./published.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
@@ -95,11 +95,13 @@ async function repairBeta(release, run) {
 export async function verifyPublished({ tag, version = workspaceVersion(), repair, skipR2, ...source },
   { run = gh, create = createMissing } = {}) {
   if (repair !== undefined && !["beta", "r2"].includes(repair)) throw new Error("--repair must name beta or r2");
+  if (repair && githubOnly(version)) throw new Error("GitHub-only releases have no channel or mirror to repair");
   if (repair && skipR2) throw new Error("--skip-r2 only applies to read-only checks");
   await withPublished({ tag, version, ...source }, async (release) => {
     const published = await releases(release.request);
     checkActiveRelease(release, published);
     await checkStable(release, published);
+    if (githubOnly(version)) return console.log("GitHub-only release verified. No Beta feed or R2 mirror expected.");
     if (repair === "r2") return verifyMirror(release, { create });
     if (shouldSyncBetaChannel(version, published, { hasBetaBranch: true })) {
       if (repair === "beta") await repairBeta(release, run);

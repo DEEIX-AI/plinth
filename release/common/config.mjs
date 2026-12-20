@@ -6,6 +6,12 @@ import { isPrerelease, workspaceVersion } from "./version.mjs";
 
 export const version = () => workspaceVersion();
 
+// Keep this distribution decision with the release history. A later audit or
+// recovery must not promote a manual download into an automatic update.
+export function githubOnly(version) {
+  return version === "0.1.0-rc.1";
+}
+
 export function msiVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
   if (!match) throw new Error(`not a semantic version: ${version}`);

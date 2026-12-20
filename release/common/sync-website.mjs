@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { githubOnly } from "./config.mjs";
 import { publicJSON, publishedRelease } from "./published.mjs";
 import { sourceArchive } from "./publish.mjs";
 
@@ -40,6 +41,7 @@ export async function websiteRelease(tag, { expectedSha, request = fetch } = {})
   if (!/^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$/.test(tag)) {
     throw new Error(`Invalid website release tag: ${tag}`);
   }
+  if (githubOnly(tag.slice(1))) throw new Error("GitHub-only releases cannot be synced to the website");
   const { release, sourceSha } = await publishedRelease({
     tag, version: tag.slice(1), expectedSha, requireSource: true, request,
   });

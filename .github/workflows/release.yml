@@ -37,7 +37,7 @@ jobs:
   dispatch:
     name: Dispatch release on its tag
     if: >-
-      github.repository == 'DEEIX-AI/plinth' &&
+      github.repository == 'DEEIX-AI/plinth' && github.ref_protected &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
       inputs.release_tag != '' && inputs.expected_version == '' &&
       inputs.expected_sha == '' && github.ref_type != 'tag'
@@ -58,7 +58,7 @@ jobs:
   prepare:
     name: Prepare shared inputs
     if: >-
-      github.repository == 'DEEIX-AI/plinth' &&
+      github.repository == 'DEEIX-AI/plinth' && github.ref_protected &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') ||
        startsWith(github.ref, 'refs/tags/v')) &&
       (inputs.release_tag == '' || inputs.expected_version != '' ||
@@ -170,7 +170,7 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: Validate the mirror destination before publishing
-        if: ${{ !inputs.draft }}
+        if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -198,7 +198,7 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
         run: node release/common/publish.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets ${{ inputs.draft && '--draft' || '' }}
       - name: Sync release assets to Cloudflare R2
-        if: ${{ !inputs.draft }}
+        if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

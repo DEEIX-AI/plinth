@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { extractChangelogSection } from "./check-release.mjs";
 import { allReleaseAssets, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { channelOf, PUBLIC_REPOSITORY, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
+import { channelOf, githubOnly, PUBLIC_REPOSITORY, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verifyStagedUpdates } from "./sign-updates.mjs";
 import { checkHistoricalFeeds, pinnedKeys, updateTracks } from "./update-compat.mjs";
@@ -109,11 +109,11 @@ export function shouldMarkLatest(version, publishedReleases) {
 }
 
 export function shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch = false } = {}) {
-  if (!updateTracks(version).includes("current")) return false;
+  if (githubOnly(version) || !updateTracks(version).includes("current")) return false;
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
-    return other !== null && compareSemver(other, version) > 0;
+    return other !== null && !githubOnly(other) && compareSemver(other, version) > 0;
   });
   if (hasNewerPublished) return false;
   if (channelOf(version) === "beta") return true;
@@ -129,6 +129,7 @@ export function betaBranchHead({ gh, repository }) {
 }
 
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
+  if (githubOnly(version)) throw new Error("GitHub-only releases cannot update Beta");
   const key = verificationKey(keys.current);
   const feeds = releasePlatforms.map(platform => {
     const feed = releaseAssets(platform, version, "current").find(asset => asset.feed);
@@ -382,6 +383,8 @@ async function main() {
     const publishedReleases = allReleases.filter((item) => !item.draft && item.tag_name !== tag);
     release = publishDraft({ gh, repository: releaseRepo, id: release.id, version, publishedReleases });
     checkSourceLink(release, sha);
+  }
+  if (!keepDraft && !githubOnly(version)) {
     const betaBranchSha = betaBranchHead({ gh, repository: releaseRepo });
     const current = JSON.parse(gh(["api", `repos/${releaseRepo}/releases?per_page=100`, "--paginate", "--slurp"])).flat();
     if (shouldSyncBetaChannel(version, current, { hasBetaBranch: Boolean(betaBranchSha) })) {

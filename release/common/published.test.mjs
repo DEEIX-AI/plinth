@@ -8,12 +8,12 @@ import test from "node:test";
 import { allReleaseAssets, buildPlan, collectReleaseAssets, releaseAssets, releasePlatforms } from "./collect-assets.mjs";
 import { BETA_CHANNEL_BASE, MIRROR_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "./config.mjs";
 import { api } from "./published.mjs";
-import { betaBranchHead, existingDraft, formatChecksums, inspectRelease } from "./publish.mjs";
+import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "./publish.mjs";
 import { signUpdates } from "./sign-updates.mjs";
 import { updateTracks } from "./update-compat.mjs";
 import { publicKey, signFeed, verificationKey, verifyFeed } from "./update-signing.mjs";
 import { extractAssetSizes, websiteRelease } from "./sync-website.mjs";
-import { createMissing } from "./sync-r2.mjs";
+import { createMissing, verifyMirror } from "./sync-r2.mjs";
 import { verifyPublished } from "./verify-published.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -350,4 +350,20 @@ test("R2 recovery cannot write to a fallback account or bucket", () => {
     { CLOUDFLARE_ACCOUNT_ID: id, R2_BUCKET: "../other" }]) {
     assert.throws(() => createMissing(item, () => assert.fail("attempted a write"), config), /CLOUDFLARE_ACCOUNT_ID|R2_BUCKET/);
   }
+});
+
+test("GitHub-only RC cannot own or repair a channel or supersede its active Beta", async t => {
+  const version = "0.1.0-rc.1";
+  const { tag, check, published, urls, request } = fixture(t, version);
+  assert.equal(shouldSyncBetaChannel(version, published), false);
+  assert.equal(shouldSyncBetaChannel("0.1.0-beta.7", published), true);
+  assert.equal(shouldSyncBetaChannel("0.1.0", published, { hasBetaBranch: true }), true);
+  for (const url of urls.keys()) {
+    if (url.startsWith(BETA_CHANNEL_BASE) || url.startsWith(MIRROR_BASE)) urls.delete(url);
+  }
+  await check();
+  for (const repair of ["beta", "r2"]) await assert.rejects(check({ repair }), /GitHub-only/);
+  assert.throws(() => syncBetaChannel({ version, gh: noWrites.run }), /GitHub-only/);
+  await assert.rejects(verifyMirror({ tag, assets: [] }, noWrites), /GitHub-only/);
+  await assert.rejects(websiteRelease(tag, { request }), /GitHub-only/);
 });

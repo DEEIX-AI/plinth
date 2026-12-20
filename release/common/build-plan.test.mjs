@@ -239,3 +239,20 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   assert.match(JSON.stringify(sync.steps), /SOURCE\.txt/);
   assert.match(site.jobs.sync.if, /github.repository == 'DEEIX-AI\/plinth'/);
 });
+
+test("publication follows the source distribution policy and required PR checks have producers", t => {
+  const flows = workflows(t, true);
+  if (!flows) return;
+  const jobs = flows.release.jobs;
+  const resolve = flows.prepare.jobs.resolve;
+  const call = (flows.prepare.on ?? flows.prepare.true).workflow_call;
+  assert.equal(call.outputs["github-only"].value, "${{ jobs.resolve.outputs.github-only }}");
+  assert.equal(resolve.outputs["github-only"], "${{ steps.source.outputs.github-only }}");
+  assert.match(resolve.steps.find(step => step.id === "source").run, /githubOnly\(version\)/);
+  for (const step of jobs.publish.steps.filter(step => step.run?.includes("sync-r2.mjs"))) {
+    assert.match(step.if, /!inputs.draft && needs.prepare.outputs.github-only == 'false'/);
+  }
+  for (const job of [jobs.prepare, jobs.dispatch]) assert.match(job.if, /github.ref_protected/);
+  assert.equal(flows.ci.jobs.commits.name, "Commit messages");
+  assert.match(flows.ci.jobs.commits.steps.at(-1).run, /scripts\/check-commits.sh/);
+});
