@@ -4,7 +4,7 @@ description = "Plinth 富文本编辑器内核：文本坐标与位置映射、�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license-file.workspace = true
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

@@ -4,7 +4,7 @@ description = "plinth 可执行文件的入口，程序的实现在 plinth-app �
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license-file.workspace = true
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

@@ -103,7 +103,7 @@ impl Failure {
     }
 
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {
         let proxy = stderr.to_ascii_lowercase().contains("proxy");
         match code {
@@ -133,7 +133,7 @@ impl Failure {
     }
 
     /// 没有归类的失败：错误输出的第一行，没有输出时为退出码。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
     fn other(stderr: &str, code: Option<i32>) -> Failure {
         let line = stderr.lines().map(str::trim).find(|line| !line.is_empty());
         let code = code.map_or_else(|| "?".to_owned(), |code| code.to_string());
@@ -546,148 +546,6 @@ where
     }
 
     Err("Too many redirects".to_owned())
-}
-
-/// `POST JSON` 请求返回的 HTTP 状态码与响应体。
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code, reason = "商业化底座预埋，待桌面端授权 UI 接入后调用")]
-pub(crate) struct HttpJsonResponse {
-    /// HTTP 状态码（如 `200`、`403`、`404`）。
-    pub status: u16,
-    /// 响应体原始字节。
-    pub body: Vec<u8>,
-}
-
-/// 向 `url` 发起 `POST` JSON 请求，经 `stdin` 传入 `json_body`（避免命令行参数暴露敏感密钥）。
-///
-/// 会保留 `4xx`/`5xx` 响应体以便上层解析稳定的 `error.code`；超出 `max_bytes` 时返回 [`Failure::Invalid`]。
-///
-/// # Errors
-///
-/// 联网失败、超时、证书错误或响应体积超过上限时返回 [`Failure`]。
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code, reason = "商业化底座预埋，待桌面端授权 UI 接入后调用")]
-pub(crate) fn post_json(
-    url: &str,
-    json_body: &[u8],
-    timeout_secs: u64,
-    max_bytes: u64,
-) -> Result<HttpJsonResponse, Failure> {
-    use std::io::{Read, Write};
-    use std::process::Stdio;
-
-    if !cfg!(test) && !url.starts_with("https://") {
-        return Err(Failure::Invalid);
-    }
-    if cfg!(test) && !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:")) {
-        return Err(Failure::Invalid);
-    }
-
-    let timeout = timeout_secs.max(1).to_string();
-    let max_bytes_arg = max_bytes.to_string();
-    let proto = if cfg!(test) { "=http,https" } else { "=https" };
-
-    let mut cmd = curl();
-    let proxied = plinth_editor::proxy::configured(&cmd);
-    #[cfg(test)]
-    if url.starts_with("http://127.0.0.1:") {
-        cmd.args(["--noproxy", "127.0.0.1"]);
-    }
-
-    let mut child = cmd
-        .args([
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            "Accept: application/json",
-            "--silent",
-            "--show-error",
-            "--globoff",
-            "--max-redirs",
-            "0",
-            "--proto",
-            proto,
-            "--max-time",
-            &timeout,
-            "--max-filesize",
-            &max_bytes_arg,
-            "--write-out",
-            "\n%{http_code}",
-            "--data-binary",
-            "@-",
-            "--",
-            url,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Failure::Other(e.to_string()))?;
-
-    let body_owned = json_body.to_vec();
-    let stdin_thread = child.stdin.take().map(|mut stdin| {
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&body_owned);
-        })
-    });
-
-    let read_cap = usize::try_from(max_bytes.saturating_add(64)).unwrap_or(1024 * 1024);
-    let stdout_thread = child.stdout.take().map(|out| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = out.take(read_cap as u64 + 1).read_to_end(&mut buf);
-            buf
-        })
-    });
-    let stderr_thread = child.stderr.take().map(|err| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = err.take(64 * 1024).read_to_end(&mut buf);
-            buf
-        })
-    });
-
-    let status = child.wait().map_err(|e| Failure::Other(e.to_string()))?;
-    if let Some(h) = stdin_thread {
-        let _ = h.join();
-    }
-    let stdout = stdout_thread
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_thread
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-
-    if !status.success() {
-        if status.code() == Some(63) {
-            return Err(Failure::Invalid);
-        }
-        return Err(Failure::from_curl(
-            status.code(),
-            &String::from_utf8_lossy(&stderr),
-            proxied,
-        ));
-    }
-
-    let Some(split_pos) = stdout.iter().rposition(|&b| b == b'\n') else {
-        return Err(Failure::Invalid);
-    };
-    let body = &stdout[..split_pos];
-    if body.len() as u64 > max_bytes {
-        return Err(Failure::Invalid);
-    }
-    let code_str = std::str::from_utf8(&stdout[split_pos + 1..])
-        .map_err(|_| Failure::Invalid)?
-        .trim();
-    let http_status: u16 = code_str.parse().map_err(|_| Failure::Invalid)?;
-
-    Ok(HttpJsonResponse {
-        status: http_status,
-        body: body.to_vec(),
-    })
 }
 
 #[cfg(test)]

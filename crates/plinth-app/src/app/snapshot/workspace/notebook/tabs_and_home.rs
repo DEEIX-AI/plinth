@@ -172,11 +172,11 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
 
     app.workspaces.workspaces.clear();
     app.workspaces.ensure_mounted(&root);
-    assert!(app.workspaces.rename_by_path(&root, "数字花园"));
+    assert!(app.workspaces.rename_by_path(&root, "录音手记"));
     app.state.recent = vec![root.clone()];
     app.state.recent_files = vec![file.clone(), external.clone()];
-    assert_eq!(app.workspace_path_label(&root), "数字花园");
-    assert_eq!(app.workspace_path_label(&notes), "数字花园 › 研究");
+    assert_eq!(app.workspace_path_label(&root), "录音手记");
+    assert_eq!(app.workspace_path_label(&notes), "录音手记 › 研究");
     assert_eq!(app.workspace_path_label(&dir), dir.display().to_string());
     app.relayout();
     app.config.remember_recent_files = Some(false);
@@ -240,7 +240,7 @@ fn start_locations_and_single_file_sidebar_use_the_same_workspace_paths() {
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&external));
 
     app.open_picker();
-    app.overlays.picker.input.set_text("数字花园");
+    app.overlays.picker.input.set_text("录音手记");
     app.picker_refresh();
     assert_eq!(
         app.quick_open_selection(),

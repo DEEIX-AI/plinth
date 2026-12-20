@@ -76,10 +76,10 @@ fn writing_commands_edit_the_markdown_source() {
 
     // 选中文字插入链接：剪贴板里是网址时作为地址。
     app.run(plinth_editor::Command::Undo);
-    app.clipboard.copied = Some("https://github.com/Loosand/plinth".into());
+    app.clipboard.copied = Some("https://github.com/DEEIX-AI/plinth".into());
     select(&mut app, "正文");
     assert!(app.run_action(Action::MarkdownLink));
-    assert!(marked(&app).ends_with("[正文](https://github.com/Loosand/plinth)|\n"));
+    assert!(marked(&app).ends_with("[正文](https://github.com/DEEIX-AI/plinth)|\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -157,7 +157,7 @@ fn images_open_in_a_tab_from_the_menu() {
     let path = dir.join("LIVE.md");
     std::fs::write(
         &path,
-        "[![图](shot.png)](https://github.com/Loosand/plinth)\n\n后文\n",
+        "[![图](shot.png)](https://github.com/DEEIX-AI/plinth)\n\n后文\n",
     )
     .unwrap();
     let mut app = app_with(&path, false);

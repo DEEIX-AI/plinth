@@ -7,7 +7,7 @@ default-members = ["crates/plinth"]
 edition = "2024"
 rust-version = "1.89"
 publish = false
-license-file = "LICENSE"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/DEEIX-AI/plinth"
 homepage = "https://plinthwrite.com"
 
@@ -26,7 +26,6 @@ plinth-markdown = { path = "crates/plinth-markdown" }
 plinth-version = { path = "crates/plinth-version" }
 plinth-update = { path = "crates/plinth-update" }
 plinth-backend = { path = "crates/plinth-backend" }
-plinth-license = { path = "crates/plinth-license" }
 plinth-search = { path = "crates/plinth-search" }
 plinth-watch = { path = "crates/plinth-watch" }
 plinth-app = { path = "crates/plinth-app" }
@@ -182,9 +181,6 @@ opt-level = "s"
 # crate 同样按体积优化（`plinth`、`plinth-render`、`plinth-core`、`plinth-syntax`、`plinth-editor`
 # 仍保持 `opt-level = 2`）。
 [profile.release.package.plinth-backend]
-opt-level = "s"
-
-[profile.release.package.plinth-license]
 opt-level = "s"
 
 [profile.release.package.plinth-config]

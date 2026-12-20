@@ -71,34 +71,34 @@ fn pasting_web_content_writes_markdown() {
     app.run(plinth_editor::Command::Insert("\n\n".into()));
     app.clipboard.copied = Some("看文档".into());
     app.clipboard.copied_html =
-        Some("看<a href=\"https://github.com/Loosand/plinth\">文档</a>".into());
+        Some("看<a href=\"https://github.com/DEEIX-AI/plinth\">文档</a>".into());
     app.paste();
-    assert!(doc_text(&app).ends_with("\n\n看[文档](https://github.com/Loosand/plinth)\n"));
+    assert!(doc_text(&app).ends_with("\n\n看[文档](https://github.com/DEEIX-AI/plinth)\n"));
     app.clipboard.copied = Some("fn main() {}".into());
     app.clipboard.copied_html =
         Some("<div><span style=\"color:#00f\">fn</span> main() {}</div>".into());
     app.paste();
-    assert!(doc_text(&app).ends_with("github.com/Loosand/plinth)fn main() {}\n"));
+    assert!(doc_text(&app).ends_with("github.com/DEEIX-AI/plinth)fn main() {}\n"));
     // 选中文字后粘贴 HTML 链接时，以选中的文字作为链接文字。
     app.run(plinth_editor::Command::Insert("\n\n说明".into()));
     let doc = app.editor.active_mut().unwrap();
     let end = doc.text().rope().unwrap().len_chars() - 1;
     doc.selection = plinth_core::Selection::new(end - 2, end);
-    app.clipboard.copied = Some("https://github.com/Loosand/plinth".into());
+    app.clipboard.copied = Some("https://github.com/DEEIX-AI/plinth".into());
     app.clipboard.copied_html = Some(
-        "<a href=\"https://github.com/Loosand/plinth\">https://github.com/Loosand/plinth</a>"
+        "<a href=\"https://github.com/DEEIX-AI/plinth\">https://github.com/DEEIX-AI/plinth</a>"
             .into(),
     );
     app.paste();
     assert!(
-        doc_text(&app).ends_with("\n\n[说明](https://github.com/Loosand/plinth)\n"),
+        doc_text(&app).ends_with("\n\n[说明](https://github.com/DEEIX-AI/plinth)\n"),
         "{}",
         doc_text(&app)
     );
     app.clipboard.copied = Some("纯".into());
     app.clipboard.copied_html = Some("<b>纯</b>".into());
     assert!(app.run_action(crate::keymap::Action::MarkdownPastePlain));
-    assert!(doc_text(&app).ends_with("(https://github.com/Loosand/plinth)纯\n"));
+    assert!(doc_text(&app).ends_with("(https://github.com/DEEIX-AI/plinth)纯\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

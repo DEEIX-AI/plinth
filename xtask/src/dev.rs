@@ -37,7 +37,6 @@ const LAYERS: &[(&str, &[&str])] = &[
     ),
     ("plinth-search", &["plinth-backend", "plinth-core"]),
     ("plinth-watch", &["plinth-backend", "plinth-config"]),
-    ("plinth-license", &["plinth-config"]),
     ("plinth-theme", &[]),
     ("plinth-update", &[]),
     ("plinth-ext", &[]),

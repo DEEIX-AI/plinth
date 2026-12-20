@@ -10,8 +10,8 @@ fn credentials_in_addresses_are_hidden() {
     );
     assert_eq!(redact("mail me at a@b.c"), "mail me at a@b.c");
     assert_eq!(
-        redact("see https://github.com/Loosand/plinth/x?a=b@c"),
-        "see https://github.com/Loosand/plinth/x?a=b@c"
+        redact("see https://github.com/DEEIX-AI/plinth/x?a=b@c"),
+        "see https://github.com/DEEIX-AI/plinth/x?a=b@c"
     );
     assert_eq!(
         Failure::from_curl(Some(3), "curl: (3) http://u:p@x", false),
@@ -32,7 +32,7 @@ fn extension_downloads_require_https_and_a_public_host() {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod http {
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
@@ -276,86 +276,5 @@ pub(crate) mod http {
             "chunked stream took {elapsed:?}"
         );
         assert!(!dest.exists());
-    }
-
-    #[test]
-    fn post_json_roundtrip_preserves_status_and_rejects_oversize() {
-        assert_eq!(
-            post_json("http://example.com/v1/license/activate", b"{}", 5, 4096),
-            Err(Failure::Invalid)
-        );
-
-        let ((), requests) = serve(
-            |stream| {
-                use std::io::{BufRead, BufReader};
-                let mut request = BufReader::new(&*stream);
-                let mut headers = String::new();
-                while !headers.ends_with("\r\n\r\n") {
-                    assert_ne!(request.read_line(&mut headers).unwrap(), 0);
-                }
-                let content_len = headers
-                    .lines()
-                    .find_map(|line| {
-                        let (key, value) = line.split_once(':')?;
-                        key.eq_ignore_ascii_case("content-length")
-                            .then(|| value.trim().parse::<usize>().unwrap())
-                    })
-                    .unwrap();
-                let mut req_body = vec![0; content_len];
-                request.read_exact(&mut req_body).unwrap();
-
-                if headers.starts_with("POST /ok ") {
-                    assert!(
-                        headers
-                            .to_ascii_lowercase()
-                            .contains("content-type: application/json")
-                    );
-                    assert_eq!(req_body, br#"{"key":"PLINTH-TEST"}"#);
-                    let body = r#"{"schema_version":1,"ok":true}"#;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    stream.write_all(resp.as_bytes()).unwrap();
-                } else if headers.starts_with("POST /forbidden ") {
-                    let body = r#"{"error":{"code":"ACTIVATION_LIMIT_REACHED"}}"#;
-                    let resp = format!(
-                        "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    stream.write_all(resp.as_bytes()).unwrap();
-                } else {
-                    assert!(headers.starts_with("POST /big "));
-                    let body = "x".repeat(256);
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
-                }
-            },
-            |url| {
-                let ok_res = post_json(&format!("{url}/ok"), br#"{"key":"PLINTH-TEST"}"#, 5, 4096)
-                    .expect("200 ok");
-                assert_eq!(ok_res.status, 200);
-                assert_eq!(ok_res.body, br#"{"schema_version":1,"ok":true}"#);
-
-                let err_res = post_json(&format!("{url}/forbidden"), b"{}", 5, 4096)
-                    .expect("403 preserves error body");
-                assert_eq!(err_res.status, 403);
-                assert_eq!(
-                    err_res.body,
-                    br#"{"error":{"code":"ACTIVATION_LIMIT_REACHED"}}"#
-                );
-
-                let big_err = post_json(&format!("{url}/big"), b"{}", 5, 64)
-                    .expect_err("must reject response exceeding max_bytes");
-                assert_eq!(big_err, Failure::Invalid);
-            },
-        );
-        assert_eq!(requests, 3);
     }
 }

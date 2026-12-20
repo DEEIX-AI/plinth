@@ -1,12 +1,19 @@
 Plinth
-Copyright 2026 Loosand
+Copyright 2026 Loosand and Plinth contributors
 
-Plinth (version 0.1.0 and later) is proprietary software licensed under the
-Plinth Software License Agreement. See the LICENSE file for the full terms.
-All rights reserved.
+This edition of Plinth is free software. You may redistribute it and/or
+modify it under the terms of the GNU General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version (GPL-3.0-or-later).
 
-Historical open-source releases through v0.0.8 remain available under the
-Apache License, Version 2.0 at https://github.com/DEEIX-AI/plinth.
+Plinth is distributed without any warranty, including the implied
+warranties of merchantability or fitness for a particular purpose.
+See LICENSE for the full terms. Source code and build scripts for each
+new release are linked from https://github.com/DEEIX-AI/plinth/releases.
+
+Previous distributions retain their original terms. In particular, the
+v0.0.8 source remains available under Apache-2.0. The original notices
+and the Apache License are reproduced below.
 
 Derivative Work Notice
 
@@ -19,7 +26,7 @@ winc
 Copyright 2026 Chenyme and DEEIX AI
 
 This product is licensed under the Apache License, Version 2.0.
-See the LICENSE file for the full license text.
+See the Apache License text below.
 
 Website: https://winc.si
 Source: https://github.com/DEEIX-AI/Winc
@@ -31,8 +38,8 @@ operations and supporting code and tests are adapted from Winc, revision
 d39271e3341c4b79a7cb2645ad6fc85c3ada9bcb.
 Copyright 2026 Chenyme and DEEIX AI
 
-The upstream repository lists GPL-3.0-or-later at this revision. Plinth
-uses these components under separate organizational authorization.
+These components are included under GPL-3.0-or-later, the upstream
+license at that revision. See LICENSE.
 
 Third-party components
 

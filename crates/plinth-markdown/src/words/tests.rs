@@ -8,7 +8,7 @@ fn words(text: &str) -> usize {
 fn markup_link_addresses_and_list_numbers_are_left_out() {
     assert_eq!(words("# 标题\n\n**粗体** 和 `code`"), 6);
     assert_eq!(
-        words("看 [文档](https://github.com/Loosand/plinth/docs (x)) 吧"),
+        words("看 [文档](https://github.com/DEEIX-AI/plinth/docs (x)) 吧"),
         4
     );
     assert_eq!(words("![图](a.png) <img src=\"x\"> <br/>"), 1);

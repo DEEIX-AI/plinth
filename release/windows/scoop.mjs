@@ -133,7 +133,9 @@ export function updateScoopManifest({ version, sha256, arm64Sha256 = null, manif
   }
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.version = version;
-  manifest.license = compareSemver(version, "0.1.0") >= 0 ? "Proprietary" : "Apache-2.0";
+  // Scoop only distributes stable builds. Keep the terms shipped with old installers.
+  manifest.license = compareSemver(version, "0.1.0") >= 0 ? "GPL-3.0-or-later"
+    : compareSemver(version, "0.0.11") >= 0 ? "Proprietary" : "Apache-2.0";
   manifest.architecture = manifest.architecture ?? {};
   manifest.architecture["64bit"] = {
     url: portableAssetUrl(version, "x64"),

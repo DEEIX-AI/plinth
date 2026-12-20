@@ -9,3 +9,14 @@ release/out/
 .plinth/
 /references/
 /promo-video/
+.env
+.env.*
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+.secrets*
+__pycache__/
+*.pyc

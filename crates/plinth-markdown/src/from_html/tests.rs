@@ -9,7 +9,7 @@ fn md(html: &str) -> String {
 #[test]
 fn blocks_and_inline_styles_follow_the_elements() {
     let html = "<meta charset='utf-8'><!--StartFragment--><h2>安装</h2>\
-        <p>先运行 <code>cargo build</code>，再看<a href=\"https://github.com/Loosand/plinth/docs\">文档</a>。</p>\
+        <p>先运行 <code>cargo build</code>，再看<a href=\"https://github.com/DEEIX-AI/plinth/docs\">文档</a>。</p>\
         <p><strong>注意</strong>：<em>不要</em> 用 <del>旧版</del>。<br>第二行</p>\
         <blockquote><p>引用一</p><p>引用二</p></blockquote><hr>\
         <img src=\"https://a.dev/x.png\" alt=\"图\"><!--EndFragment-->";
@@ -17,7 +17,7 @@ fn blocks_and_inline_styles_follow_the_elements() {
     assert!(out.rich);
     assert_eq!(
         out.text,
-        "## 安装\n\n先运行 `cargo build`，再看[文档](https://github.com/Loosand/plinth/docs)。\n\n\
+        "## 安装\n\n先运行 `cargo build`，再看[文档](https://github.com/DEEIX-AI/plinth/docs)。\n\n\
          **注意**：*不要* 用 ~~旧版~~。\\\n第二行\n\n> 引用一\n>\n> 引用二\n\n---\n\n\
          ![图](https://a.dev/x.png)\n"
     );

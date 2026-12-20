@@ -528,5 +528,5 @@ Obsidian 风格嵌入语法（若支持双链资源解析）：
     footnote_code_sample = true
     ```
 
-[plinth-repo]: https://github.com/Loosand/plinth "Plinth GitHub Repository"
+[plinth-repo]: https://github.com/DEEIX-AI/plinth "Plinth GitHub Repository"
 [ref-img]: ./epidemic-modeling/images/attack-rate-heatmap.png "引用式图片定义的本地热力图"

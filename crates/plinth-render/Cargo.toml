@@ -4,7 +4,7 @@ description = "渲染层：harfrust 整形 + skrifa 解析 + zeno 字形光栅�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license-file.workspace = true
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

@@ -4,7 +4,7 @@ Name:           plinth
 Version:        %{plinth_version}
 Release:        1
 Summary:        A local-first Markdown writing app
-License:        Proprietary
+License:        GPL-3.0-or-later
 URL:            https://github.com/DEEIX-AI/plinth
 ExclusiveArch:  x86_64 aarch64
 

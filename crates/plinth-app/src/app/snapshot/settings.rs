@@ -31,7 +31,7 @@ fn workspace_cards_keep_long_paths_clear_of_actions_when_resized() {
     app.panels.sidebar.legacy_chrome = false;
     app.settings.standalone = true;
     let cloud =
-        Path::new("/Users/demo/Library/Mobile Documents/iCloud~md~obsidian/Documents/数字花园");
+        Path::new("/Users/demo/Library/Mobile Documents/com~apple~CloudDocs/Documents/录音手记");
     app.workspaces.ensure_mounted(cloud);
     app.workspaces.mark_active(cloud);
     app.open_settings_page(Some(SettingsPage::Workspaces));

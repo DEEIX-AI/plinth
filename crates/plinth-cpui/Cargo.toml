@@ -4,7 +4,7 @@ description = "Plinth 基于 CPU 渲染的声明式桌面界面层（CPUI）：�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license-file.workspace = true
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
