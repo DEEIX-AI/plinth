@@ -76,8 +76,7 @@ jobs:
           fi
 
           code="$(git diff --name-only "${BASE}...${HEAD}" -- . \
-            ':!*.md' ':!LICENSE' ':!NOTICE' ':!.github/ISSUE_TEMPLATE/' \
-            ':!.github/workflows/commits.yml')"
+            ':!*.md' ':!.github/ISSUE_TEMPLATE/')"
           if [[ -z "${code}" ]]; then
             code="$(git diff --name-only "${BASE}...${HEAD}" -- \
               crates/ testdata/ docs/public/example/ docs/public/example-zh/ \

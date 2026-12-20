@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { buildPlan, releasePlatforms } from "./collect-assets.mjs";
@@ -155,9 +155,38 @@ test("the Intel CI step rejects an empty test selection and records real coverag
   assert.match(readFileSync(join(dir, "summary"), "utf8"), /10 passed/);
 });
 
+test("PR checks cover license changes and embedded Markdown", { skip: process.platform === "win32" }, t => {
+  const jobs = workflows(t);
+  if (!jobs) return;
+  const { run } = jobs.ci.changes.steps.find(step => step.id === "diff");
+  const cwd = mkdtempSync(join(tmpdir(), "plinth-changes-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const output = join(cwd, "output");
+  const env = { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1",
+    GITHUB_EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, IS_DRAFT: "false", HAS_FULL_LABEL: "false" };
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  git("commit", "--allow-empty", "-qm", "chore: initialize");
+  for (const file of ["README.md", "LICENSE", "NOTICE", "CHANGELOG.md", ".github/workflows/commits.yml"]) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), "changed");
+    git("add", file);
+    git("commit", "-qm", "test: change a single file");
+    writeFileSync(output, "");
+    // Only stub the crate selector. Run the workflow's path filters against real Git trees.
+    execFileSync("/bin/bash", ["-eo", "pipefail", "-c", `python3() { echo --workspace; }\n${run}`],
+      { cwd, env: { ...env, BASE: "HEAD^", HEAD: "HEAD" } });
+    const fields = Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(line => line.split("=")));
+    assert.equal(fields.code, String(file !== "README.md"), file);
+  }
+});
+
 test("public pull requests run read-only CI and releases use protected jobs", t => {
   const flows = workflows(t, true);
   if (!flows) return;
+  assert.equal(existsSync(join(root, ".github/workflows/auto-close-pr.yml")), false);
   const events = workflow => workflow.on ?? workflow.true; // Psych may parse 'on' as a boolean.
   assert.deepEqual(Object.keys(events(flows.ci)).sort(), ["pull_request", "push", "workflow_dispatch"]);
   assert.deepEqual(flows.ci.permissions, { contents: "read" });

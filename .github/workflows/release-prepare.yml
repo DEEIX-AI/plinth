@@ -90,4 +90,3 @@ jobs:
       # Builds use --locked, so a Cargo.lock that does not match Cargo.toml fails here first.
       - name: Check Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
-
