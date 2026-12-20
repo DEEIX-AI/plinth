@@ -22,6 +22,9 @@ plinth-app docs/examples/plugins/notebook/markdown.json
 plinth-app docs/examples/plugins/format-markdown/plugin.json
 plinth-app docs/examples/plugins/c-language/plugin.json
 xtask docs/examples/plugins/git-status
+plinth-app release/common/fixtures/appcasts/0.0.11.xml
+plinth-app release/common/fixtures/appcasts/0.1.0-beta.3.xml
+plinth-app release/common/fixtures/appcasts/0.1.0-beta.7.xml
 xtask release/linux/plinth.desktop
 xtask release/windows/icons
 xtask release/windows/installer.nsi
