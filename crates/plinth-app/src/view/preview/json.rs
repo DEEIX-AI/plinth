@@ -16,9 +16,9 @@ const TOOLBAR: f32 = 38.0;
 
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let (p, size, hover) = (&app.palette, app.fonts.ui_small, app.pointer.hover);
+    super::background(app, frame, area);
     let view = &mut app.preview.json;
     view.area = area;
-    frame.rect(area, p.editor_bg);
     let error = |error: &Error| match *error {
         Error::Syntax { line, column } => t!("preview-json-syntax", line = line, column = column),
         Error::Limit => t!("preview-json-limit").to_owned(),

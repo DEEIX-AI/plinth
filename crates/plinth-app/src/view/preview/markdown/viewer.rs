@@ -668,7 +668,7 @@ pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<
             DiagramView::mermaid(id, source.into())
         }
     };
-    frame.rect(area, app.palette.editor_bg);
+    crate::view::preview::background(app, frame, area);
     let view = lay_out_mermaid(app, frame, view, app.markdown_base_size(), area);
     if let ViewerContent::Mermaid {
         laid: Some(laid), ..

@@ -13,6 +13,7 @@ mod lines;
 mod matcher;
 #[cfg(not(target_arch = "wasm32"))]
 mod query;
+mod queue;
 mod scan;
 pub mod text;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +30,7 @@ pub use lines::{LineMatch, for_each_line, preview as match_preview, search_lines
 pub use matcher::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use query::{Filter, GlobError, Query};
+pub use queue::SearchQueue;
 pub use scan::{search_file, search_local_file};
 #[cfg(not(target_arch = "wasm32"))]
 pub use walk::{

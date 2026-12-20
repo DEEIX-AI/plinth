@@ -56,6 +56,32 @@ fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
 }
 
 #[test]
+fn first_search_hits_are_visible_on_the_next_draw_before_the_wake_event() {
+    let dir = search_folder("first-search-frame");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    app.open_global_search(false);
+    app.panels.global.query.set_text("config");
+    let query = app.global_query();
+    let (sent, ready) = std::sync::mpsc::channel();
+    app.panels
+        .global
+        .engine
+        .start(&dir, &query, vec![], move || {
+            let _ = sent.send(());
+        });
+    // 先让后台送达第一批结果，刻意不派发 Searched 事件。
+    ready
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(app.panels.global.engine.results.is_empty());
+    app.redraw();
+    assert!(!app.panels.global.rows().is_empty());
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 8);
+}
+
+#[test]
 fn global_search_finds_opens_and_replaces() {
     let dir = search_folder("global");
     let mut app = app_with(&dir, false);

@@ -185,6 +185,14 @@ impl App {
             self.frame.panel_cache.clear();
         }
         let measure = measure && panel.is_some();
+        // 搜索面板展开时，重绘可能先于后台唤醒事件到达。绘制空列表前先收取已送达的
+        // 首批结果，后续增量仍由 Searched 和定时轮询合并，避免每帧重排长列表。
+        if self.panels.sidebar.view == SidebarView::Search
+            && self.panels.global.engine.is_running()
+            && self.panels.global.engine.results.is_empty()
+        {
+            self.poll_global();
+        }
         self.advance_search();
         self.advance_images();
 

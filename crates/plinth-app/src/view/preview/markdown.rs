@@ -83,7 +83,7 @@ impl App {
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette.clone();
-    frame.rect(area, p.editor_bg);
+    super::background(app, frame, area);
     let md = &mut app.preview.markdown;
     md.area = area;
     let prev_scroll = md.scroll().min(md.max_scroll());

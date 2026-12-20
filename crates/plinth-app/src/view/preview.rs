@@ -19,6 +19,31 @@ use crate::theme::{BUTTON, Palette, RADIUS_POPUP, RADIUS_ROW};
 use crate::view::{center, draw_toolbar_button, ui_baseline};
 use plinth_render::{FontKind, Frame, Rect};
 
+/// 预览开始绘制前保证纸面有底色，返回是否需要实际填充。
+/// 分栏由 `draw_split` 铺底，完整预览复用窗口的最后一层不透明纸面。
+pub(crate) fn background(app: &App, frame: &mut Frame<'_>, area: Rect) -> bool {
+    let color = app.palette.editor_bg;
+    if color.a == 1.0 {
+        if area == app.layout.split {
+            return false;
+        }
+        if area == app.layout.editor
+            && app.theme_variant().backdrop.is_none()
+            && !app.sidebar_vibrancy_active()
+            && let Some((sheet, paper)) = super::base(app)
+                .into_iter()
+                .rev()
+                .find(|(rect, _)| rect.w > 0.0 && rect.h > 0.0)
+            && paper == color
+            && sheet.intersect(area) == area
+        {
+            return false;
+        }
+    }
+    frame.rect(area, color);
+    true
+}
+
 /// 按最大百分比留出固定宽度，缩放时三个按钮都不移位。
 fn zoom_group_rect(frame: &mut Frame<'_>, size: f32, right: f32, y: f32) -> Rect {
     let percent_w = (frame.measure(FontKind::Ui, size, "800%") + 12.0)
