@@ -2546,6 +2546,7 @@ dependencies = [
  "plinth-backend",
  "plinth-core",
  "regex",
+ "sha2",
 ]
 
 [[package]]

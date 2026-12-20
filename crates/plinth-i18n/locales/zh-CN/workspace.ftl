@@ -543,6 +543,7 @@ workspace-unused-images-none = 未发现未被引用的本地图片
 workspace-unused-images-none-skipped-shared = 未发现可安全清理的图片（已跳过共用附件目录中的 { $count } 张图片以避免误删）
 workspace-unused-images-skipped-shared-note = 已跳过共用附件目录中的 { $count } 张图片以避免误删。
 workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
+workspace-unused-images-workspace-confirm = 要将 { $count } 张未使用的本地图片移到工作区 .trash/ 吗？
 workspace-unused-images-detail = 仅清理扫描目录内的图片。若其他目录的笔记也在用这些图片，请取消清理。
     共计 { $size }
 

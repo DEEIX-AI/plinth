@@ -29,6 +29,18 @@ pub fn replace_in_document(
             if m.cols.start > line.len_chars() || m.cols.start > m.cols.end {
                 return Ok(0);
             }
+            if m.multiline_digest.is_some() || m.cols.end > line.len_chars() {
+                let offset = rope.line_to_char(m.line);
+                let Some(end) = offset.checked_add(m.cols.end) else {
+                    return Ok(0);
+                };
+                let Some(span) = rope.get_slice(offset + m.cols.start..end) else {
+                    return Ok(0);
+                };
+                if !m.matches_multiline(&span.to_string()) {
+                    return Ok(0);
+                }
+            }
             let start = line.char_to_byte(m.cols.start);
             let end = line.char_to_byte(m.cols.end.min(line.len_chars()));
             if cached.as_ref().is_none_or(|(n, _)| *n != m.line) {

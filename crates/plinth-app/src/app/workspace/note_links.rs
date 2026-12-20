@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use super::note_io::{NoteReadError, read_complete_note};
-use super::scan::{ScanReport, markdown_paths};
+use super::scan::{ScanReport, visible_note_paths};
 use plinth_preview::links::{WikiNames, WikiResult, local_target, normalize_path};
 use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract, wiki_target};
 
@@ -87,13 +87,7 @@ fn citations(text: &str) -> impl Iterator<Item = Citation> + '_ {
 
 impl Index {
     fn scan(&mut self, start: &Path) {
-        for path in markdown_paths(
-            start,
-            None,
-            &[],
-            plinth_preview::markdown::is_markdown,
-            &mut self.report,
-        ) {
+        for path in visible_note_paths(start, &mut self.report) {
             self.read_note(path);
         }
     }

@@ -36,7 +36,8 @@ pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::
     let rel = path
         .strip_prefix(root)
         .map_err(|_| ErrorKind::InvalidInput)?;
-    if rel.starts_with(TRASH_DIR_NAME)
+    if rel.as_os_str().is_empty()
+        || rel.starts_with(TRASH_DIR_NAME)
         || !rel.components().all(|c| matches!(c, Component::Normal(_)))
     {
         return Err(ErrorKind::InvalidInput.into());

@@ -41,6 +41,7 @@ common-trash-workspace-confirm-items = { $count ->
 common-trash-workspace-confirm-detail = Items will be kept inside this workspace’s .trash/ directory.
 common-trash-mixed = Select items inside and outside .trash/ separately. Permanent deletion requires confirmation.
 common-trash-workspace-changed = The workspace changed. Select the items to delete again.
+common-trash-item-changed = The item changed. Confirm deletion again.
 common-trash-workspace-moved = Moved { $count } to workspace .trash/
 common-trash-workspace-move = Move to .trash/
 workspace-links-confirm-title = Update links to “{ $name }”?

@@ -436,6 +436,7 @@ impl ImageVersion {
 #[derive(Debug, PartialEq, Eq)]
 pub struct CleanupPlan {
     root: PathBuf,
+    destination: plinth_config::TrashDestination,
     canonical_root: PathBuf,
     folders: Vec<PathBuf>,
     images: BTreeMap<PathBuf, ImageVersion>,
@@ -445,6 +446,7 @@ pub struct CleanupPlan {
 impl CleanupPlan {
     fn scan(
         root: PathBuf,
+        destination: plinth_config::TrashDestination,
         notes: &[NoteSnapshot],
         folders: Vec<PathBuf>,
         other_roots: &[PathBuf],
@@ -461,6 +463,7 @@ impl CleanupPlan {
             .collect::<io::Result<_>>()?;
         Ok(Self {
             root,
+            destination,
             canonical_root,
             folders,
             images,
@@ -547,6 +550,7 @@ impl App {
         let global_image_folder = self.config.markdown_image_folder.as_deref();
         CleanupPlan::scan(
             root,
+            self.image_trash_destination(),
             &self.cleanup_notes().collect::<Vec<_>>(),
             self.cleanup_folders(),
             &other_roots,
@@ -583,9 +587,11 @@ impl App {
         let global_image_folder = self.config.markdown_image_folder.clone();
         let notes: Vec<_> = self.cleanup_notes().collect();
         let folders = self.cleanup_folders();
+        let destination = self.image_trash_destination();
         let scan = move || ScanResult {
             result: CleanupPlan::scan(
                 root,
+                destination,
                 &notes,
                 folders,
                 &other_roots,
@@ -616,6 +622,7 @@ impl App {
             }
         };
         if self.cleanup_root().as_ref() != Some(&plan.root)
+            || self.image_trash_destination() != plan.destination
             || self.cleanup_folders() != plan.folders
             || self.cleanup_notes().map(|d| d.key).ne(scan.notes)
             || scan.confirmed.as_deref().is_some_and(|old| old != &plan)
@@ -671,7 +678,21 @@ impl App {
                 )
             ));
         }
-        let title = t!("workspace-unused-images-confirm", count = unused.len());
+        let (title, button) = if plan.destination == plinth_config::TrashDestination::WorkspaceTrash
+        {
+            (
+                plinth_i18n::trusted!(
+                    "workspace-unused-images-workspace-confirm",
+                    count = unused.len()
+                ),
+                plinth_i18n::trusted!("common-trash-workspace-move"),
+            )
+        } else {
+            (
+                plinth_i18n::trusted!("workspace-unused-images-confirm", count = unused.len()),
+                plinth_i18n::trusted!("common-trash-move"),
+            )
+        };
         let mut detail = t!(
             "workspace-unused-images-detail",
             size = format_bytes(total_bytes),
@@ -684,7 +705,6 @@ impl App {
                 count = plan.skipped_shared
             ));
         }
-        let button = t!("common-trash-move");
         self.show_confirm(&title, &detail, button, move |ok| {
             ok.then(|| UserEvent::ConfirmUnusedImages(plan.clone()))
         });

@@ -234,6 +234,8 @@ pub enum UserEvent {
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),
+    /// 已读取待永久删除条目的身份，可以请求确认。
+    PermanentDeleteReady(Result<input::context_menu::DeletePlan, (PathBuf, std::io::Error)>),
     /// 已确认的删除计划，以及是否勾选了「不再询问」。
     Delete(input::context_menu::DeletePlan, bool),
     /// 用户确认清理后，按原扫描范围重新核对候选。

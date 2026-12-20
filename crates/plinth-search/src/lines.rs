@@ -4,6 +4,7 @@ use std::ops::{ControlFlow, Range};
 
 use memchr::{memchr_iter, memchr2_iter};
 use plinth_core::Lines;
+use sha2::{Digest, Sha256};
 
 use crate::matcher::{Matcher, count_chars, joined};
 
@@ -23,6 +24,33 @@ pub struct LineMatch {
     pub preview: String,
     /// 匹配在 `preview` 中的字节范围（UTF-8 字节偏移）。
     pub highlight: Range<usize>,
+    /// 跨行时预览只显示首行，另存完整匹配的摘要供替换前复核。普通匹配不分配。
+    pub multiline_digest: Option<Box<[u8; 32]>>,
+}
+
+impl LineMatch {
+    /// 按搜索时的换行规则核对跨行匹配。旧版远端没有提供摘要时无法确认。
+    pub fn matches_multiline(&self, current: &str) -> bool {
+        self.multiline_digest
+            .as_deref()
+            .is_some_and(|expected| *expected == multiline_digest(current))
+    }
+}
+
+fn multiline_digest(text: &str) -> [u8; 32] {
+    // 搜索用按 LF 拼接的文本，替换前读到的原文还可能包含 CRLF 或 CR。
+    if !text.as_bytes().contains(&b'\r') {
+        return Sha256::digest(text.as_bytes()).into();
+    }
+    let mut hash = Sha256::new();
+    let _ = for_each_line(text, 0, true, |index, line| {
+        if index > 0 {
+            hash.update(b"\n");
+        }
+        hash.update(line.as_bytes());
+        ControlFlow::Continue(())
+    });
+    hash.finalize().into()
 }
 
 /// 搜索内存中的文本（已打开且有未保存修改的文档），最多收 `limit` 处。
@@ -67,6 +95,8 @@ pub(crate) fn joined_matches(
             cols: m.range.0 - start..m.range.1 - start,
             preview,
             highlight,
+            multiline_digest: (m.bytes.1 > line_end)
+                .then(|| Box::new(multiline_digest(&text[m.bytes.0..m.bytes.1]))),
         });
         if out.len() >= limit {
             ControlFlow::Break(())
@@ -124,6 +154,7 @@ pub(crate) fn collect(
             cols: start..col,
             preview,
             highlight,
+            multiline_digest: None,
         });
 
         if out.len() >= limit {

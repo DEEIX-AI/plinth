@@ -8,8 +8,65 @@ use std::path::Component;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DeletePlan {
-    entries: Vec<(PathBuf, PathBuf)>, // 所属根目录、条目
+    entries: Vec<DeleteEntry>,
     destination: TrashDestination,
+}
+
+#[derive(Debug, Clone)]
+struct DeleteEntry {
+    root: PathBuf,
+    path: PathBuf,
+    confirmed: Option<DeleteVersion>,
+}
+
+/// 只查条目本身，不跟随符号链接或下载云端文件。硬链接数变化不影响其他已确认的条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeleteVersion {
+    kind: fs::Kind,
+    id: Option<String>,
+    created: Option<fs::Stamp>,
+    modified: Option<fs::Stamp>,
+    len: u64,
+}
+
+impl DeleteVersion {
+    fn read(path: &Path) -> io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        let id = if let Some(unix) = meta.unix {
+            Some(format!("{}:{}", unix.dev, unix.ino))
+        } else if !plinth_backend::is_remote(path) && !meta.is_symlink() {
+            plinth_backend::local::instance_id(path)?
+        } else {
+            None
+        };
+        Ok(Self {
+            kind: meta.kind,
+            id,
+            created: meta.created,
+            modified: meta.modified,
+            len: meta.len,
+        })
+    }
+}
+
+impl DeletePlan {
+    fn capture(mut self) -> Result<Self, (PathBuf, io::Error)> {
+        for entry in &mut self.entries {
+            let version = check_parent(&entry.root, &entry.path)
+                .and_then(|()| DeleteVersion::read(&entry.path))
+                .map_err(|error| (entry.path.clone(), error))?;
+            entry.confirmed = Some(version);
+        }
+        Ok(self)
+    }
+
+    fn still_owned_by(&self, app: &App) -> bool {
+        app.editor.workspace.as_ref().is_some_and(|workspace| {
+            self.entries
+                .iter()
+                .all(|entry| workspace.folder_of(&entry.path) == Some(entry.root.as_path()))
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -59,7 +116,11 @@ impl App {
             if rel.starts_with(".trash") {
                 in_trash += 1;
             }
-            entries.push((root.to_path_buf(), path));
+            entries.push(DeleteEntry {
+                root: root.to_owned(),
+                path,
+                confirmed: None,
+            });
         }
         if entries.is_empty() {
             return None;
@@ -86,17 +147,53 @@ impl App {
         let Some(plan) = self.delete_plan(paths, destination) else {
             return;
         };
-        let recoverable = plan.destination != Permanent;
-        if recoverable && !self.confirm_delete_on() {
+        if plan.destination == Permanent {
+            if self.tasks.preparing_delete {
+                self.flash(t!("common-trash-in-progress"));
+                return;
+            }
+            // 读取身份独立于执行删除，不能清除上一批仍在使用的删除标记。
+            self.tasks.preparing_delete = true;
+            if let Some(proxy) = self.link.proxy.clone() {
+                plinth_editor::background::spawn_blocking(move || {
+                    let _ = proxy.send_event(UserEvent::PermanentDeleteReady(plan.capture()));
+                });
+            } else {
+                self.permanent_delete_ready(plan.capture());
+            }
+        } else if !self.confirm_delete_on() {
             self.execute_delete(plan, |_| Ok(()));
-            return;
+        } else {
+            self.show_delete_prompt(plan);
         }
+    }
+
+    pub(in crate::app) fn permanent_delete_ready(
+        &mut self,
+        result: Result<DeletePlan, (PathBuf, io::Error)>,
+    ) {
+        self.tasks.preparing_delete = false;
+        match result {
+            Ok(plan) if plan.still_owned_by(self) => self.show_delete_prompt(plan),
+            Ok(_) => self.notify(NoticeKind::Warning, t!("common-trash-workspace-changed")),
+            Err((path, error)) => self.notify(
+                NoticeKind::Error,
+                t!(
+                    "common-trash-delete-failed",
+                    name = plinth_editor::display_name(&path),
+                    error = error.to_string()
+                ),
+            ),
+        }
+    }
+
+    fn show_delete_prompt(&mut self, plan: DeletePlan) {
         let (message, detail, button) = self.delete_prompt(&plan);
         self.show_confirm_optional_remember(
             &message,
             &detail,
             &button,
-            recoverable,
+            plan.destination != Permanent,
             move |ok, never| ok.then(|| UserEvent::Delete(plan.clone(), never)),
         );
     }
@@ -113,10 +210,12 @@ impl App {
         let permanent = plan.destination == Permanent;
         let workspace_trash = plan.destination == WorkspaceTrash;
         let message = match plan.entries.as_slice() {
-            [(_, path)] => {
-                let name = plinth_editor::display_name(path);
-                // 类别取自文件树：远端的路径不能在界面线程上查询。
-                let folder = self.is_folder(path);
+            [entry] => {
+                let name = plinth_editor::display_name(&entry.path);
+                let folder = entry.confirmed.as_ref().map_or_else(
+                    || self.is_folder(&entry.path),
+                    |version| version.kind.is_dir(),
+                );
                 match (folder, permanent, workspace_trash) {
                     (true, true, _) => {
                         plinth_i18n::trusted!("common-delete-confirm-folder", name = name)
@@ -165,15 +264,27 @@ impl App {
         (message, detail.to_string(), button.to_string())
     }
 
-    /// 清理预览只承诺移到系统废纸篓，不继承文件树的永久删除偏好。
+    /// 图片清理保留工作区回收站偏好，但不能用清理确认代替永久删除确认。
+    pub(in crate::app) fn image_trash_destination(&self) -> TrashDestination {
+        match self.trash_destination() {
+            Permanent => SystemTrash,
+            other => other,
+        }
+    }
+
     pub(in crate::app) fn trash_checked_images(
         &mut self,
         paths: Vec<PathBuf>,
         check: impl Fn(&Path) -> io::Result<()> + Send + 'static,
     ) {
-        if let Some(plan) = self.delete_plan(paths, SystemTrash) {
-            self.execute_delete(plan, check);
+        let Some(plan) = self.delete_plan(paths, self.image_trash_destination()) else {
+            return;
+        };
+        if plan.destination == Permanent {
+            self.notify(NoticeKind::Warning, t!("workspace-unused-images-changed"));
+            return;
         }
+        self.execute_delete(plan, check);
     }
 
     fn execute_delete(
@@ -186,14 +297,7 @@ impl App {
             return;
         }
         self.wait_for_saves();
-        let Some(workspace) = &self.editor.workspace else {
-            return;
-        };
-        if plan
-            .entries
-            .iter()
-            .any(|(root, path)| workspace.folder_of(path) != Some(root.as_path()))
-        {
+        if !plan.still_owned_by(self) {
             self.notify(NoticeKind::Warning, t!("common-trash-workspace-changed"));
             return;
         }
@@ -203,13 +307,16 @@ impl App {
             let mut targets = Vec::new();
             let mut results = Vec::new();
             let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
-            for (root, path) in plan.entries {
-                groups.entry(root).or_default().push(path);
+            for entry in plan.entries {
+                groups
+                    .entry(entry.root)
+                    .or_default()
+                    .push((entry.path, entry.confirmed));
             }
             for (root, paths) in groups {
                 let lock =
                     crate::app::workspace::note_io::acquire_workspace_write_lock(Some(&root));
-                for path in paths {
+                for (path, confirmed) in paths {
                     let canonical = plinth_editor::canonical_path(&path);
                     let result = lock
                         .as_ref()
@@ -217,7 +324,12 @@ impl App {
                         .and_then(|_| check_parent(&root, &path))
                         .and_then(|()| check(&path))
                         .and_then(|()| match destination {
-                            Permanent => fs::remove_all(&path),
+                            Permanent => {
+                                if Some(DeleteVersion::read(&path)?) != confirmed {
+                                    return Err(io::Error::other(t!("common-trash-item-changed")));
+                                }
+                                fs::remove_all(&path)
+                            }
                             WorkspaceTrash => {
                                 crate::app::workspace::link_rewrite::move_to_workspace_trash(
                                     &root, &path,
@@ -258,6 +370,7 @@ impl App {
         results: Vec<std::io::Result<()>>,
         destination: TrashDestination,
     ) {
+        let total = paths.len();
         let mut deleted = Vec::new();
         let mut deleted_orig = Vec::new();
         for ((path, canonical), result) in paths.into_iter().zip(results) {
@@ -348,7 +461,10 @@ impl App {
         };
         self.picker_touched(deleted_orig);
         self.files_changed_under_results();
-        self.flash(message);
+        // 隐藏状态栏时，成功消息也走通知，不能覆盖需要重新确认的删除错误。
+        if destination != Permanent || deleted.len() == total || self.status_bar_shown() {
+            self.flash(message);
+        }
         self.relayout();
         self.request_redraw();
     }

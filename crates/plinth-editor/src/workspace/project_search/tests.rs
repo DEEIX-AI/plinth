@@ -183,6 +183,7 @@ fn at(line: &str, cols: Range<usize>) -> LineMatch {
     LineMatch {
         line: 0,
         highlight: cols.clone(),
+        multiline_digest: None,
         cols,
         preview: line.into(),
     }
@@ -457,6 +458,76 @@ fn regexes_with_newlines_match_across_lines_in_every_file() {
     assert_eq!(fs::read(&file.path).unwrap(), b"x\r\nfn z() {\r\n}");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multiline_replace_rejects_same_length_changes_after_the_first_line() {
+    let dir = scratch("multiline-stale-preview");
+    let q = Query {
+        regex: true,
+        ..query(r"标题\n编号：([0-9]+)")
+    };
+    let path = dir.join("note.md");
+    let old = "标题\r\n编号：123\r\n标题\r\n编号：789\r\n";
+    let changed = old.replace("123", "456");
+    fs::write(&path, old).unwrap();
+    let result = search(&dir, &q);
+    let matches = &result.results[0].matches;
+    assert_eq!(matches.len(), 2);
+    fs::write(&path, &changed).unwrap();
+    assert_eq!(replace_in_file(&path, &q, "ID=$1", matches), Ok(0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(&path, old).unwrap();
+    assert_eq!(replace_in_file(&path, &q, "ID=$1", matches), Ok(2));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ID=123\r\nID=789\r\n");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn remote_multiline_matches_guard_open_documents_and_preserve_single_line_hits() {
+    use plinth_search::host::{Record, read_record, write_record};
+
+    let q = Query {
+        regex: true,
+        ..query(r"foo\n([0-9]+)|bar")
+    };
+    let matcher = Matcher::new(&q.text, q.options()).unwrap();
+    for newline in ["\n", "\r", "\r\n"] {
+        let old = format!("foo{newline}123{newline}bar");
+        let matches = search_lines(&matcher, &Rope::from_str(&old), 10);
+        assert_eq!(matches.len(), 2);
+        assert!(matches[0].multiline_digest.is_some());
+        assert!(matches[1].multiline_digest.is_none());
+        let record = Record::File {
+            path: b"file.md".to_vec(),
+            matches,
+            lossy: false,
+        };
+        let mut stream = Vec::new();
+        write_record(&mut stream, &record).unwrap();
+        let decoded = read_record(&mut stream.as_slice()).unwrap().unwrap();
+        assert_eq!(record, decoded);
+        let Record::File { mut matches, .. } = decoded else {
+            unreachable!()
+        };
+        let changed = old.replace("123", "456");
+        let mut doc = Document::from_text(DocumentId(1), &changed);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(0));
+        assert_eq!(doc.text().rope().unwrap().to_string(), changed);
+
+        let mut doc = Document::from_text(DocumentId(2), &old);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(2));
+        assert_eq!(
+            doc.text().rope().unwrap().to_string(),
+            format!("x{newline}x")
+        );
+
+        // 旧版远端没有跨行摘要，仍能显示和替换独立的单行匹配。
+        matches[0].multiline_digest = None;
+        let mut doc = Document::from_text(DocumentId(3), &old);
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches), Ok(0));
+        assert_eq!(replace_in_document(&mut doc, &q, "x", &matches[1..]), Ok(1));
+    }
 }
 
 #[cfg(unix)]

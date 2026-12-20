@@ -8,7 +8,7 @@ use plinth_preview::relocate::Relocation;
 
 use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
 use super::note_io::{LoadedNote, NoteReadError};
-use super::scan::{ScanReport, markdown_paths};
+use super::scan::{ScanReport, visible_note_paths};
 use super::*;
 
 impl App {
@@ -157,13 +157,7 @@ pub(crate) fn plan_links(
 ) -> (Vec<LinkRewriteFile>, ScanReport) {
     let moving_markdown = !dir_move && is_markdown(to);
     let mut report = ScanReport::default();
-    let paths = markdown_paths(
-        root,
-        None,
-        &["node_modules", "target"],
-        is_markdown,
-        &mut report,
-    );
+    let paths = visible_note_paths(root, &mut report);
     let mut relocation = Relocation::new(root, from, to, moving_markdown);
     for path in &paths {
         relocation.add_note(path);
@@ -171,7 +165,7 @@ pub(crate) fn plan_links(
     let mut edits = Vec::new();
     // 所有预览可见的笔记名参与消歧。正文扫描和写回仍限于工作区约定的两种后缀。
     for path in paths {
-        if !is_rewrite_source(&path) || !include(&path) {
+        if !is_rewrite_source(root, &path) || !include(&path) {
             report.ignored += 1;
             continue;
         }
@@ -213,7 +207,17 @@ fn relative_pair(
     Some((strip(from, from_canon)?, strip(to, to_canon)?))
 }
 
-fn is_rewrite_source(path: &Path) -> bool {
+fn is_rewrite_source(root: &Path, path: &Path) -> bool {
+    // 依赖和构建目录中的同名笔记参与消歧，但不读取或改写它们的正文。
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    if relative
+        .iter()
+        .any(|part| part == "node_modules" || part == "target")
+    {
+        return false;
+    }
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))

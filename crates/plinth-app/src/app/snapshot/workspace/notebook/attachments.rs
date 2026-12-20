@@ -165,6 +165,42 @@ fn clean_unused_images_scans_markdown_html_wiki_and_unsaved_buffers_then_trashes
 }
 
 #[test]
+fn cleanup_rejects_a_different_trash_destination_after_preview() {
+    use plinth_config::TrashDestination::{SystemTrash, WorkspaceTrash};
+    let dir = sample_folder("cleanup-changed-destination");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let image = root.join("unused.png");
+    std::fs::write(&image, b"keep").unwrap();
+    app.trash = |_| panic!("stale cleanup must not use system trash");
+    app.config.trash_destination = Some(SystemTrash);
+    let plan = app.image_cleanup_plan().unwrap();
+    app.config.trash_destination = Some(WorkspaceTrash);
+    app.confirm_unused_images(plan);
+    assert_eq!(std::fs::read(&image).unwrap(), b"keep");
+    assert!(!root.join(".trash/unused.png").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cleanup_respects_workspace_trash_and_cannot_permanently_delete_an_image() {
+    let dir = sample_folder("cleanup-workspace-trash");
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let image = root.join("unused.png");
+    let trashed = root.join(".trash/unused.png");
+    std::fs::write(&image, b"keep").unwrap();
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    app.trash = |_| panic!("unexpected system trash");
+    app.trash_checked_images(vec![image], |_| Ok(()));
+    assert_eq!(std::fs::read(&trashed).unwrap(), b"keep");
+    app.trash_checked_images(vec![trashed.clone()], |_| Ok(()));
+    assert_eq!(std::fs::read(trashed).unwrap(), b"keep");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn cleanup_only_trashes_images_in_the_scanned_workspace() {
     let dir = sample_folder("ws-cleanup-shared");
     let root = dir.join("A");

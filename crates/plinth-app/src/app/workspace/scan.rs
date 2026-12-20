@@ -73,6 +73,17 @@ impl ScanReport {
     }
 }
 
+/// 反向链接和移动改写共用同一组笔记名消歧。能否读取或改写正文由各自的策略决定。
+pub(super) fn visible_note_paths(root: &Path, report: &mut ScanReport) -> Vec<PathBuf> {
+    markdown_paths(
+        root,
+        None,
+        &[],
+        plinth_preview::markdown::is_markdown,
+        report,
+    )
+}
+
 /// 按路径顺序深度优先。只有见到第 N+1 个有效候选才报告截断，随即结束整棵树的遍历。
 pub(crate) fn markdown_paths(
     root: &Path,

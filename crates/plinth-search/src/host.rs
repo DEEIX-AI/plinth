@@ -236,12 +236,23 @@ pub fn write_record(output: &mut impl Write, record: &Record) -> io::Result<()> 
             matches,
             lossy,
         } => {
-            out.u8(0).bytes(path).flag(*lossy).u64(matches.len() as u64);
+            // 普通结果沿用原格式。只有包含跨行匹配的文件才附带摘要。
+            let extended = matches.iter().any(|m| m.multiline_digest.is_some());
+            out.u8(if extended { 3 } else { 0 })
+                .bytes(path)
+                .flag(*lossy)
+                .u64(matches.len() as u64);
             for m in matches {
                 out.u64(m.line as u64)
                     .range(&m.cols)
                     .text(&m.preview)
                     .range(&m.highlight);
+                if extended {
+                    out.flag(m.multiline_digest.is_some());
+                    if let Some(digest) = &m.multiline_digest {
+                        out.0.extend_from_slice(digest.as_ref());
+                    }
+                }
             }
         }
         Record::Skipped(index) => {
@@ -295,7 +306,7 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
     };
     let mut input = Decoder(&body);
     let record = match input.u8()? {
-        0 => {
+        kind @ (0 | 3) => {
             let path = input.bytes()?.to_vec();
             let lossy = input.flag()?;
             let count = input.u64()?;
@@ -307,6 +318,11 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
                     cols: input.range()?,
                     preview: input.text()?,
                     highlight: input.range()?,
+                    multiline_digest: if kind == 3 && input.flag()? {
+                        Some(Box::new(input.take(32)?.try_into().map_err(|_| invalid())?))
+                    } else {
+                        None
+                    },
                 };
                 // 界面按这个范围切分预览，范围必须落在字符边界上。
                 let h = &m.highlight;
