@@ -606,7 +606,6 @@ impl App {
 
     pub(in crate::app) fn can_preview_setting(&self, setting: Setting) -> bool {
         setting.has_preview()
-            && self.settings.subpage.is_none()
             && self
                 .settings_layout()
                 .row(setting)

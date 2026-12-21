@@ -91,6 +91,11 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
+            Setting::ImageScope => normal(
+                self.image_scope_label(),
+                self.workspace_config_root().is_some(),
+            ),
+            Setting::ImageBrowse => normal(setting.label(), self.can_pick_image_folder()),
             Setting::ImageWorkspaceOverride => normal(
                 t!("settings-image-apply-scope"),
                 self.settings.image_draft.is_some(),
@@ -215,16 +220,14 @@ impl App {
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
             Setting::ImageWorkspaceOverride => return self.apply_image_scope(),
-            Setting::ImageDetails => {
-                if self.settings_searching() {
-                    self.settings_show_page(SettingsPage::Images);
-                    self.settings.image_details = false;
-                }
-                self.settings.image_details = !self.settings.image_details;
-                self.settings.selected = setting;
-                self.settings.scroll_base = None;
-                self.settings_scroll_into_view();
-                self.request_redraw();
+            Setting::ImageLocation | Setting::ImageDetails => {
+                return self.open_image_subpage(setting);
+            }
+            Setting::ImageBase(location) => return self.choose_image_location(location),
+            Setting::ImageScope => return self.change_image_scope(),
+            Setting::ImageBrowse => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.pick_image_folder();
                 return;
             }
             Setting::ClearRecentFiles => {
@@ -404,7 +407,6 @@ impl App {
             Setting::FileIconThemes => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
-            Setting::ImageLocation => MenuTarget::ImageLocation,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => MenuTarget::ExportPreset,

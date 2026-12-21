@@ -37,7 +37,6 @@ impl App {
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
-            Setting::ImageLocation => *target == MenuTarget::ImageLocation,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
@@ -51,6 +50,9 @@ impl App {
 
     pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {
         // This window can be reused by a different editor. Never commit a draft to its workspace.
+        if self.settings.project != project {
+            self.cancel_image_picker();
+        }
         if self.settings.project.0 != project.0
             && matches!(
                 self.settings.editing,
@@ -62,13 +64,19 @@ impl App {
         if self.settings.project.0 != project.0 {
             self.settings.image_draft = None;
             if self.settings.selected == Setting::ImageWorkspaceOverride {
-                self.settings.selected = Setting::ImageLocation;
+                self.settings.selected = self.image_location_row();
             }
         }
         self.settings.project = project;
         self.refresh_project_markdown();
-        if self.settings.selected == Setting::ImageFolder && !self.show_image_folder() {
-            self.settings.selected = Setting::ImageLocation;
+        if (matches!(
+            self.settings.selected,
+            Setting::ImageFolder | Setting::ImageBrowse
+        ) && !self.show_image_folder())
+            || (self.settings.selected == Setting::ImageScope
+                && self.workspace_config_root().is_none())
+        {
+            self.settings.selected = self.image_location_row();
         }
         self.request_redraw();
     }
@@ -197,10 +205,9 @@ impl App {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
             Setting::ImageLocation => {
-                let label = super::image_location_label(self.image_location());
+                let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();
-                if self.image_location().has_path() && !path.is_empty() && !self.show_image_folder()
-                {
+                if self.image_location().has_path() && !path.is_empty() {
                     return Cow::Owned(format!("{label} · {path}"));
                 }
                 label
@@ -216,11 +223,7 @@ impl App {
                     plinth_config::ImagePathStyle::DotSlash => t!("settings-image-path-dot-slash"),
                     plinth_config::ImagePathStyle::Absolute => t!("settings-image-path-absolute"),
                 };
-                if self.settings.image_details {
-                    t!("settings-image-collapse")
-                } else {
-                    return Cow::Owned(format!("{syntax} · {path}"));
-                }
+                return Cow::Owned(format!("{syntax} · {path}"));
             }
             Setting::DefaultFileLocation => {
                 if let Some(path) = self

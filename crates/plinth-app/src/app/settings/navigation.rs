@@ -6,20 +6,8 @@ impl App {
     /// 键盘顺序跟随当前搜索结果、详情页或一级设置列表。
     fn settings_items(&self) -> Vec<Setting> {
         let modules = self.settings_modules();
-        let show_folder = self.show_image_folder();
-        let visible = |s: &Setting| {
-            s.visible_in_images(
-                self.settings_searching(),
-                self.settings.image_details,
-                show_folder,
-                self.settings.image_draft.is_some(),
-            )
-        };
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
-                .into_iter()
-                .filter(visible)
-                .collect()
         } else if self.detail_subpage_setting().is_some() {
             self.settings_layout()
                 .rows
@@ -37,7 +25,7 @@ impl App {
             let mode = self.status_bar_mode();
             Setting::all(modules)
                 .into_iter()
-                .filter(|s| s.visible_in_status_mode(mode) && visible(s))
+                .filter(|s| s.visible_in_status_mode(mode))
                 .collect()
         }
     }
@@ -50,6 +38,7 @@ impl App {
         if self.settings.image_draft.is_some() {
             self.change_image_scope();
         }
+        self.cancel_image_picker();
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
         self.reset_blink();
@@ -127,8 +116,17 @@ impl App {
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
-        if setting.image_detail() || setting == Setting::ImageFolder {
-            self.settings.image_details = true;
+        if let Some(entry) = setting
+            .image_parent()
+            .or_else(|| setting.opens_image_subpage().then_some(setting))
+        {
+            self.open_image_subpage(entry);
+            if self.settings_layout().row(setting).is_some() {
+                self.settings.selected = setting;
+            }
+            self.settings.keyboard = true;
+            self.settings_scroll_into_view();
+            return;
         }
         self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
             setting
@@ -160,6 +158,10 @@ impl App {
         if self.settings_searching() {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
+        }
+        if let Some(entry) = self.settings.selected.image_parent() {
+            self.settings.selected = entry;
+            self.settings.scroll = 0.;
         }
         if self.settings.selected.page() != Some(page) {
             self.settings.selected = page.first();
@@ -300,6 +302,12 @@ impl App {
             self.step_colorway(dark, forward);
             return;
         }
+        if self.settings_searching() && setting.image_parent().is_some() {
+            if forward {
+                self.settings_open_result(setting);
+            }
+            return;
+        }
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Slider => {
@@ -326,6 +334,9 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
+            SettingControl::Choice if forward && setting.opens_image_subpage() => {
+                self.settings_open_menu(setting)
+            }
             SettingControl::Choice if forward && setting.opens_font_subpage() => {
                 self.open_font_subpage(setting);
             }
@@ -346,7 +357,11 @@ impl App {
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
-        if self.settings_searching() && !setting.visible_in_status_mode(self.status_bar_mode()) {
+        if self.settings_searching()
+            && (setting.image_parent().is_some()
+                || setting.opens_image_subpage()
+                || !setting.visible_in_status_mode(self.status_bar_mode()))
+        {
             self.settings_open_result(setting);
             return;
         }

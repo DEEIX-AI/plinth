@@ -9,9 +9,8 @@ mod card;
 mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
-mod images;
-pub(in crate::app) use images::image_location_label;
 mod fields;
+mod images;
 #[cfg(target_os = "macos")]
 mod quick_look;
 pub(crate) use fields::ZOOM_STEPS;
@@ -74,9 +73,10 @@ pub struct SettingsState {
     pub(crate) test_theme_tools: bool,
     /// This App hosts the separate settings window rather than an editor.
     pub(crate) standalone: bool,
-    pub(crate) image_details: bool,
     /// Scope changes stay in settings until Apply, including confirmed text edits.
     pub(crate) image_draft: Option<images::ImageFolderDraft>,
+    #[cfg(not(target_arch = "wasm32"))]
+    image_picker: Option<Box<images::ImagePicker>>,
     pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
     /// Workspace context synced from the active window; the settings window owns no documents.
     pub(crate) image_preview_root: Option<PathBuf>,
@@ -385,15 +385,6 @@ impl App {
         {
             return self.extensions_layout(layout.body).part_at(x, y);
         }
-        if !layout.searching
-            && layout.body.contains(x, y)
-            && self.workspace_config_root().is_some()
-            && let Some(row) = layout.row(Setting::ImageLocation)
-            && row.text.contains(x, y)
-            && y >= row.text.y + 30.0
-        {
-            return Some(SettingsPart::ImageScope);
-        }
         match layout.part_at(x, y)? {
             // 已折叠的设置仍可搜索。点击结果中的控件也回到样式选择，避免暗中修改配置。
             SettingsPart::Switch(s) | SettingsPart::Action(s)
@@ -406,6 +397,7 @@ impl App {
                 let area = self.settings_value_area(layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
+            SettingsPart::Action(Setting::ImageBase(_)) if self.restoring_image_location() => None,
             SettingsPart::Action(Setting::WorkspaceConfig)
                 if self.settings_workspace_config().is_none() =>
             {
@@ -477,6 +469,11 @@ impl App {
     /// 返回 `SettingControl::CopyValue` 行右侧展示的动态摘要文本。
     pub(crate) fn settings_copy_text(&self, setting: Setting) -> Option<String> {
         match setting {
+            Setting::ImageSavePreview
+                if matches!(self.settings.error, Some((Setting::ImageLocation, _))) =>
+            {
+                None
+            }
             Setting::ImageSavePreview | Setting::ImageLinkPreview => self.image_example(setting),
             Setting::SyncStatusOverview => Some(self.sync_status_summary_label()),
             Setting::SyncFormWorkspace => Some(self.sync_form_workspace_label()),
@@ -559,7 +556,8 @@ impl App {
                 .share(self.terminal_enabled()),
             modules: self.settings_modules(),
             show_image_folder: self.show_image_folder(),
-            image_details: self.settings.image_details,
+            image_location: self.image_location(),
+            image_override: self.image_workspace_override(),
             image_draft: self.settings.image_draft.is_some(),
             image_workspace: self.workspace_config_root().is_some(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),

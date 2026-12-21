@@ -45,6 +45,19 @@ impl Setting {
             Setting::DropFolder => t!("settings-drop-folder"),
             Setting::ImageWorkspaceOverride => t!("settings-workspace-image-folder"),
             Setting::ImageLocation => t!("settings-image-location"),
+            Setting::ImageBase(location) => match location {
+                plinth_editor::paste::ImageLocation::Document => t!("settings-image-document"),
+                plinth_editor::paste::ImageLocation::DocumentFolder => {
+                    t!("settings-image-document-folder")
+                }
+                plinth_editor::paste::ImageLocation::Workspace => t!("settings-image-workspace"),
+                plinth_editor::paste::ImageLocation::WorkspaceFolder => {
+                    t!("settings-image-workspace-folder")
+                }
+                plinth_editor::paste::ImageLocation::Custom => t!("settings-image-custom"),
+            },
+            Setting::ImageBrowse => t!("settings-default-file-location-choose"),
+            Setting::ImageScope => t!("settings-image-scope"),
             Setting::ImageLinkPreview => t!("settings-image-link-preview"),
             Setting::ImageSavePreview => t!("settings-image-save-preview"),
             Setting::ImageAskName => t!("settings-image-ask-name"),
@@ -287,7 +300,7 @@ impl Setting {
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
-            Setting::ImageLocation => Some(t!("settings-image-global-desc")),
+
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -695,6 +708,7 @@ impl Setting {
             | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
+            | Setting::ImageBase(_)
             | Setting::ImageDetails
             | Setting::ImageLocation
             | Setting::DefaultFileLocation
@@ -734,6 +748,8 @@ impl Setting {
             | Setting::QuickLook
             | Setting::FinderService
             | Setting::WorkspaceConfig
+            | Setting::ImageScope
+            | Setting::ImageBrowse
             | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
             | Setting::CopyDiagnostics
@@ -920,30 +936,25 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
 }
 
 impl Setting {
-    pub(crate) fn image_detail(self) -> bool {
-        matches!(
-            self,
-            Self::ImageName
-                | Self::ImageSyntax
-                | Self::ImageAlt
-                | Self::ImageRelativePath
-                | Self::ImageEscapeUrl
-                | Self::ImageSavePreview
-        )
+    pub(crate) fn opens_image_subpage(self) -> bool {
+        matches!(self, Self::ImageLocation | Self::ImageDetails)
     }
 
-    pub(crate) fn visible_in_images(
-        self,
-        searching: bool,
-        details: bool,
-        folder: bool,
-        draft: bool,
-    ) -> bool {
+    pub(crate) fn image_parent(self) -> Option<Self> {
         match self {
-            Self::ImageWorkspaceOverride => draft && !searching,
-            Self::ImageFolder => folder,
-            Self::ImageSavePreview if folder && !searching => true,
-            _ => searching || details || !self.image_detail(),
+            Self::ImageBase(_)
+            | Self::ImageFolder
+            | Self::ImageBrowse
+            | Self::ImageScope
+            | Self::ImageSavePreview
+            | Self::ImageWorkspaceOverride => Some(Self::ImageLocation),
+            Self::ImageName
+            | Self::ImageSyntax
+            | Self::ImageAlt
+            | Self::ImageRelativePath
+            | Self::ImageEscapeUrl
+            | Self::ImageLinkPreview => Some(Self::ImageDetails),
+            _ => None,
         }
     }
 }

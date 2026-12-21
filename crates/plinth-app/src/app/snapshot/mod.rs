@@ -396,15 +396,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
-        SettingsPart::ImageScope => {
-            let mut r = layout
-                .row(crate::layout::Setting::ImageLocation)
-                .unwrap()
-                .text;
-            r.y += 31.0;
-            r.h -= 31.0;
-            r
-        }
         SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
         SettingsPart::MotionReset => layout.motion_reset.unwrap(),
         SettingsPart::FontChainDrag(i) => {

@@ -306,6 +306,9 @@ pub enum Setting {
     OpenFolder,
     DropFolder,
     ImageDetails,
+    ImageBase(plinth_editor::paste::ImageLocation),
+    ImageScope,
+    ImageBrowse,
     ImageWorkspaceOverride,
     ImageLocation,
     ImageSavePreview,
@@ -752,6 +755,8 @@ impl Setting {
                 }
             }
             let subpages: &[(Setting, SettingsPage)] = &[
+                (Setting::ImageLocation, SettingsPage::Images),
+                (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),

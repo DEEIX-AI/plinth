@@ -347,13 +347,6 @@ impl App {
                     self.set_startup_behavior(choice);
                 }
             }
-            MenuTarget::ImageLocation => {
-                if let MenuCommand::ImageLocation(location) = command {
-                    self.choose_image_location(location);
-                } else if matches!(command, MenuCommand::ImageScope(_)) {
-                    self.change_image_scope();
-                }
-            }
             MenuTarget::DefaultFileLocation => match command {
                 MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
                 MenuCommand::DefaultFileLocationPreset(i) => {

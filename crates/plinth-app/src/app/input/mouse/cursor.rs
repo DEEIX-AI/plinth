@@ -339,7 +339,6 @@ impl App {
                     | SettingsPart::Page(_)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
-                    | SettingsPart::ImageScope
                     | SettingsPart::StatusBarReset
                     | SettingsPart::MotionReset
                     | SettingsPart::Action(_)

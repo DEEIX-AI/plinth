@@ -423,6 +423,7 @@ impl App {
             #[cfg(target_os = "macos")]
             Setting::SidebarVibrancy => self.window.reduce_transparency,
             setting if self.workspace_controls_attachment(setting) => true,
+            Setting::ImageBase(_) => self.restoring_image_location(),
             Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),

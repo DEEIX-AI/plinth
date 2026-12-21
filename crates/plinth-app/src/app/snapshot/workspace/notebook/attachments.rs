@@ -28,6 +28,7 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
     app.open_settings();
     app.settings_show_page(crate::layout::SettingsPage::Images);
     paint(&mut app);
+    app.settings_open_menu(Setting::ImageLocation);
     app.change_image_scope();
     app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
     paint(&mut app);
@@ -576,11 +577,25 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
             .as_deref(),
         Some("![image](assets/image.png)")
     );
-    click_part(settings, SettingsPart::ImageScope);
     click_part(settings, SettingsPart::Action(Setting::ImageLocation));
-    assert_eq!(menu_commands(settings).len(), ImageLocation::ALL.len() + 1);
-    shoot(settings, "image-location-menu");
-    settings.run_menu_command(MenuCommand::ImageLocation(ImageLocation::WorkspaceFolder));
+    assert_eq!(
+        settings.detail_subpage_setting(),
+        Some(Setting::ImageLocation)
+    );
+    for location in ImageLocation::ALL {
+        assert!(
+            settings
+                .settings_layout()
+                .row(Setting::ImageBase(location))
+                .is_some()
+        );
+    }
+    shoot(settings, "image-location");
+    click_part(settings, SettingsPart::Action(Setting::ImageScope));
+    click_part(
+        settings,
+        SettingsPart::Action(Setting::ImageBase(ImageLocation::WorkspaceFolder)),
+    );
     settings.edit_field(|f| f.insert("assets/${filename}"));
     assert_eq!(
         Path::new(
@@ -598,6 +613,8 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     );
     assert!(!root.join("assets").exists());
     settings.settings_commit_field();
+    settings.settings_scroll_setting_into_view(Setting::ImageWorkspaceOverride);
+    shoot(settings, "image-workspace");
     click_part(
         settings,
         SettingsPart::Action(Setting::ImageWorkspaceOverride),
@@ -608,6 +625,7 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     assert!(settings.settings.error.is_some());
     settings.settings_cancel_field();
     assert_eq!(settings.image_location(), ImageLocation::WorkspaceFolder);
+    click_part(settings, SettingsPart::SubpageBack);
     click_part(settings, SettingsPart::Action(Setting::ImageDetails));
     settings.settings_start_editing(Setting::ImageName);
     settings.edit_field(|f| f.insert("shot"));
@@ -631,7 +649,7 @@ fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
     settings.settings.scroll = 0.0;
     settings.settings_scroll_setting_into_view(Setting::ImageLinkPreview);
     shoot(settings, "image-insertion");
-    click_part(settings, SettingsPart::Action(Setting::ImageDetails));
+    click_part(settings, SettingsPart::SubpageBack);
     settings.settings.scroll = 0.0;
     shoot(settings, "image-storage");
     plinth.settle_for_test();
@@ -877,7 +895,7 @@ fn image_storage_default_page_keeps_infrequent_options_searchable() {
     assert_eq!(layout.groups.len(), 2);
     assert!(layout.row(Setting::ImageSyntax).is_none());
     assert!(layout.row(Setting::ImageWorkspaceOverride).is_none());
-    assert!(layout.row(Setting::ImageLinkPreview).is_some());
+    assert!(layout.row(Setting::ImageLinkPreview).is_none());
     app.settings.search.set_text(Setting::ImageSyntax.label());
     app.settings_search_changed();
     assert!(app.settings_layout().row(Setting::ImageSyntax).is_some());
@@ -1038,9 +1056,11 @@ fn image_storage_invalid_draft_never_applies_a_fallback_on_blur() {
     let mut app = blank_app(false);
     app.open_path(&root);
     app.open_settings_page(Some(SettingsPage::Images));
+    app.settings_open_menu(Setting::ImageLocation);
     app.change_image_scope();
     app.choose_image_location(plinth_editor::paste::ImageLocation::WorkspaceFolder);
     app.edit_field(|f| f.insert("../outside"));
+    app.settings_scroll_setting_into_view(Setting::ImageWorkspaceOverride);
     click_part(
         &mut app,
         SettingsPart::Action(Setting::ImageWorkspaceOverride),
@@ -1053,3 +1073,34 @@ fn image_storage_invalid_draft_never_applies_a_fallback_on_blur() {
             .exists()
     );
 }
+
+#[test]
+fn image_storage_entries_navigate_and_return_without_mutating_legacy_paths() {
+    let mut app = blank_app(false);
+    app.config.markdown_image_folder = Some("../shared/${filename}".into());
+    let before = app.config.clone();
+    app.open_settings_page(Some(SettingsPage::Images));
+    for entry in [Setting::ImageDetails, Setting::ImageLocation] {
+        app.settings.selected = entry;
+        app.settings_activate();
+        assert_eq!(app.detail_subpage_setting(), Some(entry));
+        let layout = app.settings_layout();
+        assert!(layout.subpage_back.is_some());
+        assert!(layout.row(Setting::RemoteImages).is_none());
+        assert_eq!(
+            layout.row(Setting::ImageName).is_some(),
+            entry == Setting::ImageDetails
+        );
+        assert_eq!(
+            layout.row(Setting::ImageFolder).is_some(),
+            entry == Setting::ImageLocation
+        );
+        click_part(&mut app, SettingsPart::SubpageBack);
+        assert_eq!(app.settings.selected, entry);
+        assert!(app.settings_layout().subpage_back.is_none());
+    }
+    assert_eq!(app.config, before);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod folders;

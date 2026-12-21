@@ -85,6 +85,9 @@ pub enum Pick {
     /// 选择「默认文件位置」设置项指向的目录。
     #[cfg(not(target_arch = "wasm32"))]
     DefaultFileLocation,
+    /// A native directory selection belongs to one image settings request.
+    #[cfg(not(target_arch = "wasm32"))]
+    ImageFolder(u64),
     /// 在 Markdown 文档中插入图片或媒体文件。
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     InsertImage(DocumentId),

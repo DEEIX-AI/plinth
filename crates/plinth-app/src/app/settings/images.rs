@@ -2,17 +2,12 @@
 use super::*;
 use plinth_editor::paste::{self, ImageLocation};
 
-pub(in crate::app) fn image_location_label(location: ImageLocation) -> &'static str {
-    match location {
-        ImageLocation::Document => t!("settings-image-document"),
-        ImageLocation::DocumentFolder => t!("settings-image-document-folder"),
-        ImageLocation::Workspace => t!("settings-image-workspace"),
-        ImageLocation::WorkspaceFolder => t!("settings-image-workspace-folder"),
-        ImageLocation::Custom => t!("settings-image-custom"),
-    }
-}
+#[cfg(not(target_arch = "wasm32"))]
+mod picker;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use picker::ImagePicker;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ImageFolderDraft {
     root: PathBuf,
     original: Option<String>,
@@ -57,13 +52,70 @@ impl App {
     }
 
     pub(crate) fn show_image_folder(&self) -> bool {
-        !self.restoring_image_location()
-            && self.image_location().has_path()
-            && (self.settings_searching()
-                || self.settings.image_details
-                || self.settings.image_draft.is_some()
-                || matches!(self.settings.editing, Some((Setting::ImageFolder, _)))
-                || matches!(self.settings.error, Some((Setting::ImageFolder, _))))
+        !self.restoring_image_location() && self.image_location().has_path()
+    }
+
+    pub(super) fn cancel_image_picker(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.settings.image_picker = None;
+        }
+    }
+
+    pub(super) fn can_pick_image_folder(&self) -> bool {
+        if cfg!(target_arch = "wasm32") || !self.show_image_folder() {
+            return false;
+        }
+        let (root, doc) = self.image_example_context();
+        if root.into_iter().chain(doc).any(plinth_backend::is_remote) {
+            return false;
+        }
+        match self.image_location() {
+            ImageLocation::DocumentFolder => doc.and_then(Path::parent).is_some(),
+            ImageLocation::WorkspaceFolder => root.is_some(),
+            ImageLocation::Custom => !self.editing_project_folder() || root.is_some(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn image_folder_hint(&self) -> &'static str {
+        if !cfg!(target_arch = "wasm32") && !self.can_pick_image_folder() {
+            return t!("settings-image-pick-manual");
+        }
+        match self.image_location() {
+            ImageLocation::Custom if self.editing_project_folder() => {
+                t!("settings-image-custom-project-desc")
+            }
+            ImageLocation::Custom => t!("settings-image-custom-desc"),
+            _ => t!("settings-image-folder-desc"),
+        }
+    }
+
+    pub(super) fn open_image_subpage(&mut self, entry: Setting) {
+        if self.settings_searching() {
+            self.settings_show_page(SettingsPage::Images);
+        }
+        self.prepare_settings_subpage(entry);
+        let selected = if entry == Setting::ImageLocation {
+            Setting::ImageBase(self.image_location())
+        } else {
+            Setting::ImageName
+        };
+        self.enter_settings_subpage(
+            ActiveSubpage::Images {
+                entry,
+                return_scroll: self.settings.scroll,
+            },
+            selected,
+        );
+    }
+
+    pub(super) fn image_location_row(&self) -> Setting {
+        if self.detail_subpage_setting() == Some(Setting::ImageLocation) {
+            Setting::ImageBase(self.image_location())
+        } else {
+            Setting::ImageLocation
+        }
     }
 
     pub(crate) fn image_location(&self) -> ImageLocation {
@@ -77,6 +129,7 @@ impl App {
     }
 
     pub(in crate::app) fn choose_image_location(&mut self, location: ImageLocation) {
+        self.cancel_image_picker();
         if self.restoring_image_location() {
             return;
         }
@@ -85,11 +138,11 @@ impl App {
             if let Err(message) = self.save_image_location(location, "") {
                 self.settings.error = Some((Setting::ImageLocation, message));
             }
-            self.settings.selected = Setting::ImageLocation;
+            self.settings.selected = self.image_location_row();
             self.request_redraw();
             return;
         }
-        // Do not persist an incomplete location when the menu is dismissed or the edit cancelled.
+        // Only commit an editable location after the user finishes the field.
         let (previous, path) = self.displayed_destination();
         let initial = match (previous, location) {
             (ImageLocation::Custom, ImageLocation::Custom) => path,
@@ -99,9 +152,6 @@ impl App {
             _ => path,
         }
         .to_owned();
-        if !self.settings.search.text().is_empty() {
-            self.settings_show_page(SettingsPage::Images);
-        }
         self.settings_start_editing(Setting::ImageFolder);
         self.settings.image_location_edit = Some(location);
         if let Some((_, field)) = &mut self.settings.editing {
@@ -139,6 +189,7 @@ impl App {
         let Some(root) = self.workspace_config_root().map(Path::to_owned) else {
             return;
         };
+        self.cancel_image_picker();
         self.settings_cancel_field();
         if self.settings.image_draft.take().is_none() {
             let original = self.panels.project_image_folder.clone();
@@ -161,10 +212,36 @@ impl App {
                 value,
             });
         }
-        self.settings.selected = Setting::ImageLocation;
+        self.settings.selected = if self.settings.image_draft.is_some() {
+            Setting::ImageScope
+        } else {
+            self.image_location_row()
+        };
         self.settings.error = None;
         self.settings.scroll_base = None;
         self.settings_scroll_into_view();
+        self.request_redraw();
+    }
+
+    fn image_scope_matches(&self, root: &Path, original: Option<&str>) -> bool {
+        self.workspace_config_root() == Some(root)
+            && Config::load_project_readonly(root)
+                .and_then(|(config, _)| config.markdown_image_folder)
+                .filter(|path| !path.trim().is_empty())
+                .as_deref()
+                == original
+    }
+
+    fn image_scope_changed(&mut self) {
+        self.settings_cancel_field();
+        self.settings.image_draft = None;
+        self.refresh_project_markdown();
+        self.settings.selected = self.image_location_row();
+        self.settings.error = Some((
+            Setting::ImageLocation,
+            t!("settings-image-scope-changed").to_owned(),
+        ));
+        self.settings_scroll_setting_into_view(Setting::ImageSavePreview);
         self.request_redraw();
     }
 
@@ -178,26 +255,14 @@ impl App {
         ) {
             return;
         }
-        let current = self.workspace_config_root();
-        if current != Some(draft.root.as_path())
-            || Config::load_project_readonly(&draft.root)
-                .and_then(|(config, _)| config.markdown_image_folder)
-                .filter(|path| !path.trim().is_empty())
-                != draft.original
-        {
-            self.settings.image_draft = None;
-            self.refresh_project_markdown();
-            self.settings.selected = Setting::ImageLocation;
-            self.settings.error = Some((
-                Setting::ImageLocation,
-                t!("settings-image-scope-changed").to_owned(),
-            ));
+        if !self.image_scope_matches(&draft.root, draft.original.as_deref()) {
+            self.image_scope_changed();
         } else {
             let value = draft.value.clone();
             match self.write_image_override(value) {
                 Ok(()) => {
                     self.settings.image_draft = None;
-                    self.settings.selected = Setting::ImageLocation;
+                    self.settings.selected = self.image_location_row();
                     self.settings.error = None;
                 }
                 Err(message) => {

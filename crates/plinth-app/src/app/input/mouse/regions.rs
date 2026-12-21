@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::layout::Setting;
 
 impl App {
     /// 处理设置浮层打开时的点击。
@@ -69,7 +70,23 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
+        if editing == Some(Setting::ImageFolder)
+            && matches!(part, Some(SettingsPart::Action(Setting::ImageBrowse)))
+        {
+            // Opening or cancelling the native dialog must not commit the field on blur.
+            self.settings_open_menu(Setting::ImageBrowse);
+            return;
+        }
+        if editing == Some(Setting::ImageFolder)
+            && matches!(
+                part,
+                Some(SettingsPart::Action(
+                    Setting::ImageBase(_) | Setting::ImageScope
+                ))
+            )
+        {
+            self.settings_cancel_field();
+        } else if editing.is_some() && part != editing.map(SettingsPart::Field) {
             self.settings_leave_field();
         }
         let studio_editing = self
@@ -156,7 +173,6 @@ impl App {
                 self.close_settings_subpage();
             }
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
-            Some(SettingsPart::ImageScope) => self.change_image_scope(),
             Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
             Some(SettingsPart::FontChainDrag(from)) => {

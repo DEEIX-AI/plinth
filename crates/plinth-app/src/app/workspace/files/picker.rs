@@ -84,6 +84,8 @@ impl App {
             | Pick::Import(_) => (String::new(), None),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::DefaultFileLocation => (String::new(), self.default_file_location_dir()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::ImageFolder(_) => (String::new(), None),
             Pick::Open | Pick::OpenFolder => (String::new(), self.default_file_location_dir()),
             Pick::AddFolder => (String::new(), None),
             #[cfg(not(target_arch = "wasm32"))]
@@ -134,6 +136,7 @@ impl App {
                 | Pick::AddFolder
                 | Pick::AddSyncFolder
                 | Pick::DefaultFileLocation
+                | Pick::ImageFolder(_)
                 | Pick::MoveTo(_) => Panel::Open {
                     files: false,
                     directories: true,
@@ -261,7 +264,7 @@ impl App {
                     };
                     (choose, t!("settings-sync-add-folder-btn"))
                 }
-                Pick::DefaultFileLocation => {
+                Pick::DefaultFileLocation | Pick::ImageFolder(_) => {
                     let choose = Choose::Open {
                         directory: true,
                         dir: dir.as_deref(),
@@ -329,7 +332,9 @@ impl App {
                 Pick::InstallTheme => t!("settings-install-theme"),
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
-                Pick::DefaultFileLocation => t!("settings-default-file-location-choose"),
+                Pick::DefaultFileLocation | Pick::ImageFolder(_) => {
+                    t!("settings-default-file-location-choose")
+                }
                 Pick::Import(..) => t!("menu-import-group"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::Export(..) | Pick::ExportPath(..) => t!("menu-export-group"),
@@ -393,6 +398,7 @@ impl App {
                     | Pick::AddFolder
                     | Pick::AddSyncFolder
                     | Pick::DefaultFileLocation
+                    | Pick::ImageFolder(_)
                     | Pick::MoveTo(_)
                     | Pick::Import(crate::app::import::ImportFormat::MarkdownFolder) => {
                         dialog.pick_folder()

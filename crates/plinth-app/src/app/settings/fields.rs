@@ -177,7 +177,7 @@ impl App {
 
         self.settings.image_location_edit = None;
         if setting == Setting::ImageFolder && !self.show_image_folder() {
-            self.settings.selected = Setting::ImageLocation;
+            self.settings.selected = self.image_location_row();
         }
         let original = self.settings.editing_original.take();
         if setting.control() == SettingControl::Font {
@@ -197,6 +197,20 @@ impl App {
         let Some((setting, field)) = self.settings.editing.as_ref() else {
             return;
         };
+        // Merely focusing a field must preserve legacy spellings and the original file.
+        // Changing the location mode can still require a write with identical folder text.
+        if matches!(setting, Setting::ImageFolder | Setting::ImageName)
+            && self.settings.image_location_edit.is_none()
+            && field.text()
+                == self
+                    .settings
+                    .editing_original
+                    .as_deref()
+                    .unwrap_or_default()
+        {
+            self.finish_setting_edit();
+            return;
+        }
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
@@ -344,7 +358,7 @@ impl App {
         self.settings.image_location_edit = None;
         self.settings.editing = None;
         if self.settings.selected == Setting::ImageFolder && !self.show_image_folder() {
-            self.settings.selected = Setting::ImageLocation;
+            self.settings.selected = self.image_location_row();
         }
         self.settings.editing_original = None;
         self.settings.error = None;
