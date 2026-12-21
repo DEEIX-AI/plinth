@@ -205,7 +205,7 @@ fn cross_doc_markdown_rewrites_relative_links_and_preserves_code_and_urls() {
         "```\n",
     );
     let (rewritten, created) =
-        rewrite_cross_doc_markdown(input, &src, &dst, None, false, Some(&dir));
+        rewrite_cross_doc_markdown(input, &src, &dst, None, |_| panic!("unexpected copy"));
     assert!(created.is_empty());
     assert!(
         rewritten.contains("![图](../a/sub/assets/fig.png)"),
@@ -240,9 +240,12 @@ fn cross_doc_markdown_rewrites_relative_links_and_preserves_code_and_urls() {
         "![图](assets/fig.png)",
         &src,
         &src,
-        Some(&dir.join("a/sub/src.assets")),
-        true,
-        Some(&dir),
+        Some(ImageCopyPolicy {
+            into: &dir.join("a/sub/src.assets"),
+            home: &dir,
+            action: plinth_config::ImageInsertAction::CopyAlways,
+        }),
+        |_| true,
     );
     assert_eq!(same_doc_out, "![图](assets/fig.png)");
     assert!(same_doc_created.is_empty());
@@ -309,8 +312,7 @@ fn copy_across_folders_encodes_the_filename_once_and_preserves_url_suffixes() {
         &root.join("原稿/文档.md"),
         &root.join("发布/文档.md"),
         None,
-        false,
-        Some(&root),
+        |_| panic!("unexpected copy"),
     );
     assert!(created.is_empty());
     assert_eq!(rewritten, source.replace("图%23", "../原稿/图%23"));
@@ -332,7 +334,7 @@ fn moving_and_pasting_use_the_same_destinations_without_editing_examples() {
         "`[示例](a.md)`\n\n```md\n[id]: a.md\n```\n"
     );
     let (pasted, created) =
-        rewrite_cross_doc_markdown(source, &src, &dst, None, false, Some(&root));
+        rewrite_cross_doc_markdown(source, &src, &dst, None, |_| panic!("unexpected copy"));
     assert!(created.is_empty());
     assert_eq!(pasted, expected);
     let (moved, count) = plinth_preview::relocate::rewrite_relocated_note_text(
@@ -360,9 +362,12 @@ fn copied_reference_images_and_html_attributes_keep_their_own_targets() {
         source,
         &src.join("a.md"),
         &dst.join("b.md"),
-        Some(&assets),
-        true,
-        Some(&root),
+        Some(ImageCopyPolicy {
+            into: &assets,
+            home: &root,
+            action: plinth_config::ImageInsertAction::CopyAlways,
+        }),
+        |_| true,
     );
     assert_eq!(created.len(), 1);
     assert_eq!(fs::read(&created[0]).unwrap(), b"selected");
@@ -436,7 +441,7 @@ fn image_link_syntax_escapes_attributes_and_preserves_attachments_and_caret() {
     let mixed = inserted_links(None, None, &files, options);
     assert_eq!(
         mixed.text,
-        r#"<img src="猫 &amp; bird.png" alt="猫 &amp; bird"> [doc.txt](doc.txt)"#
+        r#"<img src="猫 %26 bird.png" alt="猫 &amp; bird"> [doc.txt](doc.txt)"#
     );
     assert!(mixed.placeholder.is_none());
     let html = inserted_links(None, None, &[r#"a"b.png"#.into()], options);
@@ -451,4 +456,42 @@ fn image_link_syntax_escapes_attributes_and_preserves_attachments_and_caret() {
     let markdown = inserted_links(None, None, &["a b.png".into()], options);
     assert_eq!(markdown.text, "![](a%20b.png)");
     assert_eq!(markdown.placeholder, Some(2..2));
+}
+
+#[test]
+fn generated_html_paths_resolve_to_the_original_file_even_without_optional_escaping() {
+    let root = scratch("html-file");
+    let dir = root.join("笔记");
+    let doc = dir.join("Trip.md");
+    let folder = root.join("images #1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["Plan#1.png", "x%20y &amp; 图.png", "name?part.png"] {
+        if cfg!(windows) && name.contains('?') {
+            continue;
+        }
+        let file = folder.join(name);
+        fs::write(&file, name.as_bytes()).unwrap();
+        for style in plinth_config::ImagePathStyle::ALL {
+            for escape_url in [true, false] {
+                let options = ImageLinkOptions {
+                    style,
+                    escape_url,
+                    html: true,
+                    empty_alt: false,
+                };
+                let text = inserted_links(
+                    Some(&dir),
+                    Some(&root),
+                    std::slice::from_ref(&file),
+                    options,
+                )
+                .text;
+                let targets = plinth_preview::note_links::extract_raw_targets(&text);
+                let path = plinth_preview::links::local_target(Some(&doc), &targets[0]).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), name.as_bytes(), "{text}");
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(root);
 }

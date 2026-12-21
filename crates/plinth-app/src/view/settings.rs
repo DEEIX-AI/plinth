@@ -697,6 +697,12 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = match setting {
+                        s if app.workspace_controls_attachment(s) => {
+                            t!("settings-image-workspace-controlled")
+                        }
+                        Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
+                            t!("settings-image-workspace-name")
+                        }
                         Setting::ImageWorkspaceOverride
                             if app.workspace_config_root().is_none() =>
                         {

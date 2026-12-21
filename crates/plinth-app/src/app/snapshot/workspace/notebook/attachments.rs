@@ -723,3 +723,126 @@ fn image_storage_existing_workspace_name_is_edited_in_place_and_can_follow_globa
     assert!(std::fs::read_to_string(config).unwrap().contains("keep"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn workspace_attachment_controls_show_effective_values_without_mutating_global_preferences() {
+    use plinth_config::{DropFileAction, ImageInsertAction, ImagePathStyle};
+    let root = sample_folder("attachment-overrides");
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let original = r#"{"markdown":{"localizeRemoteImages":false,"escapeImageUrl":false,"imagePathStyle":"absolute","imageInsertAction":"keep-path","dropFileAction":"ask"}}"#;
+    std::fs::write(&config, original).unwrap();
+    let mut app = blank_app(false);
+    app.config.markdown_image_localize_remote = Some(true);
+    app.config.markdown_escape_image_url = Some(true);
+    app.config.markdown_image_path_style = Some(ImagePathStyle::Relative);
+    app.config.markdown_image_insert_action = Some(ImageInsertAction::CopyExternal);
+    app.config.markdown_drop_file_action = Some(DropFileAction::Open);
+    app.open_path(&root);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    paint(&mut app);
+    for setting in [Setting::ImageLocalizeRemote, Setting::ImageEscapeUrl] {
+        assert!(!app.switch_on(setting));
+        assert!(app.setting_dimmed(setting));
+        app.settings_toggle(setting);
+        assert!(!app.switch_on(setting));
+    }
+    for setting in [Setting::ImageRelativePath, Setting::ImageInsertAction] {
+        assert!(app.setting_dimmed(setting));
+        app.set_segmented_choice(setting, 1);
+        assert_eq!(app.segmented_index(setting), 2);
+    }
+    assert!(app.setting_dimmed(Setting::MarkdownDropFileAction));
+    assert_eq!(app.effective_drop_file_action(), DropFileAction::Ask);
+    assert_eq!(app.image_link_options().style, ImagePathStyle::Absolute);
+    assert!(!app.image_link_options().escape_url);
+    assert_eq!(
+        app.effective_image_insert_action(),
+        ImageInsertAction::KeepPath
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    std::fs::write(config, "{}").unwrap();
+    app.refresh_project_markdown();
+    assert!(app.switch_on(Setting::ImageLocalizeRemote));
+    assert!(app.switch_on(Setting::ImageEscapeUrl));
+    assert_eq!(app.segmented_index(Setting::ImageRelativePath), 0);
+    assert_eq!(app.segmented_index(Setting::ImageInsertAction), 0);
+    assert_eq!(app.effective_drop_file_action(), DropFileAction::Open);
+    app.settings_toggle(Setting::ImageLocalizeRemote);
+    app.panels.project_markdown.localize_remote_images = Some(true);
+    assert!(!app.switch_on(Setting::ImageLocalizeRemote));
+    assert!(!app.setting_dimmed(Setting::ImageLocalizeRemote));
+    app.settings_toggle(Setting::ImageLocalizeRemote);
+    assert!(app.effective_image_localize_remote());
+}
+
+#[test]
+fn reference_only_image_paste_ignores_an_unwritable_destination() {
+    use std::fs;
+    let dir = sample_folder("reference-only");
+    let root = dir.join("workspace");
+    let doc = root.join("notes/Trip.md");
+    let photo = root.join("local.png");
+    fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    fs::write(&doc, "").unwrap();
+    fs::write(&photo, b"local").unwrap();
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(config, r#"{"markdown":{"imageFolder":"../../outside"}}"#).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&doc);
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    app.insert_picked_file(&photo);
+    assert_eq!(text(&app), "![local](../local.png)");
+    app.select(0, 0);
+    app.insert_dropped_file_link(&photo);
+    assert_eq!(text(&app), "![local](../local.png)".repeat(2));
+    let external = dir.join("external.png");
+    fs::write(&external, b"outside").unwrap();
+    app.paste_files(std::slice::from_ref(&external));
+    assert_eq!(text(&app), "![local](../local.png)".repeat(2));
+    assert!(!dir.join("outside").exists());
+    assert_eq!(fs::read(&external).unwrap(), b"outside");
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::KeepPath);
+    app.paste_files(&[external]);
+    assert!(text(&app).contains("external.png"));
+    assert_eq!(fs::read(photo).unwrap(), b"local");
+}
+
+#[test]
+fn pasted_html_clipboard_image_round_trips_through_preview_and_cleanup() {
+    let root = sample_folder("paste-html-target");
+    let note = root.join("Trip.md");
+    std::fs::write(&note, "").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&note);
+    app.config.markdown_image_html = Some(true);
+    app.config.markdown_image_name = Some("Plan#1%20".into());
+    let preview = app.settings_copy_text(Setting::ImageLinkPreview).unwrap();
+    app.paste_image(b"clipboard");
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert_eq!(preview, text);
+    let src = plinth_preview::note_links::extract_raw_targets(&text);
+    let path = plinth_preview::links::local_target(Some(&note), &src[0]).unwrap();
+    assert_eq!(path.file_name().unwrap(), "Plan#1%20.png");
+    assert_eq!(std::fs::read(path).unwrap(), b"clipboard");
+    assert!(app.find_unused_images().unwrap().1.is_empty());
+}

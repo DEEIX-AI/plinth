@@ -1,341 +1,276 @@
-//! 粘贴 Markdown 中的网络图片本地化下载与链接改写。
+//! Download one distinct image at a time. Only the editor can authorize the next
+//! request or publish the bytes into a workspace.
+use std::ops::Range;
+use std::sync::mpsc;
 
-use std::path::{Path, PathBuf};
+use plinth_core::{Change, EditKind, Transaction, edit::shift_selection};
+use plinth_editor::Document;
+use plinth_preview::note_links::{DestinationSyntax, ReferenceKind, RewriteScope, rewrite_targets};
 
-use plinth_editor::paste;
+use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) struct Destination<'a> {
-    pub folder: &'a Path,
-    pub owner: Option<&'a Path>,
-    pub boundary: Option<&'a Path>,
-    pub name: Option<&'a str>,
+type Fetch = fn(&str) -> Result<Vec<u8>, String>;
+
+struct Target {
+    url: String,
+    source: Range<usize>,
 }
 
-/// 将 Markdown 文本中引用的 `http(s)://` 网络图片拉取并保存到 `folder`，按 `style` 与 `escape_url` 改写本地链接。
-///
-/// 跳过代码块与行内代码；单个 URL 下载失败时保留原链接；同一 URL 在一次粘贴内复用同一本地副本。
-pub(super) fn localize_remote_markdown_with_options(
-    text: &str,
-    doc_dir: &Path,
-    root: Option<&Path>,
-    folder: Destination<'_>,
-    style: plinth_config::ImagePathStyle,
-    escape_url: bool,
-    fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
-) -> (String, Vec<PathBuf>) {
-    let mut cached: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
-    let mut created = Vec::new();
-    let mut out = String::with_capacity(text.len());
-    let mut fence: Option<(char, usize)> = None;
-
-    for line in text.split_inclusive('\n') {
-        let (body, ending) = if let Some(b) = line.strip_suffix("\r\n") {
-            (b, "\r\n")
-        } else if let Some(b) = line.strip_suffix('\n') {
-            (b, "\n")
-        } else {
-            (line, "")
-        };
-
-        if let Some((fc, flen)) = fence {
-            out.push_str(line);
-            if is_closing_fence_line(body, fc, flen) {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some((fc, flen)) = opening_fence_line(body) {
-            fence = Some((fc, flen));
-            out.push_str(line);
-            continue;
-        }
-
-        let rewritten = localize_line_outside_code(
-            body,
-            doc_dir,
-            root,
-            folder,
-            style,
-            escape_url,
-            fetch,
-            &mut cached,
-            &mut created,
-        );
-        out.push_str(&rewritten);
-        out.push_str(ending);
-    }
-
-    (out, created)
+struct RemotePaste {
+    doc_id: DocumentId,
+    document: PathBuf,
+    root: Option<PathBuf>,
+    folder: PathBuf,
+    owner: Option<PathBuf>,
+    boundary: Option<PathBuf>,
+    revision: u64,
+    start_byte: usize,
+    text: String,
+    targets: Vec<Target>,
+    fetch: Fetch,
 }
 
-fn opening_fence_line(line: &str) -> Option<(char, usize)> {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let ch = trimmed.chars().next()?;
-    if ch != '`' && ch != '~' {
-        return None;
-    }
-    let count = trimmed.chars().take_while(|&c| c == ch).count();
-    if count < 3 {
-        return None;
-    }
-    let rest = &trimmed[count * ch.len_utf8()..];
-    if ch == '`' && rest.contains('`') {
-        return None;
-    }
-    Some((ch, count))
+pub(crate) struct PasteLocalizeResult {
+    paste: RemotePaste,
+    bytes: Option<Vec<u8>>,
 }
 
-fn is_closing_fence_line(line: &str, ch: char, min_len: usize) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return false;
-    }
-    let count = trimmed.chars().take_while(|&c| c == ch).count();
-    count >= min_len && trimmed[count * ch.len_utf8()..].trim().is_empty()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn localize_line_outside_code(
-    line: &str,
-    doc_dir: &Path,
-    root: Option<&Path>,
-    folder: Destination<'_>,
-    style: plinth_config::ImagePathStyle,
-    escape_url: bool,
-    fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
-    cached: &mut std::collections::HashMap<String, PathBuf>,
-    created: &mut Vec<PathBuf>,
-) -> String {
-    let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0usize;
-    let mut plain_start = 0usize;
-
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 2;
-            continue;
+impl RemotePaste {
+    fn capture(app: &App, (doc_id, start): (DocumentId, usize), fetch: Fetch) -> Option<Self> {
+        if !app.effective_image_localize_remote() {
+            return None;
         }
-        if bytes[i] == b'`' {
-            let tick_len = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            let search_from = i + tick_len;
-            if let Some(close_rel) = find_closing_ticks(&bytes[search_from..], tick_len) {
-                out.push_str(&localize_plain_images(
-                    &line[plain_start..i],
-                    doc_dir,
-                    root,
-                    folder,
-                    style,
-                    escape_url,
-                    fetch,
-                    cached,
-                    created,
-                ));
-                let code_end = search_from + close_rel + tick_len;
-                out.push_str(&line[i..code_end]);
-                i = code_end;
-                plain_start = code_end;
-                continue;
-            }
-            i += tick_len;
-            continue;
+        let doc = app.editor.active()?;
+        let end = doc.selection.from();
+        if doc.id != doc_id || end <= start || doc.highlighter.language().id != "markdown" {
+            return None;
         }
-        i += 1;
-    }
-
-    if plain_start < line.len() {
-        out.push_str(&localize_plain_images(
-            &line[plain_start..],
-            doc_dir,
-            root,
-            folder,
-            style,
-            escape_url,
-            fetch,
-            cached,
-            created,
-        ));
-    }
-
-    out
-}
-
-fn find_closing_ticks(bytes: &[u8], tick_len: usize) -> Option<usize> {
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            if run == tick_len {
-                return Some(i);
-            }
-            i += run;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn localize_plain_images(
-    text: &str,
-    doc_dir: &Path,
-    root: Option<&Path>,
-    folder: Destination<'_>,
-    style: plinth_config::ImagePathStyle,
-    escape_url: bool,
-    fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
-    cached: &mut std::collections::HashMap<String, PathBuf>,
-    created: &mut Vec<PathBuf>,
-) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    let bytes = text.as_bytes();
-
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            let next_len = text[i + 1..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&text[i..i + 1 + next_len]);
-            i += 1 + next_len;
-            continue;
-        }
-        if bytes[i..].starts_with(b"![")
-            && let Some((alt_end, paren_end)) = parse_image_link(&text[i + 1..])
-        {
-            let full_end = i + 1 + paren_end;
-            let alt = &text[i..=i + 1 + alt_end];
-            let inside = &text[i + 1 + alt_end + 2..full_end];
-            if let Some(updated_inside) = rewrite_remote_image_dest(
-                inside, doc_dir, root, folder, style, escape_url, fetch, cached, created,
-            ) {
-                out.push_str(alt);
-                out.push('(');
-                out.push_str(&updated_inside);
-                out.push(')');
-            } else {
-                out.push_str(&text[i..=full_end]);
-            }
-            i = full_end + 1;
-            continue;
-        }
-        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
-        out.push_str(&text[i..i + ch_len]);
-        i += ch_len;
-    }
-
-    out
-}
-
-fn parse_image_link(s: &str) -> Option<(usize, usize)> {
-    let bytes = s.as_bytes();
-    if bytes.first().copied() != Some(b'[') {
-        return None;
-    }
-    let mut i = 1usize;
-    let mut bracket_depth = 1usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        match bytes[i] {
-            b'[' => bracket_depth += 1,
-            b']' => {
-                bracket_depth -= 1;
-                if bracket_depth == 0 {
-                    break;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if bracket_depth != 0 || i + 1 >= bytes.len() || bytes[i + 1] != b'(' {
-        return None;
-    }
-    let alt_end = i;
-    let mut j = i + 2;
-    let mut paren_depth = 1usize;
-    while j < bytes.len() {
-        if bytes[j] == b'\\' {
-            j += 2;
-            continue;
-        }
-        match bytes[j] {
-            b'(' => paren_depth += 1,
-            b')' => {
-                paren_depth -= 1;
-                if paren_depth == 0 {
-                    return Some((alt_end, j));
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rewrite_remote_image_dest(
-    inside_paren: &str,
-    doc_dir: &Path,
-    root: Option<&Path>,
-    folder: Destination<'_>,
-    style: plinth_config::ImagePathStyle,
-    escape_url: bool,
-    fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
-    cached: &mut std::collections::HashMap<String, PathBuf>,
-    created: &mut Vec<PathBuf>,
-) -> Option<String> {
-    let lead_ws_len = inside_paren.len() - inside_paren.trim_start().len();
-    let trimmed = &inside_paren[lead_ws_len..];
-    if trimmed.is_empty() {
-        return None;
-    }
-    let lead_ws = &inside_paren[..lead_ws_len];
-
-    let (raw_url, rest_suffix) = if let Some(after_lt) = trimmed.strip_prefix('<') {
-        let end = after_lt.find('>')?;
-        (&after_lt[..end], &after_lt[end + 1..])
-    } else {
-        let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
-        (&trimmed[..end], &trimmed[end..])
-    };
-
-    let normalized_url = normalize_http_scheme(raw_url)?;
-
-    let saved = if let Some(existing) = cached.get(&normalized_url) {
-        existing.clone()
-    } else {
-        let bytes = fetch(&normalized_url).ok()?;
-        let mut filename = inferred_remote_image_name(&normalized_url, &bytes);
-        if let Some(name) = folder.name
-            && let Some((_, extension)) = filename.rsplit_once('.')
-        {
-            filename = format!("{name}.{extension}");
-        }
-        // Download first. Recheck the destination after the network wait and under its lock.
-        let _lock =
-            crate::app::workspace::note_io::acquire_workspace_write_lock(folder.owner).ok()?;
-        if folder
-            .boundary
-            .is_some_and(|base| !super::image_folder_inside(base, folder.folder))
+        let text = doc.text().substring(start, end);
+        if !text
+            .as_bytes()
+            .windows(7)
+            .any(|w| w.eq_ignore_ascii_case(b"http://"))
+            && !text
+                .as_bytes()
+                .windows(8)
+                .any(|w| w.eq_ignore_ascii_case(b"https://"))
         {
             return None;
         }
-        let path = paste::save_image(folder.folder, &filename, &bytes).ok()?;
-        cached.insert(normalized_url, path.clone());
-        created.push(path.clone());
-        path
-    };
+        let folder = app.markdown_image_folder()?;
+        Some(Self {
+            doc_id,
+            document: doc.path.clone()?,
+            root: app.active_folder().map(Path::to_owned),
+            owner: app.workspace_folder_of(&folder),
+            folder,
+            boundary: app.image_boundary().map(Path::to_owned),
+            revision: doc.revision,
+            start_byte: doc.text().rope()?.char_to_byte(start),
+            text,
+            targets: Vec::new(),
+            fetch,
+        })
+    }
 
-    let target = paste::format_link_target_escaped(Some(doc_dir), root, &saved, style, escape_url);
-    Some(format!("{lead_ws}{target}{rest_suffix}"))
+    fn download(mut self) -> Option<PasteLocalizeResult> {
+        if self.targets.is_empty() {
+            // Use the same source spans as cross-document paste. Skip definitions
+            // (possibly shared with ordinary links), code, HTML and wiki links.
+            self.targets = rewrite_targets(&self.text, RewriteScope::Document)
+                .into_iter()
+                .filter(|d| {
+                    d.syntax == DestinationSyntax::Markdown
+                        && d.kind == ReferenceKind::Image
+                        && self.text[..d.source.start].trim_end().ends_with("](")
+                })
+                .filter_map(|d| {
+                    Some(Target {
+                        url: normalize_http_scheme(&d.target)?,
+                        source: d.source,
+                    })
+                })
+                .collect();
+        }
+        let bytes = (self.fetch)(&self.targets.first()?.url).ok();
+        Some(PasteLocalizeResult { paste: self, bytes })
+    }
+
+    /// Move the original span through unrelated edits. An overlapping edit,
+    /// reload or a gap in the log invalidates the result, even after undo.
+    fn revalidate(&mut self, app: &App) -> Option<()> {
+        let doc = app.editor.active()?;
+        if doc.id != self.doc_id
+            || doc.path.as_ref() != Some(&self.document)
+            || !doc.edits_text()
+            || doc.edit_blocked(&Command::Paste(String::new())).is_some()
+            || !app.effective_image_localize_remote()
+            || app.active_folder() != self.root.as_deref()
+            || app.markdown_image_folder().as_ref() != Some(&self.folder)
+            || app.workspace_folder_of(&self.folder) != self.owner
+            || app.image_boundary() != self.boundary.as_deref()
+        {
+            return None;
+        }
+        if doc.revision != self.revision {
+            for (at, removed, added) in doc.byte_changes_since(self.revision)? {
+                if at + removed <= self.start_byte {
+                    self.start_byte = self.start_byte - removed + added;
+                } else if at < self.start_byte + self.text.len() {
+                    return None;
+                }
+            }
+        }
+        let rope = doc.text().rope()?;
+        (rope.get_byte_slice(self.start_byte..self.start_byte + self.text.len())?
+            == self.text.as_str())
+        .then_some(())
+    }
+
+    /// Replace only the URL tokens. Keep titles, unrelated cursors, and the
+    /// byte offsets of later downloads in this same paste intact.
+    fn replace(&mut self, doc: &mut Document, url: &str, link: &str) {
+        let mut changes = Vec::new();
+        let mut updated = String::with_capacity(self.text.len());
+        let mut cursor = 0;
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        self.targets.retain_mut(|target| {
+            let span = &mut target.source;
+            updated.push_str(&self.text[cursor..span.start]);
+            cursor = span.end;
+            let raw = &self.text[span.clone()];
+            if target.url != url {
+                let start = updated.len();
+                updated.push_str(raw);
+                *span = start..updated.len();
+                return true;
+            }
+            updated.push_str(link);
+            changes.push(Change {
+                start: rope.byte_to_char(self.start_byte + span.start),
+                removed: raw.to_owned(),
+                inserted: link.to_owned(),
+            });
+            false
+        });
+        updated.push_str(&self.text[cursor..]);
+        self.text = updated;
+        changes.reverse();
+        let after = shift_selection(doc.selection, &changes);
+        let mut tx = Transaction::new(changes, doc.selection, after, EditKind::Other);
+        tx.extra_before = doc.extra_selections().to_vec();
+        tx.extra_after = tx
+            .extra_before
+            .iter()
+            .map(|&s| shift_selection(s, &tx.changes))
+            .collect();
+        doc.apply(tx);
+    }
+}
+
+impl App {
+    #[cfg(not(test))]
+    pub(super) fn maybe_schedule_remote_image_localization(
+        &mut self,
+        before: Option<(DocumentId, usize)>,
+    ) {
+        let Some(job) = before
+            .and_then(|pos| RemotePaste::capture(self, pos, crate::app::import::curl_fetch_image))
+        else {
+            return;
+        };
+        if !self.image_folder_allowed(&job.folder) {
+            self.notify(
+                NoticeKind::Warning,
+                t!("editor-image-folder-unsafe").to_owned(),
+            );
+            return;
+        }
+        self.queue_remote_image(job);
+    }
+
+    fn queue_remote_image(&mut self, job: RemotePaste) {
+        let (tx, rx) = mpsc::channel();
+        self.tasks.paste_localize_rxs.push(rx);
+        self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
+            if let Some(result) = job.download() {
+                let _ = tx.send(result);
+            }
+        });
+    }
+
+    pub(in crate::app) fn poll_paste_localized(&mut self) {
+        let mut finished = Vec::new();
+        self.tasks
+            .paste_localize_rxs
+            .retain(|rx| match rx.try_recv() {
+                Ok(result) => {
+                    finished.push(result);
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            });
+        for result in finished {
+            if let Some(next) = self.apply_remote_image(result) {
+                self.queue_remote_image(next);
+            }
+        }
+    }
+
+    fn apply_remote_image(&mut self, result: PasteLocalizeResult) -> Option<RemotePaste> {
+        let PasteLocalizeResult { mut paste, bytes } = result;
+        paste.revalidate(self)?;
+        let url = paste.targets.first()?.url.clone();
+        if let Some(bytes) = bytes {
+            let dir = paste.document.parent()?;
+            let mut filename = inferred_remote_image_name(&url, &bytes);
+            if let Some(template) = self.effective_image_name().filter(|n| !n.trim().is_empty())
+                && let Some((_, extension)) = filename.rsplit_once('.')
+            {
+                let name = paste::image_name(&paste.document, Some(template), local_stamp);
+                filename = format!("{}.{extension}", name.strip_suffix(".png").unwrap_or(&name));
+            }
+            let lock = match self.lock_image_folder(&paste.folder) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    self.notify(NoticeKind::Warning, error);
+                    return None;
+                }
+            };
+            let options = self.image_link_options();
+            let doc = self.editor.active_mut()?;
+            let saved = match paste::save_image(&paste.folder, &filename, &bytes) {
+                Ok(path) => path,
+                Err(error) => {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("editor-paste-image-save-failed", error = error.to_string()),
+                    );
+                    return None;
+                }
+            };
+            let link = paste::format_link_target_escaped(
+                Some(dir),
+                paste.root.as_deref(),
+                &saved,
+                options.style,
+                options.escape_url,
+            );
+            let mut created = vec![saved];
+            created.extend((paste.folder != dir).then(|| paste.folder.clone()));
+            paste.replace(doc, &url, &link);
+            drop(lock);
+            self.files_created(created);
+            self.request_redraw();
+        } else {
+            paste.targets.retain(|target| target.url != url);
+        }
+        paste.revision = self.editor.active()?.revision;
+        (!paste.targets.is_empty()).then_some(paste)
+    }
 }
 
 const MAX_REMOTE_IMAGE_STEM_BYTES: usize = 64;
@@ -446,178 +381,4 @@ fn sniff_image_ext(bytes: &[u8]) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn downloaded_images_follow_explicit_names_preserve_extensions_and_never_overwrite() {
-        let root =
-            std::env::temp_dir().join(format!("plinth-localize-named-{}", std::process::id()));
-        let docs = root.join("notes");
-        let folder = root.join("attachments/images");
-        std::fs::create_dir_all(&docs).unwrap();
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("shot.jpg"), b"keep").unwrap();
-        let (text, created) = localize_remote_markdown_with_options(
-            "![alt](https://example.com/source.jpg) ![](https://example.com/b.png)",
-            &docs,
-            Some(&root),
-            Destination {
-                folder: &folder,
-                owner: Some(&root),
-                boundary: Some(&root),
-                name: Some("shot"),
-            },
-            plinth_config::ImagePathStyle::Relative,
-            false,
-            &|_| Ok(b"data".to_vec()),
-        );
-        assert_eq!(
-            text,
-            "![alt](../attachments/images/shot-1.jpg) ![](../attachments/images/shot.png)"
-        );
-        assert_eq!(
-            created,
-            [folder.join("shot-1.jpg"), folder.join("shot.png")]
-        );
-        assert_eq!(std::fs::read(folder.join("shot.jpg")).unwrap(), b"keep");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn localize_remote_markdown_downloads_dedups_and_respects_path_style_and_code() {
-        let dir =
-            std::env::temp_dir().join(format!("plinth-localize-remote-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let root = dir.join("ws");
-        let docs = root.join("notes");
-        let assets = docs.join("assets");
-        std::fs::create_dir_all(&docs).unwrap();
-
-        let calls = std::cell::Cell::new(0usize);
-        let fetcher = |url: &str| -> Result<Vec<u8>, String> {
-            calls.set(calls.get() + 1);
-            if url.contains("missing") {
-                return Err("404".to_owned());
-            }
-            if url.contains("photo") {
-                return Ok(vec![0xff, 0xd8, 0xff, 0xe0]);
-            }
-            Ok(b"\x89PNG\r\n\x1a\npng-data".to_vec())
-        };
-
-        let input = concat!(
-            "![图一](https://cdn.example.com/images/hero.png \"封面\")\n",
-            "![图二](https://cdn.example.com/images/hero.png)\n",
-            "![写真](https://cdn.example.com/photo?size=2x)\n",
-            "![失效](https://cdn.example.com/missing.png)\n",
-            "`![行内](https://cdn.example.com/ignored.png)`\n",
-            "```markdown\n![代码](https://cdn.example.com/ignored.png)\n```\n",
-        );
-
-        let (rewritten, created) = localize_remote_markdown_with_options(
-            input,
-            &docs,
-            Some(&root),
-            Destination {
-                folder: &assets,
-                owner: Some(&root),
-                boundary: Some(&root),
-                name: None,
-            },
-            plinth_config::ImagePathStyle::DotSlash,
-            false,
-            &fetcher,
-        );
-
-        // missing 失败，hero 只请求一次，photo 探测为 jpg：共 2 个创建文件、3 次拉取
-        assert_eq!(calls.get(), 3);
-        assert_eq!(created.len(), 2);
-        assert!(
-            rewritten.contains("![图一](./assets/hero.png \"封面\")"),
-            "{rewritten}"
-        );
-        assert!(
-            rewritten.contains("![图二](./assets/hero.png)"),
-            "{rewritten}"
-        );
-        assert!(
-            rewritten.contains("![写真](./assets/photo.jpg)"),
-            "{rewritten}"
-        );
-        assert!(
-            rewritten.contains("![失效](https://cdn.example.com/missing.png)"),
-            "{rewritten}"
-        );
-        assert!(rewritten.contains("`![行内](https://cdn.example.com/ignored.png)`"));
-        assert!(
-            rewritten.contains("```markdown\n![代码](https://cdn.example.com/ignored.png)\n```")
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn localize_remote_markdown_matches_uppercase_scheme_and_truncates_long_names() {
-        let dir = std::env::temp_dir().join(format!(
-            "plinth-localize-remote-long-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let root = dir.join("ws");
-        let docs = root.join("notes");
-        let assets = docs.join("assets");
-        std::fs::create_dir_all(&docs).unwrap();
-
-        let long_a = format!("HTTPS://cdn.example.com/images/{}a.png", "x".repeat(260));
-        let long_a_lower = format!("https://cdn.example.com/images/{}a.png", "x".repeat(260));
-        let long_b = format!("HTTP://cdn.example.com/images/{}b.png", "x".repeat(260));
-        let cjk_long = format!("https://cdn.example.com/{}.png", "封面图".repeat(40));
-        let input =
-            format!("![A]({long_a})\n![A2]({long_a_lower})\n![B]({long_b})\n![C]({cjk_long})\n");
-
-        let calls = std::cell::Cell::new(0usize);
-        let fetcher = |url: &str| -> Result<Vec<u8>, String> {
-            assert!(
-                url.starts_with("http://") || url.starts_with("https://"),
-                "scheme should be normalized to lowercase: {url}"
-            );
-            calls.set(calls.get() + 1);
-            Ok(b"\x89PNG\r\n\x1a\npng-data".to_vec())
-        };
-        let (rewritten, created) = localize_remote_markdown_with_options(
-            &input,
-            &docs,
-            Some(&root),
-            Destination {
-                folder: &assets,
-                owner: Some(&root),
-                boundary: Some(&root),
-                name: None,
-            },
-            plinth_config::ImagePathStyle::Relative,
-            false,
-            &fetcher,
-        );
-
-        assert_eq!(
-            calls.get(),
-            3,
-            "HTTPS and https variants should deduplicate"
-        );
-        assert_eq!(created.len(), 3, "rewritten={rewritten}");
-        for path in &created {
-            let name = path.file_name().unwrap().to_str().unwrap();
-            assert!(
-                name.len() <= MAX_REMOTE_IMAGE_STEM_BYTES + 16,
-                "filename too long ({}): {name}",
-                name.len()
-            );
-            assert!(name.ends_with(".png"), "unexpected ext: {name}");
-        }
-        assert_ne!(created[0], created[1]);
-        assert!(!rewritten.contains("HTTPS://") && !rewritten.contains("HTTP://"));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

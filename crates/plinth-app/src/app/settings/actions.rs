@@ -133,6 +133,9 @@ impl App {
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单，或执行按钮/复制/二级页面入口动作。
     pub(in crate::app) fn settings_open_menu(&mut self, setting: Setting) {
+        if self.workspace_controls_attachment(setting) {
+            return;
+        }
         match setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => {

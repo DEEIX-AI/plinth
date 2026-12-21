@@ -376,7 +376,7 @@ pub enum UserEvent {
     BaseCoverDecoded,
     /// Markdown 英文拼写候选扫描已在后台完成。
     SpellScanned,
-    /// 粘贴内容中的网络图片已在后台完成本地化。
+    /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
     #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
     PasteImagesLocalized,
     /// 后台已保存一个大文件。

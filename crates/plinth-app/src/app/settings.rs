@@ -396,6 +396,11 @@ impl App {
             {
                 None
             }
+            SettingsPart::Switch(s) | SettingsPart::Segment(s, _) | SettingsPart::Action(s)
+                if self.workspace_controls_attachment(s) =>
+            {
+                None
+            }
             SettingsPart::Switch(Setting::ImageWorkspaceOverride)
                 if self.workspace_config_root().is_none() =>
             {

@@ -561,6 +561,25 @@ fn writing_preview_image_storage_uses_sample_paths_and_the_effective_link_option
         unreachable!()
     };
     assert_eq!(output, r#"<img src="./bay%201%232.png" alt="">"#);
+    app.panels.project_markdown.escape_image_url = Some(false);
+    app.panels.project_markdown.localize_remote_images = Some(false);
+    for (setting, expected) in [
+        (
+            Setting::ImageEscapeUrl,
+            r#"<img src="./bay 1%232.png" alt="">"#,
+        ),
+        (
+            Setting::ImageLocalizeRemote,
+            "![bay](https://a.test/bay.png)",
+        ),
+    ] {
+        app.cursor_left();
+        show(&mut app, setting);
+        let scene = &app.settings.preview.as_ref().unwrap().scene;
+        assert!(
+            matches!(scene, Scene::Files(FileSample::Attachment { output, .. }) if output == expected)
+        );
+    }
 }
 
 #[test]

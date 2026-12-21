@@ -1154,7 +1154,7 @@ impl App {
                 }),
             MenuCommand::MarkdownDropFileAction(i) => {
                 plinth_config::DropFileAction::ALL.get(i)
-                    == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
+                    == Some(&self.effective_drop_file_action())
             }
             MenuCommand::FileIconTheme(i) => self.file_icon_choice() == i,
             MenuCommand::FileTreeSortOrder(i) => {

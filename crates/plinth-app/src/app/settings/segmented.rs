@@ -134,11 +134,11 @@ impl App {
             Setting::ImageAlt => usize::from(self.config.markdown_image_empty_alt == Some(true)),
             Setting::ImageInsertAction => plinth_config::ImageInsertAction::ALL
                 .iter()
-                .position(|&a| a == self.image_insert_action())
+                .position(|&a| a == self.effective_image_insert_action())
                 .unwrap_or(0),
             Setting::ImageRelativePath => plinth_config::ImagePathStyle::ALL
                 .iter()
-                .position(|&s| s == self.image_path_style())
+                .position(|&s| s == self.effective_image_path_style())
                 .unwrap_or(0),
             Setting::ExportPdfPageSize => {
                 match self.config.export_pdf_page_size.unwrap_or_default() {
@@ -211,6 +211,9 @@ impl App {
 
     /// 切换分段控件 `setting` 到第 `index` 段，并播放滑块过渡动画。
     pub(in crate::app) fn set_segmented_choice(&mut self, setting: Setting, index: usize) {
+        if self.workspace_controls_attachment(setting) {
+            return;
+        }
         let prev = self.segmented_index(setting);
         if setting == Setting::Theme {
             if let Some(&(choice, _)) = THEME_CHOICES.get(index) {

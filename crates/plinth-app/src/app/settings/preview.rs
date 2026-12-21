@@ -590,6 +590,8 @@ impl App {
             location: self.image_location(),
             links: self.image_link_options(),
             action: self.effective_image_insert_action(),
+            drop_action: self.effective_drop_file_action(),
+            workspace_controlled: self.workspace_controls_attachment(setting),
         };
         let mut preview = WritingPreview::new(setting, &self.config, images, Instant::now());
         preview.transition = self.clock(PANEL_IN).map(|c| (true, c));

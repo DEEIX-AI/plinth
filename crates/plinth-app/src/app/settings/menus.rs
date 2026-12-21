@@ -204,9 +204,9 @@ impl App {
                 }
                 t!("settings-default-file-location-none")
             }
-            Setting::MarkdownDropFileAction => crate::layout::drop_file_action_label(
-                self.config.markdown_drop_file_action.unwrap_or_default(),
-            ),
+            Setting::MarkdownDropFileAction => {
+                crate::layout::drop_file_action_label(self.effective_drop_file_action())
+            }
             Setting::ExportPreset => {
                 let idx = self
                     .export_presets

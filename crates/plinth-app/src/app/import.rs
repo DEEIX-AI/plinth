@@ -115,7 +115,7 @@ impl App {
         let owner = self.workspace_folder_of(&dest);
         let localize_images = self.config.import_localize_images.unwrap_or(true);
         let open_after = self.config.import_open_after.unwrap_or(true);
-        let assets_dir = resolve_import_assets_dir(self.effective_image_folder_setting());
+        let assets_dir = resolve_import_assets_dir(self.image_destination());
 
         let run = move || {
             let _lock = match crate::app::workspace::note_io::acquire_workspace_write_lock(
@@ -199,12 +199,15 @@ impl App {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_import_assets_dir(configured: Option<&str>) -> String {
-    let Some(raw) = configured else {
-        return "assets".to_owned();
-    };
-    let (location, raw) = plinth_editor::paste::ImageLocation::parse(None, Some(raw));
-    if location == plinth_editor::paste::ImageLocation::Custom {
+fn resolve_import_assets_dir(
+    (location, raw): (plinth_editor::paste::ImageLocation, &str),
+) -> String {
+    // Imports own a new directory. Only reuse a relative subfolder inside it.
+    use plinth_editor::paste::ImageLocation;
+    if !matches!(
+        location,
+        ImageLocation::DocumentFolder | ImageLocation::WorkspaceFolder
+    ) {
         return "assets".to_owned();
     }
     let trimmed = raw
@@ -219,6 +222,23 @@ fn resolve_import_assets_dir(configured: Option<&str>) -> String {
         "assets".to_owned()
     } else {
         trimmed.replace('\\', "/")
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn imports_reuse_only_safe_subfolders_from_the_effective_destination() {
+    use plinth_editor::paste::ImageLocation;
+    for (project, expected) in [
+        (None, "pics"),
+        (Some("./local"), "local"),
+        (Some("${workspace}/images"), "images"),
+        (Some("${workspace}"), "assets"),
+        (Some("../shared"), "assets"),
+        (Some("docs/${filename}"), "assets"),
+    ] {
+        let effective = ImageLocation::parse(project, Some("pics"));
+        assert_eq!(resolve_import_assets_dir(effective), expected);
     }
 }
 

@@ -249,7 +249,12 @@ impl App {
             AlertButton::new(t!("workspace-drop-file-open")),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        let asked = Some((t!("workspace-tree-dont-ask"), false));
+        let asked = self
+            .panels
+            .project_markdown
+            .drop_file_action
+            .is_none()
+            .then(|| (t!("workspace-tree-dont-ask"), false));
         let target = path.to_path_buf();
         self.show_alert(&message, detail, buttons, asked, move |index, never| {
             (index < 2).then(|| UserEvent::DropFileChoice(target.clone(), index == 0, never))
@@ -263,7 +268,7 @@ impl App {
         insert_link: bool,
         remember: bool,
     ) {
-        if remember {
+        if remember && self.panels.project_markdown.drop_file_action.is_none() {
             self.config.markdown_drop_file_action = Some(if insert_link {
                 plinth_config::DropFileAction::InsertLink
             } else {

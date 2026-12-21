@@ -58,6 +58,8 @@ pub(super) struct ImageDemo {
     pub location: ImageLocation,
     pub links: ImageLinkOptions,
     pub action: ImageInsertAction,
+    pub drop_action: DropFileAction,
+    pub workspace_controlled: bool,
 }
 
 #[cfg(test)]
@@ -67,6 +69,8 @@ impl Default for ImageDemo {
             location: ImageLocation::Document,
             links: ImageLinkOptions::default(),
             action: ImageInsertAction::default(),
+            drop_action: DropFileAction::default(),
+            workspace_controlled: false,
         }
     }
 }
@@ -146,6 +150,8 @@ impl FileSample {
             location,
             links,
             action,
+            drop_action,
+            workspace_controlled,
         } = images;
         let doc = Path::new(ImageSource::NOTE);
         let link =
@@ -170,6 +176,14 @@ impl FileSample {
             }
             Setting::ImageAskName => Self::NamePrompt {
                 link: link(&doc.with_file_name("bay.png"), links),
+            },
+            // A disabled workspace control cannot offer the usual opt-in demo.
+            Setting::ImageLocalizeRemote if workspace_controlled => Self::Attachment {
+                context: "Trip.md",
+                input: ImageSource::Remote.path(),
+                output: format!("![bay]({})", ImageSource::Remote.path()),
+                folder: None,
+                setting,
             },
             Setting::ImageInsertAction | Setting::ImageLocalizeRemote => {
                 let source = if setting == Setting::ImageLocalizeRemote {
@@ -217,7 +231,7 @@ impl FileSample {
                 }
             }
             Setting::MarkdownDropFileAction => Self::Drop {
-                action: config.markdown_drop_file_action.unwrap_or_default(),
+                action: drop_action,
                 link: paste::markdown_links(None, None, &["list.md".into()]).text,
             },
             _ => {
@@ -239,7 +253,7 @@ impl FileSample {
                         let output = link(
                             &Path::new(ImageSource::NOTE).with_file_name(file),
                             ImageLinkOptions {
-                                escape_url: true,
+                                escape_url: !workspace_controlled || links.escape_url,
                                 ..links
                             },
                         );

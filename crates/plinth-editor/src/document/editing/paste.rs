@@ -462,6 +462,48 @@ fn inside(path: &Path, dir: &Path) -> bool {
     }
 }
 
+/// Shared copy decision for file drops, file paste and links copied across notes.
+#[derive(Clone, Copy)]
+pub struct ImageCopyPolicy<'a> {
+    /// Workspace root or, for a standalone note, the note's directory.
+    pub home: &'a Path,
+    /// Resolved attachment directory.
+    pub into: &'a Path,
+    /// Effective preference after workspace overrides.
+    pub action: plinth_config::ImageInsertAction,
+}
+
+impl ImageCopyPolicy<'_> {
+    /// An existing target can always be referenced in place.
+    pub fn needs_copy(self, source: &Path) -> bool {
+        use plinth_config::ImageInsertAction::*;
+        match self.action {
+            KeepPath => false,
+            CopyExternal if inside(source, self.home) => false,
+            CopyExternal | CopyAlways => !inside(source, self.into),
+        }
+    }
+
+    /// Resolve a mixed file list using this policy after acquiring any required write lock.
+    ///
+    /// # Errors
+    /// A failed copy returns the source, the cause and any files already processed.
+    pub fn bring_files(self, files: &[PathBuf]) -> Result<Vec<PathBuf>, CopyError> {
+        each_until_error(files, |file| {
+            if is_markdown_image(file) && self.needs_copy(file) {
+                self.copy(file)
+            } else {
+                Ok(file.to_path_buf())
+            }
+        })
+    }
+
+    fn copy(self, source: &Path) -> io::Result<PathBuf> {
+        plinth_backend::fs::create_dir_all(self.into)?;
+        copy_one(source, self.into, Naming::Numbered, &Copying::default())
+    }
+}
+
 /// 准备粘贴到 Markdown 文档中的文件，返回要写进链接的路径，顺序与 `files` 相同。
 ///
 /// 位于项目目录 `root`（没有项目时为文档所在的目录 `doc_dir`）之外的图片先复制到图片目录
@@ -501,25 +543,12 @@ pub fn bring_images_with_policy(
     files: &[PathBuf],
     action: plinth_config::ImageInsertAction,
 ) -> Result<Vec<PathBuf>, CopyError> {
-    if action == plinth_config::ImageInsertAction::KeepPath {
-        return Ok(files.to_vec());
-    }
-    let home = root.unwrap_or(doc_dir);
-    each_until_error(files, |file| {
-        if !is_markdown_image(file) {
-            return Ok(file.to_path_buf());
-        }
-        let already_in_place = match action {
-            plinth_config::ImageInsertAction::CopyExternal => inside(file, home),
-            plinth_config::ImageInsertAction::CopyAlways => inside(file, into),
-            plinth_config::ImageInsertAction::KeepPath => true,
-        };
-        if already_in_place {
-            return Ok(file.to_path_buf());
-        }
-        plinth_backend::fs::create_dir_all(into)?;
-        copy_one(file, into, Naming::Numbered, &Copying::default())
-    })
+    let policy = ImageCopyPolicy {
+        home: root.unwrap_or(doc_dir),
+        into,
+        action,
+    };
+    policy.bring_files(files)
 }
 
 /// 粘贴到 Markdown 文档中的一段文本。
@@ -664,7 +693,8 @@ fn formatted_links<'a>(
             let src = if escape_url {
                 percent_encode_link_path(&raw)
             } else {
-                raw
+                // HTML quoting does not protect fragments, queries or literal percent escapes.
+                plinth_core::percent::encode_path_delimiters(&raw)
             };
             let attr = |s: &str| plinth_preview::export::escape_html_text(s).replace('"', "&quot;");
             text.push_str(&format!(r#"<img src="{}" alt=""#, attr(&src)));

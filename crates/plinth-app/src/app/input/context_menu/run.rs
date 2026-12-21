@@ -364,7 +364,8 @@ impl App {
                 _ => {}
             },
             MenuTarget::MarkdownDropFileAction => {
-                if let MenuCommand::MarkdownDropFileAction(i) = command
+                if self.panels.project_markdown.drop_file_action.is_none()
+                    && let MenuCommand::MarkdownDropFileAction(i) = command
                     && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
                 {
                     self.config.markdown_drop_file_action = Some(choice);
