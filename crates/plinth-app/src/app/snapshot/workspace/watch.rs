@@ -557,6 +557,12 @@ fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reloa
 
     // Verify stale DiskBack::Taken after a newer revision does not flash "kept-both" or clear conflict.
     let mut doc_id = app.editor.active().unwrap().id;
+    let saved = app
+        .editor
+        .document(doc_id)
+        .unwrap()
+        .create_copy(&dir.join("stale.conflict.txt"))
+        .unwrap();
     let take = app
         .editor
         .document(doc_id)
@@ -569,7 +575,15 @@ fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reloa
     app.apply_changes(changes(&dir, &["utf16.txt"]));
     doc_id = app.editor.active().unwrap().id;
     app.status.message = None;
-    app.finish_take_disk_version(doc_id, take.read(), Some("stale.conflict.txt".into()));
+    app.finish_take_disk_version(doc_id, take.read(), Some(saved));
+    assert!(
+        app.notice
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("stale.conflict.txt")
+    );
+    assert!(app.notice.action.is_some());
     assert!(app.editor.active().unwrap().in_conflict());
     assert!(
         app.status.message.is_none(),

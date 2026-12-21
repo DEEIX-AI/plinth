@@ -51,8 +51,9 @@ pub use plinth_search::LARGE_FILE;
 pub use document::bookmarks::{self, BookmarkMap, Bookmarks};
 pub use document::content::Content;
 pub use document::disk::{
-    AutoMergeOutcome, DiskProbe, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead,
+    AutoMergeOutcome, DiskCheck, DiskProbe, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead,
     EncodingReread, FileRevision, HandedSave, Opened, Reread, SaveConfirmation, SaveJob, Saved,
+    SavedCopy,
 };
 pub use document::editing::command::{AutoPairOptions, Command};
 pub use document::editing::cursors::MAX_CURSORS;

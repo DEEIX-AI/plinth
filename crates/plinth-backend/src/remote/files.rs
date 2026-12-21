@@ -9,10 +9,19 @@ use super::*;
 const METADATA_BATCH: usize = 4096;
 
 impl Connection {
-    /// 取若干远端路径的文件信息（跟随符号链接），结果与 `paths` 的顺序对应。
+    /// 取若干远端路径的文件信息，结果与 `paths` 的顺序对应。
     ///
     /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
-    pub(crate) fn metadata_many(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Metadata>>> {
+    pub(crate) fn metadata_many(
+        &self,
+        paths: &[&[u8]],
+        follow: bool,
+    ) -> io::Result<Vec<io::Result<Metadata>>> {
+        let request = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
         let decode = |reply: Vec<u8>| {
             let mut reply = Reader::new(&reply);
             let metadata = wire::read_metadata(&mut reply)?;
@@ -22,7 +31,7 @@ impl Connection {
         let mut found = Vec::with_capacity(paths.len());
         for paths in paths.chunks(METADATA_BATCH) {
             let requests: Vec<(u8, Vec<u8>)> = (paths.iter())
-                .map(|path| (kind::METADATA, Writer::default().bytes(path).finish()))
+                .map(|path| (request, Writer::default().bytes(path).finish()))
                 .collect();
             let replies = self.batch(&requests)?;
             found.extend(replies.into_iter().map(|reply| reply.and_then(decode)));
@@ -262,7 +271,14 @@ impl Connection {
             pending: Vec::new(),
         };
         let written = write(&mut upload).and_then(|()| upload.flush());
-        let end = Writer::default().flag(written.is_ok()).finish();
+        // 普通保存保持原载荷。旧服务端会拒绝带额外字段的结束帧，不能降级成覆盖。
+        let end = Writer::default().flag(written.is_ok());
+        let end = if options.create_new {
+            end.flag(true)
+        } else {
+            end
+        }
+        .finish();
         self.link.write(kind::SAVE_END, id, &end)?;
         let reply = match replies.recv() {
             Ok(frame) => finish(frame),

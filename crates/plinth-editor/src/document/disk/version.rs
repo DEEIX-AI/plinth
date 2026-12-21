@@ -112,6 +112,20 @@ impl DiskVersion {
     pub(super) fn same_file(self, metadata: &Metadata) -> bool {
         self.identity == metadata.unix.map(|unix| (unix.dev, unix.ino))
     }
+
+    /// 复核实际文件，既不跟随同名链接，也不以时间戳代替内容。
+    pub(super) fn verify(self, path: &Path, len: u64) -> io::Result<()> {
+        let info = plinth_backend::fs::symlink_metadata(path)?;
+        regular_file(&info)?;
+        if info.len != len
+            || !self.same_file(&info)
+            || FileRevision::read(path, len)? != self.revision
+            || plinth_backend::fs::symlink_metadata(path)? != info
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
 }
 
 /// 弹窗显示时的文档、路径、本地稿及待确认的外部版本。应答只能用于同一份差异。
@@ -314,9 +328,14 @@ impl Document {
     }
 
     pub(super) fn matches_saved_bytes(&self, path: &Path) -> bool {
-        self.disk_version.is_some_and(|version| {
-            FileRevision::read(path, self.disk_len).is_ok_and(|found| found == version.revision)
-        })
+        matches!(self.saved_bytes_differ(path), Ok(false))
+    }
+
+    pub(super) fn saved_bytes_differ(&self, path: &Path) -> io::Result<bool> {
+        let Some(version) = self.disk_version else {
+            return Ok(true);
+        };
+        Ok(FileRevision::read(path, self.disk_len)? != version.revision)
     }
 
     pub(super) fn check_failed_save(&mut self, path: &Path) {
@@ -324,7 +343,9 @@ impl Document {
             return;
         }
         match SaveDestination::metadata(path) {
-            Ok(Some(found)) if self.disk_differs(&found) || !self.matches_saved_bytes(path) => {
+            Ok(Some(found))
+                if self.disk_differs(&found) || self.saved_bytes_differ(path).unwrap_or(false) =>
+            {
                 self.mark_conflict(&found);
             }
             Ok(None) => self.disk_deleted = true,
@@ -357,6 +378,10 @@ impl Document {
             (SaveTarget::Other, Some(_)) => Some(FileRevision::read(path, OPEN_LIMIT)?),
             _ => return Err(changed()),
         };
-        Ok(SaveDestination { metadata, revision })
+        Ok(SaveDestination {
+            create_new: false,
+            metadata,
+            revision,
+        })
     }
 }

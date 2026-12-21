@@ -5,8 +5,8 @@
 //! （算一次修改，`⌘Z` 可撤回）或「保留当前修改」；自动保存跳过冲突的文档，`⌘S` 保存时先确认。
 
 use crate::app::workspace::watch::DiskBack;
-use plinth_editor::DiskTaken;
 use plinth_editor::diff_view::{DiffSide, DiffView};
+use plinth_editor::{DiskTaken, SavedCopy};
 use plinth_i18n::t;
 
 use super::*;
@@ -190,18 +190,67 @@ impl App {
         let Some(path) = doc.path.clone() else {
             return;
         };
-        let copy_path = conflict_copy_path(&path, crate::system::local_time());
-        if let Err(error) = doc.write_copy(&copy_path) {
-            let error = error.to_string();
-            self.notify(
-                NoticeKind::Error,
-                t!("editor-disk-conflict-keep-both-failed", error = error),
-            );
+        let owner = self.workspace_folder_of(&path);
+        let lock = match crate::app::workspace::note_io::acquire_path_write_lock(
+            owner.as_deref(),
+            &path,
+        ) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.notify(NoticeKind::Warning, error);
+                return;
+            }
+        };
+        // 标签打开时已解析到实际路径。目录改指后不能使用原工作区的锁往新目录写入。
+        if plinth_editor::canonical_path(&path) != path {
+            self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
             return;
         }
-        let copy_name = plinth_editor::display_name(&copy_path).into_owned();
-        self.files_created(vec![copy_path]);
-        self.take_disk_version_with(id, Some(copy_name));
+        let copy = match create_conflict_copy(doc, &path, crate::system::local_time()) {
+            Ok(copy) => copy,
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!(
+                        "editor-disk-conflict-keep-both-failed",
+                        error = error.to_string()
+                    ),
+                );
+                return;
+            }
+        };
+        if !self.verify_conflict_copy(&copy) {
+            return;
+        }
+        drop(lock);
+        self.files_created(vec![copy.path().to_owned()]);
+        self.take_disk_version_with(id, Some(copy));
+    }
+
+    pub(in crate::app) fn verify_conflict_copy(&mut self, copy: &SavedCopy) -> bool {
+        if let Err(error) = copy.verify() {
+            self.notify(
+                NoticeKind::Error,
+                t!(
+                    "editor-disk-copy-invalid",
+                    path = copy.path().display().to_string(),
+                    error = error.to_string()
+                ),
+            );
+            return false;
+        }
+        true
+    }
+
+    pub(in crate::app) fn show_pending_copy(&mut self, copy: SavedCopy) {
+        self.notify_with(
+            NoticeKind::Warning,
+            t!(
+                "editor-disk-copy-pending",
+                path = copy.path().display().to_string()
+            ),
+            NoticeAction::OpenCopy(copy),
+        );
     }
 
     /// 打开（或刷新）一个并排差异的标签：左边是磁盘上的版本，右边是未保存的内容。
@@ -303,7 +352,7 @@ impl App {
         self.take_disk_version_with(id, None);
     }
 
-    fn take_disk_version_with(&mut self, id: DocumentId, kept_copy: Option<String>) {
+    fn take_disk_version_with(&mut self, id: DocumentId, kept_copy: Option<SavedCopy>) {
         let Some(take) = self
             .editor
             .document(id)
@@ -323,20 +372,36 @@ impl App {
         &mut self,
         id: DocumentId,
         read: DiskTaken,
-        kept_copy: Option<String>,
+        kept_copy: Option<SavedCopy>,
     ) {
+        if let Some(copy) = &kept_copy
+            && !self.verify_conflict_copy(copy)
+        {
+            return;
+        }
         let Some(doc) = self.editor.document_mut(id) else {
+            if let Some(copy) = kept_copy {
+                self.show_pending_copy(copy);
+            }
             return;
         };
         let name = doc.name().into_owned();
         match doc.finish_take_disk_version(read) {
-            Ok(None) => {}
+            Ok(None) => {
+                if let Some(copy) = kept_copy {
+                    self.show_pending_copy(copy);
+                }
+            }
             Ok(Some(undoable)) => {
-                if let Some(copy_name) = kept_copy {
-                    self.flash(t!(
-                        "editor-disk-conflict-kept-both",
-                        name = copy_name.as_str()
-                    ));
+                if let Some(copy) = kept_copy {
+                    self.notify_with(
+                        NoticeKind::Done,
+                        t!(
+                            "editor-disk-conflict-kept-both",
+                            name = copy.path().display().to_string()
+                        ),
+                        NoticeAction::OpenCopy(copy),
+                    );
                 } else {
                     let undo = crate::keymap::shortcut(crate::keymap::Action::Undo);
                     self.flash(match undo {
@@ -362,6 +427,18 @@ impl App {
             }
             Err(e) => {
                 let error = e.to_string();
+                if let Some(copy) = kept_copy {
+                    self.notify_with(
+                        NoticeKind::Warning,
+                        t!(
+                            "editor-disk-copy-reload-failed",
+                            path = copy.path().display().to_string(),
+                            error = error
+                        ),
+                        NoticeAction::OpenCopy(copy),
+                    );
+                    return;
+                }
                 self.notify(
                     NoticeKind::Error,
                     t!("editor-read-file-failed", name = name, error = error),
@@ -436,8 +513,12 @@ impl App {
     }
 }
 
-/// 生成同目录下的非破坏性冲突副本路径：`<stem>.conflict-YYYYMMDD-HHMMSS.<ext>`；重名时追加序号。
-fn conflict_copy_path(path: &Path, (y, mo, d, h, m, s): (i32, i32, i32, i32, i32, i32)) -> PathBuf {
+/// 仅在排他创建返回 `AlreadyExists` 时换名。
+fn create_conflict_copy(
+    doc: &plinth_editor::Document,
+    path: &Path,
+    (y, mo, d, h, m, s): (i32, i32, i32, i32, i32, i32),
+) -> std::io::Result<SavedCopy> {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let stem = path
         .file_stem()
@@ -449,8 +530,7 @@ fn conflict_copy_path(path: &Path, (y, mo, d, h, m, s): (i32, i32, i32, i32, i32
         .and_then(|e| e.to_str())
         .filter(|e| !e.is_empty());
     let stamp = format!("{y:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}");
-    let mut n = 1usize;
-    loop {
+    for n in 1..=1000 {
         let suffix = if n == 1 {
             format!("{stem}.conflict-{stamp}")
         } else {
@@ -460,10 +540,33 @@ fn conflict_copy_path(path: &Path, (y, mo, d, h, m, s): (i32, i32, i32, i32, i32
             Some(ext) => format!("{suffix}.{ext}"),
             None => suffix,
         };
-        let candidate = parent.join(filename);
-        if !plinth_backend::fs::exists(&candidate) {
-            return candidate;
+        match doc.create_copy(&parent.join(filename)) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            result => return result,
         }
-        n += 1;
     }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+#[cfg(test)]
+#[test]
+fn external_changes_keep_both_retries_an_occupied_timestamp_without_touching_it() {
+    use std::fs;
+    let dir = crate::app::snapshot::sample_folder("io-copy-occupied");
+    let path = dir.join("note.md");
+    fs::write(&path, "base").unwrap();
+    let mut doc = plinth_editor::Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(plinth_editor::Command::Insert("draft ".into()), 10, 4);
+    let occupied = dir.join("note.conflict-20261219-184503.md");
+    fs::write(&occupied, "competitor").unwrap();
+    let receipt = create_conflict_copy(&doc, &path, (2026, 12, 19, 18, 45, 3)).unwrap();
+    assert_eq!(
+        receipt.path(),
+        dir.join("note.conflict-20261219-184503-2.md")
+    );
+    receipt.verify().unwrap();
+    assert_eq!(fs::read(&occupied).unwrap(), b"competitor");
+    assert_eq!(fs::read(receipt.path()).unwrap(), b"draft base");
+    assert_eq!(fs::read(&path).unwrap(), b"base");
+    fs::remove_dir_all(dir).unwrap();
 }

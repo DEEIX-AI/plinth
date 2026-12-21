@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) mod doc_chrome;
+mod external_changes;
 mod failure_recovery;
 mod file_io;
 pub(super) mod folders;

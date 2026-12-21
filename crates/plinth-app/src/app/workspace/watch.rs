@@ -30,15 +30,15 @@ pub(crate) enum DiskBack {
     /// 后台读取的元数据与可选的内容指纹。改名后丢弃旧路径的检查结果。
     Checked(
         PathBuf,
-        Option<plinth_backend::fs::Metadata>,
-        Option<plinth_editor::FileRevision>,
+        Option<plinth_editor::DiskProbe>,
+        plinth_editor::DiskCheck,
     ),
     /// 读到的文件内容（末尾追加的部分或整个文件），交给 `Document::apply_reread`。
     Read(DiskRead),
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
     Reencoded(EncodingRead),
     /// 「使用磁盘版本」读到的内容和比较结果，交给 `Document::finish_take_disk_version`。
-    Taken(DiskTaken, Option<String>),
+    Taken(DiskTaken, Option<plinth_editor::SavedCopy>),
 }
 
 /// 在后台检查、重读被其他程序修改过的文件。
@@ -245,11 +245,9 @@ impl App {
         for doc in &self.editor.documents {
             // 正在后台保存的文档不同步：写出的文件来自本程序，保存完成后再检查
             // （见 `background_save.rs`）。
-            let Some(path) = doc
-                .path
-                .as_ref()
-                .filter(|p| paths.is_none_or(|list| list.contains(p)))
-            else {
+            let Some(path) = doc.path.as_ref().filter(|p| {
+                paths.is_none_or(|list| list.iter().any(|changed| p.starts_with(changed)))
+            }) else {
                 continue;
             };
             if !self.disk.saves.running.contains(&doc.id) {
@@ -260,8 +258,7 @@ impl App {
                 // Web 只使用虚拟文件系统，没有桌面端的远程主机路径。
                 #[cfg(not(target_arch = "wasm32"))]
                 let verify = verify && !plinth_backend::is_remote(path);
-                let probe = doc.disk_probe().filter(|_| verify);
-                checks.push((doc.id, ticket, path.clone(), probe));
+                checks.push((doc.id, ticket, path.clone(), doc.disk_probe(), verify));
             }
         }
         if checks.is_empty() {
@@ -272,13 +269,36 @@ impl App {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks
                 .iter()
-                .map(|(_, _, path, _)| path.as_path())
+                .map(|(_, _, path, _, _)| path.as_path())
                 .collect();
-            let found = plinth_backend::fs::metadata_many(&paths);
-            for ((id, ticket, path, probe), metadata) in checks.into_iter().zip(found) {
-                let metadata = metadata.ok();
-                let revision = probe.and_then(|probe| probe.read(&path, metadata.as_ref()?));
-                let _ = sender.send((id, ticket, DiskBack::Checked(path, metadata, revision)));
+            let found = plinth_backend::fs::symlink_metadata_many(&paths);
+            // 同步工具替换原件时可能先删除或清空再写入，整批只等一次，不阻塞界面。
+            #[cfg(not(target_arch = "wasm32"))]
+            let found = {
+                let mut found = found;
+                let unsettled: Vec<_> = found
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, result)| {
+                        let transient = match result {
+                            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                            Ok(info) => info.len == 0 && !info.cloud_placeholder,
+                        };
+                        (transient && checks[i].4 && checks[i].3.is_some()).then_some(i)
+                    })
+                    .collect();
+                if !unsettled.is_empty() {
+                    std::thread::sleep(SETTLE);
+                    for i in unsettled {
+                        found[i] = plinth_backend::fs::symlink_metadata(paths[i]);
+                    }
+                }
+                found
+            };
+            for ((id, ticket, path, base, verify), metadata) in checks.into_iter().zip(found) {
+                let check =
+                    plinth_editor::DiskCheck::read(&path, metadata, base.filter(|_| verify));
+                let _ = sender.send((id, ticket, DiskBack::Checked(path, base, check)));
             }
         });
     }
@@ -347,18 +367,37 @@ impl App {
                 DiskBack::Reencoded(_) | DiskBack::Taken(..) => &mut self.disk.rereads.reencodes,
                 _ => &mut self.disk.rereads.tickets,
             };
-            if !tickets.redeem(&id, ticket) || self.disk.saves.running.contains(&id) {
+            if !tickets.redeem(&id, ticket)
+                || self.disk.saves.running.contains(&id)
+                || self.editor.document(id).is_none()
+            {
+                if let DiskBack::Taken(_, Some(copy)) = back {
+                    self.show_pending_copy(copy);
+                }
                 continue;
             }
             let Some(doc) = self.editor.document_mut(id) else {
                 continue;
             };
             let read = match back {
-                DiskBack::Checked(path, metadata, revision) => {
+                DiskBack::Checked(path, base, check) => {
                     if doc.path.as_ref() != Some(&path) {
                         continue;
                     }
-                    match doc.check_disk_version(metadata.as_ref(), revision) {
+                    // 后台检查期间一次同步保存也能更新基线，而编辑版本号可能不变。
+                    if doc.disk_probe() != base {
+                        recheck.push(path);
+                        continue;
+                    }
+                    let was_deleted = doc.is_deleted_on_disk();
+                    let sync = doc.apply_disk_check(check);
+                    report.marked |= was_deleted != doc.is_deleted_on_disk();
+                    match sync {
+                        DiskSync::Unavailable(error) => {
+                            report
+                                .failed
+                                .push((id, doc.name().into_owned(), error.to_string()));
+                        }
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
                         DiskSync::Done(DiskChange::Reloaded) => {
                             report.reloaded.push(doc.name().into_owned());
@@ -415,7 +454,10 @@ impl App {
                         report.follow |= active == Some(id);
                     }
                 }
-                _ => {}
+                Err(error) => report
+                    .failed
+                    .push((id, doc.name().into_owned(), error.to_string())),
+                Ok(_) => {}
             }
         }
 
@@ -462,7 +504,22 @@ impl App {
             self.relayout();
             self.ensure_caret_visible();
         }
-        if !report.conflicts.is_empty() {
+        if !report.failed.is_empty() {
+            let message = report
+                .failed
+                .iter()
+                .map(|(_, name, error)| {
+                    plinth_i18n::t!(
+                        "editor-read-file-failed",
+                        name = name.as_str(),
+                        error = error.as_str()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let ids = report.failed.into_iter().map(|(id, _, _)| id).collect();
+            self.notify_with(NoticeKind::Warning, message, NoticeAction::RetryDisk(ids));
+        } else if !report.conflicts.is_empty() {
             let names: Vec<String> = report
                 .conflicts
                 .iter()
@@ -504,6 +561,8 @@ impl App {
 /// 一批检查、重读结果中需要告知用户的内容。
 #[derive(Default)]
 struct DiskReport {
+    /// 保留所有失败项，重试时仅检查这些仍打开的文档。
+    failed: Vec<(DocumentId, String, String)>,
     /// 重新加载了的文档名。
     reloaded: Vec<String>,
     /// 非重叠修改已自动三方合并的文档名。

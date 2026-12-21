@@ -26,6 +26,8 @@ pub type BeforePublish<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
 /// 保存文件的选项。
 #[derive(Clone, Copy, Default)]
 pub struct SaveOptions<'a> {
+    /// 仅创建新文件，最终发布时仍须拒绝所有已有目录项，包括链接。
+    pub create_new: bool,
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
     /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
@@ -113,11 +115,20 @@ pub(crate) fn save_local(
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
     // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
     // 重新创建后再保存。
-    std::fs::create_dir_all(dir)?;
-    let existing = match std::fs::metadata(path) {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
+    let existing = if options.create_new {
+        // 不跟随同名链接，也不能退回原地写入。最终仍由 rename_no_replace 排他发布。
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists).into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        std::fs::create_dir_all(dir)?;
+        match std::fs::metadata(path) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
     };
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。

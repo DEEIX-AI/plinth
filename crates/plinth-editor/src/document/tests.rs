@@ -9,6 +9,7 @@ use crate::test_util::scratch;
 use std::fs;
 use web_time::SystemTime;
 
+mod external_changes;
 mod save_races;
 
 #[cfg(unix)]
@@ -22,7 +23,11 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
     // 临时文件新建时只有所有者可读写，写入完成后改为原文件的权限。
-    write_atomic(&path, false, true, None, |out| {
+    let options = plinth_backend::fs::SaveOptions {
+        in_memory: true,
+        ..Default::default()
+    };
+    write_atomic(&path, &options, |out| {
         let tmp = fs::read_dir(&dir)
             .unwrap()
             .flatten()

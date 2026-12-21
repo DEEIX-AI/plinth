@@ -681,6 +681,7 @@ impl Upload {
 fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
     let mut input = Reader::new(payload);
     let commit = input.u8()? != 0;
+    let create_new = payload.len() == 2 && input.u8()? != 0;
     input.finish()?;
     let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
     if !commit {
@@ -694,9 +695,11 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
         bom: upload.bom,
         in_memory: upload.in_memory,
         prefer_in_place: upload.prefer_in_place,
+        create_new,
         ..Default::default()
     };
-    let target = save_target(host_path::native(&upload.path)?)?;
+    let path = host_path::native(&upload.path)?;
+    let target = if create_new { path } else { save_target(path)? };
     let saved = crate::local::save_local(&target, &options, |out| match &mut upload.spilled {
         Some(file) => {
             use std::io::Seek;

@@ -330,6 +330,7 @@ impl App {
         }
 
         let was_start_home = self.is_start_home();
+        let previous = self.editor.active().map(|doc| doc.id);
         let writing = self.writing_workspace();
         if writing {
             self.auto_save_active();
@@ -369,7 +370,7 @@ impl App {
             {
                 self.replace_preview_tab(old_idx, index);
             }
-            self.load_active_in_background();
+            self.load_or_recheck_active(previous);
             self.make_room_for_editor();
             self.focus = Focus::Editor;
             self.note_recent_file();
@@ -438,7 +439,7 @@ impl App {
             }
             self.preview_tab = Some(id);
         }
-        self.load_active_in_background();
+        self.load_or_recheck_active(previous);
 
         self.make_room_for_editor();
         self.focus = Focus::Editor;
@@ -756,6 +757,18 @@ impl App {
         self.open_button_menu(MenuButton::TabList, MenuTarget::TabList, (list.right(), y));
     }
 
+    /// 从文件树、窗格或标签栏切回的已加载文件可能错过通知。首次加载由 `poll_loads` 复核。
+    pub(super) fn load_or_recheck_active(&mut self, previous: Option<DocumentId>) {
+        if let Some(doc) = self.editor.active()
+            && !doc.is_pending()
+            && previous != Some(doc.id)
+            && let Some(path) = doc.path.clone()
+        {
+            self.sync_documents(Some(&[path]));
+        }
+        self.load_active_in_background();
+    }
+
     /// 切换到第 `index` 个文档；它只在其他窗格里打开时先成为前台窗格的标签。下标超出范围时不
     /// 处理。
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
@@ -764,11 +777,12 @@ impl App {
         }
         let index = self.editor.bring(index);
 
+        let previous = self.editor.active().map(|doc| doc.id);
         if self.editor.active != Some(index) {
             self.auto_save_active();
         }
         self.editor.active = Some(index);
-        self.load_active_in_background();
+        self.load_or_recheck_active(previous);
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();

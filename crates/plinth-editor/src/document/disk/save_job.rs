@@ -113,8 +113,7 @@ impl SaveJob {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Snapshot::Remote(rope) => {
-                let validate = |path: &Path| self.destination.check(path);
-                write_rope(&self.target, rope, self.encoding, Some(&validate)).map(
+                write_rope(&self.target, rope, self.encoding, self.destination).map(
                     |(meta, revision)| Written {
                         fresh: None,
                         base: Some(rope.clone()),

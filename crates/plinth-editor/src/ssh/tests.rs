@@ -289,6 +289,26 @@ fn prepend(doc: &mut Document, text: &str) {
 }
 
 #[test]
+fn external_changes_remote_copy_refuses_a_name_taken_during_upload() {
+    let dir = scratch("remote-conflict-copy");
+    let (target, root) = workspace_at("remote-conflict-copy", &dir);
+    let copy = root.join("note.conflict.md");
+    let local = dir.join("note.conflict.md");
+    let competing = |_: &Path| std::fs::write(&local, b"competitor");
+    let options = fs::SaveOptions {
+        create_new: true,
+        before_publish: Some(&competing),
+        ..Default::default()
+    };
+    let result = fs::save(&copy, &options, |out| out.write_all(b"draft"));
+    disconnect(&target);
+    assert_eq!(std::fs::read(&local).unwrap(), b"competitor");
+    assert!(
+        matches!(result, Err(fs::SaveError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists)
+    );
+}
+
+#[test]
 fn background_save_keeps_new_edits_and_detects_an_intervening_write() {
     let (target, root) = workspace("save-jobs");
     let path = root.join("note.md");
