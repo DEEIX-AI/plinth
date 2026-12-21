@@ -103,7 +103,7 @@ impl App {
         let dirty = doc.is_dirty();
         match action {
             DeletedAction::Recreate => {
-                self.save_by_id(id);
+                self.recreate_deleted(id);
             }
             DeletedAction::Close => {
                 if dirty {
@@ -131,11 +131,7 @@ impl App {
         }
         doc.set_disk_deleted(true);
         let name = doc.name().into_owned();
-        let missing_parent = doc
-            .path
-            .as_deref()
-            .and_then(Path::parent)
-            .is_some_and(|parent| !plinth_backend::fs::is_dir(parent));
+        let confirmation = doc.save_confirmation();
         self.request_redraw();
 
         if self.window.handle.is_some() {
@@ -143,19 +139,16 @@ impl App {
                 &t!("workspace-deleted-recreate-title", name = name.as_str()),
                 t!("workspace-deleted-recreate-detail"),
                 t!("workspace-deleted-recreate-confirm"),
-                move |yes| yes.then_some(UserEvent::RecreateDeleted(id)),
+                move |yes| yes.then(|| UserEvent::RecreateDeleted(confirmation.clone())),
             );
             return true;
         }
 
-        if missing_parent {
-            self.notify(
-                NoticeKind::Warning,
-                t!("workspace-deleted-recreate-title", name = name.as_str()),
-            );
-            return true;
-        }
-        false
+        self.notify(
+            NoticeKind::Warning,
+            t!("workspace-deleted-recreate-title", name = name.as_str()),
+        );
+        true
     }
 
     fn keep_reviewed_version(&mut self, id: DocumentId) -> bool {
@@ -386,6 +379,7 @@ impl App {
         if !doc.check_overwrite() {
             return false;
         }
+        let confirmation = doc.save_confirmation();
         let name = doc.name().into_owned();
         self.request_redraw();
 
@@ -409,7 +403,7 @@ impl App {
                     2 => OverwriteChoice::Overwrite,
                     _ => OverwriteChoice::Cancel,
                 };
-                Some(UserEvent::Overwrite(id, choice))
+                Some(UserEvent::Overwrite(confirmation.clone(), choice))
             });
             return true;
         }

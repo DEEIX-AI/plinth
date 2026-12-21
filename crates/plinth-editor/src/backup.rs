@@ -274,8 +274,8 @@ impl Backups {
             ];
             fields.push(("mtime".to_owned(), Json::Array(mtime)));
         }
-        if let Some(base) = doc.disk_revision {
-            fields.push(("baseSha256".to_owned(), Json::String(base.hex())));
+        if let Some(base) = doc.disk_version {
+            fields.push(("baseSha256".to_owned(), Json::String(base.revision.hex())));
         }
         if doc.in_conflict() {
             fields.push(("conflict".to_owned(), Json::Bool(true)));
@@ -508,11 +508,11 @@ impl Editor {
             let doc = &mut self.documents[index];
             // Reopening has already adopted the current disk file. Only the backup
             // can tell us if it was the version from which the draft was edited.
-            let unverified = doc.disk_revision.is_some_and(|base| {
+            let unverified = doc.disk_version.is_some_and(|base| {
                 backup
                     .base_sha256
                     .as_ref()
-                    .is_none_or(|saved| *saved != base.hex())
+                    .is_none_or(|saved| *saved != base.revision.hex())
             });
             if let Some(conflict) = doc.restore_unsaved(
                 &text,

@@ -29,7 +29,7 @@ pub struct SaveJob {
 enum Snapshot {
     Large(Box<LargeText>),
     #[cfg(not(target_arch = "wasm32"))]
-    Remote(Rope, Option<FileRevision>),
+    Remote(Rope),
 }
 
 /// 后台保存的结果，交给 [`Document::finish_save`]。
@@ -39,7 +39,7 @@ pub struct Saved {
     revision: u64,
     result: io::Result<Written>,
     /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
-    changed: Option<(Option<Stamp>, u64)>,
+    changed: Option<(Metadata, Option<FileRevision>)>,
 }
 
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
@@ -65,8 +65,8 @@ impl HandedSave {
             Ok(Written {
                 fresh: None,
                 base: None,
-                mtime: metadata.modified,
-                len: metadata.len,
+                disk_revision: None,
+                metadata,
             })
         });
         Saved {
@@ -83,9 +83,9 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
-    base: Option<(Rope, FileRevision)>,
-    mtime: Option<Stamp>,
-    len: u64,
+    base: Option<Rope>,
+    disk_revision: Option<FileRevision>,
+    metadata: Metadata,
 }
 
 impl SaveJob {
@@ -95,48 +95,45 @@ impl SaveJob {
         // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
         let result = match &self.text {
             Snapshot::Large(large) => {
-                write_large(&self.target, large, self.encoding, self.destination).map(|written| {
-                    Written {
+                write_large(&self.target, large, self.encoding, self.destination).map(
+                    |(written, revision)| Written {
                         base: None,
+                        disk_revision: Some(revision),
                         fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
                             .then(|| {
                                 plinth_backend::fs::open(&self.target, 0)
                                     .and_then(|opened| open_large(&self.target, opened, None))
                                     .ok()
+                                    .filter(|fresh| fresh.original_revision() == revision)
                             })
                             .flatten(),
-                        mtime: written.modified,
-                        len: written.len,
-                    }
-                })
+                        metadata: written,
+                    },
+                )
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Snapshot::Remote(rope, revision) => {
-                let validate = |path: &Path| {
-                    self.destination.check(path)?;
-                    if let Some(metadata) = self.destination.0
-                        && Some(FileRevision::read(path, metadata.len)?) != *revision
-                    {
-                        return Err(version::changed());
-                    }
-                    Ok(())
-                };
+            Snapshot::Remote(rope) => {
+                let validate = |path: &Path| self.destination.check(path);
                 write_rope(&self.target, rope, self.encoding, Some(&validate)).map(
                     |(meta, revision)| Written {
                         fresh: None,
-                        base: Some((rope.clone(), revision)),
-                        mtime: meta.modified,
-                        len: meta.len,
+                        base: Some(rope.clone()),
+                        disk_revision: Some(revision),
+                        metadata: meta,
                     },
                 )
             }
         };
         let changed = if result.is_err() {
-            SaveDestination::read(&self.target)
+            SaveDestination::metadata(&self.target)
                 .ok()
-                .filter(|found| *found != self.destination)
-                .and_then(|found| found.0)
-                .map(|found| (found.modified, found.len))
+                .flatten()
+                .and_then(|found| {
+                    let revision = FileRevision::read(&self.target, OPEN_LIMIT).ok();
+                    (Some(found) != self.destination.metadata
+                        || revision != self.destination.revision)
+                        .then_some((found, revision))
+                })
         } else {
             None
         };
@@ -161,6 +158,10 @@ impl Document {
     /// 与 [`Document::save`] 能发现的错误相同：没有路径、只读、原文件在打开后被其他程序修改。
     /// 复制文件句柄失败时同样返回错误。写入时的错误在 [`Document::finish_save`] 里返回。
     pub fn begin_save(&mut self) -> io::Result<Option<SaveJob>> {
+        self.prepare_save(SaveTarget::Original)
+    }
+
+    pub(super) fn prepare_save(&mut self, intent: SaveTarget) -> io::Result<Option<SaveJob>> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -173,7 +174,7 @@ impl Document {
         let text = match &self.text {
             #[cfg(not(target_arch = "wasm32"))]
             Content::Rope(rope) if plinth_backend::is_remote(path) => {
-                Snapshot::Remote(rope.clone(), self.disk_revision)
+                Snapshot::Remote(rope.clone())
             }
             Content::Rope(_) => return Ok(None),
             Content::Large(large) if large.original_changed() => {
@@ -181,17 +182,13 @@ impl Document {
             }
             Content::Large(large) => Snapshot::Large(Box::new(large.try_clone()?)),
         };
-        let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let destination = SaveDestination::read(&target)?;
-        if let Some(found) = destination.0
-            && (self.conflict || self.disk_differs(&found))
-        {
-            (self.disk_mtime, self.disk_len) = (found.modified, found.len);
-            self.conflict = true;
-            return Err(io::Error::other(t!("editor-original-changed")));
-        }
+        let path = path.clone();
+        let target = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let destination = self
+            .save_guard(&target, intent)
+            .inspect_err(|_| self.check_failed_save(&target))?;
         Ok(Some(SaveJob {
-            path: path.clone(),
+            path,
             target,
             destination,
             text,
@@ -237,10 +234,13 @@ impl Document {
     /// 返回错误且文档不变：写入的是原来的路径，新路径上的文件没有保存。
     pub fn finish_save(&mut self, saved: Saved) -> io::Result<()> {
         // 文件已被其他程序修改：记下它当前的状态并标记冲突，由用户决定保留哪一边。
-        if let Some(found) = saved.changed
+        if let Some((found, reviewed)) = saved.changed
             && self.path.as_deref() == Some(saved.path.as_path())
         {
-            (self.disk_mtime, self.disk_len) = found;
+            (self.disk_mtime, self.disk_len) = (found.modified, found.len);
+            if !self.conflict && self.reviewed.is_none() {
+                self.reviewed = reviewed.map(|revision| DiskVersion::new(&found, revision));
+            }
             self.conflict = true;
         }
         let written = saved.result?;
@@ -256,15 +256,11 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        if let Some((rope, revision)) = written.base {
-            self.disk_revision = Some(revision);
-            self.disk_base = Some(rope.to_string());
-            self.reviewed = None;
+        if let Some(revision) = written.disk_revision {
+            self.disk_version = Some(DiskVersion::new(&written.metadata, revision));
+            self.disk_base = written.base.map(|rope| rope.to_string());
         }
-        self.disk_mtime = written.mtime;
-        self.disk_len = written.len;
-        self.conflict = false;
-        self.disk_deleted = false;
+        self.finish_disk_sync(written.metadata.modified, written.metadata.len);
         Ok(())
     }
 }

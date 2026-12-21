@@ -209,9 +209,10 @@ fn files_changed_or_gone_meanwhile_are_still_restored() {
     assert_eq!(doc.path.as_deref(), Some(gone.as_path()));
     assert_eq!(doc.text().rope().unwrap(), "kept x\n");
     assert!(doc.is_dirty());
-    // 已删除的文件（例如期间切换了分支）不由自动保存重建，用户手动保存时才写入。
+    // 已删除的文件（例如期间切换了分支）只在确认重建时写入。
     assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
-    doc.save().unwrap();
+    assert!(doc.save().is_err() && !gone.exists());
+    assert!(doc.recreate().unwrap().is_none());
     assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
     assert_eq!(fs::read_to_string(&gone).unwrap(), "kept x\n");
 
@@ -346,7 +347,8 @@ fn encoding_and_line_endings_survive_a_restore() {
     let doc = &mut next.documents[i];
     assert_eq!(doc.encoding, encoding);
     assert_eq!(doc.line_ending, LineEnding::CrLf);
-    doc.save().unwrap();
+    assert!(doc.save().is_err() && !file.exists());
+    assert!(doc.recreate().unwrap().is_none());
     let (expected, _, _) = encoding_rs::GBK.encode("改：你好，世界。这是一段用 GBK 写的中文。\r\n");
     assert_eq!(fs::read(&file).unwrap(), &*expected);
 

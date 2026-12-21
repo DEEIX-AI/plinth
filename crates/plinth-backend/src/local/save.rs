@@ -48,7 +48,7 @@ pub enum SaveError {
     IdentityWouldChange,
     /// 无法创建临时文件：重试后名字仍被占用。
     TemporaryFile,
-    /// 准备原地写入期间，目标已被修改或替换。
+    /// 准备写入期间，目标已被修改、移除或替换。
     Changed,
     /// 原地写入和回滚都失败，保留含有旧正文的独立文件。
     Recovery {
@@ -114,7 +114,11 @@ pub(crate) fn save_local(
     // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
     // 重新创建后再保存。
     std::fs::create_dir_all(dir)?;
-    let existing = std::fs::metadata(path).ok();
+    let existing = match std::fs::metadata(path) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。
     if existing
@@ -123,15 +127,14 @@ pub(crate) fn save_local(
     {
         return Err(SaveError::ReadOnly);
     }
-    let in_place = options.in_memory && existing.is_some();
-    if in_place && options.prefer_in_place {
-        return write_in_place(path, options, write);
-    }
-    if existing.as_ref().is_some_and(rename_changes_identity) {
-        if options.in_memory {
-            return write_in_place(path, options, write);
+    if let Some(initial) = &existing {
+        let keep_identity = rename_changes_identity(initial);
+        if options.in_memory && (options.prefer_in_place || keep_identity) {
+            return write_in_place(path, initial, options, write);
         }
-        return Err(SaveError::IdentityWouldChange);
+        if keep_identity {
+            return Err(SaveError::IdentityWouldChange);
+        }
     }
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
@@ -140,7 +143,7 @@ pub(crate) fn save_local(
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
         Err(e) => return Err(e.into()),
     };
-    let result = (|| {
+    let result = (|| -> Result<Metadata, SaveError> {
         let file = write_content(file, options.bom, write)?;
         if let Some(metadata) = &existing {
             // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
@@ -165,14 +168,36 @@ pub(crate) fn save_local(
         if let Some(before_publish) = options.before_publish {
             before_publish(path)?;
         }
-        replace_file(&tmp, path)?;
+        if let Some(initial) = &existing {
+            // 属性复制和调用方的字节校验都可能耗时。最后复核原件和链接数。
+            if !same_target(initial, &std::fs::metadata(path)?) {
+                return Err(SaveError::Changed);
+            }
+            replace_file(&tmp, path)?;
+        } else {
+            // 名称在最后一次检查之后仍可能被占用。
+            crate::fs::rename_no_replace(&tmp, path)?;
+        }
         sync_dir(dir);
         Ok(written)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    result.map_err(SaveError::Io)
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn same_target(initial: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // 修改时间可被恢复，状态变更时间也要一致。
+        if (initial.ctime(), initial.ctime_nsec()) != (current.ctime(), current.ctime_nsec()) {
+            return false;
+        }
+    }
+    Metadata::from(initial) == Metadata::from(current)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -206,6 +231,7 @@ fn write_content(
 #[cfg(not(target_arch = "wasm32"))]
 fn write_in_place(
     path: &Path,
+    expected: &std::fs::Metadata,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
@@ -223,6 +249,9 @@ fn write_in_place(
     #[cfg(unix)]
     target.try_lock().map_err(io::Error::from)?;
     let initial = target.metadata()?;
+    if !same_target(expected, &initial) {
+        return Err(SaveError::Changed);
+    }
     if !initial.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
     }
@@ -252,7 +281,7 @@ fn write_in_place(
             validate(path)?;
         }
         let current = fs::metadata(path)?;
-        if Metadata::from(&initial) != Metadata::from(&current) {
+        if !same_target(&initial, &current) {
             return Err(SaveError::Changed);
         }
 

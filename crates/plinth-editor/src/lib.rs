@@ -52,7 +52,7 @@ pub use document::bookmarks::{self, BookmarkMap, Bookmarks};
 pub use document::content::Content;
 pub use document::disk::{
     AutoMergeOutcome, DiskProbe, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead,
-    EncodingReread, FileRevision, HandedSave, Opened, Reread, SaveJob, Saved,
+    EncodingReread, FileRevision, HandedSave, Opened, Reread, SaveConfirmation, SaveJob, Saved,
 };
 pub use document::editing::command::{AutoPairOptions, Command};
 pub use document::editing::cursors::MAX_CURSORS;

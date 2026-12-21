@@ -25,19 +25,14 @@ impl std::fmt::Debug for Append {
 
 /// 后台读好的追加部分，交给 [`Document::apply_append`]。
 ///
-/// `len`、`mtime` 是接上以后的文件大小（字节）和修改时间。
+/// 记录已接入部分对应的文件信息。
 pub(super) enum Appended {
     /// 末尾已经接上追加内容的 rope，换掉原来那份。
-    Rope {
-        rope: Rope,
-        len: u64,
-        mtime: Option<Stamp>,
-    },
+    Rope { rope: Rope, metadata: Metadata },
     /// 行索引已经扩展好的大文件，换掉原来那份。
     Large {
         text: Box<LargeText>,
-        len: u64,
-        mtime: Option<Stamp>,
+        metadata: Metadata,
     },
 }
 
@@ -57,12 +52,8 @@ impl Append {
                 if text.grow().is_none() || text.has_overlong_lines() {
                     return None;
                 }
-                let metadata = plinth_backend::fs::metadata(path).ok();
-                Some(Appended::Large {
-                    text,
-                    len: metadata.map_or(0, |m| m.len),
-                    mtime: metadata.and_then(|m| m.modified),
-                })
+                let metadata = plinth_backend::fs::metadata(path).ok()?;
+                Some(Appended::Large { text, metadata })
             }
         }
     }
@@ -145,8 +136,10 @@ fn read_rope(path: &Path, mut rope: Rope, disk_len: u64, bom: u64) -> Option<App
     rope.insert(rope.len_chars(), &added);
     Some(Appended::Rope {
         rope,
-        len: old + complete as u64,
-        mtime: metadata.modified,
+        metadata: Metadata {
+            len: old + complete as u64,
+            ..metadata
+        },
     })
 }
 
@@ -178,26 +171,21 @@ impl Document {
         // 最后一行可能变长，其列索引不再可用。
         self.whole.forget();
         match appended {
-            Appended::Rope { rope, len, mtime } => {
-                self.disk_revision = Some(FileRevision::utf8(
-                    &rope,
-                    self.encoding == Encoding::Utf8Bom,
-                ));
-                self.disk_base = Some(rope.to_string());
+            Appended::Rope { rope, metadata } => {
+                let revision = FileRevision::utf8(&rope, self.encoding == Encoding::Utf8Bom);
                 self.text = Content::Rope(rope);
-                (self.disk_len, self.disk_mtime) = (len, mtime);
+                self.mark_current_saved(metadata, revision);
                 self.appended_rope(line);
             }
             // 大文件：原文留在磁盘上，换上行索引向后扩展过的那份。
-            Appended::Large { text, len, mtime } => {
-                self.disk_base = None;
+            Appended::Large { text, metadata } => {
+                let revision = text.original_revision();
                 self.text = Content::Large(text);
-                (self.disk_len, self.disk_mtime) = (len, mtime);
+                self.mark_current_saved(metadata, revision);
                 self.highlighter.invalidate_from(line);
                 self.revision += 1;
             }
         }
-        self.history.mark_saved();
     }
 
     /// rope 末尾接上了内容，原来的最后一行是第 `line` 行：重新高亮、更新折叠。

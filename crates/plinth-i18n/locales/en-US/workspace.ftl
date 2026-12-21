@@ -602,7 +602,7 @@ properties-conversion-resets = Requires resetting the value
 
 workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
 workspace-reload-all-discard = Discard Changes and Reload
-workspace-save-all-conflicts = { $count } files have conflicts. Resolve them before saving.
+workspace-save-all-conflicts = Skipped { $count } files because they changed or are missing on disk. Review them before saving.
 
 workspace-picker-path-not-found = The file does not exist at that path
 

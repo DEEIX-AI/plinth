@@ -672,9 +672,24 @@ impl App {
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
-            UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
-            UserEvent::RecreateDeleted(id) => {
-                self.save_by_id(id);
+            UserEvent::Overwrite(confirmation, choice) => {
+                let id = confirmation.id;
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| doc.save_confirmation() == confirmation)
+                {
+                    self.answer_overwrite(id, choice);
+                } else if matches!(choice, OverwriteChoice::Overwrite) {
+                    self.notify(NoticeKind::Warning, t!("editor-disk-conflict-review-again"));
+                }
+            }
+            UserEvent::RecreateDeleted(confirmation) => {
+                if self.editor.document(confirmation.id).is_some_and(|doc| {
+                    doc.is_deleted_on_disk() && doc.save_confirmation() == confirmation
+                }) {
+                    self.recreate_deleted(confirmation.id);
+                }
             }
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),

@@ -495,7 +495,7 @@ properties-conversion-resets = 需要重置值
 
 workspace-reload-all-detail = 有 { $count } 个文件包含未保存的修改。重新加载会放弃这些修改。
 workspace-reload-all-discard = 放弃修改并重新加载
-workspace-save-all-conflicts = 有 { $count } 个文件存在磁盘冲突，请处理冲突后再保存。
+workspace-save-all-conflicts = 已跳过 { $count } 个磁盘内容有冲突或原件已移走的文件，请确认后再保存。
 
 workspace-picker-path-not-found = 该路径下没有文件
 

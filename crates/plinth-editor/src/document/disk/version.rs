@@ -8,6 +8,48 @@ use sha2::{Digest, Sha256};
 pub struct FileRevision([u8; 32]);
 
 impl FileRevision {
+    pub(in crate::document) fn from_digest(hasher: Sha256) -> Self {
+        Self(hasher.finalize().into())
+    }
+
+    /// 分块读取同一打开句柄，包含 BOM，内存用量不随文件大小增加。
+    pub(in crate::document) fn prefix(
+        file: &plinth_backend::fs::Handle,
+        len: u64,
+    ) -> io::Result<Self> {
+        Self::extend_prefix(file, len, None)
+    }
+
+    /// 追加时只顺序读一遍，在旧长度处先核对原始字节，再沿用同一个摘要状态。
+    pub(in crate::document) fn extend_prefix(
+        file: &plinth_backend::fs::Handle,
+        len: u64,
+        previous: Option<(u64, Self)>,
+    ) -> io::Result<Self> {
+        let mut hash = Sha256::new();
+        let mut offset = 0;
+        let mut buf = vec![0; 128 << 10];
+        let mut read_to = |hash: &mut Sha256, end: u64| -> io::Result<()> {
+            while offset < end {
+                let n = (end - offset).min(buf.len() as u64) as usize;
+                if file.read_full(offset, &mut buf[..n])? != n {
+                    return Err(changed());
+                }
+                hash.update(&buf[..n]);
+                offset += n as u64;
+            }
+            Ok(())
+        };
+        if let Some((old, expected)) = previous {
+            read_to(&mut hash, old)?;
+            if old > len || Self::from_digest(hash.clone()) != expected {
+                return Err(changed());
+            }
+        }
+        read_to(&mut hash, len)?;
+        Ok(Self::from_digest(hash))
+    }
+
     /// Fingerprint a byte buffer already read from the file.
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
@@ -52,22 +94,113 @@ pub(super) fn changed() -> io::Error {
     io::Error::other(t!("editor-original-changed"))
 }
 
+/// 文件版本与字节摘要分开。备份跨重启只保存摘要，进程内的覆盖确认还要核对文件身份。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DiskVersion {
+    pub(crate) revision: FileRevision,
+    identity: Option<(u64, u64)>,
+}
+
+impl DiskVersion {
+    pub(super) fn new(metadata: &Metadata, revision: FileRevision) -> Self {
+        Self {
+            revision,
+            identity: metadata.unix.map(|unix| (unix.dev, unix.ino)),
+        }
+    }
+
+    pub(super) fn same_file(self, metadata: &Metadata) -> bool {
+        self.identity == metadata.unix.map(|unix| (unix.dev, unix.ino))
+    }
+}
+
+/// 弹窗显示时的文档、路径、本地稿及待确认的外部版本。应答只能用于同一份差异。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveConfirmation {
+    /// 发起请求的文档。
+    pub id: DocumentId,
+    path: Option<PathBuf>,
+    revision: u64,
+    reviewed: Option<DiskVersion>,
+}
+
 /// The text and its identity must come from the same open file.
 pub(super) struct DiskSnapshot {
     pub(super) text: String,
-    version: FileRevision,
-    mtime: Option<Stamp>,
-    len: u64,
+    encoding: Encoding,
+    line_ending: LineEnding,
+    version: DiskVersion,
+    metadata: Metadata,
+}
+
+impl DiskSnapshot {
+    /// 比较可以显示替换字符，自动合并则必须能按原格式无损写回。
+    pub(super) fn can_merge_into(&self, doc: &Document) -> bool {
+        if !self.encoding.writable()
+            || self.encoding != doc.encoding
+            || self.line_ending != doc.line_ending
+        {
+            return false;
+        }
+        // 旧编码可能有多个字节序列映射到同一字符，未标记字节序的 UTF-16
+        // 重新编码也可能增加 BOM。UTF-8 的 BOM 已由编码枚举区分。
+        matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
+            || self
+                .encoding
+                .encode(&self.text)
+                .is_ok_and(|bytes| FileRevision::of(&bytes) == self.version.revision)
+    }
 }
 
 impl Document {
-    pub(super) fn accept_disk_base(&mut self, disk: DiskSnapshot) {
-        self.disk_mtime = disk.mtime;
-        self.disk_len = disk.len;
-        self.disk_revision = Some(disk.version);
-        self.disk_base = Some(disk.text);
+    /// 在显示覆盖或重建提示时记录，收到应答后重新取值比较。
+    pub fn save_confirmation(&self) -> SaveConfirmation {
+        SaveConfirmation {
+            id: self.id,
+            path: self.path.clone(),
+            revision: self.revision,
+            reviewed: self.reviewed,
+        }
+    }
+
+    /// 同步读写、外部合入和后台保存只在接受磁盘结果时清除对应的提示。
+    /// 保存位置由调用方决定，后台写出的版本可能已经不是当前稿。
+    pub(super) fn finish_disk_sync(&mut self, mtime: Option<Stamp>, len: u64) {
+        self.disk_mtime = mtime;
+        self.disk_len = len;
         self.reviewed = None;
         self.conflict = false;
+        self.disk_deleted = false;
+    }
+
+    /// 当前稿就是已读入或已写出的版本。普通保存保留撤销栈里的外部编辑。
+    pub(super) fn mark_current_saved(&mut self, metadata: Metadata, revision: FileRevision) {
+        self.disk_version = Some(DiskVersion::new(&metadata, revision));
+        self.disk_base = self
+            .text
+            .rope()
+            .filter(|_| self.encoding.writable())
+            .map(Rope::to_string);
+        self.finish_disk_sync(metadata.modified, metadata.len);
+        self.history.mark_saved();
+    }
+
+    /// 接受外部原文不代表当前稿已保存。仅元数据变动时保留原保存位置。
+    pub(super) fn accept_disk_base(&mut self, disk: DiskSnapshot) {
+        if self.encoding == disk.encoding
+            && self
+                .text
+                .rope()
+                .is_some_and(|text| *text == disk.text.as_str())
+        {
+            self.history.mark_saved();
+        } else if self.disk_version.map(|v| v.revision) != Some(disk.version.revision) {
+            self.history.invalidate_saved();
+        }
+        self.disk_version = Some(disk.version);
+        // 明确选择保留本地稿也不能让有损预览成为下次三方合并的共同原文。
+        self.disk_base = disk.encoding.writable().then_some(disk.text);
+        self.finish_disk_sync(disk.metadata.modified, disk.metadata.len);
     }
 
     /// 读出磁盘上的当前内容（按文档的编码解码），用于和未保存的内容比较。
@@ -101,38 +234,51 @@ impl Document {
             return Err(too_large());
         }
         let loaded = load_with(path, false, self.encoding, None)?;
-        let Some(version) = loaded.disk_revision else {
-            return Err(too_large());
-        };
         let Some(rope) = loaded.text.rope() else {
             return Err(too_large());
         };
         Ok(DiskSnapshot {
             text: rope.to_string(),
-            version,
-            mtime: loaded.mtime,
-            len: loaded.len,
+            encoding: loaded.encoding,
+            line_ending: loaded.line_ending,
+            version: DiskVersion::new(&loaded.metadata, loaded.disk_revision),
+            metadata: loaded.metadata,
         })
+    }
+
+    /// 仅因撤销而暂停写回时，在首次确认时绑定基线。已比较过的版本优先，
+    /// 即使后续又收到文件变化通知，也不能改变本次确认的对象。
+    pub(super) fn begin_conflict_review(&mut self) -> bool {
+        if !self.conflict && self.reverted_disk_edit() && self.reviewed.is_none() {
+            self.reviewed = self.disk_version;
+        }
+        self.in_conflict()
     }
 
     /// 解决冲突：保留未保存的修改，下次保存时覆盖磁盘上的内容（之后自动保存也仍然进行）。
     /// 返回是否成功。若用户决定期间文件又变了，保留冲突，等用户重新确认。
     pub fn keep_mine(&mut self) -> bool {
-        if !self.conflict {
+        if !self.begin_conflict_review() {
             return false;
         }
         if self.is_large() {
-            let Some(metadata) = self
-                .path
-                .as_deref()
-                .and_then(|p| plinth_backend::fs::metadata(p).ok())
-            else {
+            let Some(path) = self.path.as_deref() else {
                 return false;
             };
-            if self.disk_differs(&metadata) {
-                self.mark_conflict(&metadata);
+            let Ok(metadata) = plinth_backend::fs::metadata(path) else {
+                return false;
+            };
+            let Some(reviewed) = self.reviewed else {
+                return false;
+            };
+            if self.disk_differs(&metadata)
+                || !reviewed.same_file(&metadata)
+                || FileRevision::read(path, OPEN_LIMIT).ok() != Some(reviewed.revision)
+            {
+                self.reviewed = None;
                 return false;
             }
+            self.disk_version = Some(reviewed);
             (self.reviewed, self.conflict) = (None, false);
         } else {
             let Ok(disk) = self.disk_snapshot() else {
@@ -141,9 +287,13 @@ impl Document {
             if self.reviewed != Some(disk.version) {
                 // Repeated clicks on an old prompt do not count as reviewing new bytes.
                 self.reviewed = None;
+                self.conflict = true;
                 return false;
             }
             self.accept_disk_base(disk);
+        }
+        if self.reverted_disk_edit() {
+            self.disk_edit = None;
         }
         self.revision += 1;
         true
@@ -152,32 +302,59 @@ impl Document {
     /// Pin the version the first conflict prompt refers to. Watch notifications must
     /// never silently advance that decision while the user is looking at an old diff.
     pub(super) fn mark_conflict(&mut self, metadata: &Metadata) {
-        if !self.conflict && !self.is_large() {
+        if !self.conflict && self.reviewed.is_none() {
             self.reviewed = self
                 .path
                 .as_deref()
-                .and_then(|path| FileRevision::read(path, LARGE_FILE).ok());
+                .and_then(|path| FileRevision::read(path, OPEN_LIMIT).ok())
+                .map(|revision| DiskVersion::new(metadata, revision));
         }
         (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
         self.conflict = true;
     }
 
     pub(super) fn matches_saved_bytes(&self, path: &Path) -> bool {
-        self.is_large()
-            || self.disk_revision.is_some_and(|revision| {
-                FileRevision::read(path, self.disk_len).is_ok_and(|found| found == revision)
-            })
+        self.disk_version.is_some_and(|version| {
+            FileRevision::read(path, self.disk_len).is_ok_and(|found| found == version.revision)
+        })
     }
 
-    /// A missing file may be explicitly recreated, but a file appearing while
-    /// the temporary file is written must not be replaced.
-    pub(super) fn save_guard(&self, path: &Path) -> io::Result<Option<FileRevision>> {
-        let Some(metadata) = SaveDestination::read(path)?.0 else {
-            return Ok(None);
-        };
-        if self.conflict || self.disk_differs(&metadata) {
+    pub(super) fn check_failed_save(&mut self, path: &Path) {
+        if self.in_conflict() {
+            return;
+        }
+        match SaveDestination::metadata(path) {
+            Ok(Some(found)) if self.disk_differs(&found) || !self.matches_saved_bytes(path) => {
+                self.mark_conflict(&found);
+            }
+            Ok(None) => self.disk_deleted = true,
+            _ => {}
+        }
+    }
+
+    /// 普通保存绑定已接受的原始字节。只在另存到其他目标时采集该目标自己的版本。
+    pub(super) fn save_guard(
+        &self,
+        path: &Path,
+        intent: SaveTarget,
+    ) -> io::Result<SaveDestination> {
+        if intent != SaveTarget::Other && self.in_conflict() {
             return Err(changed());
         }
-        self.disk_revision.map(Some).ok_or_else(changed)
+        let metadata = SaveDestination::metadata(path)?;
+        let revision = match (intent, metadata) {
+            (SaveTarget::Original, Some(found)) if !self.disk_differs(&found) => {
+                Some(self.disk_version.ok_or_else(changed)?.revision)
+            }
+            (SaveTarget::Original, None)
+                if self.disk_version.is_none() && self.disk_mtime.is_none() =>
+            {
+                None
+            }
+            (SaveTarget::Recreate | SaveTarget::Other, None) => None,
+            (SaveTarget::Other, Some(_)) => Some(FileRevision::read(path, OPEN_LIMIT)?),
+            _ => return Err(changed()),
+        };
+        Ok(SaveDestination { metadata, revision })
     }
 }

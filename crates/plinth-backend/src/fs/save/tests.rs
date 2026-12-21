@@ -185,6 +185,90 @@ fn publish_check_protects_a_file_created_while_the_temporary_file_is_written() {
 }
 
 #[test]
+fn save_race_new_target_is_exclusive_even_after_the_last_check() {
+    let dir = scratch("late-create");
+    let file = dir.join("note.md");
+    let options = SaveOptions {
+        before_publish: Some(&|path| {
+            assert!(!path.exists());
+            std::fs::write(path, b"theirs")
+        }),
+        ..in_memory()
+    };
+    let result = save(&file, &options, |out| out.write_all(b"ours"));
+    assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+    assert!(result.is_err());
+    assert_eq!(names(&dir), ["note.md"]);
+}
+
+#[test]
+fn save_race_does_not_recreate_a_target_removed_during_staging() {
+    let dir = scratch("late-remove");
+    let file = dir.join("note.md");
+    std::fs::write(&file, b"base").unwrap();
+    let result = save(&file, &in_memory(), |out| {
+        out.write_all(b"ours")?;
+        std::fs::rename(&file, dir.join("moved.md"))
+    });
+    assert_eq!(names(&dir), ["moved.md"]);
+    assert_eq!(std::fs::read(dir.join("moved.md")).unwrap(), b"base");
+    assert!(result.is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn save_race_rechecks_the_original_identity_before_both_publish_modes() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = scratch("late-swap");
+    let file = dir.join("note.md");
+    for in_place in [false, true] {
+        std::fs::write(&file, b"base").unwrap();
+        let replacement = dir.join("swap");
+        std::fs::write(&replacement, b"base").unwrap();
+        let original = std::fs::metadata(&file).unwrap();
+        let new = std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap();
+        new.set_modified(original.modified().unwrap()).unwrap();
+        let options = SaveOptions {
+            prefer_in_place: in_place,
+            ..in_memory()
+        };
+        let result = save(&file, &options, |out| {
+            out.write_all(b"ours")?;
+            std::fs::rename(&replacement, &file)
+        });
+        assert_eq!(std::fs::read(&file).unwrap(), b"base");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().ino(),
+            new.metadata().unwrap().ino()
+        );
+        assert!(result.is_err());
+        assert_eq!(names(&dir), ["note.md"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn save_race_does_not_split_a_new_hard_link_before_publish() {
+    let dir = scratch("late-link");
+    let file = dir.join("note.md");
+    let alias = dir.join("alias.md");
+    std::fs::write(&file, b"base").unwrap();
+    let options = SaveOptions {
+        before_publish: Some(&|path| std::fs::hard_link(path, &alias)),
+        ..in_memory()
+    };
+    let result = save(&file, &options, |out| out.write_all(b"ours"));
+    assert_eq!(std::fs::read(&file).unwrap(), b"base");
+    assert_eq!(std::fs::read(&alias).unwrap(), b"base");
+    assert!(result.is_err());
+    assert_eq!(names(&dir), ["alias.md", "note.md"]);
+}
+
+#[test]
 fn a_rejected_in_place_save_never_truncates_the_file() {
     let dir = scratch("guard-in-place");
     let path = dir.join("note.md");

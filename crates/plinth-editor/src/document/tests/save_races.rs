@@ -1,0 +1,162 @@
+//! 控制打开、确认、入队和写入的顺序。等长改写都恢复原修改时间。
+
+use super::*;
+use std::io::{Seek, SeekFrom};
+
+const SIZE: usize = 17_280_000;
+
+fn edited(name: &str, size: usize) -> (Document, PathBuf) {
+    let path = scratch(name).join("note.txt");
+    let mut bytes = b"one two\n".repeat(size.div_ceil(8));
+    bytes.truncate(size);
+    fs::write(&path, bytes).unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert_eq!(doc.is_large(), size as u64 > LARGE_FILE);
+    doc.execute(Command::Insert("mine ".into()), 10, 4);
+    (doc, path)
+}
+
+fn change_middle(path: &Path, byte: u8, replace: bool) {
+    let stamp = fs::metadata(path).unwrap().modified().unwrap();
+    let swap = path.with_extension("swap");
+    if replace {
+        fs::copy(path, &swap).unwrap();
+    }
+    let mut file = fs::File::options()
+        .write(true)
+        .open(if replace { &swap } else { path })
+        .unwrap();
+    file.seek(SeekFrom::Start(file.metadata().unwrap().len() / 2))
+        .unwrap();
+    file.write_all(&[byte]).unwrap();
+    file.set_modified(stamp).unwrap();
+    drop(file);
+    if replace {
+        fs::rename(swap, path).unwrap();
+    }
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), stamp);
+}
+
+fn assert_blocked(doc: &Document, path: &Path, expected: &[u8], result: io::Result<()>) {
+    assert!(fs::read(path).unwrap() == expected, "覆盖了外部版本");
+    assert!(result.is_err());
+    assert!(doc.is_dirty() && doc.in_conflict() && !doc.can_save_quietly());
+    assert_eq!(doc.text_range(0, 5).unwrap(), "mine ");
+}
+
+#[test]
+#[cfg(unix)]
+fn approval_does_not_follow_a_new_inode_with_identical_content_and_mtime() {
+    let (mut doc, path) = edited("reviewed-identity", 32);
+    fs::write(&path, b"outside\n").unwrap();
+    assert!(doc.check_overwrite());
+    assert!(doc.keep_mine());
+    change_middle(&path, b'i', true);
+    assert_eq!(fs::read(&path).unwrap(), b"outside\n");
+    let result = doc.save();
+    assert_blocked(&doc, &path, b"outside\n", result);
+}
+
+#[test]
+fn a_changed_large_piece_source_cannot_be_exported_over_a_separate_file() {
+    let (mut doc, path) = edited("changed-source", SIZE);
+    let target = path.with_extension("copy");
+    fs::write(&target, b"prior copy").unwrap();
+    change_middle(&path, b'X', false);
+    assert!(doc.save_as(target.clone()).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"prior copy");
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert!(doc.is_dirty());
+}
+
+#[test]
+fn replacing_a_large_file_before_enqueue_cannot_advance_the_baseline() {
+    let (mut doc, path) = edited("large-replaced", SIZE);
+    change_middle(&path, b'X', true);
+    let expected = fs::read(&path).unwrap();
+    let result = match doc.begin_save() {
+        Ok(Some(job)) => doc.finish_save(job.run()),
+        Ok(None) => panic!("大文件应在后台保存"),
+        Err(e) => Err(e),
+    };
+    assert_blocked(&doc, &path, &expected, result);
+}
+
+#[test]
+fn a_same_stamp_in_place_edit_after_enqueue_blocks_publication() {
+    let (mut doc, path) = edited("large-queued", SIZE);
+    let job = doc.begin_save().unwrap().unwrap();
+    change_middle(&path, b'X', false);
+    let expected = fs::read(&path).unwrap();
+    let result = doc.finish_save(job.run());
+    assert_blocked(&doc, &path, &expected, result);
+}
+
+#[test]
+fn synchronous_save_checks_bytes_on_both_sides_of_the_large_file_threshold() {
+    for size in [LARGE_FILE - 1, LARGE_FILE, LARGE_FILE + 1] {
+        let (mut doc, path) = edited("large-boundary", size as usize);
+        change_middle(&path, b'X', true);
+        let expected = fs::read(&path).unwrap();
+        let result = doc.save();
+        assert_blocked(&doc, &path, &expected, result);
+    }
+}
+
+#[test]
+fn a_review_of_one_large_version_cannot_approve_another() {
+    let (mut doc, path) = edited("large-review", SIZE);
+    let other = path.with_extension("new");
+    fs::write(&other, b"outside\n").unwrap();
+    fs::rename(other, &path).unwrap();
+    assert!(doc.check_overwrite());
+    change_middle(&path, b'X', false);
+    assert!(!doc.keep_mine());
+    assert!(!doc.keep_mine());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(fs::read(&path).unwrap(), b"outsXde\n");
+}
+
+#[test]
+fn an_accepted_overwrite_checks_the_reviewed_bytes_again_at_save() {
+    for size in [32, SIZE] {
+        let (mut doc, path) = edited("post-confirm", size);
+        let other = path.with_extension("new");
+        fs::write(&other, b"outside\n").unwrap();
+        fs::rename(other, &path).unwrap();
+        assert!(doc.check_overwrite());
+        assert!(doc.keep_mine());
+        change_middle(&path, b'X', false);
+        let result = doc.save();
+        assert_blocked(&doc, &path, b"outsXde\n", result);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_transcoded_large_document_checks_original_bytes_not_the_utf8_scratch_file() {
+    let path = scratch("legacy-race").join("note.txt");
+    let codec = Encoding::Legacy(encoding_rs::GB18030);
+    let line = codec.encode("中文边界𠀀𠀁\n").unwrap();
+    fs::write(&path, line.repeat(LARGE_FILE as usize / line.len() + 1)).unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert_eq!(doc.encoding, codec);
+    doc.execute(Command::Insert("mine ".into()), 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+    change_middle(&path, b'X', false);
+    let expected = fs::read(&path).unwrap();
+    let result = doc.finish_save(job.run());
+    assert_blocked(&doc, &path, &expected, result);
+}
+
+#[test]
+fn a_completed_background_save_must_not_adopt_someone_elses_later_bytes() {
+    let (mut doc, path) = edited("large-receipt", SIZE);
+    let done = doc.begin_save().unwrap().unwrap().run();
+    change_middle(&path, b'X', true);
+    let expected = fs::read(&path).unwrap();
+    doc.finish_save(done).unwrap();
+    doc.execute(Command::Insert("again ".into()), 10, 4);
+    let result = doc.save();
+    assert_blocked(&doc, &path, &expected, result);
+}

@@ -312,6 +312,34 @@ fn background_save_keeps_new_edits_and_detects_an_intervening_write() {
 }
 
 #[test]
+fn a_background_save_finishing_after_undo_marks_only_the_merged_version_saved() {
+    use crate::{AutoMergeOutcome, Command, DiskChange};
+
+    let (target, root) = workspace("undo-save-job");
+    let path = root.join("note.md");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    prepend(&mut doc, "local ");
+    fs::write(&path, "one\ntwo\nexternal three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(doc.try_auto_merge_disk().unwrap(), AutoMergeOutcome::Merged);
+
+    let job = doc.begin_save().unwrap().unwrap();
+    doc.execute(Command::Undo, 10, 4);
+    doc.finish_save(job.run()).unwrap();
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert!(doc.begin_save().is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "local one\ntwo\nexternal three\n"
+    );
+    doc.execute(Command::Redo, 10, 4);
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(doc.can_save_quietly());
+    disconnect(&target);
+}
+
+#[test]
 fn large_remote_document_keeps_a_stable_snapshot() {
     let (target, root) = workspace("original");
     let file = root.join("large.md");

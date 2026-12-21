@@ -574,10 +574,12 @@ pub struct Document {
     disk_len: u64,
     /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
     disk_base: Option<String>,
-    /// 最近接受的磁盘原始字节。仅用于整份读入的文本。
-    pub(crate) disk_revision: Option<disk::FileRevision>,
+    /// 最近接受的磁盘原始字节和文件身份。
+    pub(crate) disk_version: Option<disk::DiskVersion>,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
-    reviewed: Option<disk::FileRevision>,
+    reviewed: Option<disk::DiskVersion>,
+    /// 最后一次合入外部正文的撤销单元，与磁盘后来再次变化产生的冲突独立。
+    disk_edit: Option<DiskEdit>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -596,18 +598,21 @@ pub struct Document {
     started_empty: bool,
 }
 
+struct DiskEdit {
+    version: u64,
+    undone: bool,
+}
+
 /// 从磁盘读出的内容。
 struct Loaded {
     text: Content,
-    disk_revision: Option<disk::FileRevision>,
+    disk_revision: disk::FileRevision,
     /// 检测到的编码。
     encoding: Encoding,
     /// 检测到的换行风格。
     line_ending: LineEnding,
-    /// 读取时文件的修改时间。
-    mtime: Option<Stamp>,
-    /// 读取时文件的大小（字节）。
-    len: u64,
+    /// 与正文来自同一打开句柄的文件信息。
+    metadata: plinth_backend::fs::Metadata,
 }
 
 impl Document {
@@ -679,8 +684,9 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             disk_base: None,
-            disk_revision: None,
+            disk_version: None,
             reviewed: None,
+            disk_edit: None,
             conflict: false,
             disk_deleted: false,
             pending: false,
@@ -1205,7 +1211,7 @@ impl Document {
 
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
-            self.reviewed = self.disk_revision;
+            self.reviewed = self.disk_version;
             // A restored draft did not start from the file just opened.
             self.disk_base = None;
             self.conflict = true;

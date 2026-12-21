@@ -42,6 +42,13 @@ pub(in crate::app) struct SaveBatch {
     conflicts: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveMode {
+    Sync,
+    Background,
+    Recreate,
+}
+
 /// 系统文件对话框的用途。
 #[derive(Debug, Clone)]
 pub enum Pick {
@@ -1133,7 +1140,10 @@ impl App {
             }) else {
                 continue;
             };
-            if doc.check_overwrite() {
+            if doc.deleted_on_disk() {
+                doc.set_disk_deleted(true);
+                batch.conflicts += 1;
+            } else if doc.check_overwrite() {
                 batch.conflicts += 1;
             } else {
                 self.save_by_id(id);
@@ -1167,6 +1177,10 @@ impl App {
     /// 不检查磁盘冲突，调用方已确认可以覆盖。
     pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
         self.write_document_with(id, None, false, true);
+    }
+
+    pub(in crate::app) fn recreate_deleted(&mut self, id: DocumentId) {
+        self.write_document_guarded(id, None, false, SaveMode::Recreate, None);
     }
 
     /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
@@ -1316,7 +1330,12 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
-        self.write_document_guarded(id, to, quiet, background, None)
+        let mode = if background {
+            SaveMode::Background
+        } else {
+            SaveMode::Sync
+        };
+        self.write_document_guarded(id, to, quiet, mode, None)
     }
 
     /// 改链与表格编辑在修改缓冲区前就获取了锁，同步保存时复用同一把锁。
@@ -1325,7 +1344,7 @@ impl App {
         id: DocumentId,
         held: Option<&plinth_config::WorkspaceLock>,
     ) -> bool {
-        self.write_document_guarded(id, None, false, false, held)
+        self.write_document_guarded(id, None, false, SaveMode::Sync, held)
     }
 
     fn write_document_guarded(
@@ -1333,7 +1352,7 @@ impl App {
         id: DocumentId,
         to: Option<PathBuf>,
         quiet: bool,
-        background: bool,
+        mode: SaveMode,
         held: Option<&plinth_config::WorkspaceLock>,
     ) -> bool {
         // 测量会真的模拟输入。窗口失焦、切换标签和关闭窗口也能绕过定时器触发保存。
@@ -1342,7 +1361,7 @@ impl App {
         }
         // 保持写入顺序。后台请求排队，同步请求等上一次保存完成。
         if self.saving(id) {
-            if background && to.is_none() {
+            if mode == SaveMode::Background && to.is_none() {
                 self.disk.saves.queue(id, quiet);
                 return true;
             }
@@ -1399,6 +1418,15 @@ impl App {
             return false;
         };
         let saved_as = to.is_some();
+        if !saved_as && mode != SaveMode::Recreate && doc.deleted_on_disk() {
+            doc.set_disk_deleted(true);
+            let name = doc.name().into_owned();
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-deleted-on-disk", name = name),
+            );
+            return false;
+        }
         // 所有保存都经过这里：磁盘上的文件已被其他程序修改、用户还没选择保留哪一边时不写，
         // 主动保存时切到该标签。自动保存发现冲突时保留当前焦点。
         if !saved_as && doc.check_overwrite() {
@@ -1421,28 +1449,23 @@ impl App {
             return false;
         };
         let edited = doc.is_dirty();
-        if background && to.is_none() {
-            match doc.begin_save() {
-                Ok(Some(job)) => {
-                    self.save_in_background(id, job, quiet, edited, lock);
-                    return true;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let name = doc.name().into_owned();
-                    self.save_failed(id, &name, &e);
-                    return false;
-                }
-            }
-        }
-        let result = match to {
-            Some(path) => doc.save_as(path),
-            None => doc.save(),
+        let result = match (to, mode) {
+            (Some(path), _) => doc.save_as(path).map(|()| None),
+            (None, SaveMode::Recreate) => doc.recreate(),
+            (None, SaveMode::Sync) => doc.save().map(|()| None),
+            (None, SaveMode::Background) => match doc.begin_save() {
+                Ok(None) => doc.save().map(|()| None),
+                result => result,
+            },
         };
         let name = doc.name().into_owned();
 
         match result {
-            Ok(()) => {
+            Ok(Some(job)) => {
+                self.save_in_background(id, job, quiet, edited, lock);
+                true
+            }
+            Ok(None) => {
                 self.document_saved(id, &name, quiet, edited);
                 drop(lock);
                 if saved_as {

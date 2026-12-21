@@ -180,6 +180,15 @@ fn quitting_keeps_unsaved_changes_for_next_time() {
     assert!(!next.editor.documents[0].is_dirty());
     next.activate_tab(3);
     next.save_active();
+    // 重开时原件已缺失，保存请求应等候明确重建，期间保留可读回的草稿。
+    assert!(!gone.exists() && next.editor.documents[3].is_dirty());
+    assert_eq!(next.active_deleted().as_deref(), Some("gone.txt"));
+    back_up_now(&mut next);
+    let waiting = plinth_editor::backup::Backups::new(&root, next.editor.root()).read_all();
+    assert!(waiting.iter().any(|copy| {
+        copy.path == next.editor.documents[3].path && copy.text().unwrap() == "留着 x"
+    }));
+    next.resolve_deleted(DeletedAction::Recreate);
     assert_eq!(std::fs::read_to_string(&gone).unwrap(), "留着 x");
     back_up_now(&mut next);
     let left = plinth_editor::backup::Backups::new(&root, next.editor.root()).read_all();

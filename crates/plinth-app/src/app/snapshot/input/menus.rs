@@ -428,10 +428,17 @@ fn delete_from_the_tree_closes_clean_tabs_and_keeps_dirty_ones() {
     assert_eq!(ws.selected, Some(src));
     assert_eq!(ws.selected_entry().unwrap().name, ws.rows()[src].name);
 
-    // 保留的 `config.rs` 仍可保存：所在目录已被删除时，保存过程会重新创建该目录。
+    // 保留的 `config.rs` 仍可恢复。只有确认重建后才创建已删除的目录。
     let config = app.editor.documents[0].id;
-    assert!(app.save_document(config, None));
+    assert!(!app.save_document(config, None));
+    assert!(!root.join("src").exists());
+    app.recreate_deleted(config);
     assert!(root.join("src/config.rs").is_file());
+    assert!(
+        std::fs::read_to_string(root.join("src/config.rs"))
+            .unwrap()
+            .starts_with("// x\n")
+    );
 
     // 焦点在文件树时按 ⌘⌫ 走同一流程；根目录本身不能删除。
     app.ask_delete(&root);
