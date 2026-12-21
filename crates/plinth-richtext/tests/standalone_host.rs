@@ -160,15 +160,14 @@ impl Harness {
 }
 
 fn end_caret(doc: &str) -> (f32, f32, f32) {
+    layout_at(doc, doc.len()).caret_point(doc.len()).unwrap()
+}
+
+fn layout_at(doc: &str, at: usize) -> Laid {
     let mut host = Harness::new(doc);
-    host.selection = Selection::point(host.rope.len_chars());
+    host.selection = Selection::point(host.rope.byte_to_char(at));
     host.layout("");
-    host.session
-        .layout
-        .as_ref()
-        .unwrap()
-        .caret_point(doc.len())
-        .unwrap()
+    host.session.layout.take().unwrap()
 }
 
 #[test]
@@ -203,6 +202,43 @@ fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
                 assert!(
                     (blank.1 - typed.1).abs() < 0.5 && (blank.2 - typed.2).abs() < 0.5,
                     "{doc:?}: {blank:?} -> {typed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn typing_before_existing_breaks_preserves_the_row_in_and_after_code() {
+    for nl in ["\n", "\r\n"] {
+        let code = format!("```shell{nl}apt{nl}");
+        for prefix in [
+            code.clone(),
+            format!("{code}```{nl}"),
+            format!("{code}```{nl}{nl}"),
+        ] {
+            for suffix in [
+                String::new(),
+                nl.to_owned(),
+                nl.repeat(2),
+                format!("{nl}{nl}下段"),
+            ] {
+                let at = prefix.len();
+                let before = layout_at(&format!("{prefix}{suffix}"), at);
+                let after = layout_at(&format!("{prefix}字{suffix}"), at);
+                let blank = before.caret_point(at).unwrap();
+                let typed = after.caret_point(at).unwrap();
+                assert!(
+                    (blank.0 - typed.0).abs() < 0.5
+                        && (blank.1 - typed.1).abs() < 0.5
+                        && (blank.2 - typed.2).abs() < 0.5,
+                    "{prefix:?} | {suffix:?}: {blank:?} -> {typed:?}"
+                );
+                // 段落填入文字后会改变文末空白，单独比较代码框本身的高度。
+                assert_eq!(
+                    before.block_at(0).unwrap().height,
+                    after.block_at(0).unwrap().height,
+                    "{prefix:?} | {suffix:?}"
                 );
             }
         }

@@ -155,12 +155,12 @@ pub fn caret_on_blank_line(rope: &Rope, selection: Selection) -> bool {
 /// 计算文末虚拟空行的光标绘制与滚动锚点 `(x, y, h)`（相对预览内容顶部，含上留白）。
 pub fn virtual_tail_caret_point(laid: &Laid) -> Point {
     let (_, body_height) = line_box(0.0, laid.key.base);
-    let y = if laid.height > 0.0 {
-        laid.body_bottom() + laid.key.base * laid.key.paragraph_gap
+    if laid.height > 0.0 {
+        let (indent, offset) = laid.next_paragraph;
+        (indent, laid.body_bottom() + offset, body_height)
     } else {
-        laid.origin_y(0.0, 0.0)
-    };
-    (0.0, y, body_height)
+        (0.0, laid.origin_y(0.0, 0.0), body_height)
+    }
 }
 
 #[cfg(test)]

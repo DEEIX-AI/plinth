@@ -151,6 +151,9 @@ impl Laid {
         let (mut y, mut below, mut chars) = (0.0, None, 0);
         let blank_row =
             plinth_typeset::blank_row_height_with(key.base, key.line_height, key.paragraph_gap);
+        let (offset, height) = super::types::line_box(cx.body_baseline(), key.base);
+        let indent = (key.base * cx.first_line_indent).min((key.width - key.base).max(0.0));
+        let center = offset + height * 0.5;
         // During an asynchronous reparse, keep the raw editing fallback rather than attaching
         // old source offsets to the newly edited note.
         let checked = editable && input_checked;
@@ -160,34 +163,53 @@ impl Laid {
             Arc::clone(blank.in_offsets()),
             space_width,
         );
-        let blank_before = |i: usize, offsets: std::ops::Range<usize>| {
-            (checked && !offsets.is_empty() && parsed.collapsed_separator_before(i).is_none())
-                .then_some(offsets)
-        };
         let after = blank.after();
-        // A single conventional final newline need not add a permanent row.
-        let blank_after = checked && after.len() > 2;
         let mapped = live_on_blank_gap(parsed, live, checked);
-        // 未闭合围栏后隔空行输入正文时，解析器会把后文拆成独立段落。
-        // 在首字到来前也让文末空行槽独占这些行，避免代码框重复计高。
+        // 围栏后的第一行取决于围栏是否闭合。未闭合时仍在代码框内，
+        // 已闭合时直接开始正文。两种情况都不能再把它当作段落分隔符。
+        let mut fence_row = None;
+        let mut after_fence = None;
         let raw = raw.and_then(|(i, mut raw)| {
-            if mapped {
-                if !blank_after
-                    || !matches!(
-                        parsed.blocks.get(i),
-                        Some(plinth_markdown::Block::Code { fence: Some(_), .. })
-                    )
-                {
+            let Some(plinth_markdown::Block::Code { fence: Some(_), .. }) = parsed.blocks.get(i)
+            else {
+                return (!mapped).then_some((i, raw));
+            };
+            let range = ranges.get(i)?;
+            let at = range.start + raw.caret;
+            let single_final_break = checked
+                && after.len() == 2
+                && at >= blank.offsets()[after.start]
+                && matches!(raw.kind, plinth_typeset::RawKind::Prose);
+            if !mapped && !single_final_break {
+                return Some((i, raw));
+            }
+            let gap = [blank.before(i + 1), after.clone()].into_iter().find(|r| {
+                r.len() > 1 && (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&at)
+            })?;
+            let closed = crate::mapping::fenced_lines(rope?, range.clone())?.closed;
+            if at < blank.offsets()[gap.start + 1] {
+                fence_row = Some(gap.start);
+                if closed {
+                    after_fence = Some((i, gap.start));
                     return None;
                 }
-                let start = blank.offsets()[after.start].checked_sub(ranges[i].start)?;
-                if start > raw.caret || start >= raw.leaf.end {
-                    return None;
-                }
+                // 输入首字后解析器仍保留后续换行，提前截短会让行号和代码框高度跳动。
+                raw.kind = raw.guess();
+            } else if !closed && gap == after {
+                let start = blank.offsets()[gap.start].checked_sub(range.start)?;
                 raw.leaf.end = raw.block.get(..start)?.trim_end_matches(['\r', '\n']).len();
+            } else {
+                return None;
             }
             Some((i, raw))
         });
+        let remaining = |mut offsets: std::ops::Range<usize>| {
+            if offsets.len() > 1 && fence_row == Some(offsets.start) {
+                offsets.start += 1;
+            }
+            offsets
+        };
+        let after = remaining(after);
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
         let mut fresh = 0usize;
@@ -278,8 +300,7 @@ impl Laid {
             let (margin, margin_bottom) =
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
             let already = blocks.last().map_or(0.0, |(_, b)| b.editing_blank_height());
-            let offsets = blank.before(i);
-            let mapped_gap = blank_before(i, offsets.clone());
+            let offsets = remaining(blank.before(i));
             let margin = below.map_or(0.0, |below: f32| below.max(margin));
             let space = if editable && already == 0.0 && i != 0 {
                 paragraph_spacing(margin, blank_row, offsets.len().saturating_sub(1))
@@ -290,9 +311,14 @@ impl Laid {
                 margin
             };
             if already == 0.0
-                && let Some(offsets) = mapped_gap
+                && checked
+                && offsets.len() > 1
+                && parsed.collapsed_separator_before(i).is_none()
             {
-                blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
+                let gap = blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
+                if let Some(below) = below {
+                    gap.align_paragraphs(below, blank_row, center, indent);
+                }
             }
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -362,9 +388,23 @@ impl Laid {
                 &mut widgets,
             );
             below = Some(margin_bottom);
+            if let Some((owner, start)) = after_fence
+                && owner == i
+            {
+                y += margin_bottom;
+                blanks.push(
+                    start..start + 2,
+                    rope,
+                    y + offset,
+                    height,
+                    indent,
+                    GapOwner::AfterFence(i),
+                );
+                y += blank_row;
+            }
             blocks.push((hash, laid));
         }
-        if blank_after && !blocks.is_empty() {
+        if checked && after.len() > 2 && !blocks.is_empty() {
             let last_block = ranges
                 .iter()
                 .enumerate()
@@ -378,17 +418,17 @@ impl Laid {
             let space = paragraph_spacing(below.unwrap_or(0.0), blank_row, preceding);
             if already == 0.0 {
                 if preceding > 1 {
-                    blanks.push(
-                        after.start..after.end - 1,
-                        rope,
-                        y,
-                        space,
-                        0.0,
-                        GapOwner::BeforeTail,
-                    );
+                    blanks
+                        .push(
+                            after.start..after.end - 1,
+                            rope,
+                            y,
+                            space,
+                            0.0,
+                            GapOwner::BeforeTail,
+                        )
+                        .align_paragraphs(below.unwrap_or_default(), blank_row, center, indent);
                 }
-                let (offset, height) = super::types::line_box(cx.body_baseline(), key.base);
-                let indent = (key.base * cx.first_line_indent).min((key.width - key.base).max(0.0));
                 blanks.push(
                     after.end - 2..after.end,
                     rope,
@@ -436,6 +476,7 @@ impl Laid {
             },
             ranges,
             blanks,
+            next_paragraph: (indent, below.unwrap_or_default() + offset),
             live: live.map(|l| l.key(preedit)),
             caret: std::cell::Cell::new(None),
             drawn_upstream: None,
