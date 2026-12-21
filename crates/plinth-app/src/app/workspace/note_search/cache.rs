@@ -16,6 +16,7 @@ impl SearchNote {
             + self.title_key.capacity()
             + self.folder.capacity()
             + self.heading.capacity()
+            + self.aliases.capacity()
             + self.preview.capacity()
             + self.body.capacity()
             + self.original.as_ref().map_or(0, String::capacity)

@@ -26,8 +26,27 @@ pub(super) fn preview(
     matched: Option<ContentMatch>,
     words: &[&str],
     name_hit: bool,
+    label: Option<BodySnippet>,
 ) -> Option<Preview> {
     let heading = note.heading.trim();
+    // A title or alias is shown in its own coordinates, paired with the real
+    // filename. A hit deeper in the article gets the matching sentence instead.
+    if let Some(label) = label {
+        let snippet = if let Some(m) = matched.filter(|m| !m.heading || label.text != heading) {
+            extract_body_snippet(&note.body, note.original(), m.at, words)
+        } else {
+            BodySnippet {
+                text: note.title.clone(),
+                marks: Vec::new(),
+            }
+        };
+        return Some(Preview {
+            heading: Some(label),
+            snippet,
+            at: matched.map(|m| m.at),
+            jump: !name_hit,
+        });
+    }
     let use_heading = !heading.is_empty() && (!name_hit || matched.is_some_and(|m| m.heading));
     let intro = note
         .original()

@@ -5,6 +5,7 @@ mod body;
 mod relevance;
 pub(super) use body::PendingBody;
 mod grouped;
+mod names;
 mod rank;
 mod search;
 

@@ -34,6 +34,18 @@ impl App {
             && !self.picker_lists_headings()
     }
 
+    pub(in crate::app) fn quick_uses_notes(&self) -> bool {
+        let p = &self.overlays.picker;
+        let (query, goto) = p.search_query(p.input.text());
+        self.product_search_shows_filters()
+            && !query.trim().is_empty()
+            && goto.is_none()
+            && p.search_field != super::SearchField::Name
+            && p.effective_type() != Some(super::SearchGroup::Attachments)
+            && (p.filter == super::PickerFilter::All
+                || (p.filter == super::PickerFilter::Recent && p.literal_body()))
+    }
+
     /// 返回当前打开工作区的可读名称，供搜索框占位符与范围按钮展示。
     pub(crate) fn workspace_display_name(&self) -> Option<String> {
         let root = self.editor.root()?;

@@ -8,6 +8,7 @@ use store::Store;
 
 pub(super) struct Record {
     pub(super) heading: String,
+    pub(super) aliases: String,
     pub(super) preview: String,
     pub(super) intro: String,
     pub(super) chars: usize,
@@ -52,7 +53,7 @@ impl Source {
         })
     }
 
-    fn read(mut self, path: &Path) -> Option<(Record, SearchNote)> {
+    fn read<T>(mut self, path: &Path, consume: impl FnOnce(&str) -> T) -> Option<T> {
         #[cfg(test)]
         READS.with(|n| n.set(n.get() + 1));
         let mut bytes = Vec::new();
@@ -67,20 +68,29 @@ impl Source {
             return None;
         }
         let partial = self.size > PER_NOTE;
-        let text = plinth_editor::encoding::decode_prefix(&bytes, partial);
-        let plain = plinth_preview::markdown::search_text(&text);
-        let mut content = SearchNote::default();
-        content.set_text(plain.text);
-        let record = Record {
-            heading: prefix(&plain.heading, 1024),
-            preview: prefix(&text, 512),
-            intro: prefix(content.original(), 1024),
-            chars: content.original().chars().count(),
-            grams: grams::signature(&content.body),
-            bytes: content.original().len(),
-            partial,
-        };
-        Some((record, content))
+        Some(consume(&plinth_editor::encoding::decode_prefix(
+            &bytes, partial,
+        )))
+    }
+
+    fn index(self, path: &Path) -> Option<(Record, SearchNote)> {
+        let partial = self.size > PER_NOTE;
+        self.read(path, |text| {
+            let plain = plinth_preview::markdown::search_text(text);
+            let mut content = SearchNote::default();
+            content.set_text(plain.text);
+            let record = Record {
+                heading: prefix(&plain.heading, 1024),
+                aliases: plinth_preview::markdown::properties::search_aliases(text),
+                preview: prefix(text, 512),
+                intro: prefix(content.original(), 1024),
+                chars: content.original().chars().count(),
+                grams: grams::signature(&content.body),
+                bytes: content.original().len(),
+                partial,
+            };
+            (record, content)
+        })
     }
 }
 
@@ -204,13 +214,14 @@ impl NoteIndex {
             if !force && let Some(r) = db.get(path, &note.stamp) {
                 return Some(r);
             }
-            let (r, content) = s.read(path)?;
+            let (r, content) = s.index(path)?;
             db.put(path, &note.stamp, &r, &content);
             Some(r)
         });
         if let Some(r) = record {
             note.chars = r.chars;
             note.heading = r.heading;
+            note.aliases = r.aliases;
             note.preview = r.preview;
             bits = r.grams;
             note.partial = r.partial;
@@ -237,23 +248,36 @@ impl NoteIndex {
         Reader {
             index: self,
             db: None,
+            filters: HashMap::new(),
+            cancel: None,
             seen_bytes: 0,
         }
     }
 }
 
-/// One lazy connection per worker. No database or source reads in rendering.
+type Filter = Box<dyn FnMut(&Path, bool) -> bool>;
+
+/// One lazy connection and one ignore matcher per root for this query only.
 pub(in crate::app::workspace) struct Reader<'a> {
     index: &'a NoteIndex,
     db: Option<Store>,
+    filters: HashMap<usize, Filter>,
+    cancel: Option<&'a AtomicBool>,
     seen_bytes: usize,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub(in crate::app::workspace) fn cancellable(mut self, cancel: &'a AtomicBool) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
     pub(in crate::app::workspace) fn expand(
         &mut self,
         note: &SearchNote,
     ) -> Option<Arc<SearchNote>> {
+        let active = || (!self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))).then_some(());
+        active()?;
         if let Ok(mut bodies) = self.index.bodies.lock()
             && let Some(hit) = bodies.get(note.revision)
         {
@@ -266,18 +290,29 @@ impl Reader<'_> {
         let mut loaded = db.content(&note.path, &note.stamp).or_else(|| {
             // The cache can be evicted or unwritable. Only read the same source
             // revision, inside the original workspace, without traversing links.
+            active()?;
             let (root, rel) = relative(&self.index.folders, &note.path)?;
-            let mut include =
-                plinth_editor::search_filter(&self.index.folders[root], &self.index.excludes);
-            if !allowed(&self.index.folders[root], rel, &mut include) {
+            let folder = &self.index.folders[root];
+            let include = self.filters.entry(root).or_insert_with(|| {
+                Box::new(plinth_editor::search_filter(folder, &self.index.excludes))
+            });
+            if !allowed(folder, rel, include) {
                 return None;
             }
             let source = Source::open(&note.path)?;
             if source.stamp != note.stamp {
                 return None;
             }
-            source.read(&note.path).map(|(_, content)| content)
+            // Verification never creates an index record or writes a cache row.
+            active()?;
+            source.read(&note.path, |text| {
+                active()?;
+                let mut content = SearchNote::default();
+                content.set_text(plinth_preview::markdown::search_text(text).text);
+                Some(content)
+            })?
         })?;
+        active()?;
         loaded.title = note.title.clone();
         loaded.heading = note.heading.clone();
         loaded.title_key = note.title_key.clone();
@@ -604,5 +639,40 @@ mod tests {
         fs::write(&ignore, "published/\n").unwrap();
         let ignored = build(&idx.folders, &[], Some(&moved), &HashSet::from([ignore]));
         assert!(ignored.notes.is_empty());
+    }
+
+    #[test]
+    fn aliases_survive_reopening_and_are_replaced_on_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(
+            &path,
+            format!(
+                "---\ndescription: {}\naliases: [Orchard, 花园]\n---\n# Garden",
+                "x".repeat(600)
+            ),
+        )
+        .unwrap();
+        let idx = index_notes(dir.path(), &[]);
+        let reads = READS.with(|n| n.get());
+        let warm = index_notes(dir.path(), &[]);
+        assert_eq!(warm.note(&path).unwrap().aliases, "Orchard\n花园");
+        assert_eq!(READS.with(|n| n.get()), reads);
+        fs::write(&path, "# Only heading").unwrap();
+        let changed = build(
+            &idx.folders,
+            &[],
+            Some(&warm),
+            &HashSet::from([path.clone()]),
+        );
+        assert!(changed.note(&path).unwrap().aliases.is_empty());
+        assert_eq!(warm.note(&path).unwrap().aliases, "Orchard\n花园");
+        assert!(
+            index_notes(dir.path(), &[])
+                .note(&path)
+                .unwrap()
+                .aliases
+                .is_empty()
+        );
     }
 }

@@ -49,6 +49,7 @@ impl Picker {
 pub(super) struct Item {
     hit: QuickHit,
     name: Option<MatchRank>,
+    label: Option<names::Label>,
     recent: usize,
     content: Option<ContentMatch>,
     window: Option<(usize, Box<SearchNote>)>,
@@ -59,6 +60,11 @@ impl Item {
         Self {
             hit: c.hit,
             name: Some(c.rank),
+            label: if let rank::Source::Metadata(label) = c.source {
+                Some(label)
+            } else {
+                None
+            },
             recent: c.recency,
             content: None,
             window: None,
@@ -67,14 +73,15 @@ impl Item {
 
     pub(super) fn article(
         file: usize,
-        name: Option<MatchRank>,
+        name: (Option<MatchRank>, Option<names::Label>),
         recent: usize,
         content: ContentMatch,
         window: Option<(usize, Box<SearchNote>)>,
     ) -> Self {
         Self {
             hit: QuickHit::File(file),
-            name,
+            name: name.0,
+            label: name.1,
             recent,
             content: Some(content),
             window,
@@ -112,9 +119,9 @@ impl Item {
         true
     }
 
-    pub(super) fn keep_best(items: &mut Vec<Self>, limit: usize) {
+    pub(super) fn keep_best(items: &mut Vec<Self>, limit: usize, pin: Option<QuickHit>) {
         if items.len() > limit {
-            items.select_nth_unstable_by_key(limit, Item::order);
+            items.select_nth_unstable_by_key(limit, |item| (Some(item.hit) != pin, item.order()));
             items.truncate(limit);
         }
     }
@@ -128,6 +135,7 @@ impl Item {
     fn order(&self) -> (Reverse<u16>, u32, usize, usize, Option<usize>) {
         use MatchKind::*;
         let name = self.name.map_or(0, |r| match r.kind {
+            Exact if self.label.is_some() => 1400,
             Exact => 2000,
             Prefix => 800,
             Contains => 745,
@@ -142,7 +150,10 @@ impl Item {
         // Reward independent evidence without flattening all body matches to
         // the same bonus. Exact filenames outrank even a combined H1 match.
         let score = name.max(content)
-            + if self.name_hit() {
+            + if self.name_hit()
+                && !(self.label == Some(names::Label::Heading)
+                    && self.content.is_some_and(|m| m.heading))
+            {
                 name.min(content) / 2
             } else {
                 0
@@ -263,8 +274,16 @@ impl App {
                     !dir.ends_with(".asset") || seen.insert(dir)
                 });
             } else {
-                Item::keep_best(&mut items, limit);
+                Item::keep_best(&mut items, limit, p.quick_pin);
                 items.sort_by_key(Item::order);
+            }
+            // The first batch can shift a selected document below the short
+            // mixed-section limit. Keep its slot until the user edits the query.
+            if let Some(pin) = p.quick_pin
+                && let Some(i) = items.iter().position(|item| item.hit == pin)
+                && i >= limit
+            {
+                items.swap(i, limit - 1);
             }
             let more = count > items.len().min(limit) && p.effective_type().is_none();
             sections.push(SearchSection {
@@ -279,6 +298,8 @@ impl App {
                     QuickRow::plain(item.hit)
                 };
                 if group == Documents
+                    && !p.notebook_cache.dirty
+                    && p.notebook_cache.response.is_none()
                     && (item.name_hit() || item.content.is_some())
                     && let Some(index) = p.notebook_cache.index.as_ref()
                     && let Some(path) = item.hit.file().and_then(|i| p.index.absolute(i))
@@ -297,11 +318,13 @@ impl App {
                         m.at -= start;
                         row.window = Some(window);
                     }
+                    let label = item.label.map(|label| search.label(label.text(note)));
                     row.preview = articles::preview(
                         row.window.as_deref().unwrap_or(note),
                         content,
                         highlights,
                         name_hit,
+                        label,
                     );
                 }
                 rows.push(row);

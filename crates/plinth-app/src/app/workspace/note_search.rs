@@ -36,6 +36,7 @@ pub(crate) struct SearchNote {
     pub(super) title_key: String,
     pub(super) body: String,
     pub(super) heading: String,
+    pub(super) aliases: String,
     pub(super) chars: usize,
     original: Option<String>,
 }
@@ -239,7 +240,7 @@ impl App {
     }
 
     pub(in crate::app) fn sync_notebook_search_folders(&mut self) {
-        if self.notebook_search_open() || self.product_search_dialog() {
+        if self.notebook_search_open() || self.quick_uses_notes() {
             self.ensure_notebook_search_cache();
         } else {
             self.overlays.picker.notebook_cache = CachedNoteIndex::default();
@@ -280,7 +281,8 @@ impl App {
         }
         if cache.rescan || !cache.changes.is_empty() {
             cache.dirty = true;
-            if self.notebook_search_open() || self.product_search_dialog() {
+            self.overlays.picker.cancel_body_search();
+            if self.notebook_search_open() || self.quick_uses_notes() {
                 self.start_notebook_scan();
             }
         }
@@ -420,7 +422,7 @@ impl App {
     }
 
     pub(in crate::app) fn poll_notebook_search(&mut self) {
-        let open = self.notebook_search_open() || self.product_search_dialog();
+        let open = self.notebook_search_open() || self.quick_uses_notes();
         let folders = self.notebook_search_folders();
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.folders != folders {

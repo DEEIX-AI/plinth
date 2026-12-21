@@ -1011,6 +1011,7 @@ fn notebook_index_reuses_unchanged_notes_and_removes_deleted_paths() {
     }
     let mut app = ranked_garden(&root);
     let root = app.editor.root().unwrap().to_path_buf();
+    first_file(&mut app, "old content");
     let original = app.overlays.picker.notebook_cache.index.clone().unwrap();
     let kept = || root.join("kept.md");
     let changed = root.join("change.md");
@@ -1038,4 +1039,69 @@ fn notebook_index_reuses_unchanged_notes_and_removes_deleted_paths() {
         after.preview.as_ptr()
     ));
     assert_eq!(first_file(&mut app, "new content"), Some("change.md"));
+}
+
+#[test]
+fn quick_search_only_indexes_notes_for_content_queries() {
+    use crate::app::workspace::picker::SearchGroup;
+    let root = sample_folder("quick-lazy");
+    std::fs::write(root.join("Garden.md"), "# 音乐笔记\n独特段落").unwrap();
+    let mut app = ranked_garden(&root);
+    for query in ["", ">find", "@symbol", ":42", "Garden:2"] {
+        first_file(&mut app, query);
+        assert!(
+            app.overlays.picker.notebook_cache.index.is_none(),
+            "{query}"
+        );
+    }
+    app.overlays.picker.search_field = SearchField::Name;
+    assert_eq!(first_file(&mut app, "Garden"), Some("Garden.md"));
+    assert!(app.overlays.picker.notebook_cache.index.is_none());
+    app.overlays.picker.search_field = SearchField::All;
+    app.overlays.picker.search_type = Some(SearchGroup::Attachments);
+    first_file(&mut app, "Garden");
+    assert!(app.overlays.picker.notebook_cache.index.is_none());
+    app.overlays.picker.search_type = None;
+    assert_eq!(first_file(&mut app, "独特段落"), Some("Garden.md"));
+}
+
+#[test]
+fn quick_search_combines_aliases_and_translated_names_with_body_terms() {
+    let root = sample_folder("quick-aliases").join("Garden");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("Tahoe icons.md"),
+        format!(
+            "---\naliases: [苹果菜单设计, Orchard]\n---\n# Tahoe 的图标令人难评\n{}\n工具栏布局",
+            "正文".repeat(500)
+        ),
+    )
+    .unwrap();
+    let mut app = ranked_garden(&root);
+    for query in [
+        "苹果菜单设计",
+        "tb",
+        "Orchrad",
+        "Orchard 图标",
+        "pgcdsj 工具栏布局",
+        "Tahoe 工具栏布局",
+    ] {
+        assert_eq!(
+            first_file(&mut app, query),
+            Some("Tahoe icons.md"),
+            "{query}"
+        );
+        let p = &app.overlays.picker;
+        assert_eq!(
+            (0..p.hits.len()).filter_map(|i| p.quick_file(i)).count(),
+            1,
+            "{query}"
+        );
+    }
+    app.overlays.picker.search_field = SearchField::Name;
+    assert_eq!(first_file(&mut app, "苹果菜单设计"), None);
+    assert_eq!(first_file(&mut app, "图标"), None);
+    app.overlays.picker.search_field = SearchField::Body;
+    assert_eq!(first_file(&mut app, "苹果菜单设计"), None);
+    assert_eq!(first_file(&mut app, "图标"), Some("Tahoe icons.md"));
 }

@@ -72,7 +72,7 @@ impl<'a> Scorer<'a> {
         &mut self,
         i: usize,
         note: &SearchNote,
-        allow_name: bool,
+        covered_names: u16,
         reader: &mut Reader<'_>,
         capture_window: bool,
     ) -> Option<Evidence> {
@@ -86,11 +86,11 @@ impl<'a> Scorer<'a> {
         // Refine false positives below for documents that we actually read.
         let mut body_possible = false;
         let mut covered = true;
-        for term in &mut self.terms {
+        for (word, term) in self.terms.iter_mut().enumerate() {
             if term.possible(i) {
                 term.documents += 1;
                 body_possible = true;
-            } else if !allow_name || !note.title_key.contains(term.text) {
+            } else if covered_names & (1 << word) == 0 {
                 covered = false;
             }
         }
@@ -119,7 +119,7 @@ impl<'a> Scorer<'a> {
             }
             if counts[word] > 0 {
                 matched += 1;
-            } else if !allow_name || !note.title_key.contains(term.text) {
+            } else if covered_names & (1 << word) == 0 {
                 // Still count later terms for their individual document frequencies.
                 complete = false;
             }
@@ -154,7 +154,8 @@ impl<'a> Scorer<'a> {
         })
     }
 
-    pub fn finish(self) -> impl Fn(&SearchNote, Evidence) -> ContentMatch {
+    pub fn finish(&self) -> impl Fn(&SearchNote, &Evidence) -> ContentMatch + use<'a> {
+        let phrase = self.phrase;
         let average = self.chars as f32 / self.documents.max(1) as f32;
         let weights: Vec<_> = self
             .terms
@@ -176,9 +177,9 @@ impl<'a> Scorer<'a> {
             // across corpora, while retaining the relative weight of rare terms.
             let relevance = bm25 / (2.2 * total).max(f32::EPSILON);
             let title = note.heading.to_lowercase();
-            let heading = title.contains(self.phrase);
+            let heading = title.contains(phrase);
             let score = if heading {
-                let base = if title == self.phrase { 1180 } else { 920 };
+                let base = if title == phrase { 1180 } else { 920 };
                 base + (100.0 * relevance).round() as u16
             } else if hit.phrase {
                 500 + (200.0 * relevance).round() as u16

@@ -21,6 +21,9 @@ use crate::workspace::tree::walker;
 use crate::workspace::tree::{HIDDEN, folder_prefixes, is_listed_file};
 use crate::workspace::watch::Changes;
 
+/// 按匹配质量排序的文件表下标。
+pub type RankedFiles = Vec<(MatchRank, usize)>;
+
 /// 索引收录的最大文件数（个，经验值）。
 ///
 /// 文件再多用户也无法逐个浏览，而且打分要遍历整张文件表。
@@ -587,7 +590,7 @@ impl FileIndex {
         query: &QuickQuery,
         title_only: bool,
         scope: Option<&str>,
-    ) -> Vec<(MatchRank, usize)> {
+    ) -> RankedFiles {
         self.ranked_with_recent(query, title_only, scope, &[])
     }
 
@@ -598,7 +601,7 @@ impl FileIndex {
         title_only: bool,
         scope: Option<&str>,
         recent: &[usize],
-    ) -> Vec<(MatchRank, usize)> {
+    ) -> RankedFiles {
         self.ranked_partitions(query, title_only, scope, recent, |_| false)
             .0
     }
@@ -612,7 +615,7 @@ impl FileIndex {
         scope: Option<&str>,
         recent: &[usize],
         secondary: impl Fn(IndexedFile<'_>) -> bool,
-    ) -> (Vec<(MatchRank, usize)>, Vec<(MatchRank, usize)>) {
+    ) -> (RankedFiles, RankedFiles) {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() {

@@ -6,6 +6,7 @@ use plinth_editor::{MatchKind, MatchRank};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
     File,
+    Metadata(super::names::Label),
     Recent,
     Workspace,
     Setting,
@@ -53,7 +54,7 @@ impl RankedHits {
                 Source::Command => Some(&mut commands),
                 Source::Setting => Some(&mut settings),
                 Source::Workspace => Some(&mut workspaces),
-                Source::File | Source::Recent => None,
+                Source::File | Source::Recent | Source::Metadata(_) => None,
             };
             if let Some(slots) = remaining {
                 if *slots == 0 {

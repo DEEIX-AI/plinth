@@ -271,6 +271,7 @@ impl App {
         picker.input = TextField::default();
         picker.hits.clear();
         picker.quick.clear();
+        picker.quick_pin = None;
         picker.body_search = None;
         picker.passage_jump = None;
         picker.default = None;
@@ -319,7 +320,6 @@ impl App {
         if is_plain_picker && self.writing_workspace() {
             self.overlays.picker.height = None;
             self.overlays.picker.motion = None;
-            self.ensure_notebook_search_cache();
         }
         if let Some(popup) = &property {
             use crate::app::preview::markdown::properties::popup::PropertyInput;
@@ -627,6 +627,7 @@ impl App {
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
+        self.overlays.picker.quick_pin = None;
         self.overlays.picker.body_search = None;
         self.overlays.picker.sections.clear();
         if self.overlays.picker.property.is_some() {
@@ -802,11 +803,11 @@ impl App {
     /// 后台索引到达时，已移到的行跟随目标，默认首行则跟随新的排序。
     pub(super) fn refresh_indexed_hits(&mut self, wanted: Option<QuickHit>) {
         let picker = &self.overlays.picker;
-        let moved = picker.selected > 0;
+        let moved = picker.selected > 0 || picker.quick_pin.is_some();
         let scroll = picker.scroll;
         self.picker_refresh();
-        if moved && let Some(pending) = &mut self.overlays.picker.body_search {
-            pending.wanted = wanted;
+        if moved {
+            self.overlays.picker.quick_pin = wanted;
         }
         if moved
             && let Some(at) = wanted.and_then(|target| {
@@ -1177,10 +1178,7 @@ pub(in crate::app) enum PickerMode {
 impl Picker {
     pub(in crate::app) fn select_quick_row(&mut self, row: usize) {
         self.selected = row;
-        let hit = self.quick_hit(row);
-        if let Some(pending) = &mut self.body_search {
-            pending.wanted = hit;
-        }
+        self.quick_pin = self.quick_hit(row);
     }
 
     pub(crate) fn literal_body(&self) -> bool {
@@ -1193,6 +1191,10 @@ impl Picker {
         } else {
             split_goto(input)
         }
+    }
+
+    pub(super) fn cancel_body_search(&mut self) {
+        self.body_search = None;
     }
 
     pub(crate) fn body_search_pending(&self) -> bool {
@@ -1247,6 +1249,7 @@ pub struct Picker {
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
     quick: Vec<quick::QuickRow>,
+    quick_pin: Option<QuickHit>,
     body_search: Option<quick::PendingBody>,
     /// 本次搜索的最近项目快照。
     pub(crate) locations: Vec<Recent<PathBuf>>,
@@ -1323,6 +1326,7 @@ impl Default for Picker {
             property: None,
             hits: Vec::new(),
             quick: Vec::new(),
+            quick_pin: None,
             body_search: None,
             passage_jump: None,
             locations: Vec::new(),

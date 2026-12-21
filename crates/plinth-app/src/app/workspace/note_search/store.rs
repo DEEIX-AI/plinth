@@ -47,7 +47,7 @@ mod native {
                 .db
                 .as_ref()?
                 .prepare_cached(
-                    "SELECT heading,preview,chars,grams,intro,bytes,partial
+                    "SELECT heading,preview,chars,grams,intro,bytes,partial,aliases
                  FROM note_index WHERE id=?1 AND stamp=?2",
                 )
                 .ok()?;
@@ -61,6 +61,7 @@ mod native {
                         intro: r.get(4)?,
                         bytes: r.get::<_, u32>(5)? as usize,
                         partial: r.get(6)?,
+                        aliases: r.get(7)?,
                     })
                 })
                 .ok()?;
@@ -116,15 +117,15 @@ mod native {
             // just this pair if a cache write fails midway through a scan.
             let write = || -> rusqlite::Result<()> {
                 db.prepare_cached(
-                    "INSERT INTO note_index(id,stamp,heading,preview,chars,grams,intro,bytes,partial)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                    "INSERT INTO note_index(id,stamp,heading,preview,chars,grams,intro,bytes,partial,aliases)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                      ON CONFLICT(id) DO UPDATE SET
                         stamp=excluded.stamp,heading=excluded.heading,preview=excluded.preview,
                         chars=excluded.chars,grams=excluded.grams,intro=excluded.intro,
-                        bytes=excluded.bytes,partial=excluded.partial",
+                        bytes=excluded.bytes,partial=excluded.partial,aliases=excluded.aliases",
                 )?.execute(params![
                     id.as_slice(), stamp, r.heading, r.preview, r.chars as i64,
-                    r.grams, r.intro, r.bytes as i64, r.partial
+                    r.grams, r.intro, r.bytes as i64, r.partial, r.aliases
                 ])?;
                 db.prepare_cached(
                     "INSERT INTO note_content(id,stamp,visible,needs_fold,bytes)
@@ -217,7 +218,7 @@ mod native {
                 PRAGMA foreign_keys=ON;
                 CREATE TABLE IF NOT EXISTS note_index(
                     id BLOB PRIMARY KEY, stamp TEXT, heading TEXT, preview TEXT,
-                    chars INTEGER, grams BLOB, intro TEXT, bytes INTEGER, partial INTEGER);
+                    chars INTEGER, grams BLOB, intro TEXT, bytes INTEGER, partial INTEGER, aliases TEXT);
                 CREATE TABLE IF NOT EXISTS note_content(
                     id BLOB PRIMARY KEY REFERENCES note_index(id) ON DELETE CASCADE,
                     stamp TEXT, visible TEXT, needs_fold INTEGER, bytes INTEGER);
@@ -225,8 +226,52 @@ mod native {
                 BEGIN IMMEDIATE;",
             )
             .ok()?;
+            // Existing v2 rows with front matter need one reparse. NULL is
+            // intentionally a cache miss, distinct from a verified empty list.
+            if db
+                .prepare("SELECT aliases FROM note_index LIMIT 0")
+                .is_err()
+            {
+                db.execute_batch(
+                    "ALTER TABLE note_index ADD COLUMN aliases TEXT;
+                     UPDATE note_index SET aliases='' WHERE ltrim(preview, char(65279)) NOT LIKE '---%';"
+                ).ok()?;
+            }
+        } else if !db
+            .query_row("SELECT EXISTS(SELECT 1 FROM note_content)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .ok()?
+        {
+            // Do not issue a failing SELECT per candidate in a metadata-only cache.
+            return None;
         }
         Some(db)
+    }
+
+    #[test]
+    fn upgrade_reuses_plain_notes_and_refreshes_unparsed_front_matter() {
+        let dir = tempfile::tempdir().unwrap();
+        // Match Store::connect even when the system temporary folder is a symlink.
+        let path = plinth_config::files::canonicalize(dir.path())
+            .unwrap()
+            .join("v2.sqlite3");
+        Connection::open(&path).unwrap().execute_batch(
+            "CREATE TABLE note_index(id BLOB PRIMARY KEY, preview TEXT);
+            INSERT INTO note_index VALUES (X'01', '# plain'), (X'02', '---'), (X'03', char(65279)||'---');"
+        ).unwrap();
+        let db = open_database(&path, true).unwrap();
+        let aliases = |id| {
+            db.query_row("SELECT aliases FROM note_index WHERE rowid=?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(aliases(1), Some(String::new()));
+        assert_eq!(aliases(2), None);
+        assert_eq!(aliases(3), None);
+        db.execute_batch("COMMIT").unwrap();
+        assert!(open_database(&path, true).is_some());
     }
 }
 

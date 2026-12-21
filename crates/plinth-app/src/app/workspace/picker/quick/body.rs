@@ -17,13 +17,20 @@ struct Request {
     filter: PickerFilter,
     recent: Vec<usize>,
     notes: Arc<NoteIndex>,
+    names: Vec<names::Evidence>,
     cancelled: AtomicBool,
+}
+
+struct Batch {
+    files: FileIndex,
+    rows: Vec<Item>,
+    complete: bool,
 }
 
 struct Scheduled {
     due: Instant,
     files: FileIndex,
-    send: mpsc::Sender<(FileIndex, Vec<Item>)>,
+    send: mpsc::Sender<Batch>,
 }
 
 fn body_delay(text: &str) -> Duration {
@@ -38,8 +45,7 @@ pub(in crate::app::workspace::picker) struct PendingBody {
     scheduled: Option<Scheduled>,
     request: Arc<Request>,
     candidates: Vec<Candidate>,
-    pub(in crate::app::workspace::picker) wanted: Option<QuickHit>,
-    response: mpsc::Receiver<(FileIndex, Vec<Item>)>,
+    response: mpsc::Receiver<Batch>,
 }
 
 impl Drop for PendingBody {
@@ -56,6 +62,7 @@ impl Request {
             && picker.scope_folder == self.folder
             && picker.filter == self.filter
             && !picker.notebook_cache.dirty
+            && picker.notebook_cache.response.is_none()
             && picker.index.same_search_snapshot(files)
             && picker
                 .notebook_cache
@@ -64,16 +71,31 @@ impl Request {
                 .is_some_and(|idx| Arc::ptr_eq(idx, &self.notes))
     }
 
-    fn run(&self, files: &FileIndex) -> Option<Vec<Item>> {
+    fn run(&self, files: &FileIndex, mut publish: impl FnMut(Vec<Item>)) -> Option<Vec<Item>> {
         if self.cancelled.load(Ordering::Relaxed) {
             return None;
         }
         let lower = self.text.to_lowercase();
         let mut scorer = Scorer::new(&lower, &self.notes);
-        let mut reader = self.notes.reader();
+        let mut reader = self.notes.reader().cancellable(&self.cancelled);
         let allow_name = self.field == SearchField::All;
         let recent_only = self.filter == PickerFilter::Recent;
         let mut hits = Vec::new();
+        let mut matcher = allow_name.then(|| QuickQuery::new(&self.text));
+        let mut first_batch = true;
+        let started = Instant::now();
+        let mut rank = |id, i: usize, window, content| {
+            let file = matcher
+                .as_mut()
+                .and_then(|q| q.score_file(files.file(id)?, false));
+            let name = self.names.get(i).copied().unwrap_or_default().best(file);
+            let recent = self
+                .recent
+                .iter()
+                .position(|&file| file == id)
+                .unwrap_or(usize::MAX);
+            Item::article(id, name, recent, content, window)
+        };
         let limit = plinth_editor::PICKER_MAX_RESULTS;
         for (i, note) in self.notes.notes.iter().enumerate() {
             if self.cancelled.load(Ordering::Relaxed) {
@@ -95,43 +117,49 @@ impl Request {
             } else {
                 None
             };
+            let covered = self.names.get(i).map_or(0, |e| e.covered);
             if let Some(evidence) =
-                scorer.observe(i, note, allow_name, &mut reader, hits.len() < limit)
+                scorer.observe(i, note, covered, &mut reader, hits.len() < limit)
                 && let Some(id) = scoped.or_else(|| files.position_of(&note.path))
             {
-                hits.push((id, note, evidence));
+                hits.push((id, i, evidence));
+            }
+            // One early page bounds extra ranking and event traffic. Keep the
+            // complete candidate set for corpus statistics and late winners.
+            if first_batch
+                && !hits.is_empty()
+                && i + 1 < self.notes.notes.len()
+                && (hits.len() >= 24 || started.elapsed() >= Duration::from_millis(16))
+            {
+                first_batch = false;
+                let score = scorer.finish();
+                publish(
+                    hits.iter()
+                        .map(|(id, i, hit)| {
+                            rank(
+                                *id,
+                                *i,
+                                hit.window.clone(),
+                                score(&self.notes.notes[*i], hit),
+                            )
+                        })
+                        .collect(),
+                );
             }
         }
         let score = scorer.finish();
-        let mut matcher = allow_name.then(|| QuickQuery::new(&self.text));
         let mut docs = Vec::with_capacity(hits.len());
-        for (id, note, mut evidence) in hits {
+        for (id, i, evidence) in hits {
             if self.cancelled.load(Ordering::Relaxed) {
                 return None;
             }
-            // A body hit may be outside the filename top 200. Recover its name
-            // evidence before limiting results, including pinyin and typo matches.
-            let name = matcher
-                .as_mut()
-                .and_then(|query| query.score_file(files.file(id)?, false));
-            let recent = self
-                .recent
-                .iter()
-                .position(|&file| file == id)
-                .unwrap_or(usize::MAX);
-            let window = evidence.window.take();
-            docs.push(Item::article(
-                id,
-                name,
-                recent,
-                score(note, evidence),
-                window,
-            ));
+            let content = score(&self.notes.notes[i], &evidence);
+            docs.push(rank(id, i, evidence.window, content));
         }
         // Keep at most one page of passages during ranking. For broad queries
         // fetch any later winners only after the result limit has been applied.
         if docs.len() > limit {
-            Item::keep_best(&mut docs, limit);
+            Item::keep_best(&mut docs, limit, None);
             docs.retain_mut(|item| {
                 !self.cancelled.load(Ordering::Relaxed)
                     && item.fill_window(files, &self.notes, &mut reader)
@@ -143,14 +171,18 @@ impl Request {
 
 impl App {
     pub(super) fn refresh_grouped(&mut self, text: &str) {
+        if self.quick_uses_notes() {
+            self.ensure_notebook_search_cache();
+        }
         let mut search = Search::new(text);
         let candidates = search.candidates(self);
         let rows = self.grouped_search(text, &mut search, &candidates, Vec::new());
         self.install_quick_rows(rows, text);
         let picker = &self.overlays.picker;
-        if picker.search_field == SearchField::Name
-            || picker.effective_type() == Some(SearchGroup::Attachments)
+        if !self.quick_uses_notes()
             || picker.index.is_empty()
+            || picker.notebook_cache.dirty
+            || picker.notebook_cache.response.is_some()
         {
             return;
         }
@@ -171,6 +203,7 @@ impl App {
             filter: picker.filter,
             recent: Search::recent_indices(self),
             notes: Arc::clone(notes),
+            names: search.evidence,
             cancelled: AtomicBool::new(false),
         });
         let (send, response) = mpsc::channel();
@@ -188,7 +221,6 @@ impl App {
             }),
             request,
             candidates,
-            wanted: None,
             response,
         });
         if delay.is_zero() {
@@ -206,9 +238,28 @@ impl App {
         }
         let Scheduled { files, send, .. } = pending.scheduled.take()?;
         let request = Arc::clone(&pending.request);
+        let proxy = self.link.proxy.clone();
         self.spawn_then(UserEvent::QuickBodySearched, move || {
-            if let Some(rows) = request.run(&files) {
-                let _ = send.send((files, rows));
+            let publish = |rows| {
+                if let Some(proxy) = &proxy
+                    && !request.cancelled.load(Ordering::Relaxed)
+                    && send
+                        .send(Batch {
+                            files: files.search_snapshot(),
+                            rows,
+                            complete: false,
+                        })
+                        .is_ok()
+                {
+                    let _ = proxy.send_event(UserEvent::QuickBodySearched);
+                }
+            };
+            if let Some(rows) = request.run(&files, publish) {
+                let _ = send.send(Batch {
+                    files,
+                    rows,
+                    complete: true,
+                });
             }
         });
         None
@@ -218,8 +269,12 @@ impl App {
         let Some(pending) = self.overlays.picker.body_search.take() else {
             return;
         };
-        let (files, docs) = match pending.response.try_recv() {
-            Ok(answer) => answer,
+        let Batch {
+            files,
+            rows: docs,
+            complete,
+        } = match pending.response.try_recv() {
+            Ok(answer) => pending.response.try_iter().last().unwrap_or(answer),
             Err(mpsc::TryRecvError::Empty) => {
                 // A cancelled worker woke the event loop before this one finished.
                 self.overlays.picker.body_search = Some(pending);
@@ -236,7 +291,7 @@ impl App {
         }
         // Only explicit navigation pins a row. Leaving preview open across
         // queries must not pin the first filename ahead of a better body hit.
-        let wanted = pending.wanted;
+        let wanted = picker.quick_pin;
         let text = &pending.request.text;
         let rows = self.grouped_search(text, &mut Search::new(text), &pending.candidates, docs);
         self.install_quick_rows(rows, text);
@@ -247,6 +302,9 @@ impl App {
         picker.armed_confirm = None;
         if picker.selected == 0 {
             picker.scroll = 0.0;
+        }
+        if !complete {
+            picker.body_search = Some(pending);
         }
         self.picker_reveal();
         if self.picker_backdrop_eligible() {
@@ -277,6 +335,7 @@ mod tests {
             filter: picker.filter,
             recent: Vec::new(),
             notes,
+            names: Vec::new(),
             cancelled: AtomicBool::new(false),
         });
         assert!(request.current(picker, &files));
@@ -294,7 +353,6 @@ mod tests {
             }),
             request: Arc::clone(&request),
             candidates: Vec::new(),
-            wanted: None,
             response,
         });
         assert_eq!(app.quick_body_tick(now), Some(due));
@@ -317,7 +375,162 @@ mod tests {
         assert!(!request.current(picker, &files));
         picker.input.set_text("");
         app.picker_refresh();
-        assert!(request.run(&files).is_none());
+        assert!(
+            request
+                .run(&files, |_| panic!("cancelled search sent a batch"))
+                .is_none()
+        );
         assert_eq!(app.quick_body_tick(due), None);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods, reason = "isolated note fixtures")]
+    fn names_are_available_before_any_body_work_and_preserve_their_own_marks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Tahoe icons.md");
+        std::fs::write(
+            &path,
+            "---\naliases: [果园设计]\n---\n# Tahoe 的图标令人难评\n菜单",
+        )
+        .unwrap();
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(dir.path());
+        app.panels.sidebar.legacy_chrome = false;
+        app.open_picker();
+        app.ensure_notebook_search_cache();
+        for (text, label, expected) in [
+            ("tb", "Tahoe 的图标令人难评", vec![7, 8]),
+            ("果园设计", "果园设计", vec![0, 1, 2, 3]),
+            ("图标", "Tahoe 的图标令人难评", vec![7, 8]),
+        ] {
+            let mut search = Search::new(text);
+            let names = search.candidates(&mut app);
+            let rows = app.grouped_search(text, &mut search, &names, vec![]);
+            assert_eq!(
+                rows.iter().filter_map(|r| r.hit.file()).count(),
+                1,
+                "{text}"
+            );
+            let preview = rows[0].preview.as_ref().unwrap();
+            let heading = preview.heading.as_ref().unwrap();
+            assert_eq!(heading.text, label);
+            assert_eq!(heading.marks, expected);
+            assert_eq!(preview.snippet.text, "Tahoe icons");
+            assert!(!preview.jump);
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods, reason = "isolated note fixtures")]
+    fn first_body_batch_does_not_truncate_the_scan_and_can_cancel_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..40 {
+            std::fs::write(
+                dir.path().join(format!("{i:02}.md")),
+                format!("{} needle", "x".repeat(1400)),
+            )
+            .unwrap();
+        }
+        let notes = crate::app::workspace::note_search::index_notes(dir.path(), &[]);
+        let files = FileIndex::collect_now(dir.path());
+        let request = Request {
+            text: "needle".into(),
+            field: SearchField::Body,
+            kind: None,
+            folder: None,
+            filter: PickerFilter::All,
+            recent: Vec::new(),
+            notes: Arc::new(notes),
+            names: Vec::new(),
+            cancelled: AtomicBool::new(false),
+        };
+        let mut sizes = Vec::new();
+        let all = request.run(&files, |rows| sizes.push(rows.len())).unwrap();
+        assert_eq!(all.len(), 40);
+        assert_eq!(sizes.len(), 1);
+        assert!((1..40).contains(&sizes[0]));
+        let stopped = request.run(&files, |_| request.cancelled.store(true, Ordering::Relaxed));
+        assert!(stopped.is_none());
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods, reason = "isolated note fixtures")]
+    fn manual_first_row_stays_selected_across_a_late_mixed_section_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c", "d"] {
+            std::fs::write(dir.path().join(format!("{name}.md")), "# Needle\nBody").unwrap();
+        }
+        std::fs::write(dir.path().join("needle.svg"), "").unwrap();
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(dir.path());
+        app.panels.sidebar.legacy_chrome = false;
+        app.open_picker();
+        app.ensure_notebook_search_cache();
+        let picker = &mut app.overlays.picker;
+        picker.input.set_text("needle");
+        let files = picker.index.search_snapshot();
+        let request = Arc::new(Request {
+            text: "needle".into(),
+            field: SearchField::All,
+            kind: None,
+            folder: None,
+            filter: PickerFilter::All,
+            recent: Vec::new(),
+            notes: picker.notebook_cache.index.clone().unwrap(),
+            names: Vec::new(),
+            cancelled: AtomicBool::new(false),
+        });
+        let (send, response) = mpsc::channel();
+        let asset = files
+            .position_of(&request.notes.notes[0].path.with_file_name("needle.svg"))
+            .unwrap();
+        picker.body_search = Some(PendingBody {
+            response,
+            request,
+            scheduled: None,
+            candidates: vec![Candidate {
+                hit: QuickHit::File(asset),
+                rank: plinth_editor::MatchRank {
+                    kind: plinth_editor::MatchKind::Exact,
+                    cost: 0,
+                },
+                recency: 0,
+                source: rank::Source::File,
+            }],
+        });
+        let docs = (0..files.len()).filter(|i| *i != asset).collect::<Vec<_>>();
+        let article = |id| {
+            Item::article(
+                id,
+                (None, None),
+                0,
+                articles::ContentMatch {
+                    score: 500 + id as u16,
+                    at: 0,
+                    heading: true,
+                },
+                None,
+            )
+        };
+        send.send(Batch {
+            files: files.search_snapshot(),
+            rows: vec![article(docs[0])],
+            complete: false,
+        })
+        .unwrap();
+        app.poll_quick_body();
+        assert!(app.overlays.picker.body_search_pending());
+        app.overlays.picker.select_quick_row(0);
+        send.send(Batch {
+            files,
+            rows: docs.iter().copied().map(article).collect(),
+            complete: true,
+        })
+        .unwrap();
+        app.poll_quick_body();
+        let picker = &app.overlays.picker;
+        assert!(!picker.body_search_pending());
+        assert_eq!(picker.quick_file(picker.selected), Some(docs[0]));
+        assert_ne!(picker.quick_file(0), Some(docs[0]));
     }
 }

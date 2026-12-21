@@ -2,7 +2,7 @@
 
 use super::rank::{Candidate, Source};
 use super::{App, QuickHit, QuickRow, Recent, Setting, searchable};
-use super::{SearchField, SearchGroup};
+use super::{SearchField, SearchGroup, names};
 use crate::app::input::palette::{action_rank, palette};
 use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
@@ -10,6 +10,8 @@ use std::path::Path;
 
 pub(super) struct Search {
     query: QuickQuery,
+    names: Option<names::Names>,
+    pub evidence: Vec<names::Evidence>,
     with_path: bool,
     path: Option<String>,
     include_actions: bool,
@@ -22,6 +24,8 @@ impl Search {
             with_path: path.is_some() || text.contains(char::is_whitespace),
             include_actions: path.is_none() && text.chars().nth(1).is_some(),
             query: QuickQuery::new(text),
+            names: names::Names::new(text),
+            evidence: Vec::new(),
             path,
         }
     }
@@ -60,7 +64,7 @@ impl Search {
         }
     }
 
-    fn workspace_files(&self, app: &mut App, ranked: &mut Vec<Candidate>) {
+    fn workspace_files(&mut self, app: &mut App, ranked: &mut Vec<Candidate>) {
         let recent = Self::recent_indices(app);
         let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
@@ -83,6 +87,58 @@ impl Search {
             source: Source::File,
             recency: recent.iter().position(|&id| id == i).unwrap_or(usize::MAX),
         }));
+        if grouped
+            && p.goto.is_none()
+            && p.search_field == SearchField::All
+            && p.effective_type() != Some(SearchGroup::Attachments)
+            && !p.notebook_cache.dirty
+            && p.notebook_cache.response.is_none()
+            && let Some(index) = p.notebook_cache.index.as_ref()
+            && let Some(names) = &mut self.names
+        {
+            let files: std::collections::HashMap<_, _> = ranked
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| Some((c.hit.file()?, i)))
+                .collect();
+            self.evidence.reserve(index.notes.len());
+            for note in &index.notes {
+                let evidence = names.score(&mut self.query, note);
+                self.evidence.push(evidence);
+                let (Some(rank), Some(label)) = (evidence.rank, evidence.label) else {
+                    continue;
+                };
+                let Some(id) = p
+                    .index
+                    .position_of(&note.path)
+                    .filter(|&id| p.accepts_file(id))
+                else {
+                    continue;
+                };
+                let candidate = Candidate {
+                    hit: QuickHit::File(id),
+                    rank,
+                    source: Source::Metadata(label),
+                    recency: recent.iter().position(|&i| i == id).unwrap_or(usize::MAX),
+                };
+                match files.get(&id) {
+                    Some(&i) if rank < ranked[i].rank => ranked[i] = candidate,
+                    Some(_) => {}
+                    None => ranked.push(candidate),
+                }
+            }
+        }
+    }
+
+    pub fn label(&mut self, text: &str) -> super::dialog::BodySnippet {
+        let marks = self
+            .names
+            .as_mut()
+            .map_or_else(Vec::new, |n| n.marks(&mut self.query, text));
+        super::dialog::BodySnippet {
+            text: text.to_owned(),
+            marks,
+        }
     }
 
     fn other_locations(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
