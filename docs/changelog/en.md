@@ -1,3 +1,26 @@
+## 0.1.1 · 2026-12-21
+
+On Plinth 0.1.0 stable, check for updates on the Stable channel. If you use 0.0.x or a 0.1.0 beta, save your work, quit Plinth and manually install the matching package once. Keep your settings and workspaces.
+
+### ✨ Feature
+
+- On macOS, select a Markdown file in Finder and press Space to preview it. Manage competing preview extensions in Settings → General → Finder Quick Look.
+- Open a single note and expand the sidebar to browse nearby files without adding the folder to a workspace.
+- In Images & Attachments, choose a save location with the system folder picker. Open Naming & Links to preview the Markdown or HTML that pasting an image will insert.
+
+### ⚡ Optimization
+
+- Remote images now stay blocked by default. Plinth keeps your explicit preference. Click a placeholder to open settings or retry a failed load.
+- New profiles save pasted images in an `assets/` subfolder beside the document. Existing profiles keep their settings and files stay in place.
+- An update action appears in the main window when a new version is available. Supported platforms can prepare updates in the background. Plinth checks for unsaved edits and file conflicts before restarting.
+
+### 🐛 Fixed
+
+- Keep the caret and following paragraph steady when pressing Enter or typing in Live Preview. Toggling a task checkbox, undoing or redoing it preserves the selection and scroll position.
+- Resume typing after leaving source or split view. Pressing Enter in a nested list keeps its children at the correct level.
+- Restore single-file and workspace window positions separately so reopening a folder keeps its window in place.
+- Separate arrows and lines that point to nested Mermaid subgraphs from those that lead to nodes inside them.
+
 ## 0.1.0 · 2026-12-20
 
 If you're upgrading from an earlier version, save your work, quit Plinth and install the matching package once. Keep your workspaces and settings. Plinth 0.1.0 uses a new update signing key. The macOS builds use ad hoc signing without Apple notarization. The Windows installers do not include a publisher certificate.
