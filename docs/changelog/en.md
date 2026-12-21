@@ -16,7 +16,8 @@ On Plinth 0.1.0 stable, check for updates on the Stable channel. If you use 0.0.
 
 ### 🐛 Fixed
 
-- Keep the caret and following paragraph steady when pressing Enter or typing in Live Preview. Toggling a task checkbox, undoing or redoing it preserves the selection and scroll position.
+- In Live Preview, pressing Enter twice to leave a list now leaves a blank line for typing. The next paragraph stays in place, and moving the caret no longer changes paragraph spacing.
+- Keep the caret steady when typing. Toggling a task checkbox, undoing or redoing it preserves the selection and scroll position.
 - Resume typing after leaving source or split view. Pressing Enter in a nested list keeps its children at the correct level.
 - Restore single-file and workspace window positions separately so reopening a folder keeps its window in place.
 - Separate arrows and lines that point to nested Mermaid subgraphs from those that lead to nodes inside them.
