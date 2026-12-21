@@ -107,13 +107,24 @@ fn merge_notes<'a>(p: &'a Picker, docs: &mut Vec<Item<'a>>, phrase: &str, words:
     let Some(index) = p.notebook_cache.index.as_deref() else {
         return;
     };
+    if p.search_field == SearchField::Name {
+        for item in docs {
+            item.note = item
+                .hit
+                .file()
+                .and_then(|i| index.note(&p.index.absolute(i)?));
+        }
+        return;
+    }
     let names: HashMap<_, _> = docs
         .iter()
         .enumerate()
         .filter_map(|(i, d)| Some((p.index.absolute(d.hit.file()?)?, i)))
         .collect();
+    let mut frequency = 0;
     for note in &index.notes {
         let content = articles::find(note, p.search_field, phrase, words);
+        frequency += usize::from(content.is_some_and(|hit| hit.frequency > 0));
         if let Some(&i) = names.get(&note.path) {
             docs[i].content = content;
             docs[i].note = Some(note);
@@ -130,6 +141,13 @@ fn merge_notes<'a>(p: &'a Picker, docs: &mut Vec<Item<'a>>, phrase: &str, words:
             });
         }
     }
+    articles::rank_phrases(
+        docs.iter_mut()
+            .filter_map(|item| Some((item.note?.chars, item.content.as_mut()?))),
+        index.text_count,
+        index.total_chars,
+        frequency,
+    );
 }
 
 impl App {

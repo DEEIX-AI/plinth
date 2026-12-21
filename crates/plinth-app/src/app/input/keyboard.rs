@@ -1117,6 +1117,15 @@ impl App {
                 self.picker_accept_in_new_tab();
                 return;
             }
+            if matches!(event.logical_key, Key::Named(NamedKey::Tab))
+                && !event.repeat
+                && self.pointer.modifiers.is_empty()
+                && self.ime.field_preedit.is_empty()
+                && self.product_search_shows_filters()
+            {
+                self.press_picker_part(crate::app::PickerPart::ToggleQuickPreview);
+                return;
+            }
             if cmd && base.eq_ignore_ascii_case("l") && self.picker_copy_selected_path() {
                 return;
             }

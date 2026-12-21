@@ -81,6 +81,7 @@ pub enum PickerPart {
     ClearSearchInput,
     SearchField(SearchField),
     ToggleSearchTypes,
+    ToggleQuickPreview,
     SearchType(Option<SearchGroup>),
     /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
     ToggleFolderDropdown,
@@ -278,6 +279,7 @@ impl App {
         picker.locations.clear();
         picker.armed_confirm = None;
         picker.search_field = SearchField::All;
+        picker.show_preview = false;
         picker.search_type = None;
         picker.type_menu = None;
         picker.sections.clear();
@@ -479,6 +481,22 @@ impl App {
             PickerPart::SearchField(field) => {
                 self.overlays.picker.search_field = field;
                 self.picker_refresh();
+            }
+            PickerPart::ToggleQuickPreview => {
+                let card = self.picker_rect();
+                if self
+                    .search_preview_area(&picker_parts(self, card))
+                    .is_none()
+                {
+                    return;
+                }
+                self.overlays.picker.show_preview = !self.overlays.picker.show_preview;
+                let parts = picker_parts(self, card);
+                let picker = &mut self.overlays.picker;
+                let max = (parts.extent(picker.hits.len()) - parts.list.h).max(0.0);
+                picker.scroll = picker.scroll.min(max);
+                self.picker_reveal();
+                self.request_redraw();
             }
             PickerPart::ToggleSearchTypes => {
                 let p = &mut self.overlays.picker;
@@ -697,6 +715,14 @@ impl App {
         self.refresh_quick_open(query);
     }
 
+    pub(crate) fn search_preview_area(&self, parts: &PickerParts) -> Option<Rect> {
+        let picker = &self.overlays.picker;
+        if !self.product_search_shows_filters() || picker.quick.is_empty() {
+            return None;
+        }
+        parts.search_preview_area()
+    }
+
     /// 是否应显示「正在索引文件…」：首次建立文件表且还没有可列出的文件时为 `true`。
     ///
     /// 重新遍历目录时旧表仍然存在，继续列出旧表中的结果（面板高度也按这些结果计算），
@@ -857,6 +883,28 @@ impl App {
         self.open_path_then(file, move |app| {
             if let Some(goto) = goto {
                 app.goto_line(&goto);
+            }
+        });
+    }
+
+    fn open_search_result(&mut self, file: &Path, goto: Option<String>, passage: Option<String>) {
+        let Some(passage) = passage.filter(|_| goto.is_none()) else {
+            self.open_file_at(file, goto);
+            return;
+        };
+        self.open_path_then(file, move |app| {
+            let Some(doc) = app.editor.active() else {
+                return;
+            };
+            // The index only covers a bounded prefix. Never scan a large file on the UI thread.
+            let Some(rope) = doc.text().rope() else {
+                return;
+            };
+            let end =
+                rope.byte_to_char(rope.len_bytes().min(super::note_search::PER_NOTE as usize));
+            let source = rope.slice(..end).to_string();
+            if let Some(line) = plinth_preview::markdown::search_source_line(&source, &passage) {
+                app.jump_to_with_pulse(line, 0, 0);
             }
         });
     }
@@ -1039,7 +1087,14 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
             .then_some(app.overlays.picker.hits.len());
         let mut parts =
             PickerParts::search_dialog(card, app.product_search_shows_filters(), recent);
-        for (at, section) in parts.sections.iter_mut().zip(&app.overlays.picker.sections) {
+        let picker = &app.overlays.picker;
+        if picker.show_preview
+            && let Some(preview) = app.search_preview_area(&parts)
+        {
+            parts.list.h -= preview.h;
+            parts.preview = Some(preview);
+        }
+        for (at, section) in parts.sections.iter_mut().zip(&picker.sections) {
             *at = section.row;
         }
         parts
@@ -1128,6 +1183,7 @@ pub struct Picker {
     /// 危险操作二次回车确认已解锁的行号。
     pub(crate) armed_confirm: Option<usize>,
     pub(crate) search_field: SearchField,
+    pub(crate) show_preview: bool,
     pub(crate) search_type: Option<SearchGroup>,
     pub(crate) type_menu: Option<usize>,
     pub(crate) sections: Vec<SearchSection>,
@@ -1200,6 +1256,7 @@ impl Default for Picker {
             locations: Vec::new(),
             armed_confirm: None,
             search_field: SearchField::All,
+            show_preview: false,
             search_type: None,
             type_menu: None,
             sections: Vec::new(),

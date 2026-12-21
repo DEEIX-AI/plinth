@@ -7,6 +7,7 @@ mod search;
 
 use super::*;
 use crate::app::input::palette::action_requires_confirm;
+use crate::app::workspace::note_search::SearchNote;
 use crate::keymap::Action;
 use crate::layout::Setting;
 use plinth_editor::QuickQuery;
@@ -40,6 +41,8 @@ pub(super) struct QuickRow {
     hit: QuickHit,
     marks: Vec<usize>,
     preview: Option<articles::Preview>,
+    // Rows are rebuilt on query or index changes. Only visited rows need a longer excerpt.
+    detail: std::cell::OnceCell<articles::Detail>,
 }
 
 impl QuickRow {
@@ -52,6 +55,7 @@ impl QuickRow {
             hit,
             marks,
             preview: None,
+            detail: Default::default(),
         }
     }
 }
@@ -83,6 +87,37 @@ impl Picker {
 
     pub(crate) fn quick_snippet(&self, row: usize) -> Option<&dialog::BodySnippet> {
         Some(&self.quick.get(row)?.preview.as_ref()?.snippet)
+    }
+
+    fn indexed_note(&self, row: &QuickRow) -> Option<&SearchNote> {
+        let i = row.hit.file()?;
+        if !self.index.is_allowed(i) || !self.accepts_file(i) {
+            return None;
+        }
+        self.notebook_cache
+            .index
+            .as_ref()?
+            .note(&self.index.absolute(i)?)
+    }
+
+    // Recheck a short piece of visible text after loading, not the old line number.
+    pub(super) fn selected_passage(&self) -> Option<String> {
+        let row = self.quick.get(self.selected)?;
+        let preview = row.preview.as_ref().filter(|p| p.jump)?;
+        let note = self.indexed_note(row)?;
+        let at = preview.at?;
+        let line = note.body.get(at..)?.lines().next()?;
+        Some(line.chars().take(56).collect())
+    }
+
+    pub(crate) fn quick_detail(&self, row: usize) -> Option<&articles::Detail> {
+        let row = self.quick.get(row)?;
+        let note = self.indexed_note(row)?;
+        Some(row.detail.get_or_init(|| {
+            let query = split_goto(self.input.text()).0.to_lowercase();
+            let at = row.preview.as_ref().and_then(|preview| preview.at);
+            articles::detail(note, at, &query)
+        }))
     }
 
     pub(crate) fn quick_heading(&self, row: usize) -> Option<&dialog::BodySnippet> {
@@ -316,8 +351,9 @@ impl App {
             }
             Some(QuickHit::File(i)) => {
                 if let Some(path) = self.overlays.picker.index.absolute(i) {
+                    let passage = self.overlays.picker.selected_passage();
                     self.close_picker();
-                    self.open_file_at(&path, goto);
+                    self.open_search_result(&path, goto, passage);
                 }
             }
             Some(QuickHit::Open(id)) => {

@@ -1,7 +1,7 @@
 //! Notebook-only search. Use the existing picker for keyboard, IME and scrolling,
 //! but never expose project files or command/symbol prefixes in this dialog.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::*;
 use crate::layout::PickerParts;
 
-const PER_NOTE: u64 = 128 * 1024;
+pub(super) const PER_NOTE: u64 = 128 * 1024;
 const BODY_BUDGET: u64 = 24 * 1024 * 1024;
 const NOTE_LIMIT: usize = 10_000;
 const DIRECTORY_LIMIT: usize = 4_000;
@@ -25,13 +25,29 @@ pub(crate) struct SearchNote {
     pub(super) title_key: String,
     pub(super) body: String,
     pub(super) heading: String,
-    pub(super) excerpt: String,
+    pub(super) chars: usize,
+    original: Option<String>,
+}
+
+impl SearchNote {
+    pub(super) fn original(&self) -> &str {
+        self.original.as_deref().unwrap_or(&self.body)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct NoteIndex {
     pub(crate) notes: Vec<SearchNote>,
+    by_path: HashMap<PathBuf, usize>,
+    pub(super) text_count: usize,
+    pub(super) total_chars: usize,
     pub(crate) limited: bool,
+}
+
+impl NoteIndex {
+    pub(super) fn note(&self, path: &Path) -> Option<&SearchNote> {
+        self.notes.get(*self.by_path.get(path)?)
+    }
 }
 
 #[derive(Clone)]
@@ -131,15 +147,20 @@ pub(in crate::app) fn index_notes_in(folders: &[PathBuf], excludes: &[String]) -
                     .map_or(text.len(), |(end, _)| end);
                 let preview = text[..end].to_owned();
                 let plain = plinth_preview::markdown::search_text(&text);
-                let excerpt = plain.text.graphemes(true).take(3000).collect();
+                let chars = plain.text.chars().count();
+                let body = plain.text.to_lowercase();
+                out.total_chars += chars;
+                out.text_count += usize::from(chars > 0);
+                out.by_path.insert(entry.path.clone(), out.notes.len());
                 out.notes.push(SearchNote {
                     title_key: title.to_lowercase(),
                     title,
                     folder,
                     path: entry.path,
-                    body: plain.text.to_lowercase(),
+                    chars,
+                    original: (body != plain.text).then_some(plain.text),
+                    body,
                     heading: plain.heading,
-                    excerpt,
                     preview,
                 });
             }
@@ -340,7 +361,8 @@ impl App {
                     folder,
                     body: String::new(),
                     heading: String::new(),
-                    excerpt: String::new(),
+                    original: None,
+                    chars: 0,
                     preview: String::new(),
                 }
             })
@@ -348,7 +370,7 @@ impl App {
         self.open_picker_mode(Some(NoteSearch {
             index: Arc::new(NoteIndex {
                 notes,
-                limited: false,
+                ..Default::default()
             }),
             loading: false,
             titles_only: true,

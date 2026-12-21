@@ -74,6 +74,8 @@ pub struct PickerParts {
     pub actions: Rect,
     /// 结果列表区域，不含上下留白。
     pub list: Rect,
+    /// 写作搜索可展开的正文区域，不参与结果行命中和滚动。
+    pub(crate) preview: Option<Rect>,
     /// Height of each result row.
     pub row_height: f32,
     /// Up to three section headers, identified by the first result under each.
@@ -104,6 +106,7 @@ impl PickerParts {
         let list = (card.h - top - MENU_PICKER_PAD - footer).max(0.0);
         PickerParts {
             sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, bar),
             actions: Rect::new(card.x, card.y + bar, card.w, actions),
             list: Rect::new(card.x, card.y + top, card.w, list),
@@ -150,6 +153,7 @@ impl PickerParts {
         let list_h = (footer_y - SEARCH_DIALOG_PAD - list_y).max(0.0);
         PickerParts {
             sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, bar_h),
             actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
             list: Rect::new(card.x, list_y, card.w, list_h),
@@ -162,10 +166,18 @@ impl PickerParts {
         }
     }
 
+    /// Keep at least one header and one complete result even in short windows.
+    pub(crate) fn search_preview_area(&self) -> Option<Rect> {
+        let space = self.footer.y - self.list.y - SEARCH_DIALOG_PAD;
+        let h = (space - Self::HEADER_H - self.row_height).min(144.0);
+        (h >= 84.0).then(|| Rect::new(self.list.x, self.footer.y - h, self.list.w, h))
+    }
+
     fn with_footer(card: Rect, footer: f32) -> PickerParts {
         let footer = footer.min((card.h - BAR_HEIGHT).max(0.0));
         PickerParts {
             sections: [usize::MAX; 3],
+            preview: None,
             bar: Rect::new(card.x, card.y, card.w, BAR_HEIGHT.min(card.h)),
             actions: Rect::new(card.x, card.y + BAR_HEIGHT.min(card.h), card.w, 0.0),
             row_height: PICKER_ROW,

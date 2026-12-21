@@ -571,7 +571,14 @@ fn quick_search_prefers_body_phrases_and_highlights_late_matches_over_directory_
     assert_eq!(p.index.file(idx).unwrap().name, "b.md");
     let snippet = p.quick_snippet(0).unwrap();
     assert!(app.picker_matched(0).is_empty());
-    assert!(snippet.text.contains("nebula comet"));
+    assert!(snippet.text.contains("Nebula comet"));
+    assert!(
+        p.quick_detail(0)
+            .unwrap()
+            .body
+            .text
+            .contains("Nebula comet")
+    );
     assert_eq!(snippet.marks.len(), 11);
     assert_eq!(p.quick_hits().len(), 2);
     app.overlays.picker.input.set_text("nebula");
@@ -733,6 +740,31 @@ fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_secti
     let first = parts.row(group.row, 0.0);
     assert_eq!(parts.row_at(first.y - 1.0, 0.0), None);
     assert_eq!(parts.row_at(first.y + 1.0, 0.0), Some(group.row));
+    let button = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::ToggleQuickPreview)
+        .unwrap()
+        .0;
+    press(&mut app, button);
+    let expanded = picker_parts(&app, app.layout.picker);
+    let preview = expanded.preview.unwrap();
+    assert!(expanded.list.bottom() <= preview.y && preview.bottom() <= expanded.footer.y);
+    assert_eq!(expanded.row_at(preview.y + 1.0, 0.0), None);
+    let article = app.overlays.picker.quick_detail(0).unwrap();
+    assert_eq!(article.title.text, "Tahoe 的图标令人难评");
+    assert!(article.body.text.contains("Menu icons"));
+    assert!(!article.body.text.contains("hidden-url"));
+    assert_eq!(article.body.marks.len(), 4);
+    app.picker_move(true);
+    let picker = &app.overlays.picker;
+    assert_eq!(
+        picker.quick_detail(picker.selected).unwrap().title.text,
+        "Icon notes"
+    );
+    app.press_picker_part(PickerPart::ToggleQuickPreview);
+    assert_eq!(picker_parts(&app, app.layout.picker).list.h, parts.list.h);
     app.press_picker_part(PickerPart::SearchType(Some(SearchGroup::Attachments)));
     assert_eq!(app.overlays.picker.quick_hits().len(), 30);
     app.press_picker_part(PickerPart::SearchField(SearchField::Body));
@@ -746,4 +778,41 @@ fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_secti
     app.overlays.picker.input.set_text("hidden-url");
     app.picker_refresh();
     assert!(app.overlays.picker.hits.is_empty());
+}
+
+#[test]
+fn body_results_jump_to_visible_markdown_in_both_open_modes() {
+    use crate::app::PickerPart;
+    let root = sample_folder("quick-search-passage");
+    let source = "# Report\n\n![](needle.png)\n\nA **needle** in a paragraph.\n";
+    std::fs::write(root.join("Report.md"), source).unwrap();
+    std::fs::write(
+        root.join("Long.md"),
+        format!("needle {}", "abc ".repeat(300)),
+    )
+    .unwrap();
+    let mut app = app_with(&root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    let root = app.editor.root().unwrap().to_owned();
+    for new_tab in [false, true] {
+        app.open_picker();
+        let index = crate::app::workspace::note_search::index_notes(&root, &[]);
+        app.overlays.picker.notebook_cache.index = Some(std::sync::Arc::new(index));
+        app.overlays.picker.input.set_text("needle");
+        app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+        let p = &app.overlays.picker;
+        assert!(!p.show_preview);
+        assert_eq!(
+            p.index.file(p.quick_file(0).unwrap()).unwrap().name,
+            "Report.md"
+        );
+        if new_tab {
+            app.picker_accept_in_new_tab();
+        } else {
+            app.picker_accept();
+        }
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.text().line_of(doc.selection.head), 4);
+        app.go_to(0, 0, 0);
+    }
 }

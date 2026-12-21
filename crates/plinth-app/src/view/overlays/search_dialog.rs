@@ -1,4 +1,6 @@
 //! Quick search in a writing workspace: scope filters, grouped results and inline excerpts.
+mod preview;
+
 use plinth_i18n::t;
 
 use super::picker_rows::{draw_indexed_file_label, draw_picker_badge, draw_quick_target};
@@ -44,7 +46,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 
     draw_sections(app, frame, &parts, &mut next_hits);
     draw_results(app, frame, rect, &parts);
-    draw_footer(app, frame, parts.footer);
+    if let Some(rect) = parts.preview {
+        preview::draw(app, frame, rect);
+    }
+    draw_footer(app, frame, &parts, &mut next_hits);
 
     if app.overlays.picker.folder_dropdown_open
         && let Some(pop_caret) = draw_folder_popover(app, frame, rect, pill2_x, &mut next_hits)
@@ -568,7 +573,13 @@ fn draw_selection_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     frame.rect_clipped(pill, app.palette.selected_inactive, ROW_RADIUS, parts.list);
 }
 
-fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
+fn draw_footer(
+    app: &App,
+    frame: &mut Frame<'_>,
+    parts: &PickerParts,
+    hits: &mut Vec<(Rect, PickerPart)>,
+) {
+    let footer = parts.footer;
     use crate::ui::{Sizable, Widget};
 
     if footer.h <= 0.0 {
@@ -627,6 +638,11 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
     } else {
         None
     };
+    let right = if app.search_preview_area(parts).is_some() {
+        preview::button(app, frame, footer, hits) - 10.0
+    } else {
+        footer.right() - PAD_X
+    };
     let mut x = footer.x + PAD_X;
     let reserved = status.map_or(0.0, |s| {
         frame.measure(FontKind::Ui, app.fonts.ui_small, s) + 16.0
@@ -634,7 +650,7 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
     for &(key, desc) in &hints[..if can_open_tab { 3 } else { 2 }] {
         let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, key) + 8.0;
         let desc_w = frame.measure(FontKind::Ui, app.fonts.ui_small, desc);
-        if x + key_w + 5.0 + desc_w > footer.right() - PAD_X - reserved {
+        if x + key_w + 5.0 + desc_w > right - reserved {
             break;
         }
         x += key_w + 5.0 + desc_w + 14.0;
@@ -662,20 +678,14 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         .quick_file(picker.selected)
         .and_then(|i| picker.index.file(i))
         .map(|file| file.path);
-    if let Some(info) = status.or(path.filter(|_| !picker.sections.is_empty())) {
-        let room = footer.right() - PAD_X - x;
+    if let Some(info) =
+        status.or(path.filter(|_| !picker.sections.is_empty() && parts.preview.is_none()))
+    {
+        let room = right - x;
         if room > 48.0 {
             let shown = ellipsize(frame, info, app.fonts.ui_small, room);
             let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &shown);
-            ui_text_small(
-                frame,
-                app,
-                footer.right() - PAD_X - w,
-                footer,
-                &shown,
-                p.text_muted,
-                footer,
-            );
+            ui_text_small(frame, app, right - w, footer, &shown, p.text_muted, footer);
         }
     }
 }

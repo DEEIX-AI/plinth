@@ -154,6 +154,7 @@ impl App {
             Some(QuickHit::Open(_)) | None => None,
         };
         if let Some(path) = path {
+            let passage = picker.selected_passage();
             let goto = self.overlays.picker.goto.take();
             self.close_picker();
             let already_open = self
@@ -164,7 +165,7 @@ impl App {
             if !already_open && !self.editor.documents.is_empty() {
                 self.new_tab();
             }
-            self.open_file_at(&path, goto);
+            self.open_search_result(&path, goto, passage);
             return;
         }
         self.picker_accept();
