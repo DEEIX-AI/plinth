@@ -151,6 +151,7 @@ fn item_local_center(item: &Item) -> Option<(f32, f32)> {
         Item::Fill { rect, .. }
         | Item::Corners { rect, .. }
         | Item::Image { rect, .. }
+        | Item::RemoteImage { rect, .. }
         | Item::Control { rect, .. }
         | Item::Link { rect, .. }
         | Item::Check { rect, .. }
@@ -684,6 +685,10 @@ fn replay_table_items(
                     .map(|&(x, y)| (x + draw_left, y + draw_top))
                     .collect();
                 frame.polygon(&moved, *color, clip);
+            }
+            Item::RemoteImage { rect, state, alt } => {
+                let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);
+                super::remote_image::draw(frame, p, r, clip, state, alt, false);
             }
             Item::Image { rect, path, .. } => {
                 let r = Rect::new(draw_left + rect.x, draw_top + rect.y, rect.w, rect.h);

@@ -456,7 +456,7 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
-            Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),

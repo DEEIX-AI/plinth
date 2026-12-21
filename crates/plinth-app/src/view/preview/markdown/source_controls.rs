@@ -332,6 +332,7 @@ fn hover_outline_for(kind: SourceBlockKind, rect: Rect) -> (Rect, f32, f32) {
 /// 先登记命中区，最后按同一份命中区绘制，按钮始终位于表格控件之上。
 pub(super) fn prepare_source_controls(
     targets: &[SourceTargetHit],
+    remote_images: &[(Rect, plinth_typeset::RemoteImage)],
     editable: bool,
     image_hover: Option<Rect>,
     (area, mouse): (Rect, (f32, f32)),
@@ -385,9 +386,17 @@ pub(super) fn prepare_source_controls(
     {
         return None;
     }
-    let outline = target
-        .kind
-        .has_hover_outline()
+    // The placeholder paints its own hover border. In a narrow table cell
+    // leave the icon clickable instead of centering the source button on it.
+    let remote = target.kind == SourceBlockKind::Image
+        && target.image.is_none()
+        && remote_images
+            .iter()
+            .any(|(r, _)| *r == preview.intersect(area));
+    if remote && preview.w < BTN_SIZE + BTN_INSET + 36. {
+        return None;
+    }
+    let outline = (!remote && target.kind.has_hover_outline())
         .then(|| hover_outline_for(target.kind, preview));
     let zoom = target.kind.has_preview_zoom()
         && (target.kind != SourceBlockKind::Image

@@ -70,7 +70,7 @@ fn with_layout_input<R>(
     let p = app.palette.clone();
     let doc_path = app.editor.active().and_then(|d| d.path.clone());
     let active_doc_id = app.editor.active().map(|d| d.id);
-    let remote_images = app.config.markdown_remote_images != Some(false);
+    let remote_images = app.config.remote_images_enabled();
     let editable = app.markdown_live();
     let checked = app
         .editor

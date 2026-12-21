@@ -609,6 +609,7 @@ fn draw_slice(
                     frame.polygon(&moved, *color, clip);
                 }
                 Item::Link { .. }
+                | Item::RemoteImage { .. }
                 | Item::Control { .. }
                 | Item::Spot { .. }
                 | Item::Table { .. }

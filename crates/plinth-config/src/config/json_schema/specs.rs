@@ -669,7 +669,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "remoteImages",
-                    true,
+                    false,
                     "Load remote HTTP/HTTPS images in Markdown view. 联网加载 Markdown 远程图片。",
                 ),
                 b(

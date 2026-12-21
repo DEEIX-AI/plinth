@@ -377,6 +377,31 @@ impl App {
         if let Some(btn) = self.source_button_at(x, y) {
             return Target::SourceButton(btn.button);
         }
+        let cmd_held = if cfg!(target_os = "macos") {
+            self.pointer.modifiers.super_key()
+        } else {
+            self.pointer.modifiers.control_key()
+        };
+        if let Some(index) = self
+            .hits
+            .markdown_remote_images
+            .iter()
+            .rposition(|(rect, _)| rect.contains(x, y))
+        {
+            // Keep the enclosing link reachable without letting an ordinary
+            // click on Settings or Retry navigate away from the document.
+            if cmd_held && let Some(link) = self.markdown_link_at(x, y) {
+                return Target::MarkdownLink(link);
+            }
+            return if matches!(
+                self.hits.markdown_remote_images[index].1,
+                plinth_typeset::RemoteImage::Loading(_)
+            ) {
+                Target::Blocked
+            } else {
+                Target::RemoteImage(index)
+            };
+        }
         // 表格边缘按钮与 `+` 插入热区优先于表格列分隔线拖拽。
         if let Some(link) = self.markdown_link_at(x, y)
             && self.markdown_link_is_control(link)
@@ -390,11 +415,6 @@ impl App {
         // 设为「直接打开」时相反；预览控件与 `[TOC]` 目录项始终保持直接单击生效。
         let open_on_click =
             self.config.markdown_link_click == Some(plinth_config::LinkClickBehavior::Open);
-        let cmd_held = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        };
         if let Some(link) = self.markdown_link_at(x, y)
             && (!self.markdown_live()
                 || self.markdown_link_is_control(link)
@@ -692,6 +712,7 @@ pub(super) enum Target {
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
+    RemoteImage(usize),
     /// 链接地址补全列表的一行，参数为行号。
     Suggest(usize),
     /// 格式工具栏中的按钮。

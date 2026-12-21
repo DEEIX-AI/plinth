@@ -1148,7 +1148,11 @@ impl LaidBlock {
     /// 重新排版。
     pub fn shed(&self) -> LaidBlock {
         let images = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path.clone()),
+            Item::Image { path, .. }
+            | Item::RemoteImage {
+                state: RemoteImage::Loading(path),
+                ..
+            } => Some(path.clone()),
             _ => None,
         });
         let links = self.items.iter().filter_map(|item| match item {
@@ -1362,7 +1366,11 @@ impl LaidBlock {
     pub fn uses_any(&self, paths: &[PathBuf]) -> bool {
         let kept = self.shed.iter().flat_map(|shed| shed.images.iter());
         let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path),
+            Item::Image { path, .. }
+            | Item::RemoteImage {
+                state: RemoteImage::Loading(path),
+                ..
+            } => Some(path),
             _ => None,
         });
         !paths.is_empty() && kept.chain(drawn).any(|path| paths.contains(path))

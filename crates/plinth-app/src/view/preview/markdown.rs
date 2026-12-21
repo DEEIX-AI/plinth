@@ -28,6 +28,7 @@ mod layout_pass;
 mod line_numbers;
 mod math_preview;
 mod post_pass;
+mod remote_image;
 mod seamless_popover;
 mod selection;
 mod source_controls;

@@ -1,6 +1,7 @@
 //! Markdown 预览中的图片：后台读取与解码、按显示大小绘制，以及释放屏幕之外的图片数据。
 
 use std::collections::VecDeque;
+use std::sync::Weak;
 
 use super::*;
 use crate::app::preview::images::Raster;
@@ -150,6 +151,9 @@ const IMAGE_LOAD_COALESCE: web_time::Duration = web_time::Duration::from_millis(
 /// Markdown 预览的图片缓存池：统一管理图片槽位、原始地址、内嵌媒体和失效版本。
 #[derive(Default)]
 pub(crate) struct ImagePool {
+    /// Invalidated when the document or image permission changes. A queued
+    /// request must not start a download or fill a newer slot for the same URL.
+    scope: Arc<()>,
     /// 用到的图片，键为解析后的本地路径。
     slots: HashMap<PathBuf, ImageSlot>,
     /// 各图片在文件中写的地址，键同 `slots`：解码后的图片释放之后据此重新读取。
@@ -200,6 +204,7 @@ impl ImagePool {
 
     /// 丢弃已读取的图片并递增版本号（联网设置改变或完全清理缓存时调用）。
     pub(crate) fn forget(&mut self) {
+        self.scope = Arc::default();
         self.slots.clear();
         self.urls.clear();
         self.wiki_candidates.clear();
@@ -226,6 +231,7 @@ impl ImagePool {
 
     /// 切换文档时保留有界数量的最近本地渲染图片供切回时首帧复用，释放内嵌媒体与待刷新队列。
     pub(super) fn reset(&mut self, seed_recent: bool) {
+        self.scope = Arc::default();
         for (path, slot) in self.slots.drain() {
             if self.embedded.contains_key(&path)
                 || self.urls.get(&path).is_some_and(|u| u.contains("://"))
@@ -752,6 +758,37 @@ impl ImagePool {
 }
 
 impl App {
+    pub(in crate::app) fn remote_image_action(&mut self, index: usize) {
+        use plinth_typeset::RemoteImage;
+
+        if !self.markdown_hits_current() {
+            self.request_redraw();
+            return;
+        }
+        let Some((_, state)) = self.hits.markdown_remote_images.get(index) else {
+            return;
+        };
+        match state {
+            RemoteImage::Blocked => {
+                self.open_settings_target(crate::plinth::SettingsTarget::Item(
+                    crate::layout::Setting::RemoteImages,
+                ));
+            }
+            RemoteImage::Failed(path) if self.config.remote_images_enabled() => {
+                // Invalidate just this failed entry. The next layout rechecks the
+                // document and network setting before requesting the current URL.
+                let images = &mut self.preview.markdown.images;
+                if matches!(images.slots.get(path), Some(ImageSlot::Failed)) {
+                    images.slots.remove(path);
+                    images.urls.remove(path);
+                    images.version = images.version.wrapping_add(1);
+                    self.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// HTML previews load SVG images without resolving any nested file references.
     fn markdown_allows_svg_file_references(&self) -> bool {
         self.editor
@@ -761,6 +798,9 @@ impl App {
 
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台仅探测尺寸，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
+        if is_remote(url) && !self.config.remote_images_enabled() {
+            return;
+        }
         if self.preview.markdown.images.slots.contains_key(path) {
             return;
         }
@@ -775,9 +815,10 @@ impl App {
             self.link.proxy.clone(),
             path.to_path_buf(),
         );
+        let scope = Arc::downgrade(&md.images.scope);
         let probe = self.markdown_image_prober(&path, url);
         let load = move || {
-            if sender.send(Done::Loaded(path, probe())).is_ok()
+            if sender.send(Done::Loaded(path, scope, probe())).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -792,6 +833,17 @@ impl App {
         }
     }
 
+    fn remote_request(&self, url: &str) -> Option<RemoteRequest> {
+        is_remote(url).then(|| RemoteRequest {
+            url: url.to_owned(),
+            scope: if self.config.remote_images_enabled() {
+                Arc::downgrade(&self.preview.markdown.images.scope)
+            } else {
+                Weak::new()
+            },
+        })
+    }
+
     /// 返回在后台线程上仅探测图片 `path` 尺寸与密度的函数：位图只读文件头，SVG 仍按矢量解析。
     fn markdown_image_prober(
         &self,
@@ -801,7 +853,7 @@ impl App {
         let svg_files = self.markdown_allows_svg_file_references();
         let path = path.to_path_buf();
         let data_url = is_data_image(url).then(|| url.to_owned());
-        let remote = is_remote(url).then(|| url.to_owned());
+        let remote = self.remote_request(url);
         let embedded = self.preview.markdown.images.embedded.get(&path).cloned();
         move || {
             if let Some(data_url) = data_url.as_deref() {
@@ -823,7 +875,7 @@ impl App {
                 (_, Some(bytes)) => {
                     image::probe_bytes(&bytes).map(|dims| LoadedImage::Probed(dims, None))
                 }
-                (Some(url), None) => download(url, &path).and_then(|()| probe_downloaded(&path)),
+                (Some(request), None) => request.read(&path, probe_downloaded),
                 (None, None) if image::is_svg(&path) => {
                     let stamp = local_file_stamp(&path);
                     plinth_backend::fs::read_to_string(&path)
@@ -852,7 +904,7 @@ impl App {
         let svg_files = self.markdown_allows_svg_file_references();
         let path = path.to_path_buf();
         let data_url = is_data_image(url).then(|| url.to_owned());
-        let remote = is_remote(url).then(|| url.to_owned());
+        let remote = self.remote_request(url);
         let embedded = self.preview.markdown.images.embedded.get(&path).cloned();
         move || {
             if let Some(data_url) = data_url.as_deref() {
@@ -870,7 +922,7 @@ impl App {
                     .map_err(|e| e.to_string())
                     .and_then(|text| image::load_svg(text, None, Some(system_glyphs()))),
                 (_, Some(bytes)) => image::load_bytes(&bytes),
-                (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
+                (Some(request), None) => request.read(&path, load_downloaded),
                 (None, None) if image::is_svg(&path) => plinth_backend::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
                     .and_then(|text| {
@@ -977,7 +1029,6 @@ impl App {
         let root = root.map(Path::to_path_buf);
         let dark = self.palette.dark;
         let doc_path = doc_path.map(Path::to_path_buf);
-        let remote_images = self.config.markdown_remote_images != Some(false);
         let mut urls = Vec::new();
         collect_inline_images(&parsed.blocks, dark, &mut urls);
         let mut notes = HashMap::new();
@@ -1016,7 +1067,7 @@ impl App {
             if is_remote(&url) || is_data_image(&url) {
                 continue;
             }
-            let Some(path) = image_path(doc_path.as_deref(), &url, remote_images) else {
+            let Some(path) = image_path(doc_path.as_deref(), &url, false) else {
                 continue;
             };
             if !seen.insert(path.clone()) || image::is_svg(&path) {
@@ -1480,7 +1531,7 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         });
         // 扩展名统一按位图写，读取时按内容判断真实格式。
         return remote
-            .then(plinth_config::files::cache_dir)
+            .then(|| plinth_config::files::cache_dir().or_else(plinth_config::files::runtime_dir))
             .flatten()
             .map(|base| base.join(REMOTE_CACHE).join(format!("{hash:016x}.png")));
     }
@@ -1496,50 +1547,87 @@ pub(in crate::app) const CACHE_AGE: std::time::Duration =
 #[cfg(not(target_arch = "wasm32"))]
 const CACHE_MAX: u64 = 200 * 1024 * 1024;
 
-/// 把 `url` 下载到 `path`。
-///
-/// 已下载过时只更新修改时间（清理缓存时据此判断最久未使用的文件）。先写入同目录的临时
-/// 文件，下载完成后再改名，中途失败不会留下不完整的文件。每次启动后首次下载前清理一次缓存
-/// （[`clean_cache`]）。
-#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-fn download(url: &str, path: &Path) -> Result<(), String> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (url, path);
-        return Err("remote images unavailable in web preview".to_owned());
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let dir = path
-            .parent()
-            .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
-        plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
-        static CLEANED: std::sync::Once = std::sync::Once::new();
-        CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
-        if path.is_file() {
-            if let Ok(file) = std::fs::File::options().write(true).open(path) {
-                let _ = file.set_modified(std::time::SystemTime::now());
-            }
-            return Ok(());
-        }
-        static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
-        if crate::web::fetch_public_to_file(
-            url,
-            &part,
-            REMOTE_MAX_BYTES,
-            std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
-        )
-        .is_err()
+struct RemoteRequest {
+    url: String,
+    scope: Weak<()>,
+}
+
+impl RemoteRequest {
+    /// Reuse a cache entry only if the caller can actually read it. A stale error
+    /// page or truncated raster gets one fresh attempt, including at decode time.
+    fn read<T>(&self, path: &Path, read: impl Fn(&Path) -> Result<T, String>) -> Result<T, String> {
+        #[cfg(target_arch = "wasm32")]
         {
-            return Err(t!("preview-markdown-download-failed").to_owned());
+            let _ = (&self.url, &self.scope, path, read);
+            Err("remote images unavailable in web preview".to_owned())
         }
-        plinth_config::files::replace_file(&part, path).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            e.to_string()
-        })
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let check = || {
+                (self.scope.strong_count() > 0)
+                    .then_some(())
+                    .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())
+            };
+            check()?;
+            cached_remote_image(
+                path,
+                |file| {
+                    check()?;
+                    read(file)
+                },
+                |part| {
+                    check()?;
+                    crate::web::fetch_public_to_file(
+                        &self.url,
+                        part,
+                        REMOTE_MAX_BYTES,
+                        std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
+                    )
+                    .map_err(|_| t!("preview-markdown-download-failed").to_owned())
+                },
+            )
+        }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Only the private local image cache is accessed"
+)]
+fn cached_remote_image<T>(
+    path: &Path,
+    read: impl Fn(&Path) -> Result<T, String>,
+    fetch: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<T, String> {
+    let dir = path
+        .parent()
+        .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
+    plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+    static CLEANED: std::sync::Once = std::sync::Once::new();
+    CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= REMOTE_MAX_BYTES)
+        && let Ok(value) = read(path)
+    {
+        if let Ok(file) = std::fs::File::options().write(true).open(path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+        return Ok(value);
+    }
+    static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
+    // fetch_public_to_file creates its own file exclusively and owns cleanup
+    // until success. Never remove another request's partial file on failure.
+    fetch(&part)?;
+    let result = read(&part).and_then(|value| {
+        plinth_config::files::replace_file(&part, path).map_err(|e| e.to_string())?;
+        Ok(value)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
 }
 
 /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
@@ -1622,7 +1710,16 @@ fn probe_downloaded(path: &Path) -> Result<LoadedImage, String> {
         return image::load_svg(&text, None, Some(system_glyphs()))
             .map(|pic| LoadedImage::Full(Arc::new(pic), None));
     }
-    image::probe(path).map(|dims| LoadedImage::Probed(dims, None))
+    // Both a temporary file and the final cache key have synthetic extensions.
+    // Sniff bytes, falling back to the complete file for long JPEG headers.
+    let dims = image::probe_bytes(&opened.head).or_else(|err| {
+        if opened.metadata.len <= opened.head.len() as u64 {
+            return Err(err);
+        }
+        let bytes = plinth_backend::fs::read(path).map_err(|e| e.to_string())?;
+        image::probe_bytes(&bytes)
+    })?;
+    Ok(LoadedImage::Probed(dims, None))
 }
 
 /// 读取下载的图片：内容为 SVG（徽章多为 SVG）时按 SVG 读取，否则按位图读取。
@@ -1635,10 +1732,29 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
         let text = String::from_utf8_lossy(&bytes);
         return image::load_svg(&text, None, Some(system_glyphs()));
     }
-    image::load(path)
+    image::load_bytes(&bytes)
 }
 
 impl plinth_typeset::ImageMetrics for ImagePool {
+    fn remote_placeholder(
+        &self,
+        url: &str,
+        path: Option<&Path>,
+    ) -> Option<plinth_typeset::RemoteImage> {
+        use plinth_typeset::RemoteImage;
+        if !is_remote(url) {
+            return None;
+        }
+        let Some(path) = path else {
+            return Some(RemoteImage::Blocked);
+        };
+        match self.slots.get(path) {
+            None | Some(ImageSlot::Loading) => Some(RemoteImage::Loading(path.to_owned())),
+            Some(ImageSlot::Failed) => Some(RemoteImage::Failed(path.to_owned())),
+            Some(ImageSlot::Ready { .. }) => None,
+        }
+    }
+
     fn note_embed(&self, url: &str) -> Option<&plinth_typeset::NoteEmbed> {
         self.note_embeds.get(url)
     }
@@ -1669,5 +1785,76 @@ impl plinth_typeset::ImageMetrics for ImagePool {
             },
             ImageSlot::Failed => plinth_typeset::ImageStatus::Failed,
         })
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn remote_images_queued_reads_expire_when_the_pool_is_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image.png");
+        std::fs::write(
+            &path,
+            plinth_editor::paste::encode_png(2, 3, &[84; 24]).unwrap(),
+        )
+        .unwrap();
+        let mut pool = ImagePool::default();
+        let request = RemoteRequest {
+            url: "https://example.invalid/stale.png".to_owned(),
+            scope: Arc::downgrade(&pool.scope),
+        };
+        assert!(request.read(&path, probe_downloaded).is_ok());
+        pool.forget();
+        assert!(request.read(&path, probe_downloaded).is_err());
+        let current = RemoteRequest {
+            scope: Arc::downgrade(&pool.scope),
+            ..request
+        };
+        pool.reset(false);
+        assert!(current.read(&path, load_downloaded).is_err());
+    }
+
+    #[test]
+    fn remote_images_repair_corrupt_cache_and_reject_invalid_responses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image.png");
+        let invalid = b"<html>temporarily unavailable</html>";
+        std::fs::write(&path, invalid).unwrap();
+        let png = plinth_editor::paste::encode_png(2, 3, &[84; 24]).unwrap();
+        let loaded = cached_remote_image(&path, probe_downloaded, |part| {
+            std::fs::write(part, &png).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(loaded, LoadedImage::Probed(d, _) if d.width == 2 && d.height == 3));
+        assert_eq!(std::fs::read(&path).unwrap(), png);
+        cached_remote_image(&path, load_downloaded, |_| {
+            panic!("valid cache must not fetch")
+        })
+        .unwrap();
+        // A readable header does not imply a decodable body.
+        let data = png.windows(4).position(|chunk| chunk == b"IDAT").unwrap();
+        std::fs::write(&path, &png[..data + 5]).unwrap();
+        assert!(probe_downloaded(&path).is_ok());
+        assert!(load_downloaded(&path).is_err());
+        cached_remote_image(&path, load_downloaded, |part| {
+            std::fs::write(part, &png).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), png);
+        std::fs::write(&path, invalid).unwrap();
+        assert!(
+            cached_remote_image(&path, probe_downloaded, |part| {
+                std::fs::write(part, b"error page").unwrap();
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), invalid);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

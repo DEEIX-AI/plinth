@@ -521,7 +521,7 @@ impl App {
             math_left_align: self.markdown_math_align() == plinth_config::MathAlign::Left,
             hide_front_matter: self.markdown_front_matter_view()
                 == plinth_config::FrontMatterView::Hidden,
-            remote_images: self.config.markdown_remote_images != Some(false),
+            remote_images: self.config.remote_images_enabled(),
             base_resolver: None,
             body_font_stack: self.export_body_font_stack(),
             code_font_stack: self.export_code_font_stack(),

@@ -538,6 +538,8 @@ pub enum Hover {
     DocAction(workspace::doc_chrome::DocActionButton),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
+    /// A settings or retry action for an unavailable remote image.
+    RemoteImage(usize),
     /// 链接地址补全列表的第几行。
     Suggest(usize),
     /// 格式工具栏中的按钮。
@@ -664,6 +666,7 @@ impl Hover {
                 | Hover::Outline(OutlineTarget::Pin)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
+                | Hover::RemoteImage(_)
                 | Hover::SourceButton(_)
                 | Hover::Search(_)
                 | Hover::Panel(

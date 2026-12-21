@@ -21,7 +21,11 @@ pub(super) enum Done {
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、探测或读取结果。
-    Loaded(PathBuf, Result<images::LoadedImage, String>),
+    Loaded(
+        PathBuf,
+        std::sync::Weak<()>,
+        Result<images::LoadedImage, String>,
+    ),
     /// 图片、按显示大小（物理像素）绘制的像素。
     Drawn(PathBuf, Arc<ImageTarget>, Option<(Arc<Picture>, Pixels)>),
     /// 全屏查看器读取原图完成。
@@ -554,9 +558,9 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result) => {
+                Done::Loaded(path, scope, result) => {
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
-                    if !md.images.finish_load(path, result, now) {
+                    if scope.strong_count() == 0 || !md.images.finish_load(path, result, now) {
                         continue;
                     }
                     if !md.images.ready_to_relayout(now) {

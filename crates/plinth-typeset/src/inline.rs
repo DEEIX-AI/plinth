@@ -80,6 +80,11 @@ enum AtomKind {
         /// 显示高度（逻辑像素），宽度记在同名的 `width` 字段。
         h: f32,
     },
+    Remote {
+        state: Box<crate::RemoteImage>,
+        alt: Arc<str>,
+        h: f32,
+    },
     /// 笔记嵌入不会进入图片加载或缩放流程。
     Note { card: Box<NoteCard>, h: f32 },
     /// 行内公式：排好的结果和原文（复制、查找用）。
@@ -204,13 +209,13 @@ impl Cx<'_, '_> {
     /// 返回图片 `url` 的本地路径（网址的图片是下载到的缓存文件）和显示大小（逻辑像素）。
     ///
     /// 无法显示（读不了、下载不了、不让联网）时返回 `None`；还在读时大小为 0。
-    fn image(&mut self, image: &plinth_markdown::Image, room: f32) -> Option<(PathBuf, f32, f32)> {
-        // `<picture>` 给深色外观配了图时，深色主题用它。
-        let url = match &image.dark {
-            Some(dark) if self.dark => dark,
-            _ => &image.url,
-        };
-        let mut path = (self.image_path)(url)?;
+    fn image(
+        &mut self,
+        image: &plinth_markdown::Image,
+        room: f32,
+        url: &str,
+        mut path: PathBuf,
+    ) -> Option<(PathBuf, f32, f32)> {
         let mut status = self.images.image_status(&path);
         if image.wiki
             && matches!(status, Some(ImageStatus::Failed))
@@ -228,7 +233,7 @@ impl Cx<'_, '_> {
             Some(ImageStatus::Failed) => return None,
             Some(ImageStatus::Loading) => return Some((path, 0.0, 0.0)),
             None => {
-                self.wanted.push((path.clone(), url.clone()));
+                self.wanted.push((path.clone(), url.to_owned()));
                 return Some((path, 0.0, 0.0));
             }
         };
@@ -390,7 +395,46 @@ impl Cx<'_, '_> {
                         });
                         continue;
                     }
-                    match self.image(image, room) {
+                    let url = image
+                        .dark
+                        .as_deref()
+                        .filter(|_| self.dark)
+                        .unwrap_or(&image.url);
+                    let path = (self.image_path)(url);
+                    if let Some(state) = self.images.remote_placeholder(url, path.as_deref()) {
+                        if let crate::RemoteImage::Loading(key) = &state
+                            && self.images.image_status(key).is_none()
+                        {
+                            self.wanted.push((key.clone(), url.to_owned()));
+                        }
+                        let (status, action) = state.labels();
+                        let alt = image.alt.trim();
+                        let w = self.frame.measure(FontKind::Ui, 13., status)
+                            + self.frame.measure(FontKind::Ui, 13., action)
+                            + if alt.is_empty() {
+                                0.
+                            } else {
+                                self.frame.measure(FontKind::Ui, 13., alt).min(148.) + 12.
+                            };
+                        // Leave room for the image icon and a separate source toggle.
+                        atoms.push(Atom {
+                            kind: AtomKind::Remote {
+                                state: Box::new(state),
+                                alt: alt.into(),
+                                h: 36.,
+                            },
+                            width: (w.ceil() + 92.).min(room.max(0.)),
+                            trailing_gap: 0.,
+                            lead_shift: 0.,
+                            run,
+                            brk: !atoms.is_empty() && !prev_forbids_break_after(&atoms),
+                            attached: false,
+                            space: false,
+                            source,
+                        });
+                        continue;
+                    }
+                    match path.and_then(|path| self.image(image, room, url, path)) {
                         Some((path, w, h)) => {
                             let brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
                             atoms.push(Atom {
@@ -545,7 +589,10 @@ impl Cx<'_, '_> {
             if allows
                 && matches!(
                     atoms[i - 1].kind,
-                    AtomKind::Image { .. } | AtomKind::Note { .. } | AtomKind::Math { .. }
+                    AtomKind::Image { .. }
+                        | AtomKind::Remote { .. }
+                        | AtomKind::Note { .. }
+                        | AtomKind::Math { .. }
                 )
             {
                 atoms[i].brk = true;
@@ -794,6 +841,7 @@ impl Cx<'_, '_> {
                 AtomKind::Pad
                 | AtomKind::Note { .. }
                 | AtomKind::Image { .. }
+                | AtomKind::Remote { .. }
                 | AtomKind::Math { .. }
                 | AtomKind::ExternalLink => (
                     !no_break_before(c) && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}'),
@@ -894,7 +942,7 @@ impl Cx<'_, '_> {
             let mut line_h = para.size * para.line;
             for atom in atoms {
                 match &atom.kind {
-                    AtomKind::Note { h, .. } => {
+                    AtomKind::Note { h, .. } | AtomKind::Remote { h, .. } => {
                         let mid = runs[atom.run].size * 0.35;
                         image_h = image_h.max(h / 2. + mid);
                         math_below = math_below.max(h / 2. - mid);
@@ -1072,6 +1120,25 @@ impl Cx<'_, '_> {
                                 at: (self.chars, source),
                             });
                         }
+                    }
+                    AtomKind::Remote { state, alt, h } => {
+                        flush_text(out, &mut text, at, st, keep_spaces);
+                        let rect =
+                            Rect::new(*pen, baseline - st.size * 0.35 - h / 2., atom.width, *h);
+                        out.push(Item::RemoteImage {
+                            rect,
+                            state: (**state).clone(),
+                            alt: Arc::clone(alt),
+                        });
+                        if let Some(source) = atom.source {
+                            out.push(Item::Spot {
+                                rect,
+                                at: (self.chars, source),
+                            });
+                        }
+                        // Keep the author's caption searchable. UI labels are not document text.
+                        self.text.push_str(alt);
+                        self.chars += alt.chars().count();
                     }
                     AtomKind::Image { path, h } => {
                         flush_text(out, &mut text, at, st, keep_spaces);
@@ -1296,7 +1363,7 @@ impl Cx<'_, '_> {
             if !atom.space {
                 let min_width = match atom.kind {
                     // Images scale down to fit available column width during `flow_at`.
-                    AtomKind::Image { .. } | AtomKind::Note { .. } => {
+                    AtomKind::Image { .. } | AtomKind::Remote { .. } | AtomKind::Note { .. } => {
                         atom.width.min(para.size * 4.0)
                     }
                     _ => atom.width,
@@ -1453,7 +1520,7 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
     if st.link == next
         || st.link == 0
         // A linked image already has a click target; don't shift a centered image away from its resize handle.
-        || matches!(atoms.last().map(|atom| &atom.kind), Some(AtomKind::Image { .. }))
+        || matches!(atoms.last().map(|atom| &atom.kind), Some(AtomKind::Image { .. } | AtomKind::Remote { .. }))
         || !inline
             .links
             .get(st.link as usize - 1)

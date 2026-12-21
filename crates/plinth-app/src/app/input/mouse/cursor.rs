@@ -73,6 +73,7 @@ impl App {
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
+            Target::RemoteImage(index) => Hover::RemoteImage(index),
             Target::SourceButton(button) => Hover::SourceButton(button),
             Target::MarkdownImage(_) => Hover::MarkdownImage,
             Target::TableColResize(block, col) => Hover::TableColResize(block, col),
@@ -516,6 +517,7 @@ impl App {
             Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
+                | Hover::RemoteImage(_)
                 | Hover::SourceButton(_)
                 | Hover::PickerPart(_)
                 | Hover::Start(_)
