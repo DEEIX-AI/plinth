@@ -1326,7 +1326,7 @@ impl Cx<'_, '_> {
     /// 只将第一行计入正常段落间距；再按回车要给每个额外空行留下实际高度。
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
-        let line_h = (size * self.line_height).round();
+        let line_h = size * self.line_height;
         let room = width.max(size);
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
@@ -1464,41 +1464,60 @@ pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -
     (base * line_height).round().max((base * 1.4).ceil() + 2.0)
 }
 
-/// 段间的空段与填入首字后的段落共用上下段距。源文件里的分隔行仍可命中，
-/// 但在两端都能留出分隔行时，只有中间的空行占正文行高。
+/// 段间每两个换行推进一段，落单的换行保留一行。只按原文和相邻块排版。
+/// `blanks` 是两个块之间的物理空行数，比换行符少一。
 #[derive(Clone, Copy)]
 pub struct ParagraphGap {
-    above: f32,
-    below: f32,
+    prev: f32,
+    next: f32,
+    body: f32,
     line: f32,
-    rows: usize,
+    blanks: usize,
+    after_block: bool,
 }
 
 impl ParagraphGap {
-    /// 两个块之间的段距和可编辑空行。
+    /// 正文之间的空白。单个分隔行只折叠相邻外边距。
     pub fn between(prev: f32, next: f32, body: f32, line: f32, blanks: usize) -> Self {
-        // 只有一个分隔符时，按相邻块的外边距折叠。空段两侧的分隔符各算一次。
-        let split = blanks >= 3;
         Self {
-            above: if split { prev } else { prev.max(next) },
-            below: if split { body.max(next) } else { 0.0 },
+            prev,
+            next,
+            body,
             line,
-            rows: blanks.saturating_sub(1 + usize::from(split)),
+            blanks,
+            after_block: false,
         }
     }
 
-    /// 该段间区域的总高度。
+    /// 标题和闭合围栏之后一次换行即可另起正文，不存在段内续行。
+    pub fn after_block(mut self) -> Self {
+        self.after_block = true;
+        self
+    }
+
+    /// 从前块底部到下一个段顶的距离。每个完整的空段复用正文行高和段距。
+    fn distance(self, blanks: usize, next: f32) -> f32 {
+        let rows = blanks / 2;
+        if rows == 0 {
+            return self.prev.max(next);
+        }
+        let last = if self.after_block || blanks % 2 == 1 {
+            self.body.max(next)
+        } else {
+            // 奇数个换行末尾多出一行，沿用最后一次段距。
+            (next - self.body).max(0.0)
+        };
+        self.prev + (rows - 1) as f32 * (self.line + self.body) + self.line + last
+    }
+
+    /// 该段间区域的总高度，不受插入点影响。
     pub fn height(self) -> f32 {
-        self.above + self.rows as f32 * self.line + self.below
+        self.distance(self.blanks, self.next)
     }
 
-    /// 用与总高度相同的行分配计算命中、选区和光标中心。
-    pub fn row_center(self, index: usize, center: f32) -> f32 {
-        match index {
-            0 => self.above * 0.5,
-            i if i > self.rows => self.height() - self.below * 0.5,
-            i => self.above + (i - 1) as f32 * self.line + center,
-        }
+    /// 对应源码行填字后正文起点相对前块底部的位置。
+    pub fn row_top(self, index: usize) -> f32 {
+        self.distance(index, 0.0)
     }
 }
 

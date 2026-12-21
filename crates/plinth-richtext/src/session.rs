@@ -10,7 +10,10 @@ use plinth_markdown::Markdown;
 use ropey::Rope;
 
 use crate::mapping::{SourceBridge, line_end};
-use crate::{ByteOffset, CharOffset, CharRange, layout::Laid};
+use crate::{
+    ByteOffset, CharOffset, CharRange,
+    layout::{Laid, blank_separator_at},
+};
 
 /// 文档快照与光标偏移的联合键：用于追踪光标跟随位置与单光标排版锚点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -647,7 +650,7 @@ pub fn caret_outside_block(
     let visible = |pos: usize| {
         let byte = rope.char_to_byte(pos);
         pos >= body_start
-            && md.collapsed_separator_at(byte).is_none()
+            && blank_separator_at(md, rope, byte).is_none()
             && laid.caret_point(byte).is_some()
     };
     let above = || {
@@ -703,7 +706,8 @@ pub fn visible_position(
         }
         return pos;
     }
-    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+    let byte = rope.char_to_byte(pos);
+    if let Some(separator) = blank_separator_at(md, rope, byte) {
         if !forward {
             match rope.byte_to_line(separator.start).checked_sub(1) {
                 Some(above) => {
@@ -793,7 +797,7 @@ pub fn visible_position(
                         rope,
                         rope.line_to_char(line + 1),
                     );
-                    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+                    if let Some(separator) = blank_separator_at(md, rope, rope.char_to_byte(pos)) {
                         pos = plinth_core::movement::snap_rope_to_grapheme(
                             rope,
                             rope.byte_to_char(separator.end),

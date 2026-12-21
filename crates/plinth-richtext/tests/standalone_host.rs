@@ -171,7 +171,166 @@ fn layout_at(doc: &str, at: usize) -> Laid {
 }
 
 #[test]
-fn empty_continuations_follow_the_parsed_break_without_moving_the_next_block() {
+fn moving_across_paragraph_breaks_never_reflows_the_document() {
+    for keep in [true, false] {
+        for eol in ["\n", "\r\n"] {
+            for n in 2..=12 {
+                let doc = format!("正文{}下一段", eol.repeat(n));
+                let mut host = Harness::new(&doc);
+                host.session.set_preserve_line_breaks(keep);
+                host.session.dispatch(SessionInput::Settle {
+                    rope: &host.rope,
+                    edit: None,
+                });
+                let mut baseline = None;
+                for k in (0..=n).chain((0..n).rev()) {
+                    let pos = 2 + k * eol.len();
+                    host.selection = Selection::point(pos);
+                    host.layout("");
+                    let laid = host.session.layout.as_ref().unwrap();
+                    let bounds = (*laid.tops().last().unwrap(), laid.body_bottom());
+                    assert_eq!(
+                        bounds,
+                        *baseline.get_or_insert(bounds),
+                        "n={n}, k={k}, keep={keep}, eol={eol:?}"
+                    );
+                    assert!(laid.caret_point(host.rope.char_to_byte(pos)).is_some());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn visible_stops_after_headings_and_fences_keep_the_following_paragraph_in_place() {
+    for prefix in ["# 标题", "```shell\napt\n```"] {
+        for n in 3..=6 {
+            let doc = format!("{prefix}{}下段", "\n".repeat(n));
+            let mut host = Harness::new(&doc);
+            host.selection = Selection::point(prefix.chars().count());
+            host.layout("");
+            let laid = host.session.layout.as_ref().unwrap();
+            let bridge = SourceBridge::current(&host.rope, host.session.parsed.as_deref().unwrap());
+            let mut pos = prefix.chars().count();
+            for _ in 0..(n - 1) / 2 {
+                pos = visible_position(&bridge, Some(laid), pos + 1, true, 0);
+                let at = host.rope.char_to_byte(pos);
+                assert!(at <= prefix.len() + n - 2);
+                let filled = layout_at(&format!("{}字{}", &doc[..at], &doc[at..]), at);
+                assert!(
+                    (laid.body_bottom() - filled.body_bottom()).abs() < 0.5,
+                    "{prefix:?} n={n} at={at}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn blank_navigation_does_not_depend_on_paint_or_parse_timing() {
+    for eol in ["\n", "\r\n"] {
+        let before = plinth_markdown::parse("结尾");
+        let doc = format!("结{}", eol.repeat(4));
+        let rope = Rope::from_str(&doc);
+        let parsed = plinth_markdown::parse(&doc);
+        let current = SourceBridge::current(&rope, &parsed);
+        let pending = SourceBridge::new(&rope, &before, 1, Some(0)).with_byte_changes(vec![(
+            "结".len(),
+            "尾".len(),
+            4 * eol.len(),
+        )]);
+        let laid = layout_at(&doc, doc.len());
+        let pos = |row: usize| 1 + row * eol.len();
+        for (bridge, frame) in [(&current, Some(&laid)), (&current, None), (&pending, None)] {
+            for row in [1, 3] {
+                assert_eq!(
+                    visible_position(bridge, frame, pos(row), false, 0),
+                    pos(row - 1)
+                );
+                assert_eq!(
+                    visible_position(bridge, frame, pos(row), true, 0),
+                    pos(row + 1)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
+    let doc = "甲\n\n\n\n\n\n乙";
+    let mut host = Harness::new(doc);
+    host.selection = Selection::point(3);
+    host.layout("");
+    let laid = host.session.layout.as_ref().unwrap();
+    let near = Near {
+        rows: (0.0, 520.0),
+        blocks: Vec::new(),
+    };
+    let frame_matches = |host: &Harness, mark: &str| {
+        let live = host.live_leaf().unwrap().key(mark);
+        laid.matches_frame(host.key(), laid.source, Some(&live), 0, 0, &near, 520.0)
+    };
+    for k in [2, 4] {
+        host.selection = Selection::point(1 + k);
+        assert!(frame_matches(&host, ""));
+        assert!(!frame_matches(&host, "ni"));
+        let at = "甲".len() + k;
+        let (x, y, h) = laid.caret_point(at).unwrap();
+        assert_eq!(laid.source_at(0.0, 0.0, PAD + x, y + h / 2.0), Some(at));
+    }
+    host.selection = Selection::point(7);
+    assert!(!frame_matches(&host, ""));
+    let at = Selection::point(4);
+    host.apply(Transaction::new(
+        vec![Change {
+            start: at.head,
+            removed: String::new(),
+            inserted: "字".into(),
+        }],
+        at,
+        Selection::point(5),
+        EditKind::Typing,
+    ));
+    host.layout("");
+    assert_eq!(host.rope.to_string(), "甲\n\n\n字\n\n\n乙");
+    let rebuilt = layout_at(&host.rope.to_string(), "甲\n\n\n字".len());
+    assert_eq!(host.session.layout.as_ref().unwrap().tops(), rebuilt.tops());
+}
+
+#[test]
+fn successive_empty_paragraphs_reserve_one_body_row_and_one_margin_each() {
+    let key = Harness::new("").key();
+    let line = key.base * key.line_height;
+    let advance = line + key.base * key.paragraph_gap;
+    for n in 2..=12 {
+        let doc = format!("正文{}下一段", "\n".repeat(n));
+        let laid = layout_at(&doc, 0);
+        let next = *laid.tops().last().unwrap();
+        let expected = (n / 2) as f32 * advance + (n % 2) as f32 * line;
+        assert!((next - expected).abs() < 0.5, "n={n}: {next} vs {expected}");
+        for k in (2..=n - 2).step_by(2) {
+            let at = "正文".len() + k;
+            let typed = layout_at(&format!("{}你{}", &doc[..at], &doc[at..]), at);
+            assert!(
+                (typed.tops().last().unwrap() - next).abs() < 0.5,
+                "n={n}, k={k}"
+            );
+            let (x, y, h) = laid.caret_point(at).unwrap();
+            let (tx, ty, th) = typed.caret_point(at).unwrap();
+            assert!(
+                (x - tx).abs() < 0.5 && (y - ty).abs() < 0.5 && (h - th).abs() < 0.5,
+                "n={n}, k={k}, {y} vs {ty}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pending_breaks_keep_the_caret_on_the_typed_row_and_reflow_only_on_edit() {
+    let key = Harness::new("").key();
+    let line = key.base * key.line_height;
+    let margin = key.base * key.paragraph_gap;
     for (prefix, separate) in [
         ("正文\n", false),
         ("English\r\n", false),
@@ -188,7 +347,24 @@ fn empty_continuations_follow_the_parsed_break_without_moving_the_next_block() {
             let (_, first, _) = before.caret_point(0).unwrap();
             assert_eq!(y > first + 1.0, separate, "{prefix:?} | {suffix:?}");
             assert!((y - typed).abs() < 0.5 && (h - typed_h).abs() < 0.5);
-            assert!((before.body_bottom() - after.body_bottom()).abs() < 0.5);
+            // 直接在隐藏的第一个分隔符后填字会改变分段。合行移除一行，
+            // 原来的文末空段变为普通文件结束符时还会收回段距。
+            let removed = match suffix {
+                "" => 0.0,
+                "\n" if !separate => line + margin,
+                "\n" => margin,
+                _ if !separate => line,
+                _ => 0.0,
+            };
+            let delta = before.body_bottom() - after.body_bottom();
+            assert!(
+                (delta - removed).abs() < 0.5,
+                "{prefix:?} | {suffix:?}: {delta} vs {removed}"
+            );
+            if !suffix.is_empty() {
+                let other = layout_at(&format!("{prefix}{suffix}"), 0);
+                assert_eq!(before.body_bottom(), other.body_bottom());
+            }
         }
     }
 }

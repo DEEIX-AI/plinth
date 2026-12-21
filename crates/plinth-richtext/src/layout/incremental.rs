@@ -259,8 +259,8 @@ impl Laid {
         if live.is_some_and(|l| l.blank) {
             return None;
         }
-        let checked = input.editable && input.checked;
-        if live_on_blank_gap(parsed, live, checked) {
+        if input.editable && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live))
+        {
             return None;
         }
 

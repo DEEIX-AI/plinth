@@ -140,6 +140,90 @@ fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
 }
 
 #[test]
+fn empty_paragraph_navigation_and_composition_share_the_same_rows() {
+    use winit::{event::Ime, keyboard::NamedKey};
+
+    for (ending, eol) in [("lf", "\n"), ("crlf", "\r\n")] {
+        let source = format!("正文{}下一段", eol.repeat(6));
+        let (mut app, dir) = live_doc(&format!("paragraph-navigation-{ending}"), &source);
+        app.config.markdown_custom_font_size = Some(true);
+        app.config.markdown_font_size = Some(20.0);
+        app.config.markdown_line_height = Some(1.8);
+        app.config.markdown_paragraph_spacing = Some(0.5);
+        app.config.markdown_first_line_indent = Some(2);
+        put_caret(&mut app, "正文", true);
+        app.start_live_editing();
+        settle(&mut app);
+        let geometry = |app: &App| {
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            (*laid.tops().last().unwrap(), laid.body_bottom())
+        };
+        let initial = geometry(&app);
+        assert!((initial.0 - 138.0).abs() < 0.5, "{ending}: {initial:?}");
+        for (key, k) in [
+            (NamedKey::ArrowRight, 2),
+            (NamedKey::ArrowRight, 4),
+            (NamedKey::ArrowRight, 6),
+            (NamedKey::ArrowLeft, 4),
+            (NamedKey::ArrowUp, 2),
+            (NamedKey::ArrowDown, 4),
+        ] {
+            named_key(&mut app, key);
+            settle(&mut app);
+            assert_eq!(
+                app.live_caret_source(),
+                Some("正文".len() + k * eol.len()),
+                "{ending}, {key:?}, {k}"
+            );
+            assert_eq!(geometry(&app), initial);
+            assert_eq!(doc_text(&app), source);
+        }
+        let empty = app.ime.cursor.unwrap();
+        for mark in ["ni", "", "ni", ""] {
+            app.on_ime(Ime::Preedit(
+                mark.into(),
+                (!mark.is_empty()).then_some((2, 2)),
+            ));
+            paint_once(&mut app);
+            assert_eq!(geometry(&app), initial);
+            assert!((app.ime.cursor.unwrap().y - empty.y).abs() < 1.0);
+            assert_eq!(doc_text(&app), source);
+        }
+        app.on_ime(Ime::Commit("你".into()));
+        settle(&mut app);
+        assert_eq!(
+            with_caret(&app),
+            format!("正文{}你|{}下一段", eol.repeat(4), eol.repeat(2))
+        );
+        assert!((geometry(&app).0 - initial.0).abs() < 0.5);
+        assert!((app.ime.cursor.unwrap().y - empty.y).abs() < 1.0);
+        named_key(&mut app, NamedKey::Backspace);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(geometry(&app), initial);
+        assert!((app.ime.cursor.unwrap().y - empty.y).abs() < 1.0);
+        super::combination_matrix::assert_parsed_matches_full(&app);
+        // 从源码恢复到折叠的分隔符上仍须原地插入，不能写入相邻的可见空段。
+        put_caret(&mut app, &format!("正文{}", eol.repeat(3)), true);
+        settle(&mut app);
+        assert_eq!(geometry(&app), initial);
+        app.clipboard.copied = Some("字".into());
+        app.paste();
+        settle(&mut app);
+        assert_eq!(
+            doc_text(&app),
+            format!("正文{}字{}下一段", eol.repeat(3), eol.repeat(3))
+        );
+        assert!((geometry(&app).0 - 164.0).abs() < 0.5);
+        app.run(plinth_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(geometry(&app), initial);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn typing_after_enter_at_eof_keeps_the_preview_caret_on_its_row() {
     use plinth_editor::Command;
     use winit::keyboard::NamedKey;

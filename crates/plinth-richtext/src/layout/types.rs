@@ -233,6 +233,13 @@ pub struct LayoutInput<'a> {
     pub source_drawer: Option<(std::ops::Range<usize>, plinth_typeset::SourceBlockKind)>,
 }
 
+impl LayoutInput<'_> {
+    /// 宿主核对文档和版本后，再确认空行索引对应当前原文的字节范围。
+    pub(super) fn has_current_source(&self, parsed: &plinth_markdown::Markdown) -> bool {
+        self.editable && self.checked && self.rope.is_none_or(|r| r.len_bytes() == parsed.len)
+    }
+}
+
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
 ///
 /// 选中底色、光标和行框共用这一套数，避免各算各的。

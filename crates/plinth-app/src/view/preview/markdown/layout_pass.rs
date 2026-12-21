@@ -72,10 +72,9 @@ fn with_layout_input<R>(
     let active_doc_id = app.editor.active().map(|d| d.id);
     let remote_images = app.config.remote_images_enabled();
     let editable = app.markdown_live();
-    let checked = app
-        .editor
-        .active()
-        .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
+    let checked = app.editor.active().is_some_and(|d| {
+        app.preview.markdown.doc == Some(d.id) && app.preview.markdown.is_checked(d.revision)
+    });
     let image_path = |url: &str| {
         crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
     };
