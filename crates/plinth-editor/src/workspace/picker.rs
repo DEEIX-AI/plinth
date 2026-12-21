@@ -579,6 +579,20 @@ impl FileIndex {
         scope: Option<&str>,
         recent: &[usize],
     ) -> Vec<(MatchRank, usize)> {
+        self.ranked_partitions(query, title_only, scope, recent, |_| false)
+            .0
+    }
+
+    /// Rank two file classes independently so one class cannot displace all
+    /// candidates of the other before the caller merges in content matches.
+    pub fn ranked_partitions(
+        &mut self,
+        query: &QuickQuery,
+        title_only: bool,
+        scope: Option<&str>,
+        recent: &[usize],
+        secondary: impl Fn(IndexedFile<'_>) -> bool,
+    ) -> (Vec<(MatchRank, usize)>, Vec<(MatchRank, usize)>) {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() {
@@ -598,12 +612,23 @@ impl FileIndex {
                 .then_with(|| path(a.1).len().cmp(&path(b.1).len()))
                 .then_with(|| path(a.1).cmp(path(b.1)))
         };
-        if scored.len() > MAX_RESULTS {
-            scored.select_nth_unstable_by(MAX_RESULTS - 1, order);
-            scored.truncate(MAX_RESULTS);
+        let mut other = Vec::new();
+        scored.retain(|&hit| {
+            if self.files.get(hit.1).is_some_and(&secondary) {
+                other.push(hit);
+                false
+            } else {
+                true
+            }
+        });
+        for group in [&mut scored, &mut other] {
+            if group.len() > MAX_RESULTS {
+                group.select_nth_unstable_by(MAX_RESULTS - 1, order);
+                group.truncate(MAX_RESULTS);
+            }
+            group.sort_by(order);
         }
-        scored.sort_by(order);
-        scored
+        (scored, other)
     }
 
     /// 返回相对路径中需要高亮的字符位置，拼音匹配标出原汉字。

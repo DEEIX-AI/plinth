@@ -24,6 +24,8 @@ pub(crate) struct SearchNote {
     pub(crate) preview: String,
     pub(super) title_key: String,
     pub(super) body: String,
+    pub(super) heading: String,
+    pub(super) excerpt: String,
 }
 
 #[derive(Default)]
@@ -41,9 +43,9 @@ pub(crate) enum Purpose {
 #[derive(Default)]
 pub(crate) struct CachedNoteIndex {
     pub(in crate::app) folders: Vec<PathBuf>,
-    pub(in crate::app) index: Option<Arc<NoteIndex>>,
+    pub(crate) index: Option<Arc<NoteIndex>>,
     pub(in crate::app) dirty: bool,
-    pub(in crate::app) response: Option<mpsc::Receiver<NoteIndex>>,
+    pub(crate) response: Option<mpsc::Receiver<NoteIndex>>,
 }
 
 pub(crate) struct NoteSearch {
@@ -128,12 +130,16 @@ pub(in crate::app) fn index_notes_in(folders: &[PathBuf], excludes: &[String]) -
                     .nth(3000)
                     .map_or(text.len(), |(end, _)| end);
                 let preview = text[..end].to_owned();
+                let plain = plinth_preview::markdown::search_text(&text);
+                let excerpt = plain.text.graphemes(true).take(3000).collect();
                 out.notes.push(SearchNote {
                     title_key: title.to_lowercase(),
                     title,
                     folder,
                     path: entry.path,
-                    body: text.to_lowercase(),
+                    body: plain.text.to_lowercase(),
+                    heading: plain.heading,
+                    excerpt,
                     preview,
                 });
             }
@@ -333,6 +339,8 @@ impl App {
                     title,
                     folder,
                     body: String::new(),
+                    heading: String::new(),
+                    excerpt: String::new(),
                     preview: String::new(),
                 }
             })
@@ -383,7 +391,7 @@ impl App {
             }
             search.loading = follow_up;
             self.picker_refresh();
-        } else if self.product_search_shows_filters() && !self.overlays.picker.title_only {
+        } else if self.product_search_shows_filters() {
             let p = &self.overlays.picker;
             self.refresh_indexed_hits(p.quick_hit(p.selected));
         }

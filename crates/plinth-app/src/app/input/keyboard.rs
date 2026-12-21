@@ -1058,6 +1058,26 @@ impl App {
             return;
         }
 
+        if let Some(at) = self.overlays.picker.type_menu.take() {
+            use crate::app::workspace::picker::Picker;
+            let count = Picker::TYPES.len();
+            match event.logical_key {
+                Key::Named(NamedKey::Escape) => {}
+                Key::Named(NamedKey::ArrowDown) => {
+                    self.overlays.picker.type_menu = Some((at + 1) % count)
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.overlays.picker.type_menu = Some((at + count - 1) % count)
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.press_picker_part(crate::app::PickerPart::SearchType(Picker::TYPES[at]))
+                }
+                _ => self.on_key_field(event, base, cmd),
+            }
+            self.request_redraw();
+            return;
+        }
+
         if self.overlays.picker.folder_dropdown_open {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {

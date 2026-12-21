@@ -1,10 +1,9 @@
-//! Notion 风格产品化 `⌘P` 搜索对话框渲染：居中卡片、动态工作区搜索框、「仅搜索标题 / 目录范围」
-//! 筛选胶囊、文档与正文摘要列表、底栏快捷键提示以及可搜索文件夹下拉气泡。
-
+//! Quick search in a writing workspace: scope filters, grouped results and inline excerpts.
 use plinth_i18n::t;
 
 use super::picker_rows::{draw_indexed_file_label, draw_picker_badge, draw_quick_target};
 use super::*;
+use crate::app::workspace::picker::{Picker, SearchField, SearchGroup};
 use crate::app::{Focus, PickerPart, Recent};
 use crate::layout::{FOLDER_POPOVER_HEADER_H, FOLDER_POPOVER_ROW_H, PickerParts};
 
@@ -43,6 +42,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         rect,
     );
 
+    draw_sections(app, frame, &parts, &mut next_hits);
     draw_results(app, frame, rect, &parts);
     draw_footer(app, frame, parts.footer);
 
@@ -52,6 +52,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         caret = Some(pop_caret);
     }
 
+    if let Some(at) = app.overlays.picker.type_menu {
+        draw_types(app, frame, rect, at, &mut next_hits);
+    }
     app.hits.picker_parts = next_hits;
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -108,7 +111,10 @@ fn draw_search_bar(
         t!("workspace-search-dialog-placeholder-commands").to_owned()
     } else if app.editor.root().is_none() {
         t!("workspace-search-dialog-placeholder-home").to_owned()
-    } else if app.overlays.picker.title_only
+    } else if app.overlays.picker.search_field == SearchField::Body {
+        t!("workspace-search-dialog-placeholder-body").to_owned()
+    } else if app.overlays.picker.search_field == SearchField::Name
+        || app.overlays.picker.search_type.is_some()
         || app.overlays.picker.scope_folder.is_some()
         || app.overlays.picker.filter == PickerFilter::Recent
     {
@@ -153,59 +159,93 @@ fn draw_filter_bar(
     actions: Rect,
     hits: &mut Vec<(Rect, PickerPart)>,
 ) -> f32 {
-    use crate::ui::Widget;
-
+    use crate::ui::{Disableable, Sizable, Widget};
     let p = &app.palette;
     let theme = &p.popup_ui;
     let ctx = app.ui_ctx(theme);
+    let picker = &app.overlays.picker;
     let pill_h = 26.0;
-    let folder_open = app.overlays.picker.folder_dropdown_open;
-
-    // 1. 「Aa 仅搜索标题」开关胶囊
-    let title_on = app.overlays.picker.title_only;
-    let aa_color = if title_on {
-        theme.controls.toggle.normal.foreground
+    let folder_open = picker.folder_dropdown_open;
+    let wrapped = actions.h > 50.0;
+    let fields = [SearchField::All, SearchField::Name, SearchField::Body];
+    let labels = [
+        t!("workspace-search-dialog-all"),
+        t!("workspace-search-dialog-filename"),
+        t!("workspace-search-dialog-body"),
+    ];
+    let widths = labels.map(|name| frame.measure(FontKind::Ui, app.fonts.ui_small, name));
+    let track_w = if wrapped {
+        actions.w - 2.0 * PAD_X
     } else {
-        p.text_muted
+        (widths.into_iter().fold(0.0, f32::max) + 23.0) * 3.0
     };
-    let aa_node = crate::ui::text("Aa")
-        .faux(plinth_render::Faux {
-            bold: true,
-            italic: false,
-            weight: None,
-        })
-        .text_size(app.fonts.ui_small)
-        .line_height(pill_h)
-        .color(aa_color)
-        .flex_shrink(0.0);
-    let max_pill1_w = (actions.w - 28.0) * 0.45;
-    let pill1_label = t!("workspace-search-dialog-title-only");
-    let pill1_node = crate::ui::widgets::FilterPill::new(pill1_label, PickerPart::ToggleTitleOnly)
-        .active(title_on)
-        .height(pill_h)
-        .max_width(max_pill1_w)
-        .leading(aa_node)
-        .build(ctx);
-
-    let est_pill1_w = (10.0
-        + frame.measure(FontKind::Ui, app.fonts.ui_small, "Aa")
-        + 6.0
-        + frame.measure(FontKind::Ui, app.fonts.ui_small, pill1_label)
-        + 10.0)
-        .min(max_pill1_w);
-    let fallback_pill2_x = actions.x + PAD_X + est_pill1_w + 8.0;
-
-    // 2. 「在 {工作区} 中 ⌄ / {scope} ×」目录范围选择胶囊
-    let scope = app.overlays.picker.scope_folder.as_deref();
-    let max_pill2_w = (actions.right() - PAD_X - fallback_pill2_x).max(0.0);
+    let track = crate::ui::widgets::Segmented::new(&labels, picker.search_field as usize, |i| {
+        PickerPart::SearchField(fields[i])
+    })
+    .small()
+    .build(ctx)
+    .w(track_w)
+    .flex_shrink(0.0);
+    let mut input = app.picker_ui_input_in(actions);
+    if folder_open || picker.type_menu.is_some() {
+        input.pointer = None;
+    }
     let mut row = crate::ui::hstack()
         .w(actions.w)
-        .h(actions.h)
+        .h(if wrapped { 36.0 } else { actions.h })
         .px(PAD_X)
         .gap(8.0)
-        .items_center()
-        .child(pill1_node);
-
+        .items_center();
+    let mut bar = actions;
+    if wrapped {
+        let area = Rect::new(actions.x + PAD_X, actions.y + 3.0, track_w, 30.0);
+        let track_hits = crate::ui::render_with_input(
+            frame,
+            ctx.basis,
+            area,
+            track,
+            app.picker_ui_input_in(area),
+        );
+        for field in fields {
+            let action = PickerPart::SearchField(field);
+            if let Some(r) = track_hits.rect_of(&action) {
+                hits.push((r, action));
+            }
+        }
+        bar.y += 36.0;
+        bar.h -= 36.0;
+    } else {
+        row = row.child(track);
+    }
+    let kind = picker.effective_type();
+    let label = type_label(kind);
+    let type_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label) + 38.0;
+    let body = picker.search_field == SearchField::Body;
+    let type_button = crate::ui::widgets::FilterPill::new(label, PickerPart::ToggleSearchTypes)
+        .active(kind.is_some() && !body)
+        .opened(picker.type_menu.is_some())
+        .disabled(body)
+        .trailing(crate::ui::custom_tinted(
+            (10.0, pill_h),
+            p.text_muted,
+            |frame, slot, clip, color| {
+                icons::chevron(
+                    frame,
+                    center(slot),
+                    5.0,
+                    crate::icons::Direction::Down,
+                    color,
+                    clip,
+                );
+            },
+        ))
+        .build(ctx);
+    row = row.child(type_button).child(crate::ui::hstack().flex_1());
+    let scope = picker.scope_folder.as_deref();
+    let max_pill2_w =
+        (actions.w - 2.0 * PAD_X - type_w - 20.0 - if wrapped { 0.0 } else { track_w + 8.0 })
+            .max(0.0);
+    let fallback_pill2_x = actions.right() - PAD_X - max_pill2_w;
     if max_pill2_w >= 54.0 {
         let scope_text = match scope {
             Some(dir) => dir.to_owned(),
@@ -271,14 +311,15 @@ fn draw_filter_bar(
         row = row.child(pill2_node);
     }
 
-    let mut input = app.picker_ui_input_in(actions);
-    if folder_open {
-        input.pointer = None;
-    }
-    let bar_hits = crate::ui::render_with_input(frame, ctx.basis, actions, row, input);
-
-    if let Some(r) = bar_hits.rect_of(&PickerPart::ToggleTitleOnly) {
-        hits.push((r, PickerPart::ToggleTitleOnly));
+    let bar_hits = crate::ui::render_with_input(frame, ctx.basis, bar, row, input);
+    for action in fields
+        .map(PickerPart::SearchField)
+        .into_iter()
+        .chain([PickerPart::ToggleSearchTypes])
+    {
+        if let Some(r) = bar_hits.rect_of(&action) {
+            hits.push((r, action));
+        }
     }
     // 清除按钮命中矩形先注册，优先于整个胶囊下拉触发区。
     if let Some(r) = bar_hits.rect_of(&PickerPart::ClearFolderScope) {
@@ -329,7 +370,11 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         );
         return;
     }
-    if app.picker_indexing() && app.overlays.picker.hits.is_empty() {
+    if (app.picker_indexing()
+        || app.overlays.picker.search_field == SearchField::Body
+            && app.overlays.picker.notebook_cache.response.is_some())
+        && app.overlays.picker.hits.is_empty()
+    {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
         ui_text(
             frame,
@@ -497,7 +542,10 @@ fn display_note_title(filename: &str) -> &str {
 }
 
 fn draw_dialog_row_hover(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
-    if i == app.overlays.picker.selected || app.overlays.picker.folder_dropdown_open {
+    if i == app.overlays.picker.selected
+        || app.overlays.picker.folder_dropdown_open
+        || app.overlays.picker.type_menu.is_some()
+    {
         return;
     }
     if app.picker_hovered(row, clip) {
@@ -560,11 +608,33 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         .px(PAD_X)
         .gap(14.0)
         .items_center();
+    let status = if app.product_search_shows_filters()
+        && picker.search_field != SearchField::Name
+        && picker.effective_type() != Some(SearchGroup::Attachments)
+    {
+        if picker.notebook_cache.response.is_some() {
+            Some(t!("workspace-search-dialog-indexing"))
+        } else if picker
+            .notebook_cache
+            .index
+            .as_ref()
+            .is_some_and(|idx| idx.limited)
+        {
+            Some(t!("workspace-search-dialog-partial"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut x = footer.x + PAD_X;
+    let reserved = status.map_or(0.0, |s| {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, s) + 16.0
+    });
     for &(key, desc) in &hints[..if can_open_tab { 3 } else { 2 }] {
         let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, key) + 8.0;
         let desc_w = frame.measure(FontKind::Ui, app.fonts.ui_small, desc);
-        if x + key_w + 5.0 + desc_w > footer.right() - PAD_X {
+        if x + key_w + 5.0 + desc_w > footer.right() - PAD_X - reserved {
             break;
         }
         x += key_w + 5.0 + desc_w + 14.0;
@@ -588,6 +658,26 @@ fn draw_footer(app: &App, frame: &mut Frame<'_>, footer: Rect) {
         row = row.child(pair);
     }
     crate::ui::render(frame, ctx.basis, footer, row);
+    let path = picker
+        .quick_file(picker.selected)
+        .and_then(|i| picker.index.file(i))
+        .map(|file| file.path);
+    if let Some(info) = status.or(path.filter(|_| !picker.sections.is_empty())) {
+        let room = footer.right() - PAD_X - x;
+        if room > 48.0 {
+            let shown = ellipsize(frame, info, app.fonts.ui_small, room);
+            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &shown);
+            ui_text_small(
+                frame,
+                app,
+                footer.right() - PAD_X - w,
+                footer,
+                &shown,
+                p.text_muted,
+                footer,
+            );
+        }
+    }
 }
 
 fn draw_folder_popover(
@@ -778,4 +868,112 @@ fn draw_folder_popover(
     pop_hits.push((card, PickerPart::DismissFolderDropdown));
     *hits = pop_hits;
     caret
+}
+
+fn type_label(kind: Option<SearchGroup>) -> &'static str {
+    match kind {
+        Some(SearchGroup::Documents) => t!("workspace-search-dialog-only-documents"),
+        Some(SearchGroup::Attachments) => t!("workspace-search-dialog-only-attachments"),
+        _ => t!("workspace-search-dialog-all-types"),
+    }
+}
+
+fn draw_types(
+    app: &App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    selected: usize,
+    hits: &mut Vec<(Rect, PickerPart)>,
+) {
+    let Some((anchor, _)) = hits
+        .iter()
+        .find(|(_, a)| *a == PickerPart::ToggleSearchTypes)
+        .copied()
+    else {
+        return;
+    };
+    let p = &app.palette;
+    let w = Picker::TYPES
+        .map(|kind| frame.measure(FontKind::Ui, app.fonts.ui, type_label(kind)))
+        .into_iter()
+        .fold(108.0, f32::max)
+        + 28.0;
+    let h = 28.0;
+    let pop = Rect::new(
+        anchor.x.min(card.right() - w - 8.0),
+        anchor.bottom() + 5.0,
+        w,
+        h * 3.0 + 8.0,
+    );
+    draw_card(frame, p, pop, POPOVER_RADIUS, p.popup_bg);
+    hits.clear();
+    for (i, kind) in Picker::TYPES.into_iter().enumerate() {
+        let row = Rect::new(pop.x + 4.0, pop.y + 4.0 + h * i as f32, w - 8.0, h);
+        if i == selected || app.picker_hovered(row, pop) {
+            frame.rounded(row, p.selected_inactive, 5.0);
+        }
+        let fg = if app.overlays.picker.search_type == kind {
+            p.accent
+        } else {
+            p.text
+        };
+        ui_text(frame, app, row.x + 10.0, row, type_label(kind), fg, pop);
+        hits.push((row, PickerPart::SearchType(kind)));
+    }
+    hits.push((card, PickerPart::ToggleSearchTypes));
+}
+
+fn draw_sections(
+    app: &App,
+    frame: &mut Frame<'_>,
+    parts: &PickerParts,
+    hits: &mut Vec<(Rect, PickerPart)>,
+) {
+    let picker = &app.overlays.picker;
+    let p = &app.palette;
+    for section in &picker.sections {
+        let row = parts.row(section.row, drawn_scroll(picker.scroll));
+        let header = Rect::new(
+            row.x,
+            row.y - PickerParts::HEADER_H,
+            row.w,
+            PickerParts::HEADER_H,
+        );
+        let clip = header.intersect(parts.list);
+        if clip.h <= 0.0 {
+            continue;
+        }
+        let label = match section.group {
+            SearchGroup::Documents => t!("workspace-search-dialog-documents"),
+            SearchGroup::Attachments => t!("workspace-search-dialog-attachments"),
+            SearchGroup::Other => t!("workspace-search-dialog-other"),
+        };
+        ui_text_small(
+            frame,
+            app,
+            row.x + PAD_X + 3.0,
+            header,
+            label,
+            p.text_muted,
+            clip,
+        );
+        if section.more {
+            let more = t!("workspace-search-dialog-show-all");
+            let width = frame.measure(FontKind::Ui, app.fonts.ui_small, more) + 16.0;
+            let r = Rect::new(header.right() - width - PAD_X, header.y, width, header.h);
+            if app.picker_hovered(r, clip) {
+                frame.rect_clipped(
+                    r.inset(0.0, 1.0),
+                    p.popup_ui.controls.ghost.hover.background,
+                    5.0,
+                    clip,
+                );
+            }
+            ui_text_small(frame, app, r.x + 8.0, r, more, p.accent, clip);
+            hits.push((
+                r.intersect(clip),
+                PickerPart::SearchType(Some(section.group)),
+            ));
+        }
+    }
 }

@@ -2,6 +2,7 @@
 //! 滚动与卡片高度动画。
 
 use super::*;
+use crate::app::workspace::picker::SearchField;
 
 #[test]
 fn quick_open_without_a_workspace_respects_line_numbers_and_cleared_history() {
@@ -263,15 +264,15 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     assert!(picker.quick_snippet(setup_row).is_some());
 
     // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
-    app.press_picker_part(PickerPart::ToggleTitleOnly);
-    assert!(app.overlays.picker.title_only);
+    app.press_picker_part(PickerPart::SearchField(SearchField::Name));
+    assert_eq!(app.overlays.picker.search_field, SearchField::Name);
     assert!(app.overlays.picker.hits.is_empty());
 
     app.overlays.picker.input.set_text("guides");
     app.picker_refresh();
     assert!(app.overlays.picker.hits.is_empty());
 
-    app.press_picker_part(PickerPart::ToggleTitleOnly);
+    app.press_picker_part(PickerPart::SearchField(SearchField::All));
     app.picker_refresh();
     assert!(!app.overlays.picker.hits.is_empty());
 
@@ -352,9 +353,9 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
         .hits
         .picker_parts
         .iter()
-        .find(|(_, part)| *part == PickerPart::ToggleTitleOnly)
+        .find(|(_, part)| *part == PickerPart::SearchField(SearchField::Name))
         .map(|(r, _)| *r)
-        .expect("ToggleTitleOnly FilterPill rect registered");
+        .expect("File name segment rect registered");
     let scope_rect = app
         .hits
         .picker_parts
@@ -369,7 +370,7 @@ fn product_search_dialog_cpui_widgets_register_hits_and_prioritize_clear_button(
         title_rect.y + title_rect.h * 0.5,
     );
     app.on_mouse_down(MouseButton::Left);
-    assert!(app.overlays.picker.title_only);
+    assert_eq!(app.overlays.picker.search_field, SearchField::Name);
 
     // 2. 点击目录范围 `FilterPill` 打开下拉列表，再点击 `ListItem` 行选择 `guides`。
     app.on_mouse_move(
@@ -469,9 +470,9 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
             "{text}: {:?}",
             app.overlays.picker.quick_hits().collect::<Vec<_>>()
         );
-        app.press_picker_part(PickerPart::ToggleTitleOnly);
+        app.press_picker_part(PickerPart::SearchField(SearchField::Name));
         assert!(app.overlays.picker.hits.is_empty());
-        app.press_picker_part(PickerPart::ToggleTitleOnly);
+        app.press_picker_part(PickerPart::SearchField(SearchField::All));
     }
     app.overlays.picker.input.set_text("自动保存");
     app.picker_refresh();
@@ -688,4 +689,61 @@ fn quick_search_recent_rows_keep_their_target_and_clear_marks_on_refresh() {
     assert_eq!(doc.name(), "未打开.md");
     assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 0));
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_section() {
+    use crate::app::PickerPart;
+    use crate::app::workspace::picker::{SearchGroup, picker_parts};
+    let root = sample_folder("inline-search").join("Garden");
+    let assets = root.join("Tahoe.asset");
+    std::fs::create_dir_all(&assets).unwrap();
+    for n in 0..30 {
+        std::fs::write(assets.join(format!("icon-{n}.svg")), "<svg/>").unwrap();
+    }
+    let name = "It's hard to justify Tahoe icons.md";
+    std::fs::write(
+        root.join(name),
+        "# Tahoe 的图标令人难评\n菜单图标的设计。\n[Menu icons](hidden-url)\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("Icon notes.md"), "A visual guide.").unwrap();
+    std::fs::write(root.join("Reading.md"), "A paragraph about icons.").unwrap();
+    let mut app = app_with(&root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    let root = app.editor.root().unwrap().to_owned();
+    let index = crate::app::workspace::note_search::index_notes(&root, &[]);
+    app.overlays.picker.notebook_cache.index = Some(std::sync::Arc::new(index));
+    app.overlays.picker.input.set_text("icon");
+    app.picker_refresh();
+    paint(&mut app);
+    let p = &app.overlays.picker;
+    assert_eq!(p.index.file(p.quick_file(0).unwrap()).unwrap().name, name);
+    assert!(p.quick_snippet(0).unwrap().text.contains("图标"));
+    assert!(!app.picker_matched(0).is_empty());
+    let group = p
+        .sections
+        .iter()
+        .find(|s| s.group == SearchGroup::Attachments)
+        .unwrap();
+    assert!(group.more);
+    assert_eq!(group.row, 3);
+    let parts = picker_parts(&app, app.layout.picker);
+    let first = parts.row(group.row, 0.0);
+    assert_eq!(parts.row_at(first.y - 1.0, 0.0), None);
+    assert_eq!(parts.row_at(first.y + 1.0, 0.0), Some(group.row));
+    app.press_picker_part(PickerPart::SearchType(Some(SearchGroup::Attachments)));
+    assert_eq!(app.overlays.picker.quick_hits().len(), 30);
+    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    assert_eq!(app.overlays.picker.quick_hits().len(), 2);
+    app.overlays.picker.input.set_text("图标");
+    app.picker_refresh();
+    assert_eq!(
+        app.overlays.picker.quick_heading(0).unwrap().text,
+        "Tahoe 的图标令人难评"
+    );
+    app.overlays.picker.input.set_text("hidden-url");
+    app.picker_refresh();
+    assert!(app.overlays.picker.hits.is_empty());
 }

@@ -315,11 +315,53 @@ pub(super) fn draw_indexed_file_label(
         .rsplit_once('/')
         .map(|(dir, _)| dir)
         .unwrap_or_default();
-    let title_start = dir.chars().count() + usize::from(!dir.is_empty());
-    let shown = ellipsize(frame, title, app.fonts.ui, label.w);
+    let picker = &app.overlays.picker;
+    let heading = picker.quick_heading(row_index);
+    let title = heading.map_or(title, |h| h.text.as_str());
+    let snippet = picker.quick_snippet(row_index);
+    let mut room = label.w;
+    // Keep the nearest folder for disambiguation. Never shorten a title to fit it.
+    if snippet.is_some()
+        && let Some(folder) = dir.rsplit('/').next().filter(|s| !s.is_empty())
+    {
+        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, folder);
+        if w + 20.0 + frame.measure(FontKind::Ui, app.fonts.ui, title) < room {
+            ui_text_small(
+                frame,
+                app,
+                label.right() - w,
+                top,
+                folder,
+                app.palette.text_muted,
+                clip,
+            );
+            room -= w + 20.0;
+        }
+    }
+    let shown = if snippet.is_some() {
+        truncate_end(frame, title, app.fonts.ui, room)
+    } else {
+        ellipsize(frame, title, app.fonts.ui, room)
+    };
+    let visible = if snippet.is_none() && shown != title {
+        0
+    } else {
+        shown
+            .chars()
+            .count()
+            .saturating_sub(usize::from(shown != title))
+    };
     let mut marks = Vec::new();
-    if shown == title {
-        marks.extend(matched.iter().filter_map(|c| c.checked_sub(title_start)));
+    if let Some(h) = heading {
+        marks.extend(h.marks.iter().copied().take_while(|&i| i < visible));
+    } else {
+        let title_start = dir.chars().count() + usize::from(!dir.is_empty());
+        marks.extend(
+            matched
+                .iter()
+                .filter_map(|c| c.checked_sub(title_start))
+                .filter(|&i| i < visible),
+        );
     }
     marked_label(
         frame,
@@ -331,6 +373,26 @@ pub(super) fn draw_indexed_file_label(
         app.palette.text,
         clip,
     );
+
+    if let Some(snippet) = snippet {
+        let shown = truncate_end(frame, &snippet.text, app.fonts.ui_small, label.w);
+        let visible = shown
+            .chars()
+            .count()
+            .saturating_sub(usize::from(shown != snippet.text));
+        let count = snippet.marks.partition_point(|&i| i < visible);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (label.x, bottom),
+            &shown,
+            &snippet.marks[..count],
+            app.palette.text_muted,
+            clip,
+        );
+        return;
+    }
 
     marks.clear();
     let mut path = app.workspace_display_name().unwrap_or_default();
@@ -351,10 +413,6 @@ pub(super) fn draw_indexed_file_label(
                 path.push(c);
             }
         }
-    }
-    if let Some(snippet) = app.overlays.picker.quick_snippet(row_index) {
-        path.clone_from(&snippet.text);
-        marks.clone_from(&snippet.marks);
     }
     let shown = ellipsize(frame, &path, app.fonts.ui_small, label.w);
     if shown != path {

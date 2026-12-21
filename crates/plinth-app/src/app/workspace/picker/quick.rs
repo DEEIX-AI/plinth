@@ -1,5 +1,7 @@
 //! 文件优先的快速搜索。每类结果独立处理打开、复制路径和行号跳转等操作。
 
+mod articles;
+mod grouped;
 mod rank;
 mod search;
 
@@ -32,32 +34,47 @@ impl QuickHit {
     }
 }
 
-// 高亮下标跟随结果行。正文命中只标注摘要，不能把位置套用到文件名上。
-pub(super) enum QuickRow {
-    Label(QuickHit, Vec<usize>),
-    Body(usize, dialog::BodySnippet),
+// File name highlights use path coordinates. Title and excerpt highlights each
+// use their own displayed text, even when all three matched the same file.
+pub(super) struct QuickRow {
+    hit: QuickHit,
+    marks: Vec<usize>,
+    preview: Option<articles::Preview>,
 }
 
 impl QuickRow {
     fn plain(hit: QuickHit) -> Self {
-        Self::Label(hit, Vec::new())
+        Self::label(hit, Vec::new())
     }
 
-    fn hit(&self) -> QuickHit {
-        match self {
-            Self::Label(hit, _) => *hit,
-            Self::Body(index, _) => QuickHit::File(*index),
+    fn label(hit: QuickHit, marks: Vec<usize>) -> Self {
+        Self {
+            hit,
+            marks,
+            preview: None,
         }
     }
 }
 
 impl Picker {
+    pub(crate) const TYPES: [Option<SearchGroup>; 3] = [
+        None,
+        Some(SearchGroup::Documents),
+        Some(SearchGroup::Attachments),
+    ];
+
+    fn unrestricted(&self) -> bool {
+        self.search_field == SearchField::All
+            && self.scope_folder.is_none()
+            && self.search_type.is_none()
+    }
+
     pub(crate) fn quick_hit(&self, row: usize) -> Option<QuickHit> {
-        self.quick.get(row).map(QuickRow::hit)
+        self.quick.get(row).map(|r| r.hit)
     }
 
     pub(crate) fn quick_hits(&self) -> impl ExactSizeIterator<Item = QuickHit> + '_ {
-        self.quick.iter().map(QuickRow::hit)
+        self.quick.iter().map(|r| r.hit)
     }
 
     pub(crate) fn quick_file(&self, row: usize) -> Option<usize> {
@@ -65,10 +82,11 @@ impl Picker {
     }
 
     pub(crate) fn quick_snippet(&self, row: usize) -> Option<&dialog::BodySnippet> {
-        match self.quick.get(row)? {
-            QuickRow::Body(_, snippet) => Some(snippet),
-            QuickRow::Label(..) => None,
-        }
+        Some(&self.quick.get(row)?.preview.as_ref()?.snippet)
+    }
+
+    pub(crate) fn quick_heading(&self, row: usize) -> Option<&dialog::BodySnippet> {
+        self.quick.get(row)?.preview.as_ref()?.heading.as_ref()
     }
 }
 
@@ -111,10 +129,11 @@ fn searchable(action: Action) -> bool {
 impl App {
     /// 高亮位置均为原文字符下标，文件相对于完整相对路径。
     pub(crate) fn picker_matched(&self, row: usize) -> &[usize] {
-        match self.overlays.picker.quick.get(row) {
-            Some(QuickRow::Label(_, marks)) => marks,
-            _ => &[],
-        }
+        self.overlays
+            .picker
+            .quick
+            .get(row)
+            .map_or(&[], |r| &r.marks)
     }
 
     /// 普通查询与空输入均可访问最近项目。只取历史快照，不扫描其他工作区。
@@ -147,7 +166,7 @@ impl App {
     pub(super) fn refresh_quick_open(&mut self, text: &str) {
         let text = text.trim();
         let recent_only = self.overlays.picker.filter == PickerFilter::Recent;
-        let rows = if recent_only {
+        let rows = if recent_only && self.overlays.picker.search_field != SearchField::Body {
             self.quick_recent_files(text)
         } else if text.is_empty() {
             self.quick_defaults()
@@ -174,10 +193,13 @@ impl App {
             .iter()
             .filter_map(|path| {
                 let i = p.index.position_of(path)?;
-                if !text.is_empty() {
-                    query.score_file(p.index.file(i)?, p.title_only)?;
+                if !p.accepts_file(i) {
+                    return None;
                 }
-                Some(QuickRow::Label(
+                if !text.is_empty() {
+                    query.score_file(p.index.file(i)?, p.search_field == SearchField::Name)?;
+                }
+                Some(QuickRow::label(
                     QuickHit::File(i),
                     query.positions().to_vec(),
                 ))
@@ -187,7 +209,7 @@ impl App {
 
     fn quick_defaults(&mut self) -> Vec<QuickRow> {
         let p = &self.overlays.picker;
-        let scoped = p.title_only || p.scope_folder.is_some();
+        let scoped = !p.unrestricted();
         let active = self.editor.active().and_then(|d| d.path.as_deref());
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
@@ -198,9 +220,7 @@ impl App {
             {
                 if self.editor.root().is_some()
                     && let Some(i) = p.index.position_of(path)
-                    && p.index
-                        .file(i)
-                        .is_some_and(|f| self.file_in_picker_scope(f.path))
+                    && p.accepts_file(i)
                     && seen.insert(i)
                 {
                     rows.push(QuickRow::plain(QuickHit::File(i)));
@@ -244,13 +264,7 @@ impl App {
         let remaining = plinth_editor::PICKER_MAX_RESULTS.saturating_sub(rows.len());
         rows.extend(
             (0..p.index.len())
-                .filter(|&i| {
-                    !seen.contains(&i)
-                        && p.index.is_allowed(i)
-                        && p.index
-                            .file(i)
-                            .is_some_and(|f| self.file_in_picker_scope(f.path))
-                })
+                .filter(|&i| !seen.contains(&i) && p.index.is_allowed(i) && p.accepts_file(i))
                 .take(remaining)
                 .map(|i| QuickRow::plain(QuickHit::File(i))),
         );
@@ -262,36 +276,18 @@ impl App {
 
     fn quick_search(&mut self, text: &str) -> Vec<QuickRow> {
         let mut search = Search::new(text);
-        let ranked = RankedHits::select(search.candidates(self));
+        let candidates = search.candidates(self);
+        if self.product_search_shows_filters() && self.overlays.picker.goto.is_none() {
+            return self.grouped_search(text, &mut search, candidates);
+        }
+        let ranked = RankedHits::select(candidates);
         let mut rows: Vec<_> = ranked
             .primary
             .into_iter()
+            .chain(ranked.paths)
+            .take(LIMIT)
             .map(|hit| search.row(self, hit))
             .collect();
-
-        // 正文排在路径之前。同一文件只有一行，正文摘要优先于目录命中。
-        let mut files = HashSet::new();
-        if rows.len() < LIMIT
-            && self.overlays.picker.goto.is_none()
-            && self.product_search_shows_filters()
-            && !self.overlays.picker.title_only
-        {
-            files.extend(rows.iter().filter_map(|row| row.hit().file()));
-            let body = self.collect_body_search_matches(text, &files, LIMIT - rows.len());
-            for (i, snippet) in body {
-                files.insert(i);
-                rows.push(QuickRow::Body(i, snippet));
-            }
-        }
-        let paths = ranked
-            .paths
-            .into_iter()
-            .filter(|hit| hit.file().is_none_or(|i| !files.contains(&i)));
-        rows.extend(
-            paths
-                .take(LIMIT - rows.len())
-                .map(|hit| search.row(self, hit)),
-        );
         if rows.is_empty() {
             rows.extend(
                 ranked

@@ -2,6 +2,7 @@
 
 use super::rank::{Candidate, Source};
 use super::{App, QuickHit, QuickRow, Recent, Setting, searchable};
+use super::{SearchField, SearchGroup};
 use crate::app::input::palette::{action_rank, palette};
 use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
@@ -27,11 +28,11 @@ impl Search {
 
     pub fn candidates(&mut self, app: &mut App) -> Vec<Candidate> {
         let mut ranked = Vec::new();
-        if app.editor.root().is_some() {
+        if app.editor.root().is_some() && app.overlays.picker.search_field != SearchField::Body {
             self.workspace_files(app, &mut ranked);
         }
         let p = &app.overlays.picker;
-        if !p.title_only && p.scope_folder.is_none() {
+        if p.unrestricted() {
             self.other_locations(app, &mut ranked);
             if p.goto.is_none() && self.include_actions {
                 self.actions(app, &mut ranked);
@@ -49,13 +50,21 @@ impl Search {
                 .filter_map(|path| p.index.position_of(path))
                 .collect()
         };
+        let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
-        let hits = p.index.ranked_with_recent(
+        let (mut hits, attachments) = p.index.ranked_partitions(
             &self.query,
-            p.title_only,
+            p.search_field == SearchField::Name,
             p.scope_folder.as_deref(),
             &recent,
+            |file| grouped && SearchGroup::file(file.name) == SearchGroup::Attachments,
         );
+        if p.search_type == Some(SearchGroup::Attachments) {
+            hits.clear();
+        }
+        if p.search_type != Some(SearchGroup::Documents) {
+            hits.extend(attachments);
+        }
         ranked.extend(hits.into_iter().map(|(rank, i)| Candidate {
             hit: QuickHit::File(i),
             rank,
@@ -189,7 +198,10 @@ impl Search {
             QuickHit::File(i) => p
                 .index
                 .file(i)
-                .and_then(|file| self.query.score_file(file, p.title_only))
+                .and_then(|file| {
+                    self.query
+                        .score_file(file, p.search_field == SearchField::Name)
+                })
                 .map(direct),
             QuickHit::Location(i) => p.locations.get(i).and_then(|entry| match entry {
                 Recent::File(path) => {
@@ -212,7 +224,7 @@ impl Search {
                 .filter_map(|i| i.checked_sub(offset))
                 .collect()
         });
-        QuickRow::Label(hit, marks)
+        QuickRow::label(hit, marks)
     }
 }
 

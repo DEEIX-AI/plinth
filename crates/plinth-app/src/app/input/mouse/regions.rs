@@ -452,7 +452,7 @@ impl App {
 
         self.focus = Focus::Picker;
 
-        let scroll = if self.overlays.picker.notebook.is_some() {
+        let scroll = if self.overlays.picker.notebook.is_some() || self.product_search_dialog() {
             crate::layout::drawn_scroll(self.overlays.picker.scroll)
         } else {
             self.overlays.picker.scroll

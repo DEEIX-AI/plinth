@@ -21,6 +21,27 @@ pub enum PickerFilter {
     Folders,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchField {
+    #[default]
+    All,
+    Name,
+    Body,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchGroup {
+    Documents,
+    Attachments,
+    Other,
+}
+
+pub(crate) struct SearchSection {
+    pub row: usize,
+    pub group: SearchGroup,
+    pub more: bool,
+}
+
 /// 结果列表中一行的高度（逻辑像素）。
 ///
 /// 取 24：容纳一行正文文字并留出上下留白，与文件树的行高相同。
@@ -58,8 +79,9 @@ pub enum PickerPart {
     PropertyCalendar(crate::app::preview::markdown::properties::popup::CalendarPart),
     /// 产品化搜索弹框：清空搜索词按钮。
     ClearSearchInput,
-    /// 产品化搜索弹框：切换「仅搜索标题」开关胶囊。
-    ToggleTitleOnly,
+    SearchField(SearchField),
+    ToggleSearchTypes,
+    SearchType(Option<SearchGroup>),
     /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
     ToggleFolderDropdown,
     /// 产品化搜索弹框：清除当前限定的子文件夹范围。
@@ -255,7 +277,10 @@ impl App {
         picker.folder_hits.clear();
         picker.locations.clear();
         picker.armed_confirm = None;
-        picker.title_only = false;
+        picker.search_field = SearchField::All;
+        picker.search_type = None;
+        picker.type_menu = None;
+        picker.sections.clear();
         picker.scope_folder = None;
         picker.folder_dropdown_open = false;
         picker.folder_query.set_text("");
@@ -451,9 +476,21 @@ impl App {
                 self.overlays.picker.input.set_text("");
                 self.picker_refresh();
             }
-            PickerPart::ToggleTitleOnly => {
-                self.overlays.picker.title_only = !self.overlays.picker.title_only;
-                self.overlays.picker.folder_dropdown_open = false;
+            PickerPart::SearchField(field) => {
+                self.overlays.picker.search_field = field;
+                self.picker_refresh();
+            }
+            PickerPart::ToggleSearchTypes => {
+                let p = &mut self.overlays.picker;
+                p.type_menu = if p.type_menu.is_some() {
+                    None
+                } else {
+                    Picker::TYPES.iter().position(|kind| *kind == p.search_type)
+                };
+            }
+            PickerPart::SearchType(kind) => {
+                self.overlays.picker.search_type = kind;
+                self.overlays.picker.type_menu = None;
                 self.picker_refresh();
             }
             PickerPart::ToggleFolderDropdown => {
@@ -539,6 +576,7 @@ impl App {
             || picker.places.is_some()
             || !picker.is_search()
             || picker.folder_dropdown_open
+            || picker.type_menu.is_some()
             || self.picker_lists_symbols()
         {
             return None;
@@ -546,7 +584,7 @@ impl App {
         let parts = picker_parts(self, self.picker_rect());
         let list = parts.list;
         let len = picker.hits.len();
-        let content = len as f32 * parts.row_height;
+        let content = parts.extent(len);
         (content > list.h).then_some((list, content))
     }
 
@@ -568,6 +606,7 @@ impl App {
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
+        self.overlays.picker.sections.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
             return;
@@ -803,11 +842,12 @@ impl App {
             return;
         }
 
-        let top = self.overlays.picker.selected as f32 * parts.row_height;
+        let row = self.overlays.picker.selected;
+        let top = parts.extent(row);
         self.overlays.picker.scroll = scroll_to_show(
             self.overlays.picker.scroll,
             top,
-            top + parts.row_height,
+            parts.extent(row + 1),
             height,
         );
     }
@@ -997,7 +1037,12 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         let recent = app
             .quick_open_recents()
             .then_some(app.overlays.picker.hits.len());
-        PickerParts::search_dialog(card, app.product_search_shows_filters(), recent)
+        let mut parts =
+            PickerParts::search_dialog(card, app.product_search_shows_filters(), recent);
+        for (at, section) in parts.sections.iter_mut().zip(&app.overlays.picker.sections) {
+            *at = section.row;
+        }
+        parts
     } else {
         PickerParts {
             row_height: app.compact_picker_row_height(),
@@ -1082,8 +1127,10 @@ pub struct Picker {
     pub(crate) locations: Vec<Recent<PathBuf>>,
     /// 危险操作二次回车确认已解锁的行号。
     pub(crate) armed_confirm: Option<usize>,
-    /// 产品化搜索对话框：是否仅搜索文档标题/文件名。
-    pub(crate) title_only: bool,
+    pub(crate) search_field: SearchField,
+    pub(crate) search_type: Option<SearchGroup>,
+    pub(crate) type_menu: Option<usize>,
+    pub(crate) sections: Vec<SearchSection>,
     /// 产品化搜索对话框：选定的子文件夹范围（相对路径，正斜杠分隔）。
     pub(crate) scope_folder: Option<String>,
     /// 产品化搜索对话框：子文件夹筛选气泡是否处于展开状态。
@@ -1152,7 +1199,10 @@ impl Default for Picker {
             quick: Vec::new(),
             locations: Vec::new(),
             armed_confirm: None,
-            title_only: false,
+            search_field: SearchField::All,
+            search_type: None,
+            type_menu: None,
+            sections: Vec::new(),
             scope_folder: None,
             folder_dropdown_open: false,
             folder_query: TextField::default(),
