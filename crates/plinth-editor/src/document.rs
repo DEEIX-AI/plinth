@@ -914,12 +914,12 @@ impl Document {
     /// 创建对应文件已不在磁盘上的文档：内容为空，未保存的内容只能从备份恢复
     /// （见 [`Document::restore_unsaved`]）。
     ///
-    /// `mtime` 是文件存在时的修改时间（记录在备份中）。有值时文件按已删除处理
-    /// （[`Document::deleted_on_disk`]），自动保存不重建该文件，用户手动保存时才重新创建。
+    /// 即使旧备份没有记录修改时间，仍需用户明确确认才可重建原路径。
     pub fn missing(id: DocumentId, path: PathBuf, mtime: Option<Stamp>) -> Self {
         let mut document = Document::empty(id);
         document.set_path(path);
         document.disk_mtime = mtime;
+        document.disk_deleted = true;
         document
     }
 
@@ -1209,6 +1209,10 @@ impl Document {
         }
         self.selection = selection.clamped(self.text.end_pos());
 
+        if self.disk_deleted {
+            // 空草稿和不存在的原件同样没有正文，但清空文件也是尚未保存的编辑。
+            self.history.invalidate_saved();
+        }
         let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
         if changed && self.is_dirty() {
             self.reviewed = self.disk_version;

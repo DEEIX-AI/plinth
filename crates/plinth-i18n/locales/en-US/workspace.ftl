@@ -569,6 +569,7 @@ workspace-stdin-truncated = Only the first { $size } MB of standard input was re
 workspace-backup-locked = This folder is open in another Plinth window; unsaved changes in this window won’t be backed up automatically
 workspace-backup-unreadable = Some drafts could not be restored. Check the backup files at { $paths }.
 workspace-backup-interrupted = The backup task stopped before confirming the write.
+workspace-backup-unavailable = The draft backup is unavailable. Keep the tab open and try saving a copy.
 workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 workspace-notebook-more-folders = More Folders…
 workspace-search-scope-name = File name

@@ -78,6 +78,7 @@ pub struct Snapshot {
     header: String,
     /// 取快照时的文档内容。
     rope: Rope,
+    exclusive: bool,
 }
 
 /// 从磁盘读回的备份文件的头；正文要用时才读（[`Backup::text`]）。
@@ -295,32 +296,52 @@ impl Backups {
             file: self.file_for(doc, untitled),
             header,
             rope,
+            exclusive: false,
         })
     }
 
     /// 读出该目录中的全部备份（只读头，正文见 [`Backup::text`]），按备份时的标签序号排序
     /// （序号相同时按文件路径）。
     ///
-    /// 无法读取或头的格式不对的文件被跳过，遗留的 `.tmp` 临时文件会被删除。调用前必须已独占
-    /// 该目录（[`Backups::lock`]）。
+    /// 调用前必须已独占该目录。
     pub fn read_all(&self) -> Vec<Backup> {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return Vec::new();
-        };
-        let mut backups: Vec<Backup> = entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            // 写到一半断电留下的临时文件不是备份：其内容可能不完整，恢复它会覆盖完好的备份。
-            // 该目录已被本实例独占，没有其他写入者，遗留的临时文件可以全部删除。
-            .filter(|e| {
-                let tmp = e.path().extension().is_some_and(|x| x == "tmp");
-                if tmp {
-                    let _ = fs::remove_file(e.path());
+        self.read_for_restore(&mut Vec::new())
+    }
+
+    /// 持锁扫描时，未完成的临时文件和损坏的头只保留、报告，不自动恢复为正文。
+    pub fn read_for_restore(&self, unreadable: &mut Vec<PathBuf>) -> Vec<Backup> {
+        let mut backups = Vec::new();
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                if e.kind() != io::ErrorKind::NotFound {
+                    unreadable.push(self.dir.clone());
                 }
-                !tmp
-            })
-            .filter_map(|e| read_header(&e.path()))
-            .collect();
+                return backups;
+            }
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                unreadable.push(self.dir.clone());
+                continue;
+            };
+            let file = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => continue,
+                Ok(kind) if kind.is_file() => {}
+                _ => {
+                    unreadable.push(file);
+                    continue;
+                }
+            }
+            if file.extension().is_none_or(|ext| ext != "tmp")
+                && let Some(backup) = read_header(&file)
+            {
+                backups.push(backup);
+            } else if is_draft_name(&file) {
+                unreadable.push(preserve_unreadable(file));
+            }
+        }
         backups.sort_by(|a, b| a.tab.cmp(&b.tab).then_with(|| a.file.cmp(&b.file)));
         backups
     }
@@ -330,16 +351,7 @@ impl Backup {
     /// 独占备份目录时，将无法恢复的正文移到独立子目录，避免下次写同一路径时覆盖。
     /// 返回保留位置；无法移动时原样留下。
     pub fn preserve_unreadable(self) -> PathBuf {
-        let Some(parent) = self.file.parent() else {
-            return self.file;
-        };
-        let dir = parent.join("damaged");
-        let dest = dir.join(untitled_name());
-        if fs::create_dir_all(&dir).is_ok() && fs::hard_link(&self.file, &dest).is_ok() {
-            let _ = fs::remove_file(&self.file);
-            return dest;
-        }
-        self.file
+        preserve_unreadable(self.file)
     }
 
     /// 读出备份的正文。
@@ -362,31 +374,118 @@ impl Backup {
     }
 }
 
+/// 头已损坏时只隔离 Plinth 自己的命名格式，保留同目录下的其他文件。
+fn is_draft_name(file: &Path) -> bool {
+    let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let base = match name.strip_suffix(".tmp") {
+        Some(tmp) => match tmp.split_once('.') {
+            Some((base, suffix))
+                if suffix
+                    .split_once('-')
+                    .is_some_and(|(pid, n)| hex(pid) && hex(n)) =>
+            {
+                base
+            }
+            Some(_) => return false,
+            None => tmp,
+        },
+        None => name,
+    };
+    (base.len() == 16 && hex(base))
+        || base
+            .strip_prefix("untitled-")
+            .is_some_and(|id| id.split('-').count() == 3 && id.split('-').all(hex))
+}
+
+fn preserve_unreadable(file: PathBuf) -> PathBuf {
+    let Some(parent) = file.parent() else {
+        return file;
+    };
+    let dir = parent.join("damaged");
+    let dest = dir.join(untitled_name());
+    if plinth_config::files::ensure_private_dir(&dir).is_ok()
+        && plinth_backend::fs::rename_no_replace(&file, &dest).is_ok()
+    {
+        return dest;
+    }
+    file
+}
+
 impl Snapshot {
+    /// 未接管已有文件时另选名称。发布时仍拒绝覆盖后来出现的文件。
+    pub fn reserve_new(&mut self) {
+        self.exclusive = true;
+        if plinth_backend::fs::symlink_metadata(&self.file).is_ok() {
+            self.file.set_file_name(untitled_name());
+        }
+    }
+
     /// 第一行的 JSON 头：光标位置、标签序号、对应的文件等，不含正文。
     pub fn header(&self) -> &str {
         &self.header
     }
 
-    /// 写入磁盘：先在同一目录下新建临时文件并写入（不覆盖已有文件），同步到磁盘后再改名覆盖
-    /// 目标文件。
-    ///
-    /// 写入过程中断电不会损坏原有的备份。
-    ///
-    /// # Errors
-    ///
-    /// 创建目录、写临时文件、同步或改名失败时返回对应的 `std::io::Error`。
-    pub fn write(&self) -> io::Result<()> {
-        // 只在确实要写出时扫描正文。界面比较快照头时无需重算整个文档。
+    fn encoded_header(&self) -> io::Result<String> {
         let Some(Json::Object(mut fields)) = Json::parse(&self.header) else {
             return Err(io::ErrorKind::InvalidData.into());
         };
         let digest = crate::FileRevision::utf8(&self.rope, false);
         fields.insert("bodySha256".to_owned(), Json::String(digest.hex()));
+        // 与旧版 v1 兼容，另校验路径、基线、编码和正文摘要，防止损坏后误投别的文档。
+        let checksum = crate::FileRevision::of(Json::Object(fields.clone()).compact().as_bytes());
+        fields.insert("headerSha256".to_owned(), Json::String(checksum.hex()));
         let header = Json::Object(fields).compact();
         if (MAGIC.len() + header.len() + 1) as u64 > HEADER_LIMIT {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        Ok(header)
+    }
+
+    /// 只在退出和落盘时读回，不在每次输入时读盘。
+    ///
+    /// # Errors
+    ///
+    /// 无法读回或与本次快照不一致。
+    pub fn verify(&self) -> io::Result<()> {
+        self.verify_at(&self.file, &self.encoded_header()?)
+    }
+
+    fn verify_at(&self, file: &Path, header: &str) -> io::Result<()> {
+        if !plinth_backend::fs::symlink_metadata(file)?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut input = plinth_backend::fs::open(file, 0)?;
+        let len = MAGIC.len() + header.len() + 1 + self.rope.len_bytes();
+        if !input.metadata.is_file() || input.metadata.len != len as u64 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut reader = io::BufReader::new(input.reader()?);
+        let mut buf = [0; 8192];
+        for part in [MAGIC, header, "\n"].into_iter().chain(self.rope.chunks()) {
+            for expected in part.as_bytes().chunks(buf.len()) {
+                let actual = &mut buf[..expected.len()];
+                reader.read_exact(actual)?;
+                if actual != expected {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+        if !reader.fill_buf()?.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+
+    /// 写入私有临时文件，同步并核对快照，再发布到目标路径。
+    ///
+    /// # Errors
+    ///
+    /// 创建目录、写入、校验或改名失败。
+    pub fn write(&self) -> io::Result<()> {
+        let header = self.encoded_header()?;
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(dir) = self.file.parent() {
@@ -399,7 +498,12 @@ impl Snapshot {
             for chunk in self.rope.chunks() {
                 buf.extend_from_slice(chunk.as_bytes());
             }
-            return plinth_backend::fs::write(&self.file, buf);
+            if self.exclusive {
+                plinth_backend::fs::create_new(&self.file, &buf)?;
+            } else {
+                plinth_backend::fs::write(&self.file, buf)?;
+            }
+            return self.verify_at(&self.file, &header);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -413,11 +517,11 @@ impl Snapshot {
                 .file
                 .with_extension(format!("{:x}-{n:x}.tmp", crate::process_id()));
 
+            let mut options = fs::OpenOptions::new();
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let file = options.write(true).create_new(true).open(&tmp)?;
             let result = (|| {
-                let mut options = fs::OpenOptions::new();
-                #[cfg(unix)]
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                let file = options.write(true).create_new(true).open(&tmp)?;
                 let mut out = io::BufWriter::with_capacity(1 << 20, file);
                 out.write_all(MAGIC.as_bytes())?;
                 out.write_all(header.as_bytes())?;
@@ -430,7 +534,12 @@ impl Snapshot {
                 // 备份在编辑的间隙反复写，断电时最多丢失最近这一次。
                 plinth_config::files::sync_file(&file)?;
                 drop(file);
-                plinth_config::files::replace_file(&tmp, &self.file)?;
+                self.verify_at(&tmp, &header)?;
+                if self.exclusive {
+                    plinth_backend::fs::rename_no_replace(&tmp, &self.file)?;
+                } else {
+                    plinth_config::files::replace_file(&tmp, &self.file)?;
+                }
                 crate::document::sync_dir(dir);
                 Ok(())
             })();
@@ -489,7 +598,7 @@ impl Editor {
         // 正文在这里才读，读完这一个备份就释放，不和其他备份的正文同时留在内存里。
         let text = backup.text().ok()?;
         let index = backup.path.as_ref().map(|path| {
-            if path.exists()
+            if !plinth_backend::fs::metadata(path).is_err_and(|e| plinth_backend::fs::is_absent(&e))
                 || self
                     .documents
                     .iter()
@@ -560,8 +669,15 @@ fn read_header(file: &Path) -> Option<Backup> {
         .read_until(b'\n', &mut first)
         .ok()?;
     let line = std::str::from_utf8(first.strip_suffix(b"\n")?).ok()?;
-    let header = Json::parse(line.strip_prefix(MAGIC)?)?;
-    let header = header.as_object()?;
+    let Json::Object(mut header) = Json::parse(line.strip_prefix(MAGIC)?)? else {
+        return None;
+    };
+    if let Some(checksum) = header.remove("headerSha256") {
+        let actual = crate::FileRevision::of(Json::Object(header.clone()).compact().as_bytes());
+        if checksum.as_str()? != actual.hex() {
+            return None;
+        }
+    }
 
     let count = |key: &str| -> Option<usize> {
         header

@@ -152,12 +152,27 @@ impl App {
         name: &str,
         error: &std::io::Error,
     ) {
-        let message = plinth_i18n::t!(
+        self.report_save_error(id, name, error, true);
+    }
+
+    pub(super) fn report_save_error(
+        &mut self,
+        id: DocumentId,
+        name: &str,
+        error: &std::io::Error,
+        offer_save_as: bool,
+    ) {
+        let mut message = plinth_i18n::t!(
             "workspace-save-failed",
             name = name,
             error = error.to_string()
         );
-        let can_save_as = error.kind() == std::io::ErrorKind::PermissionDenied
+        if let Some(reason) = self.back_up_after_save_error(id) {
+            message.push(' ');
+            message.push_str(&reason);
+        }
+        let can_save_as = offer_save_as
+            && error.kind() == std::io::ErrorKind::PermissionDenied
             && self
                 .editor
                 .document(id)

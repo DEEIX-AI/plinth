@@ -236,7 +236,7 @@ fn write_in_place(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
     use std::fs::{self, OpenOptions};
-    use std::io::{Read, Seek};
+    use std::io::Read;
 
     let mut staged = Vec::new();
     if options.bom {
@@ -275,10 +275,14 @@ fn write_in_place(
         }
         copy.sync_all()?;
         sync_dir(dir);
-        target.rewind()?;
-        copy.rewind()?;
+        let recovery = copy.metadata()?;
         if let Some(validate) = options.before_publish {
             validate(path)?;
+        }
+        // 文件名必须仍然指向可读回的旧正文。只持有已被移走的句柄不能保证崩溃后可恢复。
+        verify_copy(&mut target, &mut copy, copied)?;
+        if !same_target(&recovery, &fs::symlink_metadata(&copy_path)?) {
+            return Err(SaveError::Changed);
         }
         let current = fs::metadata(path)?;
         if !same_target(&initial, &current) {
@@ -291,7 +295,9 @@ fn write_in_place(
             .and_then(|()| target.set_len(staged.len() as u64))
             .and_then(|()| sync_file(&target));
         if let Err(error) = write_result {
-            if restore_original(&mut target, &mut copy, copied).is_err() {
+            if !copy.metadata().is_ok_and(|m| same_target(&recovery, &m))
+                || restore_original(&mut target, &mut copy, copied).is_err()
+            {
                 return Err(SaveError::Recovery {
                     path: copy_path.clone(),
                     error,
@@ -301,11 +307,39 @@ fn write_in_place(
         }
         Ok(Metadata::from(&target.metadata()?))
     })();
-    drop(copy);
-    if !matches!(result, Err(SaveError::Recovery { .. })) {
+    // 清理只处理本次独占创建的副本，不能删掉后来占用同一名字的文件。
+    if !matches!(result, Err(SaveError::Recovery { .. }))
+        && let (Ok(held), Ok(found)) = (copy.metadata(), fs::symlink_metadata(&copy_path))
+        && same_target(&held, &found)
+    {
+        drop(copy);
         let _ = fs::remove_file(copy_path);
     }
     result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_copy(target: &mut std::fs::File, copy: &mut std::fs::File, len: u64) -> io::Result<()> {
+    use std::io::{Read, Seek};
+    if target.metadata()?.len() != len || copy.metadata()?.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    target.rewind()?;
+    copy.rewind()?;
+    let mut bytes = vec![0; 128 << 10];
+    let (a, b) = bytes.split_at_mut(64 << 10);
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(a.len() as u64) as usize;
+        target.read_exact(&mut a[..n])?;
+        copy.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        left -= n as u64;
+    }
+    target.rewind()?;
+    copy.rewind()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -320,7 +354,8 @@ fn restore_original(
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     file.set_len(len)?;
-    sync_file(file)
+    sync_file(file)?;
+    verify_copy(file, copy, len)
 }
 
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字

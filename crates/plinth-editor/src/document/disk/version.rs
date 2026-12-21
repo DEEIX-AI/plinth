@@ -347,7 +347,9 @@ impl Document {
                 Some(self.disk_version.ok_or_else(changed)?.revision)
             }
             (SaveTarget::Original, None)
-                if self.disk_version.is_none() && self.disk_mtime.is_none() =>
+                if !self.disk_deleted
+                    && self.disk_version.is_none()
+                    && self.disk_mtime.is_none() =>
             {
                 None
             }

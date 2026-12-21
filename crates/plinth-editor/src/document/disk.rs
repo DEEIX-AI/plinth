@@ -394,7 +394,7 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        self.disk_mtime.is_some()
+        (self.disk_deleted || self.disk_mtime.is_some() || self.disk_version.is_some())
             && plinth_backend::fs::metadata(path).is_err_and(|e| plinth_backend::fs::is_absent(&e))
     }
 

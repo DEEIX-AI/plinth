@@ -238,8 +238,7 @@ fn unsaved_changes_survive_a_crash() {
     // 后台通道在回报结果前断开，不能把未确认的版本视为可安全退出。
     let doc = app.editor.active().unwrap();
     assert!(app.kept_on_quit(doc));
-    let (_, disconnected) = std::sync::mpsc::channel();
-    app.backup.job = Some((disconnected, vec![doc.id]));
+    app.interrupt_backup(doc.id);
     app.collect_backups(true);
     assert!(!app.kept_on_quit(app.editor.active().unwrap()));
     back_up_now(&mut app);
@@ -318,15 +317,12 @@ fn a_second_plinth_on_the_same_folder_leaves_the_first_ones_backups_alone() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // 同一个文件只有一个备份文件：以第二个实例中打开的内容为准。
+    // 接手锁并不表示第一个窗口的草稿已经恢复，两个版本必须同时可读。
     let left = backups.read_all();
-    assert_eq!(left.len(), 1);
-    let text = left[0].text().unwrap();
-    assert!(
-        text.starts_with("第二个 接手 "),
-        "备份内容：{text:?}；第二个持有锁：{}",
-        second.holds_backup_lock(),
-    );
+    assert_eq!(left.len(), 2);
+    let texts: Vec<_> = left.iter().map(|b| b.text().unwrap()).collect();
+    assert!(texts.iter().any(|text| text.starts_with("第一个 ")));
+    assert!(texts.iter().any(|text| text.starts_with("第二个 接手 ")));
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);

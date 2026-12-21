@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use super::*;
 use crate::{Target, virtual_path};
 
+#[cfg(unix)]
+mod failure_recovery;
+
 fn scratch(name: &str) -> PathBuf {
     crate::test_scratch("plinth-backend-save", name)
 }

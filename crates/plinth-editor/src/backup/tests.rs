@@ -25,6 +25,24 @@ fn type_into(doc: &mut Document, at: usize, text: &str) {
 }
 
 #[test]
+fn failure_recovery_missing_legacy_mtime_is_not_permission_to_recreate() {
+    let dir = scratch("missing-without-mtime");
+    let file = dir.join("note.md");
+    let slot = Backups::new(&dir, None);
+    fs::create_dir_all(slot.dir()).unwrap();
+    let path = Json::String(file.to_string_lossy().into_owned()).compact();
+    let header = format!("{MAGIC}{{\"head\":0,\"anchor\":0,\"path\":{path}}}\nold draft");
+    fs::write(slot.file_for_path(&file), header).unwrap();
+    let mut next = Editor::default();
+    let (index, _) = next.restore_backup(&slot.read_all()[0]).unwrap();
+    let doc = &mut next.documents[index];
+    assert!(doc.save().is_err());
+    assert!(!file.exists() && doc.is_dirty() && doc.deleted_on_disk());
+    doc.recreate().unwrap();
+    assert_eq!(fs::read(file).unwrap(), b"old draft");
+}
+
+#[test]
 fn folder_keys_stay_the_same_across_versions() {
     // 备份子目录以它命名：值变了，升级前留下的备份就找不到了。
     assert_eq!(
@@ -121,6 +139,28 @@ fn only_one_plinth_owns_a_folders_backups() {
 }
 
 #[test]
+fn failure_recovery_leaves_unrelated_files_in_the_backup_folder_alone() {
+    let dir = scratch("backup-unrelated");
+    let slot = Backups::new(&dir, None);
+    let _lock = slot.lock().unwrap();
+    fs::create_dir_all(slot.dir()).unwrap();
+    let files = [".DS_Store", "readme", "other.tmp"];
+    for name in files {
+        fs::write(slot.dir().join(name), b"unrelated").unwrap();
+    }
+    let mut unreadable = Vec::new();
+    assert!(slot.read_for_restore(&mut unreadable).is_empty());
+    for name in files {
+        assert_eq!(
+            fs::read(slot.dir().join(name)).unwrap_or_default(),
+            b"unrelated",
+            "{name}"
+        );
+    }
+    assert!(unreadable.is_empty());
+}
+
+#[test]
 fn leftover_temp_files_and_bad_headers_are_skipped() {
     let dir = scratch("bad");
     let folder = dir.join("src");
@@ -141,8 +181,15 @@ fn leftover_temp_files_and_bad_headers_are_skipped() {
     let mut good = fs::read(&snapshot.file).unwrap();
     good.truncate(good.len() - 3);
     fs::write(&tmp, &good).unwrap();
-    assert_eq!(backups.read_all().len(), 1, "只认改好名的那一份");
-    assert!(!tmp.exists(), "留下的临时文件读的时候删掉");
+    let mut incomplete = Vec::new();
+    assert_eq!(
+        backups.read_for_restore(&mut incomplete).len(),
+        1,
+        "只认改好名的那一份"
+    );
+    assert!(!tmp.exists());
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(fs::read(&incomplete[0]).unwrap(), good);
 
     // 头中的日期损坏：转换为 `SystemTime` 会溢出。读备份在每次启动时执行，不能 panic。
     fs::write(

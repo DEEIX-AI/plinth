@@ -1188,15 +1188,16 @@ impl App {
         self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
     }
 
-    fn awaiting_update_quit(&self) -> bool {
-        self.link.shared.restart_after_update.get()
-            && (self.quit_pending() || self.closing.quit_requested)
+    fn suspend_auto_save_for_quit(&self) -> bool {
+        (self.link.shared.restart_after_update.get()
+            && (self.quit_pending() || self.closing.quit_requested))
+            || (self.closing.quit_requested && !self.closing.quit_discard.is_empty())
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
     /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.frame.bench.silent() || self.awaiting_update_quit() {
+        if self.frame.bench.silent() || self.suspend_auto_save_for_quit() {
             return None;
         }
         // 查找条和跳转条在编辑区之内，不算离开。
@@ -1264,7 +1265,7 @@ impl App {
     /// 时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
         // 等待其他窗口确认时，失焦和定时器都不应写回已选择「不保存」的文档。
-        if self.effective_auto_save() == AutoSave::Off || self.awaiting_update_quit() {
+        if self.effective_auto_save() == AutoSave::Off || self.suspend_auto_save_for_quit() {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1404,7 +1405,14 @@ impl App {
         let lock = match layout.as_ref().map(|layout| layout.try_acquire_lock()) {
             Some(Ok(Some(lock))) => Some(lock),
             Some(Ok(None)) => {
-                self.notify(NoticeKind::Warning, t!("workspace-save-locked"));
+                if let Some(reason) = self.back_up_after_save_error(id) {
+                    self.notify(
+                        NoticeKind::Error,
+                        format!("{} {reason}", t!("workspace-save-locked")),
+                    );
+                } else {
+                    self.notify(NoticeKind::Warning, t!("workspace-save-locked"));
+                }
                 return false;
             }
             Some(Err(error)) => {
@@ -1488,10 +1496,7 @@ impl App {
             }
             // 另存为的新位置不以管理员身份重试：那是用户刚选的地方，可以换一个。
             Err(e) if saved_as => {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("workspace-save-failed", name = name, error = e.to_string()),
-                );
+                self.report_save_error(id, &name, &e, false);
                 false
             }
             Err(e) => {

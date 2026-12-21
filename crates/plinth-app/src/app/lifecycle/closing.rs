@@ -55,6 +55,8 @@ pub struct SavePrompt {
     pub request: CloseRequest,
     /// 询问时的文档和版本，按保存顺序排列。
     pub dirty: Vec<(DocumentId, u64)>,
+    /// 此次关闭没有列进提示、但已有可用备份的版本。
+    covered: Vec<(DocumentId, u64)>,
 }
 
 impl App {
@@ -327,7 +329,18 @@ impl App {
             return;
         }
 
-        self.closing.prompt = Some(SavePrompt { request, dirty });
+        let covered = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| !restarting && backed_up.contains(&doc.id))
+            .map(|doc| (doc.id, doc.revision))
+            .collect();
+        self.closing.prompt = Some(SavePrompt {
+            request,
+            dirty,
+            covered,
+        });
         self.show_save_prompt();
     }
 
@@ -393,6 +406,32 @@ impl App {
         }
     }
 
+    /// 对话框或另存为面板等待期间，未在原确认范围内的稿件不能随窗口一起消失。
+    fn close_needs_review(&mut self, prompt: &SavePrompt) -> bool {
+        let changed = self.editor.documents.iter().find(|doc| {
+            let affected = match &prompt.request {
+                CloseRequest::Tabs(ids) => {
+                    ids.contains(&doc.id) && !self.editor.panes.elsewhere(doc.id)
+                }
+                _ => true,
+            };
+            let version = (doc.id, doc.revision);
+            affected
+                && doc.is_dirty()
+                && !prompt.dirty.contains(&version)
+                && !prompt.covered.contains(&version)
+        });
+        let Some(doc) = changed else {
+            return false;
+        };
+        if prompt.request == CloseRequest::Quit && self.link.shared.restart_after_update.get() {
+            self.block_update_restart(doc.id);
+        } else {
+            self.request_close(prompt.request.clone());
+        }
+        true
+    }
+
     /// 处理提示框上的选择 `choice`：取消则不做任何事，不保存则直接关闭，保存则先保存再关闭。
     pub(in crate::app) fn answer_save_prompt(&mut self, choice: SaveChoice) {
         let Some(prompt) = self.closing.prompt.take() else {
@@ -402,19 +441,12 @@ impl App {
         match choice {
             SaveChoice::Cancel => self.closing.pending_open = None,
             SaveChoice::Discard => {
+                if self.close_needs_review(&prompt) {
+                    return;
+                }
                 let ids: Vec<_> = prompt.dirty.iter().map(|&(id, _)| id).collect();
-                if prompt.request == CloseRequest::Quit
-                    && self.link.shared.restart_after_update.get()
-                {
-                    if let Some(&(id, _)) = prompt.dirty.iter().find(|&&(id, revision)| {
-                        self.editor
-                            .document(id)
-                            .is_some_and(|doc| doc.revision != revision)
-                    }) {
-                        self.block_update_restart(id);
-                        return;
-                    }
-                    self.closing.restart_discard = prompt.dirty;
+                if prompt.request == CloseRequest::Quit {
+                    self.closing.quit_discard = prompt.dirty;
                 }
                 self.archive_discarded_drafts(&ids);
                 self.finish_close(prompt.request);
@@ -438,7 +470,7 @@ impl App {
         self.wait_for_saves();
         if let Some(doc) = self.editor.documents.iter().find(|d| {
             d.in_conflict()
-                || (d.is_dirty() && !self.closing.restart_discard.contains(&(d.id, d.revision)))
+                || (d.is_dirty() && !self.closing.quit_discard.contains(&(d.id, d.revision)))
         }) {
             self.block_update_restart(doc.id);
             return false;
@@ -476,7 +508,9 @@ impl App {
             prompt.dirty.remove(0);
         }
 
-        self.finish_close(prompt.request);
+        if !self.close_needs_review(&prompt) {
+            self.finish_close(prompt.request);
+        }
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
@@ -956,8 +990,8 @@ pub(crate) enum TransferredTab {
 /// 关闭与退出流程的状态：进行中的保存确认、终端确认，以及是否已可以退出。
 #[derive(Default)]
 pub struct Closing {
-    /// 仅允许丢弃用户在本次更新重启中明确放弃的版本。
-    pub(crate) restart_discard: Vec<(DocumentId, u64)>,
+    /// 仅允许丢弃用户在本次退出或更新重启中明确放弃的版本。
+    pub(crate) quit_discard: Vec<(DocumentId, u64)>,
     /// 正在询问「要保存修改吗」。
     pub(crate) prompt: Option<SavePrompt>,
     /// 已选择「保存」、正在等待另存为面板：保存完成后继续处理余下的步骤。
@@ -978,7 +1012,7 @@ pub struct Closing {
 
 impl Closing {
     pub(crate) fn cancel_restart(&mut self) {
-        self.restart_discard.clear();
+        self.quit_discard.clear();
         // 面板的回调可能稍后才到。只撤回退出请求，不影响普通的关标签或另存为。
         self.prompt.take_if(|p| p.request == CloseRequest::Quit);
         self.continuation

@@ -1037,12 +1037,12 @@ impl App {
     pub(crate) fn prepare_exit(&mut self) {
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
-        // 先等待后台正在写入的备份落盘并回收失败记录，防止乐观记入 `backup.written` 的文档在退出时丢数据。
+        // 等待后台写入完成，只接受已确认的快照。
         self.collect_backups(true);
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
         // 内容再写一次备份，使下次启动恢复最新内容。未经询问直接退出时（未保存的内容均已有
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。
-        if self.backup_pending() {
+        if self.backup_pending() || !self.closing.quit_requested {
             self.back_up_for_quit();
         }
         if self.link.shared.restart_after_update.get() && self.closing.quit_requested {

@@ -3,6 +3,18 @@
 use super::*;
 
 impl App {
+    pub(in crate::app) fn interrupt_backup(&mut self, id: DocumentId) {
+        let backups = self.backups().unwrap();
+        let (planned, _) = self
+            .plan_snapshot(&backups, self.editor.index_of(id).unwrap())
+            .unwrap();
+        let (_, results) = mpsc::channel();
+        self.backup.job = Some(BackupJob {
+            results,
+            pending: vec![(id, planned)],
+        });
+    }
+
     /// 测试用：本窗口是否持有备份锁。
     pub(in crate::app) fn holds_backup_lock(&self) -> bool {
         self.backup.lock.as_ref().is_some_and(|l| l.1.is_some())
