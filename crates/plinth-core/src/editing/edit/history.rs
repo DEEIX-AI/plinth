@@ -90,6 +90,11 @@ impl History {
         self.undo.last().map_or(self.base_version, |t| t.version)
     }
 
+    /// 撤销能到达的最早版本。文档可据此丢弃已不可恢复的临时位置。
+    pub fn base_version(&self) -> u64 {
+        self.base_version
+    }
+
     /// 是否有过修改：存在可撤销或可重做的事务。撤销至原始内容后仍为真，清空（[`History::clear`]）
     /// 后为假。
     pub fn has_changes(&self) -> bool {

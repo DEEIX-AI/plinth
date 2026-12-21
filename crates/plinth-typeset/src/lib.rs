@@ -1326,13 +1326,14 @@ impl Cx<'_, '_> {
     /// 只将第一行计入正常段落间距；再按回车要给每个额外空行留下实际高度。
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
-        let line_h = (size * self.line_height).round();
+        let line_h = size * self.line_height;
         let room = width.max(size);
-        let Some((&source, before)) = blanks.split_last() else {
+        let Some(&source) = blanks.last() else {
             return 0.0;
         };
         let margin = size * self.paragraph_gap;
-        let gap = ParagraphGap::between(margin, 0.0, margin, line_h, before.len()).height();
+        let gap = ParagraphGap::between(margin, 0.0, margin, line_h)
+            .row_top(self.raw.as_ref().map_or(0, |r| r.empty_paragraphs));
         let body_baseline = self.body_baseline();
         let line_text = self
             .raw
@@ -1464,41 +1465,42 @@ pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -
     (base * line_height).round().max((base * 1.4).ceil() + 2.0)
 }
 
-/// 段间的空段与填入首字后的段落共用上下段距。源文件里的分隔行仍可命中，
-/// 但在两端都能留出分隔行时，只有中间的空行占正文行高。
+/// 两块之间的自然段距和编辑会话中保留的空段。源码分隔行不占正文行高。
 #[derive(Clone, Copy)]
 pub struct ParagraphGap {
-    above: f32,
-    below: f32,
+    prev: f32,
+    next: f32,
+    body: f32,
     line: f32,
-    rows: usize,
 }
 
 impl ParagraphGap {
-    /// 两个块之间的段距和可编辑空行。
-    pub fn between(prev: f32, next: f32, body: f32, line: f32, blanks: usize) -> Self {
-        // 只有一个分隔符时，按相邻块的外边距折叠。空段两侧的分隔符各算一次。
-        let split = blanks >= 3;
+    /// 前块下边距、后块上边距、正文段距及正文行高。
+    pub fn between(prev: f32, next: f32, body: f32, line: f32) -> Self {
         Self {
-            above: if split { prev } else { prev.max(next) },
-            below: if split { body.max(next) } else { 0.0 },
+            prev,
+            next,
+            body,
             line,
-            rows: blanks.saturating_sub(1 + usize::from(split)),
         }
     }
 
-    /// 该段间区域的总高度。
-    pub fn height(self) -> f32 {
-        self.above + self.rows as f32 * self.line + self.below
+    /// 每个空段都按一行正文参与外边距折叠。
+    pub fn height(self, paragraphs: usize) -> f32 {
+        match paragraphs.checked_sub(1) {
+            None => self.prev.max(self.next),
+            Some(last) => self.row_bottom(last) + self.body.max(self.next),
+        }
     }
 
-    /// 用与总高度相同的行分配计算命中、选区和光标中心。
-    pub fn row_center(self, index: usize, center: f32) -> f32 {
-        match index {
-            0 => self.above * 0.5,
-            i if i > self.rows => self.height() - self.below * 0.5,
-            i => self.above + (i - 1) as f32 * self.line + center,
-        }
+    /// 文末不需要为下一块添加段距。
+    pub fn row_bottom(self, index: usize) -> f32 {
+        self.row_top(index) + self.line
+    }
+
+    /// 第 index 个可编辑段首（从 0 开始）相对于前块底部的位置。
+    pub fn row_top(self, index: usize) -> f32 {
+        self.prev + index as f32 * (self.line + self.body)
     }
 }
 

@@ -36,17 +36,6 @@ pub(super) fn resolve_live_caret_point(
     }
     let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, base).1));
     let gap_row = laid.blank_point(source).is_some();
-    // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
-    let (y, h) = if gap_row {
-        let (_, body_height) = line_box(0.0, base);
-        if h > body_height {
-            (y + (h - body_height) / 2.0, body_height)
-        } else {
-            (y, h)
-        }
-    } else {
-        (y, h)
-    };
     let block = laid.block_at_source(source);
     let shift = motion.zip(block).map_or(0.0, |(m, b)| {
         // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。

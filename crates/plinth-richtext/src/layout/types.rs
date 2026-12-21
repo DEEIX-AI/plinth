@@ -189,6 +189,8 @@ impl Key {
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
 /// 不依赖顶层 `App`。
 pub struct LayoutInput<'a> {
+    /// 当前文档会话里由正文回车创建的段首，按原文 UTF-8 字节偏移升序。
+    pub paragraph_starts: &'a [usize],
     /// 当前主题的排版参数。
     pub style: &'a plinth_theme::TypesetStyle,
     /// 当前文档原文（用于光标所在叶子块的即时排版）。
@@ -231,6 +233,13 @@ pub struct LayoutInput<'a> {
     pub base_embeds_rev: u64,
     /// 当前打开的顶部源码抽屉（文档字节范围 + 块类型）；为空时无抽屉展开。
     pub source_drawer: Option<(std::ops::Range<usize>, plinth_typeset::SourceBlockKind)>,
+}
+
+impl LayoutInput<'_> {
+    /// 宿主核对文档和版本后，再确认空行索引对应当前原文的字节范围。
+    pub(super) fn has_current_source(&self, parsed: &plinth_markdown::Markdown) -> bool {
+        self.editable && self.checked && self.rope.is_none_or(|r| r.len_bytes() == parsed.len)
+    }
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。

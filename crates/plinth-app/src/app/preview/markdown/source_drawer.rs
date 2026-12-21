@@ -281,9 +281,10 @@ impl App {
                     .as_ref()
                     .zip(session.parsed.as_deref())
                     .and_then(|(laid, parsed)| {
+                        let bridge = plinth_richtext::SourceBridge::current(rope, parsed)
+                            .with_paragraph_starts(doc.paragraph_starts());
                         plinth_richtext::session::caret_outside_block(
-                            rope,
-                            parsed,
+                            &bridge,
                             laid,
                             drawer.range,
                             false,

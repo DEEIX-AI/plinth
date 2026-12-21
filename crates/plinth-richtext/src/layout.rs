@@ -25,6 +25,7 @@ mod types;
 mod widgets;
 
 use blanks::BlankGaps;
+pub(crate) use blanks::blank_separator_at;
 pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{CALLOUT, DETAILS, Memo, TextDirection};
 pub use types::{
@@ -140,7 +141,12 @@ impl Laid {
     ) -> bool {
         self.key == key
             && self.source == source
-            && self.live.as_ref() == live
+            && (self.live.as_ref() == live
+                || matches!((&self.live, live),
+                    (Some((block, _, rev, Some(from), preedit)), Some((next, _, new_rev, Some(to), new_preedit)))
+                        if block == next && rev == new_rev && preedit.is_empty() && new_preedit.is_empty()
+                            && self.blanks.same_prose_gap(*from, *to)
+                ))
             && self.widgets.fingerprint() == widgets_hash
             && self.table_widths_rev == table_widths_rev
             && !self.pending()

@@ -49,18 +49,17 @@ fn writing_commands_and_fenced_exit_produce_atomic_plans() {
     let fence = SourceBridge::new(&f_rope, &f_parsed, 1, Some(1))
         .fenced_at(10)
         .expect("应识别围栏");
+    let apply_exit = |plan: EnterPlan| {
+        assert_eq!(plan.paragraph_starts, [f_rope.len_chars() + 2]);
+        let tx = plan.into_transaction(&f_rope, Selection::point(10), LineEnding::Lf);
+        apply_tx(&f_rope, &tx)
+    };
     let leave = plan_leave_fenced(&f_rope, &fence, false).expect("已闭合围栏应支持 ⌘↩ 退出");
-    assert_eq!(
-        apply_plan(fenced_doc, &leave),
-        "```rust\nlet x = 1;\n```\n\n"
-    );
+    assert_eq!(apply_exit(leave), "```rust\nlet x = 1;\n```\n\n");
 
     let append = plan_append_paragraph(&f_rope, Some(false), false, false)
         .expect("文末非正文块按 ↓ 应追加段落");
-    assert_eq!(
-        apply_plan(fenced_doc, &append),
-        "```rust\nlet x = 1;\n```\n\n"
-    );
+    assert_eq!(apply_exit(append), "```rust\nlet x = 1;\n```\n\n");
 
     let below = plan_open_paragraph_below_body(&rope, Selection::point(4))
         .expect("点击正文下方应插入双换行");
@@ -183,6 +182,42 @@ fn select_all_two_stage_handles_paragraph_cell_fenced_and_frontmatter() {
     assert_eq!(rope.slice(f1.range()).to_string(), "let a = 1;\nlet b = 2;");
     let f2 = plan_select_all(&rope, Some(&f_leaf), f1, body_start);
     assert_eq!(f2.range(), body_start..rope.len_chars());
+}
+
+#[test]
+fn paragraph_creation_follows_the_command_even_when_the_text_edits_match() {
+    for (source, shift, expected) in [
+        ("- 甲\n- |", false, Some(5)),
+        ("1. 甲\n2. |", false, Some(6)),
+        ("- [x] 甲\n- [ ] |", false, Some(9)),
+        ("> 甲\n> |", false, Some(5)),
+        ("甲|\n\n乙", false, Some(3)),
+        ("甲\n\n|乙", false, Some(3)),
+        ("甲|乙", false, None),
+        ("甲|\n乙", false, None),
+        ("甲|", true, None),
+        ("- 甲|", false, None),
+        ("- 甲\n  - |", false, None),
+        ("> - 甲\n> - |", false, None),
+        ("> > 甲\n> > |", false, None),
+        ("> 甲|", false, None),
+    ] {
+        let caret = source[..source.find('|').unwrap()].chars().count();
+        let text = source.replace('|', "");
+        let rope = Rope::from_str(&text);
+        let md = markdown::parse(&text);
+        let leaf = SourceBridge::current(&rope, &md).leaf_at(rope.char_to_byte(caret));
+        let plan = plan_enter(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(caret),
+            None,
+            shift,
+            LineEnding::Lf,
+        )
+        .unwrap();
+        assert_eq!(plan.paragraph_starts, expected.as_slice(), "{source}");
+    }
 }
 
 #[test]

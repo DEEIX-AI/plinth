@@ -10,7 +10,10 @@ use plinth_markdown::Markdown;
 use ropey::Rope;
 
 use crate::mapping::{SourceBridge, line_end};
-use crate::{ByteOffset, CharOffset, CharRange, layout::Laid};
+use crate::{
+    ByteOffset, CharOffset, CharRange,
+    layout::{Laid, blank_separator_at},
+};
 
 /// 文档快照与光标偏移的联合键：用于追踪光标跟随位置与单光标排版锚点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -635,19 +638,19 @@ pub fn follow_caret_scroll(
 
 /// 在指定块之外找可见行，文档首尾没有同向落点时退回另一侧。
 pub fn caret_outside_block(
-    rope: &Rope,
-    md: &Markdown,
+    bridge: &SourceBridge<'_>,
     laid: &Laid,
     range: Range<usize>,
     forward: bool,
     body_start: usize,
 ) -> Option<usize> {
+    let rope = bridge.rope;
     let first = rope.byte_to_line(range.start.min(rope.len_bytes()));
     let last = rope.byte_to_line(range.end.saturating_sub(1).min(rope.len_bytes()));
     let visible = |pos: usize| {
         let byte = rope.char_to_byte(pos);
         pos >= body_start
-            && md.collapsed_separator_at(byte).is_none()
+            && blank_separator_at(bridge.parsed, rope, byte, bridge.paragraph_starts).is_none()
             && laid.caret_point(byte).is_some()
     };
     let above = || {
@@ -692,9 +695,13 @@ pub fn visible_position(
             && let Some((start, local, parsed)) = bridge.navigation_window(&leaf)
         {
             let base = rope.byte_to_char(start);
+            let starts = bridge.paragraph_starts;
+            let a = starts.partition_point(|&p| p < start);
+            let b = starts.partition_point(|&p| p <= start + local.len_bytes());
+            let local_starts: Vec<_> = starts[a..b].iter().map(|&p| p - start).collect();
             return base
                 + visible_position(
-                    &SourceBridge::current(&local, &parsed),
+                    &SourceBridge::current(&local, &parsed).with_paragraph_starts(&local_starts),
                     None,
                     pos - base,
                     forward,
@@ -703,7 +710,8 @@ pub fn visible_position(
         }
         return pos;
     }
-    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+    let byte = rope.char_to_byte(pos);
+    if let Some(separator) = blank_separator_at(md, rope, byte, bridge.paragraph_starts) {
         if !forward {
             match rope.byte_to_line(separator.start).checked_sub(1) {
                 Some(above) => {
@@ -753,7 +761,7 @@ pub fn visible_position(
                 .find(|c| !c.is_whitespace())
                 == Some('<'))
         {
-            return caret_outside_block(rope, md, laid, leaf.leaf.clone(), forward, body_start)
+            return caret_outside_block(bridge, laid, leaf.leaf.clone(), forward, body_start)
                 .unwrap_or(body_start);
         }
     }
@@ -793,7 +801,12 @@ pub fn visible_position(
                         rope,
                         rope.line_to_char(line + 1),
                     );
-                    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+                    if let Some(separator) = blank_separator_at(
+                        md,
+                        rope,
+                        rope.char_to_byte(pos),
+                        bridge.paragraph_starts,
+                    ) {
                         pos = plinth_core::movement::snap_rope_to_grapheme(
                             rope,
                             rope.byte_to_char(separator.end),
