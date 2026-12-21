@@ -49,7 +49,7 @@ fn edges_run_along_the_axes_in_every_direction() {
              e --> a\n a --> f\n subgraph G\n b\n c\n end\n"
         );
         let vertical = matches!(dir, "TB" | "BT");
-        for ports in [Ports::Shared, Ports::Spread] {
+        for ports in [Ports::Shared, Ports::Spread(&[])] {
             let lines = lines(&source, ports);
             assert_eq!(lines.len(), 8, "{dir}");
             for line in &lines {

@@ -16,20 +16,33 @@ const LEAD: f32 = 0.6;
 /// 类图和 ER 图的记号都画在直线上。
 const LEAD_SPREAD: f32 = 1.6;
 /// 拐角的圆角半径，以字号为单位。取自调参：再大时相邻轨道上的拐角互相接触。
-const RADIUS: f32 = 0.35;
+pub(super) const RADIUS: f32 = 0.35;
 /// 连线经过的点对齐的范围，以字号为单位：等于布局中连线与节点之间的间距，对齐后不与节点接触。
 const SNAP: f32 = 0.8;
 /// 接点与节点的角之间留出的距离，以字号为单位。取自调参：0.35 倍字号时接点不落在节点的圆角
 /// 上，上下两个节点错开不到半个节点宽时连线仍是直线。
 const CORNER: f32 = 0.35;
 
+/// 菱形和圆形越靠边越矮，按实际轮廓截断连线。
+pub(super) fn reach(shape: Shape, half_width: f32, half_height: f32, off: f32) -> f32 {
+    let t = (off.abs() / half_width.max(1.0)).min(1.0);
+    match shape {
+        Shape::Diamond => half_height * (1.0 - t),
+        Shape::Circle | Shape::DoubleCircle | Shape::Start | Shape::End => {
+            half_height * (1.0 - t * t).sqrt()
+        }
+        _ => half_height,
+    }
+}
+
 /// 直角连线的排法。
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Ports {
+pub(super) enum Ports<'a> {
     /// 节点同一侧出发（或到达）的连线共用一个接点，先合为一条线再分开。
     Shared,
     /// 节点同一侧的连线各用一个接点，沿这一侧排开：线的两端有记号时互不遮挡。
-    Spread,
+    /// 子图传入首尾接点相对框中心的偏移；其余节点按对端顺序等分。
+    Spread(&'a [[Option<f32>; 2]]),
 }
 
 /// 一条排成直角的连线：屏幕上经过的点和连线文字的中心。
@@ -46,7 +59,7 @@ pub(super) fn square_routes(
     flow: &Flow,
     sizes: &[(f32, f32)],
     s: f32,
-    ports: Ports,
+    ports: Ports<'_>,
 ) -> (Vec<Option<Squared>>, Vec<f32>) {
     let vertical = matches!(flow.dir, Dir::Down | Dir::Up);
     let across = |node: usize| if vertical { sizes[node].0 } else { sizes[node].1 } / 2.0;
@@ -59,17 +72,16 @@ pub(super) fn square_routes(
         ports == Ports::Shared && (round || shape == Shape::Diamond)
     };
     // 形状在离中心横向 `off` 处的半高：菱形和圆形越靠边越矮。
-    let reach = |node: usize, off: f32| {
+    let height = |node: usize, off: f32| {
         let along = if vertical {
             sizes[node].1
         } else {
             sizes[node].0
         } / 2.0;
-        let t = (off.abs() / across(node).max(1.0)).min(1.0);
-        match flow.nodes[node].shape {
-            _ if !pointed(node) => along,
-            Shape::Diamond => along * (1.0 - t),
-            _ => along * (1.0 - t * t).sqrt(),
+        if pointed(node) {
+            reach(flow.nodes[node].shape, across(node), along, off)
+        } else {
+            along
         }
     };
     // 接点离中心最远的距离：离角留出 [`CORNER`]，菱形和圆形只用中间的一半。
@@ -121,10 +133,14 @@ pub(super) fn square_routes(
             let count = ends.len();
             for (i, &(k, far)) in ends.iter().enumerate() {
                 let at = match ports {
-                    Ports::Spread if count > 1 => {
-                        low + (high - low) * (i as f32 + 0.5) / count as f32
-                    }
-                    Ports::Spread => far.clamp(low, high),
+                    Ports::Spread(offsets) => match offsets
+                        .get(k)
+                        .and_then(|p| p[usize::from(heads)])
+                    {
+                        Some(offset) => center + offset,
+                        None if count > 1 => low + (high - low) * (i as f32 + 0.5) / count as f32,
+                        None => far.clamp(low, high),
+                    },
                     // 共用的接点取对面各点中在宽度之内、离中心最近的一个，没有时取中心。
                     Ports::Shared => (ends.iter())
                         .map(|end| end.1)
@@ -243,12 +259,12 @@ pub(super) fn square_routes(
         points[0] = toward(
             points[0],
             points[1],
-            reach(edge.from, off(edge.from, tail[k])),
+            height(edge.from, off(edge.from, tail[k])),
         );
         points[n - 1] = toward(
             points[n - 1],
             points[n - 2],
-            reach(edge.to, off(edge.to, head[k])),
+            height(edge.to, off(edge.to, head[k])),
         );
         for (at, pair) in centers.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
@@ -281,24 +297,44 @@ pub(super) fn square_routes(
         }
         lines[k] = Some(points);
     }
-    // 同一个空隙里的横线段依次取第一条不冲突的轨道：横向不重叠，或者有一端在同一列。
+    // 同一空隙里横向不重叠的线段可以共用轨道。
     let same = |a: f32, b: f32| (a - b).abs() < 0.5;
     let left = |j: &Jog| j.columns.0.min(j.columns.1);
     let right = |j: &Jog| j.columns.0.max(j.columns.1);
+    let compound = matches!(ports, Ports::Spread(offsets) if !offsets.is_empty());
+    // 子图的接点已经分开。从上一层看，向右拐的线从最右侧开始排，向左则相反，
+    // 避免相邻的两条同向折线在弯道上交叉两次。
+    let priority = |j: &Jog| {
+        let (a, b) = j.columns;
+        let forward = lines[j.edge]
+            .as_ref()
+            .is_some_and(|p| p[j.at].1 < p[j.at + 1].1);
+        if compound && (a < b) == forward {
+            -right(j)
+        } else {
+            left(j)
+        }
+    };
     let mut order: Vec<usize> = (0..jogs.len()).collect();
-    order.sort_by(|&a, &b| left(&jogs[a]).total_cmp(&left(&jogs[b])));
+    order.sort_by(|&a, &b| priority(&jogs[a]).total_cmp(&priority(&jogs[b])));
     for (i, &j) in order.iter().enumerate() {
-        let fits = |track: usize| {
-            order[..i].iter().all(|&o| {
-                let (a, b) = (&jogs[o], &jogs[j]);
-                let apart = a.gap != b.gap
-                    || a.track != track
-                    || right(a) + s * 0.4 < left(b)
-                    || right(b) + s * 0.4 < left(a);
-                apart || same(a.columns.0, b.columns.0) || same(a.columns.1, b.columns.1)
-            })
+        let b = &jogs[j];
+        let overlaps = order[..i].iter().map(|&o| &jogs[o]).filter(|a| {
+            a.gap == b.gap && right(a) + s * 0.4 >= left(b) && right(b) + s * 0.4 >= left(a)
+        });
+        jogs[j].track = if compound {
+            // 保持弯道顺序。回填较早空出的轨道会让相邻的竖线在转弯前后贴在一起。
+            overlaps.map(|a| a.track + 1).max().unwrap_or(0)
+        } else {
+            let fits = |track| {
+                overlaps.clone().all(|a| {
+                    a.track != track
+                        || same(a.columns.0, b.columns.0)
+                        || same(a.columns.1, b.columns.1)
+                })
+            };
+            (0..).find(|&t| fits(t)).unwrap_or(0)
         };
-        jogs[j].track = (0..).find(|&t| fits(t)).unwrap_or(0);
     }
     let mut used = vec![0usize; plan.rows.len()];
     for jog in &jogs {
@@ -306,12 +342,13 @@ pub(super) fn square_routes(
     }
     // 轨道与上下两层之间各留一段直线，相邻两条轨道相隔 [`PITCH`]；空隙不够高时报告还需要增加的
     // 高度。
-    let lead = s * if ports == Ports::Spread {
+    let lead = s * if matches!(ports, Ports::Spread(_)) {
         LEAD_SPREAD
     } else {
         LEAD
     };
-    let pitch = s * PITCH;
+    // 子图内外的粗线在拐弯后仍需留白，间距要大于两个圆角的半径之和。
+    let pitch = s * if compound { 2. * RADIUS + 0.2 } else { PITCH };
     let mut room = vec![0f32; plan.rows.len()];
     for jog in &jogs {
         let needed = lead * 2.0 + (used[jog.gap] - 1) as f32 * pitch;
@@ -322,7 +359,13 @@ pub(super) fn square_routes(
         // 各轨道在留出两段直线之后的范围内均匀排开；范围不足时都在空隙的正中。
         let inner = (jog.band.1 - jog.band.0 - lead * 2.0).max(0.0);
         let middle = (jog.band.0 + jog.band.1) / 2.0;
-        let slot = (jog.track as f32 + 0.5) / used[jog.gap] as f32 - 0.5;
+        let count = used[jog.gap];
+        // 子图的每个端点都有独立的轨道，最外两条用满预留间距，避免圆角贴在一起。
+        let slot = if compound && count > 1 {
+            jog.track as f32 / (count - 1) as f32 - 0.5
+        } else {
+            (jog.track as f32 + 0.5) / count as f32 - 0.5
+        };
         let along = middle + inner * slot;
         let Some(points) = lines[jog.edge].as_mut() else {
             continue;
@@ -344,7 +387,7 @@ pub(super) fn square_routes(
 }
 
 /// 把折线 `points` 的各个拐角换成半径不超过 `radius` 的圆角（以二次贝塞尔曲线近似，各取 4 点）。
-fn rounded(points: &[Point], radius: f32) -> Vec<Point> {
+pub(super) fn rounded(points: &[Point], radius: f32) -> Vec<Point> {
     let mut out = vec![points[0]];
     for w in points.windows(3) {
         let (a, corner, b) = (w[0], w[1], w[2]);
