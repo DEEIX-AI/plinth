@@ -15,8 +15,8 @@ use std::sync::{Arc, mpsc};
 use super::*;
 use crate::layout::PickerParts;
 
-// The resident budget controls memory, never which notes are searchable.
 pub(super) const PER_NOTE: u64 = 16 * 1024 * 1024;
+// Only evictable snippets and the full-text LRU share this budget.
 const BODY_BUDGET: usize = 24 * 1024 * 1024;
 const NOTE_LIMIT: usize = 50_000;
 const DIRECTORY_LIMIT: usize = 50_000;
@@ -34,9 +34,14 @@ pub(crate) struct SearchNote {
     pub(crate) folder: String,
     pub(crate) preview: String,
     pub(super) title_key: String,
+    // Cold entries keep just the original introduction. Ranking always
+    // expands them first, so a second, folded introduction would be redundant.
     pub(super) body: String,
     pub(super) heading: String,
     pub(super) aliases: String,
+    pub(super) title_letters: plinth_editor::QuickLetters,
+    pub(super) heading_letters: plinth_editor::QuickLetters,
+    pub(super) alias_letters: plinth_editor::QuickLetters,
     pub(super) chars: usize,
     original: Option<String>,
 }
@@ -55,21 +60,41 @@ impl SearchNote {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Coverage {
+    #[default]
+    Complete,
+    // A single read-only prefix for quick search while the worker finishes.
+    Building,
+    NoteLimit,
+    // A failed enumeration or directory limit leaves unknown gaps.
+    Incomplete,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct NoteIndex {
     folders: Vec<PathBuf>,
     excludes: Vec<String>,
-    resident: usize,
+    snippet_bytes: usize,
     bodies: Arc<std::sync::Mutex<cache::Bodies>>,
-    incomplete: bool,
+    coverage: Coverage,
     directories: HashSet<PathBuf>,
     pub(crate) notes: Vec<Arc<SearchNote>>,
-    by_path: HashMap<PathBuf, usize>,
+    // Editing text does not change the path table. Copy it only for membership changes.
+    by_path: Arc<HashMap<PathBuf, usize>>,
     pub(super) grams: grams::Postings,
-    pub(crate) limited: bool,
+    partial_notes: usize,
 }
 
 impl NoteIndex {
+    pub(crate) fn limited(&self) -> bool {
+        self.coverage != Coverage::Complete || self.partial_notes != 0
+    }
+
+    pub(super) fn position_of(&self, path: &Path) -> Option<usize> {
+        self.by_path.get(path).copied()
+    }
+
     // Title-only matches are immediate. Additional body hits are appended in
     // the worker, keeping title ordering identical while it is running.
     fn notebook_hits(&self, query: &str, cancel: Option<&AtomicBool>) -> Vec<usize> {
@@ -96,7 +121,15 @@ impl NoteIndex {
                         continue;
                     }
                     let loaded = if note.cold { reader.expand(note) } else { None };
-                    let body = loaded.as_ref().map_or(&note.body, |n| &n.body);
+                    let fallback;
+                    let body = match &loaded {
+                        Some(full) => &full.body,
+                        None if note.cold => {
+                            fallback = note.body.to_lowercase();
+                            &fallback
+                        }
+                        None => &note.body,
+                    };
                     if !terms
                         .iter()
                         .all(|t| note.title_key.contains(t) || body.contains(t))
@@ -139,6 +172,7 @@ impl Drop for Cancellation {
 #[derive(Default)]
 pub(crate) struct CachedNoteIndex {
     changes: HashSet<PathBuf>,
+    new_directory: Arc<AtomicBool>,
     rescan: bool,
     scanning_filters: Option<Vec<String>>,
     scan: Cancellation,
@@ -147,6 +181,16 @@ pub(crate) struct CachedNoteIndex {
     pub(crate) index: Option<Arc<NoteIndex>>,
     pub(in crate::app) dirty: bool,
     pub(crate) response: Option<mpsc::Receiver<NoteIndex>>,
+}
+
+impl CachedNoteIndex {
+    pub(super) fn quick_index(&self) -> Option<&Arc<NoteIndex>> {
+        // A normal snapshot is stale while refreshing. A prefix is valid
+        // only while its own scan is still running.
+        self.index.as_ref().filter(|idx| {
+            !self.dirty && (self.response.is_none() || idx.coverage == Coverage::Building)
+        })
+    }
 }
 
 struct PendingQuery {
@@ -198,6 +242,29 @@ pub(in crate::app) fn index_notes_in(folders: &[PathBuf], excludes: &[String]) -
 #[cfg(test)]
 pub(in crate::app) fn index_notes(root: &Path, excludes: &[String]) -> NoteIndex {
     index_notes_in(&[root.to_owned()], excludes)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn index_with_first_page(
+    root: &Path,
+    files: &plinth_editor::FileIndex,
+    mut page: impl FnMut(NoteIndex),
+) -> NoteIndex {
+    index::scan(
+        &[root.to_path_buf()],
+        &[],
+        None,
+        &HashSet::new(),
+        NOTE_LIMIT,
+        &AtomicBool::new(false),
+        Some(index::FirstPage {
+            files,
+            preferred: &[],
+            folder: None,
+            publish: &mut page,
+        }),
+    )
+    .unwrap()
 }
 
 pub(crate) fn search_parts(card: Rect, preview: bool) -> PickerParts {
@@ -279,6 +346,35 @@ impl App {
             }
             cache.changes.insert(path.clone());
         }
+        if !cache.rescan
+            && !cache.changes.is_empty()
+            && let Some(index) = cache.index.as_ref()
+            && cache.response.is_none()
+            && !cache.dirty
+            && cache.changes.iter().all(|p| {
+                !plinth_preview::markdown::is_markdown(p)
+                    && !index.directories.contains(p)
+                    && !folders.contains(p)
+                    && !matches!(
+                        p.file_name().and_then(|s| s.to_str()),
+                        Some(".ignore" | ".gitignore")
+                    )
+            })
+        {
+            // Watchers also report a directory moved in with all its children
+            // as a single path. Check unknown paths off the UI thread.
+            let paths = std::mem::take(&mut cache.changes);
+            let changed = Arc::clone(&cache.new_directory);
+            self.spawn_then(UserEvent::NotebookSearchScanned, move || {
+                if paths
+                    .iter()
+                    .any(|p| plinth_backend::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+                {
+                    changed.store(true, Ordering::Release);
+                }
+            });
+            return;
+        }
         if cache.rescan || !cache.changes.is_empty() {
             cache.dirty = true;
             self.overlays.picker.cancel_body_search();
@@ -296,6 +392,10 @@ impl App {
         let excludes = self.effective_file_filters().1.to_vec();
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.folders != folders
+            || cache
+                .scanning_filters
+                .as_ref()
+                .is_some_and(|f| *f != excludes)
             || cache
                 .index
                 .as_ref()
@@ -317,7 +417,9 @@ impl App {
             .picker
             .notebook_cache
             .index
-            .clone()
+            .as_ref()
+            .filter(|idx| idx.coverage != Coverage::Building)
+            .cloned()
             .unwrap_or_default();
         let cache = &self.overlays.picker.notebook_cache;
         let loading = cache.dirty || cache.response.is_some();
@@ -343,10 +445,29 @@ impl App {
     }
 
     fn start_notebook_scan(&mut self) {
-        let cache = &mut self.overlays.picker.notebook_cache;
+        let cache = &self.overlays.picker.notebook_cache;
         if !cache.dirty || cache.response.is_some() || cache.folders.is_empty() {
             return;
         }
+        let preview = cache.index.is_none() && cache.staged.is_none() && self.quick_uses_notes();
+        let proxy = self.link.proxy.clone().filter(|_| preview);
+        let hints = proxy.as_ref().map(|_| {
+            let picker = &self.overlays.picker;
+            let files = picker.index.search_snapshot();
+            let mut ids: Vec<_> = (0..picker.hits.len())
+                .filter_map(|row| picker.quick_file(row))
+                .take(12)
+                .collect();
+            if self.config.remember_recent_files != Some(false) {
+                ids.extend(
+                    self.recent_file_paths()
+                        .filter_map(|path| files.position_of(path))
+                        .take(12),
+                );
+            }
+            (files, ids, picker.scope_folder.clone())
+        });
+        let cache = &mut self.overlays.picker.notebook_cache;
         let folders = cache.folders.clone();
         let changes = std::mem::take(&mut cache.changes);
         let staged = cache.staged.take();
@@ -366,9 +487,27 @@ impl App {
         let excludes = self.effective_file_filters().1.to_vec();
         self.overlays.picker.notebook_cache.scanning_filters = Some(excludes.clone());
         self.spawn_then(UserEvent::NotebookSearchScanned, move || {
-            if let Some(result) =
-                index::scan(&folders, &excludes, previous.as_deref(), &changes, &cancel)
-            {
+            let mut publish = |page| {
+                if let Some(proxy) = &proxy
+                    && send.send(page).is_ok()
+                {
+                    let _ = proxy.send_event(UserEvent::NotebookSearchScanned);
+                }
+            };
+            if let Some(result) = index::scan(
+                &folders,
+                &excludes,
+                previous.as_deref(),
+                &changes,
+                NOTE_LIMIT,
+                &cancel,
+                hints.as_ref().map(|(files, ids, folder)| index::FirstPage {
+                    files,
+                    preferred: ids,
+                    folder: folder.as_deref(),
+                    publish: &mut publish,
+                }),
+            ) {
                 let _ = send.send(result);
             }
         });
@@ -428,15 +567,44 @@ impl App {
         if cache.folders != folders {
             return;
         }
-        let Some(received) = cache.response.as_ref().map(mpsc::Receiver::try_recv) else {
+        if cache.new_directory.swap(false, Ordering::Acquire) {
+            cache.rescan = true;
+            cache.dirty = true;
+        }
+        if cache.response.is_none() && cache.dirty && open {
+            self.start_notebook_scan();
+            return;
+        }
+        // Skip a prefix already superseded by the final index.
+        let Some(received) = cache.response.as_ref().map(|rx| {
+            rx.try_recv()
+                .map(|first| rx.try_iter().last().unwrap_or(first))
+        }) else {
             return;
         };
         let next = match received {
+            Ok(index) if index.coverage == Coverage::Building => {
+                if !cache.dirty
+                    && cache.index.is_none()
+                    && self.quick_uses_notes()
+                    && index.excludes == self.effective_file_filters().1
+                {
+                    self.overlays.picker.notebook_cache.index = Some(Arc::new(index));
+                    self.resume_quick_index();
+                    self.request_overlay_redraw();
+                }
+                return;
+            }
             Ok(index) => Some(Arc::new(index)),
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => None,
         };
         cache.response = None;
+        // A dirty scan can be staged for later repair. Never carry its prefix
+        // over to the next request, even if the panel is already closed.
+        cache
+            .index
+            .take_if(|idx| idx.coverage == Coverage::Building);
         let filters = cache.scanning_filters.take();
         if filters
             .as_ref()
@@ -480,8 +648,7 @@ impl App {
             search.loading = false;
             self.picker_refresh();
         } else if self.product_search_shows_filters() {
-            let p = &self.overlays.picker;
-            self.refresh_indexed_hits(p.quick_hit(p.selected));
+            self.resume_quick_index();
         }
         if self.picker_backdrop_eligible() {
             self.request_overlay_redraw();

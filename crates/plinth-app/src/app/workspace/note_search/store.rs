@@ -72,7 +72,7 @@ mod native {
             &self,
             path: &Path,
             stamp: &str,
-        ) -> Option<SearchNote> {
+        ) -> Option<(String, bool)> {
             let mut stmt = self
                 .db
                 .as_ref()?
@@ -90,18 +90,47 @@ mod native {
                     ))
                 })
                 .ok()?;
-            if visible.len() != bytes {
-                return None;
+            (visible.len() == bytes).then_some((visible, needs_fold))
+        }
+
+        pub(in crate::app::workspace::note_search) fn prefetch(
+            &self,
+            notes: &[&SearchNote],
+            batch: &mut HashMap<usize, (String, bool)>,
+            cancel: Option<&AtomicBool>,
+        ) -> Option<()> {
+            let db = self.db.as_ref()?;
+            // Only the ordinal and placeholders enter SQL. Match both id and stamp.
+            let values = (0..notes.len())
+                .map(|i| format!("({i},?,?)"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut stmt = db
+                .prepare_cached(&format!(
+                    "WITH wanted(pos,id,stamp) AS (VALUES {values})
+                SELECT wanted.pos,visible,needs_fold,bytes
+                FROM wanted JOIN note_content USING(id,stamp) WHERE bytes <= ?"
+                ))
+                .ok()?;
+            for (i, note) in notes.iter().enumerate() {
+                stmt.raw_bind_parameter(2 * i + 1, key(&note.path).as_slice())
+                    .ok()?;
+                stmt.raw_bind_parameter(2 * i + 2, &note.stamp).ok()?;
             }
-            // Keep one copy on disk even for a long article with just one
-            // uppercase letter. The LRU retains the folded form between queries.
-            let mut note = SearchNote::default();
-            if needs_fold {
-                note.set_text(visible);
-            } else {
-                note.body = visible;
+            stmt.raw_bind_parameter(notes.len() * 2 + 1, Reader::MAX_BATCH_ENTRY as u32)
+                .ok()?;
+            let mut rows = stmt.raw_query();
+            while !cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+                && let Some(row) = rows.next().ok()?
+            {
+                let note = notes.get(row.get::<_, u32>(0).ok()? as usize)?;
+                let text = row.get_ref(1).ok()?.as_str().ok()?;
+                let bytes = row.get::<_, u32>(3).ok()? as usize;
+                if text.len() == bytes && bytes <= Reader::MAX_BATCH_ENTRY {
+                    batch.insert(note.revision, (text.to_owned(), row.get(2).ok()?));
+                }
             }
-            Some(note)
+            Some(())
         }
 
         pub(in crate::app::workspace::note_search) fn put(
@@ -296,7 +325,15 @@ impl Store {
     pub(super) fn get(&self, _: &Path, _: &str) -> Option<Record> {
         None
     }
-    pub(super) fn content(&self, _: &Path, _: &str) -> Option<SearchNote> {
+    pub(super) fn content(&self, _: &Path, _: &str) -> Option<(String, bool)> {
+        None
+    }
+    pub(super) fn prefetch(
+        &self,
+        _: &[&SearchNote],
+        _: &mut HashMap<usize, (String, bool)>,
+        _: Option<&AtomicBool>,
+    ) -> Option<()> {
         None
     }
     pub(super) fn put(&self, _: &Path, _: &str, _: &Record, _: &SearchNote) {}

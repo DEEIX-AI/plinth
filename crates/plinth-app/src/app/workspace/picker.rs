@@ -272,7 +272,7 @@ impl App {
         picker.hits.clear();
         picker.quick.clear();
         picker.quick_pin = None;
-        picker.body_search = None;
+        picker.cancel_body_search();
         picker.passage_jump = None;
         picker.default = None;
         picker.goto = None;
@@ -282,7 +282,6 @@ impl App {
         picker.locations.clear();
         picker.armed_confirm = None;
         picker.search_field = SearchField::All;
-        picker.show_preview = false;
         picker.search_type = None;
         picker.type_menu = None;
         picker.sections.clear();
@@ -492,8 +491,10 @@ impl App {
                 {
                     return;
                 }
-                self.overlays.picker.show_preview = !self.overlays.picker.show_preview;
-                let parts = picker_parts(self, card);
+                let enabled = !self.state.quick_search_preview;
+                self.update_preference(|state| state.quick_search_preview = enabled);
+                self.relayout();
+                let parts = picker_parts(self, self.picker_rect());
                 let picker = &mut self.overlays.picker;
                 let max = (parts.extent(picker.hits.len()) - parts.list.h).max(0.0);
                 picker.scroll = picker.scroll.min(max);
@@ -622,13 +623,19 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        self.reset_body_delay();
+        self.refresh_with_pin(None);
+    }
+
+    fn refresh_with_pin(&mut self, pin: Option<QuickHit>) {
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
-        self.overlays.picker.quick_pin = None;
+        self.overlays.picker.quick_pin = pin;
         self.overlays.picker.body_search = None;
+        self.overlays.picker.waiting_for_index = None;
         self.overlays.picker.sections.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
@@ -778,8 +785,10 @@ impl App {
     pub(in crate::app) fn picker_indexed(&mut self) {
         // 结果下标只对旧表有效，换表之前先按旧表取出选中项的路径。
         let p = &self.overlays.picker;
-        let selected = p.quick_hit(p.selected);
-        let file = p.quick_file(p.selected).and_then(|i| p.index.absolute(i));
+        let selected = p.pinned_hit();
+        let file = selected
+            .and_then(QuickHit::file)
+            .and_then(|i| p.index.absolute(i));
         if !self.overlays.picker.index.poll() {
             return;
         }
@@ -803,23 +812,14 @@ impl App {
     /// 后台索引到达时，已移到的行跟随目标，默认首行则跟随新的排序。
     pub(super) fn refresh_indexed_hits(&mut self, wanted: Option<QuickHit>) {
         let picker = &self.overlays.picker;
-        let moved = picker.selected > 0 || picker.quick_pin.is_some();
         let scroll = picker.scroll;
-        self.picker_refresh();
-        if moved {
-            self.overlays.picker.quick_pin = wanted;
-        }
-        if moved
-            && let Some(at) = wanted.and_then(|target| {
-                self.overlays
-                    .picker
-                    .quick_hits()
-                    .position(|hit| hit == target)
-            })
-        {
-            self.overlays.picker.selected = at;
-            self.overlays.picker.scroll = scroll;
+        self.refresh_with_pin(wanted);
+        let picker = &mut self.overlays.picker;
+        if wanted.is_some() && !picker.pin_missing() {
+            picker.scroll = scroll;
             self.picker_reveal();
+        } else if !picker.body_search_pending() && picker.notebook_cache.response.is_none() {
+            picker.quick_pin = None;
         }
     }
 
@@ -895,7 +895,12 @@ impl App {
         });
     }
 
-    fn open_search_result(&mut self, file: &Path, goto: Option<String>, passage: Option<String>) {
+    fn open_search_result(
+        &mut self,
+        file: &Path,
+        goto: Option<String>,
+        passage: Option<plinth_preview::markdown::SearchPassage>,
+    ) {
         let Some(passage) = passage.filter(|_| goto.is_none()) else {
             self.open_file_at(file, goto);
             return;
@@ -923,9 +928,7 @@ impl App {
                         .min(super::note_search::PER_NOTE as usize * 3),
                 );
                 let source = rope.slice(..end).to_string();
-                let _ = send.send(plinth_preview::markdown::search_source_line(
-                    &source, &passage,
-                ));
+                let _ = send.send(passage.source_line(&source));
             });
         });
     }
@@ -1133,10 +1136,14 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         let mut parts =
             PickerParts::search_dialog(card, app.product_search_shows_filters(), recent);
         let picker = &app.overlays.picker;
-        if picker.show_preview
+        if app.state.quick_search_preview
             && let Some(preview) = app.search_preview_area(&parts)
         {
-            parts.list.h -= preview.h;
+            if preview.x > parts.list.x {
+                parts.list.w = preview.x - parts.list.x;
+            } else {
+                parts.list.h -= preview.h;
+            }
             parts.preview = Some(preview);
         }
         for (at, section) in parts.sections.iter_mut().zip(&picker.sections) {
@@ -1176,6 +1183,20 @@ pub(in crate::app) enum PickerMode {
 }
 
 impl Picker {
+    // An intermediate filename-only page may lack the selected body hit.
+    // Never promote its temporary first row to a user selection.
+    pub(super) fn pinned_hit(&self) -> Option<QuickHit> {
+        self.quick_pin.or_else(|| {
+            (self.selected > 0)
+                .then(|| self.quick_hit(self.selected))
+                .flatten()
+        })
+    }
+
+    fn pin_missing(&self) -> bool {
+        self.quick_pin.is_some() && self.quick_pin != self.quick_hit(self.selected)
+    }
+
     pub(in crate::app) fn select_quick_row(&mut self, row: usize) {
         self.selected = row;
         self.quick_pin = self.quick_hit(row);
@@ -1194,11 +1215,13 @@ impl Picker {
     }
 
     pub(super) fn cancel_body_search(&mut self) {
+        self.body_due = None;
         self.body_search = None;
+        self.waiting_for_index = None;
     }
 
     pub(crate) fn body_search_pending(&self) -> bool {
-        self.body_search.is_some()
+        self.body_due.is_some() || self.body_search.is_some()
     }
 
     pub(crate) fn is_search(&self) -> bool {
@@ -1250,13 +1273,14 @@ pub struct Picker {
     pub(crate) hits: Vec<usize>,
     quick: Vec<quick::QuickRow>,
     quick_pin: Option<QuickHit>,
+    body_due: Option<Instant>,
     body_search: Option<quick::PendingBody>,
+    waiting_for_index: Option<quick::WaitingForIndex>,
     /// 本次搜索的最近项目快照。
     pub(crate) locations: Vec<Recent<PathBuf>>,
     /// 危险操作二次回车确认已解锁的行号。
     pub(crate) armed_confirm: Option<usize>,
     pub(crate) search_field: SearchField,
-    pub(crate) show_preview: bool,
     pub(crate) search_type: Option<SearchGroup>,
     pub(crate) type_menu: Option<usize>,
     pub(crate) sections: Vec<SearchSection>,
@@ -1327,12 +1351,13 @@ impl Default for Picker {
             hits: Vec::new(),
             quick: Vec::new(),
             quick_pin: None,
+            body_due: None,
             body_search: None,
+            waiting_for_index: None,
             passage_jump: None,
             locations: Vec::new(),
             armed_confirm: None,
             search_field: SearchField::All,
-            show_preview: false,
             search_type: None,
             type_menu: None,
             sections: Vec::new(),

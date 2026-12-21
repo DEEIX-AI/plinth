@@ -16,13 +16,17 @@ Plinth 直接打开现有目录，笔记以普通 Markdown 文件保存在磁盘
 
 ## 本机存储位置
 
-| 平台 | 恢复副本和本地历史 | 图片缓存 | 崩溃日志 |
+| 平台 | 恢复副本和本地历史 | 缓存 | 崩溃日志 |
 | --- | --- | --- | --- |
 | macOS | `~/Library/Application Support/Plinth` | `~/Library/Caches/io.github.loosand.plinth` | `~/Library/Logs/Plinth` |
 | Windows | `%LOCALAPPDATA%\Plinth` | `%LOCALAPPDATA%\Plinth\Cache` | `%LOCALAPPDATA%\Plinth\Logs` |
 | Linux | `$XDG_STATE_HOME/plinth` | `$XDG_CACHE_HOME/plinth` | `$XDG_STATE_HOME/plinth/logs` |
 
 Linux 默认使用 `~/.local/state` 和 `~/.cache`。Windows 便携 ZIP 将这些文件放在可执行文件旁的 `data` 下。新便携版配置保存在 `data\config`，原先平铺安装的版本继续在 `data` 下直接保存配置和恢复副本。
+
+搜索笔记内容时，Plinth 可能在上表缓存目录的 `quick-search-v2` 子目录中保存本地 SQLite 缓存。缓存包含文件路径的哈希值、标题、别名、摘要和从 Markdown 提取的可搜索正文。即使不打开原文件，也能从缓存中读到这些文字。工作区包含远端文件夹时，Plinth 不使用这份磁盘缓存。
+
+如需清理，请先退出所有 Plinth 实例，再仅移除 `quick-search-v2` 子目录。这会清空各本地工作区的搜索缓存，笔记原件和恢复副本不受影响。下次搜索正文时需要重新建库，可能稍慢。
 
 Linux 的下载字体、导入字体和自定义标签保存在 `$XDG_DATA_HOME/plinth/fonts`，默认为 `~/.local/share/plinth/fonts`。若只有旧目录 `$XDG_STATE_HOME/plinth/fonts`，Plinth 会继续使用它。
 

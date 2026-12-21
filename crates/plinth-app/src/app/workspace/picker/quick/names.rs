@@ -36,38 +36,49 @@ impl Evidence {
 }
 
 pub(super) struct Names {
+    query: QuickQuery,
     words: Vec<QuickQuery>,
 }
 
 impl Names {
-    pub fn new(text: &str) -> Option<Self> {
-        if text.contains(['/', '\\'])
-            || text.rsplit_once('.').is_some_and(|(stem, ext)| {
-                !stem.is_empty() && !ext.is_empty() && ext.chars().all(char::is_alphanumeric)
-            })
-        {
-            return None;
+    pub fn fork(&self) -> Self {
+        Self {
+            query: self.query.fork(),
+            words: self.words.iter().map(QuickQuery::fork).collect(),
         }
-        let lower = text.to_lowercase();
+    }
+
+    pub fn new(text: &str, query: QuickQuery) -> Self {
+        let lower = relevance::normalize(text);
         let terms = relevance::terms(&lower);
         let words = if terms.len() > 1 {
             terms.into_iter().map(QuickQuery::new).collect()
         } else {
             Vec::new()
         };
-        Some(Self { words })
+        Self { query, words }
     }
 
-    pub fn score(&mut self, query: &mut QuickQuery, note: &SearchNote) -> Evidence {
-        let fields = || {
-            std::iter::once((Label::Heading, note.heading.as_str()))
-                .chain(
-                    note.aliases
-                        .lines()
-                        .enumerate()
-                        .filter_map(|(i, s)| Some((Label::Alias(i.try_into().ok()?), s))),
-                )
-                .filter(|(_, s)| !s.is_empty() && *s != note.title)
+    pub fn score(&mut self, note: &SearchNote) -> Evidence {
+        let label_match = |q: &mut QuickQuery| {
+            let heading = (q.may_match(note.heading_letters)
+                && !note.heading.is_empty()
+                && note.heading != note.title)
+                .then(|| q.score(&note.heading))
+                .flatten()
+                .map(|r| (r, Label::Heading));
+            if note.aliases.is_empty() || !q.may_match(note.alias_letters) {
+                return heading;
+            }
+            heading
+                .into_iter()
+                .chain(note.aliases.lines().enumerate().filter_map(|(i, alias)| {
+                    if alias == note.title {
+                        return None;
+                    }
+                    Some((q.score(alias)?, Label::Alias(i.try_into().ok()?)))
+                }))
+                .min()
         };
         let mut result = Evidence::default();
         let mut combined = MatchRank {
@@ -76,16 +87,17 @@ impl Names {
         };
         for (i, word) in self.words.iter_mut().enumerate() {
             let best = word
-                .score(&note.title)
-                .map(|rank| (rank, None))
+                .may_match(note.title_letters)
+                .then(|| word.score(&note.title))
+                .flatten()
+                .map(|r| (r, None))
                 .into_iter()
-                .chain(fields().filter_map(|(label, text)| Some((word.score(text)?, Some(label)))))
+                .chain(label_match(word).map(|(r, l)| (r, Some(l))))
                 .min();
             if let Some((rank, label)) = best {
                 result.covered |= 1 << i;
                 result.label = result.label.or(label);
-                combined.kind = combined.kind.max(rank.kind);
-                combined.cost += rank.cost;
+                combined.include(rank);
             }
         }
         // Avoid running the full multiword query on every field when a term
@@ -96,10 +108,7 @@ impl Names {
             }
             result.rank = result.label.map(|_| combined);
         }
-        if let Some((rank, label)) = fields()
-            .filter_map(|(label, text)| Some((query.score(text)?, label)))
-            .min()
-        {
+        if let Some((rank, label)) = label_match(&mut self.query) {
             return Evidence {
                 rank: Some(rank),
                 label: Some(label),
@@ -109,7 +118,8 @@ impl Names {
         result
     }
 
-    pub fn marks(&mut self, query: &mut QuickQuery, text: &str) -> Vec<usize> {
+    pub fn marks(&mut self, text: &str) -> Vec<usize> {
+        let query = &mut self.query;
         if query.score(text).is_some() {
             return query.positions().to_vec();
         }

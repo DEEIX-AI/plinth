@@ -168,6 +168,20 @@ impl PickerParts {
 
     /// Keep at least one header and one complete result even in short windows.
     pub(crate) fn search_preview_area(&self) -> Option<Rect> {
+        if self.preview.is_some() {
+            return self.preview;
+        }
+        // Leave space for the filename and a readable excerpt. On compact
+        // cards the preview stays below the rows instead.
+        if self.list.w >= 704.0 && self.list.h >= 84.0 {
+            let left = (self.list.w * 0.52).round();
+            return Some(Rect::new(
+                self.list.x + left,
+                self.list.y,
+                self.list.w - left,
+                self.list.h,
+            ));
+        }
         let space = self.footer.y - self.list.y - SEARCH_DIALOG_PAD;
         let h = (space - Self::HEADER_H - self.row_height).min(144.0);
         (h >= 84.0).then(|| Rect::new(self.list.x, self.footer.y - h, self.list.w, h))

@@ -6,7 +6,7 @@
 mod fuzzy;
 mod scan;
 
-pub use fuzzy::{MatchKind, MatchRank, QuickQuery};
+pub use fuzzy::{MatchKind, MatchRank, QuickLetters, QuickQuery};
 use scan::*;
 
 use std::collections::{HashMap, HashSet};
@@ -622,7 +622,6 @@ impl FileIndex {
             scored.retain(|&(_, i)| self.is_allowed(i));
         }
         self.match_count = Some(scored.len());
-        let path = |i| self.files.get(i).map_or("", |f| f.path);
         let priority: HashMap<_, _> = recent
             .iter()
             .enumerate()
@@ -630,10 +629,13 @@ impl FileIndex {
             .collect();
         let recency = |i| priority.get(&i).copied().unwrap_or(usize::MAX);
         let order = |a: &(MatchRank, usize), b: &(MatchRank, usize)| {
-            a.0.cmp(&b.0)
-                .then_with(|| recency(a.1).cmp(&recency(b.1)))
-                .then_with(|| path(a.1).len().cmp(&path(b.1).len()))
-                .then_with(|| path(a.1).cmp(path(b.1)))
+            a.0.kind
+                .cmp(&b.0.kind)
+                .then_with(|| {
+                    a.0.tie_break(recency(a.1))
+                        .cmp(&b.0.tie_break(recency(b.1)))
+                })
+                .then_with(|| a.1.cmp(&b.1))
         };
         let mut other = Vec::new();
         scored.retain(|&hit| {
@@ -659,6 +661,19 @@ impl FileIndex {
         self.files
             .get(index)
             .map_or_else(Vec::new, |file| fuzzy::matched(query, file))
+    }
+
+    /// 目录下可能存在的文件下标范围。路径按忽略大小写的顺序排列，
+    /// 调用方仍需核对大小写、目录边界和当前排除规则。
+    pub fn folder_range(&self, folder: &str) -> std::ops::Range<usize> {
+        let lower_bound = |key: &str| {
+            self.files
+                .paths
+                .binary_search_by(|p| path_order(p, key))
+                .unwrap_or_else(|i| i)
+        };
+        // '/' 后的第一个字符是 '0'，两条边界包住所有带目录分隔符的路径。
+        lower_bound(&format!("{folder}/"))..lower_bound(&format!("{folder}0"))
     }
 
     /// 返回绝对路径 `path` 在文件表中的下标；不在打开的目录里或不在表中时返回 `None`。

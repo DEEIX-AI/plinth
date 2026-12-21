@@ -157,6 +157,7 @@ fn sample() -> State {
         draft_sidebar_open: Some(false),
         stay_outside_applications: true,
         panel_width: Some(360.0),
+        quick_search_preview: true,
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),

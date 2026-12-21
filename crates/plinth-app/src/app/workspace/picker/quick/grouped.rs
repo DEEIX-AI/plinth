@@ -7,7 +7,45 @@ use plinth_editor::{MatchKind, MatchRank};
 use std::cmp::Reverse;
 use std::path::Path;
 
+pub(super) fn explicit_file(text: &str) -> bool {
+    text.contains(['/', '\\'])
+        || text
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| !ext.is_empty())
+}
+
+const MIXED_DOCUMENTS: usize = 4;
+
 impl SearchGroup {
+    pub(super) fn limit(
+        self,
+        explicit: bool,
+        mixed: bool,
+        exact_action: bool,
+        filtered: bool,
+    ) -> usize {
+        // An exact action or workspace reserves a slot on the first screen.
+        match self {
+            Self::Documents if mixed && !explicit => {
+                if exact_action {
+                    2
+                } else {
+                    MIXED_DOCUMENTS
+                }
+            }
+            Self::Attachments if mixed && !explicit => {
+                if exact_action {
+                    1
+                } else {
+                    2
+                }
+            }
+            _ if exact_action && !explicit => 3,
+            _ if filtered => plinth_editor::PICKER_MAX_RESULTS,
+            _ => LIMIT,
+        }
+    }
+
     pub(super) fn file(name: &str) -> Self {
         let path = Path::new(name);
         if plinth_preview::markdown::is_markdown(path)
@@ -46,13 +84,14 @@ impl Picker {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Item {
-    hit: QuickHit,
+    pub(super) hit: QuickHit,
     name: Option<MatchRank>,
     label: Option<names::Label>,
     recent: usize,
     content: Option<ContentMatch>,
-    window: Option<(usize, Box<SearchNote>)>,
+    window: Option<Passage>,
 }
 
 impl Item {
@@ -76,7 +115,7 @@ impl Item {
         name: (Option<MatchRank>, Option<names::Label>),
         recent: usize,
         content: ContentMatch,
-        window: Option<(usize, Box<SearchNote>)>,
+        window: Option<Passage>,
     ) -> Self {
         Self {
             hit: QuickHit::File(file),
@@ -132,12 +171,13 @@ impl Item {
 
     // A second independent match in the article can beat a short prefix.
     // A directory match alone never outranks a visible passage.
-    fn order(&self) -> (Reverse<u16>, u32, usize, usize, Option<usize>) {
+    fn order(&self) -> (Reverse<u16>, (usize, u32), usize, Option<usize>) {
         use MatchKind::*;
         let name = self.name.map_or(0, |r| match r.kind {
             Exact if self.label.is_some() => 1400,
             Exact => 2000,
             Prefix => 800,
+            WordPrefix => 746,
             Contains => 745,
             Pinyin => 710,
             Words => 680,
@@ -147,22 +187,19 @@ impl Item {
             Extension => 1,
         });
         let content = self.content.map_or(0, |m| m.score);
-        // Reward independent evidence without flattening all body matches to
-        // the same bonus. Exact filenames outrank even a combined H1 match.
+        // Count a heading once whether it came from the filename, H1, or
+        // both. Award a second match only for an independent passage.
         let score = name.max(content)
-            + if self.name_hit()
-                && !(self.label == Some(names::Label::Heading)
-                    && self.content.is_some_and(|m| m.heading))
-            {
+            + if self.name_hit() && self.content.is_some_and(|m| !m.infix && !m.heading) {
                 name.min(content) / 2
             } else {
                 0
             };
         (
             Reverse(score),
-            self.name.map_or(0, |r| r.cost),
+            self.name
+                .map_or((self.recent, 0), |r| r.tie_break(self.recent)),
             self.content.map_or(usize::MAX, |m| m.at),
-            self.recent,
             self.hit.file(),
         )
     }
@@ -205,7 +242,7 @@ impl App {
                 _ => others.push(candidate),
             }
         }
-        let lower = text.to_lowercase();
+        let lower = relevance::normalize(text);
         let words = relevance::terms(&lower);
         let exact: Vec<_> = others
             .iter()
@@ -226,16 +263,18 @@ impl App {
             });
             attachments.retain(|d| d.name.is_none_or(|r| r.kind != MatchKind::Extension));
         }
-        let explicit = text.contains(['/', '\\'])
-            || text
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| !ext.is_empty());
+        let explicit = explicit_file(text);
         // The file matcher already checks every supplied directory component
         // and the extension. A partial suffix like "myicon.svg" is not exact.
-        let exact_file = |item: &Item| item.name.is_some_and(|r| r.kind == MatchKind::Exact);
+        let exact_file = |item: &Item| {
+            item.label.is_none() && item.name.is_some_and(|r| r.kind == MatchKind::Exact)
+        };
         let assets_first =
             explicit && attachments.iter().any(exact_file) && !docs.iter().any(exact_file);
         let mixed = !docs.is_empty() && !attachments.is_empty();
+        // Five results share the compact panel. Give an unused document
+        // slot to a second attachment, preserving room for exact actions.
+        let full_documents = docs.len() >= MIXED_DOCUMENTS;
         let mut sections = Vec::new();
         let mut rows = Vec::new();
         let mut groups = [(Documents, docs), (Attachments, attachments)];
@@ -247,19 +286,15 @@ impl App {
                 continue;
             }
             let count = items.len();
-            let limit = if !exact.is_empty() && !explicit {
-                // Reserve a first-screen slot for a literal action or workspace.
-                if mixed {
-                    if group == Documents { 2 } else { 1 }
-                } else {
-                    3
-                }
-            } else if mixed && !explicit {
-                if group == Documents { 3 } else { 2 }
-            } else if p.effective_type().is_some() {
-                plinth_editor::PICKER_MAX_RESULTS
+            let limit = if group == Attachments && !explicit && full_documents {
+                1
             } else {
-                LIMIT
+                group.limit(
+                    explicit,
+                    mixed,
+                    !exact.is_empty(),
+                    p.effective_type().is_some(),
+                )
             };
             if group == Attachments && !explicit && p.effective_type().is_none() {
                 items.sort_by_key(Item::order);
@@ -298,10 +333,8 @@ impl App {
                     QuickRow::plain(item.hit)
                 };
                 if group == Documents
-                    && !p.notebook_cache.dirty
-                    && p.notebook_cache.response.is_none()
                     && (item.name_hit() || item.content.is_some())
-                    && let Some(index) = p.notebook_cache.index.as_ref()
+                    && let Some(index) = p.notebook_cache.quick_index()
                     && let Some(path) = item.hit.file().and_then(|i| p.index.absolute(i))
                     && let Some(note) = index.note(&path)
                 {
@@ -316,11 +349,11 @@ impl App {
                         && let Some(m) = &mut content
                     {
                         m.at -= start;
-                        row.window = Some(window);
+                        row.window = Some((start, window));
                     }
                     let label = item.label.map(|label| search.label(label.text(note)));
                     row.preview = articles::preview(
-                        row.window.as_deref().unwrap_or(note),
+                        row.window.as_ref().map_or(note, |(_, body)| body.as_ref()),
                         content,
                         highlights,
                         name_hit,

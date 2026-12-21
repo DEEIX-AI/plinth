@@ -236,7 +236,7 @@ impl App {
         self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
         if let Hover::PickerRow(row) = hover
-            && self.overlays.picker.show_preview
+            && self.state.quick_search_preview
             && self.product_search_shows_filters()
             && self.pointer.drag == Drag::None
             && prev_pointer != Some((x, y))

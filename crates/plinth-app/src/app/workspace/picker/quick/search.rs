@@ -8,10 +8,14 @@ use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
 use std::path::Path;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FILE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Search {
     query: QuickQuery,
-    names: Option<names::Names>,
-    pub evidence: Vec<names::Evidence>,
+    pub(super) names: Option<names::Names>,
     with_path: bool,
     path: Option<String>,
     include_actions: bool,
@@ -20,12 +24,14 @@ pub(super) struct Search {
 impl Search {
     pub fn new(text: &str) -> Self {
         let path = text.contains(['/', '\\']).then(|| normalized_path(text));
+        let query = QuickQuery::new(text);
         Self {
             with_path: path.is_some() || text.contains(char::is_whitespace),
             include_actions: path.is_none() && text.chars().nth(1).is_some(),
-            query: QuickQuery::new(text),
-            names: names::Names::new(text),
-            evidence: Vec::new(),
+            names: path
+                .is_none()
+                .then(|| names::Names::new(text, query.fork())),
+            query,
             path,
         }
     }
@@ -35,14 +41,18 @@ impl Search {
         if app.editor.root().is_some() && app.overlays.picker.search_field != SearchField::Body {
             self.workspace_files(app, &mut ranked);
         }
+        self.add_other(app, &mut ranked);
+        ranked
+    }
+
+    pub(super) fn add_other(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
         let p = &app.overlays.picker;
         if p.unrestricted() {
-            self.other_locations(app, &mut ranked);
+            self.other_locations(app, ranked);
             if p.goto.is_none() && self.include_actions {
-                self.actions(app, &mut ranked);
+                self.actions(app, ranked);
             }
         }
-        ranked
     }
 
     pub(super) fn recent_indices(app: &App) -> Vec<usize> {
@@ -65,6 +75,8 @@ impl Search {
     }
 
     fn workspace_files(&mut self, app: &mut App, ranked: &mut Vec<Candidate>) {
+        #[cfg(test)]
+        FILE_PASSES.set(FILE_PASSES.get() + 1);
         let recent = Self::recent_indices(app);
         let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
@@ -87,54 +99,10 @@ impl Search {
             source: Source::File,
             recency: recent.iter().position(|&id| id == i).unwrap_or(usize::MAX),
         }));
-        if grouped
-            && p.goto.is_none()
-            && p.search_field == SearchField::All
-            && p.effective_type() != Some(SearchGroup::Attachments)
-            && !p.notebook_cache.dirty
-            && p.notebook_cache.response.is_none()
-            && let Some(index) = p.notebook_cache.index.as_ref()
-            && let Some(names) = &mut self.names
-        {
-            let files: std::collections::HashMap<_, _> = ranked
-                .iter()
-                .enumerate()
-                .filter_map(|(i, c)| Some((c.hit.file()?, i)))
-                .collect();
-            self.evidence.reserve(index.notes.len());
-            for note in &index.notes {
-                let evidence = names.score(&mut self.query, note);
-                self.evidence.push(evidence);
-                let (Some(rank), Some(label)) = (evidence.rank, evidence.label) else {
-                    continue;
-                };
-                let Some(id) = p
-                    .index
-                    .position_of(&note.path)
-                    .filter(|&id| p.accepts_file(id))
-                else {
-                    continue;
-                };
-                let candidate = Candidate {
-                    hit: QuickHit::File(id),
-                    rank,
-                    source: Source::Metadata(label),
-                    recency: recent.iter().position(|&i| i == id).unwrap_or(usize::MAX),
-                };
-                match files.get(&id) {
-                    Some(&i) if rank < ranked[i].rank => ranked[i] = candidate,
-                    Some(_) => {}
-                    None => ranked.push(candidate),
-                }
-            }
-        }
     }
 
     pub fn label(&mut self, text: &str) -> super::dialog::BodySnippet {
-        let marks = self
-            .names
-            .as_mut()
-            .map_or_else(Vec::new, |n| n.marks(&mut self.query, text));
+        let marks = self.names.as_mut().map_or_else(Vec::new, |n| n.marks(text));
         super::dialog::BodySnippet {
             text: text.to_owned(),
             marks,

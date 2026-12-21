@@ -176,7 +176,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         card,
     );
-    let hint = if search.index.limited {
+    let hint = if search.index.limited() {
         t!("workspace-notebook-search-limited")
     } else {
         t!("workspace-notebook-search-keys")

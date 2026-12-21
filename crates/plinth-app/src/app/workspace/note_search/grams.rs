@@ -14,6 +14,15 @@ fn pair(a: u8, b: u8) -> usize {
 
 pub(super) fn signature(text: &str) -> Vec<u8> {
     let mut bytes = vec![0; BYTES];
+    add(&mut bytes, text);
+    // Keep the unmodified signature for literal notebook searches, too.
+    if let std::borrow::Cow::Owned(folded) = plinth_editor::QuickQuery::fold_variants(text) {
+        add(&mut bytes, &folded);
+    }
+    bytes
+}
+
+fn add(bytes: &mut [u8], text: &str) {
     let mut mark = |slot: usize| bytes[slot / 8] |= 1 << (slot % 8);
     for slot in trigrams(text) {
         mark(slot);
@@ -33,7 +42,6 @@ pub(super) fn signature(text: &str) -> Vec<u8> {
             mark(pair(a, raw[i + 1]));
         }
     }
-    bytes
 }
 
 #[derive(Clone, Default)]
@@ -49,6 +57,7 @@ fn trigrams(text: &str) -> impl Iterator<Item = usize> + '_ {
 }
 
 impl Postings {
+    #[cfg(test)]
     pub(super) fn memory_bytes(&self) -> usize {
         self.blocks.capacity() * size_of::<Arc<[u64]>>()
             + self.blocks.len() * (SLOTS * size_of::<u64>() + 2 * size_of::<usize>())

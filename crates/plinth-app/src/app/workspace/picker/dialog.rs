@@ -34,7 +34,7 @@ impl App {
             && !self.picker_lists_headings()
     }
 
-    pub(in crate::app) fn quick_uses_notes(&self) -> bool {
+    pub(crate) fn quick_uses_notes(&self) -> bool {
         let p = &self.overlays.picker;
         let (query, goto) = p.search_query(p.input.text());
         self.product_search_shows_filters()
@@ -112,7 +112,8 @@ impl App {
         if !self.quick_open_recents() && !self.product_search_shows_filters() {
             return None;
         }
-        if picker.folder_dropdown_open
+        if picker.pin_missing()
+            || picker.folder_dropdown_open
             || picker.type_menu.is_some()
             || picker.filter == PickerFilter::Folders
         {

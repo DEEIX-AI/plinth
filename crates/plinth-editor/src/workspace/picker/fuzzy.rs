@@ -19,11 +19,13 @@ pub enum MatchKind {
     Exact,
     /// 标题以查询开头。
     Prefix,
+    /// 独立单词的开头，优先于单词内部的子串。
+    WordPrefix,
     /// 连续子串。
     Contains,
     /// 简拼、全拼或混拼。
     Pinyin,
-    /// 多个词分别命中。
+    /// 多个词分别命中，或查询省略了词间的连接号。
     Words,
     /// 单词首字母或紧凑的英文缩写。
     Fuzzy,
@@ -45,7 +47,13 @@ pub struct MatchRank {
 }
 
 impl MatchRank {
-    fn include(&mut self, part: Self) {
+    /// 同一匹配级别内，候选截断和最终展示都先看访问顺序，再看名称匹配代价。
+    pub fn tie_break(self, recent: usize) -> (usize, u32) {
+        (recent, self.cost)
+    }
+
+    /// 多词或跨字段查询按最弱的匹配类型和累计代价比较。
+    pub fn include(&mut self, part: Self) {
         self.kind = self.kind.max(part.kind);
         self.cost += part.cost;
     }
@@ -54,9 +62,16 @@ impl MatchRank {
 fn fold(c: char) -> char {
     // 保持一对一，保证高亮的字符下标始终指向原文。
     if c.is_ascii() {
-        c.to_ascii_lowercase()
-    } else {
-        c.to_lowercase().next().unwrap_or(c)
+        return c.to_ascii_lowercase();
+    }
+    variant(c.to_lowercase().next().unwrap_or(c))
+}
+
+fn variant(c: char) -> char {
+    match c {
+        'ａ'..='ｚ' => (b'a' + (c as u32 - 'ａ' as u32) as u8) as char,
+        '‘' | '’' => '\'',
+        _ => c,
     }
 }
 
@@ -115,7 +130,12 @@ impl Terms {
 impl Scratch {
     fn prepare(&mut self, text: &str) {
         self.lower.clear();
-        self.lower.extend(text.chars().map(fold));
+        if text.is_ascii() {
+            self.lower.push_str(text);
+            self.lower.make_ascii_lowercase();
+        } else {
+            self.lower.extend(text.chars().map(fold));
+        }
     }
 
     fn finish_marks(&mut self) {
@@ -145,6 +165,18 @@ struct Pattern {
     filter: LetterFilter,
 }
 
+/// A compact necessary condition for matching short labels, including all
+/// supported readings of a character. Collisions only add candidates.
+#[derive(Clone, Copy, Default)]
+pub struct QuickLetters(u64);
+
+impl QuickLetters {
+    /// Collect letters and pinyin spellings when a label changes.
+    pub fn new(text: &str) -> Self {
+        Self(index::letters(text, 0))
+    }
+}
+
 /// 可复用的快速搜索查询。多词按空白拆分，每个词都必须命中。
 pub struct QuickQuery {
     pattern: Arc<Pattern>,
@@ -152,6 +184,32 @@ pub struct QuickQuery {
 }
 
 impl QuickQuery {
+    /// 拉丁词首按前一字符判断，文件名、标题和正文使用相同的边界。
+    pub fn starts_latin_word(before: &str) -> bool {
+        !before
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphabetic)
+    }
+
+    /// 对已经转为小写的正文和查询应用与文件名相同的变体规则。字符数量不变。
+    pub fn fold_variants(lower: &str) -> std::borrow::Cow<'_, str> {
+        // Only the UTF-8 leads of full-width Latin letters and curly quotes.
+        let first = memchr::memchr2_iter(0xef, 0xe2, lower.as_bytes()).find(|&at| {
+            lower[at..]
+                .chars()
+                .next()
+                .is_some_and(|ch| variant(ch) != ch)
+        });
+        let Some(at) = first else {
+            return lower.into();
+        };
+        let mut text = String::with_capacity(lower.len());
+        text.push_str(&lower[..at]);
+        text.extend(lower[at..].chars().map(variant));
+        text.into()
+    }
+
     /// 每次输入构建一次，文件索引、设置和命令共用同一规则。
     pub fn new(query: &str) -> Self {
         let text: String = query
@@ -189,6 +247,19 @@ impl QuickQuery {
             }),
             scratch: Scratch::default(),
         }
+    }
+
+    /// Share a compiled pattern while keeping per-worker scratch and highlights private.
+    pub fn fork(&self) -> Self {
+        Self {
+            pattern: Arc::clone(&self.pattern),
+            scratch: Scratch::default(),
+        }
+    }
+
+    /// False rules out a match. Always verify positives with `score()`.
+    pub fn may_match(&self, letters: QuickLetters) -> bool {
+        self.pattern.filter.allows(letters.0)
     }
 
     /// 对不带路径的名称打分，未命中返回空。

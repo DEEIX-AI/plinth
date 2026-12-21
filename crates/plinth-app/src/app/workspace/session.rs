@@ -603,6 +603,12 @@ impl App {
     /// 先重新读出状态文件，在其上修改再写回（见 [`State::update`]），不会盖掉别的 plinth 进程
     /// 刚写入的内容；内存中的状态随之换成最新的。测试和测量时没有状态文件，只改内存。
     pub(in crate::app) fn update_state(&mut self, change: impl FnOnce(&mut State)) {
+        self.update_preference(change);
+        self.sync_system_recents();
+    }
+
+    // UI-only preferences don't need to stat recent files or rebuild the system menu.
+    pub(in crate::app) fn update_preference(&mut self, change: impl FnOnce(&mut State)) {
         let Some(path) = self.store.state_path.clone() else {
             change(&mut self.state);
             return;
@@ -610,9 +616,8 @@ impl App {
         let (state, result) = State::update(&path, change);
         self.state = state;
         if let Err(e) = result {
-            eprintln!("plinth: 无法记下最近打开的目录：{e}");
+            eprintln!("plinth: 无法保存运行状态：{e}");
         }
-        self.sync_system_recents();
     }
 
     /// 把最近打开的目录和文件交给系统：macOS 的最近文档列表（程序坞菜单）、Windows 的任务栏

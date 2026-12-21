@@ -17,6 +17,7 @@ pub(crate) struct Detail {
 #[derive(Clone, Copy)]
 pub(super) struct ContentMatch {
     pub score: u16,
+    pub infix: bool,
     pub at: usize,
     pub heading: bool,
 }
@@ -44,15 +45,10 @@ pub(super) fn preview(
             heading: Some(label),
             snippet,
             at: matched.map(|m| m.at),
-            jump: !name_hit,
+            jump: !name_hit || matched.is_some_and(|m| !m.heading),
         });
     }
     let use_heading = !heading.is_empty() && (!name_hit || matched.is_some_and(|m| m.heading));
-    let intro = note
-        .original()
-        .lines()
-        .map(str::trim)
-        .find(|s| !s.is_empty() && *s != heading && *s != note.title);
     let mut snippet = if let Some(m) = matched {
         extract_body_snippet(&note.body, note.original(), m.at, words)
     } else {
@@ -64,17 +60,19 @@ pub(super) fn preview(
 
     // An English file name paired with a translated H1 is often the best clue.
     // Avoid repeating either title in the excerpt below it.
-    if snippet.text.is_empty()
-        || snippet.text.trim() == heading
-        || (name_hit && !use_heading && !heading.is_empty() && heading != note.title)
-    {
+    if snippet.text.is_empty() || snippet.text.trim() == heading {
         let hint = if !use_heading && heading != note.title {
             heading
         } else {
             ""
         };
         let mut text = hint.chars().take(90).collect::<String>();
-        if let Some(lead) = intro {
+        if let Some(lead) = note
+            .original()
+            .lines()
+            .map(str::trim)
+            .find(|s| !s.is_empty() && *s != heading && *s != note.title)
+        {
             if !text.is_empty() {
                 text.push_str(" · ");
             }
@@ -93,7 +91,7 @@ pub(super) fn preview(
         heading: use_heading.then(|| marked(heading.chars().take(200).collect(), words)),
         snippet,
         at: matched.map(|m| m.at),
-        jump: !name_hit,
+        jump: !name_hit || matched.is_some_and(|m| !m.heading),
     })
 }
 
@@ -111,7 +109,7 @@ pub(super) fn detail(note: &SearchNote, at: Option<usize>, query: &str) -> Detai
     let first = body
         .split_once('\n')
         .map_or(body.as_str(), |(line, _)| line);
-    let intro = if first.trim() == title.to_lowercase() {
+    let intro = if first.trim() == title || first.trim() == title.to_lowercase() {
         (first.len() + 1).min(body.len())
     } else {
         0
@@ -162,7 +160,7 @@ fn original_text<'a>(body: &'a str, original: &'a str, start: usize, end: usize)
 }
 
 fn marked(text: String, words: &[&str]) -> BodySnippet {
-    let lower = text.to_lowercase();
+    let lower = super::relevance::normalize(&text);
     let mut marks = Vec::new();
     if lower.chars().count() == text.chars().count() {
         for word in words {
@@ -203,6 +201,7 @@ fn extract_body_snippet(body: &str, preview: &str, at: usize, words: &[&str]) ->
         text.push('…');
     }
 
+    let part = plinth_editor::QuickQuery::fold_variants(part);
     let mut marks = Vec::new();
     for word in words {
         for (pos, hit) in part.match_indices(word) {

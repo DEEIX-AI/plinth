@@ -3,7 +3,7 @@
 mod articles;
 mod body;
 mod relevance;
-pub(super) use body::PendingBody;
+pub(super) use body::{PendingBody, WaitingForIndex};
 mod grouped;
 mod names;
 mod rank;
@@ -31,7 +31,7 @@ pub(crate) enum QuickHit {
 }
 
 impl QuickHit {
-    fn file(self) -> Option<usize> {
+    pub(super) fn file(self) -> Option<usize> {
         match self {
             Self::File(index) => Some(index),
             _ => None,
@@ -39,13 +39,16 @@ impl QuickHit {
     }
 }
 
+// Early and final rows share the same immutable excerpt.
+type Passage = (usize, std::sync::Arc<SearchNote>);
+
 // File name highlights use path coordinates. Title and excerpt highlights each
 // use their own displayed text, even when all three matched the same file.
 pub(super) struct QuickRow {
     hit: QuickHit,
     marks: Vec<usize>,
     preview: Option<articles::Preview>,
-    window: Option<Box<SearchNote>>,
+    window: Option<Passage>,
     // Rows are rebuilt on query or index changes. Only visited rows need a longer excerpt.
     detail: std::cell::OnceCell<articles::Detail>,
 }
@@ -92,6 +95,7 @@ impl Picker {
     }
 
     pub(crate) fn quick_snippet(&self, row: usize) -> Option<&dialog::BodySnippet> {
+        self.notebook_cache.quick_index()?;
         Some(&self.quick.get(row)?.preview.as_ref()?.snippet)
     }
 
@@ -102,33 +106,33 @@ impl Picker {
         }
         let note = self
             .notebook_cache
-            .index
-            .as_ref()?
+            .quick_index()?
             .note(&self.index.absolute(i)?)?;
-        Some(row.window.as_deref().unwrap_or(note))
+        Some(row.window.as_ref().map_or(note, |(_, body)| body.as_ref()))
     }
 
     // Recheck a short piece of visible text after loading, not the old line number.
-    pub(super) fn selected_passage(&self) -> Option<String> {
+    pub(super) fn selected_passage(&self) -> Option<plinth_preview::markdown::SearchPassage> {
         let row = self.quick.get(self.selected)?;
         let preview = row.preview.as_ref().filter(|p| p.jump)?;
         let note = self.indexed_note(row)?;
         let at = preview.at?;
-        let line = note.body.get(at..)?.lines().next()?;
-        Some(line.chars().take(56).collect())
+        let start = row.window.as_ref().map_or(0, |(start, _)| *start);
+        plinth_preview::markdown::SearchPassage::new(&note.body, start, at)
     }
 
     pub(crate) fn quick_detail(&self, row: usize) -> Option<&articles::Detail> {
         let row = self.quick.get(row)?;
         let note = self.indexed_note(row)?;
         Some(row.detail.get_or_init(|| {
-            let query = self.search_query(self.input.text()).0.to_lowercase();
+            let query = relevance::normalize(self.search_query(self.input.text()).0);
             let at = row.preview.as_ref().and_then(|preview| preview.at);
             articles::detail(note, at, &query)
         }))
     }
 
     pub(crate) fn quick_heading(&self, row: usize) -> Option<&dialog::BodySnippet> {
+        self.notebook_cache.quick_index()?;
         self.quick.get(row)?.preview.as_ref()?.heading.as_ref()
     }
 }
@@ -234,6 +238,10 @@ impl App {
         }
         picker.hits = (0..rows.len()).collect();
         picker.quick = rows;
+        picker.selected = picker
+            .quick_pin
+            .and_then(|hit| picker.quick_hits().position(|row| row == hit))
+            .unwrap_or(0);
     }
 
     fn quick_recent_files(&self, text: &str) -> Vec<QuickRow> {
@@ -350,6 +358,9 @@ impl App {
 
     pub(super) fn accept_quick_hit(&mut self) {
         let p = &self.overlays.picker;
+        if p.pin_missing() {
+            return;
+        }
         let hit = p.quick_hit(p.selected);
         let goto = self.overlays.picker.goto.take();
         match hit {

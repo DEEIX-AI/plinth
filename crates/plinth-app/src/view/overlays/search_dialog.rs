@@ -47,7 +47,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     draw_sections(app, frame, &parts, &mut next_hits);
     draw_results(app, frame, rect, &parts);
     if let Some(rect) = parts.preview {
-        preview::draw(app, frame, rect);
+        preview::draw(app, frame, rect, rect.x > parts.list.x);
     }
     draw_footer(app, frame, &parts, &mut next_hits);
 
@@ -376,8 +376,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
         return;
     }
     if (app.picker_indexing()
-        || app.overlays.picker.search_field == SearchField::Body
-            && app.overlays.picker.notebook_cache.response.is_some())
+        || app.overlays.picker.notebook_cache.response.is_some() && app.quick_uses_notes())
         && app.overlays.picker.hits.is_empty()
     {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(parts.row_height));
@@ -419,11 +418,6 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             Some(goto) if app.editor.active.is_some() => goto,
             _ if app.overlays.picker.body_search_pending() => {
                 t!("workspace-search-searching").to_owned()
-            }
-            _ if app.overlays.picker.literal_body()
-                && app.overlays.picker.notebook_cache.response.is_some() =>
-            {
-                t!("workspace-search-dialog-indexing").to_owned()
             }
             _ if !app.overlays.picker.input.text().trim().is_empty() => {
                 t!("workspace-picker-no-results").to_owned()
@@ -639,7 +633,7 @@ fn draw_footer(
             .notebook_cache
             .index
             .as_ref()
-            .is_some_and(|idx| idx.limited)
+            .is_some_and(|idx| idx.limited())
         {
             Some(t!("workspace-search-dialog-partial"))
         } else {

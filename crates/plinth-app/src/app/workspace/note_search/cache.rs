@@ -1,13 +1,41 @@
-//! The current snapshot and its shared, byte-weighted LRU draw from one budget.
-//! Keep the keys and signatures needed to find every document even when that
-//! structural minimum alone exceeds the target. Never shed search coverage.
+//! Paths, labels and posting lists are required for coverage. Only previews,
+//! visible introductions and expanded articles count against the cache budget.
 use super::*;
 use hashlink::LinkedHashMap;
 
 const WORD: usize = size_of::<usize>();
+// Keep at least one fifth of the optional budget for expanded articles.
+const SNIPPETS: usize = BODY_BUDGET * 4 / 5;
 
 impl SearchNote {
-    pub(super) fn cost(&self) -> usize {
+    pub(super) fn snippet_bytes(&self) -> usize {
+        self.preview.capacity()
+            + self.body.capacity()
+            + self.original.as_ref().map_or(0, String::capacity)
+    }
+
+    pub(super) fn admit(&mut self, intro: String, preview: String, bytes: usize, used: usize) {
+        let available = SNIPPETS.saturating_sub(used);
+        self.cold = intro.len() != bytes;
+        if intro.capacity() > available {
+            self.cold = true;
+            return;
+        }
+        if self.cold {
+            self.body = intro;
+        } else {
+            self.set_text(intro);
+            if self.snippet_bytes() > available {
+                self.body = self.original.take().unwrap_or_default();
+                self.cold = true;
+            }
+        }
+        if self.snippet_bytes() + preview.capacity() <= available {
+            self.preview = preview;
+        }
+    }
+
+    fn cost(&self) -> usize {
         size_of::<Self>()
             + 2 * WORD // Arc counters
             + self.stamp.capacity()
@@ -17,13 +45,11 @@ impl SearchNote {
             + self.folder.capacity()
             + self.heading.capacity()
             + self.aliases.capacity()
-            + self.preview.capacity()
-            + self.body.capacity()
-            + self.original.as_ref().map_or(0, String::capacity)
+            + self.snippet_bytes()
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Bodies {
     entries: LinkedHashMap<usize, Arc<SearchNote>>,
     used: usize,
@@ -31,9 +57,22 @@ pub(super) struct Bodies {
 }
 
 impl Bodies {
+    // A provisional result must not evict an earlier match or trigger a
+    // second file read. Leave overflow to the complete index.
+    pub(super) fn keep_for_page(&mut self, key: usize, body: Arc<SearchNote>) {
+        self.limit = 2 * 1024 * 1024;
+        if Self::charge(&body) <= self.limit.saturating_sub(self.used) {
+            self.insert(key, body);
+        }
+    }
+
     pub(super) fn charge(note: &SearchNote) -> usize {
         // Key, Arc, list nodes and allowance for hash buckets.
         note.cost() + 8 * WORD
+    }
+
+    pub(super) fn contains(&self, revision: usize) -> bool {
+        self.entries.contains_key(&revision)
     }
 
     pub(super) fn get(&mut self, revision: usize) -> Option<Arc<SearchNote>> {
@@ -66,8 +105,10 @@ impl Bodies {
 }
 
 impl NoteIndex {
-    pub(super) fn memory_bytes(&self) -> usize {
-        self.resident
+    // Diagnostics only. Updating a single file must not walk all the path keys.
+    #[cfg(test)]
+    pub(in crate::app::workspace) fn memory_bytes(&self) -> usize {
+        self.notes.iter().map(|note| note.cost()).sum::<usize>()
             + self.grams.memory_bytes()
             + self.notes.capacity() * size_of::<Arc<SearchNote>>()
             + self.by_path.capacity() * (size_of::<(PathBuf, usize)>() + WORD)
@@ -84,42 +125,28 @@ impl NoteIndex {
             + self.excludes.iter().map(String::capacity).sum::<usize>()
     }
 
-    pub(super) fn balance_cache(&mut self) {
-        let mut total = self.memory_bytes();
-        // Drop optional raw Markdown before giving up visible introductions.
-        // Preserve headroom for frequently accessed full articles.
-        for raw in [true, false] {
-            let target = if raw {
-                BODY_BUDGET * 4 / 5
-            } else {
-                BODY_BUDGET
-            };
-            if total <= target {
-                continue;
-            }
-            for entry in self.notes.iter_mut().rev() {
-                if total <= target {
-                    break;
-                }
-                if (raw && entry.preview.is_empty()) || (!raw && entry.body.is_empty()) {
-                    continue;
-                }
-                let before = entry.cost();
-                let note = Arc::make_mut(entry);
-                if raw {
-                    note.preview = String::new();
-                } else {
-                    note.body = String::new();
-                    note.original = None;
-                    note.cold = true;
-                }
-                let freed = before - note.cost();
-                self.resident -= freed;
-                total -= freed;
+    #[cfg(test)]
+    pub(in crate::app::workspace) fn expanded_bytes(&self) -> usize {
+        self.bodies.lock().unwrap().used
+    }
+
+    // Fork only the bounded LRU bookkeeping. Unchanged articles share their
+    // Arc, while late readers of the previous snapshot cannot repopulate ours.
+    pub(super) fn fork_bodies(&self, changes: &HashSet<PathBuf>) -> Arc<std::sync::Mutex<Bodies>> {
+        let mut next = self.bodies.lock().map(|b| b.clone()).unwrap_or_default();
+        for path in changes {
+            if let Some(note) = self.note(path)
+                && let Some(old) = next.entries.remove(&note.revision)
+            {
+                next.used -= Bodies::charge(&old);
             }
         }
+        Arc::new(std::sync::Mutex::new(next))
+    }
+
+    pub(super) fn balance_cache(&mut self) {
         if let Ok(mut bodies) = self.bodies.lock() {
-            bodies.limit = BODY_BUDGET.saturating_sub(total);
+            bodies.limit = BODY_BUDGET.saturating_sub(self.snippet_bytes);
             bodies.evict();
         }
     }
@@ -130,7 +157,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overhead_and_previews_reduce_the_body_allowance() {
+    fn only_optional_text_reduces_the_lru_allowance() {
         let mut index = NoteIndex::default();
         let entry = Arc::new(SearchNote {
             path: "a.md".into(),
@@ -138,19 +165,20 @@ mod tests {
             body: "x".repeat(1024),
             ..Default::default()
         });
-        index.resident = entry.cost();
-        index.by_path.insert(entry.path.clone(), 0);
+        index.snippet_bytes = entry.snippet_bytes();
+        Arc::make_mut(&mut index.by_path).insert(entry.path.clone(), 0);
         index.grams.set(0, &grams::signature(&entry.body), false);
         index.notes.push(Arc::clone(&entry));
         index.balance_cache();
         let limit = index.bodies.lock().unwrap().limit;
-        assert!(BODY_BUDGET - limit > entry.cost() + grams::BYTES);
-        assert!(entry.cost() >= 1536);
-        index.resident = BODY_BUDGET + entry.cost();
-        index.balance_cache();
-        assert_eq!(index.bodies.lock().unwrap().limit, 0);
-        assert!(index.notes[0].body.is_empty() && index.notes[0].cold);
-        assert_eq!(entry.body.len(), 1024, "the prior snapshot stays intact");
+        assert_eq!(BODY_BUDGET - limit, entry.snippet_bytes());
+        assert!(index.memory_bytes() > entry.cost() + grams::BYTES);
+        let mut incoming = SearchNote::default();
+        incoming.admit("Mixed".into(), "raw".into(), 5, SNIPPETS - 5);
+        assert!(incoming.cold);
+        assert_eq!(incoming.original(), "Mixed");
+        assert_eq!(incoming.snippet_bytes(), 5);
+        assert_eq!(entry.body.len(), 1024);
     }
 
     #[test]

@@ -3,6 +3,30 @@ use crate::app::workspace::relocate::{disk_note, plan_links};
 use plinth_preview::note_links::extract_references;
 use std::fs;
 
+#[test]
+fn text_edits_reuse_links_but_label_and_read_status_changes_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("source.md");
+    let target = root.join("target.md");
+    fs::write(&target, "target").unwrap();
+    fs::write(&source, "[one](target.md)").unwrap();
+    let first = update(root, None, Changes::All);
+    let refresh = |prev: &Arc<Index>, text: &[u8]| {
+        fs::write(&source, text).unwrap();
+        update(root, Some(prev), Changes::Paths([source.clone()].into()))
+    };
+    let edited = refresh(&first, b"new paragraph\n\n[one](target.md)");
+    assert!(Arc::ptr_eq(&first, &edited));
+    let changed = refresh(&edited, b"[two](target.md)");
+    assert_eq!(changed.backlinks(&target).unwrap()[&source][0].label, "two");
+    let empty = refresh(&changed, b"text only");
+    assert!(empty.backlinks(&target).is_none());
+    let failed = refresh(&empty, b"\0\0\0\0");
+    assert!(!failed.report.complete());
+    assert!(refresh(&failed, b"fixed").report.complete());
+}
+
 fn sample_folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("minc-{}-{name}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
@@ -10,7 +34,7 @@ fn sample_folder(name: &str) -> PathBuf {
 }
 
 // 命令行在移动前规划，桌面在移动后规划。两边的结果都要能被真实笔记索引重新解析。
-fn move_and_reindex(root: &Path, from: &Path, to: &Path) -> Index {
+fn move_and_reindex(root: &Path, from: &Path, to: &Path) -> Arc<Index> {
     let directory = from.is_dir();
     let plan = || {
         let (edits, report) = plan_links(root, from, to, directory, |_| true, disk_note);
@@ -344,4 +368,27 @@ fn wiki_path_rebinds_when_an_equally_near_duplicate_appears_and_disappears() {
     assert!(third.backlinks(&duplicate).is_none());
     assert_eq!(third.backlinks(&original).unwrap()[&source].len(), 1);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn attachment_changes_skip_relinking_but_directory_replacements_are_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let image = root.join("cover.png");
+    fs::write(root.join("article.md"), "[[nested]]").unwrap();
+    fs::write(&image, "png").unwrap();
+    let first = update(root, None, Changes::All);
+    let refresh = |old| update(root, Some(old), Changes::Paths([image.clone()].into()));
+    assert!(Arc::ptr_eq(&first, &refresh(&first)));
+    fs::remove_file(&image).unwrap();
+    assert!(Arc::ptr_eq(&first, &refresh(&first)));
+    fs::create_dir(&image).unwrap();
+    let note = image.join("nested.md");
+    fs::write(&note, "hello").unwrap();
+    let second = refresh(&first);
+    assert!(second.backlinks(&note).is_some());
+    fs::remove_dir_all(&image).unwrap();
+    let third = refresh(&second);
+    assert!(!third.has_note(&note));
+    assert!(third.backlinks(&note).is_none());
 }
