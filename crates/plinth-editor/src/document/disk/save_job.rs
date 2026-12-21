@@ -68,6 +68,7 @@ pub struct HandedSave {
     origin: SaveOrigin,
     target: PathBuf,
     expected: FileRevision,
+    recovery: Option<SavedCopy>,
     base: Rope,
 }
 
@@ -92,6 +93,7 @@ impl HandedSave {
                 fresh: None,
                 base: Some(self.base),
                 disk_revision: actual,
+                recovery: self.recovery,
                 metadata,
             })
         });
@@ -109,6 +111,7 @@ struct Written {
     fresh: Option<LargeText>,
     base: Option<Rope>,
     disk_revision: FileRevision,
+    recovery: Option<SavedCopy>,
     metadata: Metadata,
 }
 
@@ -120,7 +123,8 @@ impl SaveJob {
         let result = match &self.text {
             Snapshot::Large(large) => {
                 write_large(&self.target, large, self.encoding, self.destination).map(
-                    |(written, revision)| Written {
+                    |(written, revision, recovery)| Written {
+                        recovery,
                         base: None,
                         disk_revision: revision,
                         fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
@@ -138,7 +142,8 @@ impl SaveJob {
             #[cfg(not(target_arch = "wasm32"))]
             Snapshot::Remote(rope) => {
                 write_rope(&self.target, rope, self.encoding, self.destination).map(
-                    |(meta, revision)| Written {
+                    |(meta, revision, recovery)| Written {
+                        recovery,
                         fresh: None,
                         base: Some(rope.clone()),
                         disk_revision: revision,
@@ -179,7 +184,11 @@ impl Document {
     /// 与 [`Document::save`] 能发现的错误相同：没有路径、只读、原文件在打开后被其他程序修改。
     /// 复制文件句柄失败时同样返回错误。写入时的错误在 [`Document::finish_save`] 里返回。
     pub fn begin_save(&mut self) -> io::Result<Option<SaveJob>> {
-        self.prepare_save(SaveTarget::Original)
+        let result = self.prepare_save(SaveTarget::Original);
+        if result.is_err() {
+            self.cancel_overwrite();
+        }
+        result
     }
 
     pub(super) fn prepare_save(&mut self, intent: SaveTarget) -> io::Result<Option<SaveJob>> {
@@ -204,6 +213,7 @@ impl Document {
             Content::Large(large) => Snapshot::Large(Box::new(large.try_clone()?)),
         };
         let path = path.clone();
+        let intent = self.consume_overwrite(intent);
         let target = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let destination = self
             .save_guard(&target, intent)
@@ -224,6 +234,7 @@ impl Document {
     /// 与 [`Document::save`] 相同：没有路径、只读、内容无法按当前的编码写出，或写 `copy` 失败。
     /// 大文件不交给其他进程：片段引用原文件的字节范围，那个进程原地写入后就对不上了。
     pub fn begin_handed_save(&mut self, copy: &Path) -> io::Result<HandedSave> {
+        let intent = self.consume_overwrite(SaveTarget::Original);
         if self.is_large() {
             return Err(io::Error::other(t!("editor-large-handed-save")));
         }
@@ -242,17 +253,19 @@ impl Document {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let base = self.text.rope().ok_or_else(version::changed)?.clone();
-        let destination = self.save_guard(&target, SaveTarget::Original)?;
+        let destination = self.save_guard(&target, intent)?;
         destination
             .check(&target)
             .inspect_err(|_| self.check_failed_save(&target))?;
-        let (_, expected) = self.write_content(&copy, SaveTarget::Other)?;
+        let recovery = destination.protect(&target)?;
+        let (_, expected, _) = self.write_content(&copy, SaveTarget::Other)?;
         destination
-            .check(&target)
+            .before_publish(&target, recovery.as_ref())
             .inspect_err(|_| self.check_failed_save(&target))?;
         Ok(HandedSave {
             target,
             expected,
+            recovery,
             base,
             origin: SaveOrigin::capture(self, path),
         })
@@ -277,6 +290,13 @@ impl Document {
             self.conflict = true;
         }
         let written = saved.result?;
+        if written.recovery.is_some()
+            && self.revision == saved.origin.revision
+            && self.reverted_disk_edit()
+        {
+            self.disk_edit = None;
+        }
+        self.last_recovery = written.recovery;
         if self.revision == saved.origin.revision {
             // 期间没改过：和 `save` 一样封口，之后的键入另起一个撤销单元。
             self.history.mark_saved();

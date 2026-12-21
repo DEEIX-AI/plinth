@@ -22,6 +22,7 @@ pub use version::{FileRevision, SaveConfirmation};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SaveTarget {
     Original,
+    Overwrite(DiskVersion),
     Recreate,
     Other,
 }
@@ -303,6 +304,7 @@ impl Document {
     }
 
     fn save_current(&mut self, intent: SaveTarget) -> io::Result<()> {
+        let intent = self.consume_overwrite(intent);
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -316,12 +318,17 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let result = self.write_content(&target, intent);
+        self.save_to(&target, intent)
+    }
+
+    fn save_to(&mut self, target: &Path, intent: SaveTarget) -> io::Result<()> {
+        let result = self.write_content(target, intent);
         if intent != SaveTarget::Other && result.is_err() {
-            self.check_failed_save(&target);
+            self.check_failed_save(target);
         }
-        let (written, revision) = result?;
-        if intent == SaveTarget::Other {
+        let (written, revision, recovery) = result?;
+        self.last_recovery = recovery;
+        if matches!(intent, SaveTarget::Other | SaveTarget::Overwrite(_)) {
             self.disk_edit = None;
         }
         self.mark_current_saved(written, revision);
@@ -345,7 +352,7 @@ impl Document {
         &self,
         target: &Path,
         intent: SaveTarget,
-    ) -> io::Result<(Metadata, FileRevision)> {
+    ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
         let destination = self.save_guard(target, intent)?;
         self.write_to(target, destination)
     }
@@ -354,7 +361,7 @@ impl Document {
         &self,
         target: &Path,
         destination: SaveDestination,
-    ) -> io::Result<(Metadata, FileRevision)> {
+    ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
         match &self.text {
             Content::Rope(rope) => write_rope(target, rope, self.encoding, destination),
             Content::Large(large) => {
@@ -377,33 +384,22 @@ impl Document {
     ///
     /// 与 [`Document::save`] 相同。
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
-        let before = (
-            self.path.clone(),
-            self.highlighter.clone(),
-            self.editorconfig.clone(),
-        );
-        let mode = self.preview_mode();
-        let same_file = self.path.as_ref().is_some_and(|original| {
-            *original == path || crate::canonical_path(original) == crate::canonical_path(&path)
-        });
-        self.set_path(path);
-        let result = self.save_current(if same_file {
-            SaveTarget::Original
+        // 选址或身份检查本身也可能失败，先消耗这次确认。
+        let original = self.consume_overwrite(SaveTarget::Original);
+        if let Some(reason) = self.unwritable_reason() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
+        }
+        // 只有成功写入后才切换关联。核对目标期间仍然需要原路径来识别硬链接。
+        let target = crate::canonical_path(&path);
+        let intent = if self.shares_file(&target)? {
+            original
         } else {
             SaveTarget::Other
-        });
-        if result.is_ok() {
-            self.disk_deleted = false;
-            self.show_markdown_after_path_change();
-        } else {
-            (self.path, self.highlighter, self.editorconfig) = before;
-            if self.preview_mode() != mode {
-                self.set_preview_mode(mode);
-            }
-            self.revision += 1;
-            self.columns = None;
-        }
-        result
+        };
+        self.save_to(&target, intent)?;
+        self.set_path(path);
+        self.show_markdown_after_path_change();
+        Ok(())
     }
 
     /// 是否能不询问用户直接保存（自动保存）：磁盘文件自上次读写后没有被其他程序修改或删除，
@@ -448,6 +444,12 @@ impl Document {
 
     /// 更新「文件已从磁盘删除」状态标记（由保存或同步状态更新）。
     pub fn set_disk_deleted(&mut self, deleted: bool) {
+        if deleted && self.overwrite_approved() {
+            // 已授权的原件不存在了。重建必须走独立的确认路径。
+            self.cancel_overwrite();
+            self.conflict = false;
+            self.reviewed = None;
+        }
         self.disk_deleted = deleted;
     }
 
@@ -474,7 +476,7 @@ impl Document {
 
     /// 本地与磁盘存在待确认的差异，包括撤销了已接受的外部修改。
     pub fn in_conflict(&self) -> bool {
-        self.conflict || self.reverted_disk_edit()
+        (self.conflict || self.reverted_disk_edit()) && !self.overwrite_approved()
     }
 
     fn reverted_disk_edit(&self) -> bool {
@@ -501,6 +503,20 @@ impl Document {
     ///
     /// 没有待处理的冲突时，磁盘上已没有该文件、没有路径时返回 `false`。
     pub fn check_overwrite(&mut self) -> bool {
+        if self.overwrite_approved() {
+            if self.deleted_on_disk() {
+                self.set_disk_deleted(true);
+                return false;
+            }
+            if self
+                .path
+                .as_deref()
+                .is_some_and(|path| self.matches_saved_bytes(path))
+            {
+                return false;
+            }
+            self.cancel_overwrite();
+        }
         if self.begin_conflict_review() {
             return true;
         }
@@ -571,18 +587,42 @@ impl Document {
         &mut self,
         taken: DiskTaken,
     ) -> Result<Option<bool>, OpenError> {
+        self.finish_take_disk_version_with_copy(taken, None)
+    }
+
+    /// 「保留两份」已写出用户可见的本地稿。仅当它仍对应当前稿件时才可复用。
+    ///
+    /// # Errors
+    /// 读取失败、旧副本不再有效或无法保护不可撤销的本地稿时保留当前文档。
+    pub fn finish_take_disk_version_with_copy(
+        &mut self,
+        taken: DiskTaken,
+        kept: Option<&SavedCopy>,
+    ) -> Result<Option<bool>, OpenError> {
         if self.revision != taken.revision || self.path.as_deref() != Some(taken.path.as_path()) {
             return Ok(None);
         }
         let loaded = taken.loaded?;
-        if self.in_conflict() {
-            let read = DiskVersion::new(&loaded.metadata, loaded.disk_revision);
-            if self.reviewed.is_some_and(|reviewed| reviewed != read) {
-                return Err(version::changed().into());
-            }
+        let read = DiskVersion::new(&loaded.metadata, loaded.disk_revision);
+        let conflicts = self.conflict || self.reverted_disk_edit();
+        if conflicts && self.reviewed.is_some_and(|reviewed| reviewed != read) {
+            return Err(version::changed().into());
+        }
+        let changes = taken.changes.filter(|_| self.text_editable());
+        let needs_copy = changes.is_none() && self.is_dirty();
+        let recovery = if let Some(copy) = kept {
+            copy.verify_draft(self)?;
+            None
+        } else if needs_copy {
+            Some(self.protect_draft(&taken.path)?)
+        } else {
+            None
+        };
+        if conflicts || needs_copy {
             read.verify(&taken.path, loaded.metadata.len)?;
         }
-        let Some(changes) = taken.changes.filter(|_| self.text_editable()) else {
+        self.last_recovery = recovery;
+        let Some(changes) = changes else {
             self.replace_content(loaded);
             return Ok(Some(false));
         };
@@ -738,7 +778,7 @@ impl Document {
 
         let Some(metadata) = metadata else {
             if (self.disk_mtime.is_some() || self.disk_version.is_some()) && !self.disk_deleted {
-                self.disk_deleted = true;
+                self.set_disk_deleted(true);
                 return DiskSync::Done(DiskChange::Deleted);
             }
             return DiskSync::Done(DiskChange::Unchanged);
@@ -1445,6 +1485,7 @@ fn loaded_large(
 #[derive(Clone, Copy)]
 struct SaveDestination {
     create_new: bool,
+    preserve: bool,
     metadata: Option<Metadata>,
     revision: Option<FileRevision>,
 }
@@ -1475,7 +1516,7 @@ fn write_large(
     large: &LargeText,
     encoding: Encoding,
     destination: SaveDestination,
-) -> io::Result<(Metadata, FileRevision)> {
+) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
     use sha2::{Digest, Sha256};
 
     // 保存回执只接受实际输出的字节，不重新读取可能已被再次替换的路径作为基线。
@@ -1494,7 +1535,8 @@ fn write_large(
         }
     }
     let mut hash = Sha256::new();
-    let validate = |path: &Path| destination.check(path);
+    let recovery = destination.protect(target)?;
+    let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
         create_new: destination.create_new,
         bom: encoding == Encoding::Utf8Bom,
@@ -1515,7 +1557,7 @@ fn write_large(
         }
         large.write_to(&mut out)
     })?;
-    Ok((written, FileRevision::from_digest(hash)))
+    Ok((written, FileRevision::from_digest(hash), recovery))
 }
 
 /// 把 `rope` 按编码 `encoding` 写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
@@ -1527,8 +1569,9 @@ fn write_rope(
     rope: &Rope,
     encoding: Encoding,
     destination: SaveDestination,
-) -> io::Result<(Metadata, FileRevision)> {
-    let validate = |path: &Path| destination.check(path);
+) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
+    let recovery = destination.protect(target)?;
+    let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
         create_new: destination.create_new,
         bom: encoding == Encoding::Utf8Bom,
@@ -1541,9 +1584,9 @@ fn write_rope(
             rope.chunks()
                 .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
         })?;
-        return Ok((written, FileRevision::utf8(rope, options.bom)));
+        return Ok((written, FileRevision::utf8(rope, options.bom), recovery));
     }
     let bytes = encoding.encode_for_save(&rope.to_string())?;
     let written = write_atomic(target, &options, |out| out.write_all(&bytes))?;
-    Ok((written, FileRevision::of(&bytes)))
+    Ok((written, FileRevision::of(&bytes), recovery))
 }

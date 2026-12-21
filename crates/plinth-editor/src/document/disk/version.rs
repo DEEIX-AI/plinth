@@ -152,6 +152,7 @@ pub struct SaveConfirmation {
     pub id: DocumentId,
     path: Option<PathBuf>,
     revision: u64,
+    encoding: Encoding,
     reviewed: Option<DiskVersion>,
 }
 
@@ -184,12 +185,54 @@ impl DiskSnapshot {
 }
 
 impl Document {
+    /// 同名、符号链接和硬链接都可能指向当前文档。远端实例号仅在同一主机内比较。
+    ///
+    /// # Errors
+    /// 无法确定现有文件身份时返回错误，不能退回按不同文件处理。
+    pub fn shares_file(&self, target: &Path) -> io::Result<bool> {
+        let Some(source) = self.path.as_deref() else {
+            return Ok(false);
+        };
+        if source == target || crate::canonical_path(source) == crate::canonical_path(target) {
+            return Ok(true);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match (
+            plinth_backend::locate(source),
+            plinth_backend::locate(target),
+        ) {
+            (Some(a), Some(b)) if a.target == b.target => {
+                let identity = |path: &Path| match plinth_backend::fs::metadata(path) {
+                    Ok(info) => Ok(info.unix.map(|m| (m.dev, m.ino))),
+                    Err(e) if plinth_backend::fs::is_absent(&e) => Ok(None),
+                    Err(e) => Err(e),
+                };
+                let Some(id) = identity(target)? else {
+                    return Ok(false);
+                };
+                return Ok(identity(source)? == Some(id));
+            }
+            (None, None) => {}
+            _ => return Ok(false),
+        }
+        let identity = |path: &Path| match plinth_config::files::instance_id(path) {
+            Err(e) if plinth_backend::fs::is_absent(&e) => Ok(None),
+            other => other,
+        };
+        // 目标尚不存在时，原路径失效也不能妨碍把内存中的稿件救到新文件。
+        let Some(id) = identity(target)? else {
+            return Ok(false);
+        };
+        Ok(identity(source)? == Some(id))
+    }
+
     /// 在显示覆盖或重建提示时记录，收到应答后重新取值比较。
     pub fn save_confirmation(&self) -> SaveConfirmation {
         SaveConfirmation {
             id: self.id,
             path: self.path.clone(),
             revision: self.revision,
+            encoding: self.encoding,
             reviewed: self.reviewed,
         }
     }
@@ -199,6 +242,7 @@ impl Document {
     pub(super) fn finish_disk_sync(&mut self, mtime: Option<Stamp>, len: u64) {
         self.disk_mtime = mtime;
         self.disk_len = len;
+        self.cancel_overwrite();
         self.reviewed = None;
         self.conflict = false;
         self.disk_deleted = false;
@@ -251,6 +295,7 @@ impl Document {
     pub fn compare_disk_text(&mut self) -> Result<String, OpenError> {
         let disk = self.disk_snapshot()?;
         self.reviewed = Some(disk.version);
+        (self.disk_mtime, self.disk_len) = (disk.metadata.modified, disk.metadata.len);
         Ok(disk.text)
     }
 
@@ -286,48 +331,47 @@ impl Document {
         self.in_conflict()
     }
 
-    /// 解决冲突：保留未保存的修改，下次保存时覆盖磁盘上的内容（之后自动保存也仍然进行）。
-    /// 返回是否成功。若用户决定期间文件又变了，保留冲突，等用户重新确认。
+    /// 只授予同一文档、路径、修订、编码和外部版本一次写入机会。磁盘基线等落盘后再更新。
     pub fn keep_mine(&mut self) -> bool {
         if !self.begin_conflict_review() {
             return false;
         }
-        if self.is_large() {
-            let Some(path) = self.path.as_deref() else {
-                return false;
-            };
-            let Ok(metadata) = plinth_backend::fs::metadata(path) else {
-                return false;
-            };
-            let Some(reviewed) = self.reviewed else {
-                return false;
-            };
-            if self.disk_differs(&metadata)
-                || !reviewed.same_file(&metadata)
-                || reviewed.revision.verify_at(path, metadata).is_err()
-            {
-                self.reviewed = None;
-                return false;
-            }
-            self.disk_version = Some(reviewed);
-            (self.reviewed, self.conflict) = (None, false);
-        } else {
-            let Ok(disk) = self.disk_snapshot() else {
-                return false;
-            };
-            if self.reviewed != Some(disk.version) {
-                // Repeated clicks on an old prompt do not count as reviewing new bytes.
-                self.reviewed = None;
-                self.conflict = true;
-                return false;
-            }
-            self.accept_disk_base(disk);
-        }
-        if self.reverted_disk_edit() {
-            self.disk_edit = None;
+        let (Some(path), Some(reviewed)) = (self.path.as_deref(), self.reviewed) else {
+            return false;
+        };
+        if reviewed.verify(path, self.disk_len).is_err() {
+            self.reviewed = None;
+            self.conflict = true;
+            return false;
         }
         self.revision += 1;
+        self.approved_overwrite = Some(Box::new(self.save_confirmation()));
         true
+    }
+
+    /// 内容或目标变化后，即使回到原来的文字，也必须重新决定。
+    pub fn overwrite_approved(&self) -> bool {
+        self.approved_overwrite.as_deref().is_some_and(|approval| {
+            approval.id == self.id
+                && approval.revision == self.revision
+                && approval.path == self.path
+                && approval.encoding == self.encoding
+                && approval.reviewed == self.reviewed
+        })
+    }
+
+    /// 工作区锁等外层准备失败时同样消耗本次授权，保留原冲突。
+    pub fn cancel_overwrite(&mut self) {
+        self.approved_overwrite = None;
+    }
+
+    pub(super) fn consume_overwrite(&mut self, intent: SaveTarget) -> SaveTarget {
+        let approved = intent == SaveTarget::Original && self.overwrite_approved();
+        self.cancel_overwrite();
+        if approved && let Some(version) = self.reviewed {
+            return SaveTarget::Overwrite(version);
+        }
+        intent
     }
 
     /// Pin the version the first conflict prompt refers to. Watch notifications must
@@ -345,6 +389,11 @@ impl Document {
     }
 
     pub(super) fn matches_saved_bytes(&self, path: &Path) -> bool {
+        if self.overwrite_approved() {
+            return self
+                .reviewed
+                .is_some_and(|v| v.verify(path, self.disk_len).is_ok());
+        }
         matches!(self.saved_bytes_differ(path), Ok(false))
     }
 
@@ -376,11 +425,19 @@ impl Document {
         path: &Path,
         intent: SaveTarget,
     ) -> io::Result<SaveDestination> {
-        if intent != SaveTarget::Other && self.in_conflict() {
+        if matches!(intent, SaveTarget::Original | SaveTarget::Recreate) && self.in_conflict() {
             return Err(changed());
         }
         let metadata = SaveDestination::metadata(path)?;
+        if intent == SaveTarget::Other && self.shares_file(path)? {
+            return Err(changed());
+        }
         let revision = match (intent, metadata) {
+            (SaveTarget::Overwrite(version), Some(info))
+                if version.same_file(&info) && info.len == self.disk_len =>
+            {
+                Some(version.revision)
+            }
             (SaveTarget::Original, Some(found)) if !self.disk_differs(&found) => {
                 Some(self.disk_version.ok_or_else(changed)?.revision)
             }
@@ -399,6 +456,7 @@ impl Document {
         };
         Ok(SaveDestination {
             create_new: false,
+            preserve: matches!(intent, SaveTarget::Overwrite(_)),
             metadata,
             revision,
         })

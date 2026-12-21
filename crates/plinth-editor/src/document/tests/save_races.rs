@@ -234,3 +234,134 @@ fn convergence_delayed_receipt_cannot_rewind_an_already_saved_document() {
     assert!(doc.finish_save(late).is_err());
     assert!(!doc.is_dirty() && doc.can_save_quietly());
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn review_batch_save_as_hard_link_cannot_bypass_an_open_conflict() {
+    let (mut doc, path) = edited("save-as-same-inode", 32);
+    let alias = path.with_extension("alias");
+    fs::hard_link(&path, &alias).unwrap();
+    fs::write(&path, "external").unwrap();
+    assert!(doc.check_overwrite());
+    let result = doc.save_as(alias.clone());
+    assert_blocked(&doc, &path, b"external", result);
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(fs::read(alias).unwrap(), b"external");
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn review_batch_export_and_handoff_cannot_stage_over_their_source() {
+    for handed in [false, true] {
+        let (mut doc, path) = edited(
+            if handed {
+                "handed-alias"
+            } else {
+                "export-alias"
+            },
+            32,
+        );
+        let alias = path.with_extension("alias");
+        fs::hard_link(&path, &alias).unwrap();
+        let before = fs::read(&path).unwrap();
+        let result = if handed {
+            doc.begin_handed_save(&alias).map(drop)
+        } else {
+            doc.write_copy(&alias)
+        };
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(result.is_err() && doc.is_dirty());
+    }
+}
+
+#[test]
+fn review_batch_confirmation_does_not_advance_the_saved_baseline() {
+    let (mut doc, path) = edited("pending-base", 32);
+    let base = doc.disk_version;
+    fs::write(&path, "external").unwrap();
+    assert!(doc.check_overwrite() && doc.keep_mine());
+    assert_eq!(doc.disk_version, base);
+    assert!(doc.is_dirty());
+    assert_eq!(fs::read(path).unwrap(), b"external");
+}
+
+#[test]
+fn review_batch_another_edit_expires_the_authorized_overwrite() {
+    let (mut doc, path) = edited("expired-edit", 32);
+    fs::write(&path, "external").unwrap();
+    assert!(doc.check_overwrite() && doc.keep_mine());
+    doc.execute(Command::Insert("new ".into()), 10, 4);
+    let result = doc.save();
+    assert_blocked(&doc, &path, b"external", result);
+}
+
+#[test]
+fn review_batch_failed_overwrite_cannot_retry_without_another_decision() {
+    let (mut doc, path) = edited("expired-attempt", 32);
+    fs::write(&path, "external").unwrap();
+    assert!(doc.check_overwrite() && doc.keep_mine());
+    let original = path.metadata().unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    let first = doc.save();
+    fs::set_permissions(&path, original).unwrap();
+    assert!(first.is_err());
+    let retry = doc.save();
+    assert_blocked(&doc, &path, b"external", retry);
+    assert!(doc.keep_mine());
+    doc.save().unwrap();
+    assert!(!doc.in_conflict() && !doc.is_dirty());
+}
+
+#[test]
+fn review_batch_background_receipt_preserves_the_reviewed_original_and_later_edit() {
+    let (mut doc, path) = edited("overwrite-background", SIZE);
+    let replacement = path.with_extension("replacement");
+    let external = b"\xef\xbb\xbfother\r\n";
+    fs::write(&replacement, external).unwrap();
+    fs::rename(replacement, &path).unwrap();
+    assert!(doc.check_overwrite() && doc.keep_mine());
+    let job = doc.begin_save().unwrap().unwrap();
+    doc.execute(Command::Insert("later ".into()), 10, 4);
+    doc.finish_save(job.run()).unwrap();
+    let saved = doc.take_recovery_copy().unwrap();
+    saved.verify().unwrap();
+    assert_eq!(fs::read(saved.path()).unwrap(), external);
+    assert!(fs::read(&path).unwrap().starts_with(b"mine one"));
+    assert_eq!(doc.text_range(0, 11).unwrap(), "mine later ");
+    assert!(doc.is_dirty() && !doc.in_conflict());
+}
+
+#[cfg(unix)]
+#[test]
+fn review_batch_save_as_new_file_can_rescue_a_draft_with_an_unreachable_source() {
+    let (mut doc, path) = edited("rescue-new-file", 32);
+    let moved = path.with_extension("moved");
+    let target = path.with_extension("new");
+    // 原路径现在无法解析。全新目标不存在与它同一文件的可能。
+    fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&path, &path).unwrap();
+    doc.save_as(target.clone()).unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&target));
+    assert!(!doc.is_dirty());
+    assert_eq!(fs::read(moved).unwrap(), b"one two\n".repeat(4));
+    assert_eq!(
+        fs::read_to_string(target).unwrap(),
+        format!("mine {}", "one two\n".repeat(4))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn review_batch_save_as_identity_error_expires_the_overwrite() {
+    let (mut doc, path) = edited("failed-target-identity", 32);
+    fs::write(&path, "external").unwrap();
+    assert!(doc.check_overwrite() && doc.keep_mine());
+    let target = path.with_extension("unresolvable");
+    std::os::unix::fs::symlink(&target, &target).unwrap();
+    assert!(doc.save_as(target).is_err());
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    let result = doc.save();
+    assert_blocked(&doc, &path, b"external", result);
+}

@@ -278,7 +278,7 @@ impl Backups {
         if let Some(base) = doc.disk_version {
             fields.push(("baseSha256".to_owned(), Json::String(base.revision.hex())));
         }
-        if doc.in_conflict() {
+        if doc.in_conflict() || doc.overwrite_approved() {
             fields.push(("conflict".to_owned(), Json::Bool(true)));
         }
         if let Some(key) = doc.encoding.key() {

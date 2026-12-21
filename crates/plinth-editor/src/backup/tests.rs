@@ -300,11 +300,16 @@ fn unresolved_conflicts_survive_a_restart() {
     assert!(next.documents[a].in_conflict());
     assert!(!next.documents[a].can_save_quietly());
 
-    // 选择保留以后再备份：不再记为冲突。
-    next.documents[a].keep_mine();
+    // 未兑现的覆盖授权不能跨重启生效。
+    assert!(next.documents[a].keep_mine());
     let snapshot = backups.snapshot(&next.documents[a], "", 0).unwrap();
     snapshot.write().unwrap();
-    assert!(!backups.read_all()[0].conflict);
+    let read = backups.read_all();
+    assert!(read[0].conflict);
+    let mut restarted = Editor::default();
+    let (i, conflict) = restarted.restore_backup(&read[0]).unwrap();
+    assert!(conflict && restarted.documents[i].in_conflict());
+    assert!(!restarted.documents[i].can_save_quietly());
 
     let _ = fs::remove_dir_all(&dir);
 }

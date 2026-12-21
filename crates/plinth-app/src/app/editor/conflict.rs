@@ -2,7 +2,7 @@
 //!
 //! 文件不加锁，两边都可以继续编辑；没有未保存修改的文档直接重新读取。两边都改了时不能自动覆盖
 //! 任何一边：当前文档冲突时，编辑区右上角一直显示冲突卡片，等待用户选择「比较」「使用磁盘版本」
-//! （算一次修改，`⌘Z` 可撤回）或「保留当前修改」；自动保存跳过冲突的文档，`⌘S` 保存时先确认。
+//! （可撤销，或先留存草稿）或「保留当前修改」；自动保存跳过冲突的文档，`⌘S` 保存时先确认。
 
 use crate::app::workspace::watch::DiskBack;
 use plinth_editor::diff_view::{DiffSide, DiffView};
@@ -344,7 +344,7 @@ impl App {
         }
     }
 
-    /// 把文档 `id` 换成磁盘上的内容，放弃未保存的修改（`⌘Z` 可以撤回）。
+    /// 把文档 `id` 换成磁盘上的内容，不能撤销时先保护当前稿。
     ///
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由
     /// [`App::finish_take_disk_version`] 换上。
@@ -386,7 +386,7 @@ impl App {
             return;
         };
         let name = doc.name().into_owned();
-        match doc.finish_take_disk_version(read) {
+        match doc.finish_take_disk_version_with_copy(read, kept_copy.as_ref()) {
             Ok(None) => {
                 if let Some(copy) = kept_copy {
                     self.show_pending_copy(copy);
@@ -399,6 +399,15 @@ impl App {
                         t!(
                             "editor-disk-conflict-kept-both",
                             name = copy.path().display().to_string()
+                        ),
+                        NoticeAction::OpenCopy(copy),
+                    );
+                } else if let Some(copy) = doc.take_recovery_copy() {
+                    self.notify_with(
+                        NoticeKind::Done,
+                        t!(
+                            "editor-disk-recovered-draft",
+                            path = copy.path().display().to_string()
                         ),
                         NoticeAction::OpenCopy(copy),
                     );

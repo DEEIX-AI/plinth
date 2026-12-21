@@ -284,3 +284,140 @@ fn keep_both_rechecks_copy_before_discarding_the_local_draft() {
     assert_eq!(fs::read(&copy).unwrap(), b"substitute");
     assert_eq!(fs::read(&note).unwrap(), b"disk");
 }
+
+#[test]
+fn review_batch_overwrite_keeps_the_actual_external_bytes() {
+    let (mut app, note) = open_note("review-overwrite");
+    app.run(Command::Insert("mine ".into()));
+    let external = b"\xef\xbb\xbfoutside\xff\r\n";
+    fs::write(&note, external).unwrap();
+    signal(&mut app, &note);
+    assert!(app.active_conflict().is_some());
+    let id = app.editor.active().unwrap().id;
+    app.answer_overwrite(id, crate::app::OverwriteChoice::Overwrite);
+    app.wait_for_saves();
+    assert_eq!(fs::read(&note).unwrap(), b"mine base");
+    assert!(app.notice.action.is_some(), "missing recovery action");
+    app.run_notice_action();
+    let copy = app.editor.active().unwrap().path.as_ref().unwrap();
+    assert_ne!(copy, &note);
+    assert_eq!(fs::read(copy).unwrap(), external);
+}
+
+#[test]
+fn review_batch_take_lossy_disk_provides_a_recoverable_draft() {
+    let (mut app, note) = open_note("review-take-disk");
+    app.run(Command::Insert("mine ".into()));
+    let external = b"\xef\xbb\xbfoutside\xff\r\n";
+    fs::write(&note, external).unwrap();
+    signal(&mut app, &note);
+    assert!(app.active_conflict().is_some());
+    app.resolve_conflict(ConflictAction::TakeDisk);
+    assert!(app.editor.active().unwrap().readonly);
+    assert_eq!(fs::read(&note).unwrap(), external);
+    assert!(app.notice.action.is_some(), "no undo and no draft");
+    app.run_notice_action();
+    let copy = app.editor.active().unwrap().path.as_ref().unwrap();
+    assert_ne!(copy, &note);
+    assert_eq!(fs::read(copy).unwrap(), b"mine base");
+}
+
+#[test]
+fn review_batch_workspace_lock_failure_expires_the_confirmation() {
+    let (mut app, note) = open_note("review-lock");
+    conflict(&mut app, &note);
+    let id = app.editor.active().unwrap().id;
+    let held = plinth_config::WorkspaceLayout::new(app.workspace_folder_of(&note).unwrap())
+        .try_write_lock()
+        .unwrap();
+    app.answer_overwrite(id, crate::app::OverwriteChoice::Overwrite);
+    drop(held);
+    app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
+    app.auto_save(&[id]);
+    assert_eq!(fs::read(&note).unwrap(), b"disk");
+    assert!(app.active_conflict().is_some());
+    assert_eq!(text(&app), "mine base");
+}
+
+fn block_file_recovery() {
+    // App 测试的状态目录按测试线程隔离。
+    let state = plinth_config::files::state_dir().unwrap();
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("file-recovery"), b"blocked").unwrap();
+}
+
+#[test]
+fn review_batch_unavailable_recovery_stops_overwrite() {
+    let (mut app, note) = open_note("review-no-overwrite-copy");
+    conflict(&mut app, &note);
+    block_file_recovery();
+    let id = app.editor.active().unwrap().id;
+    app.answer_overwrite(id, crate::app::OverwriteChoice::Overwrite);
+    app.wait_for_saves();
+    assert_eq!(fs::read(note).unwrap(), b"disk");
+    assert_eq!(text(&app), "mine base");
+    assert!(app.active_conflict().is_some());
+}
+
+#[test]
+fn review_batch_unavailable_recovery_stops_nonundoable_reload() {
+    let (mut app, note) = open_note("review-no-draft-copy");
+    app.run(Command::Insert("mine ".into()));
+    let external = b"\xef\xbb\xbfoutside\xff\r\n";
+    fs::write(&note, external).unwrap();
+    signal(&mut app, &note);
+    block_file_recovery();
+    app.resolve_conflict(ConflictAction::TakeDisk);
+    assert_eq!(text(&app), "mine base");
+    assert_eq!(fs::read(note).unwrap(), external);
+    assert!(app.active_conflict().is_some());
+    assert!(app.editor.active().unwrap().is_dirty());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn review_batch_save_as_respects_another_tabs_dirty_hard_link() {
+    let (mut app, note) = open_note("review-other-tab");
+    let alias = note.with_extension("alias");
+    fs::hard_link(&note, &alias).unwrap();
+    app.run(Command::Insert("mine ".into()));
+    let other = note.with_file_name("other.md");
+    fs::write(&other, b"other").unwrap();
+    app.open_path(&other);
+    let id = app.editor.active().unwrap().id;
+    assert!(!app.save_document(id, Some(alias)));
+    assert_eq!(fs::read(note).unwrap(), b"base");
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&other));
+}
+
+#[test]
+fn review_batch_keep_both_reuses_its_verified_copy_for_a_lossy_reload() {
+    let (mut app, note) = open_note("review-keep-both");
+    app.run(Command::Insert("mine ".into()));
+    let external = b"\xef\xbb\xbfoutside\xff\r\n";
+    fs::write(&note, external).unwrap();
+    signal(&mut app, &note);
+    // 该操作已有用户可见的副本，不依赖第二份私有副本。
+    block_file_recovery();
+    app.resolve_conflict(ConflictAction::KeepBoth);
+    assert!(app.editor.active().unwrap().readonly);
+    assert_eq!(fs::read(&note).unwrap(), external);
+    app.run_notice_action();
+    let copy = app.editor.active().unwrap().path.as_ref().unwrap();
+    assert_eq!(copy.parent(), note.parent());
+    assert_eq!(fs::read(copy).unwrap(), b"mine base");
+}
+
+#[test]
+fn review_batch_undoable_reload_does_not_require_a_private_copy() {
+    let (mut app, note) = open_note("review-undo");
+    conflict(&mut app, &note);
+    block_file_recovery();
+    app.resolve_conflict(ConflictAction::TakeDisk);
+    assert_eq!(text(&app), "disk");
+    assert!(!app.editor.active().unwrap().is_dirty());
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "mine base");
+    assert!(app.active_conflict().is_some());
+    assert_eq!(fs::read(note).unwrap(), b"disk");
+}

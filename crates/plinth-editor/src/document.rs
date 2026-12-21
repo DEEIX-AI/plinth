@@ -578,6 +578,10 @@ pub struct Document {
     pub(crate) disk_version: Option<disk::DiskVersion>,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
     reviewed: Option<disk::DiskVersion>,
+    /// 只授权已审阅的一次写入，不能随草稿恢复。
+    approved_overwrite: Option<Box<disk::SaveConfirmation>>,
+    /// 最近一次覆盖或不可撤销重载所保留的副本，交给窗口显示。
+    last_recovery: Option<disk::SavedCopy>,
     /// 最后一次合入外部正文的撤销单元，与磁盘后来再次变化产生的冲突独立。
     disk_edit: Option<DiskEdit>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
@@ -686,6 +690,8 @@ impl Document {
             disk_base: None,
             disk_version: None,
             reviewed: None,
+            approved_overwrite: None,
+            last_recovery: None,
             disk_edit: None,
             conflict: false,
             disk_deleted: false,

@@ -1370,6 +1370,22 @@ impl App {
         mode: SaveMode,
         held: Option<&plinth_config::WorkspaceLock>,
     ) -> bool {
+        let accepted = self.try_write_document(id, to, quiet, mode, held);
+        // 加锁、选址等准备失败也算一次尝试，不能把确认留给下次自动保存。
+        if !accepted && let Some(doc) = self.editor.document_mut(id) {
+            doc.cancel_overwrite();
+        }
+        accepted
+    }
+
+    fn try_write_document(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        mode: SaveMode,
+        held: Option<&plinth_config::WorkspaceLock>,
+    ) -> bool {
         // 测量会真的模拟输入。窗口失焦、切换标签和关闭窗口也能绕过定时器触发保存。
         if self.frame.bench.silent() {
             return false;
@@ -1386,23 +1402,27 @@ impl App {
         // 先保存哪一个都会覆盖另一个的内容。因此对方有未保存的修改时不保存；对方没有修改时
         // 关闭对方的标签，内容以本次保存的为准。
         let to = to.map(|path| plinth_editor::canonical_path(&path));
-        let other = to.as_ref().and_then(|path| {
-            self.editor
-                .documents
-                .iter()
-                .find(|d| d.id != id && d.path.as_ref() == Some(path))
-                .map(|d| (d.id, d.is_dirty()))
-        });
-        if let Some((_, true)) = other {
-            let name = to
-                .as_deref()
-                .map(plinth_editor::display_name)
-                .unwrap_or_default();
-            self.notify(
-                NoticeKind::Error,
-                t!("workspace-save-as-dirty-elsewhere", name = name),
-            );
-            return false;
+        let mut other = None;
+        if let Some(path) = &to {
+            for doc in self.editor.documents.iter().filter(|d| d.id != id) {
+                if doc.is_dirty() {
+                    match doc.shares_file(path) {
+                        Ok(false) => continue,
+                        Ok(true) => {
+                            let name = plinth_editor::display_name(path);
+                            self.notify(
+                                NoticeKind::Error,
+                                t!("workspace-save-as-dirty-elsewhere", name = name.as_ref()),
+                            );
+                        }
+                        Err(e) => self.notify(NoticeKind::Error, e.to_string()),
+                    }
+                    return false;
+                }
+                if doc.path.as_ref() == Some(path) {
+                    other = Some(doc.id);
+                }
+            }
         }
 
         let Some(doc) = self.editor.document(id) else {
@@ -1461,7 +1481,10 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save_with_defaults(to.as_deref(), quiet, self.config.insert_final_newline);
+        // 覆盖只允许写出刚刚确认的稿件，不能在确认后另起格式化编辑。
+        if !doc.overwrite_approved() {
+            doc.tidy_for_save_with_defaults(to.as_deref(), quiet, self.config.insert_final_newline);
+        }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -1486,7 +1509,7 @@ impl App {
                 self.document_saved(id, &name, quiet, edited);
                 drop(lock);
                 if saved_as {
-                    if let Some((other, _)) = other {
+                    if let Some(other) = other {
                         self.close_documents(&[other]);
                     }
                     let path = self.editor.document(id).and_then(|d| d.path.clone());
@@ -1522,7 +1545,20 @@ impl App {
         }
         self.note_edit_saved(id, edited);
         self.mark_document_saved(id);
-        if !quiet && !self.writing_workspace() {
+        if let Some(copy) = self
+            .editor
+            .document_mut(id)
+            .and_then(|doc| doc.take_recovery_copy())
+        {
+            self.notify_with(
+                NoticeKind::Done,
+                t!(
+                    "editor-disk-recovered-original",
+                    path = copy.path().display().to_string()
+                ),
+                NoticeAction::OpenCopy(copy),
+            );
+        } else if !quiet && !self.writing_workspace() {
             self.flash(t!("workspace-saved", name = name));
         }
     }
