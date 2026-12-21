@@ -310,6 +310,33 @@ fn update_item(version: &str) -> Item {
 }
 
 #[test]
+fn only_scheduled_installable_upgrades_prepare_silently() {
+    let current = "0.1.0";
+    let newer = "0.1.1";
+    assert!(prepare_automatically(
+        Delivery::Install,
+        false,
+        newer,
+        current
+    ));
+    assert!(!prepare_automatically(
+        Delivery::Install,
+        true,
+        newer,
+        current
+    ));
+    assert!(!prepare_automatically(
+        Delivery::Install,
+        false,
+        "0.1.0",
+        "0.2.0-beta.3"
+    ));
+    for delivery in [Delivery::Pacman, Delivery::Scoop, Delivery::Download] {
+        assert!(!prepare_automatically(delivery, false, newer, current));
+    }
+}
+
+#[test]
 fn effective_delivery_routes_beta_pkg_managers_to_download() {
     let beta = update_item("0.1.0-beta.7");
     let stable = update_item("0.1.0");
@@ -476,11 +503,19 @@ fn update_check_manual_request_joins_background_work_but_not_an_install() {
         plinth_config::Config::default(),
     ));
     let mut work = Work::default();
+    let stable = plinth_config::UpdateChannel::Stable;
+    work.configure(stable, true);
+    assert!(work.begin_check(None));
+    let epoch = work.epoch;
+    assert!(work.configure(stable, false).is_some());
+    assert_ne!(work.epoch, epoch);
     assert!(work.begin_check(None));
     assert!(!work.begin_check(Some(id)));
+    assert!(work.configure(stable, false).is_none());
     assert!(!work.begin_check(None));
     assert!(matches!(work.activity, Activity::Checking(Some(owner)) if owner == id));
     work.activity = Activity::Preparing;
+    assert!(work.configure(stable, false).is_none());
     assert!(!work.begin_check(Some(id)));
     assert!(matches!(work.activity, Activity::Preparing));
 }
@@ -500,9 +535,9 @@ fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_
         staged: None,
         sha256: String::new(),
     };
-    assert!(work.switch_channel(Beta).is_none());
-    assert!(work.switch_channel(Stable).is_some());
-    assert!(work.switch_channel(Beta).is_some());
+    assert!(work.configure(Beta, true).is_none());
+    assert!(work.configure(Stable, true).is_some());
+    assert!(work.configure(Beta, true).is_some());
     assert!(work.begin_check(None));
 
     let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package.clone()), |_| {
@@ -528,6 +563,7 @@ fn update_restart_requires_a_verified_package_from_this_channel() {
 
     let mut work = Work {
         channel: Some(Beta),
+        item: Some(update_item("0.1.0")),
         activity: Activity::Preparing,
         ..Work::default()
     };
@@ -556,8 +592,11 @@ fn update_restart_requires_a_verified_package_from_this_channel() {
     });
     assert_eq!(states.last(), Some(&UpdateState::Ready("0.1.0".into())));
     assert_eq!(work.ready.as_ref(), Some(&package));
+    assert!(work.ready_for("0.1.0"));
+    assert!(!work.ready_for("0.1.1"));
     assert!(!work.begin_check(None));
-    assert_eq!(work.switch_channel(Stable).unwrap().ready, Some(package));
+    assert_eq!(work.configure(Stable, true).unwrap().ready, Some(package));
+    assert!(!work.ready_for("0.1.0"));
     assert!(work.ready.is_none());
     assert!(work.begin_check(None));
 }

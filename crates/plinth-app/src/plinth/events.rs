@@ -57,8 +57,14 @@ impl Plinth {
 
     /// Only the initiating window gets a dialog. Sharing the status must not replay it.
     pub(crate) fn apply_update_state(&mut self, mut state: UpdateState) {
-        if !matches!(state, UpdateState::Ready(_)) {
-            self.shared.restart_after_update.set(false);
+        if self.shared.restart_after_update.get() && *self.shared.update_state.borrow() != state {
+            self.cancel_quit();
+        }
+        // 只有已验证的包能直接重启。在同一轮事件中同步版本和操作，避免菜单短暂显示旧动作。
+        if let UpdateState::Ready(version) = &state {
+            *self.shared.update.borrow_mut() = Some(version.clone());
+        } else if matches!(*self.shared.update_state.borrow(), UpdateState::Ready(_)) {
+            *self.shared.update.borrow_mut() = None;
         }
         if let UpdateState::Failed { reason, requester } = &mut state
             && let Some(key) = requester.take()
@@ -88,6 +94,13 @@ impl ApplicationHandler<Envelope> for Plinth {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
         match envelope.event {
+            #[cfg(target_os = "macos")]
+            UserEvent::QuitRequested if self.sparkle_deadline().is_some() => {
+                if self.restart_approved() {
+                    event_loop.exit();
+                }
+                return;
+            }
             UserEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, &targets),
             #[cfg(not(target_arch = "wasm32"))]
@@ -254,8 +267,18 @@ impl ApplicationHandler<Envelope> for Plinth {
                 state
             });
         }
+        #[cfg(target_os = "macos")]
+        if self
+            .sparkle_deadline()
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            self.restart_failed();
+        }
         let wake = self.next_wake();
-        let ask = self.windows.iter().any(|slot| slot.app.asks_before_quit());
+        #[cfg(target_os = "macos")]
+        let wake = wake.into_iter().chain(self.sparkle_deadline()).min();
+        let ask = self.shared.restart_after_update.get()
+            || self.windows.iter().any(|slot| slot.app.asks_before_quit());
         self.shared.ask_on_quit.store(ask, Ordering::Relaxed);
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

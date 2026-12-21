@@ -791,7 +791,16 @@ impl App {
     ///
     /// `kept` 中的备份留到下次启动时恢复。
     pub(super) fn quit_backups(&mut self) {
-        let kept = self.backup.kept.take().unwrap_or_default();
+        let mut kept = self.backup.kept.take().unwrap_or_default();
+        for &(id, revision) in &self.closing.restart_discard {
+            if self
+                .editor
+                .document(id)
+                .is_some_and(|d| d.revision == revision)
+            {
+                kept.remove(&id);
+            }
+        }
         let gone: Vec<DocumentId> = self
             .backup
             .written

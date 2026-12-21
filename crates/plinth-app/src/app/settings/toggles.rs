@@ -787,7 +787,10 @@ impl App {
             Setting::MarkdownTextReplacements => {
                 self.config.markdown_text_replacements = Some(on);
             }
-            Setting::CheckUpdates => self.config.update_auto_check = Some(on),
+            Setting::CheckUpdates => {
+                self.config.update_auto_check = Some(on);
+                self.sync_update_settings();
+            }
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),

@@ -1026,6 +1026,9 @@ impl App {
         if self.backup_pending() {
             self.back_up_for_quit();
         }
+        if self.link.shared.restart_after_update.get() && self.closing.quit_requested {
+            self.quit_backups();
+        }
         self.remember_window();
         self.save_session();
     }

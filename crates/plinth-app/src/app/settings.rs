@@ -820,8 +820,8 @@ impl App {
 
     pub(crate) fn settings_update_action(&self) -> Option<&'static str> {
         use crate::plinth::UpdateState;
-        // Sparkle 自己处理下载和安装，不会进入 Ready。
         match &*self.link.shared.update_state.borrow() {
+            UpdateState::Ready(_) if self.link.shared.restart_after_update.get() => None,
             UpdateState::Ready(_) => Some(t!("workspace-status-update-restart")),
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             UpdateState::Found(_) => Some(t!("workspace-status-update")),
@@ -834,6 +834,10 @@ impl App {
     /// 是否可以检查更新：当前版本启用了更新检查，且没有正在检查、下载或已下载完成的更新。
     pub(crate) fn can_check_updates(&self) -> bool {
         use crate::plinth::UpdateState;
+        #[cfg(target_os = "macos")]
+        if !crate::macos::can_check_for_updates() {
+            return false;
+        }
         !matches!(
             *self.link.shared.update_state.borrow(),
             UpdateState::Off
@@ -846,28 +850,52 @@ impl App {
 
     /// 返回当前生效的更新通道：优先使用 `config.update_channel`，未配置时按构建版本推断。
     pub(crate) fn effective_update_channel(&self) -> plinth_config::UpdateChannel {
+        #[cfg(target_os = "macos")]
+        if let Some(channel) = crate::macos::locked_update_channel() {
+            return channel;
+        }
         self.config
             .effective_update_channel(plinth_version::VERSION)
     }
 
-    /// 将当前更新通道同步到后台更新器（macOS Sparkle / 非 macOS 更新器）。
-    pub(crate) fn sync_update_channel(&self) {
-        let channel = self.effective_update_channel();
+    /// 检查期间也可能关闭自动检查或切换通道，设置页和配置文件使用相同的撤销规则。
+    pub(crate) fn sync_update_settings(&self) {
+        let channel = self
+            .config
+            .effective_update_channel(plinth_version::VERSION);
+        let automatic = self.config.update_auto_check != Some(false);
         #[cfg(target_os = "macos")]
-        {
-            crate::macos::set_update_channel(channel);
-        }
+        crate::macos::configure_updates(channel, automatic);
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        {
-            crate::updates::set_channel(channel);
-        }
+        crate::updates::configure(channel, automatic);
         #[cfg(target_arch = "wasm32")]
-        let _ = channel;
+        let _ = (channel, automatic);
+    }
+
+    fn can_change_update_channel(&mut self, choice: plinth_config::UpdateChannel) -> bool {
+        if self.effective_update_channel() == choice {
+            return false;
+        }
+        if self.link.shared.restart_after_update.get()
+            || matches!(
+                *self.link.shared.update_state.borrow(),
+                crate::plinth::UpdateState::Ready(_)
+            ) && cfg!(target_os = "macos")
+        {
+            self.flash(t!("settings-update-channel-ready"));
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::macos::locked_update_channel().is_some() {
+            self.flash(t!("settings-update-channel-busy"));
+            return false;
+        }
+        true
     }
 
     /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
     pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if self.config.update_channel == Some(choice) {
+        if !self.can_change_update_channel(choice) {
             return;
         }
         if let Some((title, detail, button)) =
@@ -884,12 +912,12 @@ impl App {
 
     /// 实际应用更新通道变更并写回配置。
     pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if self.config.update_channel == Some(choice) {
+        if !self.can_change_update_channel(choice) {
             return;
         }
         self.config.update_channel = Some(choice);
         *self.link.shared.update.borrow_mut() = None;
-        self.sync_update_channel();
+        self.sync_update_settings();
         self.save_config();
         self.request_redraw();
     }
@@ -993,6 +1021,24 @@ mod update_channel_tests {
             update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
             None
         );
+    }
+
+    #[test]
+    fn a_channel_confirmation_cannot_replace_an_update_during_restart() {
+        let mut app = App::new(
+            plinth_editor::Editor::default(),
+            None,
+            crate::bench::Bench::off(),
+            plinth_config::Config::default(),
+        );
+        app.config.update_channel = Some(UpdateChannel::Beta);
+        *app.link.shared.update_state.borrow_mut() =
+            crate::plinth::UpdateState::Ready("0.1.1".into());
+        *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
+        app.link.shared.restart_after_update.set(true);
+        app.apply_update_channel(UpdateChannel::Stable);
+        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+        assert_eq!(app.link.shared.update.borrow().as_deref(), Some("0.1.1"));
     }
 
     #[test]

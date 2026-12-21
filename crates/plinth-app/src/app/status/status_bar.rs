@@ -74,7 +74,9 @@ impl App {
         }
         if item == StatusItem::Update {
             #[cfg(not(target_arch = "wasm32"))]
-            self.click_update();
+            if self.window_update().is_some_and(WindowUpdate::enabled) {
+                self.click_update();
+            }
             return;
         }
         if item == StatusItem::Backlinks {
@@ -434,22 +436,22 @@ pub enum WindowUpdate {
     Progress(u8),
     Verifying,
     Restart,
+    Restarting,
     Retry,
 }
 
 impl WindowUpdate {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Download => t!("workspace-status-update"),
+            Self::Download | Self::Restart | Self::Restarting => t!("workspace-status-update"),
             Self::Progress(_) => t!("workspace-update-downloading"),
             Self::Verifying => t!("workspace-status-update-verifying"),
-            Self::Restart => t!("workspace-status-update-restart"),
             Self::Retry => t!("workspace-status-update-retry"),
         }
     }
 
     pub(crate) fn enabled(self) -> bool {
-        !matches!(self, Self::Progress(_) | Self::Verifying)
+        !matches!(self, Self::Progress(_) | Self::Verifying | Self::Restarting)
     }
 }
 
@@ -459,10 +461,15 @@ impl App {
         if (self.window.standalone_doc && !self.is_start_home()) || self.settings.standalone {
             return None;
         }
-        self.link.shared.update.borrow().as_ref()?;
+        let displayed = self.link.shared.update.borrow();
+        let displayed = displayed.as_ref()?;
         Some(match &*self.link.shared.update_state.borrow() {
             UpdateState::Downloading(_, percent) => WindowUpdate::Progress(*percent),
             UpdateState::Verifying(_) => WindowUpdate::Verifying,
+            UpdateState::Ready(version) if version != displayed => return None,
+            UpdateState::Ready(_) if self.link.shared.restart_after_update.get() => {
+                WindowUpdate::Restarting
+            }
             UpdateState::Ready(_) => WindowUpdate::Restart,
             UpdateState::PrepareFailed(_) => WindowUpdate::Retry,
             UpdateState::Latest => return None,
@@ -476,7 +483,8 @@ impl App {
 
     pub(in crate::app) fn activate_window_update(&mut self, update: WindowUpdate) {
         if update.enabled() && self.window_update() == Some(update) {
-            self.open_status_menu(StatusItem::Update);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.click_update();
         }
     }
 
@@ -489,8 +497,11 @@ impl App {
         let state = self.link.shared.update_state.borrow().clone();
         match state {
             UpdateState::Ready(_) => {
-                self.link.shared.restart_after_update.set(true);
+                if self.link.shared.restart_after_update.replace(true) {
+                    return;
+                }
                 self.close_settings();
+                self.request_redraw();
             }
             UpdateState::Downloading(..) | UpdateState::Verifying(_) => {}
             #[cfg(target_os = "macos")]

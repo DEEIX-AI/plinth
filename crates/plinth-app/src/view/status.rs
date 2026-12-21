@@ -361,19 +361,17 @@ struct UpdateButton {
 impl UpdateButton {
     /// 返回按钮的底色和文字、图标的颜色；`hovered` 为鼠标是否在按钮上。
     ///
-    /// 平时铺淡强调色，不和代码抢注意力；只有「重新启动」铺满强调色：更新要等这一步才完成。
-    /// 「更新」悬停时也铺满，表示可以点；失败时铺淡的出错色（[`UPDATE_ERROR_TINT`]）。
+    /// 就绪时保留普通更新入口的配色，失败时用淡的出错色。
     fn colors(&self, p: &Palette, hovered: bool) -> (Color, Color) {
         match self.icon {
-            WindowUpdate::Restart => (p.accent_fill, p.text_on_accent),
-            WindowUpdate::Download if hovered => (p.accent_fill, p.text_on_accent),
+            WindowUpdate::Restart | WindowUpdate::Download if hovered => {
+                (p.accent_fill, p.text_on_accent)
+            }
             WindowUpdate::Retry => {
                 let (rest, hover) = UPDATE_ERROR_TINT;
                 (p.error.alpha(if hovered { hover } else { rest }), p.error)
             }
-            WindowUpdate::Download | WindowUpdate::Progress(_) | WindowUpdate::Verifying => {
-                (p.selected, p.accent)
-            }
+            _ => (p.selected, p.accent),
         }
     }
 
@@ -390,15 +388,15 @@ impl UpdateButton {
                 let fraction = f32::from(percent) / 100.0;
                 icons::progress_ring(frame, center, fraction, color, track, clip);
             }
-            WindowUpdate::Restart => icons::refresh(frame, center, color, clip),
+            WindowUpdate::Restart | WindowUpdate::Restarting => {
+                icons::refresh(frame, center, color, clip)
+            }
             WindowUpdate::Retry => icons::warning(frame, center, color, clip),
         }
     }
 }
 
-/// 返回状态栏上的更新按钮；后台检查没有找到新版本时为 `None`。
-///
-/// macOS 上下载、安装和重新启动都在 Sparkle 的窗口里进行，按钮一直是「更新」。
+/// 后台准备阶段不占用状态栏，手动更新保留原有的进度和重试入口。
 fn update_button(app: &App) -> Option<UpdateButton> {
     app.window_update().map(update_button_for)
 }
@@ -524,9 +522,16 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     use crate::plinth::UpdateState;
     let version = app.link.shared.update.borrow().clone()?;
     let tip = match &*app.link.shared.update_state.borrow() {
+        UpdateState::Ready(ready) if *ready != version => return None,
+        UpdateState::Ready(_) if app.link.shared.restart_after_update.get() => {
+            t!("workspace-update-restarting").to_owned()
+        }
+        UpdateState::Ready(ready) => t!(
+            "workspace-update-restart-tip",
+            version = ready.trim_start_matches('v')
+        ),
         UpdateState::Downloading(..)
         | UpdateState::Verifying(_)
-        | UpdateState::Ready(_)
         | UpdateState::PrepareFailed(_) => {
             return Some(update_status(app).0);
         }
