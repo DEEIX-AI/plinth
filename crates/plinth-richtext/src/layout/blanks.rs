@@ -13,6 +13,7 @@ use super::types::{Point, line_box};
 pub(super) enum GapOwner {
     BeforeBlock(usize),
     InBlock(usize),
+    BeforeTail,
     Trailing,
 }
 
@@ -44,6 +45,8 @@ impl BlankGap {
         for i in 0..count {
             let start = all_offsets[offsets.start + i];
             let next = all_offsets[offsets.start + i + 1];
+            // 文末空行的右边界是 EOF + 1，哨兵不属于原文。
+            let next = next - usize::from(owner == GapOwner::Trailing);
             let cols = rope
                 .filter(|r| start <= next && next <= r.len_bytes())
                 .map_or(0, |r| {
@@ -74,7 +77,7 @@ impl BlankGap {
     /// 退出列表形成的上下分隔多空行或普通顶层空行回到正文最左列。
     fn row_indent_x(&self) -> f32 {
         let count = self.offsets.len().saturating_sub(1);
-        if matches!(self.owner, GapOwner::InBlock(_)) && count == 1 {
+        if matches!(self.owner, GapOwner::InBlock(_) | GapOwner::Trailing) && count == 1 {
             self.indent_x
         } else {
             0.0
@@ -104,7 +107,9 @@ impl BlankGaps {
     fn slice_for(&self, gap: &BlankGap) -> &[usize] {
         match gap.owner {
             GapOwner::InBlock(_) => &self.in_offsets[gap.offsets.clone()],
-            GapOwner::BeforeBlock(_) | GapOwner::Trailing => &self.offsets[gap.offsets.clone()],
+            GapOwner::BeforeBlock(_) | GapOwner::BeforeTail | GapOwner::Trailing => {
+                &self.offsets[gap.offsets.clone()]
+            }
         }
     }
 
@@ -121,7 +126,7 @@ impl BlankGaps {
     ) {
         let all = match owner {
             GapOwner::InBlock(_) => &*self.in_offsets,
-            GapOwner::BeforeBlock(_) | GapOwner::Trailing => &*self.offsets,
+            GapOwner::BeforeBlock(_) | GapOwner::BeforeTail | GapOwner::Trailing => &*self.offsets,
         };
         self.gaps.push(BlankGap::new(
             offsets, all, rope, top, height, indent_x, owner,
@@ -143,8 +148,17 @@ impl BlankGaps {
                         return false;
                     }
                 }
-                GapOwner::Trailing => {
-                    if gap.offsets != blank.after() {
+                GapOwner::BeforeTail | GapOwner::Trailing => {
+                    let after = blank.after();
+                    if after.len() < 3 {
+                        return false;
+                    }
+                    let expected = if gap.owner == GapOwner::Trailing {
+                        after.end - 2..after.end
+                    } else {
+                        after.start..after.end - 1
+                    };
+                    if gap.offsets != expected {
                         return false;
                     }
                 }
@@ -176,7 +190,7 @@ impl BlankGaps {
                 for gap in &mut self.gaps {
                     let after = match gap.owner {
                         GapOwner::BeforeBlock(b) | GapOwner::InBlock(b) => b > block,
-                        GapOwner::Trailing => true,
+                        GapOwner::BeforeTail | GapOwner::Trailing => true,
                     };
                     if after {
                         gap.top += dy;
@@ -229,7 +243,6 @@ impl BlankGaps {
         if source >= *end {
             return None;
         }
-        let count = starts.len();
         let row = starts.partition_point(|&s| s <= source) - 1;
         let col = source
             .saturating_sub(starts[row])
@@ -239,7 +252,7 @@ impl BlankGaps {
         let (_, body_height) = line_box(0.0, base);
         // 空行光标与正文光标保持一致高度；在整段空行槽内居中并留出上下 1px 间隙，
         // 既不会因为单行槽高偏窄而变短，也不会侵入上下相邻段落。
-        let (caret_y, caret_h) = if gap.owner == GapOwner::Trailing && row + 1 == count {
+        let (caret_y, caret_h) = if gap.owner == GapOwner::Trailing {
             (slot_top, body_height)
         } else {
             let min_y = gap.top + 1.0;

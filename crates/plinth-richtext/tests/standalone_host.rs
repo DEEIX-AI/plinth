@@ -159,6 +159,67 @@ impl Harness {
     }
 }
 
+fn end_caret(doc: &str) -> (f32, f32, f32) {
+    let mut host = Harness::new(doc);
+    host.selection = Selection::point(host.rope.len_chars());
+    host.layout("");
+    host.session
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(doc.len())
+        .unwrap()
+}
+
+#[test]
+fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
+    for nl in ["\n", "\r\n"] {
+        for count in [2, 3, 4] {
+            let doc = format!("正文{}", nl.repeat(count));
+            let (x, blank, _) = end_caret(&doc);
+            let (_, typed, _) = end_caret(&format!("{doc}1"));
+            assert!((blank - typed).abs() < 0.5, "{doc:?}: {blank} -> {typed}");
+            let (space, y, _) = end_caret(&format!("{doc} "));
+            assert!(
+                space > x && (y - blank).abs() < 0.5,
+                "{doc:?}: {x} -> {space}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
+    for nl in ["\n", "\r\n"] {
+        for (open, body) in [("```shell", "apt"), ("~~~~", "~~~"), ("````", "```js")] {
+            for count in [1, 2, 3] {
+                let doc = format!("{open}{nl}{body}{}", nl.repeat(count));
+                let blank = end_caret(&doc);
+                let typed = end_caret(&format!("{doc}1"));
+                assert!(
+                    (blank.0 > 0.0) == (count == 1) && blank.0 < typed.0,
+                    "{doc:?}: {blank:?} -> {typed:?}"
+                );
+                assert!(
+                    (blank.1 - typed.1).abs() < 0.5 && (blank.2 - typed.2).abs() < 0.5,
+                    "{doc:?}: {blank:?} -> {typed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unclosed_fence_advances_caret_for_a_trailing_space() {
+    let doc = "```shell\napt";
+    let before = end_caret(doc);
+    let after = end_caret(&format!("{doc} "));
+    assert!(
+        after.0 > before.0 && (after.1 - before.1).abs() < 0.5,
+        "{before:?} -> {after:?}"
+    );
+}
+
 #[test]
 fn standalone_host_opens_decorates_and_navigates_without_app_layer() {
     let doc = "# Heading\n\nFirst **bold** line\n\n\\begin{equation}\na = b\n\\end{equation}\n\n| A | B |\n| --- | --- |\n| $|x|$ | end |\n";

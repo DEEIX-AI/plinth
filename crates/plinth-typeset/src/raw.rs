@@ -158,19 +158,21 @@ fn stripped_fenced_lines(raw: &Raw) -> Option<Vec<String>> {
     )
 }
 
+/// 闭围栏必须与开围栏同种且至少等长，后面不能再有正文。
+fn code_fence(first: &str) -> Option<impl Fn(&str) -> bool + use<>> {
+    let first = first.trim_start_matches(' ');
+    let mark = first.bytes().next().filter(|&c| matches!(c, b'`' | b'~'))?;
+    let len = first.bytes().take_while(|&c| c == mark).count();
+    (len >= 3).then_some(move |last: &str| {
+        let last = last.trim();
+        last.len() >= len && last.bytes().all(|c| c == mark)
+    })
+}
+
 fn live_fenced_body(raw: &Raw) -> Option<String> {
     let stripped = stripped_fenced_lines(raw)?;
-    let first = stripped.first()?.trim_start_matches(' ');
-    let mark = first.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
-    let fence_len = first.chars().take_while(|&c| c == mark).count();
-    if fence_len < 3 {
-        return None;
-    }
-    let end = if stripped.len() > 1
-        && stripped.last().is_some_and(|l| {
-            let t = l.trim();
-            t.len() >= fence_len && t.chars().all(|c| c == mark)
-        }) {
+    let closes = code_fence(stripped.first()?)?;
+    let end = if stripped.len() > 1 && stripped.last().is_some_and(|l| closes(l)) {
         stripped.len() - 1
     } else {
         stripped.len()
@@ -801,13 +803,10 @@ impl Cx<'_, '_> {
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let fenced = matches!(raw.kind, RawKind::Fenced(_));
-        let blanks = blanks(raw);
         let text = block.get(leaf.clone()).unwrap_or_default();
-        let text = &text[..text.trim_end().len()];
         let pad = self.base;
         let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
-        let count = text.split('\n').count();
         let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
         let depth = if fenced { raw.quote_depth } else { 0 };
         // 列表标记和开围栏前的缩进属于 Markdown 容器。原文可能刚改过，
@@ -842,8 +841,23 @@ impl Cx<'_, '_> {
             }
             skip
         };
-        let last = text.rsplit('\n').next().unwrap_or_default();
-        let has_close = fenced && count > 1 && is_fence(&last[prefix(last)..]);
+        let trimmed = text.trim_end();
+        let closes = code_fence(text);
+        let has_close = fenced
+            && trimmed.rsplit_once('\n').is_some_and(|(_, last)| {
+                let last = &last[prefix(last)..];
+                match &closes {
+                    Some(matches) => matches(last),
+                    None => is_fence(last),
+                }
+            });
+        // 未闭合围栏的末尾空格和换行仍是代码，交给等宽行排版，避免在框外再排正文空行。
+        let (text, blanks) = if fenced && closes.is_some() && !has_close {
+            (text, Vec::new())
+        } else {
+            (trimmed, blanks(raw))
+        };
+        let count = text.split('\n').count();
         let body_lines = if fenced && count > 1 {
             count.saturating_sub(1 + usize::from(has_close)).max(1)
         } else {
@@ -883,6 +897,7 @@ impl Cx<'_, '_> {
             && self.style.code == plinth_theme::CodeStyle::Flat
             && self.colors.elements.code_border.is_none()
             && has_tools
+            && has_close
             && indent == 0
             && count >= block::HUGE_CODE_LINES
             && blanks.is_empty();
@@ -900,7 +915,7 @@ impl Cx<'_, '_> {
             let source = u32::try_from(start + skip).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
             start += line.len() + 1;
-            let line = &line[skip..];
+            let line = line[skip..].trim_end_matches('\r');
             let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && has_close));
             let body_line = if fence {
                 0

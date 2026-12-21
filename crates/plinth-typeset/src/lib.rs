@@ -1314,6 +1314,12 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 首字输入前也沿用正文行的字体度量，避免从空行切换到正文时基线移动。
+    pub fn body_baseline(&mut self) -> f32 {
+        let m = self.frame.metrics(FontKind::Body, self.base);
+        m.ascent + ((self.base * self.line_height - m.ascent - m.descent) * 0.5).max(0.0)
+    }
+
     /// 为光标所在的空行排一行，返回排出的总高度；`blanks` 是段落之后直到光标所在行的各空行
     /// （原文起点，相对顶层块）。
     ///
@@ -1321,18 +1327,16 @@ impl Cx<'_, '_> {
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
         let line_h = (size * self.line_height).round();
-        let m = self.frame.metrics(FontKind::Body, size);
         let room = width.max(size);
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
         };
-        let gap = if before.is_empty() {
-            (size * self.paragraph_gap)
-                .round()
-                .max((size * 0.5).round())
-        } else {
-            before.len() as f32 * blank_row_height_with(size, self.line_height, self.paragraph_gap)
-        };
+        let gap = paragraph_spacing(
+            size * self.paragraph_gap,
+            blank_row_height_with(size, self.line_height, self.paragraph_gap),
+            before.len(),
+        );
+        let body_baseline = self.body_baseline();
         let line_text = self
             .raw
             .as_ref()
@@ -1354,7 +1358,7 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         let source = u32::try_from(source + prefix).unwrap_or(0);
-        let baseline = |top: f32| top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
+        let baseline = |top: f32| top + body_baseline;
         let base_top = y + gap;
         if chars.is_empty() {
             out.items.push(Item::Text {
@@ -1461,6 +1465,15 @@ const LIST_GAP: f32 = 0.5;
 /// Editable Markdown 视图中额外源码空行的高度，确保至少容纳完整正文行高与光标上下间隙。
 pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -> f32 {
     (base * line_height).round().max((base * 1.4).ceil() + 2.0)
+}
+
+/// 段间单个空行属于段距。多个空行各自需要完整的可编辑行高。
+pub fn paragraph_spacing(margin: f32, row: f32, blanks: usize) -> f32 {
+    if blanks <= 1 {
+        margin
+    } else {
+        margin.max(row) + (blanks - 1) as f32 * row
+    }
 }
 
 /// 块上下的外边距（逻辑像素）。

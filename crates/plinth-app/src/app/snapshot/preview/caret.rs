@@ -3,6 +3,55 @@
 use super::*;
 
 #[test]
+fn typing_after_enter_at_eof_keeps_the_preview_caret_on_its_row() {
+    use plinth_editor::Command;
+    use winit::keyboard::NamedKey;
+
+    for (name, eol) in [("lf", "\n"), ("crlf", "\r\n")] {
+        for (kind, prefix, breaks) in [("prose", "正文", 2), ("code", "```shell", 1)] {
+            let source = format!("{prefix}{eol}apt");
+            let (mut app, dir) = live_doc(&format!("eof-{kind}-{name}"), &source);
+            app.config.markdown_first_line_indent = Some(2);
+            app.config.markdown_code_line_numbers = Some(true);
+            put_caret(&mut app, "apt", true);
+            app.start_live_editing();
+            let original = caret_screen_y(&app);
+            named_key(&mut app, NamedKey::Enter);
+            paint_once(&mut app);
+            let initial = caret_screen_y(&app);
+            settle(&mut app);
+            let empty = caret_screen_y(&app);
+            assert_eq!(with_caret(&app), format!("{source}{}|", eol.repeat(breaks)));
+            assert!(empty > original);
+            app.run(Command::Insert("1".into()));
+            paint_once(&mut app);
+            let first = caret_screen_y(&app);
+            settle(&mut app);
+            let typed = caret_screen_y(&app);
+            assert_eq!(
+                with_caret(&app),
+                format!("{source}{}1|", eol.repeat(breaks))
+            );
+            for y in [initial, empty, first] {
+                assert!(
+                    (y - typed).abs() < 1.0,
+                    "{name} {kind}: {initial} {empty} {first} {typed}"
+                );
+            }
+            app.run(Command::Undo);
+            settle(&mut app);
+            // 普通换行可能和紧随其后的输入合并成一次撤销，另起段落则可单独撤销。
+            if with_caret(&app) == format!("{source}{}|", eol.repeat(breaks)) {
+                assert!((caret_screen_y(&app) - empty).abs() < 1.0);
+                app.run(Command::Undo);
+            }
+            assert_eq!(with_caret(&app), format!("{source}|"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
 fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
     let (mut app, _dir) = live_doc("caret-first-frame", "第一段正文\n\n第二段正文\n");
     app.config.ui_animations = Some(true);
