@@ -59,6 +59,49 @@ fn save_round_trip_preserves_bytes() {
 }
 
 #[test]
+fn editable_paragraphs_follow_history_but_never_reach_disk() {
+    use crate::Command;
+    let dir = scratch("paragraphs");
+    let path = dir.join("note.md");
+    let prefix = "\u{feff}";
+    fs::write(&path, format!("{prefix}甲\r\n\r\n乙")).unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.selection = Selection::point(1);
+    doc.execute(Command::Insert("\n\n".into()), 10, 4);
+    doc.remember_paragraph_start(doc.selection.head);
+    let start = "甲\r\n\r\n".len();
+    assert_eq!(doc.paragraph_starts(), &[start]);
+    doc.save().unwrap();
+    assert_eq!(doc.paragraph_starts(), &[start]);
+    let bytes = format!("{prefix}甲\r\n\r\n\r\n\r\n乙");
+    assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
+    let reopened = Document::open(DocumentId(2), path.clone()).unwrap();
+    assert!(reopened.paragraph_starts().is_empty());
+    assert_eq!(reopened.text().rope().unwrap(), doc.text().rope().unwrap());
+
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("前".into()), 10, 4);
+    assert_eq!(doc.paragraph_starts(), &[start + "前".len()]);
+    doc.selection = Selection::new(2, 6);
+    doc.execute(Command::Insert("x".into()), 10, 4);
+    assert!(doc.paragraph_starts().is_empty());
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.paragraph_starts(), &[start + "前".len()]);
+    doc.execute(Command::Redo, 10, 4);
+    assert!(doc.paragraph_starts().is_empty());
+    doc.execute(Command::Undo, 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.paragraph_starts(), &[start]);
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.paragraph_starts().is_empty());
+    doc.execute(Command::Insert("另".into()), 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    doc.execute(Command::Redo, 10, 4);
+    assert!(doc.paragraph_starts().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn rejects_binary_and_marks_invalid_utf8_readonly() {
     let dir = scratch("bin");
     let binary = dir.join("a.bin");

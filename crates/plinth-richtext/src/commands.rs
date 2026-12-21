@@ -223,6 +223,8 @@ pub struct EnterPlan {
     pub primary_len: usize,
     /// 完成后光标所在的文档字符偏移（已按 `line_ending` 计算）。
     pub caret: usize,
+    /// 本次回车创建的可见空段在新文档中的字符偏移。行首回车时，空段留在原处。
+    pub paragraph_start: Option<usize>,
     /// 本次回车是否打开了一个可按退格整段收回的空段。
     pub opens_empty_paragraph: bool,
     /// 尾随保留的换行符个数（用于记录空段收回范围）。
@@ -629,6 +631,16 @@ pub fn plan_enter(
 
     let (edit, trailing) = if shift {
         (enter::hard_break(&before), "")
+    } else if before.is_empty() && after.is_empty() && !is_list_blank_fallback(rope, from_line) {
+        // 在排版视图中，空段上的回车和有字段落的回车产生相同的段落边界。
+        (
+            enter::Edit {
+                before: 0,
+                after: 0,
+                text: "\n\n".into(),
+            },
+            "",
+        )
     } else {
         let next_line = to_line + 1;
         let next = if next_line >= rope.len_lines()
@@ -732,6 +744,19 @@ pub fn plan_enter(
         generated_len,
         primary_len,
         caret,
+        paragraph_start: if opens_empty_paragraph {
+            Some(caret)
+        } else if !shift
+            && a == b
+            && selection.is_empty()
+            && before.is_empty()
+            && !after.is_empty()
+            && edit.text == "\n"
+        {
+            Some(a)
+        } else {
+            None
+        },
         opens_empty_paragraph,
         trailing_len: trailing.len(),
         explicit_transaction,

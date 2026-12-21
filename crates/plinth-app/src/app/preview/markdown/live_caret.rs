@@ -76,7 +76,7 @@ impl App {
         }
     }
 
-    /// 记录刚插入的可编辑空段，供光标移出时自动收回。
+    /// 记录这次事务实际插入的范围，供紧接着的退格恢复原文。
     pub(super) fn remember_empty_paragraph(
         &mut self,
         previous_revision: u64,

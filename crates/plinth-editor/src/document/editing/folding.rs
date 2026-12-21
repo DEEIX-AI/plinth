@@ -867,6 +867,7 @@ impl Document {
 
     /// 记录当前 `revision` 对应的一批顺序字节替换步骤。
     pub(crate) fn record_byte_steps(&mut self, steps: Vec<(usize, usize, usize)>) {
+        self.paragraphs.map(&self.history, &steps);
         self.byte_change_steps.push_back((self.revision, steps));
         if self.byte_change_steps.len() > crate::document::EDIT_LOG {
             self.byte_change_steps.pop_front();

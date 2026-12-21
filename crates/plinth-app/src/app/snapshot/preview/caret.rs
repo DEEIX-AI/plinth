@@ -2,6 +2,210 @@
 
 use super::*;
 
+fn last_top(app: &App) -> f32 {
+    *app.preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .tops()
+        .last()
+        .unwrap()
+}
+
+#[test]
+fn session_paragraph_enter_adds_one_row_and_reopen_folds_only_the_view() {
+    use plinth_editor::Command;
+    use winit::keyboard::NamedKey;
+    for eol in ["\n", "\r\n"] {
+        let source = format!("甲{eol}{eol}乙");
+        let (mut app, dir) = live_doc("session-paragraphs", &source);
+        put_caret(&mut app, "甲", true);
+        app.start_live_editing();
+        let step = last_top(&app);
+        for n in 1..=6 {
+            named_key(&mut app, NamedKey::Enter);
+            paint_once(&mut app);
+            let first_frame = (last_top(&app), caret_screen_y(&app));
+            settle(&mut app);
+            assert!(
+                (first_frame.0 - last_top(&app)).abs() < 0.5
+                    && (first_frame.1 - caret_screen_y(&app)).abs() < 0.5,
+                "Enter {n}: {first_frame:?} -> {:?}",
+                (last_top(&app), caret_screen_y(&app))
+            );
+            assert!(
+                (last_top(&app) - step * (n + 1) as f32).abs() < 0.5,
+                "Enter {n}: step {step}, got {}",
+                last_top(&app)
+            );
+            assert_eq!(
+                with_caret(&app),
+                format!("甲{}|{eol}{eol}乙", eol.repeat(2 * n))
+            );
+        }
+        let expanded = doc_text(&app);
+        app.set_preview_mode(PreviewMode::Source);
+        paint_once(&mut app);
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        assert!((last_top(&app) - step * 7.0).abs() < 0.5);
+        assert_eq!(doc_text(&app), expanded);
+        app.run(Command::Undo);
+        settle(&mut app);
+        assert!((last_top(&app) - step * 6.0).abs() < 0.5);
+        app.run(Command::Redo);
+        settle(&mut app);
+        assert!((last_top(&app) - step * 7.0).abs() < 0.5);
+        assert_eq!(doc_text(&app), expanded);
+        for n in (0..6).rev() {
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(
+                with_caret(&app),
+                format!("甲{}|{eol}{eol}乙", eol.repeat(2 * n))
+            );
+            assert!((last_top(&app) - step * (n + 1) as f32).abs() < 0.5);
+        }
+        assert_eq!(doc_text(&app), source);
+        for _ in 0..6 {
+            app.run(Command::Undo);
+        }
+        settle(&mut app);
+        assert_eq!(doc_text(&app), expanded);
+        app.save_active();
+        settle(&mut app);
+        let path = dir.join("LIVE.md");
+        assert_eq!(std::fs::read(&path).unwrap(), expanded.as_bytes());
+        let other = dir.join("other.md");
+        std::fs::write(&other, "另一篇").unwrap();
+        app.open_path(&other);
+        settle(&mut app);
+        app.open_path(&path);
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        assert!((last_top(&app) - step * 7.0).abs() < 0.5);
+        app.close_tab(app.editor.active.unwrap());
+        app.open_path(&path);
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), expanded);
+        assert!((last_top(&app) - step).abs() < 0.5);
+        assert_eq!(std::fs::read(&path).unwrap(), expanded.as_bytes());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn session_paragraph_at_document_start_and_empty_file() {
+    use winit::keyboard::NamedKey;
+    for source in ["", "乙", "甲\n\n乙", "甲"] {
+        let (mut app, dir) = live_doc("session-edges", source);
+        if source.contains('乙') {
+            put_caret(&mut app, "乙", false);
+        } else if source == "甲" {
+            put_caret(&mut app, "甲", true);
+        }
+        app.start_live_editing();
+        settle(&mut app);
+        let initial = caret_screen_y(&app);
+        for n in 1..=4 {
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let dy = caret_screen_y(&app) - initial;
+            assert!(
+                (dy - 30.0 * n as f32).abs() < 1.0,
+                "{source:?} n={n} dy={dy}, {:?}",
+                with_caret(&app)
+            );
+        }
+        let y = app.ime.cursor.unwrap().y;
+        app.run(plinth_editor::Command::Insert("开".into()));
+        settle(&mut app);
+        assert!(
+            (app.ime.cursor.unwrap().y - y).abs() < 1.0,
+            "{source:?} {}",
+            with_caret(&app)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn session_paragraph_forward_delete_retracts_one_row_at_a_time() {
+    use winit::keyboard::NamedKey;
+    let (mut app, dir) = live_doc("session-delete", "甲\n\n乙");
+    put_caret(&mut app, "甲", true);
+    app.start_live_editing();
+    let step = last_top(&app);
+    for _ in 0..4 {
+        named_key(&mut app, NamedKey::Enter);
+    }
+    settle(&mut app);
+    assert!((last_top(&app) - step * 5.).abs() < 0.5);
+    put_caret(&mut app, "甲", true);
+    for n in (0..4).rev() {
+        named_key(&mut app, NamedKey::Delete);
+        settle(&mut app);
+        assert_eq!(
+            with_caret(&app),
+            format!("甲|{}乙", "\n".repeat((n + 1) * 2))
+        );
+        assert!((last_top(&app) - step * (n + 1) as f32).abs() < 0.5);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn session_paragraph_first_character_keeps_heading_and_fence_spacing() {
+    use winit::{event::Ime, keyboard::NamedKey};
+    for (prefix, anchor) in [("## 标题", "标题"), ("~~~sh\napt\n~~~", "\n~~~")] {
+        for n in [2, 3, 4, 5, 7] {
+            let source = format!("{prefix}{}下一段", "\n".repeat(n));
+            let (mut app, dir) = live_doc("session-heading", &source);
+            put_caret(&mut app, anchor, true);
+            app.start_live_editing();
+            let before = last_top(&app);
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let y = last_top(&app);
+            assert!(
+                y > before,
+                "{prefix} n={n} {before} -> {y}, {:?}",
+                with_caret(&app)
+            );
+            let caret = app.ime.cursor.unwrap().y;
+            app.on_ime(Ime::Preedit("shi".into(), Some((3, 3))));
+            paint_once(&mut app);
+            assert!((last_top(&app) - y).abs() < 0.5);
+            app.on_ime(Ime::Preedit(String::new(), None));
+            app.on_ime(Ime::Commit("是".into()));
+            paint_once(&mut app);
+            assert!(
+                (last_top(&app) - y).abs() < 0.5,
+                "first frame {prefix} n={n}, {y} -> {}",
+                last_top(&app)
+            );
+            settle(&mut app);
+            assert_eq!(
+                doc_text(&app),
+                format!("{prefix}\n\n是{}下一段", "\n".repeat(n))
+            );
+            assert!(
+                (last_top(&app) - y).abs() < 0.5,
+                "{prefix} n={n}, {y} -> {}",
+                last_top(&app)
+            );
+            assert!((app.ime.cursor.unwrap().y - caret).abs() < 1.);
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert!((last_top(&app) - y).abs() < 0.5);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_single_line_break_keeps_the_live_caret_on_the_typed_row() {
     use winit::{event::Ime, keyboard::NamedKey};
@@ -145,7 +349,10 @@ fn empty_paragraph_navigation_and_composition_share_the_same_rows() {
 
     for (ending, eol) in [("lf", "\n"), ("crlf", "\r\n")] {
         let source = format!("正文{}下一段", eol.repeat(6));
-        let (mut app, dir) = live_doc(&format!("paragraph-navigation-{ending}"), &source);
+        let (mut app, dir) = live_doc(
+            &format!("paragraph-navigation-{ending}"),
+            &format!("正文{eol}{eol}下一段"),
+        );
         app.config.markdown_custom_font_size = Some(true);
         app.config.markdown_font_size = Some(20.0);
         app.config.markdown_line_height = Some(1.8);
@@ -158,6 +365,12 @@ fn empty_paragraph_navigation_and_composition_share_the_same_rows() {
             let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             (*laid.tops().last().unwrap(), laid.body_bottom())
         };
+        for _ in 0..2 {
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+        }
+        put_caret(&mut app, "正文", true);
+        settle(&mut app);
         let initial = geometry(&app);
         assert!((initial.0 - 138.0).abs() < 0.5, "{ending}: {initial:?}");
         for (key, k) in [
@@ -214,7 +427,11 @@ fn empty_paragraph_navigation_and_composition_share_the_same_rows() {
             doc_text(&app),
             format!("正文{}字{}下一段", eol.repeat(3), eol.repeat(3))
         );
-        assert!((geometry(&app).0 - 164.0).abs() < 0.5);
+        assert!(
+            (geometry(&app).0 - 184.0).abs() < 0.5,
+            "{:?}",
+            geometry(&app)
+        );
         app.run(plinth_editor::Command::Undo);
         settle(&mut app);
         assert_eq!(doc_text(&app), source);

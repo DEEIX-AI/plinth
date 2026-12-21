@@ -107,6 +107,7 @@ impl Laid {
         let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
         let rope = input.rope;
         let preedit = input.preedit;
+        let paragraphs = input.paragraph_starts;
         let editable = input.editable;
         let checked = input.has_current_source(parsed);
         let decorations = input.decorations;
@@ -165,8 +166,6 @@ impl Laid {
         let widget_buckets = WidgetBuckets::collect(decorations, parsed.blocks.len(), &ranges);
         let mut widgets: Vec<LaidWidget> = Vec::new();
         let (mut y, mut below, mut chars) = (0.0, None, 0);
-        let blank_row =
-            plinth_typeset::blank_row_height_with(key.base, key.line_height, key.paragraph_gap);
         let body_margin = key.base * key.paragraph_gap;
         let body_line = key.base * key.line_height;
         let (offset, height) = super::types::line_box(cx.body_baseline(), key.base);
@@ -179,6 +178,16 @@ impl Laid {
             space_width,
         );
         let mut raw = raw;
+        if !checked
+            && let Some((_, raw)) = raw.as_mut()
+            && let Some(live) = live
+        {
+            // 后台解析期间只让实时叶子持有新增的空段，不能再套用旧文档的空行偏移。
+            let first = live.leaf.start.min(live.at);
+            raw.empty_paragraphs = paragraphs
+                .partition_point(|&p| p < live.at)
+                .saturating_sub(paragraphs.partition_point(|&p| p <= first));
+        }
         let mut code_row = None;
         if on_gap {
             // 未闭合围栏的第一处换行仍由等宽代码行排版，不能再把同一行交给正文。
@@ -211,17 +220,7 @@ impl Laid {
             range
         };
         let after = prose_rows(blank.after());
-        let paragraph_gap = |prev, next, count, block: &Block| {
-            let gap = ParagraphGap::between(prev, next, body_margin, body_line, count);
-            if matches!(
-                block,
-                Block::Heading(..) | Block::Code { fence: Some(_), .. }
-            ) {
-                gap.after_block()
-            } else {
-                gap
-            }
-        };
+        let paragraph_gap = |prev, next| ParagraphGap::between(prev, next, body_margin, body_line);
         let mut stale = Vec::new();
         let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
         let mut fresh = 0usize;
@@ -313,47 +312,33 @@ impl Laid {
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
             let offsets = prose_rows(blank.before(i));
             let collapsed = below.map_or(0.0, |prev: f32| prev.max(margin));
-            let space = if !editable {
-                collapsed
-            } else if i == 0 {
-                let space = offsets.len().saturating_sub(1) as f32 * blank_row;
-                if checked && offsets.len() > 1 {
-                    blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
-                }
-                space
-            } else if offsets.len() <= 2
-                || (!checked
-                    && blocks
-                        .last()
-                        .is_some_and(|(_, b)| b.editing_blank_height() > 0.0))
-            {
-                // 解析滞后且原文已包含新增行时，仅折叠外边距，避免重复计高。
-                collapsed
-            } else {
-                let prev = &parsed.blocks[i - 1];
-                let gap = paragraph_gap(below.unwrap_or_default(), margin, offsets.len() - 1, prev);
-                let space = gap.height();
-                // 解析滞后时保留未编辑块的高度，不把旧偏移绑定到新原文。
-                if checked {
-                    let first = first_line(
-                        prev,
-                        rope,
-                        blank.offsets()[offsets.start],
-                        parsed.preserve_line_breaks,
-                    );
-                    let placed =
-                        blanks.push(offsets, rope, y, space, 0.0, GapOwner::BeforeBlock(i));
-                    if matches!(
-                        prev,
-                        Block::Paragraph(_)
-                            | Block::Heading(..)
-                            | Block::Code { fence: Some(_), .. }
-                    ) {
-                        placed.align_paragraphs(gap, center, indent, first);
-                    }
-                }
-                space
-            };
+            // 只有顶层块之间的额外空段参与排版；列表内部的行槽由列表块自己生成。
+            let space =
+                if !editable || !checked || offsets.len() <= 1 || (i > 0 && offsets.len() == 2) {
+                    collapsed
+                } else {
+                    let first = if i == 0 {
+                        FirstLine::Paragraph
+                    } else {
+                        first_line(
+                            &parsed.blocks[i - 1],
+                            rope,
+                            blank.offsets()[offsets.start],
+                            parsed.preserve_line_breaks,
+                        )
+                    };
+                    let gap = paragraph_gap(below.unwrap_or_default(), margin);
+                    blanks
+                        .push(
+                            offsets,
+                            rope,
+                            y,
+                            collapsed,
+                            indent,
+                            GapOwner::BeforeBlock(i),
+                        )
+                        .align_paragraphs(gap, center, indent, first, blank.offsets(), paragraphs)
+                };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
                 key.width,
@@ -436,36 +421,46 @@ impl Laid {
             let first = first_line(prev, rope, start, parsed.preserve_line_breaks);
             // 单个常规文件结束符没有常驻空行。显式进入该位置时，按续行或新段定位。
             if after.len() > 2 || live.is_some_and(|l| l.at >= start) {
-                let gap = paragraph_gap(below.unwrap_or_default(), 0.0, after.len() - 2, prev);
-                let space = if after.len() > 2 || first == FirstLine::Paragraph {
-                    gap.height() + body_line
-                } else if first == FirstLine::Continuation {
-                    body_line
-                } else {
-                    0.0
-                };
-                blanks
-                    .push(after, rope, y, space, indent, GapOwner::Trailing)
-                    .align_paragraphs(gap, center, indent, first);
-                y += space;
+                let gap = paragraph_gap(below.unwrap_or_default(), 0.0);
+                y += blanks
+                    .push(after, rope, y, 0.0, indent, GapOwner::Trailing)
+                    .align_paragraphs(gap, center, indent, first, blank.offsets(), paragraphs);
             }
         }
-        // A note with only blank lines has no Markdown blocks, but those rows still
-        // need real source positions in the editable view.
-        if let (Some(range), Some(rope)) = (&empty, rope) {
-            let raw = Raw::new(
-                rope.to_string().into(),
-                range.clone(),
-                range.end,
-                0,
-                true,
-                None,
-            )
-            .with_parse_options(parsed.parse_options)
-            .with_hide_syntax(key.hide_syntax);
-            let laid = cx.layout_raw(raw, key.width, key.block_options());
+        // 全空文档没有解析块，首行仍是一个可编辑的正文位置。
+        if let (Some(_), Some(rope)) = (&empty, rope) {
+            let first = rope.line(0).to_string();
+            let first = first.trim_end_matches(['\r', '\n']);
+            let raw = Raw::new(first.into(), 0..first.len(), first.len(), 0, true, None)
+                .with_parse_options(parsed.parse_options)
+                .with_hide_syntax(key.hide_syntax);
+            let mut laid = cx.layout_raw(raw, key.width, key.block_options());
             starts.push(0);
             tops.push(0.0);
+            if rope.len_lines() > 1 {
+                let offsets: Arc<[usize]> = (0..rope.len_lines())
+                    .map(|i| rope.line_to_byte(i))
+                    .chain(std::iter::once(rope.len_bytes() + 1))
+                    .collect();
+                blanks = BlankGaps::new(Arc::clone(&offsets), Arc::from([]), space_width);
+                laid.height = blanks
+                    .push(
+                        0..offsets.len(),
+                        Some(rope),
+                        0.0,
+                        0.0,
+                        indent,
+                        GapOwner::Trailing,
+                    )
+                    .align_paragraphs(
+                        paragraph_gap(0.0, 0.0),
+                        center,
+                        indent,
+                        FirstLine::Paragraph,
+                        &offsets,
+                        paragraphs,
+                    );
+            }
             y = laid.height;
             blocks.push((0, Arc::new(laid)));
         }

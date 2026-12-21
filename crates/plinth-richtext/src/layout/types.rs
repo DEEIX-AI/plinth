@@ -189,6 +189,8 @@ impl Key {
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
 /// 不依赖顶层 `App`。
 pub struct LayoutInput<'a> {
+    /// 当前文档会话里由正文回车创建的段首，按原文 UTF-8 字节偏移升序。
+    pub paragraph_starts: &'a [usize],
     /// 当前主题的排版参数。
     pub style: &'a plinth_theme::TypesetStyle,
     /// 当前文档原文（用于光标所在叶子块的即时排版）。

@@ -50,6 +50,7 @@ pub mod editorconfig;
 pub mod encoding;
 mod indentation;
 pub(crate) mod large;
+mod paragraphs;
 mod preview;
 pub(crate) mod progress;
 
@@ -563,6 +564,8 @@ pub struct Document {
     byte_edits: std::collections::VecDeque<(u64, std::ops::Range<usize>, std::ops::Range<usize>)>,
     /// 最近的若干次改动按实际应用顺序记录的字节替换步骤列表，供装饰层在多光标及撤销/重做后精确映射。
     pub(crate) byte_change_steps: ByteStepLog,
+    /// 本次打开期间由排版视图创建的段首，跟随文本事务移动，不写入文件。
+    paragraphs: paragraphs::Paragraphs,
     /// 文档的文本：`rope`，或按需读取磁盘的大文件。
     pub(crate) text: Content,
     /// 最近观察到的元数据，用于合并重复通知。冲突期间它可以领先于编辑基线。
@@ -671,6 +674,7 @@ impl Document {
             edits: std::collections::VecDeque::new(),
             byte_edits: std::collections::VecDeque::new(),
             byte_change_steps: std::collections::VecDeque::new(),
+            paragraphs: paragraphs::Paragraphs::default(),
             text,
             disk_mtime: None,
             disk_len: 0,

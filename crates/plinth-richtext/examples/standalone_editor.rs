@@ -136,6 +136,7 @@ impl StandaloneHost {
             let token = |_| Color::hex(0x005cc5);
             let image_path = |_: &str| None;
             let input = LayoutInput {
+                paragraph_starts: &[],
                 style: &TypesetStyle::BUILTIN,
                 rope: Some(&self.rope),
                 preedit,
@@ -258,6 +259,7 @@ fn main() {
         let token = |_| Color::hex(0x005cc5);
         let image_path = |_: &str| None;
         let input = LayoutInput {
+            paragraph_starts: &[],
             style: &TypesetStyle::BUILTIN,
             rope: Some(&host.rope),
             preedit: "",

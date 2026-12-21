@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use plinth_markdown::{BlankRows, Block, Markdown};
+use plinth_markdown::{BlankRows, Markdown};
 use plinth_render::Rect;
 use plinth_typeset::ParagraphGap;
 
@@ -25,57 +25,59 @@ pub(super) enum FirstLine {
     Paragraph,
 }
 
-/// 正文每两次换行落一段。标题和围栏后从后文往前配对，文末始终可落笔。
-/// 水平空白有真实列，调用方始终保留该行。
-fn paragraph_stop(row: usize, count: usize, after_block: bool, tail: bool) -> bool {
-    let blanks = count - usize::from(tail);
-    let first = if after_block { blanks % 2 } else { 1 };
-    row % 2 == first || (tail && row + 1 == count)
-}
-
-/// 快速按键时上一帧可能尚未排版，直接用当前解析的源码行和命中测试共用停靠规则。
+/// 相邻的源码分隔行整体折叠。快速按键不依赖上一帧是否已经画出。
 pub(crate) fn blank_separator_at(
     md: &Markdown,
     rope: &ropey::Rope,
     source: usize,
+    paragraphs: &[usize],
 ) -> Option<Range<usize>> {
     let blank = &md.blank_rows;
     let blocks = md.ranges.get(..blank.before_len())?;
     let next = blocks.partition_point(|r| r.start <= source);
-    let prev = md.blocks.get(next.checked_sub(1)?)?;
+    if blocks.is_empty() {
+        if source == 0 || source >= rope.len_bytes() || !md.blocks.is_empty() {
+            return None;
+        }
+        let k = paragraphs.partition_point(|&p| p <= source);
+        let prev = k.checked_sub(1).map_or(0, |i| paragraphs[i]);
+        let left = rope
+            .get_line(rope.byte_to_line(prev))
+            .map(|line| prev + line.len_bytes())?;
+        return (source >= left)
+            .then(|| left..paragraphs.get(k).copied().unwrap_or(rope.len_bytes()));
+    }
     let tail = next == blocks.len();
     let offsets = &blank.offsets()[if tail {
         blank.after()
     } else {
         blank.before(next)
     }];
-    let (end, starts) = offsets.split_last()?;
-    if source >= *end {
+    let (&end, starts) = offsets.split_last()?;
+    let end = end.min(rope.len_bytes());
+    if source >= end || source < *starts.first()? {
         return None;
     }
-    let row = starts.partition_point(|&s| s <= source).checked_sub(1)?;
-    let range = starts[row]..offsets[row + 1];
-    if !tail && starts.len() == 1 {
-        return Some(range);
-    }
-    if !tail
-        && !matches!(
-            prev,
-            Block::Paragraph(_) | Block::Heading(..) | Block::Code { fence: Some(_), .. }
-        )
-    {
+    let i = starts.partition_point(|&s| s <= source) - 1;
+    let row = starts[i];
+    let k = paragraphs.partition_point(|&p| p < row);
+    if row == 0 || paragraphs.get(k) == Some(&row) {
         return None;
     }
-    if paragraph_stop(
-        row,
-        starts.len(),
-        !matches!(prev, Block::Paragraph(_)),
-        tail,
-    ) || !matches!(rope.get_byte(range.start), Some(b'\r' | b'\n'))
-    {
-        return None;
-    }
-    Some(range)
+    // 完整跨过分隔符，但保留两侧可编辑的段首。
+    let left = k
+        .checked_sub(1)
+        .and_then(|j| starts.binary_search(&paragraphs[j]).ok())
+        .map_or(
+            if starts[0] == 0 {
+                offsets[1]
+            } else {
+                starts[0]
+            },
+            |j| offsets[j + 1],
+        );
+    let right = paragraphs.get(k).map_or(end, |&p| p.min(end));
+    Some(left..right)
 }
 
 struct BlankRow {
@@ -154,22 +156,36 @@ impl BlankGap {
         center: f32,
         indent: f32,
         first: FirstLine,
-    ) {
+        offsets: &[usize],
+        paragraphs: &[usize],
+    ) -> f32 {
         self.indent_x = indent;
         self.first = Some(first);
-        let tail = self.owner == GapOwner::Trailing;
-        let count = self.rows.len();
-        self.stops.retain(|&i| {
-            paragraph_stop(i, count, first == FirstLine::Paragraph, tail) || self.rows[i].cols > 0
-        });
+        let starts = &offsets[self.offsets.clone()];
+        self.stops
+            .retain(|&i| starts[i] == 0 || paragraphs.binary_search(&starts[i]).is_ok());
+        let mut visible = 0;
         for (i, row) in self.rows.iter_mut().enumerate() {
             let top = if i == 0 && first != FirstLine::Paragraph {
                 0.0
             } else {
-                gap.row_top(i)
+                gap.row_top(visible)
             };
             row.center = top + center;
+            if self.stops.get(visible) == Some(&i) {
+                visible += 1;
+            }
         }
+        self.height = match self.owner {
+            GapOwner::Trailing if visible > 0 => gap.row_bottom(visible - 1),
+            GapOwner::Trailing if starts.len() == 2 && first == FirstLine::Joined => 0.0,
+            GapOwner::Trailing if starts.len() == 2 && first == FirstLine::Continuation => {
+                gap.row_bottom(0) - gap.row_top(0)
+            }
+            GapOwner::Trailing => gap.row_bottom(0),
+            _ => gap.height(visible),
+        };
+        self.height
     }
 
     fn row_indent_x(&self, row: usize) -> f32 {
@@ -260,7 +276,7 @@ impl BlankGaps {
     }
 
     /// 判断新解析的 `blank` 空行索引结构是否与当前空行槽完全一致，以决定能否走单块就地平移快路径。
-    pub(super) fn matches_layout(&self, blank: &BlankRows) -> bool {
+    pub(super) fn matches_layout(&self, blank: &BlankRows, paragraphs: &[usize]) -> bool {
         if blank.offsets().len() != self.offsets.len()
             || blank.in_offsets().len() != self.in_offsets.len()
         {
@@ -268,6 +284,19 @@ impl BlankGaps {
         }
         let mut in_counts: Vec<(usize, usize)> = Vec::new();
         for gap in &self.gaps {
+            // 行数相同的替换仍可能移除段首。快路径只复用可见行完全一致的几何。
+            if gap.first.is_some() {
+                let offsets = &blank.offsets()[gap.offsets.clone()];
+                let first = paragraphs.partition_point(|&p| p < offsets[0]);
+                let end = paragraphs.partition_point(|&p| p < offsets[offsets.len() - 1]);
+                let implicit = (offsets[0] == 0).then_some(0);
+                if !gap.stops.iter().map(|&i| offsets[i]).eq(implicit
+                    .into_iter()
+                    .chain(paragraphs[first..end].iter().copied()))
+                {
+                    return false;
+                }
+            }
             match gap.owner {
                 GapOwner::BeforeBlock(b) => {
                     if gap.offsets != blank.before(b) {
@@ -389,10 +418,7 @@ impl BlankGaps {
         // 空行光标与正文光标保持一致高度；在整段空行槽内居中并留出上下 1px 间隙，
         // 既不会因为单行槽高偏窄而变短，也不会侵入上下相邻段落。
         let (caret_y, caret_h) = if gap.first.is_some() {
-            let top = center - body_height * 0.5;
-            // 源码恢复到末尾分隔符时，让插入标记留在空白内，避免盖住下一段。
-            let last = (gap.bottom() - body_height).max(gap.top);
-            (top.min(last), body_height)
+            (center - body_height * 0.5, body_height)
         } else {
             let min_y = gap.top + 1.0;
             let max_bottom = gap.bottom() - 1.0;
@@ -518,16 +544,23 @@ mod tests {
     fn paragraph_gap_clicks_and_arrows_use_the_visible_caret_centers() {
         let offsets = Arc::from([10_usize, 11, 12, 13, 14, 15]);
         let mut gaps = BlankGaps::new(offsets, Arc::from([]), 8.0);
-        let gap = ParagraphGap::between(10.0, 0.0, 10.0, 36.0, 5);
+        let gap = ParagraphGap::between(10.0, 0.0, 10.0, 36.0);
         gaps.push(
             0..6,
             None,
             100.0,
-            gap.height(),
+            gap.height(2),
             0.0,
             GapOwner::BeforeBlock(1),
         )
-        .align_paragraphs(gap, 18.5, 40.0, FirstLine::Continuation);
+        .align_paragraphs(
+            gap,
+            18.5,
+            40.0,
+            FirstLine::Continuation,
+            &[10, 11, 12, 13, 14, 15],
+            &[11, 13],
+        );
         for source in [10, 12, 14] {
             assert_eq!(gaps.locate(source).unwrap().1, source - 10);
             assert!(!gaps.gaps[0].stops.contains(&(source - 10)));

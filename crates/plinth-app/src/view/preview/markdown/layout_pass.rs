@@ -83,6 +83,10 @@ fn with_layout_input<R>(
     let rope = app.editor.active().and_then(|d| d.text().rope());
     let md = &mut app.preview.markdown;
     let input = LayoutInput {
+        paragraph_starts: app
+            .editor
+            .active()
+            .map_or(&[], |doc| doc.paragraph_starts()),
         rope,
         preedit,
         surface: p.editor_bg,

@@ -24,9 +24,16 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        // 闭围栏末尾已经是正文边界，块内及开围栏仍走围栏编辑规则。
+        let after_fence = !shift
+            && doc.selection.is_empty()
+            && leaf.as_ref().is_some_and(|l| !l.prose)
+            && self.live_fenced().is_some_and(|f| {
+                f.closed && doc.selection.head == plinth_richtext::line_end(rope, f.last)
+            });
         let Some(plan) = commands::plan_enter(
             rope,
-            leaf.as_ref(),
+            leaf.as_ref().filter(|_| !after_fence),
             doc.selection,
             operation,
             shift,
@@ -38,6 +45,7 @@ impl App {
         let start = plan.replace.start;
         let opens_empty = plan.opens_empty_paragraph;
         let trailing = plan.trailing_len;
+        let paragraph_start = plan.paragraph_start;
         if plan.explicit_transaction {
             if !doc.fits_edit(plan.replace.start, plan.replace.end)
                 || plan
@@ -57,6 +65,12 @@ impl App {
                 doc.selection = plinth_core::Selection::new(plan.replace.start, plan.replace.end);
             }
             self.run_source_edit(plinth_editor::Command::Insert(plan.text));
+        }
+        if let Some(pos) = paragraph_start
+            && let Some(doc) = self.editor.active_mut()
+            && doc.revision != previous_revision
+        {
+            doc.remember_paragraph_start(pos);
         }
         if opens_empty {
             self.remember_empty_paragraph(previous_revision, start, trailing);
@@ -187,7 +201,7 @@ impl App {
         {
             return true;
         }
-        if self.backspace_empty_paragraph() {
+        if self.backspace_empty_paragraph() || self.delete_paragraph_break(false) {
             return true;
         }
         if let Some(done) = self.live_fenced_backspace() {
@@ -305,9 +319,47 @@ impl App {
         true
     }
 
+    /// 移动光标或重做之后，仍能按原来的正文回车单位退格和向前删除。
+    fn delete_paragraph_break(&mut self, forward: bool) -> bool {
+        let Some(doc) = self.editor.active().filter(|doc| {
+            doc.selection.is_empty() && !doc.has_cursors() && !doc.paragraph_starts().is_empty()
+        }) else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let at = doc.selection.head;
+        let line = rope.char_to_line(at);
+        let end = if forward { line + 2 } else { line };
+        if end < 2
+            || end >= rope.len_lines()
+            || doc
+                .paragraph_starts()
+                .binary_search(&rope.line_to_byte(end))
+                .is_err()
+        {
+            return false;
+        }
+        let a = plinth_richtext::line_end(rope, end - 2);
+        let b = rope.line_to_char(end);
+        if b != plinth_richtext::line_end(rope, end)
+            || at != (if forward { a } else { b })
+            || rope.line_to_char(end - 1) != plinth_richtext::line_end(rope, end - 1)
+        {
+            return false;
+        }
+        self.apply_backspace_action(BackspaceAction::Replace {
+            range: a..b,
+            insert: String::new(),
+            caret: Some(a),
+        });
+        true
+    }
+
     /// 处理正文末尾的向前删除键。
     pub(super) fn live_delete(&mut self) -> bool {
-        if self.live_fenced_delete() {
+        if self.delete_paragraph_break(true) || self.live_fenced_delete() {
             return true;
         }
         if self.seamless_delete() || self.delete_adjacent_image(true) {
