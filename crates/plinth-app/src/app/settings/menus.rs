@@ -37,6 +37,7 @@ impl App {
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
+            Setting::ImageLocation => *target == MenuTarget::ImageLocation,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
@@ -49,8 +50,20 @@ impl App {
     }
 
     pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {
+        // This window can be reused by a different editor. Never commit a draft to its workspace.
+        if self.settings.project.0 != project.0
+            && matches!(
+                self.settings.editing,
+                Some((Setting::ImageFolder | Setting::ImageName, _))
+            )
+        {
+            self.settings_cancel_field();
+        }
         self.settings.project = project;
         self.refresh_project_markdown();
+        if self.settings.selected == Setting::ImageFolder && !self.image_location().has_path() {
+            self.settings.selected = Setting::ImageLocation;
+        }
         self.request_redraw();
     }
 
@@ -177,6 +190,7 @@ impl App {
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
+            Setting::ImageLocation => super::image_location_label(self.image_location()),
             Setting::DefaultFileLocation => {
                 if let Some(path) = self
                     .config

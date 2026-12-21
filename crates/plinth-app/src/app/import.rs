@@ -203,6 +203,10 @@ fn resolve_import_assets_dir(configured: Option<&str>) -> String {
     let Some(raw) = configured else {
         return "assets".to_owned();
     };
+    let (location, raw) = plinth_editor::paste::ImageLocation::parse(None, Some(raw));
+    if location == plinth_editor::paste::ImageLocation::Custom {
+        return "assets".to_owned();
+    }
     let trimmed = raw
         .trim()
         .trim_start_matches("./")

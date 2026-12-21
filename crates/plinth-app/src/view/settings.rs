@@ -697,8 +697,23 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = match setting {
-                        Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
+                        Setting::ImageWorkspaceOverride
+                            if app.workspace_config_root().is_none() =>
+                        {
                             t!("settings-workspace-image-folder-no-workspace")
+                        }
+                        Setting::ImageWorkspaceOverride if !app.image_workspace_override() => {
+                            t!("settings-image-global-desc")
+                        }
+                        Setting::ImageFolder
+                            if app.image_location()
+                                == plinth_editor::paste::ImageLocation::Custom =>
+                        {
+                            if app.image_workspace_override() {
+                                t!("settings-image-custom-project-desc")
+                            } else {
+                                t!("settings-image-custom-desc")
+                            }
                         }
                         Setting::FilesExclude
                             if app.config.files_visibility
@@ -843,9 +858,33 @@ fn draw_row(
 /// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &app.palette;
-    let text = app.settings_copy_text(row.setting).unwrap_or_default();
+    let Some(text) = app.settings_copy_text(row.setting) else {
+        if matches!(
+            row.setting,
+            Setting::ImageSavePreview | Setting::ImageLinkPreview
+        ) {
+            let hint = t!("settings-image-preview-incomplete");
+            let width = frame.measure(FontKind::Ui, app.fonts.ui_small, hint);
+            ui_text_small(
+                frame,
+                app,
+                row.control.right() - width,
+                row.control,
+                hint,
+                p.text_muted,
+                clip,
+            );
+        }
+        return;
+    };
     let icon_w = crate::layout::LINK_ICON_W;
-    let text = if row.setting == Setting::Version {
+    let text = if matches!(
+        row.setting,
+        Setting::ImageSavePreview | Setting::ImageLinkPreview
+    ) {
+        let room = (row.control.w - icon_w - crate::layout::VALUE_PADDING).max(0.0);
+        ellipsize(frame, &text, app.fonts.ui, room)
+    } else if row.setting == Setting::Version {
         let room = (row.control.w - icon_w - crate::layout::VALUE_PADDING).max(0.0);
         truncate_end(frame, &text, app.fonts.ui, room)
     } else {
@@ -859,9 +898,11 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);
     match row.setting {
-        Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-            icons::copy(frame, center, p.text_dim, clip)
-        }
+        Setting::ImageSavePreview
+        | Setting::ImageLinkPreview
+        | Setting::Version
+        | Setting::SyncStatusOverview
+        | Setting::SyncFormWorkspace => icons::copy(frame, center, p.text_dim, clip),
         Setting::ReleaseNotes => {
             icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip)
         }
@@ -888,9 +929,7 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let font_combo = row.setting.control() == SettingControl::Font;
-    let enabled = !(row.setting == Setting::WorkspaceImageFolder
-        && app.workspace_config_root().is_none())
-        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
+    let enabled = !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
     let menu_open = app.settings_menu_open(row.setting);
 
@@ -906,12 +945,15 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),
-        Setting::WorkspaceImageFolder => (
-            app.panels.project_image_folder.clone(),
-            t!("settings-workspace-image-folder-placeholder"),
-        ),
-        Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
-        Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
+        Setting::ImageFolder => {
+            let hint = if app.image_location() == plinth_editor::paste::ImageLocation::Custom {
+                "../assets"
+            } else {
+                "assets"
+            };
+            (Some(app.image_folder_input().to_owned()), hint)
+        }
+        Setting::ImageName => (app.effective_image_name().map(str::to_owned), "image"),
         Setting::FilesExclude => (
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),

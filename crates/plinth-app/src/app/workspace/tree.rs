@@ -1069,7 +1069,7 @@ impl App {
         } else {
             Focus::Tree
         };
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         if self.editor.workspace.is_none() {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             return;

@@ -442,6 +442,10 @@ impl App {
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
+            MenuTarget::ImageLocation => plinth_editor::paste::ImageLocation::ALL
+                .into_iter()
+                .map(|location| MenuEntry::Item(MenuCommand::ImageLocation(location), true))
+                .collect(),
             MenuTarget::DefaultFileLocation => {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::DefaultFileLocationNone, true)];
                 let options = self.default_file_location_options();
@@ -997,6 +1001,7 @@ impl App {
                 | MenuTarget::ParagraphSpacing
                 | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
+                | MenuTarget::ImageLocation
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
@@ -1029,6 +1034,7 @@ impl App {
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
+            MenuTarget::ImageLocation => Some(Setting::ImageLocation),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),

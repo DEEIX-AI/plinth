@@ -130,6 +130,8 @@ impl App {
                 plinth_config::MathAlign::Center => 0,
                 plinth_config::MathAlign::Left => 1,
             },
+            Setting::ImageSyntax => usize::from(self.config.markdown_image_html == Some(true)),
+            Setting::ImageAlt => usize::from(self.config.markdown_image_empty_alt == Some(true)),
             Setting::ImageInsertAction => plinth_config::ImageInsertAction::ALL
                 .iter()
                 .position(|&a| a == self.image_insert_action())
@@ -340,6 +342,15 @@ impl App {
                 if let Some(&choice) = plinth_config::MathAlign::ALL.get(index) {
                     self.set_markdown_math_align(choice);
                 }
+            }
+            Setting::ImageSyntax | Setting::ImageAlt => {
+                if setting == Setting::ImageSyntax {
+                    self.config.markdown_image_html = Some(index == 1);
+                } else {
+                    self.config.markdown_image_empty_alt = Some(index == 1);
+                }
+                self.save_config();
+                self.request_redraw();
             }
             Setting::ImageInsertAction => {
                 if let Some(&choice) = plinth_config::ImageInsertAction::ALL.get(index) {

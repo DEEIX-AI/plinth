@@ -43,7 +43,13 @@ impl Setting {
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
+            Setting::ImageWorkspaceOverride => t!("settings-workspace-image-folder"),
+            Setting::ImageLocation => t!("settings-image-location"),
+            Setting::ImageLinkPreview => t!("settings-image-link-preview"),
+            Setting::ImageSavePreview => t!("settings-image-save-preview"),
+            Setting::ImageAskName => t!("settings-image-ask-name"),
+            Setting::ImageSyntax => t!("settings-image-syntax"),
+            Setting::ImageAlt => t!("settings-image-alt"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
@@ -280,7 +286,8 @@ impl Setting {
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
-            Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
+            Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
+            Setting::ImageAskName => Some(t!("settings-image-ask-name-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -539,8 +546,7 @@ impl Setting {
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::SidebarTransparency => SettingControl::Slider,
-            Setting::WorkspaceImageFolder
-            | Setting::ImageFolder
+            Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
             | Setting::SpellCheckDictionary
@@ -573,6 +579,8 @@ impl Setting {
             | Setting::DefaultFileExtension
             | Setting::DefaultFileName
             | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageSyntax
+            | Setting::ImageAlt
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::SyncConflictPolicy
@@ -665,6 +673,8 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
+            | Setting::ImageWorkspaceOverride
+            | Setting::ImageAskName
             | Setting::ImageLocalizeRemote
             | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
@@ -687,6 +697,7 @@ impl Setting {
             | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
+            | Setting::ImageLocation
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -698,9 +709,11 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-                SettingControl::CopyValue
-            }
+            Setting::ImageSavePreview
+            | Setting::ImageLinkPreview
+            | Setting::Version
+            | Setting::SyncStatusOverview
+            | Setting::SyncFormWorkspace => SettingControl::CopyValue,
             Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
                 SettingControl::Link
             }

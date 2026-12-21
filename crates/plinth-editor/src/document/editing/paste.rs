@@ -102,44 +102,115 @@ fn free_path(dir: &Path, name: &OsStr, is_dir: bool, naming: Naming) -> PathBuf 
         .expect("候选名字无穷多，总有一个未被占用")
 }
 
-/// 按设置 `folder`（`markdown.imageFolder`）返回文档 `doc` 的图片目录。
-///
-/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名；未设置时为文档所在的目录。
-pub fn image_folder(doc: &Path, folder: Option<&str>) -> PathBuf {
-    let dir = doc.parent().unwrap_or(Path::new(""));
-    match folder.map(str::trim).filter(|f| !f.is_empty()) {
-        Some(folder) => dir.join(folder.replace(FILENAME, &doc_stem(doc))),
-        None => dir.to_path_buf(),
+/// A workspace override replaces the global destination. Its scope is independent of its base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageLocation {
+    /// Next to the document.
+    Document,
+    /// A subfolder of the document directory.
+    DocumentFolder,
+    /// At the root of the active workspace folder.
+    Workspace,
+    /// A subfolder of the active workspace folder.
+    WorkspaceFolder,
+    /// An absolute or parent-relative path.
+    Custom,
+}
+
+impl ImageLocation {
+    /// Display order in the location picker.
+    pub const ALL: [Self; 5] = [
+        Self::Document,
+        Self::DocumentFolder,
+        Self::Workspace,
+        Self::WorkspaceFolder,
+        Self::Custom,
+    ];
+
+    /// Whether this mode takes a path from the user.
+    pub fn has_path(self) -> bool {
+        !matches!(self, Self::Document | Self::Workspace)
+    }
+
+    /// Old workspace paths containing a filename template were document-relative.
+    /// An explicit workspace prefix keeps that distinction even when editing a template.
+    pub fn parse<'a>(project: Option<&'a str>, global: Option<&'a str>) -> (Self, &'a str) {
+        let project = project.map(str::trim).filter(|s| !s.is_empty());
+        let raw = project.or(global).unwrap_or_default().trim();
+        match raw {
+            "" | "." | "./" => (Self::Document, ""),
+            "${workspace}" | "${workspace}/" => (Self::Workspace, ""),
+            _ if let Some(path) = raw.strip_prefix("${workspace}/") => {
+                (Self::WorkspaceFolder, path)
+            }
+            _ if Path::new(raw).is_absolute()
+                || raw == ".."
+                || raw.starts_with("../")
+                || raw.starts_with("..\\") =>
+            {
+                (Self::Custom, raw)
+            }
+            _ if let Some(path) = raw.strip_prefix("./") => (Self::DocumentFolder, path),
+            _ if project.is_none() || raw.contains(FILENAME) || raw.starts_with(".\\") => {
+                (Self::DocumentFolder, raw)
+            }
+            _ => (Self::WorkspaceFolder, raw),
+        }
+    }
+
+    /// Serialize an explicit location without changing the meaning of legacy paths.
+    pub fn setting(self, path: &str, project: bool) -> Option<String> {
+        let path = path.trim();
+        match self {
+            Self::Document => Some(".".into()),
+            Self::Workspace => Some("${workspace}".into()),
+            Self::Custom => {
+                (Self::parse(None, Some(path)).0 == Self::Custom).then(|| path.to_owned())
+            }
+            Self::DocumentFolder | Self::WorkspaceFolder => {
+                if path.is_empty()
+                    || path.starts_with(['/', '\\'])
+                    || path.contains(':')
+                    || path
+                        .split(['/', '\\'])
+                        .any(|part| matches!(part, "." | ".."))
+                {
+                    return None;
+                }
+                let prefix = match self {
+                    Self::WorkspaceFolder
+                        if !project
+                            || path.contains(FILENAME)
+                            || path.starts_with("${workspace}") =>
+                    {
+                        "${workspace}/"
+                    }
+                    Self::DocumentFolder if project || path.starts_with("${workspace}") => "./",
+                    _ => "",
+                };
+                Some(format!("{prefix}{path}"))
+            }
+        }
+    }
+
+    /// Expand the document stem and resolve against the selected base without disk access.
+    pub fn resolve(self, root: Option<&Path>, doc: &Path, path: &str) -> PathBuf {
+        let dir = doc.parent().unwrap_or(Path::new(""));
+        let base = match self {
+            Self::Workspace | Self::WorkspaceFolder => root.unwrap_or(dir),
+            _ => dir,
+        };
+        if !self.has_path() {
+            return base.to_path_buf();
+        }
+        base.join(path.replace(FILENAME, &doc_stem(doc)))
     }
 }
 
-/// Resolve per-workspace attachment folder (`folder` in `.plinth/config.json`) relative to workspace
-/// `root` when it is a plain path (e.g. `assets/images`), or relative to `doc`'s directory when it
-/// starts with `./`, `../`, is `.` / `..`, or expands `${filename}`.
-pub fn workspace_image_folder(root: Option<&Path>, doc: &Path, folder: &str) -> PathBuf {
-    let trimmed = folder.trim();
-    if trimmed.is_empty() {
-        return doc.parent().unwrap_or(Path::new("")).to_path_buf();
-    }
-    let expanded = trimmed.replace(FILENAME, &doc_stem(doc));
-    let expanded_path = Path::new(&expanded);
-    if expanded_path.is_absolute() {
-        return expanded_path.to_path_buf();
-    }
-    let doc_relative = trimmed == "."
-        || trimmed == ".."
-        || trimmed.starts_with("./")
-        || trimmed.starts_with("../")
-        || trimmed.starts_with(".\\")
-        || trimmed.starts_with("..\\")
-        || trimmed.contains(FILENAME);
-    if doc_relative {
-        doc.parent().unwrap_or(Path::new("")).join(expanded_path)
-    } else {
-        root.or_else(|| doc.parent())
-            .unwrap_or(Path::new(""))
-            .join(expanded_path)
-    }
+/// Resolve a document-relative image setting with no workspace.
+pub fn image_folder(doc: &Path, folder: Option<&str>) -> PathBuf {
+    let (location, path) = ImageLocation::parse(None, folder);
+    location.resolve(None, doc, path)
 }
 
 /// 按设置 `name`（`markdown.imageName`）返回粘贴图片的文件名（含扩展名 `.png`）。
@@ -495,19 +566,115 @@ pub fn markdown_links_with_options(
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
 ) -> Snippet {
+    inserted_links(
+        doc_dir,
+        root,
+        files,
+        ImageLinkOptions {
+            style,
+            escape_url,
+            ..Default::default()
+        },
+    )
+}
+
+/// Formatting preferences for new image links.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ImageLinkOptions {
+    /// Relative or absolute link style.
+    pub style: plinth_config::ImagePathStyle,
+    /// Percent-encode URL punctuation.
+    pub escape_url: bool,
+    /// Use HTML for images only.
+    pub html: bool,
+    /// Leave the alt text empty instead of inserting the file stem.
+    pub empty_alt: bool,
+}
+
+/// Format a mixed selection of images and regular attachments, selecting the single label when applicable.
+pub fn inserted_links(
+    doc_dir: Option<&Path>,
+    root: Option<&Path>,
+    files: &[PathBuf],
+    options: ImageLinkOptions,
+) -> Snippet {
+    formatted_links(
+        files.iter().map(PathBuf::as_path),
+        options,
+        |file, image| {
+            if image {
+                format_link_path(doc_dir, root, file, options.style)
+            } else {
+                link_path(doc_dir, root, file)
+            }
+        },
+    )
+}
+
+/// Format a candidate link without accessing the filesystem. The file may not exist yet.
+/// The actual insertion resolves symlinks and any collision suffix after saving.
+pub fn preview_image_link(
+    doc_dir: Option<&Path>,
+    root: Option<&Path>,
+    file: &Path,
+    options: ImageLinkOptions,
+) -> String {
+    formatted_links(std::iter::once(file), options, |file, _| {
+        if options.style != plinth_config::ImagePathStyle::Absolute
+            && let Some(dir) = doc_dir
+            && (file.starts_with(dir) || root.is_some_and(|r| file.starts_with(r)))
+            && let Some(relative) = relative_components(dir, file)
+        {
+            return apply_path_style(slash_components(&relative), options.style);
+        }
+        apply_path_style(slash_components(file), options.style)
+    })
+    .text
+}
+
+fn formatted_links<'a>(
+    files: impl ExactSizeIterator<Item = &'a Path>,
+    options: ImageLinkOptions,
+    path: impl Fn(&Path, bool) -> String,
+) -> Snippet {
+    let ImageLinkOptions {
+        escape_url,
+        html,
+        empty_alt,
+        ..
+    } = options;
+    let single = files.len() == 1;
     let mut text = String::new();
     let mut placeholder = None;
-    for (i, file) in files.iter().enumerate() {
+    for (i, file) in files.enumerate() {
         if i > 0 {
             text.push(' ');
         }
         let image = is_markdown_image(file);
-        let label = if image {
+        let label = if image && empty_alt {
+            None
+        } else if image {
             file.file_stem()
         } else {
             file.file_name()
         };
-        let label = escape_brackets(&label.unwrap_or_default().to_string_lossy());
+        let label = label.unwrap_or_default().to_string_lossy();
+        let raw = path(file, image);
+        if image && html {
+            let src = if escape_url {
+                percent_encode_link_path(&raw)
+            } else {
+                raw
+            };
+            let attr = |s: &str| plinth_preview::export::escape_html_text(s).replace('"', "&quot;");
+            text.push_str(&format!(r#"<img src="{}" alt=""#, attr(&src)));
+            let start = text.chars().count();
+            text.push_str(&attr(&label));
+            placeholder = Some(start..text.chars().count());
+            text.push_str("\">");
+            continue;
+        }
+        let label = escape_brackets(&label);
         let opening = if image { "![" } else { "[" };
 
         text.push_str(opening);
@@ -515,19 +682,17 @@ pub fn markdown_links_with_options(
         text.push_str(&label);
         placeholder = Some(start..start + label.chars().count());
         text.push_str("](");
-        let target = if image {
-            format_link_target_escaped(doc_dir, root, file, style, escape_url)
-        } else if escape_url {
-            percent_encode_link_path(&link_path(doc_dir, root, file))
+        let target = if escape_url {
+            percent_encode_link_path(&raw)
         } else {
-            escape_link_path(&link_path(doc_dir, root, file), "")
+            escape_link_path(&raw, "")
         };
         text.push_str(&target);
         text.push(')');
     }
     Snippet {
         text,
-        placeholder: placeholder.filter(|_| files.len() == 1),
+        placeholder: placeholder.filter(|_| single),
     }
 }
 
@@ -569,26 +734,23 @@ pub fn format_link_path(
     file: &Path,
     style: plinth_config::ImagePathStyle,
 ) -> String {
-    match style {
-        plinth_config::ImagePathStyle::Relative => link_path(doc_dir, root, file),
-        plinth_config::ImagePathStyle::DotSlash => {
-            let rel = link_path(doc_dir, root, file);
-            let is_windows_drive = rel.as_bytes().get(1) == Some(&b':');
-            if rel.starts_with('/')
-                || rel.starts_with("./")
-                || rel.starts_with("../")
-                || is_windows_drive
-            {
-                rel
-            } else {
-                format!("./{rel}")
-            }
-        }
-        plinth_config::ImagePathStyle::Absolute => {
-            let abs =
-                plinth_config::files::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-            slash_components(&abs)
-        }
+    if style == plinth_config::ImagePathStyle::Absolute {
+        let abs = plinth_config::files::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        return slash_components(&abs);
+    }
+    apply_path_style(link_path(doc_dir, root, file), style)
+}
+
+fn apply_path_style(path: String, style: plinth_config::ImagePathStyle) -> String {
+    if style == plinth_config::ImagePathStyle::DotSlash
+        && !path.starts_with('/')
+        && !path.starts_with("./")
+        && !path.starts_with("../")
+        && path.as_bytes().get(1) != Some(&b':')
+    {
+        format!("./{path}")
+    } else {
+        path
     }
 }
 
@@ -632,6 +794,10 @@ fn relative(from: &Path, to: &Path) -> Option<PathBuf> {
         (Ok(from), Ok(to)) => (from, to),
         _ => (from.to_path_buf(), to.to_path_buf()),
     };
+    relative_components(&from, &to)
+}
+
+fn relative_components(from: &Path, to: &Path) -> Option<PathBuf> {
     let from: Vec<_> = from.components().collect();
     let to: Vec<_> = to.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();

@@ -1132,6 +1132,7 @@ impl App {
                 plinth_config::StartupBehavior::ALL.get(i)
                     == Some(&self.config.effective_startup_behavior())
             }
+            MenuCommand::ImageLocation(location) => location == self.image_location(),
             MenuCommand::DefaultFileLocationNone => self
                 .config
                 .default_file_location

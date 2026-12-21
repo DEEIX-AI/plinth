@@ -214,7 +214,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 SettingsPage::Interface,
                 3 + plinth_config::Motion::ALL.len(),
             ),
-            (SettingsPage::Images, 5),
+            (SettingsPage::Images, 7),
         ] {
             app.settings_show_page(page);
             let layout = app.settings_layout();
@@ -485,17 +485,15 @@ fn writing_preview_image_sources_and_unified_diff_stay_in_the_sample() {
             );
             if setting == Setting::ImageLocalizeRemote {
                 assert_eq!(*source, ImageSource::Remote);
-                assert_eq!(target, ImageSource::SAVED);
+                assert_eq!(target, &format!("![bay]({})", ImageSource::SAVED));
             } else {
                 assert_eq!(*source, ImageSource::Local(action));
-                assert_eq!(
-                    target,
-                    match action {
-                        ImageInsertAction::CopyExternal => "img/bay.png",
-                        ImageInsertAction::CopyAlways => "./img/bay.png",
-                        ImageInsertAction::KeepPath => source.path(),
-                    }
-                );
+                let path = match action {
+                    ImageInsertAction::CopyExternal => "img/bay.png",
+                    ImageInsertAction::CopyAlways => "./img/bay.png",
+                    ImageInsertAction::KeepPath => source.path(),
+                };
+                assert_eq!(target, &format!("![bay]({path})"));
             }
             for ms in [280, 1120, 1830, 2370] {
                 app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
@@ -506,6 +504,63 @@ fn writing_preview_image_sources_and_unified_diff_stay_in_the_sample() {
         }
         assert!(app.editor.active().is_none() && app.editor.workspace.is_none());
     }
+}
+
+#[test]
+fn writing_preview_image_storage_uses_sample_paths_and_the_effective_link_options() {
+    use crate::app::settings::preview::{FileSample, Scene};
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760., 618., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.config.markdown_image_folder = Some("private".into());
+    app.panels.project_image_folder = Some("shared".into());
+    let before = app.config.clone();
+    show(&mut app, Setting::ImageLocation);
+    let preview = app.settings.preview.as_mut().unwrap();
+    let Scene::Files(FileSample::Location { saved, link }) = &preview.scene else {
+        unreachable!()
+    };
+    assert_eq!(saved, "img/bay.png");
+    assert_eq!(link, "![bay](../img/bay.png)");
+    assert_eq!(preview.moment(false).index, 2);
+    preview.fixed_ms = Some(2350);
+    shoot(&mut app, "image-location-example");
+    app.cursor_left();
+    show(&mut app, Setting::ImageAskName);
+    let preview = app.settings.preview.as_ref().unwrap();
+    assert_eq!(preview.moment(false).index, 2);
+    for ms in [850, 1700, 3060] {
+        app.settings.preview.as_mut().unwrap().fixed_ms = Some(ms);
+        shoot(&mut app, &format!("image-ask-name-{ms}"));
+    }
+    assert!(app.bars.goto_input.is_none());
+    assert!(app.editor.active().is_none());
+    assert_eq!(app.config, before);
+    app.cursor_left();
+    app.panels.project_image_folder = None;
+    app.config.markdown_image_html = Some(true);
+    app.config.markdown_image_empty_alt = Some(true);
+    app.panels.project_markdown.image_path_style = Some(plinth_config::ImagePathStyle::DotSlash);
+    show(&mut app, Setting::ImageLocation);
+    let preview = app.settings.preview.as_ref().unwrap();
+    let Scene::Files(FileSample::Location { saved, link }) = &preview.scene else {
+        unreachable!()
+    };
+    assert_eq!(saved, "day/img/bay.png");
+    assert_eq!(link, r#"<img src="./img/bay.png" alt="">"#);
+    app.cursor_left();
+    show(&mut app, Setting::ImageEscapeUrl);
+    let preview = app.settings.preview.as_ref().unwrap();
+    let Scene::Files(FileSample::Attachment { output, .. }) = &preview.scene else {
+        unreachable!()
+    };
+    assert_eq!(output, r#"<img src="./bay%201%232.png" alt="">"#);
 }
 
 #[test]

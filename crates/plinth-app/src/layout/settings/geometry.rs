@@ -177,6 +177,7 @@ pub struct SettingsView<'a> {
     pub terminal: f32,
     pub modules: Modules,
     /// 正在输入的设置项。
+    pub show_image_folder: bool,
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
@@ -339,6 +340,7 @@ impl SettingsLayout {
             has_custom_shortcuts,
             terminal,
             modules,
+            show_image_folder,
             editing,
             scroll,
             offset: _,
@@ -588,6 +590,9 @@ impl SettingsLayout {
             let top = y;
             let group_start = rows.len();
             for setting in in_group {
+                if setting == Setting::ImageFolder && !show_image_folder {
+                    continue;
+                }
                 if !searching && !setting.visible_in_status_mode(status_bar_mode) {
                     continue;
                 }

@@ -927,15 +927,30 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",
                 ),
+                b(
+                    "askImageName",
+                    false,
+                    "Ask for a filename before saving a clipboard image. 粘贴剪贴板图片时询问文件名。",
+                ),
+                b(
+                    "imageHtml",
+                    false,
+                    "Insert new images as HTML img elements. 插入图片时使用 HTML。",
+                ),
+                b(
+                    "imageEmptyAlt",
+                    false,
+                    "Leave alternative text empty for inserted images. 新插入图片的替代文本留空。",
+                ),
                 s(
                     "imageFolder",
                     None,
-                    "Folder where pasted/dropped images are saved (e.g. assets or ${filename}.assets). 图片与附件保存目录。",
+                    "Image destination. Use ./ for the document or ${workspace}/ for the workspace. 工作区保存位置覆盖全局设置，支持 ${filename}。",
                 ),
                 s(
                     "imageName",
                     None,
-                    "Template for pasted image filenames (e.g. ${date}-${uuid}). 粘贴图片自动命名规则。",
+                    "Filename template for clipboard images and downloads. 支持 ${date} 和 ${filename}，无需扩展名。",
                 ),
                 e(
                     "imageInsertAction",

@@ -28,9 +28,11 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
     app.open_settings();
     app.settings_show_page(crate::layout::SettingsPage::Images);
     paint(&mut app);
+    app.settings_toggle(crate::layout::Setting::ImageWorkspaceOverride);
+    paint(&mut app);
     let settings_layout = app.settings_layout();
     let row_y = settings_layout
-        .row(crate::layout::Setting::WorkspaceImageFolder)
+        .row(crate::layout::Setting::ImageFolder)
         .unwrap()
         .control
         .y;
@@ -39,7 +41,7 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
     paint(&mut app);
     click_part(
         &mut app,
-        crate::layout::SettingsPart::Field(crate::layout::Setting::WorkspaceImageFolder),
+        crate::layout::SettingsPart::Field(crate::layout::Setting::ImageFolder),
     );
     app.edit_field(|f| {
         f.select_all();
@@ -389,4 +391,335 @@ fn cleanup_skips_images_in_shared_attachment_directories() {
     );
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn image_storage_cancelling_a_new_folder_keeps_keyboard_focus_on_a_visible_setting() {
+    use crate::layout::{Setting, SettingsPage};
+    use plinth_editor::paste::ImageLocation;
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.choose_image_location(ImageLocation::Custom);
+    assert_eq!(app.settings.selected, Setting::ImageFolder);
+    assert_eq!(app.settings_copy_text(Setting::ImageLinkPreview), None);
+    assert_eq!(app.settings_copy_text(Setting::ImageSavePreview), None);
+    app.settings_cancel_field();
+    assert_eq!(app.settings.selected, Setting::ImageLocation);
+    assert_eq!(app.image_location(), ImageLocation::Document);
+    assert!(app.settings_layout().row(Setting::ImageFolder).is_none());
+    app.choose_image_location(ImageLocation::DocumentFolder);
+    app.edit_field(|field| field.insert("../outside"));
+    app.settings_leave_field();
+    assert_eq!(
+        app.settings.error.as_ref().unwrap().0,
+        Setting::ImageLocation
+    );
+    assert_eq!(app.settings.selected, Setting::ImageLocation);
+    assert!(app.config.markdown_image_folder.is_none());
+}
+
+#[test]
+fn image_storage_switching_workspaces_discards_unconfirmed_directory_and_name() {
+    use plinth_editor::paste::ImageLocation;
+    let first = sample_folder("image-settings-a");
+    let second = sample_folder("image-settings-b");
+    for root in [&first, &second] {
+        plinth_config::Config::save_project_image_folder(root, Some("media")).unwrap();
+    }
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.set_settings_project((Some(first.clone()), None));
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.choose_image_location(ImageLocation::WorkspaceFolder);
+    app.edit_field(|f| f.insert("draft"));
+    app.set_settings_project((Some(second.clone()), None));
+    app.settings_leave_field();
+    assert_eq!(app.image_folder_input(), "media");
+    assert_eq!(
+        plinth_config::Config::load_project(&second)
+            .unwrap()
+            .0
+            .markdown_image_folder
+            .as_deref(),
+        Some("media")
+    );
+    app.settings_start_editing(Setting::ImageName);
+    app.edit_field(|f| f.insert("unconfirmed"));
+    app.set_settings_project((Some(first.clone()), None));
+    app.settings_leave_field();
+    assert_eq!(app.effective_image_name(), None);
+    assert_eq!(app.image_folder_input(), "media");
+    let _ = std::fs::remove_dir_all(first);
+    let _ = std::fs::remove_dir_all(second);
+}
+
+#[test]
+fn image_storage_custom_parent_paths_preview_the_resolved_file() {
+    use plinth_editor::paste::ImageLocation;
+    let root = sample_folder("image-custom-preview");
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.set_settings_project((Some(root.clone()), Some(root.join("day/Trip.md"))));
+    app.open_settings_page(Some(SettingsPage::Images));
+    app.choose_image_location(ImageLocation::Custom);
+    app.edit_field(|f| f.insert("../pics"));
+    let example = app.settings_copy_text(Setting::ImageSavePreview).unwrap();
+    assert_eq!(Path::new(&example), Path::new("pics/image.png"));
+    assert_eq!(
+        app.settings_copy_text(Setting::ImageLinkPreview).as_deref(),
+        Some("![image](../pics/image.png)")
+    );
+    assert!(!root.join("pics").exists());
+    app.settings_cancel_field();
+    app.settings_toggle(Setting::ImageWorkspaceOverride);
+    app.choose_image_location(ImageLocation::Custom);
+    app.edit_field(|f| f.insert("../../outside"));
+    assert!(app.settings_copy_text(Setting::ImageSavePreview).is_none());
+    assert!(app.settings_copy_text(Setting::ImageLinkPreview).is_none());
+    app.settings_cancel_field();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn image_storage_shows_one_destination_and_honors_the_workspace_override() {
+    use crate::layout::{Setting, SettingsPage};
+    let root = sample_folder("image-folder-368");
+    let dir = root.join("notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = dir.join("post.md");
+    std::fs::write(&doc, "").unwrap();
+    plinth_config::Config::save_project_image_folder(&root, Some("attachments")).unwrap();
+    let mut app = blank_app(false);
+    app.config.markdown_image_folder = Some("images".into());
+    app.config.markdown_image_name = Some("shot".into());
+    app.open_path(&root);
+    app.open_path(&doc);
+    app.paste_image(b"first");
+    assert_eq!(
+        std::fs::read(root.join("attachments/shot.png")).unwrap(),
+        b"first"
+    );
+    assert!(!dir.join("images/shot.png").exists());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    paint(&mut app);
+    let layout = app.settings_layout();
+    assert!(layout.row(Setting::ImageFolder).is_some());
+    assert!(app.switch_on(Setting::ImageWorkspaceOverride));
+    assert_eq!(app.image_folder_input(), "attachments");
+    assert_eq!(
+        Path::new(&app.settings_copy_text(Setting::ImageSavePreview).unwrap()),
+        Path::new("attachments/shot.png")
+    );
+    app.settings_toggle(Setting::ImageWorkspaceOverride);
+    assert!(!app.switch_on(Setting::ImageWorkspaceOverride));
+    assert_eq!(app.image_folder_input(), "images");
+    assert_eq!(
+        Path::new(&app.settings_copy_text(Setting::ImageSavePreview).unwrap()),
+        Path::new("notes/images/shot.png")
+    );
+    app.close_settings();
+    app.paste_image(b"next");
+    assert_eq!(std::fs::read(dir.join("images/shot.png")).unwrap(), b"next");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore = "Uses the process-wide UI locale for a separate snapshot run"]
+fn image_storage_narrow_english() {
+    let previous = plinth_i18n::locale();
+    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
+    image_storage_standalone_preview_tracks_edits_and_syncs_the_destination();
+    plinth_i18n::set_locale(previous);
+}
+
+#[test]
+fn image_storage_standalone_preview_tracks_edits_and_syncs_the_destination() {
+    use crate::layout::{Setting, SettingsPage};
+    use plinth_editor::paste::ImageLocation;
+    let root = sample_folder("image-storage-settings");
+    let dir = root.join("notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = dir.join("Travel.md");
+    std::fs::write(&doc, "").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&doc);
+    let mut plinth = crate::plinth::Plinth::new(None, None);
+    let main = plinth.add_detached(app);
+    let settings = plinth.settings_for_test(main, SettingsPage::Images);
+    settings.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        740.0,
+        662.0,
+        SCALE,
+        settings.palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    settings.measure_fonts();
+    paint(settings);
+    assert!(
+        settings
+            .settings_layout()
+            .row(Setting::ImageFolder)
+            .is_none()
+    );
+    settings.settings_toggle(Setting::ImageWorkspaceOverride);
+    click_part(settings, SettingsPart::Action(Setting::ImageLocation));
+    assert_eq!(menu_commands(settings).len(), ImageLocation::ALL.len());
+    shoot(settings, "image-location-menu");
+    settings.run_menu_command(MenuCommand::ImageLocation(ImageLocation::WorkspaceFolder));
+    settings.edit_field(|f| f.insert("assets/${filename}"));
+    assert_eq!(
+        Path::new(
+            &settings
+                .settings_copy_text(Setting::ImageSavePreview)
+                .unwrap()
+        ),
+        Path::new("assets/Travel/image.png")
+    );
+    assert_eq!(
+        settings
+            .settings_copy_text(Setting::ImageLinkPreview)
+            .unwrap(),
+        "![image](../assets/Travel/image.png)"
+    );
+    assert!(!root.join("assets").exists());
+    settings.settings_commit_field();
+    settings.choose_image_location(ImageLocation::DocumentFolder);
+    settings.edit_field(|f| f.insert("invalid/../outside"));
+    settings.settings_commit_field();
+    assert!(settings.settings.error.is_some());
+    settings.settings_cancel_field();
+    assert_eq!(settings.image_location(), ImageLocation::WorkspaceFolder);
+    settings.settings_start_editing(Setting::ImageName);
+    settings.edit_field(|f| f.insert("shot"));
+    settings.settings_commit_field();
+    settings.set_segmented_choice(Setting::ImageSyntax, 1);
+    settings.set_segmented_choice(Setting::ImageAlt, 1);
+    assert_eq!(
+        settings
+            .settings_copy_text(Setting::ImageLinkPreview)
+            .unwrap(),
+        r#"<img src="../assets/Travel/shot.png" alt="">"#
+    );
+    settings.set_segmented_choice(Setting::ImageSyntax, 0);
+    settings.set_segmented_choice(Setting::ImageAlt, 0);
+    assert_eq!(
+        settings
+            .settings_copy_text(Setting::ImageLinkPreview)
+            .unwrap(),
+        "![shot](../assets/Travel/shot.png)"
+    );
+    settings.settings.scroll = 0.0;
+    shoot(settings, "image-storage");
+    settings.settings_scroll_setting_into_view(Setting::CleanUnusedImages);
+    shoot(settings, "image-insertion");
+    plinth.settle_for_test();
+    let editor = plinth.app(main);
+    editor.paste_image(b"content");
+    assert_eq!(
+        std::fs::read(root.join("assets/Travel/shot.png")).unwrap(),
+        b"content"
+    );
+    assert_eq!(
+        editor
+            .editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "![shot](../assets/Travel/shot.png)"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn workspace_image_settings_do_not_grant_downloads_or_writes_outside_the_root() {
+    let dir = sample_folder("image-storage-escape");
+    let root = dir.join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&note);
+    app.panels.project_markdown.localize_remote_images = Some(true);
+    assert!(!app.effective_image_localize_remote());
+    app.config.markdown_image_localize_remote = Some(true);
+    assert!(app.effective_image_localize_remote());
+    app.panels.project_markdown.localize_remote_images = Some(false);
+    assert!(!app.effective_image_localize_remote());
+    app.panels.project_image_folder = Some("../escape".into());
+    app.paste_image(b"test");
+    assert!(!dir.join("escape").exists());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&dir, root.join("linked")).unwrap();
+        app.panels.project_image_folder = Some("linked/escape".into());
+        app.paste_image(b"test");
+        assert!(!dir.join("escape").exists());
+    }
+    assert_eq!(app.editor.active().unwrap().text().end_pos(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_storage_failed_override_keeps_existing_files_and_global_destination() {
+    let root = sample_folder("image-invalid-config");
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, b"{broken").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.config.markdown_image_folder = Some("pics".into());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    app.settings_toggle(Setting::ImageWorkspaceOverride);
+    assert!(matches!(
+        app.settings.error,
+        Some((Setting::ImageWorkspaceOverride, _))
+    ));
+    assert!(!app.image_workspace_override());
+    assert_eq!(app.image_folder_input(), "pics");
+    assert_eq!(std::fs::read(&config).unwrap(), b"{broken");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn image_storage_existing_workspace_name_is_edited_in_place_and_can_follow_global() {
+    let root = sample_folder("image-workspace-name");
+    let config = plinth_config::WorkspaceLayout::new(&root).config_path();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"markdown":{"imageFolder":"attachments","imageName":"local","other":"keep"}}"#,
+    )
+    .unwrap();
+    let mut app = blank_app(false);
+    app.config.markdown_image_name = Some("global".into());
+    app.open_path(&root);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Images);
+    app.settings_start_editing(Setting::ImageName);
+    assert_eq!(app.settings.editing.as_ref().unwrap().1.text(), "local");
+    app.edit_field(|field| field.insert("updated"));
+    app.settings_commit_field();
+    app.refresh_project_markdown();
+    assert_eq!(app.effective_image_name(), Some("updated"));
+    assert_eq!(app.config.markdown_image_name.as_deref(), Some("global"));
+    app.settings_start_editing(Setting::ImageName);
+    app.edit_field(|field| {
+        field.set_text("");
+        true
+    });
+    let example = app.settings_copy_text(Setting::ImageSavePreview).unwrap();
+    assert!(example.ends_with("global.png"), "{example}");
+    app.settings_commit_field();
+    app.refresh_project_markdown();
+    assert_eq!(app.effective_image_name(), Some("global"));
+    assert_eq!(app.image_folder_input(), "attachments");
+    assert!(std::fs::read_to_string(config).unwrap().contains("keep"));
+    let _ = std::fs::remove_dir_all(root);
 }

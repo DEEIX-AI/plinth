@@ -8,6 +8,9 @@ impl App {
         let modules = self.settings_modules();
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
+                .into_iter()
+                .filter(|s| *s != Setting::ImageFolder || self.image_location().has_path())
+                .collect()
         } else if self.detail_subpage_setting().is_some() {
             self.settings_layout()
                 .rows
@@ -25,7 +28,10 @@ impl App {
             let mode = self.status_bar_mode();
             Setting::all(modules)
                 .into_iter()
-                .filter(|s| s.visible_in_status_mode(mode))
+                .filter(|s| {
+                    s.visible_in_status_mode(mode)
+                        && (*s != Setting::ImageFolder || self.image_location().has_path())
+                })
                 .collect()
         }
     }

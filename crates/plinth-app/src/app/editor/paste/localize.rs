@@ -4,14 +4,22 @@ use std::path::{Path, PathBuf};
 
 use plinth_editor::paste;
 
+#[derive(Clone, Copy)]
+pub(super) struct Destination<'a> {
+    pub folder: &'a Path,
+    pub owner: Option<&'a Path>,
+    pub boundary: Option<&'a Path>,
+    pub name: Option<&'a str>,
+}
+
 /// 将 Markdown 文本中引用的 `http(s)://` 网络图片拉取并保存到 `folder`，按 `style` 与 `escape_url` 改写本地链接。
 ///
 /// 跳过代码块与行内代码；单个 URL 下载失败时保留原链接；同一 URL 在一次粘贴内复用同一本地副本。
-pub(crate) fn localize_remote_markdown_with_options(
+pub(super) fn localize_remote_markdown_with_options(
     text: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: (&Path, Option<&Path>),
+    folder: Destination<'_>,
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -95,7 +103,7 @@ fn localize_line_outside_code(
     line: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: (&Path, Option<&Path>),
+    folder: Destination<'_>,
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -177,7 +185,7 @@ fn localize_plain_images(
     text: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: (&Path, Option<&Path>),
+    folder: Destination<'_>,
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -277,7 +285,7 @@ fn rewrite_remote_image_dest(
     inside_paren: &str,
     doc_dir: &Path,
     root: Option<&Path>,
-    folder: (&Path, Option<&Path>),
+    folder: Destination<'_>,
     style: plinth_config::ImagePathStyle,
     escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
@@ -305,11 +313,22 @@ fn rewrite_remote_image_dest(
         existing.clone()
     } else {
         let bytes = fetch(&normalized_url).ok()?;
-        let filename = inferred_remote_image_name(&normalized_url, &bytes);
-        // 下载完成再持锁，避免等待网络时阻塞同目录的保存。
-        let (folder, owner) = folder;
-        let _lock = crate::app::workspace::note_io::acquire_workspace_write_lock(owner).ok()?;
-        let path = paste::save_image(folder, &filename, &bytes).ok()?;
+        let mut filename = inferred_remote_image_name(&normalized_url, &bytes);
+        if let Some(name) = folder.name
+            && let Some((_, extension)) = filename.rsplit_once('.')
+        {
+            filename = format!("{name}.{extension}");
+        }
+        // Download first. Recheck the destination after the network wait and under its lock.
+        let _lock =
+            crate::app::workspace::note_io::acquire_workspace_write_lock(folder.owner).ok()?;
+        if folder
+            .boundary
+            .is_some_and(|base| !super::image_folder_inside(base, folder.folder))
+        {
+            return None;
+        }
+        let path = paste::save_image(folder.folder, &filename, &bytes).ok()?;
         cached.insert(normalized_url, path.clone());
         created.push(path.clone());
         path
@@ -431,6 +450,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn downloaded_images_follow_explicit_names_preserve_extensions_and_never_overwrite() {
+        let root =
+            std::env::temp_dir().join(format!("plinth-localize-named-{}", std::process::id()));
+        let docs = root.join("notes");
+        let folder = root.join("attachments/images");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("shot.jpg"), b"keep").unwrap();
+        let (text, created) = localize_remote_markdown_with_options(
+            "![alt](https://example.com/source.jpg) ![](https://example.com/b.png)",
+            &docs,
+            Some(&root),
+            Destination {
+                folder: &folder,
+                owner: Some(&root),
+                boundary: Some(&root),
+                name: Some("shot"),
+            },
+            plinth_config::ImagePathStyle::Relative,
+            false,
+            &|_| Ok(b"data".to_vec()),
+        );
+        assert_eq!(
+            text,
+            "![alt](../attachments/images/shot-1.jpg) ![](../attachments/images/shot.png)"
+        );
+        assert_eq!(
+            created,
+            [folder.join("shot-1.jpg"), folder.join("shot.png")]
+        );
+        assert_eq!(std::fs::read(folder.join("shot.jpg")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn localize_remote_markdown_downloads_dedups_and_respects_path_style_and_code() {
         let dir =
             std::env::temp_dir().join(format!("plinth-localize-remote-{}", std::process::id()));
@@ -465,7 +519,12 @@ mod tests {
             input,
             &docs,
             Some(&root),
-            (&assets, Some(&root)),
+            Destination {
+                folder: &assets,
+                owner: Some(&root),
+                boundary: Some(&root),
+                name: None,
+            },
             plinth_config::ImagePathStyle::DotSlash,
             false,
             &fetcher,
@@ -530,7 +589,12 @@ mod tests {
             &input,
             &docs,
             Some(&root),
-            (&assets, Some(&root)),
+            Destination {
+                folder: &assets,
+                owner: Some(&root),
+                boundary: Some(&root),
+                name: None,
+            },
             plinth_config::ImagePathStyle::Relative,
             false,
             &fetcher,

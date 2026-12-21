@@ -400,6 +400,15 @@ pub enum UserEvent {
 pub enum PromptKind {
     /// 跳转到行（`⌃G`）。
     GoTo,
+    /// A clipboard image held until the name is confirmed.
+    ImageName {
+        png: std::sync::Arc<[u8]>,
+        doc_id: plinth_editor::DocumentId,
+        revision: u64,
+        selection: plinth_core::Selection,
+        document: PathBuf,
+        folder: PathBuf,
+    },
 }
 
 impl App {

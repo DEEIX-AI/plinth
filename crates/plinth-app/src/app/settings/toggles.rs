@@ -270,11 +270,9 @@ impl App {
 
     /// 返回当前生效的网络图片本地化开关（工作区 `.plinth/config.json` 优先于全局配置）。
     pub(crate) fn effective_image_localize_remote(&self) -> bool {
-        self.panels
-            .project_markdown
-            .localize_remote_images
-            .or(self.config.markdown_image_localize_remote)
-            == Some(true)
+        // A shared workspace can opt out, but cannot authorize downloads for the user.
+        self.image_localize_remote_on()
+            && self.panels.project_markdown.localize_remote_images != Some(false)
     }
 
     /// 返回当前生效的图片链接百分号编码开关（工作区 `.plinth/config.json` 优先于全局配置）。
@@ -431,6 +429,7 @@ impl App {
         match setting {
             #[cfg(target_os = "macos")]
             Setting::SidebarVibrancy => self.window.reduce_transparency,
+            Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
@@ -456,6 +455,8 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
+            Setting::ImageWorkspaceOverride => self.image_workspace_override(),
+            Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -602,6 +603,11 @@ impl App {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
             }
+            Setting::ImageWorkspaceOverride => {
+                self.set_image_workspace_override(on);
+                return;
+            }
+            Setting::ImageAskName => self.config.markdown_ask_image_name = Some(on),
             Setting::ImageLocalizeRemote => {
                 self.config.markdown_image_localize_remote = Some(on);
             }

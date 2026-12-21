@@ -9,6 +9,8 @@ mod card;
 mod colors;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
+mod images;
+pub(in crate::app) use images::image_location_label;
 mod fields;
 #[cfg(target_os = "macos")]
 mod quick_look;
@@ -72,7 +74,10 @@ pub struct SettingsState {
     pub(crate) test_theme_tools: bool,
     /// This App hosts the separate settings window rather than an editor.
     pub(crate) standalone: bool,
+    /// Draft location stays local to the field until the user confirms a valid path.
+    pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
     /// Workspace context synced from the active window; the settings window owns no documents.
+    pub(crate) image_preview_root: Option<PathBuf>,
     pub(crate) project: (Option<PathBuf>, Option<PathBuf>),
     /// 浮层是否打开。
     ///
@@ -391,7 +396,7 @@ impl App {
             {
                 None
             }
-            SettingsPart::Field(Setting::WorkspaceImageFolder)
+            SettingsPart::Switch(Setting::ImageWorkspaceOverride)
                 if self.workspace_config_root().is_none() =>
             {
                 None
@@ -457,6 +462,7 @@ impl App {
     /// 返回 `SettingControl::CopyValue` 行右侧展示的动态摘要文本。
     pub(crate) fn settings_copy_text(&self, setting: Setting) -> Option<String> {
         match setting {
+            Setting::ImageSavePreview | Setting::ImageLinkPreview => self.image_example(setting),
             Setting::SyncStatusOverview => Some(self.sync_status_summary_label()),
             Setting::SyncFormWorkspace => Some(self.sync_form_workspace_label()),
             _ => crate::layout::about_value(setting),
@@ -537,6 +543,7 @@ impl App {
                 .terminal
                 .share(self.terminal_enabled()),
             modules: self.settings_modules(),
+            show_image_folder: self.image_location().has_path(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
@@ -933,10 +940,15 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
-        if setting == Setting::SyncFormWorkspace {
-            let text = self.sync_form_workspace_label();
-            self.set_clipboard(text, false);
-            self.flash_done(t!("settings-copied"));
+        if matches!(
+            setting,
+            Setting::ImageSavePreview | Setting::ImageLinkPreview | Setting::SyncFormWorkspace
+        ) {
+            if let Some(text) = self.settings_copy_text(setting)
+                && self.set_clipboard(text, false)
+            {
+                self.flash_done(t!("settings-copied"));
+            }
             return;
         }
         if setting == Setting::SyncStatusOverview {

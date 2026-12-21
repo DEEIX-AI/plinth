@@ -321,8 +321,7 @@ pub struct Config {
     pub markdown_text_replacements: Option<bool>,
     /// Whether common English spelling typos are automatically corrected on word boundaries, default off.
     pub markdown_spell_auto_correct: Option<bool>,
-    /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
-    /// 时为文档所在的目录。
+    /// Image destination relative to the document or the workspace. A project value overrides the global setting.
     pub markdown_image_folder: Option<String>,
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。
@@ -331,6 +330,12 @@ pub struct Config {
     pub markdown_image_insert_action: Option<ImageInsertAction>,
     /// 插入图片链接时使用的路径风格（相对路径 / `./` 前缀 / 绝对路径），默认为紧凑相对路径。
     pub markdown_image_path_style: Option<ImagePathStyle>,
+    /// Ask for a filename before saving a clipboard image. 粘贴剪贴板图片时询问文件名。
+    pub markdown_ask_image_name: Option<bool>,
+    /// Insert new images as HTML img elements. 插入图片时使用 HTML。
+    pub markdown_image_html: Option<bool>,
+    /// Leave alternative text empty for inserted images. 新插入图片的替代文本留空。
+    pub markdown_image_empty_alt: Option<bool>,
     /// 插入图片或附件链接时，是否对空格、`%`、`#`、`()` 等 URL 敏感字符进行百分号编码，默认为否。
     pub markdown_escape_image_url: Option<bool>,
     /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
@@ -711,6 +716,28 @@ impl Config {
         folder: Option<&str>,
         history: Option<&Path>,
     ) -> std::io::Result<()> {
+        Self::save_project_image_value(root, "imageFolder", folder, history)
+    }
+
+    /// Update an existing workspace filename override without rewriting unrelated settings.
+    ///
+    /// # Errors
+    /// Returns the read, backup or write error if the project config could not be safely updated.
+    pub fn save_project_image_name(root: &Path, name: Option<&str>) -> std::io::Result<()> {
+        Self::save_project_image_value(
+            root,
+            "imageName",
+            name,
+            crate::files::local_history_dir().as_deref(),
+        )
+    }
+
+    fn save_project_image_value(
+        root: &Path,
+        key: &str,
+        value: Option<&str>,
+        history: Option<&Path>,
+    ) -> std::io::Result<()> {
         let layout = crate::WorkspaceLayout::new(root);
         layout.ensure_initialized()?;
         let path = layout.config_path();
@@ -739,7 +766,7 @@ impl Config {
             crate::files::write_atomic_bytes(&backup, &old)?;
         }
 
-        let clean = folder.map(str::trim).filter(|s| !s.is_empty());
+        let clean = value.map(str::trim).filter(|s| !s.is_empty());
         let mut markdown_map = root_map
             .get("markdown")
             .and_then(Json::as_object)
@@ -747,10 +774,10 @@ impl Config {
             .unwrap_or_default();
         match clean {
             Some(value) => {
-                markdown_map.insert("imageFolder".to_owned(), Json::String(value.to_owned()));
+                markdown_map.insert(key.to_owned(), Json::String(value.to_owned()));
             }
             None => {
-                markdown_map.remove("imageFolder");
+                markdown_map.remove(key);
             }
         }
         if markdown_map.is_empty() {

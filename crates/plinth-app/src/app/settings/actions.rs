@@ -394,6 +394,7 @@ impl App {
             Setting::FileIconThemes => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
+            Setting::ImageLocation => MenuTarget::ImageLocation,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => MenuTarget::ExportPreset,

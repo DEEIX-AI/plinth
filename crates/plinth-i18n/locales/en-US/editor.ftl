@@ -183,7 +183,12 @@ editor-paste-cut-items = { $count ->
     }
 editor-paste-copy-failed = Couldn’t copy “{ $name }”: { $error }
 editor-paste-failed = Couldn’t paste “{ $name }”: { $error }
-editor-paste-image-save-first = Save this file first; the image will be saved in its folder
+editor-image-prompt-title = Image name
+editor-image-prompt-hint = ↵ Save · Esc Cancel
+editor-image-prompt-invalid = Enter a valid filename without a path
+editor-image-prompt-stale = The note or destination changed. Paste the image again.
+editor-image-folder-unsafe = Cannot save images here. Check the location and workspace boundaries.
+editor-paste-image-save-first = Save the document before pasting an image
 editor-paste-image-markdown-only = Images can only be pasted into Markdown files or the file tree
 editor-paste-image-save-failed = Couldn’t save the image: { $error }
 editor-paste-clipboard-empty = The clipboard is empty

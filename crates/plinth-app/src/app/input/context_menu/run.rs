@@ -344,6 +344,11 @@ impl App {
                     self.set_startup_behavior(choice);
                 }
             }
+            MenuTarget::ImageLocation => {
+                if let MenuCommand::ImageLocation(location) = command {
+                    self.choose_image_location(location);
+                }
+            }
             MenuTarget::DefaultFileLocation => match command {
                 MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
                 MenuCommand::DefaultFileLocationPreset(i) => {
@@ -985,7 +990,7 @@ impl App {
         } else {
             Focus::Tree
         };
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };

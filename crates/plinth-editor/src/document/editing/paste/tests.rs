@@ -6,6 +6,39 @@ use super::*;
 use crate::test_util::scratch;
 
 #[test]
+fn image_link_preview_matches_insertion_without_creating_candidate_files() {
+    let root = scratch("preview-link");
+    let dir = root.join("notes");
+    let file = root.join("assets/Travel 1#2.png");
+    let outside = root.with_file_name("elsewhere.png");
+    for candidate in [file, dir.join("a [b].png"), outside] {
+        for style in plinth_config::ImagePathStyle::ALL {
+            for bits in 0..8 {
+                let options = ImageLinkOptions {
+                    style,
+                    html: bits & 1 != 0,
+                    empty_alt: bits & 2 != 0,
+                    escape_url: bits & 4 != 0,
+                };
+                let example = preview_image_link(Some(&dir), Some(&root), &candidate, options);
+                assert_eq!(
+                    example,
+                    inserted_links(
+                        Some(&dir),
+                        Some(&root),
+                        std::slice::from_ref(&candidate),
+                        options
+                    )
+                    .text
+                );
+            }
+        }
+    }
+    assert!(!root.join("assets").exists() && !dir.exists());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn saved_images_never_overwrite() {
     let dir = scratch("image");
     let first = save_image(&dir, IMAGE_NAME, b"one").unwrap();
@@ -340,4 +373,82 @@ fn copied_reference_images_and_html_attributes_keep_their_own_targets() {
             .replace("href='a.md", "href='../原稿/a.md")
     );
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn image_location_round_trips_templates_without_changing_legacy_bases() {
+    use ImageLocation::*;
+    let root = Path::new("vault");
+    let doc = root.join("notes/随笔.md");
+    for (global, project, expected) in [
+        ("images", None, "notes/images"),
+        ("images", Some("attachments"), "attachments"),
+        ("images", Some("  "), "notes/images"),
+        ("images", Some("."), "notes"),
+        ("images", Some("./attachments"), "notes/attachments"),
+        ("images", Some("assets/${filename}"), "notes/assets/随笔"),
+        ("images", Some("../attachments"), "notes/../attachments"),
+        (
+            "images",
+            Some("${workspace}/assets/${filename}"),
+            "assets/随笔",
+        ),
+    ] {
+        let (location, path) = ImageLocation::parse(project, Some(global));
+        assert_eq!(
+            location.resolve(Some(root), &doc, path),
+            root.join(expected)
+        );
+    }
+    for project in [true, false] {
+        for (location, path, expected) in [
+            (Document, "", "notes"),
+            (DocumentFolder, "images", "notes/images"),
+            (Workspace, "", ""),
+            (WorkspaceFolder, "assets/${filename}", "assets/随笔"),
+            (Custom, "../assets", "notes/../assets"),
+        ] {
+            let raw = location.setting(path, project).unwrap();
+            let (kind, value) = ImageLocation::parse(project.then_some(&raw), Some(&raw));
+            assert_eq!((kind, value), (location, path));
+            assert_eq!(kind.resolve(Some(root), &doc, value), root.join(expected));
+        }
+    }
+    for path in [
+        "",
+        "/outside",
+        "../outside",
+        "a/../b",
+        r"C:\images",
+        r"..\outside",
+    ] {
+        assert!(WorkspaceFolder.setting(path, true).is_none());
+    }
+}
+
+#[test]
+fn image_link_syntax_escapes_attributes_and_preserves_attachments_and_caret() {
+    let files = [PathBuf::from("猫 & bird.png"), PathBuf::from("doc.txt")];
+    let mut options = ImageLinkOptions {
+        html: true,
+        ..Default::default()
+    };
+    let mixed = inserted_links(None, None, &files, options);
+    assert_eq!(
+        mixed.text,
+        r#"<img src="猫 &amp; bird.png" alt="猫 &amp; bird"> [doc.txt](doc.txt)"#
+    );
+    assert!(mixed.placeholder.is_none());
+    let html = inserted_links(None, None, &[r#"a"b.png"#.into()], options);
+    assert_eq!(html.text, r#"<img src="a&quot;b.png" alt="a&quot;b">"#);
+    assert_eq!(&html.text[html.placeholder.unwrap()], "a&quot;b");
+    options.empty_alt = true;
+    options.escape_url = true;
+    let html = inserted_links(None, None, &["a b.png".into()], options);
+    assert_eq!(html.text, r#"<img src="a%20b.png" alt="">"#);
+    assert!(html.placeholder.unwrap().is_empty());
+    options.html = false;
+    let markdown = inserted_links(None, None, &["a b.png".into()], options);
+    assert_eq!(markdown.text, "![](a%20b.png)");
+    assert_eq!(markdown.placeholder, Some(2..2));
 }

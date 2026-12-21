@@ -305,7 +305,13 @@ pub enum Setting {
     MarkdownTabEscape,
     OpenFolder,
     DropFolder,
-    WorkspaceImageFolder,
+    ImageWorkspaceOverride,
+    ImageLocation,
+    ImageSavePreview,
+    ImageLinkPreview,
+    ImageAskName,
+    ImageSyntax,
+    ImageAlt,
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
@@ -880,6 +886,12 @@ const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
     || t!("settings-auto-update-links-never"),
 ];
 
+const IMAGE_SYNTAX_LABELS: [Label; 2] = [|| "Markdown", || "HTML"];
+const IMAGE_ALT_LABELS: [Label; 2] = [
+    || t!("settings-image-alt-name"),
+    || t!("settings-image-alt-empty"),
+];
+
 const IMAGE_INSERT_ACTION_LABELS: [Label; 3] = [
     || t!("settings-image-insert-external"),
     || t!("settings-image-insert-always"),
@@ -1026,6 +1038,8 @@ impl Setting {
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
             Setting::DefaultFileName => Some(&DEFAULT_FILE_NAME_LABELS),
             Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
+            Setting::ImageSyntax => Some(&IMAGE_SYNTAX_LABELS),
+            Setting::ImageAlt => Some(&IMAGE_ALT_LABELS),
             Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
             Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),

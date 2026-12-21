@@ -221,6 +221,7 @@ pub enum MenuCommand {
     /// 设置中「启动选项」菜单的一项，参数为
     /// [`StartupBehavior::ALL`](plinth_config::StartupBehavior::ALL) 中的序号（从 0 起）。
     StartupBehavior(usize),
+    ImageLocation(plinth_editor::paste::ImageLocation),
     /// 设置中「默认文件位置」菜单的「无」。
     DefaultFileLocationNone,
     /// 设置中「默认文件位置」菜单中的预设目录（下标指向 `App::default_file_location_options`）。
@@ -648,6 +649,9 @@ impl MenuCommand {
             MenuCommand::StartupBehavior(i) => plinth_config::StartupBehavior::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
+            MenuCommand::ImageLocation(location) => {
+                crate::app::settings::image_location_label(location)
+            }
             MenuCommand::DefaultFileLocationNone => t!("settings-default-file-location-none"),
             MenuCommand::DefaultFileLocationPreset(_) => "",
             #[cfg(not(target_arch = "wasm32"))]
@@ -970,6 +974,7 @@ pub enum MenuTarget {
     Project,
     /// 设置的工作区页中的「启动选项」。
     StartupBehavior,
+    ImageLocation,
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
     /// 设置的工作区页中的「向正文拖入文件」。
