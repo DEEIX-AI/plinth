@@ -2305,6 +2305,7 @@ dependencies = [
  "block2 0.6.2",
  "ctor",
  "ed25519-dalek",
+ "hashlink",
  "libc",
  "notify",
  "objc2 0.6.5",

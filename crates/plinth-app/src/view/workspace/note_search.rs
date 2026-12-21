@@ -227,7 +227,7 @@ fn draw_preview(
         y += row.h;
     }
     y += 10.0;
-    let lines = preview_lines(&note.preview);
+    let lines = preview_lines(note.preview_text());
     for (i, line) in lines.into_iter().enumerate() {
         let (text, heading) = match &line {
             PreviewLine::Heading(s) if i == 0 && s == &note.title => continue,

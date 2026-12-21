@@ -920,6 +920,66 @@ fn ranked_garden_prioritizes_explicit_paths_and_surfaces_exact_actions() {
 }
 
 #[test]
+fn broad_queries_keep_late_winners_and_their_passages() {
+    use crate::app::PickerPart;
+    let root = sample_folder("quick-broad");
+    let filler = "正文".repeat(200);
+    for i in 0..=plinth_editor::PICKER_MAX_RESULTS {
+        std::fs::write(
+            root.join(format!("note-{i:03}.md")),
+            format!("{filler} needle"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("winner.md"),
+        format!("# Needle\n\n{filler} needle needle"),
+    )
+    .unwrap();
+    let mut app = ranked_garden(&root);
+    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    assert_eq!(first_file(&mut app, "needle"), Some("winner.md"));
+    let p = &app.overlays.picker;
+    assert!(p.quick_detail(0).is_some());
+    assert!(p.quick_snippet(1).unwrap().text.contains("needle"));
+}
+
+#[test]
+fn short_queries_and_terms_split_across_name_and_body_work_on_cold_articles() {
+    use crate::app::PickerPart;
+    let root = sample_folder("quick-cold-terms");
+    std::fs::write(
+        root.join("Tahoe.md"),
+        format!("{} 菜单 Icon", "正文".repeat(2000)),
+    )
+    .unwrap();
+    std::fs::write(root.join("other.md"), "无关内容").unwrap();
+    let mut app = ranked_garden(&root);
+    assert_eq!(first_file(&mut app, "tahoe 菜单"), Some("Tahoe.md"));
+    assert!(
+        app.overlays
+            .picker
+            .quick_snippet(0)
+            .unwrap()
+            .text
+            .contains("菜单")
+    );
+    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    assert_eq!(first_file(&mut app, "tahoe 菜单"), None);
+    assert_eq!(first_file(&mut app, "ic"), Some("Tahoe.md"));
+    assert!(
+        app.overlays
+            .picker
+            .quick_detail(0)
+            .unwrap()
+            .body
+            .text
+            .contains("Icon")
+    );
+    assert_eq!(first_file(&mut app, "菜单 zz"), None);
+}
+
+#[test]
 fn quick_search_can_preview_and_open_text_past_the_old_prefix() {
     use crate::app::PickerPart;
     let root = sample_folder("quick-long-note");

@@ -29,7 +29,7 @@ mod native {
             for root in roots {
                 hash.update(key(root));
             }
-            let folder = cache_dir()?.join("quick-search-v1");
+            let folder = cache_dir()?.join("quick-search-v2");
             ensure_private_dir(&folder).ok()?;
             let path = plinth_config::files::canonicalize(&folder)
                 .ok()?
@@ -41,28 +41,66 @@ mod native {
             &self,
             path: &Path,
             stamp: &str,
-            full: bool,
         ) -> Option<Record> {
-            // Read only the introduction for cold entries during startup.
-            let mut stmt = self.db.as_ref()?.prepare_cached(
-                "SELECT heading,preview,chars,grams,CASE WHEN ?3 THEN body ELSE substr(body,1,512) END,
-                        bytes,partial FROM notes WHERE id=?1 AND stamp=?2",
-            ).ok()?;
+            // No body column (even a substr can read every overflow page).
+            let mut stmt = self
+                .db
+                .as_ref()?
+                .prepare_cached(
+                    "SELECT heading,preview,chars,grams,intro,bytes,partial
+                 FROM note_index WHERE id=?1 AND stamp=?2",
+                )
+                .ok()?;
             let rec = stmt
-                .query_row(params![key(path).as_slice(), stamp, full], |r| {
+                .query_row(params![key(path).as_slice(), stamp], |r| {
                     Ok(Record {
                         heading: r.get(0)?,
                         preview: r.get(1)?,
                         chars: r.get::<_, u32>(2)? as usize,
                         grams: r.get(3)?,
-                        visible: r.get(4)?,
+                        intro: r.get(4)?,
                         bytes: r.get::<_, u32>(5)? as usize,
                         partial: r.get(6)?,
                     })
                 })
                 .ok()?;
-            (rec.grams.len() == grams::BYTES && (!full || rec.visible.len() == rec.bytes))
-                .then_some(rec)
+            (rec.grams.len() == grams::BYTES && rec.intro.len() <= rec.bytes).then_some(rec)
+        }
+
+        pub(in crate::app::workspace::note_search) fn content(
+            &self,
+            path: &Path,
+            stamp: &str,
+        ) -> Option<SearchNote> {
+            let mut stmt = self
+                .db
+                .as_ref()?
+                .prepare_cached(
+                    "SELECT visible,needs_fold,bytes FROM note_content
+                 WHERE id=?1 AND stamp=?2",
+                )
+                .ok()?;
+            let (visible, needs_fold, bytes) = stmt
+                .query_row(params![key(path).as_slice(), stamp], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, bool>(1)?,
+                        r.get::<_, u32>(2)? as usize,
+                    ))
+                })
+                .ok()?;
+            if visible.len() != bytes {
+                return None;
+            }
+            // Keep one copy on disk even for a long article with just one
+            // uppercase letter. The LRU retains the folded form between queries.
+            let mut note = SearchNote::default();
+            if needs_fold {
+                note.set_text(visible);
+            } else {
+                note.body = visible;
+            }
+            Some(note)
         }
 
         pub(in crate::app::workspace::note_search) fn put(
@@ -70,24 +108,51 @@ mod native {
             path: &Path,
             stamp: &str,
             r: &Record,
+            content: &SearchNote,
         ) {
-            let Some(db) = &self.db else {
-                return;
+            let Some(db) = &self.db else { return };
+            let id = key(path);
+            // Both statements belong to the outer scan transaction. Roll back
+            // just this pair if a cache write fails midway through a scan.
+            let write = || -> rusqlite::Result<()> {
+                db.prepare_cached(
+                    "INSERT INTO note_index(id,stamp,heading,preview,chars,grams,intro,bytes,partial)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                     ON CONFLICT(id) DO UPDATE SET
+                        stamp=excluded.stamp,heading=excluded.heading,preview=excluded.preview,
+                        chars=excluded.chars,grams=excluded.grams,intro=excluded.intro,
+                        bytes=excluded.bytes,partial=excluded.partial",
+                )?.execute(params![
+                    id.as_slice(), stamp, r.heading, r.preview, r.chars as i64,
+                    r.grams, r.intro, r.bytes as i64, r.partial
+                ])?;
+                db.prepare_cached(
+                    "INSERT INTO note_content(id,stamp,visible,needs_fold,bytes)
+                     VALUES(?1,?2,?3,?4,?5)
+                     ON CONFLICT(id) DO UPDATE SET
+                        stamp=excluded.stamp,visible=excluded.visible,
+                        needs_fold=excluded.needs_fold,bytes=excluded.bytes",
+                )?
+                .execute(params![
+                    id.as_slice(),
+                    stamp,
+                    content.original(),
+                    content.original.is_some(),
+                    r.bytes as i64
+                ])?;
+                Ok(())
             };
-            if let Ok(mut stmt) = db.prepare_cached(
-                "INSERT OR REPLACE INTO notes(id,stamp,heading,preview,chars,grams,body,bytes,partial)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            ) {
-                let _ = stmt.execute(params![
-                    key(path).as_slice(), stamp, r.heading, r.preview,
-                    r.chars as i64, r.grams, r.visible, r.bytes as i64, r.partial
-                ]);
+            if db.execute_batch("SAVEPOINT note").is_ok() {
+                if write().is_err() {
+                    let _ = db.execute_batch("ROLLBACK TO note");
+                }
+                let _ = db.execute_batch("RELEASE note");
             }
         }
 
         pub(in crate::app::workspace::note_search) fn forget(&self, path: &Path) {
             if let Some(db) = &self.db {
-                let _ = db.execute("DELETE FROM notes WHERE id=?1", [key(path).as_slice()]);
+                let _ = db.execute("DELETE FROM note_index WHERE id=?1", [key(path).as_slice()]);
             }
         }
 
@@ -105,7 +170,7 @@ mod native {
                 }
                 if db
                     .execute(
-                        "DELETE FROM notes WHERE id NOT IN (SELECT id FROM live)",
+                        "DELETE FROM note_index WHERE id NOT IN (SELECT id FROM live)",
                         [],
                     )
                     .is_err()
@@ -149,9 +214,13 @@ mod native {
         if writing {
             db.execute_batch(
                 "PRAGMA synchronous=NORMAL;
-                CREATE TABLE IF NOT EXISTS notes(
+                PRAGMA foreign_keys=ON;
+                CREATE TABLE IF NOT EXISTS note_index(
                     id BLOB PRIMARY KEY, stamp TEXT, heading TEXT, preview TEXT,
-                    chars INTEGER, grams BLOB, body TEXT, bytes INTEGER, partial INTEGER);
+                    chars INTEGER, grams BLOB, intro TEXT, bytes INTEGER, partial INTEGER);
+                CREATE TABLE IF NOT EXISTS note_content(
+                    id BLOB PRIMARY KEY REFERENCES note_index(id) ON DELETE CASCADE,
+                    stamp TEXT, visible TEXT, needs_fold INTEGER, bytes INTEGER);
                 CREATE TEMP TABLE live(id BLOB PRIMARY KEY);
                 BEGIN IMMEDIATE;",
             )
@@ -179,10 +248,13 @@ impl Store {
 
 #[cfg(target_arch = "wasm32")]
 impl Store {
-    pub(super) fn get(&self, _: &Path, _: &str, _: bool) -> Option<Record> {
+    pub(super) fn get(&self, _: &Path, _: &str) -> Option<Record> {
         None
     }
-    pub(super) fn put(&self, _: &Path, _: &str, _: &Record) {}
+    pub(super) fn content(&self, _: &Path, _: &str) -> Option<SearchNote> {
+        None
+    }
+    pub(super) fn put(&self, _: &Path, _: &str, _: &Record, _: &SearchNote) {}
     pub(super) fn forget(&self, _: &Path) {}
     pub(super) fn finish(self, _: &NoteIndex, _: bool) {}
 }

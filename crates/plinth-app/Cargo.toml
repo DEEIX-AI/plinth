@@ -31,6 +31,7 @@ plinth-typeset.workspace = true
 plinth-pty.workspace = true
 plinth-i18n.workspace = true
 plinth-version.workspace = true
+hashlink.workspace = true
 winit.workspace = true
 ropey.workspace = true
 unicode-segmentation.workspace = true

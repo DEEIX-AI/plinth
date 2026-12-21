@@ -81,6 +81,37 @@ impl Item {
         }
     }
 
+    pub(super) fn fill_window(
+        &mut self,
+        files: &plinth_editor::FileIndex,
+        notes: &crate::app::workspace::note_search::NoteIndex,
+        reader: &mut crate::app::workspace::note_search::Reader<'_>,
+    ) -> bool {
+        if self.window.is_some() {
+            return true;
+        }
+        let Some(path) = self.hit.file().and_then(|id| files.absolute(id)) else {
+            return false;
+        };
+        let Some(note) = notes.note(&path) else {
+            return false;
+        };
+        if !note.cold {
+            return true;
+        }
+        let Some(hit) = self.content else {
+            return false;
+        };
+        let Some(loaded) = reader.expand(note) else {
+            return false;
+        };
+        if !loaded.body.is_char_boundary(hit.at) {
+            return false;
+        }
+        self.window = Some(loaded.window(hit.at));
+        true
+    }
+
     pub(super) fn keep_best(items: &mut Vec<Self>, limit: usize) {
         if items.len() > limit {
             items.select_nth_unstable_by_key(limit, Item::order);

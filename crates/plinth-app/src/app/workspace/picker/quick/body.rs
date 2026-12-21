@@ -20,7 +20,22 @@ struct Request {
     cancelled: AtomicBool,
 }
 
+struct Scheduled {
+    due: Instant,
+    files: FileIndex,
+    send: mpsc::Sender<(FileIndex, Vec<Item>)>,
+}
+
+fn body_delay(text: &str) -> Duration {
+    if text.len() <= 2 {
+        Duration::from_millis(60)
+    } else {
+        Duration::ZERO
+    }
+}
+
 pub(in crate::app::workspace::picker) struct PendingBody {
+    scheduled: Option<Scheduled>,
     request: Arc<Request>,
     candidates: Vec<Candidate>,
     pub(in crate::app::workspace::picker) wanted: Option<QuickHit>,
@@ -59,6 +74,7 @@ impl Request {
         let allow_name = self.field == SearchField::All;
         let recent_only = self.filter == PickerFilter::Recent;
         let mut hits = Vec::new();
+        let limit = plinth_editor::PICKER_MAX_RESULTS;
         for (i, note) in self.notes.notes.iter().enumerate() {
             if self.cancelled.load(Ordering::Relaxed) {
                 return None;
@@ -79,7 +95,8 @@ impl Request {
             } else {
                 None
             };
-            if let Some(evidence) = scorer.observe(i, note, allow_name, &mut reader)
+            if let Some(evidence) =
+                scorer.observe(i, note, allow_name, &mut reader, hits.len() < limit)
                 && let Some(id) = scoped.or_else(|| files.position_of(&note.path))
             {
                 hits.push((id, note, evidence));
@@ -111,7 +128,15 @@ impl Request {
                 window,
             ));
         }
-        Item::keep_best(&mut docs, plinth_editor::PICKER_MAX_RESULTS);
+        // Keep at most one page of passages during ranking. For broad queries
+        // fetch any later winners only after the result limit has been applied.
+        if docs.len() > limit {
+            Item::keep_best(&mut docs, limit);
+            docs.retain_mut(|item| {
+                !self.cancelled.load(Ordering::Relaxed)
+                    && item.fill_window(files, &self.notes, &mut reader)
+            });
+        }
         Some(docs)
     }
 }
@@ -149,17 +174,44 @@ impl App {
             cancelled: AtomicBool::new(false),
         });
         let (send, response) = mpsc::channel();
+        let now = Instant::now();
+        let delay = if self.link.proxy.is_some() {
+            body_delay(text)
+        } else {
+            Duration::ZERO
+        };
         self.overlays.picker.body_search = Some(PendingBody {
-            request: Arc::clone(&request),
+            scheduled: Some(Scheduled {
+                due: now + delay,
+                files,
+                send,
+            }),
+            request,
             candidates,
             wanted: None,
             response,
         });
+        if delay.is_zero() {
+            self.quick_body_tick(now);
+        }
+    }
+
+    // Replacing the pending request also drops its timer. Never sleep on a
+    // worker thread while the user may still be typing a more selective term.
+    pub(in crate::app) fn quick_body_tick(&mut self, now: Instant) -> Option<Instant> {
+        let pending = self.overlays.picker.body_search.as_mut()?;
+        let due = pending.scheduled.as_ref()?.due;
+        if now < due {
+            return Some(due);
+        }
+        let Scheduled { files, send, .. } = pending.scheduled.take()?;
+        let request = Arc::clone(&pending.request);
         self.spawn_then(UserEvent::QuickBodySearched, move || {
             if let Some(rows) = request.run(&files) {
                 let _ = send.send((files, rows));
             }
         });
+        None
     }
 
     pub(in crate::app) fn poll_quick_body(&mut self) {
@@ -228,13 +280,24 @@ mod tests {
             cancelled: AtomicBool::new(false),
         });
         assert!(request.current(picker, &files));
-        let (_send, response) = mpsc::channel();
+        let (send, response) = mpsc::channel();
+        let now = Instant::now();
+        let due = now + body_delay("ic");
+        assert!(due > now);
+        assert!(body_delay("icon").is_zero());
+        assert!(body_delay("图").is_zero());
         picker.body_search = Some(PendingBody {
+            scheduled: Some(Scheduled {
+                due,
+                send,
+                files: picker.index.search_snapshot(),
+            }),
             request: Arc::clone(&request),
             candidates: Vec::new(),
             wanted: None,
             response,
         });
+        assert_eq!(app.quick_body_tick(now), Some(due));
         // A previous query sent a wake event, but this one's channel is empty.
         app.poll_quick_body();
         let picker = &mut app.overlays.picker;
@@ -255,5 +318,6 @@ mod tests {
         picker.input.set_text("");
         app.picker_refresh();
         assert!(request.run(&files).is_none());
+        assert_eq!(app.quick_body_tick(due), None);
     }
 }

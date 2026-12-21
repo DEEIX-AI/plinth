@@ -1,14 +1,37 @@
-//! In-memory trigram prefilter. Each slot contains one bit per note.
-//! Hash collisions produce extra candidates, never a match without verification.
-const SLOTS: usize = 4096;
-
+//! Transposed byte signatures. Hash collisions only add candidates, which
+//! always need verification against the actual text.
 use std::sync::Arc;
+
+const TRIGRAMS: usize = 4096;
+const PAIRS: usize = 1024;
+const SLOTS: usize = TRIGRAMS + PAIRS + 128;
 pub(super) const BYTES: usize = SLOTS / 8;
+
+fn pair(a: u8, b: u8) -> usize {
+    let key = u32::from_le_bytes([a, b, 0, 0]);
+    TRIGRAMS + (key.wrapping_mul(0x9e37_79b1) >> (32 - PAIRS.ilog2())) as usize
+}
 
 pub(super) fn signature(text: &str) -> Vec<u8> {
     let mut bytes = vec![0; BYTES];
-    for slot in slots(text) {
-        bytes[slot / 8] |= 1 << (slot % 8);
+    let mut mark = |slot: usize| bytes[slot / 8] |= 1 << (slot % 8);
+    for slot in trigrams(text) {
+        mark(slot);
+    }
+    // Only complete UTF-8 queries can reach candidates(). Avoid polluting
+    // the short ASCII masks with fragments of three- and four-byte characters.
+    let raw = text.as_bytes();
+    for (i, &a) in raw.iter().enumerate() {
+        if a.is_ascii() {
+            mark(TRIGRAMS + PAIRS + a as usize);
+            if let Some(&b) = raw.get(i + 1)
+                && b.is_ascii()
+            {
+                mark(pair(a, b));
+            }
+        } else if (0xc2..=0xdf).contains(&a) {
+            mark(pair(a, raw[i + 1]));
+        }
     }
     bytes
 }
@@ -18,14 +41,19 @@ pub(in crate::app::workspace) struct Postings {
     blocks: Vec<Arc<[u64]>>,
 }
 
-fn slots(text: &str) -> impl Iterator<Item = usize> + '_ {
+fn trigrams(text: &str) -> impl Iterator<Item = usize> + '_ {
     text.as_bytes().windows(3).map(|chunk| {
         let key = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], 0]);
-        (key.wrapping_mul(0x9e37_79b1) >> (32 - SLOTS.ilog2())) as usize
+        (key.wrapping_mul(0x9e37_79b1) >> (32 - TRIGRAMS.ilog2())) as usize
     })
 }
 
 impl Postings {
+    pub(super) fn memory_bytes(&self) -> usize {
+        self.blocks.capacity() * size_of::<Arc<[u64]>>()
+            + self.blocks.len() * (SLOTS * size_of::<u64>() + 2 * size_of::<usize>())
+    }
+
     // The previous snapshot can still be serving a query. Copy just the block
     // containing the edited document, never the entire posting table.
     pub(super) fn set(&mut self, index: usize, signature: &[u8], replacing: bool) {
@@ -66,9 +94,25 @@ impl Postings {
     }
 
     pub(in crate::app::workspace) fn candidates(&self, term: &str) -> Vec<u64> {
+        let short = match term.as_bytes() {
+            [a] => Some(TRIGRAMS + PAIRS + *a as usize),
+            [a, b] => Some(pair(*a, *b)),
+            _ => None,
+        };
+        if let Some(slot) = short {
+            return self.blocks.iter().map(|block| block[slot]).collect();
+        }
         // A bounded subset is sufficient for prefiltering a long pasted phrase.
         let mut mask = vec![u64::MAX; self.blocks.len()];
-        for slot in slots(term).take(64) {
+        // A diverse long document can saturate the trigram signature. The
+        // independent pair mask still cheaply rejects unrelated Latin words.
+        let pairs = term
+            .as_bytes()
+            .windows(2)
+            .take(16)
+            .filter(|p| p.is_ascii())
+            .map(|p| pair(p[0], p[1]));
+        for slot in pairs.chain(trigrams(term).take(64)) {
             for (bits, block) in mask.iter_mut().zip(&self.blocks) {
                 *bits &= block[slot];
             }
@@ -87,14 +131,14 @@ mod tests {
         for n in 0..=128 {
             index.set(
                 n,
-                &signature(if n % 64 == 0 { "图标 icon" } else { "" }),
+                &signature(if n % 64 == 0 { "图标 iconé" } else { "" }),
                 false,
             );
         }
-        for term in ["图", "图标", "icon"] {
+        for term in ["图", "图标", "icon", "i", "ic", "é"] {
             assert_eq!(index.candidates(term), [1, 1, 1]);
         }
-        assert_eq!(index.candidates("ic"), [u64::MAX; 3]);
+        assert_eq!(index.candidates("zz"), [0; 3]);
     }
 
     #[test]

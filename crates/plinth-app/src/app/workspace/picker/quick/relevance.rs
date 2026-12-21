@@ -74,13 +74,27 @@ impl<'a> Scorer<'a> {
         note: &SearchNote,
         allow_name: bool,
         reader: &mut Reader<'_>,
+        capture_window: bool,
     ) -> Option<Evidence> {
         if note.chars == 0 {
             return None;
         }
         self.documents += 1;
         self.chars += note.chars;
-        if !self.terms.iter().any(|term| term.possible(i)) {
+        // Estimate each word's document frequency across the entire scope,
+        // even if another word rules out this document before the disk read.
+        // Refine false positives below for documents that we actually read.
+        let mut body_possible = false;
+        let mut covered = true;
+        for term in &mut self.terms {
+            if term.possible(i) {
+                term.documents += 1;
+                body_possible = true;
+            } else if !allow_name || !note.title_key.contains(term.text) {
+                covered = false;
+            }
+        }
+        if !body_possible || !covered {
             return None;
         }
         let loaded = if note.cold {
@@ -88,7 +102,7 @@ impl<'a> Scorer<'a> {
         } else {
             None
         };
-        let note = loaded.as_ref().unwrap_or(note);
+        let note = loaded.as_deref().unwrap_or(note);
         self.positions.clear();
         let mut counts = [0; MAX_TERMS];
         let mut complete = true;
@@ -99,9 +113,11 @@ impl<'a> Scorer<'a> {
                     self.positions.push((at, word));
                     counts[word] += 1;
                 }
+                if counts[word] == 0 {
+                    term.documents -= 1;
+                }
             }
             if counts[word] > 0 {
-                term.documents += 1;
                 matched += 1;
             } else if !allow_name || !note.title_key.contains(term.text) {
                 // Still count later terms for their individual document frequencies.
@@ -132,7 +148,9 @@ impl<'a> Scorer<'a> {
             at,
             proximity,
             phrase: phrase.is_some(),
-            window: loaded.map(|note| note.window(at)),
+            window: loaded
+                .filter(|_| capture_window)
+                .map(|note| note.window(at)),
         })
     }
 

@@ -1,6 +1,7 @@
 //! The notebook dialog and quick search share an immutable Markdown index.
 //! Only quick search adds project files and command/symbol prefixes.
 
+mod cache;
 mod grams;
 mod index;
 mod store;
@@ -10,22 +11,21 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::*;
 use crate::layout::PickerParts;
 
 // The resident budget controls memory, never which notes are searchable.
 pub(super) const PER_NOTE: u64 = 16 * 1024 * 1024;
-const HOT_FILE: u64 = 256 * 1024;
 const BODY_BUDGET: usize = 24 * 1024 * 1024;
 const NOTE_LIMIT: usize = 50_000;
 const DIRECTORY_LIMIT: usize = 50_000;
 const RESULT_LIMIT: usize = 200;
 const PREVIEW_MIN: f32 = 580.0;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SearchNote {
+    revision: usize,
     stamp: String,
     partial: bool,
     pub(super) cold: bool,
@@ -41,6 +41,14 @@ pub(crate) struct SearchNote {
 }
 
 impl SearchNote {
+    pub(crate) fn preview_text(&self) -> &str {
+        if self.preview.is_empty() {
+            self.original()
+        } else {
+            &self.preview
+        }
+    }
+
     pub(super) fn original(&self) -> &str {
         self.original.as_deref().unwrap_or(&self.body)
     }
@@ -51,6 +59,7 @@ pub(crate) struct NoteIndex {
     folders: Vec<PathBuf>,
     excludes: Vec<String>,
     resident: usize,
+    bodies: Arc<std::sync::Mutex<cache::Bodies>>,
     incomplete: bool,
     directories: HashSet<PathBuf>,
     pub(crate) notes: Vec<Arc<SearchNote>>,

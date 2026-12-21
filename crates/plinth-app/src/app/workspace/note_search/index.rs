@@ -9,7 +9,7 @@ use store::Store;
 pub(super) struct Record {
     pub(super) heading: String,
     pub(super) preview: String,
-    pub(super) visible: String,
+    pub(super) intro: String,
     pub(super) chars: usize,
     pub(super) grams: Vec<u8>,
     pub(super) bytes: usize,
@@ -52,7 +52,7 @@ impl Source {
         })
     }
 
-    fn read(mut self, path: &Path) -> Option<Record> {
+    fn read(mut self, path: &Path) -> Option<(Record, SearchNote)> {
         #[cfg(test)]
         READS.with(|n| n.set(n.get() + 1));
         let mut bytes = Vec::new();
@@ -68,23 +68,19 @@ impl Source {
         }
         let partial = self.size > PER_NOTE;
         let text = plinth_editor::encoding::decode_prefix(&bytes, partial);
-        let end = text
-            .grapheme_indices(true)
-            .nth(3000)
-            .map_or(text.len(), |(n, _)| n);
-        let preview = prefix(&text[..end], 16 * 1024);
         let plain = plinth_preview::markdown::search_text(&text);
-        let chars = plain.text.chars().count();
-        let grams = grams::signature(&plain.text.to_lowercase());
-        Some(Record {
+        let mut content = SearchNote::default();
+        content.set_text(plain.text);
+        let record = Record {
             heading: prefix(&plain.heading, 1024),
-            preview,
-            chars,
-            grams,
-            bytes: plain.text.len(),
-            visible: plain.text,
+            preview: prefix(&text, 512),
+            intro: prefix(content.original(), 1024),
+            chars: content.original().chars().count(),
+            grams: grams::signature(&content.body),
+            bytes: content.original().len(),
             partial,
-        })
+        };
+        Some((record, content))
     }
 }
 
@@ -130,14 +126,14 @@ fn prefix(s: &str, max: usize) -> String {
 }
 
 impl SearchNote {
-    fn set_text(&mut self, visible: String) {
+    pub(super) fn set_text(&mut self, visible: String) {
         self.body = visible.to_lowercase();
         self.original = (self.body != visible).then_some(visible);
     }
 
     /// Keep only the matching passage alive after a worker releases a large
     /// article. Preserve the absolute offset for ranking, localize it for UI.
-    pub(in crate::app::workspace) fn window(mut self, at: usize) -> (usize, Box<Self>) {
+    pub(in crate::app::workspace) fn window(&self, at: usize) -> (usize, Box<Self>) {
         let start = self.body[..at]
             .char_indices()
             .rev()
@@ -148,18 +144,20 @@ impl SearchNote {
             .nth(512)
             .map_or(self.body.len(), |(n, _)| at + n);
         let part = &self.body[start..end];
-        self.original = self
+        let original = self
             .original
             .as_ref()
             .and_then(|s| s.get(start..end))
             .filter(|s| s.to_lowercase() == part)
             .map(str::to_owned);
-        self.body = part.to_owned();
-        (start, Box::new(self))
-    }
-
-    fn cost(&self) -> usize {
-        self.body.len() + self.original.as_ref().map_or(0, String::len)
+        let window = Self {
+            title: self.title.clone(),
+            heading: self.heading.clone(),
+            body: part.to_owned(),
+            original,
+            ..Default::default()
+        };
+        (start, Box::new(window))
     }
 }
 
@@ -176,9 +174,13 @@ impl NoteIndex {
     }
 
     fn upsert(&mut self, db: &Store, path: &Path, root: usize, force: bool) {
+        // A forced refresh can have the same filesystem stamp (coarse clocks).
+        // Never let it share a full-body cache key with the previous snapshot.
+        static REVISION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
         let slot = self.by_path.get(path).copied();
         let source = Source::open(path);
         let mut note = SearchNote {
+            revision: REVISION.fetch_add(1, Ordering::Relaxed),
             path: path.to_owned(),
             title: path
                 .file_stem()
@@ -199,13 +201,11 @@ impl NoteIndex {
         let bits;
         let record = source.and_then(|s| {
             note.stamp = s.stamp.clone();
-            let hot =
-                s.size <= HOT_FILE && s.size as usize <= BODY_BUDGET.saturating_sub(self.resident);
-            if !force && let Some(r) = db.get(path, &note.stamp, hot) {
+            if !force && let Some(r) = db.get(path, &note.stamp) {
                 return Some(r);
             }
-            let r = s.read(path)?;
-            db.put(path, &note.stamp, &r);
+            let (r, content) = s.read(path)?;
+            db.put(path, &note.stamp, &r, &content);
             Some(r)
         });
         if let Some(r) = record {
@@ -214,14 +214,8 @@ impl NoteIndex {
             note.preview = r.preview;
             bits = r.grams;
             note.partial = r.partial;
-            note.cold = r.visible.len() != r.bytes
-                || r.bytes > HOT_FILE as usize
-                || r.bytes.saturating_mul(2) > BODY_BUDGET.saturating_sub(self.resident);
-            if note.cold {
-                note.set_text(r.visible.chars().take(512).collect());
-            } else {
-                note.set_text(r.visible);
-            }
+            note.cold = r.intro.len() != r.bytes;
+            note.set_text(r.intro);
         } else {
             // Keep a title for a placeholder, but never use old text for it.
             note.partial = true;
@@ -243,6 +237,7 @@ impl NoteIndex {
         Reader {
             index: self,
             db: None,
+            seen_bytes: 0,
         }
     }
 }
@@ -251,14 +246,24 @@ impl NoteIndex {
 pub(in crate::app::workspace) struct Reader<'a> {
     index: &'a NoteIndex,
     db: Option<Store>,
+    seen_bytes: usize,
 }
 
 impl Reader<'_> {
-    pub(in crate::app::workspace) fn expand(&mut self, note: &SearchNote) -> Option<SearchNote> {
+    pub(in crate::app::workspace) fn expand(
+        &mut self,
+        note: &SearchNote,
+    ) -> Option<Arc<SearchNote>> {
+        if let Ok(mut bodies) = self.index.bodies.lock()
+            && let Some(hit) = bodies.get(note.revision)
+        {
+            self.seen_bytes = self.seen_bytes.saturating_add(cache::Bodies::charge(&hit));
+            return Some(hit);
+        }
         let db = self
             .db
             .get_or_insert_with(|| Store::open(&self.index.folders, false));
-        let record = db.get(&note.path, &note.stamp, true).or_else(|| {
+        let mut loaded = db.content(&note.path, &note.stamp).or_else(|| {
             // The cache can be evicted or unwritable. Only read the same source
             // revision, inside the original workspace, without traversing links.
             let (root, rel) = relative(&self.index.folders, &note.path)?;
@@ -271,16 +276,21 @@ impl Reader<'_> {
             if source.stamp != note.stamp {
                 return None;
             }
-            source.read(&note.path)
+            source.read(&note.path).map(|(_, content)| content)
         })?;
-        let mut loaded = SearchNote {
-            chars: note.chars,
-            title: note.title.clone(),
-            title_key: note.title_key.clone(),
-            heading: note.heading.clone(),
-            ..Default::default()
-        };
-        loaded.set_text(record.visible);
+        loaded.title = note.title.clone();
+        loaded.heading = note.heading.clone();
+        loaded.title_key = note.title_key.clone();
+        let loaded = Arc::new(loaded);
+        if let Ok(mut bodies) = self.index.bodies.lock() {
+            let first = self.seen_bytes == 0;
+            self.seen_bytes = self
+                .seen_bytes
+                .saturating_add(cache::Bodies::charge(&loaded));
+            if first || self.seen_bytes <= bodies.admission_limit() {
+                bodies.insert(note.revision, Arc::clone(&loaded));
+            }
+        }
         Some(loaded)
     }
 }
@@ -399,6 +409,7 @@ pub(super) fn scan(
             }
             out.limited = out.notes.iter().any(|n| n.partial);
             active()?;
+            out.balance_cache();
             db.finish(&out, false);
             return Some(out);
         }
@@ -449,6 +460,7 @@ pub(super) fn scan(
     }
     out.limited = out.incomplete || out.notes.iter().any(|n| n.partial);
     active()?;
+    out.balance_cache();
     db.finish(&out, !out.incomplete);
     Some(out)
 }
@@ -493,18 +505,58 @@ mod tests {
         assert_eq!(fresh.note(&one).unwrap().body, "third version!\n");
         assert!(fresh.note(&two).is_none());
         let persisted = Store::open(&fresh.folders, false);
-        assert!(persisted.get(&two, &original_stamp, true).is_none());
+        assert!(persisted.get(&two, &original_stamp).is_none());
+        assert!(persisted.content(&two, &original_stamp).is_none());
         assert_eq!(fs::read_to_string(two).unwrap(), "second version");
     }
 
     #[test]
-    fn body_past_memory_budget_is_searchable_and_missing_cache_falls_back_to_source() {
+    fn warm_headers_load_bodies_once_and_edits_do_not_reuse_old_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.md");
+        let write = |suffix| fs::write(&path, format!("{} {suffix}", "文".repeat(5000))).unwrap();
+        write("Needle");
+        let first = index_notes(dir.path(), &[]);
+        let warm = index_notes(dir.path(), &[]);
+        let note = warm.note(&path).unwrap();
+        assert!(note.cold && !note.body.contains("needle"));
+        assert_eq!(note.body, first.note(&path).unwrap().body);
+        assert!(note.preview.len() <= 512);
+        let old = warm.reader().expand(note).unwrap();
+        assert!(old.original().contains("Needle"));
+        assert!(Arc::ptr_eq(&old, &warm.reader().expand(note).unwrap()));
+        write("Changed");
+        let updated = build(
+            &warm.folders,
+            &[],
+            Some(&warm),
+            &HashSet::from([path.clone()]),
+        );
+        let new = updated
+            .reader()
+            .expand(updated.note(&path).unwrap())
+            .unwrap();
+        assert!(new.body.contains("changed"));
+        assert!(!new.body.contains("needle"));
+        assert!(warm.reader().expand(note).unwrap().body.contains("needle"));
+        let reopened = index_notes(dir.path(), &[]);
+        assert!(
+            reopened
+                .reader()
+                .expand(reopened.note(&path).unwrap())
+                .unwrap()
+                .original()
+                .contains("Changed")
+        );
+    }
+
+    #[test]
+    fn missing_cache_falls_back_to_same_source_revision() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.md");
         fs::write(&path, format!("{}\nLate **passage**", "文".repeat(1000))).unwrap();
         let mut idx = NoteIndex {
             folders: vec![dir.path().to_owned()],
-            resident: BODY_BUDGET,
             ..Default::default()
         };
         let db = Store::open(&idx.folders, true);
