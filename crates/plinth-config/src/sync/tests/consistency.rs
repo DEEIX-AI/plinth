@@ -12,6 +12,10 @@ struct Interleave<'a> {
 }
 
 impl RemoteStore for Interleave<'_> {
+    fn dataset_id(&self) -> Result<String, String> {
+        self.remote.dataset_id()
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let value = self.remote.get_object(key)?;
         if key.starts_with(self.trigger)
@@ -112,11 +116,14 @@ impl Pair {
         )
     }
 
+    fn baseline_id(&self) -> String {
+        crate::sync::engine::baseline_id(&self.b, &self.store, false).unwrap()
+    }
+
     fn baseline(&self) -> PathBuf {
-        self.dir.join("state/sync-state").join(format!(
-            "{}.json",
-            sha256_hex(self.b.to_string_lossy().as_bytes())
-        ))
+        self.dir
+            .join("state/sync-state")
+            .join(format!("{}.json", self.baseline_id()))
     }
 
     fn publish(&self, bytes: Option<&[u8]>) {
@@ -892,12 +899,7 @@ fn publication_merge_requires_the_recovery_bytes_to_still_match() {
     fs::write(pair.a.join("z.md"), REMOTE).unwrap();
     pair.publish(Some(REMOTE));
     fs::write(pair.b.join("note.md"), LATE).unwrap();
-    let copy = pair
-        .dir
-        .join("state/sync-recovery")
-        .join(sha256_hex(pair.b.to_string_lossy().as_bytes()))
-        .join(sha256_hex(LATE))
-        .join("note.md");
+    let copy = pair.recovery_path(LATE);
     let result = pair
         .before_apply("z.md", || {
             assert_eq!(fs::read(&copy).unwrap(), LATE);
@@ -946,6 +948,10 @@ fn publication_expired_empty_workspace_cannot_create_the_first_manifest() {
 fn lifecycle_download_reads_each_distinct_object_once_per_sync() {
     struct Count<'a>(&'a MemoryStore, std::cell::Cell<usize>);
     impl RemoteStore for Count<'_> {
+        fn dataset_id(&self) -> Result<String, String> {
+            self.0.dataset_id()
+        }
+
         fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
             if key.starts_with("objects/") {
                 self.1.set(self.1.get() + 1);
@@ -991,7 +997,7 @@ impl Pair {
     fn recovery_path(&self, original: &[u8]) -> PathBuf {
         self.dir
             .join("state/sync-recovery")
-            .join(sha256_hex(self.b.to_string_lossy().as_bytes()))
+            .join(self.baseline_id())
             .join(sha256_hex(original))
             .join("note.md")
     }
@@ -1251,4 +1257,99 @@ fn io_policy_reused_sync_copy_is_protected_from_an_older_cleanup() {
     assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), REMOTE);
     assert_eq!(fs::read(&copy).unwrap(), BASE);
     assert!(fs::metadata(&copy).unwrap().modified().unwrap() > old);
+}
+
+fn other_sync(pair: &Pair, root: &Path, remote: &dyn RemoteStore) -> SyncSummary {
+    sync_workspace(
+        root,
+        &pair.dir.join("state"),
+        remote,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap()
+}
+
+#[test]
+fn io_closeout_switch_does_not_propagate_a_local_deletion_to_another_manifest() {
+    let pair = Pair::new();
+    let other = MemoryStore::default();
+    let seed = pair.dir.join("seed");
+    fs::create_dir(&seed).unwrap();
+    fs::write(seed.join("note.md"), BASE).unwrap();
+    assert_eq!(other_sync(&pair, &seed, &other).uploaded, 1);
+    let before = other.get_object(MANIFEST).unwrap();
+    let path = pair.b.join("note.md");
+    fs::remove_file(&path).unwrap();
+    let result = other_sync(&pair, &pair.b, &other);
+    assert_eq!(result.deleted_remote, 0);
+    assert_eq!(other.get_object(MANIFEST).unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), BASE);
+
+    // 切回原目标仍要沿用它自己的基线，正常删除不能被当作首次下载。
+    fs::remove_file(path).unwrap();
+    assert_eq!(pair.sync(&pair.b).unwrap().deleted_remote, 1);
+    assert_eq!(other.get_object(MANIFEST).unwrap(), before);
+}
+
+#[test]
+fn io_closeout_new_target_cannot_delete_local_files_absent_from_its_manifest() {
+    let pair = Pair::new();
+    let seed = pair.dir.join("seed");
+    fs::create_dir(&seed).unwrap();
+    fs::write(seed.join("team.md"), REMOTE).unwrap();
+    let other = MemoryStore::default();
+    assert_eq!(other_sync(&pair, &seed, &other).uploaded, 1);
+    let result = other_sync(&pair, &pair.b, &other);
+    assert_eq!(result.deleted_local, 0);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), BASE);
+    assert_eq!(fs::read(pair.b.join("team.md")).unwrap(), REMOTE);
+}
+
+#[test]
+fn io_closeout_first_sync_to_empty_target_has_no_foreign_history() {
+    let pair = Pair::new();
+    let root = pair.dir.join("new-store");
+    let result = other_sync(&pair, &pair.b, &LocalDirStore::new(root.clone()));
+    assert_eq!(result.uploaded, 1);
+    fs::remove_file(pair.b.join("note.md")).unwrap();
+    let again = other_sync(&pair, &pair.b, &LocalDirStore::new(root));
+    assert_eq!(again.deleted_remote, 1);
+}
+
+#[test]
+fn io_closeout_unbound_baseline_cannot_authorize_a_deletion() {
+    let pair = Pair::new();
+    let root = pair.dir.join("legacy");
+    fs::create_dir(&root).unwrap();
+    let legacy = pair.dir.join("state/sync-state").join(format!(
+        "{}.json",
+        sha256_hex(root.to_string_lossy().as_bytes())
+    ));
+    let bytes = fs::read(pair.baseline()).unwrap();
+    fs::write(&legacy, &bytes).unwrap();
+    let before = pair.manifest();
+    assert_eq!(pair.sync(&root).unwrap().deleted_remote, 0);
+    assert_eq!(fs::read(root.join("note.md")).unwrap(), BASE);
+    assert_eq!(pair.manifest(), before);
+    assert_eq!(fs::read(legacy).unwrap(), bytes);
+}
+
+#[test]
+fn io_closeout_encrypted_and_plain_manifests_have_separate_histories() {
+    let pair = Pair::new();
+    let result = sync_workspace(
+        &pair.b,
+        &pair.dir.join("state"),
+        &pair.store,
+        Some(&[3; 32]),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(result.uploaded, 1);
+    let encrypted = pair.store.get_object("manifest.enc").unwrap();
+    assert!(encrypted.is_some());
+    fs::remove_file(pair.b.join("note.md")).unwrap();
+    assert_eq!(pair.sync(&pair.b).unwrap().deleted_remote, 1);
+    assert_eq!(pair.store.get_object("manifest.enc").unwrap(), encrypted);
 }

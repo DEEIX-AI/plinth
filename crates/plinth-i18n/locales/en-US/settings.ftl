@@ -636,6 +636,7 @@ sync-disabled = Sync is paused for this folder profile in sync-profiles.json
 sync-e2ee-passphrase-missing = E2EE passphrase is missing for this profile in sync-credentials.json
 sync-profiles-unavailable = Could not locate configuration directory for sync profiles
 sync-not-configured = No custom sync profile found for this folder. Edit sync-profiles.json or bind a local Git repository.
+sync-git-root-required = Git sync affects the entire repository. Open the Git worktree root as your workspace.
 sync-git-pushed = Committed and pushed workspace changes to Git remote
 sync-git-committed-local = Committed workspace changes to local Git repository (no upstream push target)
 sync-git-clean = Workspace Git repository is already up to date

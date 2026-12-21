@@ -120,9 +120,7 @@ enum SyncJob {
 fn run_sync_job(job: SyncJob) -> SyncOutcome {
     match job {
         SyncJob::Git { root } => SyncOutcome {
-            kind: SyncOutcomeKind::Git(
-                validate_sync_binding(&root).and_then(|()| git::sync_git_repo(&root)),
-            ),
+            kind: SyncOutcomeKind::Git(git::sync_git_repo(&root)),
             root,
         },
         SyncJob::Remote(job) => {
@@ -173,6 +171,15 @@ pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
     let provider = crate::system::detect_sync_provider(path);
     if provider.is_system_managed() {
         return Err(t!("sync-double-sync-blocked", provider = provider.label()));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn validate_git_binding(root: &Path) -> Result<(), String> {
+    validate_sync_binding(root)?;
+    if !git::is_git_repo(root) {
+        return Err(t!("sync-git-root-required").to_owned());
     }
     Ok(())
 }
@@ -495,6 +502,62 @@ mod tests {
             e2ee_enabled: false,
             last_synced_unix: None,
         }
+    }
+
+    #[test]
+    fn io_closeout_dataset_identity_uses_the_effective_destination() {
+        use plinth_config::sync::RemoteStore;
+
+        let mut target = profile(Path::new("notes"));
+        target.remote_url = "https://example.invalid/".into();
+        let mut cred = SyncCredentials {
+            username: Some("account".into()),
+            password: Some("old".into()),
+            token: Some("token".into()),
+            access_key: Some("id".into()),
+            secret_key: Some("key".into()),
+            ..Default::default()
+        };
+        let webdav = |p: &FolderSyncProfile, c: &SyncCredentials| {
+            webdav::WebDavStore::from_profile(p, c)
+                .unwrap()
+                .dataset_id()
+                .unwrap()
+        };
+        let original = webdav(&target, &cred);
+        cred.password = Some("new".into());
+        target.last_synced_unix = Some(123);
+        assert_eq!(webdav(&target, &cred), original);
+        cred.username = Some("other".into());
+        assert_ne!(webdav(&target, &cred), original);
+
+        let git = |p: &FolderSyncProfile, c: &SyncCredentials| {
+            github::GithubApiStore::from_profile(p, c)
+                .unwrap()
+                .dataset_id()
+                .unwrap()
+        };
+        target.bucket_or_repo = "owner/notes".into();
+        let repo = git(&target, &cred);
+        target.prefix_or_branch = "main".into();
+        cred.token = Some("rotated".into());
+        assert_eq!(git(&target, &cred), repo);
+        target.prefix_or_branch = "team".into();
+        assert_ne!(git(&target, &cred), repo);
+
+        target.bucket_or_repo = "notes".into();
+        let s3 = |p: &FolderSyncProfile, c: &SyncCredentials| {
+            s3::S3Store::from_profile(p, c)
+                .unwrap()
+                .dataset_id()
+                .unwrap()
+        };
+        let bucket = s3(&target, &cred);
+        target.prefix_or_branch = "/team/".into();
+        cred.secret_key = Some("rotated".into());
+        assert_eq!(s3(&target, &cred), bucket);
+        target.prefix_or_branch = "personal".into();
+        assert_ne!(s3(&target, &cred), bucket);
     }
 
     #[test]

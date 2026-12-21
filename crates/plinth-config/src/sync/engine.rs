@@ -166,6 +166,12 @@ pub type RemoteObject = (Vec<u8>, Option<String>);
 
 /// 统一远端对象存储契约（S3、WebDAV、无 `.git` GitHub、本地/内存测试存储共用）。
 pub trait RemoteStore {
+    /// 同一数据集跨连接保持不变。按实际服务、账户范围和对象位置区分，不含凭据。
+    ///
+    /// # Errors
+    /// 不能确定数据集时停止同步，避免借用其他目标的删除记录。
+    fn dataset_id(&self) -> Result<String, String>;
+
     /// 读取键 `key` 对应的字节与可选 `ETag`；不存在时返回 `Ok(None)`。
     ///
     /// # Errors
@@ -194,10 +200,21 @@ pub trait RemoteStore {
 /// 进程内线程安全测试远端存储。
 #[derive(Debug, Default)]
 pub struct MemoryStore {
+    dataset: std::sync::OnceLock<Result<String, String>>,
     objects: Mutex<BTreeMap<String, (Vec<u8>, String)>>,
 }
 
 impl RemoteStore for MemoryStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        self.dataset
+            .get_or_init(|| {
+                let mut id = [0; 16];
+                getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+                Ok(format!("memory:{}", hex_encode(&id)))
+            })
+            .clone()
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let guard = self.objects.lock().unwrap_or_else(|e| e.into_inner());
         Ok(guard
@@ -248,6 +265,14 @@ impl LocalDirStore {
 }
 
 impl RemoteStore for LocalDirStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        let root = crate::workspace::resolve_with_existing_ancestor(&self.root);
+        Ok(format!(
+            "local:{}",
+            sha256_hex(root.as_os_str().as_encoded_bytes())
+        ))
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let path = self.safe_path(key)?;
         match plinth_backend::fs::read(&path) {
@@ -292,6 +317,33 @@ impl RemoteStore for LocalDirStore {
     }
 }
 
+/// 对适配器解析后的各段分别计长，避免仓库、分支或前缀中的分隔符产生歧义。
+pub fn dataset_fingerprint(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hex_encode(&hash.finalize())
+}
+
+pub(super) fn baseline_id(
+    root: &Path,
+    remote: &dyn RemoteStore,
+    encrypted: bool,
+) -> Result<String, String> {
+    let local = crate::files::canonicalize(root).map_err(|e| e.to_string())?;
+    Ok(dataset_fingerprint(&[
+        &sha256_hex(local.as_os_str().as_encoded_bytes()),
+        &remote.dataset_id()?,
+        if encrypted {
+            "manifest.enc"
+        } else {
+            "manifest.json"
+        },
+    ]))
+}
+
 /// 对工作区 `root` 与 `remote` 执行一轮完整的内容寻址（可选 E2EE）三方同步。
 ///
 /// 本机基线清单存放在工作区之外的 `state_dir/sync-state/`，绝不污染同步目录自身。
@@ -324,7 +376,8 @@ pub fn sync_workspace_guarded(
         return Err("Workspace overlaps private sync state".into());
     }
     let mut summary = SyncSummary::default();
-    let id = sha256_hex(root.to_string_lossy().as_bytes());
+    // 旧的路径基线没有目标归属，保留原文件，但不能用它推断任一端的删除。
+    let id = baseline_id(root, remote, key.is_some())?;
     let baseline_path = state_dir
         .join(crate::files::SYNC_STATE)
         .join(format!("{id}.json"));

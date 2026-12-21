@@ -87,6 +87,16 @@ impl S3Store {
 }
 
 impl RemoteStore for S3Store {
+    fn dataset_id(&self) -> Result<String, String> {
+        Ok(plinth_config::sync::engine::dataset_fingerprint(&[
+            "s3",
+            &self.scheme,
+            &self.host,
+            &self.region,
+            &self.base_prefix,
+        ]))
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let (url, headers) = self.signed("GET", key, b"", &[]);
         let resp = http_request("GET", &url, &headers, None)?;

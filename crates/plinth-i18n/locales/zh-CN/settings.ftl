@@ -632,6 +632,7 @@ sync-disabled = 该目录的同步通道已在 sync-profiles.json 中暂停
 sync-e2ee-passphrase-missing = sync-credentials.json 中缺少该同步配置所需的端到端加密口令
 sync-profiles-unavailable = 无法定位用于保存同步通道配置的配置目录
 sync-not-configured = 当前目录未配置自定义同步通道，可点击「编辑同步配置…」绑定通道或在目录中初始化 Git 仓库
+sync-git-root-required = Git 同步会处理整个仓库。请将 Git 工作树的根目录作为工作区打开。
 sync-git-pushed = 已提交并推送当前工作区的 Git 改动
 sync-git-committed-local = 已将工作区改动提交到本地 Git 仓库（未配置远端推送目标）
 sync-git-clean = 当前工作区的 Git 仓库已是最新状态

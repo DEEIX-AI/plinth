@@ -70,6 +70,15 @@ impl GithubApiStore {
 }
 
 impl RemoteStore for GithubApiStore {
+    fn dataset_id(&self) -> Result<String, String> {
+        Ok(plinth_config::sync::engine::dataset_fingerprint(&[
+            "github",
+            &self.api_base,
+            &self.repo,
+            &self.branch,
+        ]))
+    }
+
     fn get_object(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
         let resp = http_request("GET", &self.url_for(key, true), &self.headers(), None)?;
         if resp.status == 404 {

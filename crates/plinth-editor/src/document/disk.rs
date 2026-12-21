@@ -103,16 +103,55 @@ pub enum DiskSync {
     Reread(Reread),
 }
 
-/// 一次要在后台执行的读取：文件路径、编码、发出时文档的版本号，以及试读追加部分时使用的内容
-/// 副本。
+/// 保存和只改编码都可能不递增正文修订号。三种重读只替换发起时的那份稿件。
+#[derive(Debug)]
+struct ReadOrigin {
+    id: DocumentId,
+    path: PathBuf,
+    revision: u64,
+    encoding: Encoding,
+    chosen: Option<Encoding>,
+    baseline: Option<DiskVersion>,
+    reviewed: Option<DiskVersion>,
+}
+
+impl ReadOrigin {
+    fn capture(doc: &Document, path: PathBuf) -> Box<Self> {
+        Box::new(Self {
+            id: doc.id,
+            path,
+            revision: doc.revision,
+            encoding: doc.encoding,
+            chosen: doc.chosen,
+            baseline: doc.disk_version,
+            reviewed: doc.reviewed,
+        })
+    }
+
+    fn matches(&self, doc: &Document) -> bool {
+        self.id == doc.id
+            && Some(&self.path) == doc.path.as_ref()
+            && self.revision == doc.revision
+            && self.encoding == doc.encoding
+            && self.chosen == doc.chosen
+            && self.baseline == doc.disk_version
+            && self.reviewed == doc.reviewed
+    }
+
+    fn load(&self) -> Result<Loaded, OpenError> {
+        load_chosen(
+            &self.path,
+            self.chosen,
+            self.encoding == Encoding::Binary,
+            self.encoding,
+        )
+    }
+}
+
+/// 后台读取任务，可能携带用于增量追加的内容副本。
 #[derive(Debug)]
 pub struct Reread {
-    path: PathBuf,
-    allow_binary: bool,
-    encoding: Encoding,
-    /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
-    chosen: Option<Encoding>,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     append: Option<append::Append>,
 }
 
@@ -121,21 +160,12 @@ impl Reread {
     ///
     /// 耗时与文件大小成正比，发出读取时已备好追加部分的内容副本。
     pub fn read(self) -> DiskRead {
-        let Reread {
-            path,
-            allow_binary,
-            encoding,
-            chosen,
-            revision,
-            append,
-        } = self;
-        let outcome = match append.and_then(|a| a.read(&path)) {
+        let outcome = match self.append.and_then(|a| a.read(&self.origin.path)) {
             Some(appended) => Outcome::Appended(appended),
-            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding)),
+            None => Outcome::Loaded(self.origin.load()),
         };
         DiskRead {
-            path,
-            revision,
+            origin: self.origin,
             outcome,
         }
     }
@@ -143,8 +173,7 @@ impl Reread {
 
 /// 后台读好的文件内容，交给 [`Document::apply_reread`]。
 pub struct DiskRead {
-    path: PathBuf,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     outcome: Outcome,
 }
 
@@ -152,16 +181,15 @@ pub struct DiskRead {
 /// [`Document::finish_reopen_with_encoding`]。
 #[derive(Debug)]
 pub struct EncodingReread {
-    path: PathBuf,
     encoding: Encoding,
-    origin: SaveConfirmation,
+    origin: Box<ReadOrigin>,
 }
 
 impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
         EncodingRead {
-            loaded: load_as(&self.path, self.encoding),
+            loaded: load_as(&self.origin.path, self.encoding),
             encoding: self.encoding,
             origin: self.origin,
         }
@@ -171,7 +199,7 @@ impl EncodingReread {
 /// 按用户选择的编码读好的文件内容，见 [`EncodingReread`]。
 pub struct EncodingRead {
     encoding: Encoding,
-    origin: SaveConfirmation,
+    origin: Box<ReadOrigin>,
     loaded: Result<Loaded, OpenError>,
 }
 
@@ -184,22 +212,16 @@ impl EncodingRead {
 
 /// 「使用磁盘版本」要在后台执行的读取和比较，见 [`Document::begin_take_disk_version`]。
 pub struct DiskTake {
-    path: PathBuf,
-    /// 发起时文档的编码：非 UTF-8 的文件按该编码重新解码。
-    encoding: Encoding,
-    /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
-    chosen: Option<Encoding>,
+    origin: Box<ReadOrigin>,
     /// 发起时文档的内容；可以逐行比较、按一次编辑换上新内容时为 `Some`。
     current: Option<Rope>,
     draft: Option<Box<copy::Draft>>,
-    revision: u64,
 }
 
 impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> DiskTaken {
-        let binary = self.encoding == Encoding::Binary;
-        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding);
+        let loaded = self.origin.load();
         let changes = match (&loaded, &self.current) {
             (Ok(fresh), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
@@ -220,14 +242,13 @@ impl DiskTake {
         };
         let recovery = if loaded.is_ok() && changes.is_none() {
             self.draft
-                .map(|draft| Box::new(draft.protect(&self.path, self.encoding)))
+                .map(|draft| Box::new(draft.protect(&self.origin.path, self.origin.encoding)))
         } else {
             None
         };
         DiskTaken {
             recovery,
-            path: self.path,
-            revision: self.revision,
+            origin: self.origin,
             loaded,
             changes,
         }
@@ -236,8 +257,7 @@ impl DiskTake {
 
 /// 后台读好的磁盘版本，交给 [`Document::finish_take_disk_version`]。
 pub struct DiskTaken {
-    path: PathBuf,
-    revision: u64,
+    origin: Box<ReadOrigin>,
     loaded: Result<Loaded, OpenError>,
     /// 从发起时的内容到磁盘内容的逐行改动；无法逐行比较时为 `None`，整个重新读取。
     changes: Option<Vec<plinth_core::Change>>,
@@ -274,13 +294,6 @@ enum Outcome {
     Loaded(Result<Loaded, OpenError>),
     /// 核对原有字节后接入了末尾追加的部分。
     Appended(append::Appended),
-}
-
-impl DiskRead {
-    /// 读的时候目标路径和版本号是否与当前一致。
-    fn matches(&self, path: Option<&Path>, revision: u64) -> bool {
-        revision == self.revision && path == Some(self.path.as_path())
-    }
 }
 
 impl Document {
@@ -611,11 +624,8 @@ impl Document {
         let draft = (!kept_copy && self.is_dirty()).then(|| Box::new(copy::Draft::capture(self)));
         Some(DiskTake {
             draft,
-            path,
-            encoding: self.encoding,
-            chosen: self.chosen,
+            origin: ReadOrigin::capture(self, path),
             current,
-            revision: self.revision,
         })
     }
 
@@ -644,7 +654,7 @@ impl Document {
         taken: DiskTaken,
         kept: Option<&SavedCopy>,
     ) -> Result<Option<bool>, OpenError> {
-        if self.revision != taken.revision || self.path.as_deref() != Some(taken.path.as_path()) {
+        if !taken.origin.matches(self) {
             return Ok(None);
         }
         let loaded = taken.loaded?;
@@ -665,9 +675,7 @@ impl Document {
         } else {
             None
         };
-        if conflicts || needs_copy {
-            read.verify(&taken.path, loaded.metadata.len)?;
-        }
+        read.verify(&taken.origin.path, loaded.metadata.len)?;
         self.last_recovery = recovery;
         let Some(changes) = changes else {
             self.replace_content(loaded);
@@ -885,18 +893,14 @@ impl Document {
         }
 
         DiskSync::Reread(Reread {
-            path,
-            allow_binary: self.encoding == Encoding::Binary,
-            encoding: self.encoding,
-            chosen: self.chosen,
-            revision: self.revision,
+            origin: ReadOrigin::capture(self, path),
             append: self.append_source(),
         })
     }
 
     /// 后台读回的 `reread` 是否仍然适用于当前文档：版本、路径都没变，也没有未保存的修改。
     pub fn accepts_reread(&self, reread: &DiskRead) -> bool {
-        reread.matches(self.path.as_deref(), self.revision) && !self.is_dirty()
+        reread.origin.matches(self) && !self.is_dirty()
     }
 
     /// 换上后台读好的内容 `reread`（见 [`Document::check_disk`]）：整个重读的返回
@@ -968,9 +972,8 @@ impl Document {
             return Err(t!("editor-large-utf8-only").to_owned());
         }
         Ok(EncodingReread {
-            path: path.clone(),
             encoding,
-            origin: self.save_confirmation(),
+            origin: ReadOrigin::capture(self, path.clone()),
         })
     }
 
@@ -982,10 +985,13 @@ impl Document {
     ///
     /// 读取失败时返回原因（显示给用户的文字），文档不变。
     pub fn finish_reopen_with_encoding(&mut self, read: EncodingRead) -> Result<bool, String> {
-        if self.save_confirmation() != read.origin {
+        if !read.origin.matches(self) {
             return Ok(false);
         }
         let loaded = read.loaded.map_err(|e| e.to_string())?;
+        DiskVersion::new(&loaded.metadata, loaded.disk_revision)
+            .verify(&read.origin.path, loaded.metadata.len)
+            .map_err(|e| e.to_string())?;
         self.replace_content(loaded);
         self.chosen = Some(read.encoding);
         Ok(true)

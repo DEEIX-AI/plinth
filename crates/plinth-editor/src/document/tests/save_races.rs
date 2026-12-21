@@ -423,3 +423,91 @@ fn io_policy_earlier_reread_cannot_cancel_a_later_save_encoding() {
     assert!(doc.is_dirty());
     assert!(fs::read(path).unwrap().starts_with(b"mine "));
 }
+
+#[test]
+fn io_closeout_saved_text_survives_an_older_disk_take() {
+    let (mut doc, path) = edited("take-before-save", 32);
+    let read = doc.begin_take_disk_version().unwrap().read();
+    doc.save().unwrap();
+    assert_eq!(doc.finish_take_disk_version(read).unwrap(), None);
+    assert_eq!(doc.text_range(0, 5).unwrap(), "mine ");
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(fs::read(path).unwrap().starts_with(b"mine "));
+}
+
+#[test]
+fn io_closeout_saved_text_survives_an_older_encoding_read() {
+    let (mut doc, path) = edited("encoding-before-save", 32);
+    let read = doc
+        .begin_reopen_with_encoding(Encoding::Utf8)
+        .unwrap()
+        .read();
+    doc.save().unwrap();
+    assert!(!doc.finish_reopen_with_encoding(read).unwrap());
+    assert_eq!(doc.text_range(0, 5).unwrap(), "mine ");
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(fs::read(path).unwrap().starts_with(b"mine "));
+}
+
+#[test]
+fn io_closeout_disk_take_preserves_new_encoding_without_text_edits() {
+    let (mut doc, path) = edited("take-before-bom", 32);
+    doc.save().unwrap();
+    let read = doc.begin_take_disk_version().unwrap().read();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    assert_eq!(doc.finish_take_disk_version(read).unwrap(), None);
+    assert_eq!(doc.encoding, Encoding::Utf8Bom);
+    assert!(doc.is_dirty());
+    doc.save().unwrap();
+    assert!(fs::read(path).unwrap().starts_with(b"\xef\xbb\xbfmine "));
+}
+
+#[test]
+fn io_closeout_explicit_reads_recheck_external_edits_before_installing() {
+    let (mut doc, path) = edited("take-before-external", 32);
+    doc.save().unwrap();
+    let read = doc.begin_take_disk_version().unwrap().read();
+    change_middle(&path, b'X', false);
+    assert!(doc.finish_take_disk_version(read).is_err());
+}
+
+#[test]
+fn io_closeout_encoding_read_rechecks_an_equal_length_external_edit() {
+    let (mut doc, path) = edited("encoding-before-external", 32);
+    doc.save().unwrap();
+    let read = doc
+        .begin_reopen_with_encoding(Encoding::Utf8)
+        .unwrap()
+        .read();
+    change_middle(&path, b'Y', false);
+    assert!(doc.finish_reopen_with_encoding(read).is_err());
+    assert_eq!(fs::read(&path).unwrap()[18], b'Y');
+    assert!(doc.take_disk_version().unwrap());
+    assert_eq!(doc.text_range(18, 19).unwrap(), "Y");
+}
+
+#[test]
+fn io_closeout_watcher_cannot_revert_a_completed_format_save() {
+    let (mut doc, path) = edited("watch-before-bom", 32);
+    doc.save().unwrap();
+    let saved = fs::read(&path).unwrap();
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, b"temporary\n").unwrap();
+    let crate::DiskSync::Reread(job) = doc.check_disk() else {
+        panic!("expected a background read");
+    };
+    let read = job.read();
+    fs::write(&path, saved).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    doc.save().unwrap();
+    assert_eq!(doc.apply_reread(read).unwrap(), DiskChange::Unchanged);
+    assert_eq!(doc.encoding, Encoding::Utf8Bom);
+    assert_eq!(doc.text_range(0, 5).unwrap(), "mine ");
+    assert!(!doc.is_dirty());
+}
