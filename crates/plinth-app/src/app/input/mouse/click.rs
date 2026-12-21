@@ -398,6 +398,7 @@ impl App {
                 }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
+            Target::RemoteImage(index) => self.remote_image_action(index),
             Target::SourceButton(_) => {
                 if let Some(btn) = self.source_button_at(x, y) {
                     self.run_source_button(btn);

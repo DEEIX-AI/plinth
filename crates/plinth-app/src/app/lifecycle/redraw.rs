@@ -786,6 +786,11 @@ impl App {
                     .markdown_links
                     .iter()
                     .any(|(r, _)| r.contains(px, py))
+                || self
+                    .hits
+                    .markdown_remote_images
+                    .iter()
+                    .any(|(r, _)| r.contains(px, py))
                 || (self.preview.markdown.image_hover.is_some()
                     && self
                         .hits

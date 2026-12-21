@@ -688,14 +688,18 @@ fn small_and_missing_images_have_source_controls_and_inline_edits_are_atomic() {
     let dir = sample_folder("md-drawer-small-images");
     let png = plinth_editor::paste::encode_png(16, 16, &[100; 16 * 16 * 4]).unwrap();
     std::fs::write(dir.join("sm.png"), png).unwrap();
-    let source = "top\n\nbefore ![pic](sm.png) after\n\n![missing](bad.png)\n\nbottom";
+    let source = "top\n\nbefore ![pic](sm.png) after\n\n![missing](bad.png)\n\n![](https://example.invalid/image.png)\n\nbottom";
     let md_path = dir.join("TEST.md");
     std::fs::write(&md_path, source).unwrap();
     let mut app = app_with(&md_path, false);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
-    for syntax in ["![pic](sm.png)", "![missing](bad.png)"] {
+    for syntax in [
+        "![pic](sm.png)",
+        "![missing](bad.png)",
+        "![](https://example.invalid/image.png)",
+    ] {
         let target = app
             .hits
             .markdown_source_targets

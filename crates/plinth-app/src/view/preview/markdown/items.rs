@@ -380,6 +380,24 @@ pub(super) fn draw_blocks(
                             frame.rect_corners(r, *color, *radii, area);
                         }
                     }
+                    Item::RemoteImage { rect, state, alt } => {
+                        let r = at(rect);
+                        let visible = r.intersect(area);
+                        if visible.w > 0. && visible.h > 0. {
+                            hits.markdown_remote_images.push((visible, state.clone()));
+                            if block_in_damage && frame.intersects_damage(visible) {
+                                super::remote_image::draw(
+                                    frame,
+                                    p,
+                                    r,
+                                    visible,
+                                    state,
+                                    alt,
+                                    visible.contains(mouse.0, mouse.1),
+                                );
+                            }
+                        }
+                    }
                     Item::Image {
                         rect,
                         path,

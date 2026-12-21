@@ -40,7 +40,7 @@ impl App {
             old.word_wrap != new.word_wrap,
             old.sticky_scroll != new.sticky_scroll,
         );
-        let images = old.markdown_remote_images != new.markdown_remote_images;
+        let images = old.remote_images_enabled() != new.remote_images_enabled();
         let writing_focus = old.markdown_focus != new.markdown_focus;
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers

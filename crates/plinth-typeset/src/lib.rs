@@ -50,10 +50,45 @@ pub enum NoteEmbed {
     Found(PathBuf),
 }
 
+/// A network image that cannot be painted as pixels yet. Only an interactive
+/// host supplies these states. Exporters keep their normal alt text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteImage {
+    /// The user has not enabled network images.
+    Blocked,
+    /// The cache key also identifies which blocks need reflow on completion.
+    Loading(PathBuf),
+    /// The host can retry this particular cache entry on demand.
+    Failed(PathBuf),
+}
+
+impl RemoteImage {
+    /// Status and optional action, shared by measurement and painting.
+    pub fn labels(&self) -> (&'static str, &'static str) {
+        use plinth_i18n::t;
+        match self {
+            Self::Blocked => (
+                t!("preview-remote-image-off"),
+                t!("preview-remote-image-settings"),
+            ),
+            Self::Loading(_) => (t!("preview-remote-image-loading"), ""),
+            Self::Failed(_) => (
+                t!("preview-remote-image-failed"),
+                t!("preview-remote-image-retry"),
+            ),
+        }
+    }
+}
+
 /// 向排版器提供图片加载状态与尺寸的只读查询接口。
 pub trait ImageMetrics {
     /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
     fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+
+    /// Interactive previews may replace the normal fallback with an action.
+    fn remote_placeholder(&self, _url: &str, _path: Option<&Path>) -> Option<RemoteImage> {
+        None
+    }
 
     /// 仅非图片的 Wiki 笔记嵌入返回索引结果。
     fn note_embed(&self, _url: &str) -> Option<&NoteEmbed> {
@@ -162,6 +197,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -183,6 +219,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -238,6 +275,7 @@ impl Item {
             }
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Code { rect, .. }
@@ -295,6 +333,7 @@ impl Item {
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
+            | Item::RemoteImage { rect, .. }
             | Item::Control { rect, .. }
             | Item::Link { rect, .. }
             | Item::Spot { rect, .. }
@@ -365,6 +404,15 @@ impl Item {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+            },
+            Item::RemoteImage {
+                rect: r,
+                state,
+                alt,
+            } => Item::RemoteImage {
+                rect: rect(r),
+                state: state.clone(),
+                alt: Arc::clone(alt),
             },
             Item::Control { rect: r, handle } => Item::Control {
                 rect: rect(r),

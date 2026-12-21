@@ -119,6 +119,7 @@ pub(super) fn draw_post_overlays(
     );
     let hover_outline = source_controls::prepare_source_controls(
         &app.hits.markdown_source_targets,
+        &app.hits.markdown_remote_images,
         live && !app.markdown_hide_syntax(),
         md.image_hover,
         (area, mouse),

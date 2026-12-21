@@ -56,6 +56,15 @@ pub enum Item {
         /// 点击图片时光标移到该位置；图片在块文字中不占字符。
         at: Option<(usize, u32)>,
     },
+    /// A non-text remote image placeholder. Its action is never a document URL.
+    RemoteImage {
+        /// Bounds within the block.
+        rect: Rect,
+        /// Loading status or available interaction.
+        state: RemoteImage,
+        /// Author-provided alternative text.
+        alt: Arc<str>,
+    },
     /// 预览属性控件的排版命中区。
     Control {
         /// 块内位置。
