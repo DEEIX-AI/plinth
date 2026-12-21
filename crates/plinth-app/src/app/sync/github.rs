@@ -113,7 +113,20 @@ impl RemoteStore for GithubApiStore {
         headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
         let resp = http_request("PUT", &self.url_for(key, false), &headers, Some(&payload))?;
         match resp.status {
-            200..=299 => Ok(resp.etag),
+            200..=299 => {
+                // GET 和下一次条件写都使用文件的 sha，响应头及 commit.sha 指向其他对象。
+                let json = std::str::from_utf8(&resp.body).ok().and_then(Json::parse);
+                let sha = json
+                    .as_ref()
+                    .and_then(Json::as_object)
+                    .and_then(|obj| obj.get("content"))
+                    .and_then(Json::as_object)
+                    .and_then(|obj| obj.get("sha"))
+                    .and_then(Json::as_str)
+                    .filter(|sha| !sha.is_empty())
+                    .ok_or_else(|| format!("Missing GitHub file version for {key}"))?;
+                Ok(Some(sha.to_owned()))
+            }
             409 | 422 => Err(format!(
                 "GitHub conflict updating {key} (HTTP {})",
                 resp.status
@@ -204,4 +217,49 @@ pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[test]
+fn publication_github_receipt_uses_the_same_file_version_as_get() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let (receipt, count) = crate::web::serve(
+        |stream| {
+            let mut request = BufReader::new(&*stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(request.read_line(&mut headers).unwrap(), 0);
+            }
+            assert!(headers.starts_with("PUT /repos/o/r/contents/manifest.json "));
+            let len: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; len];
+            request.read_exact(&mut body).unwrap();
+            let json = Json::parse(std::str::from_utf8(&body).unwrap()).unwrap();
+            assert_eq!(json.as_object().unwrap()["sha"].as_str(), Some("previous"));
+            let response = r#"{"content":{"sha":"new-file"},"commit":{"sha":"commit"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nETag: \"response\"\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+        },
+        |url| {
+            GithubApiStore {
+                api_base: url.to_owned(),
+                repo: "o/r".into(),
+                branch: "main".into(),
+                token: "fixture".into(),
+            }
+            .put_object("manifest.json", b"{}", Some("previous"))
+        },
+    );
+    assert_eq!(count, 1);
+    assert_eq!(receipt.unwrap().as_deref(), Some("new-file"));
 }

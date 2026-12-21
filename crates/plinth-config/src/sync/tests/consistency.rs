@@ -29,8 +29,15 @@ impl RemoteStore for Interleave<'_> {
         expected: Option<&str>,
     ) -> Result<Option<String>, String> {
         let result = self.remote.put_object(key, data, expected)?;
-        if self.trigger == "after-manifest-put"
-            && key == MANIFEST
+        if key == MANIFEST {
+            match self.trigger {
+                "different-receipt" => return Ok(Some("another-generation".to_owned())),
+                "no-receipt" => return Ok(None),
+                _ => {}
+            }
+        }
+        if ((self.trigger == "after-manifest-put" && key == MANIFEST)
+            || (self.trigger == "after-object-put" && key.starts_with("objects/")))
             && let Some(action) = self.action.borrow_mut().take()
         {
             action();
@@ -621,4 +628,316 @@ fn convergence_post_publish_baseline_change_survives_late_acknowledgement() {
     assert_eq!(fs::read(pair.baseline()).unwrap(), b"concurrent change");
     assert_eq!(fs::read(note).unwrap(), LATE);
     assert!(result.is_err());
+}
+
+// 在持锁复核一个仅下载或删除的路径时模拟外部程序。首次规划不持锁。
+impl Pair {
+    fn before_apply(&self, rel: &str, change: impl FnOnce()) -> Result<SyncSummary, String> {
+        let layout = crate::WorkspaceLayout::new(&self.b);
+        let change = RefCell::new(Some(change));
+        let result = crate::sync::engine::sync_workspace_guarded(
+            &self.b,
+            &self.dir.join("state"),
+            &self.store,
+            None,
+            SyncConflictPolicy::AutoMerge,
+            &|path| {
+                if path == self.b.join(rel)
+                    && layout.try_acquire_lock().unwrap().is_none()
+                    && let Some(change) = change.borrow_mut().take()
+                {
+                    change();
+                }
+                true
+            },
+        );
+        assert!(change.into_inner().is_none(), "未触发持锁复核");
+        result
+    }
+
+    fn remote_note(&self) -> String {
+        crate::sync::WorkspaceManifest::from_json_bytes(&self.manifest())
+            .unwrap()
+            .files["note.md"]
+            .blob_hash
+            .clone()
+    }
+}
+
+#[test]
+fn publication_rechecks_the_identity_of_an_earlier_upload() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), REMOTE).unwrap();
+    pair.sync(&pair.a).unwrap();
+    let before = pair.manifest();
+    let note = pair.b.join("note.md");
+    fs::write(&note, LATE).unwrap();
+    let stamp = note.metadata().unwrap().modified().unwrap();
+    let result = pair
+        .before_apply("z.md", || {
+            let other = pair.dir.join("same-bytes");
+            fs::write(&other, LATE).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&other)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+            fs::rename(other, &note).unwrap();
+        })
+        .unwrap();
+    assert_eq!(pair.remote_note(), sha256_hex(BASE));
+    assert_eq!(pair.manifest(), before);
+    assert_eq!(fs::read(&note).unwrap(), LATE);
+    assert_eq!(fs::read(pair.b.join("z.md")).unwrap(), REMOTE);
+    assert_eq!((result.uploaded, result.downloaded), (0, 1));
+    assert!(result.pending.iter().any(|p| p.contains("note.md")));
+    assert_eq!(pair.sync(&pair.b).unwrap().uploaded, 1);
+}
+
+#[test]
+fn publication_rechecks_an_earlier_delete_if_a_file_returns() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), REMOTE).unwrap();
+    pair.sync(&pair.a).unwrap();
+    let before = pair.manifest();
+    let note = pair.b.join("note.md");
+    fs::remove_file(&note).unwrap();
+    let result = pair
+        .before_apply("z.md", || fs::write(&note, LATE).unwrap())
+        .unwrap();
+    assert_eq!(pair.manifest(), before);
+    assert_eq!((result.deleted_remote, result.downloaded), (0, 1));
+    assert!(!result.complete());
+    assert_eq!(fs::read(note).unwrap(), LATE);
+}
+
+#[test]
+fn publication_rechecks_the_local_merge_source_after_sibling_preflight() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), REMOTE).unwrap();
+    pair.publish(Some(REMOTE));
+    let note = pair.b.join("note.md");
+    fs::write(&note, LATE).unwrap();
+    let result = pair
+        .before_apply("z.md", || fs::write(&note, b"later").unwrap())
+        .unwrap();
+    assert_eq!(pair.remote_note(), sha256_hex(REMOTE));
+    assert_eq!(fs::read(note).unwrap(), b"later");
+    assert_eq!((result.merged, result.downloaded), (0, 1));
+    assert!(!result.complete());
+}
+
+#[test]
+fn publication_rejects_a_replaced_parent_of_a_new_download() {
+    let pair = Pair::new();
+    let dir = pair.b.join("sub");
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(pair.a.join("sub")).unwrap();
+    fs::write(pair.a.join("sub/new.md"), REMOTE).unwrap();
+    pair.sync(&pair.a).unwrap();
+    let baseline = fs::read(pair.baseline()).unwrap();
+    let result = pair
+        .during("objects/", || {
+            fs::rename(&dir, pair.dir.join("old")).unwrap();
+            fs::create_dir(&dir).unwrap();
+        })
+        .unwrap();
+    assert!(!dir.join("new.md").exists());
+    assert_eq!(fs::read(pair.baseline()).unwrap(), baseline);
+    assert!(!result.complete());
+    assert_eq!(pair.sync(&pair.b).unwrap().downloaded, 1);
+}
+
+#[test]
+fn publication_remote_recreation_expires_a_prepared_local_delete() {
+    let pair = Pair::new();
+    pair.publish(None);
+    let before = fs::read(pair.baseline()).unwrap();
+    let result = pair.before_apply("note.md", || pair.publish(Some(REMOTE)));
+    assert_eq!(fs::read(pair.b.join("note.md")).ok().as_deref(), Some(BASE));
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert!(result.is_err());
+    assert_eq!(pair.sync(&pair.b).unwrap().downloaded, 1);
+}
+
+#[test]
+fn publication_noop_cannot_accept_an_expired_remote_snapshot() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    let result = pair.during(MANIFEST, || pair.publish(Some(REMOTE)));
+    assert!(result.is_err());
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), BASE);
+    assert_eq!(pair.sync(&pair.b).unwrap().downloaded, 1);
+}
+
+#[test]
+fn publication_does_not_acknowledge_a_different_manifest_receipt() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let result = pair.during("different-receipt", || {});
+    assert!(result.is_err());
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert_eq!(pair.remote_note(), sha256_hex(LATE));
+    assert!(pair.sync(&pair.b).unwrap().complete());
+    assert_ne!(fs::read(pair.baseline()).unwrap(), before);
+}
+
+#[test]
+fn publication_does_not_point_the_manifest_at_a_lost_upload() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    let remote = pair.manifest();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let result = pair.during("after-object-put", || {
+        pair.store
+            .delete_object(&format!("objects/{}.bin", sha256_hex(LATE)))
+            .unwrap();
+    });
+    assert!(result.is_err());
+    assert_eq!(pair.manifest(), remote);
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert_eq!(pair.sync(&pair.b).unwrap().uploaded, 1);
+}
+
+#[test]
+fn publication_same_hash_and_inconsistent_size_is_not_agreement() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    let malformed = format!(
+        r#"{{"version":1,"files":{{"note.md":{{"blobHash":"{}","size":1,"modifiedUnix":1}}}}}}"#,
+        sha256_hex(BASE)
+    );
+    pair.store
+        .put_object(
+            MANIFEST,
+            malformed.as_bytes(),
+            Some(&sha256_hex(&pair.manifest())),
+        )
+        .unwrap();
+    let result = pair.sync(&pair.b);
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert!(result.is_err());
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), BASE);
+}
+
+#[test]
+fn publication_duplicate_manifest_keys_must_not_imply_a_delete() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    let malformed = format!(
+        r#"{{"version":1,"files":{{"note.md":{{"blobHash":"{}","size":{},"modifiedUnix":1}}}},"f\u0069les":{{}}}}"#,
+        sha256_hex(BASE),
+        BASE.len()
+    );
+    pair.store
+        .put_object(
+            MANIFEST,
+            malformed.as_bytes(),
+            Some(&sha256_hex(&pair.manifest())),
+        )
+        .unwrap();
+    let result = pair.sync(&pair.b);
+    assert_eq!(fs::read(pair.b.join("note.md")).ok().as_deref(), Some(BASE));
+    assert!(result.is_err());
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+}
+
+#[test]
+fn publication_expired_baseline_cannot_authorize_an_upload() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), REMOTE).unwrap();
+    pair.sync(&pair.a).unwrap();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let before = pair.manifest();
+    let result = pair.before_apply("z.md", || {
+        fs::write(pair.baseline(), b"new baseline").unwrap()
+    });
+    assert_eq!(pair.manifest(), before);
+    assert_eq!(fs::read(pair.baseline()).unwrap(), b"new baseline");
+    assert!(!pair.b.join("z.md").exists());
+    assert!(result.is_err());
+}
+
+#[test]
+fn publication_agreement_requires_an_available_remote_object() {
+    let pair = Pair::new();
+    let before = fs::read(pair.baseline()).unwrap();
+    pair.publish(Some(REMOTE));
+    fs::write(pair.b.join("note.md"), REMOTE).unwrap();
+    pair.store
+        .delete_object(&format!("objects/{}.bin", sha256_hex(REMOTE)))
+        .unwrap();
+    assert!(pair.sync(&pair.b).is_err());
+    assert_eq!(fs::read(pair.baseline()).unwrap(), before);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), REMOTE);
+}
+
+#[test]
+fn publication_put_without_response_tag_can_be_confirmed_by_readback() {
+    let pair = Pair::new();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let result = pair.during("no-receipt", || {}).unwrap();
+    assert_eq!(result.uploaded, 1);
+    assert_eq!(pair.remote_note(), sha256_hex(LATE));
+    assert_eq!(pair.sync(&pair.a).unwrap().downloaded, 1);
+    assert_eq!(fs::read(pair.a.join("note.md")).unwrap(), LATE);
+}
+
+#[test]
+fn publication_merge_requires_the_recovery_bytes_to_still_match() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), REMOTE).unwrap();
+    pair.publish(Some(REMOTE));
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let copy = pair
+        .dir
+        .join("state/sync-recovery")
+        .join(sha256_hex(pair.b.to_string_lossy().as_bytes()))
+        .join(sha256_hex(LATE))
+        .join("note.md");
+    let result = pair
+        .before_apply("z.md", || {
+            assert_eq!(fs::read(&copy).unwrap(), LATE);
+            fs::write(&copy, b"unrelated").unwrap();
+        })
+        .unwrap();
+    assert_eq!(pair.remote_note(), sha256_hex(REMOTE));
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), LATE);
+    assert_eq!(fs::read(&copy).unwrap(), b"unrelated");
+    assert!(!result.complete() && !result.recovery.contains(&copy));
+    assert_eq!((result.downloaded, result.merged), (1, 0));
+}
+
+#[test]
+fn publication_expired_empty_workspace_cannot_create_the_first_manifest() {
+    let dir = temp_dir("sync-empty");
+    let root = dir.join("empty");
+    fs::create_dir(&root).unwrap();
+    let store = MemoryStore::default();
+    let result = crate::sync::engine::sync_workspace_guarded(
+        &root,
+        &dir.join("state"),
+        &store,
+        None,
+        SyncConflictPolicy::AutoMerge,
+        &|_| false,
+    );
+    assert!(store.get_object(MANIFEST).unwrap().is_none());
+    assert!(result.is_err() || !result.unwrap().complete());
+    assert!(
+        sync_workspace(
+            &root,
+            &dir.join("state"),
+            &store,
+            None,
+            SyncConflictPolicy::AutoMerge
+        )
+        .unwrap()
+        .complete()
+    );
+    assert!(store.get_object(MANIFEST).unwrap().is_some());
+    fs::remove_dir_all(dir).unwrap();
 }

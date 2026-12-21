@@ -18,8 +18,10 @@ use crate::WorkspaceLayout;
 use crate::config::SyncConflictPolicy;
 use crate::files::{ensure_private_dir, write_atomic_bytes_if};
 mod apply;
+mod publication;
 use crate::json::Json;
 use apply::{Action, PrepareError, Target};
+use publication::Publication;
 
 use super::e2ee::{decrypt_blob, encrypt_blob, hex_encode, hmac_sha256, sha256_hex};
 
@@ -74,7 +76,8 @@ impl WorkspaceManifest {
     pub(super) fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("Invalid UTF-8 in remote manifest: {e}"))?;
-        let root = Json::parse(text).ok_or_else(|| "Invalid JSON in manifest".to_owned())?;
+        let root = Json::parse_unique(text)
+            .ok_or_else(|| "Invalid JSON or duplicate key in manifest".to_owned())?;
         let obj = root
             .as_object()
             .ok_or_else(|| "Manifest root is not an object".to_owned())?;
@@ -165,6 +168,7 @@ pub trait RemoteStore {
     fn get_object(&self, key: &str) -> Result<Option<RemoteObject>, String>;
 
     /// 条件发布。None 只允许新建，Some(etag) 只允许替换指定版本。
+    /// 如果返回版本标识，必须与随后读取同一对象时使用的标识可比较。
     ///
     /// # Errors
     /// 条件写冲突或传输失败时返回原因。
@@ -327,17 +331,7 @@ pub fn sync_workspace_guarded(
         load_baseline(&baseline_path)?
     };
     let scanned = scan_local_workspace(root, key, &mut summary)?;
-    let manifest_key = if key.is_some() {
-        "manifest.enc"
-    } else {
-        "manifest.json"
-    };
-    let snapshot = remote.get_object(manifest_key)?;
-    let manifest = match &snapshot {
-        Some((bytes, _)) => WorkspaceManifest::from_json_bytes(&plaintext(key, bytes)?)?,
-        None if baseline.files.is_empty() => WorkspaceManifest::default(),
-        None => return Err("Remote manifest missing for an existing workspace".into()),
-    };
+    let (manifest, mut publication) = Publication::read(remote, key, &baseline)?;
 
     // 准备阶段只传输不可变对象。清单发布成功前不改写任何工作文件。
     let paths: BTreeSet<_> = scanned
@@ -357,6 +351,7 @@ pub fn sync_workspace_guarded(
         return Ok(summary);
     }
     let mut plan = Vec::new();
+    let mut unchanged = Vec::new();
     let mut uploaded = HashSet::new();
     for rel in paths {
         if private_metadata(rel, false) || rel.split('/').any(should_ignore_entry) {
@@ -371,12 +366,21 @@ pub fn sync_workspace_guarded(
                 .push(format!("{rel}: unavailable during scan"));
             continue;
         }
-        let target = Target::new(root, scanned.root_meta, rel, local, allowed);
-        if let Err(e) = target.check() {
-            summary.pending.push(format!("{rel}: {e}"));
-            continue;
+        if let Some(entry) = other {
+            for known in [local.map(|f| &f.entry), base].into_iter().flatten() {
+                if known.blob_hash == entry.blob_hash && known.size != entry.size {
+                    return Err(format!("Inconsistent sync manifest size for {rel}"));
+                }
+            }
         }
         if local.map(|f| &f.entry.blob_hash) == other.map(|e| &e.blob_hash) && base == other {
+            // 推迟到对象传输后再检查，只暂存路径引用，避免重复读正文。
+            unchanged.push(rel);
+            continue;
+        }
+        let target = Target::new(root, &scanned, rel, allowed);
+        if let Err(e) = target.check() {
+            summary.pending.push(format!("{rel}: {e}"));
             continue;
         }
         let action = match Action::prepare(local, other, base, remote, key, policy) {
@@ -406,19 +410,33 @@ pub fn sync_workspace_guarded(
         }
         plan.push((target, action));
     }
-    if plan.is_empty() && snapshot.is_some() {
-        return Ok(summary);
-    }
-    if remote.get_object(manifest_key)? != snapshot {
-        return Err("Remote manifest changed during sync".into());
-    }
-    let _lock = workspace_lock(root)?;
-    let check_baseline = || verify_baseline(&baseline_path, version);
-    check_baseline()?;
+    let check_baseline = || verify_baseline(&baseline_path, version.as_ref());
     let recovery = state_dir.join("sync-recovery").join(id);
+    if !plan.is_empty() {
+        let _lock = workspace_lock(root)?;
+        check_baseline()?;
+        plan.retain(|(target, action)| {
+            if let Err(e) = target.preflight(action, &recovery) {
+                summary.pending.push(format!("{}: {e}", target.rel));
+                return false;
+            }
+            true
+        });
+    }
+    publication.verify_objects(&plan, &manifest)?;
+    for rel in unchanged {
+        if let Err(e) = Target::new(root, &scanned, rel, allowed).check() {
+            summary.pending.push(format!("{rel}: {e}"));
+        }
+    }
+    // 只下载、只删除本地文件或没有变更时也要确认此前看到的清单。
+    publication.verify()?;
+    let _lock = workspace_lock(root)?;
+    scanned.check_directory(root).map_err(|e| e.to_string())?;
     let mut next = manifest.clone();
     plan.retain(|(target, action)| {
-        if let Err(e) = target.preflight(action, &recovery, &mut summary) {
+        // 先前逐项预检期间，较早的来源仍可能被其他程序替换。仅将仍有效的变更写入清单。
+        if let Err(e) = target.before_publish(action, &recovery, &mut summary) {
             summary.pending.push(format!("{}: {e}", target.rel));
             return false;
         }
@@ -429,27 +447,18 @@ pub fn sync_workspace_guarded(
         }
         true
     });
-    if plan.is_empty() && !summary.complete() {
-        return Ok(summary);
-    }
-    if next != manifest || snapshot.is_none() {
-        let expected = match &snapshot {
-            Some((_, Some(tag))) if !tag.is_empty() => Some(tag.as_str()),
-            Some(_) => return Err("Remote manifest has no version for conditional write".into()),
-            None => None,
-        };
-        let plain = next.to_json_bytes();
-        let payload = match key {
-            Some(k) => encrypt_blob(k, &plain)?,
-            None => plain,
-        };
-        remote.put_object(manifest_key, &payload, expected)?;
-        if !remote
-            .get_object(manifest_key)?
-            .is_some_and(|(data, _)| data == payload)
-        {
-            return Err("Could not confirm published manifest".into());
+    check_baseline()?;
+    if plan.is_empty() {
+        if publication.exists() || !summary.complete() {
+            return Ok(summary);
         }
+        // 初次同步空目录时没有文件可触发逐项的授权检查。
+        if !allowed(root) {
+            return Err("Expired sync request".into());
+        }
+    }
+    if next != manifest || !publication.exists() {
+        publication.publish(&next)?;
         check_baseline()?;
     }
 
@@ -468,6 +477,8 @@ pub fn sync_workspace_guarded(
         }
     }
     if confirmed != baseline {
+        // 外部设备可能在本地应用期间再次发布。失效时保留实际文件和恢复材料，下次重扫。
+        publication.verify()?;
         let saved = write_atomic_bytes_if(&baseline_path, &confirmed.to_json_bytes(), || {
             check_baseline().is_ok()
         })
@@ -491,15 +502,29 @@ struct LocalScanned {
     entry: ManifestEntry,
 }
 
-#[derive(Clone, Copy)]
+// Unix 文件身份已随 Metadata 传入 read_checked。Windows 还要核对卷和文件索引。
+#[cfg(windows)]
+fn windows_instance(path: &Path) -> io::Result<Option<String>> {
+    if plinth_backend::is_remote(path) {
+        return Ok(None);
+    }
+    crate::files::instance_id(path)
+}
+
 struct LocalVersion {
     meta: fs::Metadata,
+    #[cfg(windows)]
+    instance: Option<String>,
     // 本地复核只需要固定长度的指纹。加密工作区的远端清单仍使用原有的带密钥地址。
     digest: [u8; 32],
 }
 
 impl LocalVersion {
-    fn verify(self, path: &Path) -> io::Result<()> {
+    fn verify(&self, path: &Path) -> io::Result<()> {
+        #[cfg(windows)]
+        if self.instance != windows_instance(path)? {
+            return Err(io::Error::other("Local file replaced during sync"));
+        }
         if local_digest(path, self.meta)? != self.digest {
             return Err(io::Error::other("Local content changed during sync"));
         }
@@ -515,6 +540,8 @@ fn local_digest(path: &Path, meta: fs::Metadata) -> io::Result<[u8; 32]> {
 
 impl LocalScanned {
     fn scan(path: PathBuf, meta: fs::Metadata, key: Option<&[u8; 32]>) -> io::Result<Self> {
+        #[cfg(windows)]
+        let instance = windows_instance(&path)?;
         let modified_unix = meta.modified.map_or(0, |s| s.secs.max(0) as u64);
         let (entry, digest) = if key.is_some() {
             let mut bytes = Vec::new();
@@ -535,7 +562,12 @@ impl LocalScanned {
             )
         };
         Ok(Self {
-            version: LocalVersion { meta, digest },
+            version: LocalVersion {
+                meta,
+                digest,
+                #[cfg(windows)]
+                instance,
+            },
             abs_path: path,
             entry,
         })
@@ -544,6 +576,10 @@ impl LocalScanned {
     fn read(&self) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         fs::read_checked(&self.abs_path, self.version.meta, &mut bytes)?;
+        #[cfg(windows)]
+        if self.version.instance != windows_instance(&self.abs_path)? {
+            return Err(io::Error::other("Local file replaced during sync"));
+        }
         if <[u8; 32]>::from(Sha256::digest(&bytes)) != self.version.digest {
             return Err(io::Error::other("Local content changed during sync"));
         }
@@ -552,9 +588,39 @@ impl LocalScanned {
 }
 
 struct ScannedWorkspace {
-    root_meta: fs::Metadata,
+    // 子项增删会改变目录大小与时间，只核对目录自身的身份。
+    directories: HashMap<PathBuf, fs::Metadata>,
+    #[cfg(windows)]
+    instances: HashMap<PathBuf, Option<String>>,
     gaps: HashSet<PathBuf>,
     files: BTreeMap<String, LocalScanned>,
+}
+
+impl ScannedWorkspace {
+    // 允许同一轮下载创建缺失的目录，但已扫描的目录不能被替换或移走。
+    fn check_directory(&self, path: &Path) -> io::Result<bool> {
+        let expected = self.directories.get(path);
+        let current = match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => {
+                return Ok(false);
+            }
+            result => result?,
+        };
+        let id = |meta: &fs::Metadata| (meta.created, meta.unix.map(|m| (m.dev, m.ino)));
+        if !current.is_dir()
+            || current.cloud_placeholder
+            || expected.is_some_and(|meta| id(meta) != id(&current))
+        {
+            return Err(io::Error::other("Sync directory changed or unavailable"));
+        }
+        #[cfg(windows)]
+        if let Some(id) = self.instances.get(path)
+            && id != &windows_instance(path)?
+        {
+            return Err(io::Error::other("Sync directory replaced"));
+        }
+        Ok(true)
+    }
 }
 
 fn scan_local_workspace(
@@ -567,7 +633,12 @@ fn scan_local_workspace(
         return Err(format!("Workspace unavailable: {}", root.display()));
     }
     let mut scan = ScannedWorkspace {
-        root_meta,
+        directories: HashMap::from([(root.to_owned(), root_meta)]),
+        #[cfg(windows)]
+        instances: HashMap::from([(
+            root.to_owned(),
+            windows_instance(root).map_err(|e| e.to_string())?,
+        )]),
         files: BTreeMap::new(),
         gaps: HashSet::new(),
     };
@@ -612,6 +683,12 @@ fn walk_sync_dir(
             continue;
         }
         if meta.is_dir() {
+            out.directories.insert(path.clone(), meta);
+            #[cfg(windows)]
+            out.instances.insert(
+                path.clone(),
+                windows_instance(&path).map_err(|e| e.to_string())?,
+            );
             walk_sync_dir(&path, &rel, key, out, lower_seen, summary)?;
         } else if meta.is_file() {
             let lower = rel.to_ascii_lowercase();
@@ -843,12 +920,14 @@ fn load_baseline(path: &Path) -> Result<(WorkspaceManifest, Option<LocalVersion>
     fs::read_checked(path, meta, &mut bytes).map_err(failure)?;
     let version = LocalVersion {
         meta,
+        #[cfg(windows)]
+        instance: windows_instance(path).map_err(failure)?,
         digest: Sha256::digest(&bytes).into(),
     };
     Ok((WorkspaceManifest::from_json_bytes(&bytes)?, Some(version)))
 }
 
-fn verify_baseline(path: &Path, expected: Option<LocalVersion>) -> Result<(), String> {
+fn verify_baseline(path: &Path, expected: Option<&LocalVersion>) -> Result<(), String> {
     match (expected, baseline_metadata(path)) {
         (None, Ok(None)) => Ok(()),
         (Some(version), Ok(Some(meta))) if version.meta == meta => {

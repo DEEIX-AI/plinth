@@ -78,7 +78,7 @@ fn text(bytes: &[u8]) -> Option<&str> {
 
 pub(super) struct Target<'a> {
     root: &'a Path,
-    root_meta: fs::Metadata,
+    scan: &'a ScannedWorkspace,
     pub(super) rel: &'a str,
     path: PathBuf,
     local: Option<&'a LocalScanned>,
@@ -88,15 +88,15 @@ pub(super) struct Target<'a> {
 impl<'a> Target<'a> {
     pub(super) fn new(
         root: &'a Path,
-        root_meta: fs::Metadata,
+        scan: &'a ScannedWorkspace,
         rel: &'a str,
-        local: Option<&'a LocalScanned>,
         allowed: &'a dyn Fn(&Path) -> bool,
     ) -> Self {
+        let local = scan.files.get(rel);
         let path = local.map_or_else(|| root.join(rel), |f| f.abs_path.clone());
         Self {
             root,
-            root_meta,
+            scan,
             rel,
             path,
             local,
@@ -133,14 +133,7 @@ impl<'a> Target<'a> {
         if !(self.allowed)(&self.path) {
             return Err(io::Error::other("Unsaved document or expired sync request"));
         }
-        let current = fs::symlink_metadata(self.root)?;
-        if !current.is_dir()
-            || current.cloud_placeholder
-            || current.created != self.root_meta.created
-            || current.unix.map(|m| (m.dev, m.ino)) != self.root_meta.unix.map(|m| (m.dev, m.ino))
-        {
-            return Err(io::Error::other("Workspace directory changed"));
-        }
+        self.scan.check_directory(self.root)?;
         // An unscanned path is absent only if the directory entry really is missing.
         let mut dir = self.root.to_path_buf();
         let parent = self
@@ -150,13 +143,12 @@ impl<'a> Target<'a> {
             .ok_or_else(|| io::Error::other("Invalid sync parent"))?;
         for component in parent {
             dir.push(component);
-            match fs::symlink_metadata(&dir) {
-                Ok(m) if m.is_dir() && !m.cloud_placeholder => {}
-                Ok(_) => return Err(io::Error::other("Sync parent changed or unavailable")),
-                Err(e) if self.local.is_none() && e.kind() == io::ErrorKind::NotFound => {
-                    return Ok(());
-                }
-                Err(e) => return Err(e),
+            if !self.scan.check_directory(&dir)? {
+                return if self.local.is_none() {
+                    Ok(())
+                } else {
+                    Err(io::ErrorKind::NotFound.into())
+                };
             }
         }
         match (self.local, fs::symlink_metadata(&self.path)) {
@@ -215,19 +207,34 @@ impl<'a> Target<'a> {
         Ok(copy)
     }
 
-    pub(super) fn preflight(
+    pub(super) fn preflight(&self, action: &Action<'_>, recovery: &Path) -> io::Result<()> {
+        self.check_path()?;
+        // 合并会同时改变两端。先确认能恢复本地原稿，再让其他设备看到合并版本。
+        if matches!(action, Action::Merge(..))
+            && let Some(local) = self.local
+        {
+            self.backup(local, recovery)?;
+        }
+        Ok(())
+    }
+
+    /// 最后一次远端读取后，重新确认能恢复合并原稿，且仍可发布这一版文件或删除。
+    pub(super) fn before_publish(
         &self,
         action: &Action<'_>,
         recovery: &Path,
         summary: &mut SyncSummary,
     ) -> io::Result<()> {
-        self.check()?;
-        // 合并会同时改变两端。先确认能恢复本地原稿，再让其他设备看到合并版本。
-        if matches!(action, Action::Merge(..))
-            && let Some(local) = self.local
-        {
-            summary.recovery.push(self.backup(local, recovery)?);
-            self.check()?;
+        match action {
+            Action::Merge(..) => {
+                let local = self.local.ok_or(io::ErrorKind::InvalidInput)?;
+                self.check_path()?;
+                let copy = self.backup(local, recovery)?;
+                self.check()?;
+                summary.recovery.push(copy);
+            }
+            Action::Upload(_) | Action::DeleteRemote => self.check()?,
+            _ => {} // 只影响本地的操作由 apply 在落盘时核对。
         }
         Ok(())
     }

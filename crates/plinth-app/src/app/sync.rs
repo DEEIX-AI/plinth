@@ -48,15 +48,54 @@ enum SyncOutcomeKind {
 pub(crate) struct SyncGuard {
     profile: FolderSyncProfile,
     // 一旦在本轮看过未保存的内容，即使随后撤销或关闭标签，也需下一轮重新扫描。
-    drafts: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    drafts: std::sync::Mutex<SyncDrafts>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct SyncDrafts {
+    paths: std::collections::HashSet<PathBuf>,
+    instances: std::collections::HashSet<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SyncDrafts {
+    fn remember(&mut self, path: &Path) {
+        if self.paths.contains(path) {
+            return;
+        }
+        self.paths.insert(path.to_owned());
+        // 本轮保留首次遇到的实例。即使原路径被移走，硬链接仍可能引用这份稿件。
+        if !plinth_backend::is_remote(path)
+            && let Ok(Some(id)) = plinth_config::files::instance_id(path)
+        {
+            self.instances.insert(id);
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SyncGuard {
     fn allows(&self, path: &Path) -> bool {
-        self.drafts
-            .lock()
-            .is_ok_and(|drafts| !drafts.contains(path))
+        let Ok(drafts) = self.drafts.lock() else {
+            return false;
+        };
+        if drafts.paths.contains(path) {
+            return false;
+        }
+        if drafts.instances.is_empty() || plinth_backend::is_remote(path) {
+            return true;
+        }
+        // 后台查询文件身份时不阻塞界面登记新稿。
+        drop(drafts);
+        let id = match plinth_config::files::instance_id(path) {
+            Ok(id) => id,
+            Err(e) if plinth_backend::fs::is_absent(&e) => None,
+            Err(_) => return false,
+        };
+        self.drafts.lock().is_ok_and(|drafts| {
+            !drafts.paths.contains(path) && id.is_none_or(|id| !drafts.instances.contains(&id))
+        })
     }
 }
 
@@ -169,9 +208,13 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_remote_sync(&mut self, profile: &FolderSyncProfile) -> std::sync::Weak<SyncGuard> {
+        let mut drafts = SyncDrafts::default();
+        for path in self.sync_drafts() {
+            drafts.remember(path);
+        }
         let guard = std::sync::Arc::new(SyncGuard {
             profile: profile.clone(),
-            drafts: std::sync::Mutex::default(),
+            drafts: std::sync::Mutex::new(drafts),
         });
         let worker = std::sync::Arc::downgrade(&guard);
         self.tasks.sync_guard = Some(guard);
@@ -191,9 +234,7 @@ impl App {
         }
         if let Ok(mut drafts) = guard.drafts.lock() {
             for path in self.sync_drafts() {
-                if !drafts.contains(path) {
-                    drafts.insert(path.to_owned());
-                }
+                drafts.remember(path);
             }
         }
     }
@@ -486,6 +527,33 @@ mod tests {
             },
         });
         assert_eq!(app.sync_profiles.for_folder(&root), Some(&latest));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn publication_a_draft_also_blocks_writes_through_hard_links() {
+        let root = crate::app::snapshot::sample_folder("sync-hardlink");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        let root = app.editor.root().unwrap().to_owned();
+        let note = root.join("draft.md");
+        let alias = root.join("alias.md");
+        let sibling = root.join("sibling.md");
+        std::fs::write(&note, "before").unwrap();
+        std::fs::hard_link(&note, &alias).unwrap();
+        std::fs::write(&sibling, "before").unwrap();
+        app.open_path(&note);
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        let profile = profile(&root);
+        app.sync_profiles.upsert(profile.clone());
+        let guard = app.begin_remote_sync(&profile).upgrade().unwrap();
+        assert!(guard.allows(&alias));
+        app.run(plinth_editor::Command::Insert("draft".into()));
+        assert!(!guard.allows(&note));
+        assert!(!guard.allows(&alias));
+        assert!(guard.allows(&sibling));
+        std::fs::remove_file(&note).unwrap();
+        assert!(!guard.allows(&alias));
     }
 
     #[test]
