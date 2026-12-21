@@ -637,10 +637,10 @@ impl Cx<'_, '_> {
         let heights: Vec<f32> = titles.iter().map(|t| t.h).collect();
         // 横线段排不开的空隙加高后重新布局一次：各点的横坐标不变，轨道的分配也不变。
         let mut plan = layout(flow, sizes, &edge_labels, &heights, s, flow.dir, &[]);
-        let (mut squared, room) = square_routes(&plan, flow, sizes, s, Ports::Spread);
+        let (mut squared, room) = square_routes(&plan, flow, sizes, s, Ports::Spread(&[]));
         if room.iter().any(|&more| more > 0.5) {
             plan = layout(flow, sizes, &edge_labels, &heights, s, flow.dir, &room);
-            squared = square_routes(&plan, flow, sizes, s, Ports::Spread).0;
+            squared = square_routes(&plan, flow, sizes, s, Ports::Spread(&[])).0;
         }
         let rects: Vec<Rect> = plan
             .centers
@@ -704,11 +704,6 @@ impl Cx<'_, '_> {
             .zip(&labels)
             .map(|(n, l)| shape_size(n.shape, l.w, l.h, s, vertical))
             .collect();
-        let ports = if layer.children.is_empty() {
-            Ports::Shared
-        } else {
-            Ports::Spread
-        };
         for (&i, child) in &layer.children {
             sizes[i] = child.size;
         }
@@ -724,6 +719,13 @@ impl Cx<'_, '_> {
             .collect();
         let heights: Vec<f32> = titles.iter().map(|t| t.h).collect();
         let mut plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &[]);
+        let offsets;
+        let ports = if layer.children.is_empty() {
+            Ports::Shared
+        } else {
+            offsets = layer.ports(f, &plan, s);
+            Ports::Spread(&offsets)
+        };
         let (mut squared, room) = square_routes(&plan, f, &sizes, s, ports);
         if room.iter().any(|&more| more > 0.5) {
             plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &room);
@@ -756,7 +758,7 @@ impl Cx<'_, '_> {
                 Some(squared) => squared.clone(),
                 None => curve(&plan, route, f.dir, ends, edge.from == edge.to, s),
             };
-            layer.connect(k, f, &mut rects, &mut points, s);
+            layer.connect(k, f, &mut rects, &mut points, route.points.len() == 3, s);
             self.edge(edge, &points, s, look, out);
             if !edge.label.is_empty() {
                 let at = label_at.unwrap_or(points[points.len() / 2]);

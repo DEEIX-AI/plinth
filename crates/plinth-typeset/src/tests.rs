@@ -9,7 +9,7 @@ const TEXT: Color = Color::hex(0x202020);
 const TOKEN: Color = Color::hex(0x0000ff);
 
 /// 以宽 `width`（逻辑像素）、正文字号 16 排版 `markdown`，返回各顶层块排出的内容和高度。
-fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
+pub(super) fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
     let parsed = plinth_markdown::parse(markdown);
     let mut laid = Vec::new();
     draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
