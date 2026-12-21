@@ -94,7 +94,7 @@ pub fn run() {
         return;
     }
     if args.version {
-        println!("plinth {}", plinth_version::VERSION);
+        println!("plinth {}", plinth_version::diagnostic_version());
         return;
     }
 

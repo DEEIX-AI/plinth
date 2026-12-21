@@ -50,6 +50,15 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
                 .starts_with("https://docs.plinthwrite.com/")
         );
         shoot(&mut app, if dark { "about-dark" } else { "about-light" });
+        let area = app.settings_value_area(&layout, Setting::Version).unwrap();
+        let version = app.settings_copy_text(Setting::Version).unwrap();
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let width = renderer.measure(plinth_render::FontKind::Ui, app.fonts.ui, &version);
+        assert!(area.w >= width + crate::layout::LINK_ICON_W + crate::layout::VALUE_PADDING);
+        if dark {
+            click(&mut app, (area.x + 1.0, area.y + area.h / 2.0));
+            assert_eq!(app.clipboard.text(), Some(crate::layout::version_label()));
+        }
         if !dark {
             for (page, name) in [
                 (SettingsPage::Interface, "interface"),
