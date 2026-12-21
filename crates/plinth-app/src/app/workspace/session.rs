@@ -413,6 +413,10 @@ impl App {
     /// 下次启动显示开始页；只是 `last` 指向的目录正开在另一个窗口里时不清，那是它记下的。
     /// 目录的现场仍然记下，以后打开它时恢复标签和未保存的内容。
     pub(in crate::app) fn save_session(&mut self) {
+        // 只打开独立文档时没有恢复工作区，也不能用空目录覆盖它的启动记录。
+        if self.window.standalone_doc {
+            return;
+        }
         let reopen =
             self.config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage;
         let root = self.editor.root().map(Path::to_path_buf).or_else(|| {

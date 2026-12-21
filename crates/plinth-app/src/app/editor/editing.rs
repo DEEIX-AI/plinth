@@ -811,7 +811,11 @@ impl App {
                 return;
             }
         }
-        if self.virtual_tail_active() {
+        let keep_selection = self
+            .editor
+            .active()
+            .is_some_and(|doc| doc.history_keeps_selection(&command));
+        if !keep_selection && self.virtual_tail_active() {
             let materialize = if !property_patch && self.focus == Focus::Editor {
                 match &command {
                     Command::Insert(_) | Command::Paste(_) => {
@@ -898,11 +902,15 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        let revision = doc.revision;
         if let Some(repair) = repair {
             doc.goal_cell = None;
             doc.apply(repair);
         } else {
             doc.execute(command, page, tab_width);
+        }
+        if keep_selection {
+            self.sync_unchanged_markdown_caret(revision);
         }
         if base_history {
             self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
@@ -914,7 +922,7 @@ impl App {
             self.relayout();
         }
 
-        if !property_patch {
+        if !property_patch && !keep_selection {
             self.ensure_caret_visible();
         }
         self.reset_blink();

@@ -6,7 +6,7 @@ use web_time::{Duration, Instant};
 
 use plinth_config::WindowFrame;
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position};
-use winit::event_loop::ActiveEventLoop;
+use winit::monitor::MonitorHandle;
 
 use crate::app::App;
 
@@ -75,6 +75,15 @@ pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
     };
     let found = frame.position.and_then(|(x, y)| {
         screens.iter().find(|screen| {
+            // macOS 的物理坐标是同一个逻辑桌面坐标乘以各屏缩放。校验和真正定位必须指向同一点。
+            let (x, y) = if cfg!(target_os = "macos") {
+                (
+                    x / frame.scale * screen.scale,
+                    y / frame.scale * screen.scale,
+                )
+            } else {
+                (x, y)
+            };
             let margin = VISIBLE_MARGIN * screen.scale;
             let right = x + size_on(screen).0.max(MIN_WIDTH) * screen.scale;
             let overlap = right.min(screen.x + screen.width) - x.max(screen.x);
@@ -182,9 +191,8 @@ fn work_size(monitor: &winit::monitor::MonitorHandle) -> Option<(f64, f64)> {
 }
 
 /// 当前连接的显示器。
-pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
-    event_loop
-        .available_monitors()
+pub(super) fn screens(monitors: impl Iterator<Item = MonitorHandle>) -> Vec<Screen> {
+    monitors
         .map(|monitor| {
             let (at, size) = (monitor.position(), monitor.size());
             Screen {
@@ -270,6 +278,61 @@ impl App {
         Some(frame)
     }
 
+    /// 新窗口沿用记录的尺寸，从其他窗口打开时可以指定层叠位置。
+    pub(in crate::app) fn opening_window_frame(
+        &mut self,
+        default_w: f64,
+        default_h: f64,
+    ) -> Option<WindowFrame> {
+        let saved = self.saved_window_frame();
+        let Some((position, scale)) = self.opening.cascade.take() else {
+            return saved;
+        };
+        // 恢复已知目录时优先使用该目录自己的位置。新建窗口和拖出标签仍按来源定位。
+        if saved.is_some() && self.workspace_frame().and_then(|f| f.position).is_some() {
+            return saved;
+        }
+        Some(WindowFrame {
+            position: Some(position),
+            width: saved.map_or(default_w, |f| f.width),
+            height: saved.map_or(default_h, |f| f.height),
+            scale,
+            maximized: false,
+        })
+    }
+
+    fn workspace_frame(&self) -> Option<WindowFrame> {
+        self.state.session_for(self.editor.root()?)?.window
+    }
+
+    /// macOS 复用最后一个隐藏窗口时，不会再经过创建窗口的定位流程。
+    pub(super) fn restore_hidden_frame(&mut self) {
+        let Some(frame) = self.saved_window_frame() else {
+            return;
+        };
+        self.window.frame = Some(frame);
+        let Some(window) = self
+            .window
+            .handle
+            .as_ref()
+            .filter(|w| w.fullscreen().is_none())
+        else {
+            return;
+        };
+        let placed = place(&frame, &screens(window.available_monitors()));
+        if window.is_maximized() {
+            window.set_maximized(false);
+        }
+        let _ =
+            window.request_inner_size(winit::dpi::LogicalSize::new(placed.width, placed.height));
+        if let Some(position) = placed.position {
+            window.set_outer_position(window_position(position, frame.scale));
+        }
+        if frame.maximized {
+            window.set_maximized(true);
+        }
+    }
+
     /// 同类窗口以最后关闭的为准。独立文档和普通窗口互不覆盖。
     pub(super) fn remember_window(&mut self) {
         if let Some(frame) = self.window_frame_now() {
@@ -285,7 +348,7 @@ impl App {
     }
 
     /// 独立文档使用单独的记录。普通窗口优先使用目录自己的记录。
-    pub(in crate::app) fn saved_window_frame(&self) -> Option<WindowFrame> {
+    pub(crate) fn saved_window_frame(&self) -> Option<WindowFrame> {
         // 测量时窗口大小必须固定，测量结果才可比较。
         if self.settings.standalone
             || self.config.restore_window == Some(false)
@@ -296,8 +359,7 @@ impl App {
         if self.window.standalone_doc {
             return self.state.standalone_window;
         }
-        let own = (self.editor.root()).and_then(|root| self.state.session_for(root)?.window);
-        own.or(self.state.window)
+        self.workspace_frame().or(self.state.window)
     }
 }
 

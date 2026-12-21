@@ -712,6 +712,12 @@ impl Document {
         self.set_selections(merged, primary);
     }
 
+    /// 当前撤销或重做命令是否保留用户现有的选区。
+    pub fn history_keeps_selection(&self, command: &Command) -> bool {
+        matches!(command, Command::Undo | Command::Redo)
+            && self.history.keeps_selection(*command == Command::Redo)
+    }
+
     /// 编辑器核心 · 文档命令：把 `Command` 分派到移动选区、生成编辑事务或撤销／重做。
     /// 这里不需要知道 Markdown 是以源码还是排版视图呈现的。
     ///
@@ -729,6 +735,7 @@ impl Document {
         }
 
         if matches!(command, Command::Undo | Command::Redo) {
+            let keep_selection = self.history_keeps_selection(&command);
             self.goal_cell = None;
             let mut byte_steps = Vec::new();
             let mut text = Tracked {
@@ -746,30 +753,28 @@ impl Document {
             } else {
                 self.history.redo(&mut text)
             };
-            let had_change = result.is_some();
-            self.restore(result);
-            if had_change {
+            if let Some(Restored {
+                selection,
+                extra,
+                first,
+            }) = result
+            {
+                // 仅让这次原位改动前仍有效的副光标跟随新版本，不能复活已取消的多选。
+                let keep_extra = keep_selection && self.extra_valid();
+                self.after_change(first);
+                self.redetect_line_ending();
+                if keep_extra {
+                    self.extra.revision = self.revision;
+                } else if !keep_selection {
+                    self.selection = selection.clamped(self.text.end_pos());
+                    self.restore_extra(extra);
+                }
                 self.record_byte_steps(byte_steps);
             }
         } else if self.has_cursors() {
             self.execute_each(command, page_lines, tab_width);
         } else {
             self.execute_one(command, page_lines, tab_width);
-        }
-    }
-
-    /// 应用撤销或重做的结果：刷新受影响的缓存，把选区夹取到文档范围内，并恢复多光标。
-    fn restore(&mut self, result: Option<Restored>) {
-        if let Some(Restored {
-            selection,
-            extra,
-            first,
-        }) = result
-        {
-            self.after_change(first);
-            self.redetect_line_ending();
-            self.selection = selection.clamped(self.text.end_pos());
-            self.restore_extra(extra);
         }
     }
 

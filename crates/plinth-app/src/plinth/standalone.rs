@@ -26,7 +26,7 @@ pub(crate) enum ExternalOpenPlan {
 }
 
 impl Plinth {
-    fn active_external_file_open(&self) -> ExternalFileOpen {
+    pub(super) fn active_external_file_open(&self) -> ExternalFileOpen {
         self.active_key()
             .and_then(|key| self.windows.iter().find(|s| s.key == key))
             .or_else(|| self.windows.first())
@@ -51,6 +51,15 @@ impl Plinth {
 
         match self.active_external_file_open() {
             ExternalFileOpen::Standalone => {
+                // 恢复出多份无目录草稿后，已打开的文件可能是普通窗口中的后台标签。
+                let path = plinth_editor::canonical_path(first);
+                if let Some(slot) = self.windows.iter().find(|s| {
+                    !s.app.window.hidden
+                        && !s.app.window.standalone_doc
+                        && s.app.has_open_document(&path)
+                }) {
+                    return ExternalOpenPlan::ExistingWindow(slot.key);
+                }
                 if let Some(ws_root) = self.recorded_workspace_for(first)
                     && let Some(key) = self.shared.window_with(&ws_root, None)
                 {
@@ -135,7 +144,18 @@ impl Plinth {
         }
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         App::apply_preview_state(&mut app.editor, &app.state);
-        app.opening.cascade = cascade;
+        // 第一个独立文档优先使用自己的位置，不能被工作区的层叠偏移覆盖。
+        // 已有独立文档时仍错开窗口，避免看起来只打开了一篇。
+        let previous = self
+            .windows
+            .iter()
+            .rev()
+            .find(|s| s.app.window.standalone_doc && !s.app.window.hidden);
+        app.opening.cascade = match previous {
+            Some(slot) => slot.app.cascade_from().or(cascade),
+            None if app.saved_window_frame().and_then(|f| f.position).is_some() => None,
+            None => cascade,
+        };
         app.opening.glyphs_from = glyphs;
         self.add(key, app);
         self.active = Some(key);

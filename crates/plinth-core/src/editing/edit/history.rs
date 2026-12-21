@@ -184,6 +184,10 @@ impl History {
             })
         {
             if grouping {
+                // 分组一旦包含普通编辑，就必须按整个撤销单元恢复选区。
+                if last.kind != transaction.kind {
+                    last.kind = EditKind::Other;
+                }
                 self.undo_bytes -= last.bytes;
                 for change in transaction.changes {
                     append_group_change(&mut last.changes, change);
@@ -242,6 +246,12 @@ impl History {
         if self.saved_version < self.base_version {
             self.saved_version = u64::MAX;
         }
+    }
+
+    /// 下一次撤销或重做是否只涉及不改变字符位置的原位操作。
+    pub fn keeps_selection(&self, redo: bool) -> bool {
+        let stack = if redo { &self.redo } else { &self.undo };
+        stack.last().is_some_and(|t| t.kind == EditKind::InPlace)
     }
 
     /// 撤销栈顶的事务，返回撤销后的选区和修改涉及的最小位置；撤销栈为空时返回 `None`。
@@ -350,6 +360,35 @@ fn can_merge(last: &Transaction, next: &Transaction) -> bool {
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+
+    #[test]
+    fn a_group_with_typing_is_not_an_in_place_toggle() {
+        let mut history = History::default();
+        history.begin_group();
+        history.push(Transaction::new(
+            vec![Change {
+                start: 3,
+                removed: " ".into(),
+                inserted: "x".into(),
+            }],
+            Selection::point(6),
+            Selection::point(6),
+            EditKind::InPlace,
+        ));
+        assert!(history.keeps_selection(false));
+        history.push(Transaction::new(
+            vec![Change {
+                start: 6,
+                removed: String::new(),
+                inserted: "字".into(),
+            }],
+            Selection::point(6),
+            Selection::point(7),
+            EditKind::Typing,
+        ));
+        history.end_group();
+        assert!(!history.keeps_selection(false));
+    }
 
     #[test]
     fn grouped_insert_then_delete_leaves_no_undo_or_dirty_version() {

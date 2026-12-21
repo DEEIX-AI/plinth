@@ -121,10 +121,6 @@ pub fn run() {
     // 必须在打开文件之前设置。
     set_encoding_region();
 
-    // 在创建窗口之前读入文件，使第一帧即可显示内容。
-    let mut editor = Editor::default();
-    editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
-
     // 最近打开的目录和上次的现场。测量时不读也不写：测量对象只能是命令行给出的样本文件，
     // 且样本目录不能进入用户的最近列表。
     let state_path = (!bench.silent()).then(plinth_config::state_path).flatten();
@@ -154,32 +150,7 @@ pub fn run() {
         std::process::exit(i32::from(failed));
     }
 
-    App::apply_preview_state(&mut editor, &state);
-    let (problems, restored) =
-        open_launch_targets(&mut editor, &args, &config, &state, backup_root.as_deref());
-    for problem in problems {
-        eprintln!("plinth: {problem}");
-    }
-    // `--wait` 给的全是打不开的目标（例如目录）时没有标签可等，窗口在命令行目标处理完之后
-    // 不会自行退出，调用 plinth 的程序（如 `git`）会一直等待。此时直接以失败状态退出。
-    if args.wait && !args.stdin && editor.documents.is_empty() {
-        eprintln!(
-            "plinth: {}",
-            plinth_i18n::t!("cmd-cli-wait-needs-openable-file")
-        );
-        std::process::exit(1);
-    }
     let silent = bench.silent();
-    // 上次退出时其他窗口开着的目录：仅在启动行为为恢复文件夹（或文件和文件夹）且无命令行目标时恢复，各占一个窗口。
-    let others = if args.targets.is_empty()
-        && !args.one_off()
-        && config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage
-    {
-        state.others.clone()
-    } else {
-        Vec::new()
-    };
-
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；
@@ -209,29 +180,73 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let _ = macos::prepare_window_graphics();
 
-    // 拖到程序坞图标上、由系统转交给 plinth 打开的文件和目录。plinth 因此被启动时，系统在启动
-    // 完成之前就交来这些路径，因此必须在事件循环开始运行之前注册回调；这些事件在窗口建好以后
-    // 才处理。测量时不注册，样本文件只能由命令行指定。
-    #[cfg(target_os = "macos")]
-    if !silent {
-        let proxy = event_loop.create_proxy();
-        macos::on_open_files(move |targets| {
-            let _ = proxy.send_event(Envelope {
-                to: plinth::Recipient::Active,
-                event: app::UserEvent::Opened(targets),
-            });
-        });
-    }
-
-    // 设置页的改动写回该路径；无法计算路径（没有 HOME）时只修改内存中的配置。
-    let config_path = plinth_config::config_path();
-    // 临时打开（`--wait`、`-`）和测量时只有这一个窗口：不记现场、不备份，新窗口没有可记录的状态。
-    let template = (!args.one_off() && !silent).then(|| plinth::Template {
-        config_path: config_path.clone(),
-        state_path: state_path.clone(),
-        backup_root: backup_root.clone(),
-    });
+    let paths = plinth::Template {
+        config_path: plinth_config::config_path(),
+        state_path,
+        backup_root,
+    };
+    let template = (!args.one_off() && !silent).then(|| paths.clone());
     let mut plinth = Plinth::new(Some(event_loop.create_proxy()), template);
+
+    #[cfg(target_os = "macos")]
+    let file_open = config.external_file_open.unwrap_or_default();
+    let open = move |plinth: &mut Plinth, args| {
+        open_initial_window(plinth, args, config, state, bench, paths);
+    };
+    #[cfg(target_os = "macos")]
+    plinth.start_macos(args, silent, file_open, open);
+    #[cfg(not(target_os = "macos"))]
+    open(&mut plinth, args);
+    if let Err(e) = event_loop.run_app(&mut plinth) {
+        eprintln!("plinth: {e}");
+        std::process::exit(1);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+    updates::after_exit(plinth.restart_after_update());
+}
+
+fn open_initial_window(
+    plinth: &mut Plinth,
+    args: cli::Args,
+    config: Config,
+    state: State,
+    bench: Bench,
+    paths: plinth::Template,
+) {
+    let plinth::Template {
+        config_path,
+        state_path,
+        backup_root,
+    } = paths;
+    // 在创建窗口之前读入文件，使第一帧即可显示内容。
+    let mut editor = Editor::default();
+    editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+
+    App::apply_preview_state(&mut editor, &state);
+    let (problems, restored) =
+        open_launch_targets(&mut editor, &args, &config, &state, backup_root.as_deref());
+    for problem in problems {
+        eprintln!("plinth: {problem}");
+    }
+    // `--wait` 给的全是打不开的目标（例如目录）时没有标签可等，窗口在命令行目标处理完之后
+    // 不会自行退出，调用 plinth 的程序（如 `git`）会一直等待。此时直接以失败状态退出。
+    if args.wait && !args.stdin && editor.documents.is_empty() {
+        eprintln!(
+            "plinth: {}",
+            plinth_i18n::t!("cmd-cli-wait-needs-openable-file")
+        );
+        std::process::exit(1);
+    }
+    // 上次退出时其他窗口开着的目录：仅在启动行为为恢复文件夹（或文件和文件夹）且无命令行目标时恢复，各占一个窗口。
+    let others = if args.targets.is_empty()
+        && !args.one_off()
+        && config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage
+    {
+        state.others.clone()
+    } else {
+        Vec::new()
+    };
+
     let (key, proxy) = plinth.reserve();
     let mut app = App::new(editor, proxy, bench, config);
     plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::mode_from_config(
@@ -270,6 +285,7 @@ pub fn run() {
         && args.targets.len() == 1
         && !plinth_backend::fs::is_dir(&args.targets[0].path)
         && app.editor.root().is_none()
+        && app.editor.documents.len() == 1
         && app.config.external_file_open.unwrap_or_default()
             == plinth_config::ExternalFileOpen::Standalone;
     if standalone_cold_launch {
@@ -285,12 +301,6 @@ pub fn run() {
     if !args.new_instance {
         plinth.listen_for_launches();
     }
-    if let Err(e) = event_loop.run_app(&mut plinth) {
-        eprintln!("plinth: {e}");
-        std::process::exit(1);
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    updates::after_exit(plinth.restart_after_update());
 }
 
 pub(crate) fn open_launch_targets(

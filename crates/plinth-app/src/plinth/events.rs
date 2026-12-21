@@ -3,6 +3,58 @@
 use super::*;
 
 impl Plinth {
+    /// Finder 在首次 resumed 前交来启动文件。先收齐目标再决定是否恢复会话，
+    /// 避免提前创建上次的窗口、取得其备份锁，并把本次请求当作第二个窗口。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_macos(
+        &mut self,
+        mut args: crate::cli::Args,
+        silent: bool,
+        file_open: plinth_config::ExternalFileOpen,
+        open: impl FnOnce(&mut Self, crate::cli::Args) + 'static,
+    ) {
+        use std::sync::Mutex;
+        let Some(proxy) = self.proxy.clone().filter(|_| !silent) else {
+            open(self, args);
+            return;
+        };
+        let defer = args.targets.is_empty() && !args.one_off();
+        let pending = Arc::new(Mutex::new(defer.then(Vec::new)));
+        let startup = Arc::clone(&pending);
+        crate::macos::on_open_files(move |targets| {
+            if let Some(files) = startup.lock().unwrap().as_mut() {
+                files.extend(targets);
+                return;
+            }
+            let _ = proxy.send_event(Envelope {
+                to: Recipient::Active,
+                event: UserEvent::Opened(targets),
+            });
+        });
+        if !defer {
+            open(self, args);
+            return;
+        }
+        self.initial_window = Some(Box::new(move |plinth| {
+            args.targets = pending.lock().unwrap().take().unwrap_or_default();
+            // 独立窗口模式下，首篇使用启动窗口，其余仍按普通打开事件各自分配窗口。
+            if file_open == plinth_config::ExternalFileOpen::Standalone
+                && args.targets.len() > 1
+                && args
+                    .targets
+                    .iter()
+                    .all(|t| !plinth_backend::fs::is_dir(&t.path))
+                && let Some(proxy) = &plinth.proxy
+            {
+                let _ = proxy.send_event(Envelope {
+                    to: Recipient::Active,
+                    event: UserEvent::Opened(args.targets.split_off(1)),
+                });
+            }
+            open(plinth, args);
+        }));
+    }
+
     /// Only the initiating window gets a dialog. Sharing the status must not replay it.
     pub(crate) fn apply_update_state(&mut self, mut state: UpdateState) {
         if !matches!(state, UpdateState::Ready(_)) {
@@ -24,6 +76,10 @@ impl Plinth {
 
 impl ApplicationHandler<Envelope> for Plinth {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if let Some(open) = self.initial_window.take() {
+            open(self);
+        }
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             slot.app.resumed(event_loop);
         }

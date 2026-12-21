@@ -398,6 +398,18 @@ pub fn body_start(line: &str) -> usize {
     line.len() - parse(line).rest.len()
 }
 
+/// 子项至少要缩进到父项的列表标记之后，任务框不计入标记宽度。
+pub fn is_child_item(parent: &str, child: &str) -> bool {
+    let prefix = parse(parent);
+    let Some(marker) = &prefix.marker else {
+        return false;
+    };
+    let next = parse(child);
+    next.marker.is_some()
+        && depth(next.quote) == depth(prefix.quote)
+        && continuation_lines(parent, &prefix, marker, std::iter::once(child)) == 1
+}
+
 /// Count the remaining lines of the parent before moving an empty item to its level.
 pub fn outdent_continuation_lines<S: AsRef<str>>(
     line: &str,
