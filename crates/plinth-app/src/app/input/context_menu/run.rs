@@ -97,6 +97,9 @@ impl App {
             MenuTarget::NotebookWorkspaces { roots } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                MenuCommand::CleanUnusedImages if self.editor.root().is_some() => {
+                    self.clean_unused_images()
+                }
                 MenuCommand::ManageWorkspaces => {
                     self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
                 }
@@ -359,7 +362,8 @@ impl App {
                 _ => {}
             },
             MenuTarget::MarkdownDropFileAction => {
-                if let MenuCommand::MarkdownDropFileAction(i) = command
+                if self.panels.project_markdown.drop_file_action.is_none()
+                    && let MenuCommand::MarkdownDropFileAction(i) = command
                     && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
                 {
                     self.config.markdown_drop_file_action = Some(choice);
@@ -985,7 +989,7 @@ impl App {
         } else {
             Focus::Tree
         };
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };

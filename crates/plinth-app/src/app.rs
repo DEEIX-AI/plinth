@@ -376,7 +376,7 @@ pub enum UserEvent {
     BaseCoverDecoded,
     /// Markdown 英文拼写候选扫描已在后台完成。
     SpellScanned,
-    /// 粘贴内容中的网络图片已在后台完成本地化。
+    /// 一张粘贴的网络图片已结束下载，等待复核文档和保存位置。
     #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
     PasteImagesLocalized,
     /// 后台已保存一个大文件。
@@ -400,6 +400,15 @@ pub enum UserEvent {
 pub enum PromptKind {
     /// 跳转到行（`⌃G`）。
     GoTo,
+    /// A clipboard image held until the name is confirmed.
+    ImageName {
+        png: std::sync::Arc<[u8]>,
+        doc_id: plinth_editor::DocumentId,
+        revision: u64,
+        selection: plinth_core::Selection,
+        document: PathBuf,
+        folder: PathBuf,
+    },
 }
 
 impl App {

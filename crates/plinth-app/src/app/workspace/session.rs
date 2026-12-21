@@ -337,7 +337,7 @@ impl App {
         self.note_links = Default::default();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
         self.panels.name_input = None;
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         self.panels.tree.drag = None;
         self.panels.global.engine.clear();
         if !self.notebook_sidebar() {

@@ -854,7 +854,7 @@ impl App {
             return;
         }
 
-        if self.settings.selected.has_preview() && self.settings.subpage.is_none() {
+        if self.settings.selected.has_preview() {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter | NamedKey::Space) if self.settings.preview_focus => {
                     self.open_writing_preview(self.settings.selected);

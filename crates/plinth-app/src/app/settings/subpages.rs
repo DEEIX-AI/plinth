@@ -5,6 +5,10 @@ use super::*;
 /// 当前正在浏览的设置二级详情页（互斥，同一时间至多打开一个）。
 #[derive(Debug)]
 pub enum ActiveSubpage {
+    Images {
+        entry: Setting,
+        return_scroll: f32,
+    },
     /// 「外观 → 字体」二级页面。
     Font(Box<FontSubpageState>),
     /// 「外观 → 主题工作室」二级页面。
@@ -18,6 +22,10 @@ pub enum ActiveSubpage {
 impl ActiveSubpage {
     fn exit_meta(&self) -> (f32, Option<Setting>, Setting) {
         match self {
+            Self::Images {
+                entry,
+                return_scroll,
+            } => (*return_scroll, None, *entry),
             Self::Font(sub) => (sub.return_scroll, sub.return_selected, sub.setting),
             Self::ThemeStudio(sub) => {
                 (sub.return_scroll, sub.return_selected, Setting::ThemeStudio)
@@ -101,6 +109,7 @@ impl SettingsState {
 impl App {
     /// 清除所有二级详情页状态。
     pub(super) fn clear_settings_subpages(&mut self) {
+        self.cancel_image_picker();
         let suspended = self.settings.search_origin.take().and_then(|s| s.subpage);
         match self.settings.subpage.take().or(suspended) {
             Some(ActiveSubpage::Font(font)) => {
@@ -111,6 +120,12 @@ impl App {
                     self.clear_theme_preview();
                 }
             }
+            Some(ActiveSubpage::Images { entry, .. }) => {
+                self.settings.image_draft = None;
+                if self.settings.selected.image_parent().is_some() {
+                    self.settings.selected = entry;
+                }
+            }
             Some(ActiveSubpage::ThemeStudio(_)) => self.clear_theme_preview(),
             _ => {}
         }
@@ -119,6 +134,7 @@ impl App {
     /// 返回当前打开的通用二级详情页入口设置项。
     pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
         match &self.settings.subpage {
+            Some(ActiveSubpage::Images { entry, .. }) => Some(*entry),
             Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
             Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
             Some(ActiveSubpage::Font(_)) | Some(ActiveSubpage::ThemeStudio(_)) | None => None,
@@ -160,6 +176,7 @@ impl App {
 
     /// 统一的退出设置二级页并恢复入口滚动位置与选中项。
     pub(super) fn exit_settings_subpage(&mut self) -> bool {
+        self.cancel_image_picker();
         let Some(mut state) = self.settings.subpage.take() else {
             return false;
         };
@@ -190,6 +207,9 @@ impl App {
         }
         if !is_font && !is_studio {
             self.settings_leave_field();
+        }
+        if matches!(state, ActiveSubpage::Images { .. }) {
+            self.settings.image_draft = None;
         }
         let (return_scroll, return_selected, fallback) = state.exit_meta();
         self.settings.scroll = return_scroll;

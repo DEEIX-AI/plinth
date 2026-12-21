@@ -640,7 +640,9 @@ fn draw_row(
         && widgets::pointer_in(app, clip, None).is_some_and(|(px, py)| {
             row.row.contains(px, py)
                 && !row.preview.is_some_and(|r| r.contains(px, py))
-                && (!row.control.contains(px, py) || row.setting == Setting::KeySearch)
+                && (!row.control.contains(px, py)
+                    || row.setting == Setting::KeySearch
+                    || row.setting.image_parent().is_some())
         });
     let label_color = if result_hovered {
         p.accent
@@ -651,6 +653,88 @@ fn draw_row(
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let room = row.text.w;
+    if layout.searching && row.setting.image_parent().is_some() {
+        let label = widgets::truncate_medium_end(
+            frame,
+            row.setting.label(),
+            app.fonts.ui,
+            (room - 24.).max(0.),
+        );
+        widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
+        icons::chevron(
+            frame,
+            (row.text.right() - 5., center(row.row).1),
+            7.,
+            Direction::Right,
+            p.text_dim,
+            clip,
+        );
+        return None;
+    }
+    if let Setting::ImageBase(location) = row.setting {
+        let selected = location == app.image_location();
+        let dot = Rect::new(x, center(row.row).1 - 7., 14., 14.);
+        frame.rect_clipped(
+            dot,
+            if selected { p.accent_fill } else { p.text_dim },
+            7.,
+            clip,
+        );
+        let inset = if selected { 4. } else { 1. };
+        frame.rect_clipped(
+            dot.inset(inset, inset),
+            if selected {
+                p.text_on_accent
+            } else {
+                p.group_bg
+            },
+            7. - inset,
+            clip,
+        );
+        let label = widgets::truncate_medium_end(
+            frame,
+            row.setting.label(),
+            app.fonts.ui,
+            (room - 2. * SETTINGS_INSET - 23.).max(0.),
+        );
+        widgets::ui_text_medium(frame, app, x + 23., row.text, &label, label_color, clip);
+        return None;
+    }
+    if row.setting == Setting::ImageSavePreview
+        && let Some((Setting::ImageLocation, error)) = &app.settings.error
+    {
+        let text = ellipsize(
+            frame,
+            error,
+            app.fonts.ui_small,
+            (row.row.w - 2. * SETTINGS_INSET).max(0.),
+        );
+        ui_text_small(frame, app, x, row.row, &text, p.error, clip);
+        return None;
+    }
+    if row.setting == Setting::ImageFolder {
+        let (hint, color) = match &app.settings.error {
+            Some((Setting::ImageFolder, error)) => (error.as_str(), p.error),
+            _ => (app.image_folder_hint(), widgets::desc_color(p)),
+        };
+        let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
+        ui_text_small(frame, app, row.text.x, row.text, &hint, color, clip);
+        return draw_field(app, frame, row, clip);
+    }
+    if row.setting == Setting::ImageBrowse {
+        if let Some(spec) = app.settings_button_spec(row.setting) {
+            widgets::button(
+                app,
+                frame,
+                row.control,
+                spec.label,
+                spec.role,
+                spec.enabled,
+                clip,
+            );
+        }
+        return None;
+    }
     let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
     let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
@@ -689,6 +773,15 @@ fn draw_row(
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
                 // 更新：说明换成当前的状态，找到新版本时用强调色。
+                Setting::ImageLocation if !app.settings_searching() => {
+                    let text = ellipsize(
+                        frame,
+                        t!("settings-image-workspace-controlled"),
+                        app.fonts.ui_small,
+                        room,
+                    );
+                    ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
+                }
                 Setting::Updates => {
                     let (text, color) = super::status::update_status(app);
                     let text = ellipsize(frame, &text, app.fonts.ui_small, room);
@@ -697,8 +790,11 @@ fn draw_row(
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = match setting {
-                        Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
-                            t!("settings-workspace-image-folder-no-workspace")
+                        s if app.workspace_controls_attachment(s) => {
+                            t!("settings-image-workspace-controlled")
+                        }
+                        Setting::ImageName if app.panels.project_markdown.image_name.is_some() => {
+                            t!("settings-image-workspace-name")
                         }
                         Setting::FilesExclude
                             if app.config.files_visibility
@@ -772,7 +868,7 @@ fn draw_row(
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
             let enabled = true;
-            if row.setting.opens_font_subpage() {
+            if row.setting.opens_font_subpage() || row.setting.opens_image_subpage() {
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 widgets::select(
@@ -843,9 +939,33 @@ fn draw_row(
 /// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &app.palette;
-    let text = app.settings_copy_text(row.setting).unwrap_or_default();
+    let Some(text) = app.settings_copy_text(row.setting) else {
+        if matches!(
+            row.setting,
+            Setting::ImageSavePreview | Setting::ImageLinkPreview
+        ) {
+            let hint = t!("settings-image-preview-incomplete");
+            let width = frame.measure(FontKind::Ui, app.fonts.ui_small, hint);
+            ui_text_small(
+                frame,
+                app,
+                row.control.right() - width,
+                row.control,
+                hint,
+                p.text_muted,
+                clip,
+            );
+        }
+        return;
+    };
     let icon_w = crate::layout::LINK_ICON_W;
-    let text = if row.setting == Setting::Version {
+    let text = if matches!(
+        row.setting,
+        Setting::ImageSavePreview | Setting::ImageLinkPreview
+    ) {
+        let room = (row.control.w - icon_w - crate::layout::VALUE_PADDING).max(0.0);
+        ellipsize(frame, &text, app.fonts.ui, room)
+    } else if row.setting == Setting::Version {
         let room = (row.control.w - icon_w - crate::layout::VALUE_PADDING).max(0.0);
         truncate_end(frame, &text, app.fonts.ui, room)
     } else {
@@ -859,9 +979,11 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);
     match row.setting {
-        Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-            icons::copy(frame, center, p.text_dim, clip)
-        }
+        Setting::ImageSavePreview
+        | Setting::ImageLinkPreview
+        | Setting::Version
+        | Setting::SyncStatusOverview
+        | Setting::SyncFormWorkspace => icons::copy(frame, center, p.text_dim, clip),
         Setting::ReleaseNotes => {
             icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip)
         }
@@ -888,9 +1010,7 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let font_combo = row.setting.control() == SettingControl::Font;
-    let enabled = !(row.setting == Setting::WorkspaceImageFolder
-        && app.workspace_config_root().is_none())
-        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
+    let enabled = !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
     let menu_open = app.settings_menu_open(row.setting);
 
@@ -906,12 +1026,15 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),
-        Setting::WorkspaceImageFolder => (
-            app.panels.project_image_folder.clone(),
-            t!("settings-workspace-image-folder-placeholder"),
-        ),
-        Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
-        Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
+        Setting::ImageFolder => {
+            let hint = if app.image_location() == plinth_editor::paste::ImageLocation::Custom {
+                "../assets"
+            } else {
+                "assets"
+            };
+            (Some(app.image_folder_input().to_owned()), hint)
+        }
+        Setting::ImageName => (app.effective_image_name().map(str::to_owned), "image"),
         Setting::FilesExclude => (
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),

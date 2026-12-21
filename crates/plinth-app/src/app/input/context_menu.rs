@@ -118,6 +118,7 @@ pub enum MenuCommand {
     NewManagedWorkspace,
     /// 打开「设置 › 工作区管理」。
     ManageWorkspaces,
+    CleanUnusedImages,
     WorkspacePinToggle,
     WorkspaceHideFromList,
     NotebookOutline,
@@ -512,6 +513,7 @@ impl MenuCommand {
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
             MenuCommand::NewManagedWorkspace => t!("workspace-new-managed"),
+            MenuCommand::CleanUnusedImages => t!("cmd-clean-unused-images"),
             MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
             MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
             MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),

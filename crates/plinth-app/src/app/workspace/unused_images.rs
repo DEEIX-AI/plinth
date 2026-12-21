@@ -205,7 +205,7 @@ fn optional_metadata(path: &Path) -> std::io::Result<Option<plinth_backend::fs::
 /// 回退到其上级静态目录（`../ws-a/assets`），保证后续组件级 `Path::starts_with` 匹配准确。
 /// 传 `ws_root = None` 时仅解析绝对路径或 `~/…` 全局路径。
 fn resolve_attachment_base(ws_root: Option<&Path>, setting: &str) -> Option<PathBuf> {
-    let trimmed = setting.trim();
+    let (_, trimmed) = plinth_editor::paste::ImageLocation::parse(None, Some(setting));
     if trimmed.is_empty() {
         return None;
     }

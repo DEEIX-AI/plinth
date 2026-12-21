@@ -471,6 +471,11 @@
       "additionalProperties": false,
       "description": "Markdown typography, first-line indent, focus/typewriter mode, CJK helpers, syntax extensions, math/mermaid, and image/attachment rules. Markdown 正文排版、首行缩进、专注/打字机模式、中文排版辅助、扩展语法、公式图表与图片规则。",
       "properties": {
+        "askImageName": {
+          "default": false,
+          "description": "Ask for a filename before saving a clipboard image. 粘贴剪贴板图片时询问文件名。",
+          "type": "boolean"
+        },
         "autoPair": {
           "default": true,
           "description": "Auto-pair brackets, quotes, and Markdown formatting delimiters. 自动配对括号与 Markdown 符号。",
@@ -639,9 +644,19 @@
           "description": "Enable ==highlight== inline syntax. 启用 ==高亮== 语法。",
           "type": "boolean"
         },
+        "imageEmptyAlt": {
+          "default": false,
+          "description": "Leave alternative text empty for inserted images. 新插入图片的替代文本留空。",
+          "type": "boolean"
+        },
         "imageFolder": {
-          "description": "Folder where pasted/dropped images are saved (e.g. assets or ${filename}.assets). 图片与附件保存目录。",
+          "description": "Image destination. Use ./ for the document or ${workspace}/ for the workspace. 工作区保存位置覆盖全局设置，支持 ${filename}。",
           "type": "string"
+        },
+        "imageHtml": {
+          "default": false,
+          "description": "Insert new images as HTML img elements. 插入图片时使用 HTML。",
+          "type": "boolean"
         },
         "imageInsertAction": {
           "default": "copy-external",
@@ -654,7 +669,7 @@
           "type": "string"
         },
         "imageName": {
-          "description": "Template for pasted image filenames (e.g. ${date}-${uuid}). 粘贴图片自动命名规则。",
+          "description": "Filename template for clipboard images and downloads. 支持 ${date} 和 ${filename}，无需扩展名。",
           "type": "string"
         },
         "imagePathStyle": {

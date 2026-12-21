@@ -91,11 +91,15 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
-            Setting::CleanUnusedImages => {
-                let has_scope = self.editor.root().is_some()
-                    || self.editor.active().and_then(|d| d.path.as_ref()).is_some();
-                normal(t!("settings-clean-unused-images-btn"), has_scope)
-            }
+            Setting::ImageScope => normal(
+                self.image_scope_label(),
+                self.workspace_config_root().is_some(),
+            ),
+            Setting::ImageBrowse => normal(setting.label(), self.can_pick_image_folder()),
+            Setting::ImageWorkspaceOverride => normal(
+                t!("settings-image-apply-scope"),
+                self.settings.image_draft.is_some(),
+            ),
             Setting::ClearRecentFiles => normal(
                 t!("settings-clear-recent-btn"),
                 !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
@@ -133,6 +137,9 @@ impl App {
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单，或执行按钮/复制/二级页面入口动作。
     pub(in crate::app) fn settings_open_menu(&mut self, setting: Setting) {
+        if self.workspace_controls_attachment(setting) {
+            return;
+        }
         match setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => {
@@ -212,9 +219,15 @@ impl App {
                 return;
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
-            Setting::CleanUnusedImages => {
-                self.settings.selected = setting;
-                self.clean_unused_images();
+            Setting::ImageWorkspaceOverride => return self.apply_image_scope(),
+            Setting::ImageLocation | Setting::ImageDetails => {
+                return self.open_image_subpage(setting);
+            }
+            Setting::ImageBase(location) => return self.choose_image_location(location),
+            Setting::ImageScope => return self.change_image_scope(),
+            Setting::ImageBrowse => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.pick_image_folder();
                 return;
             }
             Setting::ClearRecentFiles => {

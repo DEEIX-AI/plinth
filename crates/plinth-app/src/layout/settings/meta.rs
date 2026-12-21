@@ -43,7 +43,26 @@ impl Setting {
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
+            Setting::ImageWorkspaceOverride => t!("settings-workspace-image-folder"),
+            Setting::ImageLocation => t!("settings-image-location"),
+            Setting::ImageBase(location) => match location {
+                plinth_editor::paste::ImageLocation::Document => t!("settings-image-document"),
+                plinth_editor::paste::ImageLocation::DocumentFolder => {
+                    t!("settings-image-document-folder")
+                }
+                plinth_editor::paste::ImageLocation::Workspace => t!("settings-image-workspace"),
+                plinth_editor::paste::ImageLocation::WorkspaceFolder => {
+                    t!("settings-image-workspace-folder")
+                }
+                plinth_editor::paste::ImageLocation::Custom => t!("settings-image-custom"),
+            },
+            Setting::ImageBrowse => t!("settings-default-file-location-choose"),
+            Setting::ImageScope => t!("settings-image-scope"),
+            Setting::ImageLinkPreview => t!("settings-image-link-preview"),
+            Setting::ImageSavePreview => t!("settings-image-save-preview"),
+            Setting::ImageAskName => t!("settings-image-ask-name"),
+            Setting::ImageSyntax => t!("settings-image-syntax"),
+            Setting::ImageAlt => t!("settings-image-alt"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
@@ -220,7 +239,7 @@ impl Setting {
             Setting::ImageRelativePath => t!("settings-image-path-style"),
             Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
-            Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
+            Setting::ImageDetails => t!("settings-image-details"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
@@ -280,7 +299,8 @@ impl Setting {
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
-            Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
+            Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
+
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -453,7 +473,6 @@ impl Setting {
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
             Setting::ImageEscapeUrl => Some(t!("settings-image-escape-url-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
-            Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
             Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
@@ -539,8 +558,7 @@ impl Setting {
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::SidebarTransparency => SettingControl::Slider,
-            Setting::WorkspaceImageFolder
-            | Setting::ImageFolder
+            Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
             | Setting::SpellCheckDictionary
@@ -573,6 +591,8 @@ impl Setting {
             | Setting::DefaultFileExtension
             | Setting::DefaultFileName
             | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageSyntax
+            | Setting::ImageAlt
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::SyncConflictPolicy
@@ -665,6 +685,7 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
+            | Setting::ImageAskName
             | Setting::ImageLocalizeRemote
             | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
@@ -687,6 +708,9 @@ impl Setting {
             | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
+            | Setting::ImageBase(_)
+            | Setting::ImageDetails
+            | Setting::ImageLocation
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -698,9 +722,11 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-                SettingControl::CopyValue
-            }
+            Setting::ImageSavePreview
+            | Setting::ImageLinkPreview
+            | Setting::Version
+            | Setting::SyncStatusOverview
+            | Setting::SyncFormWorkspace => SettingControl::CopyValue,
             Setting::ReleaseNotes | Setting::Website | Setting::Documentation => {
                 SettingControl::Link
             }
@@ -722,7 +748,9 @@ impl Setting {
             | Setting::QuickLook
             | Setting::FinderService
             | Setting::WorkspaceConfig
-            | Setting::CleanUnusedImages
+            | Setting::ImageScope
+            | Setting::ImageBrowse
+            | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
@@ -904,5 +932,29 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
     match choice {
         Stable => t!("settings-update-channel-stable"),
         Beta => t!("settings-update-channel-beta"),
+    }
+}
+
+impl Setting {
+    pub(crate) fn opens_image_subpage(self) -> bool {
+        matches!(self, Self::ImageLocation | Self::ImageDetails)
+    }
+
+    pub(crate) fn image_parent(self) -> Option<Self> {
+        match self {
+            Self::ImageBase(_)
+            | Self::ImageFolder
+            | Self::ImageBrowse
+            | Self::ImageScope
+            | Self::ImageSavePreview
+            | Self::ImageWorkspaceOverride => Some(Self::ImageLocation),
+            Self::ImageName
+            | Self::ImageSyntax
+            | Self::ImageAlt
+            | Self::ImageRelativePath
+            | Self::ImageEscapeUrl
+            | Self::ImageLinkPreview => Some(Self::ImageDetails),
+            _ => None,
+        }
     }
 }

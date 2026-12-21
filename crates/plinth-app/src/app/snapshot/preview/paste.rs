@@ -276,7 +276,8 @@ fn cross_doc_copy_paste_recalculates_relative_links_and_copies_per_doc_assets() 
         "![截屏](../a/sub/img/shot.png) [指南](../shared.md)\n"
     );
 
-    // Per-document `${filename}.assets` setting copies the referenced image into dst.assets.
+    // CopyAlways uses the resolved per-note folder. A template alone never grants a copy.
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::CopyAlways);
     std::fs::create_dir_all(root.join("b/other")).unwrap();
     std::fs::write(root.join("b/other/target.md"), "").unwrap();
     app.config.markdown_image_folder = Some("${filename}.assets".into());
@@ -349,7 +350,9 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
         app.paste();
         settle(app);
     };
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
     paste_table(&mut app, "copy.md");
+    assert!(!target.join("copy.assets").exists());
     assert!(
         doc_text(&app).contains("![图](../map.png)"),
         "{}",
@@ -358,7 +361,7 @@ fn table_menu_copy_keeps_the_source_image_despite_a_namesake() {
     assert_eq!(std::fs::read(target.join("map.png")).unwrap(), b"namesake");
 
     std::fs::write(target.join("note.md"), "").unwrap();
-    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::CopyAlways);
     app.open_path(&source);
     settle(&mut app);
     paste_table(&mut app, "note.md");

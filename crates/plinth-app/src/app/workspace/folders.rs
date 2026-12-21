@@ -84,7 +84,7 @@ impl App {
     }
 
     /// 当前笔记所属目录，未选中工作区内文件时使用主目录。
-    pub(in crate::app) fn active_folder(&self) -> Option<&Path> {
+    pub(crate) fn active_folder(&self) -> Option<&Path> {
         let workspace = self.editor.workspace.as_ref()?;
         self.editor
             .active()

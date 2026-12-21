@@ -472,28 +472,17 @@ impl SettingsPage {
             ],
             SettingsPage::Images => vec![
                 group(
-                    t!("settings-section-attachments"),
-                    vec![
-                        Setting::WorkspaceImageFolder,
-                        Setting::ImageFolder,
-                        Setting::ImageName,
-                    ],
-                ),
-                group(
                     t!("settings-section-image-insert"),
                     vec![
+                        Setting::ImageLocation,
                         Setting::ImageInsertAction,
-                        Setting::ImageRelativePath,
-                        Setting::ImageEscapeUrl,
+                        Setting::ImageAskName,
+                        Setting::ImageDetails,
                     ],
                 ),
                 group(
                     t!("settings-section-remote-images"),
-                    vec![
-                        Setting::RemoteImages,
-                        Setting::ImageLocalizeRemote,
-                        Setting::CleanUnusedImages,
-                    ],
+                    vec![Setting::RemoteImages, Setting::ImageLocalizeRemote],
                 ),
             ],
             SettingsPage::Workspaces => {
@@ -655,6 +644,42 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
         items,
     };
     match entry {
+        Setting::ImageLocation => {
+            let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
+                .into_iter()
+                .map(Setting::ImageBase)
+                .collect();
+            items.extend([Setting::ImageFolder, Setting::ImageBrowse]);
+            vec![
+                Section { title: None, items },
+                Section {
+                    title: None,
+                    items: vec![
+                        Setting::ImageSavePreview,
+                        Setting::ImageScope,
+                        Setting::ImageWorkspaceOverride,
+                    ],
+                },
+            ]
+        }
+        Setting::ImageDetails => vec![
+            Section {
+                title: None,
+                items: vec![Setting::ImageName],
+            },
+            group(
+                t!("settings-image-insertion"),
+                vec![Setting::ImageSyntax, Setting::ImageAlt],
+            ),
+            group(
+                t!("settings-image-links"),
+                vec![Setting::ImageRelativePath, Setting::ImageEscapeUrl],
+            ),
+            Section {
+                title: None,
+                items: vec![Setting::ImageLinkPreview],
+            },
+        ],
         Setting::ExportPresetsManager => vec![
             group(
                 t!("settings-section-export-subpage-preset"),
@@ -769,7 +794,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             page_name.push(' ');
             page_name.push_str(&t!("settings-extensions-alias").to_lowercase());
         }
-        let sections = if page == SettingsPage::Keys {
+        let mut sections = if page == SettingsPage::Keys {
             vec![Section {
                 title: None,
                 items: vec![Setting::KeySearch],
@@ -777,6 +802,22 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         } else {
             page.visible_sections(modules)
         };
+        if page == SettingsPage::Images {
+            for entry in [Setting::ImageLocation, Setting::ImageDetails] {
+                let items = subpage_sections(entry)
+                    .into_iter()
+                    .flat_map(|s| s.items)
+                    .filter(|s| {
+                        !matches!(s, Setting::ImageWorkspaceOverride | Setting::ImageScope)
+                            && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
+                    })
+                    .collect();
+                sections.push(Section {
+                    title: Some(entry.label()),
+                    items,
+                });
+            }
+        }
         let mut inherited_title: Option<&'static str> = None;
         for section in sections {
             if section.title.is_some() {

@@ -106,6 +106,18 @@ pub fn run() {
         plinth_config::files::import_into_portable();
         #[cfg(not(target_arch = "wasm32"))]
         plinth_config::files::maintain_storage();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !args.one_off()
+            && let (Some(config), Some(state), Some(workspaces)) = (
+                plinth_config::config_path(),
+                plinth_config::state_path(),
+                plinth_config::workspaces_path(),
+            )
+            && let Err(e) = seed_image_folder(&config, &state, &workspaces)
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            eprintln!("plinth: {}: {e}", config.display());
+        }
     }
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
@@ -203,6 +215,39 @@ pub fn run() {
     }
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
     updates::after_exit(plinth.restart_after_update());
+}
+
+/// A missing imageFolder already means "beside the document" in existing profiles.
+/// Seed an explicit value once, without changing the meaning of a missing key.
+#[cfg(not(target_arch = "wasm32"))]
+fn seed_image_folder(config: &Path, state: &Path, workspaces: &Path) -> std::io::Result<()> {
+    use plinth_backend::fs;
+    use plinth_config::files;
+    use std::io::Write;
+
+    for path in [config, state, workspaces] {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Ok(()),
+        }
+    }
+    let Some(dir) = config.parent() else {
+        return Ok(());
+    };
+    if !fs::is_dir(dir) {
+        files::ensure_private_dir(dir)?;
+    }
+    let (temp, mut file) = files::create_temporary(dir, "config.json", true)?;
+    let result = (|| {
+        file.write_all(br#"{"markdown":{"imageFolder":"assets"}}"#)?;
+        files::sync_file(&file)?;
+        drop(file);
+        files::rename_no_replace(&temp, config)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 fn open_initial_window(

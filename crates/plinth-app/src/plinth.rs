@@ -1540,12 +1540,9 @@ impl Plinth {
         let source = &self.windows.iter().find(|s| s.key == from)?.app;
         let project = (
             source.editor.root().map(Path::to_path_buf),
-            source
-                .editor
-                .active()
-                .and_then(|d| d.path.as_deref()?.parent())
-                .map(Path::to_path_buf),
+            source.editor.active().and_then(|d| d.path.clone()),
         );
+        let image_root = source.active_folder().map(Path::to_path_buf);
         let initial = self.settings.is_none().then(|| {
             (
                 source.config.clone(),
@@ -1577,6 +1574,7 @@ impl Plinth {
         self.settings_owner = Some(from);
         let slot = self.settings.as_mut()?;
         self.menu_window = Some(slot.key);
+        slot.app.settings.image_preview_root = image_root;
         slot.app.set_settings_project(project);
         slot.app.open_settings_target(target);
         Some(&mut slot.app)

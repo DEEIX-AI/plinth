@@ -56,20 +56,14 @@ impl App {
             )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::NetworkProxy => self.config.network_proxy.clone(),
-            Setting::WorkspaceImageFolder => {
-                if self.workspace_config_root().is_none() {
-                    return;
-                }
-                self.panels.project_image_folder.clone()
-            }
             setting if setting.is_sync_form_input() && !self.sync_form_can_edit() => return,
             Setting::ExportSubpageName
             | Setting::SyncFormRemoteUrl
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
-            Setting::ImageFolder => self.config.markdown_image_folder.clone(),
-            Setting::ImageName => self.config.markdown_image_name.clone(),
+            Setting::ImageFolder => Some(self.image_folder_input().to_owned()),
+            Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
             Setting::SpellCheckDictionary => self
@@ -145,7 +139,14 @@ impl App {
         self.settings_commit_field();
         let error = self.settings.error.take();
         self.settings_cancel_field();
-        self.settings.error = error;
+        self.settings.error = error.map(|(setting, message)| {
+            // A failed draft can disappear on blur when the saved location has no subfolder.
+            if setting == Setting::ImageFolder && !self.image_location().has_path() {
+                (Setting::ImageLocation, message)
+            } else {
+                (setting, message)
+            }
+        });
     }
 
     /// 键入时只更新配置中的值，不改变正在使用的字体。
@@ -174,6 +175,10 @@ impl App {
             return;
         };
 
+        self.settings.image_location_edit = None;
+        if setting == Setting::ImageFolder && !self.show_image_folder() {
+            self.settings.selected = self.image_location_row();
+        }
         let original = self.settings.editing_original.take();
         if setting.control() == SettingControl::Font {
             *self.font_setting(setting) = original;
@@ -192,6 +197,20 @@ impl App {
         let Some((setting, field)) = self.settings.editing.as_ref() else {
             return;
         };
+        // Merely focusing a field must preserve legacy spellings and the original file.
+        // Changing the location mode can still require a write with identical folder text.
+        if matches!(setting, Setting::ImageFolder | Setting::ImageName)
+            && self.settings.image_location_edit.is_none()
+            && field.text()
+                == self
+                    .settings
+                    .editing_original
+                    .as_deref()
+                    .unwrap_or_default()
+        {
+            self.finish_setting_edit();
+            return;
+        }
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
@@ -199,25 +218,13 @@ impl App {
             return;
         }
         match setting {
-            Setting::WorkspaceImageFolder => {
-                if let Some(root) = self.workspace_config_root().map(Path::to_path_buf)
-                    && let Err(e) = Config::save_project_image_folder(&root, value.as_deref())
-                {
-                    self.settings.error = Some((setting, e.to_string()));
+            Setting::ImageFolder | Setting::ImageName => {
+                if let Err(message) = self.commit_image_field(setting, value) {
+                    self.settings.error = Some((setting, message));
                     self.request_redraw();
                     return;
                 }
-                self.panels.project_image_folder = value;
                 self.finish_setting_edit();
-            }
-            Setting::ImageFolder | Setting::ImageName => {
-                if setting == Setting::ImageFolder {
-                    self.config.markdown_image_folder = value;
-                } else {
-                    self.config.markdown_image_name = value;
-                }
-                self.finish_setting_edit();
-                self.save_config();
             }
             Setting::FilesExclude => {
                 self.config.files_exclude = value
@@ -348,7 +355,11 @@ impl App {
     }
 
     pub(in crate::app) fn finish_setting_edit(&mut self) {
+        self.settings.image_location_edit = None;
         self.settings.editing = None;
+        if self.settings.selected == Setting::ImageFolder && !self.show_image_folder() {
+            self.settings.selected = self.image_location_row();
+        }
         self.settings.editing_original = None;
         self.settings.error = None;
         self.focus = Focus::Settings;

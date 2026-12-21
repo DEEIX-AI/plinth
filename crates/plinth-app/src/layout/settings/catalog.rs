@@ -305,7 +305,17 @@ pub enum Setting {
     MarkdownTabEscape,
     OpenFolder,
     DropFolder,
-    WorkspaceImageFolder,
+    ImageDetails,
+    ImageBase(plinth_editor::paste::ImageLocation),
+    ImageScope,
+    ImageBrowse,
+    ImageWorkspaceOverride,
+    ImageLocation,
+    ImageSavePreview,
+    ImageLinkPreview,
+    ImageAskName,
+    ImageSyntax,
+    ImageAlt,
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
@@ -607,8 +617,6 @@ pub enum Setting {
     ImageEscapeUrl,
     /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
     ImageLocalizeRemote,
-    /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
-    CleanUnusedImages,
     /// 同步页：打开「同步通道配置」表单二级页面。
     SyncProfileForm,
     /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
@@ -747,6 +755,8 @@ impl Setting {
                 }
             }
             let subpages: &[(Setting, SettingsPage)] = &[
+                (Setting::ImageLocation, SettingsPage::Images),
+                (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),
@@ -878,6 +888,12 @@ const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
     || t!("settings-auto-update-links-always"),
     || t!("settings-auto-update-links-ask"),
     || t!("settings-auto-update-links-never"),
+];
+
+const IMAGE_SYNTAX_LABELS: [Label; 2] = [|| "Markdown", || "HTML"];
+const IMAGE_ALT_LABELS: [Label; 2] = [
+    || t!("settings-image-alt-name"),
+    || t!("settings-image-alt-empty"),
 ];
 
 const IMAGE_INSERT_ACTION_LABELS: [Label; 3] = [
@@ -1026,6 +1042,8 @@ impl Setting {
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
             Setting::DefaultFileName => Some(&DEFAULT_FILE_NAME_LABELS),
             Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
+            Setting::ImageSyntax => Some(&IMAGE_SYNTAX_LABELS),
+            Setting::ImageAlt => Some(&IMAGE_ALT_LABELS),
             Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
             Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),

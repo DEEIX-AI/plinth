@@ -71,6 +71,8 @@ impl Setting {
             Self::MarkdownDropFileAction
             | Self::CompactFolders
             | Self::AutoUpdateLinksOnRename
+            | Self::ImageLocation
+            | Self::ImageAskName
             | Self::ImageInsertAction
             | Self::ImageLocalizeRemote
             | Self::ImageName
@@ -185,7 +187,10 @@ impl SettingsLayout {
             Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
             Setting::FirstLineIndent | Setting::ParagraphSpacing => 154.0,
             Setting::ContentWidth => 176.0,
-            Setting::ImageName | Setting::DiffInline => 144.0,
+            Setting::ImageLocation
+            | Setting::ImageAskName
+            | Setting::ImageName
+            | Setting::DiffInline => 144.0,
             Setting::ImageInsertAction | Setting::ImageLocalizeRemote => 138.0,
             Setting::ImageRelativePath | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,
@@ -193,7 +198,15 @@ impl SettingsLayout {
         // 优先避开整行。上下都不够时，移到标题右侧，只借用控件上、下方的空白，
         // 以免夹回视口时盖住播放按钮或拦截输入框和分段控件的点击。
         let mut anchor = row.row;
-        let mut width = 304.0_f32.min(self.body.w.max(248.0));
+        let preferred: f32 = match setting {
+            Setting::ImageLocation
+            | Setting::ImageAskName
+            | Setting::ImageRelativePath
+            | Setting::ImageEscapeUrl
+            | Setting::ImageInsertAction => 376.0,
+            _ => 304.0,
+        };
+        let mut width = preferred.min(self.body.w.max(248.0));
         let mut left = (trigger.x + trigger.w / 2.0 - width / 2.0).max(row.row.x + 6.0);
         let space = |r: Rect| {
             (

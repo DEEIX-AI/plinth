@@ -221,7 +221,9 @@ impl App {
             return;
         };
         if let Some((project, _)) = Config::load_project(root) {
-            self.panels.project_image_folder = project.markdown_image_folder;
+            self.panels.project_image_folder = project
+                .markdown_image_folder
+                .filter(|s| !s.trim().is_empty());
             self.panels.project_markdown = crate::app::workspace::ProjectMarkdownOverrides {
                 image_name: project.markdown_image_name,
                 image_insert_action: project.markdown_image_insert_action,

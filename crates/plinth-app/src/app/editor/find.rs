@@ -550,7 +550,7 @@ impl App {
 
     /// 关闭跳转条以及文件树中的名称输入行。
     pub(in crate::app) fn close_prompt(&mut self) {
-        self.bars.goto_input = None;
+        self.bars.dismiss_prompt();
         self.panels.name_input = None;
         self.ime.field_preedit.clear();
         self.relayout();
@@ -571,6 +571,7 @@ impl App {
         self.focus = Focus::Editor;
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
+            kind @ PromptKind::ImageName { .. } => self.confirm_image_name(kind, field),
         }
         self.relayout();
         self.request_redraw();

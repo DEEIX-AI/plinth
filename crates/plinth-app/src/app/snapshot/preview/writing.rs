@@ -655,3 +655,35 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn image_paste_prompt_cancel_invalid_stale_and_colliding_names() {
+    let (mut app, dir) = source_doc("paste-image-ask", "");
+    app.config.markdown_ask_image_name = Some(true);
+    app.config.markdown_image_folder = Some("pics".into());
+    app.paste_image(b"cancelled");
+    assert_eq!(app.bars.goto_input.as_ref().unwrap().text(), "image");
+    shoot(&mut app, "image-name-prompt");
+    app.close_prompt();
+    assert!(!dir.join("pics").exists());
+    app.paste_image(b"stale");
+    app.config.markdown_image_folder = Some("assets".into());
+    app.submit_prompt();
+    assert!(!dir.join("pics").exists() && !dir.join("assets").exists());
+    app.paste_image(b"new");
+    app.edit_field(|f| f.insert("../oops"));
+    app.submit_prompt();
+    assert!(app.bars.goto_input.is_some());
+    assert!(!dir.join("oops.png").exists());
+    assert!(!dir.join("assets").exists());
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/cat.png"), b"old").unwrap();
+    app.config.markdown_image_html = Some(true);
+    app.config.markdown_image_empty_alt = Some(true);
+    app.edit_field(|f| f.insert("cat.png"));
+    app.submit_prompt();
+    assert_eq!(std::fs::read(dir.join("assets/cat.png")).unwrap(), b"old");
+    assert_eq!(std::fs::read(dir.join("assets/cat-1.png")).unwrap(), b"new");
+    assert_eq!(marked(&app), r#"<img src="assets/cat-1.png" alt="|">"#);
+    let _ = std::fs::remove_dir_all(dir);
+}

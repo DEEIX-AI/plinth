@@ -31,6 +31,7 @@ impl App {
             | Pick::ImportFonts
             | Pick::AddSyncFolder
             | Pick::DefaultFileLocation
+            | Pick::ImageFolder(_)
             | Pick::Export(..)
             | Pick::ExportPath(..)
             | Pick::Import(..)
@@ -45,6 +46,10 @@ impl App {
         let batch_draft =
             matches!(kind, Pick::SaveAs(id) if self.disk.save_all_drafts.front() == Some(&id));
         let Some(path) = path else {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Pick::ImageFolder(id) = kind {
+                self.finish_image_picker(id, None);
+            }
             if batch_draft {
                 self.disk.save_all_drafts.clear();
             }
@@ -67,6 +72,8 @@ impl App {
             Pick::AddSyncFolder => self.add_sync_folder(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::DefaultFileLocation => self.set_default_file_location(Some(path)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::ImageFolder(id) => self.finish_image_picker(id, Some(path)),
             Pick::AddFolder => self.add_folder(&path),
             Pick::InsertImage(id) | Pick::AttachFile(id) => {
                 if self.editor.active().is_none_or(|d| d.id != id) {

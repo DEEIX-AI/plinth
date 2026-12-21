@@ -692,7 +692,7 @@ impl App {
             // 否则之后打开其他文件并查找下一个时，该文件会因残留的筛选状态而被隐藏一部分行。
             self.bars.find.open = false;
             self.bars.find.filter_lines = false;
-            let goto_open = self.bars.goto_input.take().is_some();
+            let goto_open = self.bars.dismiss_prompt();
 
             // 文件树中输入名字同样使用 `Focus::Prompt`；只有跳转条打开时，该焦点才属于跳转条。
             if matches!(self.focus, Focus::Search | Focus::Replace)
