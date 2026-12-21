@@ -620,6 +620,7 @@ settings-sync-conflict-auto = 自动合并（推荐）
 settings-sync-conflict-auto-short = 自动合并
 settings-sync-conflict-ask = 每次询问
 settings-sync-conflict-ask-short = 每次询问
+sync-private-state-blocked = 此目录与 Plinth 的私有恢复数据或同步记录重叠。请改用其他工作区。
 sync-double-sync-blocked = 当前目录已由「{ $provider }」系统托管，为防止双重同步冲突，内置同步引擎禁止绑定该目录。
 sync-no-workspace = 请先打开一个工作区文件夹后再执行同步
 sync-unsaved = 请先处理此文件的未保存修改或等待保存完成，再同步工作区。{ $name }

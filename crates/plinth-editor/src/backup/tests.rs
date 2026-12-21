@@ -457,3 +457,24 @@ fn restore_checks_the_pre_exit_file_even_if_its_timestamp_survives() {
     assert!(!legacy.documents[i].can_save_quietly());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn io_policy_restored_format_request_cannot_silently_reencode_external_text() {
+    let dir = scratch("backup-format-conflict");
+    let file = dir.join("note.txt");
+    fs::write(&file, "base").unwrap();
+    let backups = Backups::new(&dir.join("backups"), None);
+    let mut editor = Editor::default();
+    editor.open(&file);
+    let doc = &mut editor.documents[0];
+    type_into(doc, 0, "mine ");
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    backups.snapshot(doc, "", 0).unwrap().write().unwrap();
+    fs::write(&file, "mine base").unwrap();
+    let mut next = Editor::default();
+    let (i, conflict) = next.restore_backup(&backups.read_all()[0]).unwrap();
+    let restored = &next.documents[i];
+    assert!(conflict && restored.in_conflict() && restored.is_dirty());
+    assert_eq!(restored.encoding, Encoding::Utf8Bom);
+    assert_eq!(fs::read(file).unwrap(), b"mine base");
+}

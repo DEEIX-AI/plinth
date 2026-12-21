@@ -189,3 +189,47 @@ impl App {
         }
     }
 }
+
+#[test]
+fn io_policy_queued_format_change_is_written_before_close() {
+    use crate::app::snapshot::blank_app;
+    use plinth_editor::Encoding;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("large.txt");
+    let original = b"line of text\n".repeat(1_350_000);
+    fs::write(&note, &original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&note);
+    let id = app.editor.active().unwrap().id;
+    assert!(app.editor.active().unwrap().is_large());
+    // 测试的事件循环会立即收取结果，手动延迟同一份回执到连续请求排队后。
+    let job = app
+        .editor
+        .active_mut()
+        .unwrap()
+        .begin_save()
+        .unwrap()
+        .unwrap();
+    app.disk.saves.running.insert(id);
+    for encoding in [Encoding::Utf8Bom, Encoding::Utf8, Encoding::Utf8Bom] {
+        assert!(app.editor.active_mut().unwrap().set_save_encoding(encoding));
+        app.save_by_id(id);
+    }
+    assert!(app.disk.saves.again.contains_key(&id));
+    app.saved_in_background(Done {
+        id,
+        quiet: false,
+        edited: false,
+        saved: job.run(),
+    });
+    app.wait_for_saves();
+    let bytes = fs::read(&note).unwrap();
+    assert!(bytes.starts_with(b"\xef\xbb\xbf"));
+    assert!(bytes[3..] == original);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        plinth_editor::Document::open(id, note).unwrap().encoding,
+        Encoding::Utf8Bom
+    );
+}

@@ -137,3 +137,67 @@ fn lifecycle_cleanup_rejects_relinked_directory_and_hard_link() {
     assert_eq!(plan.apply(&[], |_| panic!("redirected")).skipped, 1);
     assert_eq!(fs::read(&old).unwrap(), b"saved");
 }
+
+fn reused_file_copy() -> (PathBuf, PathBuf, PathBuf, Plan) {
+    use plinth_editor::{Command, Document, DocumentId};
+    let root = plinth_config::files::state_dir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let note = source.path().join("note.md");
+    let overwrite = |bytes: &[u8]| {
+        fs::write(&note, b"base").unwrap();
+        let mut doc = Document::open(DocumentId(1), note.clone()).unwrap();
+        doc.execute(Command::Insert("mine".into()), 10, 4);
+        fs::write(&note, bytes).unwrap();
+        assert!(doc.check_overwrite() && doc.keep_mine());
+        doc.save().unwrap();
+        let copy = doc.take_recovery_copy().unwrap();
+        copy.verify().unwrap();
+        copy.path().to_owned()
+    };
+    let a = overwrite(b"outside A");
+    let b = overwrite(b"outside B");
+    for (path, age) in [(&a, 45), (&b, 40)] {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(age * 86400))
+            .unwrap();
+    }
+    let preview = scan(&root);
+    assert_eq!(preview.candidates().collect::<Vec<_>>(), [a.as_path()]);
+    assert_eq!(overwrite(b"outside A"), a);
+    (root, a, b, preview)
+}
+
+#[test]
+fn io_policy_reuse_invalidates_existing_cleanup_confirmation() {
+    let (_, a, b, preview) = reused_file_copy();
+    let report = preview.apply(&[], |_| Ok(()));
+    assert_eq!((report.moved, report.skipped), (0, 1));
+    assert_eq!(fs::read(a).unwrap(), b"outside A");
+    assert_eq!(fs::read(b).unwrap(), b"outside B");
+}
+
+#[test]
+fn io_policy_reuse_changes_which_version_cleanup_keeps() {
+    let (root, a, b, _) = reused_file_copy();
+    assert_eq!(scan(&root).candidates().collect::<Vec<_>>(), [b.as_path()]);
+    assert_eq!(fs::read(a).unwrap(), b"outside A");
+}
+
+#[test]
+fn io_policy_cleanup_does_not_move_a_copy_while_being_reused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = copy(root, "disk", "old", 45);
+    copy(root, "disk", "latest", 1);
+    let preview = scan(root);
+    let lock = plinth_config::WorkspaceLayout::new(old.parent().unwrap())
+        .try_write_lock()
+        .unwrap();
+    let report = preview.apply(&[], |_| Ok(()));
+    assert_eq!((report.moved, report.skipped), (0, 1));
+    drop(lock);
+    assert_eq!(preview.apply(&[], |_| Ok(())).moved, 1);
+}

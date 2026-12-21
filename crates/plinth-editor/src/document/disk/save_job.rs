@@ -17,8 +17,6 @@ pub struct SaveJob {
     destination: SaveDestination<'static>,
     /// 大文件片段表或远端文档的不可变快照。
     text: Snapshot,
-    /// 保存时使用的编码。
-    encoding: Encoding,
 }
 
 /// 允许保存期间继续编辑，但不允许另一个标签、路径或更新的磁盘基线接收旧回执。
@@ -26,6 +24,8 @@ struct SaveOrigin {
     id: DocumentId,
     path: PathBuf,
     baseline: Option<DiskVersion>,
+    /// 只确认这次实际写出的编码，不覆盖排队中的新选择。
+    encoding: Encoding,
     version: u64,
     revision: u64,
 }
@@ -36,6 +36,7 @@ impl SaveOrigin {
             id: doc.id,
             path,
             baseline: doc.disk_version,
+            encoding: doc.encoding,
             version: doc.history.seal(),
             revision: doc.revision,
         }
@@ -122,12 +123,12 @@ impl SaveJob {
         // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
         let result = match &self.text {
             Snapshot::Large(large) => {
-                write_large(&self.target, large, self.encoding, self.destination).map(
+                write_large(&self.target, large, self.origin.encoding, self.destination).map(
                     |(written, revision, recovery)| Written {
                         recovery,
                         base: None,
                         disk_revision: revision,
-                        fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
+                        fresh: matches!(self.origin.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
                             .then(|| {
                                 plinth_backend::fs::open(&self.target, 0)
                                     .and_then(|opened| open_large(&self.target, opened, None))
@@ -141,7 +142,7 @@ impl SaveJob {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Snapshot::Remote(rope) => {
-                write_rope(&self.target, rope, self.encoding, self.destination).map(
+                write_rope(&self.target, rope, self.origin.encoding, self.destination).map(
                     |(meta, revision, recovery)| Written {
                         recovery,
                         fresh: None,
@@ -223,7 +224,6 @@ impl Document {
             target,
             destination,
             text,
-            encoding: self.encoding,
         }))
     }
 
@@ -306,6 +306,7 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.origin.version);
         }
+        self.disk_encoding = saved.origin.encoding;
         self.disk_version = Some(DiskVersion::new(&written.metadata, written.disk_revision));
         self.disk_base = written.base.map(|rope| rope.to_string());
         self.finish_disk_sync(written.metadata.modified, written.metadata.len);

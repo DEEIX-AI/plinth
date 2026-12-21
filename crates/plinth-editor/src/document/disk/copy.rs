@@ -77,7 +77,7 @@ fn recovery_dir() -> io::Result<PathBuf> {
         }
         ROOT.with(Clone::clone)
     };
-    let dir = state.join("file-recovery");
+    let dir = state.join(plinth_config::files::FILE_RECOVERY);
     if plinth_backend::fs::is_symlink(&dir) {
         return Err(io::ErrorKind::NotADirectory.into());
     }
@@ -119,6 +119,7 @@ fn recover(
                     && !info.cloud_placeholder
                     && info.unix.is_none_or(|m| m.nlink == 1)
                     && revision.verify_at(&path, info).is_ok()
+                    && let Ok(info) = plinth_config::recovery::record_reuse(&path, info)
                 {
                     return Ok(SavedCopy {
                         path,

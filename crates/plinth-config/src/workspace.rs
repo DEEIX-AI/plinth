@@ -306,7 +306,7 @@ fn strip_workspace_root(root: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// 当目标文件尚未落盘时，规范化其最深层已存在的父目录并拼回尾部路径。
-fn resolve_with_existing_ancestor(path: &Path) -> PathBuf {
+pub(crate) fn resolve_with_existing_ancestor(path: &Path) -> PathBuf {
     if let Ok(canon) = canonicalize(path) {
         return canon;
     }

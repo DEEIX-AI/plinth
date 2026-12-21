@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use plinth_backend::fs::{self, Metadata, Stamp};
-use plinth_config::files::instance_id;
+use plinth_config::files::{FILE_RECOVERY, SYNC_RECOVERY, instance_id};
 use plinth_editor::FileRevision;
 
 #[derive(Debug)]
@@ -29,7 +29,7 @@ fn digest(text: &str) -> bool {
 fn identify(relative: &Path) -> Option<(PathBuf, String)> {
     let mut parts = relative.iter();
     match parts.next()?.to_str()? {
-        "file-recovery" => {
+        FILE_RECOVERY => {
             let mut fields = parts.next()?.to_str()?.splitn(5, '-');
             let (kind, owner, hash, index, name) = (
                 fields.next()?,
@@ -54,7 +54,7 @@ fn identify(relative: &Path) -> Option<(PathBuf, String)> {
                     .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')))
             .then(|| (Path::new(kind).join(owner), hash.to_owned()))
         }
-        "sync-recovery" => {
+        SYNC_RECOVERY => {
             let workspace = parts.next()?.to_str()?;
             let hash = parts.next()?.to_str()?;
             let path = parts.as_path();
@@ -112,7 +112,7 @@ impl Plan {
                 .ok_or(io::ErrorKind::InvalidInput)?,
         );
         let mut copies: BTreeMap<PathBuf, Vec<CopyInfo>> = BTreeMap::new();
-        let mut dirs = vec![state.join("file-recovery"), state.join("sync-recovery")];
+        let mut dirs = vec![state.join(FILE_RECOVERY), state.join(SYNC_RECOVERY)];
         while let Some(dir) = dirs.pop() {
             match fs::symlink_metadata(&dir) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound && dir.parent() == Some(&state) => {
@@ -128,7 +128,7 @@ impl Plan {
                 if info.cloud_placeholder {
                     continue;
                 }
-                if info.is_dir() && dir.starts_with(state.join("sync-recovery")) {
+                if info.is_dir() && dir.starts_with(state.join(SYNC_RECOVERY)) {
                     dirs.push(path);
                     continue;
                 }
@@ -205,6 +205,15 @@ impl Plan {
                 if open.contains(&copy.path)
                     || open_ids.contains(&copy.id)
                     || !copy.verify(&self.state).unwrap_or(false)
+                {
+                    report.skipped += 1;
+                    continue;
+                }
+                let Ok(_lock) = plinth_config::recovery::lock_copy_directory(&copy.path) else {
+                    report.skipped += 1;
+                    continue;
+                };
+                if !copy.unchanged(&self.state).unwrap_or(false)
                     || !group.keep.unchanged(&self.state).unwrap_or(false)
                 {
                     report.skipped += 1;

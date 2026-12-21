@@ -258,6 +258,7 @@ impl Document {
 
     /// 当前稿就是已读入或已写出的版本。普通保存保留撤销栈里的外部编辑。
     pub(super) fn mark_current_saved(&mut self, metadata: Metadata, revision: FileRevision) {
+        self.disk_encoding = self.encoding;
         self.disk_version = Some(DiskVersion::new(&metadata, revision));
         self.disk_base = self
             .text
@@ -270,11 +271,11 @@ impl Document {
 
     /// 接受外部原文不代表当前稿已保存。仅元数据变动时保留原保存位置。
     pub(super) fn accept_disk_base(&mut self, disk: DiskSnapshot) {
-        if self.encoding == disk.encoding
-            && self
-                .text
-                .rope()
-                .is_some_and(|text| *text == disk.text.as_str())
+        self.disk_encoding = disk.encoding;
+        if self
+            .text
+            .rope()
+            .is_some_and(|text| *text == disk.text.as_str())
         {
             self.history.mark_saved();
         } else if self.disk_version.map(|v| v.revision) != Some(disk.version.revision) {

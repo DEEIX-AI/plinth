@@ -354,14 +354,47 @@ pub(crate) fn prepare_locks_dir(dir: &Path) -> std::io::Result<()> {
     ensure_private_dir(dir)
 }
 
+/// 编辑器的原件和草稿恢复副本。
+pub const FILE_RECOVERY: &str = "file-recovery";
+/// 同步发布前保留的原始字节。
+pub const SYNC_RECOVERY: &str = "sync-recovery";
+pub(crate) const SYNC_STATE: &str = "sync-state";
+const BACKUPS: &str = "backups";
+const DISCARDED: &str = "discarded-drafts";
+const LOCAL_HISTORY: &str = "local-history";
+
+/// 绑定和执行同步时都检查。允许便携版状态目录下无关的项目，拒绝私有目录、
+/// 其子目录以及会把这些目录一起上传的上级。首次生成副本前也要解析已有祖先。
+pub fn overlaps_private_state(root: &Path, state: &Path) -> bool {
+    use crate::workspace::resolve_with_existing_ancestor;
+    let workspace = crate::WorkspaceLayout::new(resolve_with_existing_ancestor(root));
+    workspace.contains_path(state)
+        || [
+            FILE_RECOVERY,
+            SYNC_RECOVERY,
+            SYNC_STATE,
+            BACKUPS,
+            DISCARDED,
+            LOCAL_HISTORY,
+        ]
+        .iter()
+        .any(|name| {
+            let dir = state.join(name);
+            let private = resolve_with_existing_ancestor(&dir);
+            root.starts_with(&dir)
+                || workspace.root().starts_with(&private)
+                || private.starts_with(workspace.root())
+        })
+}
+
 /// 返回热退出备份目录。
 pub fn backups_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("backups"))
+    state_dir().map(|dir| dir.join(BACKUPS))
 }
 
 /// 返回放弃草稿的恢复目录。
 pub fn discarded_drafts_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("discarded-drafts"))
+    state_dir().map(|dir| dir.join(DISCARDED))
 }
 
 /// 创建本机私有目录，并收紧已存在的目录。只对应用专用目录调用。
@@ -428,7 +461,7 @@ pub fn extensions_state_path() -> Option<PathBuf> {
 
 /// 返回单文档本地版本历史快照的存放目录。
 pub fn local_history_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("local-history"))
+    state_dir().map(|dir| dir.join(LOCAL_HISTORY))
 }
 
 /// 规范化路径：解开符号链接、`.` 和 `..`，规则同 [`std::fs::canonicalize`]。

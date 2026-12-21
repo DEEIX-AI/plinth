@@ -120,7 +120,9 @@ enum SyncJob {
 fn run_sync_job(job: SyncJob) -> SyncOutcome {
     match job {
         SyncJob::Git { root } => SyncOutcome {
-            kind: SyncOutcomeKind::Git(git::sync_git_repo(&root)),
+            kind: SyncOutcomeKind::Git(
+                validate_sync_binding(&root).and_then(|()| git::sync_git_repo(&root)),
+            ),
             root,
         },
         SyncJob::Remote(job) => {
@@ -161,8 +163,13 @@ fn run_sync_job(job: SyncJob) -> SyncOutcome {
 ///
 /// # Errors
 ///
-/// 目录受系统云盘客户端托管时返回互斥禁止提示。
+/// 目录受系统云盘托管或与私有恢复数据重叠时返回原因。
 pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
+    if plinth_config::files::state_dir()
+        .is_some_and(|state| plinth_config::files::overlaps_private_state(path, &state))
+    {
+        return Err(t!("sync-private-state-blocked").to_owned());
+    }
     let provider = crate::system::detect_sync_provider(path);
     if provider.is_system_managed() {
         return Err(t!("sync-double-sync-blocked", provider = provider.label()));

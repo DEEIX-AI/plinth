@@ -574,6 +574,8 @@ pub struct Document {
     disk_len: u64,
     /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
     disk_base: Option<String>,
+    /// 与磁盘基线对应的编码。用户可在正文不变或后台写入期间另选保存编码。
+    disk_encoding: Encoding,
     /// 最近接受的磁盘原始字节和文件身份。
     pub(crate) disk_version: Option<disk::DiskVersion>,
     /// 当前冲突提示或比较所依据的版本，尚未获准覆盖。
@@ -688,6 +690,7 @@ impl Document {
             disk_mtime: None,
             disk_len: 0,
             disk_base: None,
+            disk_encoding: Encoding::Utf8,
             disk_version: None,
             reviewed: None,
             approved_overwrite: None,
@@ -1178,8 +1181,9 @@ impl Document {
 
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
-        self.history.is_dirty()
-            && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0)
+        (self.disk_version.is_some() && self.encoding != self.disk_encoding)
+            || (self.history.is_dirty()
+                && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0))
     }
 
     /// 最近观察到的修改时间。冲突时它可能比编辑基线新。

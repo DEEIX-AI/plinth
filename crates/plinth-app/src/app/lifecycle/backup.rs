@@ -92,8 +92,8 @@ struct Written {
     ///
     /// 备份文件名由该路径算出，路径变了（另存为、改名）时就要换到新的备份文件。
     source: Option<PathBuf>,
-    /// 写入时的文档版本号（`revision`）。
-    revision: Option<u64>,
+    /// 保存编码可以独立于正文修订号变化。
+    version: Option<(u64, plinth_editor::Encoding)>,
     /// 写入的头（光标位置、标签序号等，见 [`Snapshot::header`]）；启动时恢复的备份为 `None`。
     header: Option<String>,
 }
@@ -103,7 +103,7 @@ impl Written {
     ///
     /// 只比较已有的值，不计算备份文件名的哈希，也不分配内存，每次事件之后都可以调用。
     fn current(&self, doc: &Document, dir: &Path) -> bool {
-        self.revision == Some(doc.revision) && self.owns(doc, dir)
+        self.version == Some((doc.revision, doc.encoding)) && self.owns(doc, dir)
     }
 
     fn owns(&self, doc: &Document, dir: &Path) -> bool {
@@ -246,7 +246,7 @@ pub(crate) fn restore_tabs_with(
         let written = Written {
             file: backup.file,
             source: backup.path,
-            revision: Some(doc.revision),
+            version: Some((doc.revision, doc.encoding)),
             header: None,
         };
         restored.backups.push((doc.id, written));
@@ -534,7 +534,7 @@ impl App {
         let planned = Written {
             file: snapshot.file.clone(),
             source: doc.path.clone(),
-            revision: Some(doc.revision),
+            version: Some((doc.revision, doc.encoding)),
             header: Some(snapshot.header().to_owned()),
         };
         Some((planned, snapshot))
@@ -635,7 +635,7 @@ impl App {
                 self.backup
                     .written
                     .get(&doc.id)
-                    .is_none_or(|written| written.revision != Some(doc.revision))
+                    .is_none_or(|written| written.version != Some((doc.revision, doc.encoding)))
             })
             .filter_map(|doc| doc.text().rope().map(|rope| rope.len_bytes()))
             .max()
@@ -729,7 +729,7 @@ impl App {
         };
         for (id, _) in &failed {
             if let Some(old) = self.backup.written.get_mut(id) {
-                old.revision = None;
+                old.version = None;
             }
         }
         if !self.backup.warned {
@@ -800,7 +800,7 @@ impl App {
         for (id, mut planned, mut snapshot) in writes {
             let current = self.backup.written.get(&id).is_some_and(|old| {
                 old.file == planned.file
-                    && old.revision == planned.revision
+                    && old.version == planned.version
                     && old.header == planned.header
             });
             if current {

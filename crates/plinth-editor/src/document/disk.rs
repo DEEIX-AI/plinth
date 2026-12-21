@@ -154,7 +154,7 @@ pub struct DiskRead {
 pub struct EncodingReread {
     path: PathBuf,
     encoding: Encoding,
-    revision: u64,
+    origin: SaveConfirmation,
 }
 
 impl EncodingReread {
@@ -162,18 +162,16 @@ impl EncodingReread {
     pub fn read(self) -> EncodingRead {
         EncodingRead {
             loaded: load_as(&self.path, self.encoding),
-            path: self.path,
             encoding: self.encoding,
-            revision: self.revision,
+            origin: self.origin,
         }
     }
 }
 
 /// 按用户选择的编码读好的文件内容，见 [`EncodingReread`]。
 pub struct EncodingRead {
-    path: PathBuf,
     encoding: Encoding,
-    revision: u64,
+    origin: SaveConfirmation,
     loaded: Result<Loaded, OpenError>,
 }
 
@@ -972,7 +970,7 @@ impl Document {
         Ok(EncodingReread {
             path: path.clone(),
             encoding,
-            revision: self.revision,
+            origin: self.save_confirmation(),
         })
     }
 
@@ -984,7 +982,7 @@ impl Document {
     ///
     /// 读取失败时返回原因（显示给用户的文字），文档不变。
     pub fn finish_reopen_with_encoding(&mut self, read: EncodingRead) -> Result<bool, String> {
-        if self.revision != read.revision || self.path.as_deref() != Some(read.path.as_path()) {
+        if self.save_confirmation() != read.origin {
             return Ok(false);
         }
         let loaded = read.loaded.map_err(|e| e.to_string())?;
@@ -1000,8 +998,11 @@ impl Document {
         if !self.can_save_with(encoding) {
             return false;
         }
-        self.encoding = encoding;
-        self.chosen = self.chosen.map(|_| encoding);
+        if encoding != self.encoding {
+            self.cancel_overwrite();
+            self.encoding = encoding;
+            self.chosen = self.chosen.map(|_| encoding);
+        }
         true
     }
 

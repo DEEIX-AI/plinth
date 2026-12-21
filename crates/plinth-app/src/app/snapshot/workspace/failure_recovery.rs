@@ -338,3 +338,49 @@ fn failure_to_quarantine_must_not_allow_a_later_backup_to_destroy_the_only_copy(
     }
     assert_eq!(fs::read(&file).unwrap(), bytes);
 }
+
+#[test]
+fn io_policy_failed_format_only_save_survives_exit_and_retry() {
+    use plinth_editor::Encoding;
+    let (note, root) = note_and_root("format-failure");
+    let mut app = blank_app(false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.backup.root = Some(root.clone());
+    app.open_path(&note);
+    let doc = app.editor.active_mut().unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    let job = doc.begin_handed_save(&note.with_extension("copy")).unwrap();
+    assert!(
+        doc.finish_save(job.finish(Err(std::io::ErrorKind::PermissionDenied.into())))
+            .is_err()
+    );
+    assert!(doc.is_dirty());
+    app.prepare_exit();
+    drop(app);
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    let mut next = recover(&root);
+    let doc = next.editor.active_mut().unwrap();
+    assert_eq!(doc.encoding, Encoding::Utf8Bom);
+    assert!(doc.is_dirty());
+    doc.save().unwrap();
+    assert_eq!(fs::read(note).unwrap(), b"\xef\xbb\xbfbase\n");
+    assert!(!doc.is_dirty());
+}
+
+#[test]
+fn io_policy_backup_refreshes_encoding_when_text_did_not_change() {
+    use plinth_editor::Encoding;
+    let (note, root) = note_and_root("format-backup");
+    let mut app = folderless_draft(&root, &note, "mine ");
+    assert!(
+        app.editor
+            .active_mut()
+            .unwrap()
+            .set_save_encoding(Encoding::Utf8Bom)
+    );
+    back_up_now(&mut app);
+    drop(app);
+    let next = recover(&root);
+    assert_eq!(drafts(&next), ["mine base\n"]);
+    assert_eq!(next.editor.active().unwrap().encoding, Encoding::Utf8Bom);
+}

@@ -181,14 +181,16 @@ impl<'a> Target<'a> {
         let copy = recovery.join(&local.entry.blob_hash).join(self.rel);
         let root = recovery.parent().ok_or(io::ErrorKind::InvalidInput)?;
         private_parents(root, copy.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let capture =
+            || RecoveryCopy::from_digest(root, &copy, local.version.meta.len, local.version.digest);
         match fs::symlink_metadata(&copy) {
-            Ok(_) => {}
+            Ok(_) => capture()?.reused(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 crate::local_history::create_snapshot(&copy, &local.read()?)?;
+                capture()
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         }
-        RecoveryCopy::from_digest(root, &copy, local.version.meta.len, local.version.digest)
     }
 
     fn conflict_copy(&self, local: &LocalScanned, baseline: &Path) -> io::Result<RecoveryCopy> {

@@ -1178,3 +1178,77 @@ fn acceptance_recovery_does_not_follow_a_redirected_parent_at_apply() {
     pair.assert_deferred(&result, BASE);
     assert_eq!(fs::read(copy).unwrap(), BASE);
 }
+
+fn assert_private_root_blocked(pair: &Pair, root: &Path) {
+    let store = MemoryStore::default();
+    let remote = Interleave {
+        remote: &store,
+        trigger: "",
+        action: RefCell::new(Some(Box::new(|| {}))),
+    };
+    let result = sync_workspace(
+        root,
+        &pair.dir.join("state"),
+        &remote,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    );
+    let key = format!("objects/{}.bin", sha256_hex(b"private bytes"));
+    assert!(
+        store.get_object(&key).unwrap().is_none(),
+        "uploaded private recovery bytes"
+    );
+    assert!(store.get_object(MANIFEST).unwrap().is_none());
+    assert!(
+        remote.action.borrow().is_some(),
+        "contacted remote before rejecting the root"
+    );
+    assert!(result.unwrap_err().contains("overlaps"));
+}
+
+#[test]
+fn io_policy_private_file_recovery_and_children_never_reach_the_remote() {
+    let pair = Pair::new();
+    let root = pair.dir.join("state/file-recovery");
+    let child = root.join("sub");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(child.join("note.md"), b"private bytes").unwrap();
+    assert_private_root_blocked(&pair, &root);
+    assert_private_root_blocked(&pair, &child);
+    assert_eq!(fs::read(child.join("note.md")).unwrap(), b"private bytes");
+}
+
+#[cfg(unix)]
+#[test]
+fn io_policy_private_recovery_alias_cannot_expose_a_workspace_subtree() {
+    let pair = Pair::new();
+    let root = pair.dir.join("ordinary");
+    let copies = root.join("nested");
+    fs::create_dir_all(&copies).unwrap();
+    fs::write(copies.join("note.md"), b"private bytes").unwrap();
+    std::os::unix::fs::symlink(&copies, pair.dir.join("state/file-recovery")).unwrap();
+    assert_private_root_blocked(&pair, &root);
+    assert_private_root_blocked(&pair, &copies);
+}
+
+#[test]
+fn io_policy_reused_sync_copy_is_protected_from_an_older_cleanup() {
+    let pair = Pair::new();
+    let copy = pair.recovery_path(BASE);
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::write(&copy, BASE).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(45 * 86400);
+    fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let old = fs::metadata(&copy).unwrap().modified().unwrap();
+    pair.publish(Some(REMOTE));
+    let result = pair.sync(&pair.b).unwrap();
+    assert_eq!(result.downloaded, 1);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), REMOTE);
+    assert_eq!(fs::read(&copy).unwrap(), BASE);
+    assert!(fs::metadata(&copy).unwrap().modified().unwrap() > old);
+}

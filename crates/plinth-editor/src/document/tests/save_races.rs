@@ -365,3 +365,61 @@ fn review_batch_save_as_identity_error_expires_the_overwrite() {
     let result = doc.save();
     assert_blocked(&doc, &path, b"external", result);
 }
+
+#[test]
+fn io_policy_background_receipt_does_not_consume_a_new_bom_request() {
+    let (mut doc, path) = edited("format-pending", SIZE);
+    let job = doc.begin_save().unwrap().unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    doc.finish_save(job.run()).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(b"mine "));
+    assert_eq!(doc.encoding, Encoding::Utf8Bom);
+    assert!(doc.is_dirty());
+    let latest = doc.begin_save().unwrap().unwrap().run();
+    doc.finish_save(latest).unwrap();
+    assert!(!doc.is_dirty());
+    assert!(fs::read(&path).unwrap().starts_with(b"\xef\xbb\xbfmine "));
+    assert_eq!(
+        Document::open(DocumentId(2), path).unwrap().encoding,
+        Encoding::Utf8Bom
+    );
+}
+
+#[test]
+fn io_policy_switching_back_uses_the_encoding_that_was_actually_written() {
+    let (mut doc, path) = edited("format-cancel", 32);
+    doc.save().unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    assert!(doc.is_dirty());
+    assert!(doc.set_save_encoding(Encoding::Utf8));
+    assert!(!doc.is_dirty());
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    let copy = path.with_extension("handed");
+    let job = doc.begin_handed_save(&copy).unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf8));
+    fs::copy(&copy, &path).unwrap();
+    doc.finish_save(job.finish(Ok(()))).unwrap();
+    assert!(doc.is_dirty());
+    assert!(fs::read(&path).unwrap().starts_with(b"\xef\xbb\xbf"));
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    assert!(!doc.is_dirty());
+    assert!(doc.set_save_encoding(Encoding::Utf8));
+    doc.save().unwrap();
+    assert!(!doc.is_dirty());
+    assert!(fs::read(path).unwrap().starts_with(b"mine "));
+}
+
+#[test]
+fn io_policy_earlier_reread_cannot_cancel_a_later_save_encoding() {
+    let (mut doc, path) = edited("format-reread", 32);
+    doc.save().unwrap();
+    let read = doc
+        .begin_reopen_with_encoding(Encoding::Utf8)
+        .unwrap()
+        .read();
+    assert!(doc.set_save_encoding(Encoding::Utf8Bom));
+    assert!(!doc.finish_reopen_with_encoding(read).unwrap());
+    assert_eq!(doc.encoding, Encoding::Utf8Bom);
+    assert!(doc.is_dirty());
+    assert!(fs::read(path).unwrap().starts_with(b"mine "));
+}

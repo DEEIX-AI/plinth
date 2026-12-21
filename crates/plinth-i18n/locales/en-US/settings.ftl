@@ -624,6 +624,7 @@ settings-sync-conflict-auto = Auto-Merge (Recommended)
 settings-sync-conflict-auto-short = Auto-Merge
 settings-sync-conflict-ask = Always Ask
 settings-sync-conflict-ask-short = Always Ask
+sync-private-state-blocked = This folder overlaps private Plinth recovery data or sync records. Choose another workspace.
 sync-double-sync-blocked = “{ $provider }” already manages this folder. To prevent double-sync conflicts, built-in sync cannot bind system cloud folders.
 sync-no-workspace = Open a folder before running workspace sync
 sync-unsaved = Resolve unsaved changes or wait for the save to finish before syncing. { $name }

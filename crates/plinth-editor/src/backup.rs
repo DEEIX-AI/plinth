@@ -613,8 +613,12 @@ impl Editor {
 
         if let Some(index) = index
             && !self.documents[index].is_dirty()
+            && !self.documents[index].readonly
+            && self.documents[index].text().rope().is_some()
         {
             let doc = &mut self.documents[index];
+            // 正文可能与重开后的磁盘相同，未写入的编码仍要参与冲突判断。
+            restore_format(doc, backup);
             // Reopening has already adopted the current disk file. Only the backup
             // can tell us if it was the version from which the draft was edited.
             let unverified = doc.disk_version.is_some_and(|base| {
@@ -629,7 +633,6 @@ impl Editor {
                 backup.selection,
                 backup.conflict || unverified,
             ) {
-                restore_format(doc, backup);
                 return Some((index, conflict));
             }
         }

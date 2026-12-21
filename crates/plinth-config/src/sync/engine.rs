@@ -320,17 +320,14 @@ pub fn sync_workspace_guarded(
     policy: SyncConflictPolicy,
     allowed: &dyn Fn(&Path) -> bool,
 ) -> Result<SyncSummary, String> {
-    let workspace = WorkspaceLayout::new(root);
-    if workspace.contains_path(state_dir)
-        || ["sync-state", "sync-recovery"]
-            .iter()
-            .any(|name| WorkspaceLayout::new(state_dir.join(name)).contains_path(workspace.root()))
-    {
+    if crate::files::overlaps_private_state(root, state_dir) {
         return Err("Workspace overlaps private sync state".into());
     }
     let mut summary = SyncSummary::default();
     let id = sha256_hex(root.to_string_lossy().as_bytes());
-    let baseline_path = state_dir.join("sync-state").join(format!("{id}.json"));
+    let baseline_path = state_dir
+        .join(crate::files::SYNC_STATE)
+        .join(format!("{id}.json"));
     let (baseline, version) = {
         let _lock = workspace_lock(root)?;
         load_baseline(&baseline_path)?
@@ -418,7 +415,7 @@ pub fn sync_workspace_guarded(
         plan.push((target, action));
     }
     let check_baseline = || verify_baseline(&baseline_path, version.as_ref());
-    let recovery = state_dir.join("sync-recovery").join(id);
+    let recovery = state_dir.join(crate::files::SYNC_RECOVERY).join(id);
     if !plan.is_empty() {
         let _lock = workspace_lock(root)?;
         check_baseline()?;

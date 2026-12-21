@@ -42,6 +42,73 @@ pub(crate) fn local_digest(path: &Path, meta: fs::Metadata) -> io::Result<[u8; 3
     Ok(hash.finalize().into())
 }
 
+/// 复用和移入废纸篓共用副本所在目录的锁。正文摘要可提前计算，
+/// 持锁后仍须核对同一版本，直到刷新时间或移动操作结束。
+///
+/// # Errors
+/// 目录无效、无法加锁或已有操作进行时返回错误。
+pub fn lock_copy_directory(path: &Path) -> io::Result<crate::WorkspaceLock> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    crate::WorkspaceLayout::new(parent).try_write_lock()
+}
+
+/// 仅在已核验副本的原始字节后调用。私有副本的修改时间也记录最近一次复用，
+/// 使旧的清理预览失效，不改写正文或创建旁路文件。
+///
+/// # Errors
+/// 副本被替换、链接、无法更新或无法重新核对时返回错误。
+pub fn record_reuse(path: &Path, expected: fs::Metadata) -> io::Result<fs::Metadata> {
+    let _lock = lock_copy_directory(path)?;
+    if !expected.is_file()
+        || expected.cloud_placeholder
+        || expected.unix.is_some_and(|u| u.nlink > 1)
+        || fs::symlink_metadata(path)? != expected
+    {
+        return Err(io::Error::other("Recovery copy changed before reuse"));
+    }
+    // 浏览器虚拟文件系统没有系统废纸篓或本机清理计划。
+    #[cfg(target_arch = "wasm32")]
+    return Ok(expected);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut options = std::fs::File::options();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use rustix::fs::OFlags;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // 只读写属性，打开重解析点本身，持有句柄期间不共享删除权限。
+            options
+                .access_mode(0x80 | 0x100)
+                .custom_flags(0x0020_0000)
+                .share_mode(0x1 | 0x2);
+        }
+        let file = options.open(path)?;
+        if fs::Metadata::from(&file.metadata()?) != expected {
+            return Err(io::Error::other("Recovery copy replaced before reuse"));
+        }
+        file.set_modified(std::time::SystemTime::now())?;
+        let updated = fs::Metadata::from(&file.metadata()?);
+        drop(file);
+        if updated
+            != (fs::Metadata {
+                modified: updated.modified,
+                ..expected
+            })
+            || fs::symlink_metadata(path)? != updated
+        {
+            return Err(io::Error::other("Recovery copy changed during reuse"));
+        }
+        Ok(updated)
+    }
+}
+
 /// 已核验的独立副本。写入之前必须再调用 [`Self::verify`]。
 pub struct RecoveryCopy {
     root: PathBuf,
@@ -85,6 +152,11 @@ impl RecoveryCopy {
             path: path.into(),
             version,
         })
+    }
+
+    pub(crate) fn reused(mut self) -> io::Result<Self> {
+        self.version.meta = record_reuse(&self.path, self.version.meta)?;
+        Ok(self)
     }
 
     /// 供用户找回原稿的实际位置。

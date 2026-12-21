@@ -286,8 +286,12 @@ impl App {
             | Setting::CleanRecoveryCopies => {
                 self.settings.selected = setting;
                 match setting {
-                    Setting::FileRecoveryFolder => self.open_recovery_folder("file-recovery"),
-                    Setting::SyncRecoveryFolder => self.open_recovery_folder("sync-recovery"),
+                    Setting::FileRecoveryFolder => {
+                        self.open_recovery_folder(plinth_config::files::FILE_RECOVERY)
+                    }
+                    Setting::SyncRecoveryFolder => {
+                        self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY)
+                    }
                     _ => self.scan_recovery(),
                 }
                 return;
