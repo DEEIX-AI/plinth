@@ -194,6 +194,39 @@ fn empty_continuations_follow_the_parsed_break_without_moving_the_next_block() {
 }
 
 #[test]
+fn an_empty_paragraph_and_its_neighbors_keep_their_positions() {
+    for nl in ["\n", "\r\n"] {
+        for (left, count) in [
+            ("正文", 2),
+            ("正文", 3),
+            ("正文", 4),
+            ("# 标题", 1),
+            ("# 标题", 2),
+            ("```sh\napt\n```", 2),
+        ] {
+            let prefix = format!("{left}{}", nl.repeat(count));
+            let at = prefix.len();
+            for right in ["下段", "## 标题", "\n\n下段"] {
+                let suffix = format!("{nl}{nl}{right}");
+                let before = layout_at(&format!("{prefix}{suffix}"), at);
+                let after = layout_at(&format!("{prefix}字{suffix}"), at);
+                let empty = before.caret_point(at).unwrap();
+                let typed = after.caret_point(at).unwrap();
+                let next = |layout: &Laid| *layout.tops().last().unwrap();
+                assert!(
+                    (next(&before) - next(&after)).abs() < 0.5
+                        && (empty.0 - typed.0).abs() < 0.5
+                        && (empty.1 - typed.1).abs() < 0.5,
+                    "{prefix:?}|{suffix:?}: {empty:?} -> {typed:?}, next {} -> {}",
+                    next(&before),
+                    next(&after)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
     for nl in ["\n", "\r\n"] {
         for count in [2, 3, 4] {

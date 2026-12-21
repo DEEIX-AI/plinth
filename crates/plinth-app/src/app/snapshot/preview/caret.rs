@@ -82,14 +82,22 @@ fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
             app.config.markdown_typewriter = Some(true);
             put_caret(&mut app, "正文", true);
             app.start_live_editing();
+            let next_y = |app: &App| {
+                let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+                *laid.tops().last().unwrap()
+            };
+            let previous = next_y(&app);
+            let step = previous - app.preview.markdown.session.layout.as_ref().unwrap().tops()[0];
             named_key(&mut app, NamedKey::Enter);
             settle(&mut app);
             let empty = app.ime.cursor.unwrap();
+            let next_empty = next_y(&app);
             let line = format!("正文{eol}{eol}");
             assert_eq!(with_caret(&app), format!("{line}|{suffix}"));
             app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
             paint_once(&mut app);
             let composing = app.ime.cursor.unwrap();
+            let next_composing = next_y(&app);
             app.on_ime(Ime::Preedit(String::new(), None));
             app.on_ime(Ime::Commit("你".into()));
             paint_once(&mut app);
@@ -97,6 +105,7 @@ fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
             settle(&mut app);
             assert_eq!(with_caret(&app), format!("{line}你|{suffix}"));
             let typed = app.ime.cursor.unwrap();
+            let next_typed = next_y(&app);
             named_key(&mut app, NamedKey::ArrowLeft);
             settle(&mut app);
             let start = app.ime.cursor.unwrap();
@@ -105,6 +114,14 @@ fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
             settle(&mut app);
             assert_eq!(with_caret(&app), format!("{line}|{suffix}"));
             let deleted = app.ime.cursor.unwrap();
+            if name == "between" {
+                for y in [next_empty, next_composing, next_typed, next_y(&app)] {
+                    assert!(
+                        (y - previous - step).abs() < 1.0,
+                        "{ending}: next paragraph {previous} -> {y}, expected one step of {step}, typed {next_typed}"
+                    );
+                }
+            }
             for rect in [empty, composing, initial, start, deleted] {
                 assert!(
                     (rect.y - typed.y).abs() < 1.0,

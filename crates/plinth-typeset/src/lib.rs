@@ -1331,11 +1331,8 @@ impl Cx<'_, '_> {
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
         };
-        let gap = paragraph_spacing(
-            size * self.paragraph_gap,
-            blank_row_height_with(size, self.line_height, self.paragraph_gap),
-            before.len(),
-        );
+        let margin = size * self.paragraph_gap;
+        let gap = ParagraphGap::between(margin, 0.0, margin, line_h, before.len()).height();
         let body_baseline = self.body_baseline();
         let line_text = self
             .raw
@@ -1467,12 +1464,41 @@ pub fn blank_row_height_with(base: f32, line_height: f32, _paragraph_gap: f32) -
     (base * line_height).round().max((base * 1.4).ceil() + 2.0)
 }
 
-/// 段间单个空行属于段距。多个空行各自需要完整的可编辑行高。
-pub fn paragraph_spacing(margin: f32, row: f32, blanks: usize) -> f32 {
-    if blanks <= 1 {
-        margin
-    } else {
-        margin.max(row) + (blanks - 1) as f32 * row
+/// 段间的空段与填入首字后的段落共用上下段距。源文件里的分隔行仍可命中，
+/// 但在两端都能留出分隔行时，只有中间的空行占正文行高。
+#[derive(Clone, Copy)]
+pub struct ParagraphGap {
+    above: f32,
+    below: f32,
+    line: f32,
+    rows: usize,
+}
+
+impl ParagraphGap {
+    /// 两个块之间的段距和可编辑空行。
+    pub fn between(prev: f32, next: f32, body: f32, line: f32, blanks: usize) -> Self {
+        // 只有一个分隔符时，按相邻块的外边距折叠。空段两侧的分隔符各算一次。
+        let split = blanks >= 3;
+        Self {
+            above: if split { prev } else { prev.max(next) },
+            below: if split { body.max(next) } else { 0.0 },
+            line,
+            rows: blanks.saturating_sub(1 + usize::from(split)),
+        }
+    }
+
+    /// 该段间区域的总高度。
+    pub fn height(self) -> f32 {
+        self.above + self.rows as f32 * self.line + self.below
+    }
+
+    /// 用与总高度相同的行分配计算命中、选区和光标中心。
+    pub fn row_center(self, index: usize, center: f32) -> f32 {
+        match index {
+            0 => self.above * 0.5,
+            i if i > self.rows => self.height() - self.below * 0.5,
+            i => self.above + (i - 1) as f32 * self.line + center,
+        }
     }
 }
 

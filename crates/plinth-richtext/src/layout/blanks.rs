@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use plinth_markdown::BlankRows;
 use plinth_render::Rect;
+use plinth_typeset::ParagraphGap;
 
 use super::types::{Point, line_box};
 
@@ -83,16 +84,10 @@ impl BlankGap {
         self.top + self.height
     }
 
-    /// 第一个空行是段落分隔符。其后的每行都可能开始新段落，
-    /// 按该行之前的实际空行数计算基线，避免输入首字时重新分配段距。
-    pub(super) fn align_paragraphs(&mut self, margin: f32, line: f32, center: f32, indent: f32) {
+    pub(super) fn align_paragraphs(&mut self, gap: ParagraphGap, center: f32, indent: f32) {
         self.indent_x = indent;
-        for (i, row) in self.rows.iter_mut().enumerate().skip(1) {
-            row.center = plinth_typeset::paragraph_spacing(margin, line, i) + center;
-        }
-        // 段距很小时，分隔符和首个可输入行也应能单独命中。
-        if self.rows.len() > 1 {
-            self.rows[0].center = self.rows[0].center.min(self.rows[1].center * 0.5);
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            row.center = gap.row_center(i, center);
         }
     }
 
@@ -444,8 +439,16 @@ mod tests {
     fn paragraph_gap_clicks_and_arrows_use_the_visible_caret_centers() {
         let offsets = Arc::from([10_usize, 11, 12, 13]);
         let mut gaps = BlankGaps::new(offsets, Arc::from([]), 8.0);
-        gaps.push(0..4, None, 100.0, 108.0, 0.0, GapOwner::BeforeBlock(1))
-            .align_paragraphs(10.0, 36.0, 18.5, 40.0);
+        let gap = ParagraphGap::between(10.0, 0.0, 10.0, 36.0, 3);
+        gaps.push(
+            0..4,
+            None,
+            100.0,
+            gap.height(),
+            0.0,
+            GapOwner::BeforeBlock(1),
+        )
+        .align_paragraphs(gap, 18.5, 40.0);
         for source in 10..13 {
             let (x, y, h) = gaps.point(source, 20.0, 0.0).unwrap();
             assert_eq!(gaps.hit(x, y + h * 0.5), Some(source));
