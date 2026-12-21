@@ -1,13 +1,12 @@
-// Validate release version, MSI mapping, prerelease convention, and bilingual changelogs.
+// Validate release version, MSI mapping, stable-only policy, and bilingual changelogs.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { channelBase, channelOf, msiVersion } from "./config.mjs";
-import { isPrerelease, root, workspaceVersion } from "./version.mjs";
+import { requireStableVersion, root, workspaceVersion } from "./version.mjs";
 
-const PRERELEASE_PATTERN = /^\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$/;
 export const CHANGELOG = { en: "docs/changelog/en.md", zh: "docs/changelog/zh-CN.md" };
 
 export const CHANGELOG_CATEGORIES = {
@@ -73,19 +72,8 @@ export function validateChangelogSection(fileName, version, section) {
 }
 
 export function checkRelease({ directory = root, version, requireChangelog = true } = {}) {
-  const resolved = version ?? workspaceVersion(directory);
+  const resolved = requireStableVersion(version ?? workspaceVersion(directory));
   const msi = msiVersion(resolved);
-  const prerelease = isPrerelease(resolved);
-
-  if (prerelease) {
-    if (!PRERELEASE_PATTERN.test(resolved)) {
-      throw new Error(`prerelease version must match X.Y.Z-(alpha|beta|rc).N: ${resolved}`);
-    }
-    const suffix = Number(resolved.split(".").at(-1));
-    if (!Number.isInteger(suffix) || suffix < 1) {
-      throw new Error(`prerelease numeric suffix must be >= 1: ${resolved}`);
-    }
-  }
 
   if (requireChangelog) {
     for (const fileName of Object.values(CHANGELOG)) {

@@ -16,9 +16,7 @@ use ed25519_dalek::VerifyingKey;
 use plinth_update::{Item, PayloadError};
 
 use crate::plinth::{PackageError, UpdateState, WindowKey};
-use crate::update_feed::{
-    offer_update, public_key, remember_failure, resolve_available_channel, verify_appcast,
-};
+use crate::update_feed::{offer_update, public_key, remember_failure, verify_appcast};
 use crate::web::{Failure, curl, fetch, wget};
 #[cfg(unix)]
 use appimage as platform;
@@ -68,33 +66,10 @@ pub enum Delivery {
     Download,
 }
 
-/// 更新通道下的两个子通道 feed 列表（正式版 / 测试版）。
-struct ChannelFeeds {
-    stable: Vec<String>,
-    beta: Vec<String>,
-}
-
-impl ChannelFeeds {
-    fn is_empty(&self) -> bool {
-        self.stable.is_empty() && self.beta.is_empty()
-    }
-
-    fn has_both(&self) -> bool {
-        !self.stable.is_empty() && !self.beta.is_empty()
-    }
-
-    fn exact(&self, channel: plinth_config::UpdateChannel) -> &[String] {
-        match channel {
-            plinth_config::UpdateChannel::Stable => &self.stable,
-            plinth_config::UpdateChannel::Beta => &self.beta,
-        }
-    }
-}
-
 /// 启用后的更新器。
 struct Updater {
     /// 各通道 appcast 的完整下载地址。
-    feeds: ChannelFeeds,
+    feeds: Vec<String>,
     /// 核对签名用的公钥。
     key: VerifyingKey,
     /// 由应用自己更新的安装路径：AppImage 文件，或安装包安装的 `plinth.exe`；其他安装方式为
@@ -110,7 +85,7 @@ struct Updater {
 pub(super) struct Prepared {
     /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
     pub(super) path: PathBuf,
-    /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
+    /// Unix AppImage 退出前才原子替换的暂存文件路径。
     #[cfg_attr(windows, allow(dead_code))]
     pub(super) staged: Option<PathBuf>,
     /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
@@ -129,8 +104,7 @@ enum Activity {
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
-    /// 当前通道和它的代次。切回同一通道也不能接受之前的下载结果。
-    channel: Option<plinth_config::UpdateChannel>,
+    /// 各次检查独立编号，迟到的任务不能更新新的检查状态。
     epoch: u64,
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
     activity: Activity,
@@ -141,20 +115,7 @@ struct Work {
 }
 
 impl Work {
-    /// 通道改变时交还旧任务，调用者在锁外删除其中的暂存包。
-    fn switch_channel(&mut self, channel: plinth_config::UpdateChannel) -> Option<Self> {
-        if self.channel == Some(channel) {
-            return None;
-        }
-        let next = Self {
-            channel: Some(channel),
-            epoch: self.epoch.wrapping_add(1),
-            ..Self::default()
-        };
-        Some(std::mem::replace(self, next))
-    }
-
-    /// 核对代次、记录暂存包、发送事件必须与切换通道互斥。过期的包交给调用者清理。
+    /// 锁内核对代次并记录暂存包。过期的包交给调用者清理。
     fn finish_preparation(
         &mut self,
         epoch: u64,
@@ -184,6 +145,7 @@ impl Work {
                 false
             }
             Activity::Idle if self.ready.is_none() => {
+                self.epoch = self.epoch.wrapping_add(1);
                 self.activity = Activity::Checking(requester);
                 true
             }
@@ -194,30 +156,11 @@ impl Work {
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 static WORK: Mutex<Work> = Mutex::new(Work {
-    channel: None,
     epoch: 0,
     activity: Activity::Idle,
     item: None,
     ready: None,
 });
-
-/// 当前构建是否同时包含稳定版与测试版两个更新源。
-pub fn has_both_channels() -> bool {
-    UPDATER.get().is_some_and(|u| u.feeds.has_both())
-}
-
-/// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果或待装包。
-pub fn set_channel(channel: plinth_config::UpdateChannel) {
-    let discarded = work(|w| {
-        let previous = w.switch_channel(channel)?;
-        if let Some(updater) = UPDATER.get() {
-            (updater.hooks.found)(None);
-            report(UpdateState::Idle);
-        }
-        previous.ready
-    });
-    discard_prepared(discarded);
-}
 
 #[allow(clippy::disallowed_methods, reason = "只清理本机更新器暂存的安装包")]
 fn discard_prepared(prepared: Option<Prepared>) {
@@ -289,19 +232,7 @@ pub fn start(
 
 /// 找到新版本以后怎样取得它；没有启用更新检查时返回 `None`。
 pub fn delivery() -> Option<Delivery> {
-    let base = UPDATER.get()?.delivery;
-    Some(work(|w| effective_delivery(base, w.item.as_ref())))
-}
-
-fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
-    if let Some(item) = item
-        && matches!(base, Delivery::Pacman | Delivery::Scoop)
-        && plinth_config::UpdateChannel::for_version(&item.version)
-            == plinth_config::UpdateChannel::Beta
-    {
-        return Delivery::Download;
-    }
-    base
+    Some(UPDATER.get()?.delivery)
 }
 
 /// 是否由 Arch 的 pacman 安装：程序是 `/usr/bin/plinth`，pacman 的本地数据库里有 plinth 包。
@@ -335,29 +266,20 @@ pub fn check(requester: Option<WindowKey>) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
-    let Some((channel, epoch)) = work(|w| {
-        let channel = resolve_available_channel(
-            w.channel.unwrap_or_else(|| {
-                plinth_config::UpdateChannel::for_version(plinth_version::VERSION)
-            }),
-            !updater.feeds.stable.is_empty(),
-            !updater.feeds.beta.is_empty(),
-        )?;
+    let Some(epoch) = work(|w| {
         if !w.begin_check(requester) {
             return None;
         }
         report(UpdateState::Checking);
-        Some((channel, w.epoch))
+        Some(w.epoch)
     }) else {
         return;
     };
-    let feeds = updater.feeds.exact(channel).to_vec();
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key, channel).map(|item| {
-            offer_update(&item.version, plinth_version::VERSION, channel).then_some(item)
-        });
-        // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
+        let newer = race(&updater.feeds, &updater.key)
+            .map(|item| offer_update(&item.version, plinth_version::VERSION).then_some(item));
+        // 迟到的结果不能清空新任务或弹错。
         work(|w| {
             if w.epoch != epoch {
                 return;
@@ -442,34 +364,15 @@ fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
     f(&mut WORK.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// 由以空格分隔的 `名字=地址` 通道列表按发布通道分组，得出各通道 appcast 的完整地址。
-fn parse_feeds(channels: &str) -> ChannelFeeds {
-    let mut stable = Vec::new();
-    let mut beta = Vec::new();
-    for pair in channels.split_whitespace() {
-        let Some((name, base)) = pair.split_once('=') else {
-            continue;
-        };
-        let base = base.trim_end_matches('/');
-        if base.is_empty() {
-            continue;
-        }
-        let url = plinth_update::feed_url(base, FEED_FILE);
-        if plinth_update::is_beta_channel_name(name) {
-            beta.push(url);
-        } else {
-            stable.push(url);
-        }
-    }
-    ChannelFeeds { stable, beta }
+/// 从构建配置中只读取正式版源，忽略旧包配置中的 Beta 地址。
+fn parse_feeds(channels: &str) -> Vec<String> {
+    plinth_update::stable_mirrors(channels)
+        .map(|(_, base)| plinth_update::feed_url(base, FEED_FILE))
+        .collect()
 }
 
 /// 返回首个通过验签且适用于本机的更新包。
-fn race(
-    feeds: &[String],
-    key: &VerifyingKey,
-    channel: plinth_config::UpdateChannel,
-) -> Result<Item, Failure> {
+fn race(feeds: &[String], key: &VerifyingKey) -> Result<Item, Failure> {
     let (tx, rx) = mpsc::channel();
     for feed in feeds {
         let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
@@ -480,7 +383,7 @@ fn race(
                 let installer = platform::current_kind().map(|kind| kind.name());
                 #[cfg(not(windows))]
                 let installer = None;
-                verify_appcast(&bytes, &key, channel, platform::OS, arch, installer)
+                verify_appcast(&bytes, &key, platform::OS, arch, installer)
             });
             let _ = tx.send(body);
         });
@@ -636,7 +539,7 @@ fn watch(
         if !should_commit() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新通道已切换"));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新任务已失效"));
         }
         let done = std::fs::metadata(path).map_or(0, |m| m.len());
         if length > 0 && done > length {

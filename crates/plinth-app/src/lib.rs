@@ -94,7 +94,7 @@ pub fn run() {
         return;
     }
     if args.version {
-        println!("plinth {}", plinth_version::VERSION);
+        println!("plinth {}", plinth_version::diagnostic_version());
         return;
     }
 
@@ -253,7 +253,6 @@ fn open_initial_window(
         app.config.system_proxy,
         app.config.network_proxy.as_deref(),
     ));
-    app.sync_update_channel();
     app.store.config_path = config_path;
     #[cfg(not(target_arch = "wasm32"))]
     app.ensure_config_watcher();

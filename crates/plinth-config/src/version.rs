@@ -2,8 +2,6 @@
 
 use std::cmp::Ordering;
 
-use crate::UpdateChannel;
-
 /// 比较两个版本号字符串，返回 `a` 相对 `b` 的先后。
 ///
 /// 按 `SemVer` 的规则：先比较核心版本，正式版大于同一核心版本的预发布，忽略构建元数据；
@@ -59,18 +57,11 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests;
 
-/// 按目标更新通道比较两个版本号字符串，返回 `a` 相对 `b` 的先后。
-///
-/// 在 [`UpdateChannel::Stable`] 通道下，任何正式版都视为高于测试版（带 `-` 预发布后缀），
-/// 使测试版用户切回稳定版后可通过应用内更新退回到当前最新正式版；同属正式版或同属测试版时
-/// 仍按 [`compare_versions`] 比较，不会将稳定版降级为更早的稳定版。
-pub fn compare_versions_for_channel(a: &str, b: &str, channel: UpdateChannel) -> Ordering {
-    if channel == UpdateChannel::Stable {
-        match (UpdateChannel::for_version(a), UpdateChannel::for_version(b)) {
-            (UpdateChannel::Beta, UpdateChannel::Stable) => return Ordering::Less,
-            (UpdateChannel::Stable, UpdateChannel::Beta) => return Ordering::Greater,
-            _ => {}
-        }
+/// 正式版更新只向前升级，旧预发布版仍可迁回正式版。
+pub fn compare_stable_versions(a: &str, b: &str) -> Ordering {
+    match (a.contains('-'), b.contains('-')) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => compare_versions(a, b),
     }
-    compare_versions(a, b)
 }

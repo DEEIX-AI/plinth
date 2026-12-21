@@ -242,8 +242,6 @@ pub enum UserEvent {
     ConfirmUnusedImages(std::sync::Arc<workspace::unused_images::CleanupPlan>),
     /// 后台扫描完成，回到界面线程核对草稿版本。
     UnusedImagesScanned(Box<workspace::unused_images::ScanResult>),
-    /// 用户确认切换更新通道（如从测试版切回稳定版）。
-    ConfirmUpdateChannel(plinth_config::UpdateChannel),
     /// macOS 检测到需要手动覆盖安装的正式版退回目标。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ManualUpdatePrompt(String),

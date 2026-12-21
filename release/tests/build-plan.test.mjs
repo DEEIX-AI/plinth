@@ -49,7 +49,7 @@ test("the plan rejects unknown targets, staging options", () => {
 // Parse the real workflow steps, not comments or occurrences of a template in the file.
 // Ruby's standard library is available on the hosted Linux runner. No npm install is needed.
 function workflows(t, full = false) {
-  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website"];
+  const files = ["release", "release-prepare", "release-macos", "release-linux", "release-windows", "ci", "release-sync-website", "dev-build"];
   const result = spawnSync("ruby", ["--disable-gems", "-rjson", "-ryaml", "-e",
     'puts JSON.generate(ARGV.map { |file| YAML.safe_load(File.read(file)) })',
     ...files.map(file => join(root, ".github/workflows", file + ".yml"))], { encoding: "utf8" });
@@ -62,6 +62,52 @@ function workflows(t, full = false) {
   const jobs = JSON.parse(result.stdout);
   return Object.fromEntries(files.map((file, i) => [file.replace(/^release-/, ""), full ? jobs[i] : jobs[i].jobs]));
 }
+
+test("each dev merge gets a stable build identity without a release or a write", t => {
+  const flow = workflows(t, true)?.["dev-build"];
+  if (!flow) return;
+  assert.deepEqual(flow.on ?? flow.true, { push: { branches: ["dev"] } });
+  assert.deepEqual(flow.permissions, { contents: "read" });
+  assert.equal(flow.concurrency, undefined);
+  const [checkout, record] = flow.jobs.record.steps;
+  assert.equal(checkout.with.ref, "$" + "{{ github.sha }}");
+  assert.equal(checkout.with["fetch-depth"], 0);
+  assert.equal(checkout.with["persist-credentials"], false);
+
+  const cwd = mkdtempSync(join(tmpdir(), "plinth-dev-build-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const summary = join(cwd, ".git", "summary");
+  const env = { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GITHUB_STEP_SUMMARY: summary };
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const run = sha => spawnSync("bash", ["-c", record.run], { cwd, env: { ...env, GITHUB_SHA: sha }, encoding: "utf8" });
+  git("init", "-q", "-b", "dev");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  writeFileSync(join(cwd, "VERSION"), "0.1.0\n");
+  git("add", "VERSION");
+  git("commit", "-qm", "chore: initialize");
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-qc", "feature");
+  for (const subject of ["one", "two"]) git("commit", "--allow-empty", "-qm", subject);
+  git("switch", "-q", "dev");
+  git("merge", "--no-ff", "-qm", "merge feature", "feature");
+  const merged = git("rev-parse", "HEAD");
+  assert.notEqual(run(base).status, 0);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run(merged);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes("0.1.0 (2)"));
+    assert.ok(result.stdout.includes(merged));
+  }
+  git("commit", "--allow-empty", "-qm", "squashed change");
+  const next = git("rev-parse", "HEAD");
+  assert.equal(run(next).status, 0);
+  const log = readFileSync(summary, "utf8");
+  assert.equal(log.split(merged).length, 3);
+  assert.ok(log.includes("0.1.0 (3)") && log.includes(next));
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(git("tag"), "");
+});
 
 function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
   assert.equal(parent.publish.if, "needs.prepare.outputs.release-tag != ''");
@@ -241,7 +287,7 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
     }
   }
   const parent = flows.release.jobs;
-  assert.deepEqual(Object.keys(events(flows.release)).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(events(flows.release)), ["workflow_dispatch"]);
   for (const name of ["dispatch", "prepare"]) assert.match(parent[name].if, /github.repository == 'DEEIX-AI\/plinth'/);
   for (const [name, job] of Object.entries({ prepare: "resolve", macos: "build", linux: "build", windows: "build" })) {
     assert.deepEqual(Object.keys(events(flows[name])), ["workflow_call"]);

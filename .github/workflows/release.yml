@@ -3,10 +3,6 @@ name: Release
 # Coordinate shared inputs, native builds and publication in the source ref's
 # context. Tag code must never write caches in the default branch's scope.
 on:
-  push:
-    tags:
-      - "v*.*.*"
-      - "v*.*.*-*"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -51,7 +47,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]] || exit 1
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f "draft=${{ inputs.draft == true }}"
           echo "Release $RELEASE_TAG dispatched in its tag context (draft=${{ inputs.draft == true }})." >> "$GITHUB_STEP_SUMMARY"
 
@@ -249,13 +245,13 @@ jobs:
   website:
     name: Queue website sync on main
     needs: [prepare, publish, verify, promote]
-    # A skipped promotion is normal for Beta and for a release already on main.
+    # A release already on main needs no promotion.
     if: >-
       !cancelled() && !inputs.draft && needs.prepare.outputs.create-tag == 'true' &&
       needs.prepare.outputs.github-only == 'false' && needs.publish.result == 'success' &&
       needs.verify.result == 'success' &&
       (needs.promote.result == 'success' || (needs.promote.result == 'skipped' &&
-       (github.ref == 'refs/heads/main' || contains(needs.prepare.outputs.release-tag, '-'))))
+       github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     permissions:
       actions: write

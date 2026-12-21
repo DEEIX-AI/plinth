@@ -280,7 +280,10 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
     );
 
     let sub_row = Rect::new(text_x, y + 24.0, text_w, 18.0);
-    let version = t!("workspace-start-version", version = plinth_version::VERSION);
+    let version = t!(
+        "workspace-start-version",
+        version = plinth_version::display_version()
+    );
     let version = ellipsize(frame, &version, app.fonts.ui_small, text_w);
     ui_text_small(frame, app, text_x, sub_row, &version, p.text_dim, clip);
 }

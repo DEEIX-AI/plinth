@@ -12,7 +12,7 @@ import { allReleaseAssets, frozenAssets, frozenFile, releaseAssets, releasePlatf
 import { betaBranch, githubOnly, pinnedKeys, PUBLIC_REPOSITORY, releaseAssetUrl, requireUnified, signingGroup } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verificationKey, verifyFeed, verifyStagedUpdates } from "./sign-updates.mjs";
-import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
+import { compareSemver, isPrerelease, parseSemver, requireStableVersion, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
 // `Get-FileHash <file> -Algorithm SHA256`).
@@ -102,13 +102,13 @@ export function shouldMarkLatest(version, publishedReleases) {
 }
 
 export function shouldSyncBetaChannel(version, publishedReleases) {
-  if (githubOnly(version) || version === "0.1.0-beta.1" || signingGroup(version) !== "unified") return false;
+  if (isPrerelease(version) || signingGroup(version) !== "unified") return false;
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
     return other !== null && !githubOnly(other) && compareSemver(other, version) > 0;
   });
-  // Seed C's branch on its first eligible release, even when that is a stable.
+  // Clients that selected Beta before retirement still need the same signed stable bytes.
   return !hasNewerPublished;
 }
 
@@ -124,6 +124,7 @@ export function betaBranchHead({ gh, repository, version = workspaceVersion() })
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
   if (githubOnly(version)) throw new Error("GitHub-only releases cannot update Beta");
   requireUnified(version);
+  requireStableVersion(version);
   const branch = betaBranch(version);
   const key = verificationKey(keys.unified);
   // Recheck the exact bytes being uploaded, including the platform and every enclosure.
@@ -171,7 +172,9 @@ export function syncBetaChannel({ gh, repository, directory, version, betaBranch
 
 export function buildReleasePayload({ tag, version, body, sha }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Expected the source commit SHA");
-  return { tag_name: tag, name: tag, draft: true, prerelease: isPrerelease(version), body, target_commitish: sha };
+  requireStableVersion(version);
+  if (tag !== `v${version}`) throw new Error("Draft tag does not match VERSION");
+  return { tag_name: tag, name: tag, draft: true, prerelease: false, body, target_commitish: sha };
 }
 
 export const tagCommitPath = tag => `commits/${encodeURIComponent("refs/tags/" + tag)}`;
@@ -222,14 +225,14 @@ export function prepareDraft({ gh, repository, release, tag, version, body, sha 
 }
 
 export function publishDraft({ gh, repository, id, version, publishedReleases }) {
-  const prerelease = isPrerelease(version);
+  requireStableVersion(version);
   // A retry can reuse a draft whose channel was set by a different writer.
   const release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${id}`, "--input", "-"], JSON.stringify({
     draft: false,
-    prerelease,
+    prerelease: false,
     make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
   })));
-  if (release.tag_name !== `v${version}` || release.draft !== false || release.prerelease !== prerelease) {
+  if (release.tag_name !== `v${version}` || release.draft !== false || release.prerelease !== false) {
     throw new Error(`Unexpected release state after publishing v${version}. Inspect the public release before syncing update feeds.`);
   }
   if (shouldMarkLatest(version, publishedReleases)) {
@@ -391,7 +394,7 @@ async function main() {
         version,
         betaBranchSha,
       });
-      const summaryLine = `Beta update channel synced: ${branchUrl}`;
+      const summaryLine = `Stable feed for legacy Beta clients synced: ${branchUrl}`;
       console.log(summaryLine);
       if (process.env.GITHUB_STEP_SUMMARY) {
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLine}\n`);

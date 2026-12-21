@@ -20,7 +20,7 @@ const commit = "a".repeat(40);
 const refs = [{ ref: "refs/heads/update-channels", object: { sha: head } }];
 const noWrites = { run: () => assert.fail("unexpected gh call"), create: () => assert.fail("unexpected R2 write") };
 
-function fixture(t, version = "0.2.0-beta.1", signers = {}) {
+function fixture(t, version = "0.2.0", signers = {}) {
   const tag = `v${version}`;
   const directory = mkdtempSync(join(tmpdir(), "plinth-test-release-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -118,16 +118,15 @@ test("public source must match the tag before auditing, mirroring or repairing a
 });
 
 test("website sync pins its build, rejects archive tags and cannot roll back the stable fallback", async t => {
-  for (const version of ["0.1.0", "0.1.0-beta.8"]) {
+  for (const version of ["0.1.0", "0.1.1"]) {
     const { tag, request, urls, release } = fixture(t, version);
     const source = await websiteRelease(tag, { request });
     assert.equal(source.sourceSha, commit);
     assert.ok(release.body.includes(source.archive));
     await assert.rejects(websiteRelease(tag, { request, expectedSha: head }), /source commit/);
     const newer = (url, options) => url === `${api}/releases/latest`
-      ? Response.json({ tag_name: "v0.1.1", prerelease: false, draft: false }) : request(url, options);
-    if (release.prerelease) await assert.rejects(websiteRelease(tag, { request: newer }), /superseded/);
-    else await assert.rejects(websiteRelease(tag, { request: newer }), /latest stable/);
+      ? Response.json({ tag_name: "v0.1.2", prerelease: false, draft: false }) : request(url, options);
+    await assert.rejects(websiteRelease(tag, { request: newer }), /latest stable/);
     urls.set(`${api}/commits/refs%2Ftags%2F${tag}`, JSON.stringify({ sha: head }));
     await assert.rejects(websiteRelease(tag, { request, expectedSha: commit }), /source commit/);
   }
@@ -181,7 +180,7 @@ test("matching public digests cannot authorize an invalid update signature", asy
 });
 
 test("a prerelease accidentally promoted to latest blocks verification", async (t) => {
-  const { check, published, tag } = fixture(t);
+  const { check, published, tag } = fixture(t, "0.2.0-beta.1");
   published[1].tag_name = tag;
   for (const repair of [undefined, "beta", "r2"]) {
     await assert.rejects(check({ repair }), /Stable: unexpected/);
@@ -201,7 +200,7 @@ test("later release metadata cannot silently replace the verified asset set", as
 
 test("Beta repair only fast-forwards stale appcasts and refuses a newer release or head", async (t) => {
   const current = generateKeyPairSync("ed25519");
-  const version = "0.2.0-beta.1";
+  const version = "0.1.1";
   const { check, urls, published, tag } = fixture(t, version, { unified: current });
   const writes = [];
   const run = (args, input) => {
@@ -288,7 +287,9 @@ test("C clients keep the same signing key and next-check URL across consecutive 
         const payload = JSON.parse(bytes);
         assert.equal("v" + payload.version, release.tag);
         assert.equal(payload.key, first.keys.unified);
-        url = payload.channels.split(" ")[0].slice("stable=".length).replace("{feed}", file);
+        assert.equal(payload.channels, `stable=${STABLE_CHANNEL_BASE}/unified-{feed}`);
+        url = payload.channels.slice("stable=".length).replace("{feed}", file);
+        assert.deepEqual(release.urls.get(`${betaBase(payload.version)}/${file}`), feed);
       }
     }
   }
@@ -403,10 +404,9 @@ test("stable hotfixes can refresh downloads without reverting a newer browser ed
   assert.equal((await websiteRelease(tag, { request })).syncEditor, false);
 });
 
-test("a newer release prevents a delayed Beta website build from overwriting the editor", async t => {
-  const { request, tag, published } = fixture(t, "0.2.0-beta.1");
-  published.push({ tag_name: "v0.2.0-beta.2", draft: false, prerelease: true });
-  await assert.rejects(websiteRelease(tag, { request, expectedSha: commit }), /superseded/);
+test("prereleases cannot update the website even without a newer published release", async t => {
+  const { request, tag } = fixture(t, "0.2.0-beta.1");
+  await assert.rejects(websiteRelease(tag, { request, expectedSha: commit }), /Only stable/);
 });
 
 test("a signed feed from another platform must fail before the first Beta write", t => {
@@ -433,7 +433,7 @@ test("a GitHub redirect is a website fallback, never proof of R2 storage", async
 
 test("a published Beta accidentally selected as Latest cannot reach the website", async t => {
   const { request, tag, release } = fixture(t);
-  const bad = (url, options) => url === `${api}/releases/latest` ? Response.json(release) : request(url, options);
+  const bad = (url, options) => url === `${api}/releases/latest` ? Response.json({ ...release, prerelease: true }) : request(url, options);
   await assert.rejects(websiteRelease(tag, { request: bad }), /unexpected releases\/latest/);
 });
 
@@ -506,9 +506,9 @@ test("website retries only touch generated files and retain newer editor or stab
   assert.ok(first.includes('"windows-arm64-zip"'));
   assert.deepEqual(await stable.run(), files);
   assert.deepEqual(readFileSync(stable.metadata), first);
-  assert.equal((await beta.run()).length, 7);
+  await assert.rejects(beta.run(), /Only stable/);
   assert.equal(readFileSync(beta.metadata, "utf8"), beta.before);
-  assert.ok(readFileSync(join(beta.browser, "SOURCE.txt"), "utf8").includes(commit));
+  assert.ok(!existsSync(join(beta.browser, "SOURCE.txt")));
   stable.published.push({ tag_name: "v0.2.0-beta.1", draft: false, prerelease: true });
   writeFileSync(join(stable.browser, "plinth_web.js"), "new editor");
   assert.deepEqual(await stable.run(), ["src/lib/releases.ts", "content/changelog.en.md", "content/changelog.zh-CN.md"]);
@@ -527,8 +527,8 @@ test("website fallback and editor stay intact on incomplete or mismatched releas
   assert.ok(!existsSync(join(browser, "../../content/changelog.en.md")));
 });
 
-test("a stale Beta job cannot replace a newer site without a SOURCE.txt marker", async t => {
-  const { run, metadata, before, browser } = siteFixture(t, "0.2.0-beta.1");
+test("a stale stable job cannot replace a newer site without a SOURCE.txt marker", async t => {
+  const { run, metadata, before, browser } = siteFixture(t, "0.1.1");
   writeFileSync(metadata, before.replace("0.0.8", "0.2.0"));
   await assert.rejects(run(), /fallback downgrade/);
   assert.ok(!existsSync(join(browser, "SOURCE.txt")));

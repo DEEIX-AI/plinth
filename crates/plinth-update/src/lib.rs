@@ -13,8 +13,18 @@ pub fn feed_url(base: &str, file: &str) -> String {
     }
 }
 
+/// Read stable mirrors, excluding retired Beta entries even when there is no stable fallback.
+pub fn stable_mirrors(channels: &str) -> impl Iterator<Item = (&str, &str)> {
+    channels.split_whitespace().filter_map(|pair| {
+        let (name, base) = pair.split_once('=')?;
+        let base = base.trim_end_matches('/');
+        (!name.is_empty() && !is_beta_channel_name(name) && !base.is_empty())
+            .then_some((name, base))
+    })
+}
+
 /// A beta channel is named `beta`, `beta-*` or `beta_*`.
-pub fn is_beta_channel_name(name: &str) -> bool {
+fn is_beta_channel_name(name: &str) -> bool {
     name.get(..4)
         .is_some_and(|p| p.eq_ignore_ascii_case("beta"))
         && matches!(name.as_bytes().get(4), None | Some(b'-' | b'_'))

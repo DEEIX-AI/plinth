@@ -2,7 +2,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
+import { isPrerelease, parseSemver, requireStableVersion, workspaceVersion } from "./version.mjs";
 
 // A and B describe archived releases. Only C is available to new builds.
 export const pinnedKeys = Object.freeze({
@@ -49,7 +49,7 @@ export const PUBLIC_REPOSITORY = "DEEIX-AI/plinth";
 export const MIRROR_BASE = "https://dl.plinthwrite.com";
 const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 
-// Stable uses GitHub latest. Beta readers keep their signing group's branch.
+// Old clients may still poll their original Beta address. New packages only use Latest.
 export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
 export const betaBranch = version => signingGroup(version) === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
@@ -66,7 +66,7 @@ export const channelBase = (version) => isPrerelease(version) ? betaBase(version
 export function updateChannels(version) {
   const track = signingGroup(version);
   const stable = `stable=${stableBase(version)}${track === "unified" ? "/unified-{feed}" : ""}`;
-  if (track === "legacy" && !isPrerelease(version) && version !== "0.0.8") return stable;
+  if (!isPrerelease(version) && version !== "0.0.8") return stable;
   const beta = `beta=${betaBase(version)}`;
   return isPrerelease(version) ? `${beta} ${stable}` : `${stable} ${beta}`;
 }
@@ -86,9 +86,9 @@ function releaseConfig({ version, thumbprint }) {
 // Check what is actually embedded, independently of the environment used for signing.
 export function verifyBuild({ version, bytes, arch }) {
   requireUnified(version);
-  const channels = updateChannels(version);
+  const channels = updateChannels(requireStableVersion(version));
   if (!arch) {
-    const obsolete = [pinnedKeys.legacy, pinnedKeys.current, BETA_CHANNEL_BASE, "current-{feed}", "stable-legacy="];
+    const obsolete = [pinnedKeys.legacy, pinnedKeys.current, BETA_CHANNEL_BASE, betaBase(version), "current-{feed}", "stable-legacy="];
     if (!bytes.includes(channels) || !bytes.includes(pinnedKeys.unified) || obsolete.some(value => bytes.includes(value))) {
       throw new Error("Unexpected update configuration in packaged executable");
     }
@@ -96,18 +96,15 @@ export function verifyBuild({ version, bytes, arch }) {
   }
   if (!["arm64", "x86_64"].includes(arch)) throw new Error("Invalid macOS architecture");
   const file = `appcast-macos-${arch}.xml`;
-  const feeds = channels.split(" ").map(pair => {
-    const [name, base] = pair.split("=");
-    return { beta: name === "beta", url: base.includes("{feed}") ? base.replace("{feed}", file) : `${base}/${file}` };
-  });
+  const feed = channels.slice("stable=".length).replace("{feed}", file);
   const plist = JSON.parse(bytes);
   const expected = {
     CFBundleIdentifier: "io.github.loosand.plinth",
     CFBundleShortVersionString: version, CFBundleVersion: version,
     SUPublicEDKey: pinnedKeys.unified, SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
-    SUFeedURL: feeds[0].url,
-    PlinthUpdateFeeds: feeds.filter(feed => !feed.beta).map(feed => feed.url),
-    PlinthUpdateBetaFeeds: feeds.some(feed => feed.beta) ? feeds.filter(feed => feed.beta).map(feed => feed.url) : undefined,
+    SUFeedURL: feed,
+    PlinthUpdateFeeds: [feed],
+    PlinthUpdateBetaFeeds: undefined,
   };
   for (const [field, value] of Object.entries(expected)) {
     if (JSON.stringify(plist[field]) !== JSON.stringify(value)) throw new Error(`Unexpected ${field} in DMG`);

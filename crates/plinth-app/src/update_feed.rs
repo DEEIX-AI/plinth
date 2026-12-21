@@ -2,22 +2,7 @@
 
 use crate::web::Failure;
 use ed25519_dalek::VerifyingKey;
-use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
-
-/// Resolves the channel a build can actually check without silently falling back across channels.
-pub fn resolve_available_channel(
-    requested: UpdateChannel,
-    has_stable: bool,
-    has_beta: bool,
-) -> Option<UpdateChannel> {
-    match (has_stable, has_beta) {
-        (true, true) => Some(requested),
-        (true, false) => Some(UpdateChannel::Stable),
-        (false, true) => Some(UpdateChannel::Beta),
-        (false, false) => None,
-    }
-}
 
 /// Returns whether installing `candidate` over `current` lowers the `SemVer` core version.
 ///
@@ -29,14 +14,9 @@ pub fn is_core_downgrade(candidate: &str, current: &str) -> bool {
     plinth_config::compare_versions(candidate, current).is_lt()
 }
 
-/// Returns whether `candidate` should be offered when running `current` on `channel`.
-///
-/// On [`UpdateChannel::Stable`], any stable release ranks above a prerelease so beta users can
-/// return to the latest stable build. Within the same channel, versions strictly advance.
-pub fn offer_update(candidate: &str, current: &str, channel: UpdateChannel) -> bool {
-    (channel != UpdateChannel::Stable
-        || UpdateChannel::for_version(candidate) == UpdateChannel::Stable)
-        && plinth_config::compare_versions_for_channel(current, candidate, channel).is_lt()
+/// A legacy prerelease can return to a stable release, never the other way around.
+pub fn offer_update(candidate: &str, current: &str) -> bool {
+    !candidate.contains('-') && plinth_config::compare_stable_versions(current, candidate).is_lt()
 }
 
 /// A failed mirror must not hide a signature failure from another mirror.
@@ -50,7 +30,6 @@ pub fn remember_failure(reason: &mut Option<Failure>, failure: Failure) {
 pub fn verify_appcast(
     bytes: &[u8],
     key: &VerifyingKey,
-    channel: UpdateChannel,
     os: &str,
     arch: &str,
     installer: Option<&str>,
@@ -61,9 +40,7 @@ pub fn verify_appcast(
     let body = signed_part(bytes, key).ok_or(Failure::UpdateSignature)?;
     let xml = std::str::from_utf8(body).map_err(|_| Failure::Invalid)?;
     let item = newest_for_installer(xml, os, arch, installer).ok_or(Failure::Invalid)?;
-    if channel == UpdateChannel::Stable
-        && UpdateChannel::for_version(&item.version) != UpdateChannel::Stable
-    {
+    if item.version.contains('-') {
         return Err(Failure::Invalid);
     }
     Ok(item)
@@ -98,30 +75,6 @@ mod tests {
 
     use base64ct::{Base64, Encoding};
     use plinth_update::SPARKLE_NS;
-
-    #[test]
-    fn resolve_available_channel_avoids_silent_cross_channel_fallback_when_both_exist() {
-        assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, true, true),
-            Some(UpdateChannel::Stable)
-        );
-        assert_eq!(
-            resolve_available_channel(UpdateChannel::Beta, true, true),
-            Some(UpdateChannel::Beta)
-        );
-        assert_eq!(
-            resolve_available_channel(UpdateChannel::Beta, true, false),
-            Some(UpdateChannel::Stable)
-        );
-        assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, false, true),
-            Some(UpdateChannel::Beta)
-        );
-        assert_eq!(
-            resolve_available_channel(UpdateChannel::Stable, false, false),
-            None
-        );
-    }
 
     #[test]
     fn core_downgrade_distinguishes_same_core_promotion_from_lower_versions() {
@@ -194,43 +147,28 @@ mod tests {
     }
 
     #[test]
-    fn published_feeds_preserve_the_installed_signer_across_channels() {
-        use UpdateChannel::{Beta, Stable};
+    fn reject_signed_prereleases_and_untrusted_feeds() {
         let current = public_key("PNSBtPPEuRhGgfXBl75FPBbFoCgkQ5vDm1utBoujopI=").unwrap();
         let legacy = public_key(LEGACY_PUBLIC_KEY).unwrap();
         let maintenance = include_bytes!("../../../release/tests/appcasts/0.0.11.xml");
         let old_beta = include_bytes!("../../../release/tests/appcasts/0.1.0-beta.3.xml");
         let beta = include_bytes!("../../../release/tests/appcasts/0.1.0-beta.7.xml");
         let unified = public_key("3ZWAp++Np9Qj5apzpxY0nh2DL6SgGGo65rxg5t5tJeg=").unwrap();
-        let classify = |feed: &'static [u8], key, channel| {
-            verify_appcast(feed, key, channel, "macos", "arm64", None)
-        };
-        assert_eq!(
-            classify(maintenance, &legacy, Stable).unwrap().version,
-            "0.0.11"
-        );
-        assert_eq!(
-            classify(old_beta, &legacy, Beta).unwrap().version,
-            "0.1.0-beta.3"
-        );
-        assert_eq!(
-            classify(beta, &current, Beta).unwrap().version,
-            "0.1.0-beta.7"
-        );
+        let classify = |feed: &'static [u8], key| verify_appcast(feed, key, "macos", "arm64", None);
+        assert_eq!(classify(maintenance, &legacy).unwrap().version, "0.0.11");
+        assert_eq!(classify(old_beta, &legacy), Err(Failure::Invalid));
+        assert_eq!(classify(beta, &current), Err(Failure::Invalid));
         for (feed, other) in [
             (maintenance.as_slice(), &current),
             (old_beta.as_slice(), &current),
             (beta.as_slice(), &legacy),
         ] {
-            for channel in [Stable, Beta] {
-                for key in [other, &unified] {
-                    assert_eq!(classify(feed, key, channel), Err(Failure::UpdateSignature));
-                }
+            for key in [other, &unified] {
+                assert_eq!(classify(feed, key), Err(Failure::UpdateSignature));
             }
         }
-        assert_eq!(classify(beta, &current, Stable), Err(Failure::Invalid));
         assert_eq!(
-            verify_appcast(beta, &current, Beta, "macos", "x86_64", None),
+            verify_appcast(beta, &current, "macos", "x86_64", None),
             Err(Failure::Invalid)
         );
     }

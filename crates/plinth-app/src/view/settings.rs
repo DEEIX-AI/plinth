@@ -844,8 +844,14 @@ fn draw_row(
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &app.palette;
     let text = app.settings_copy_text(row.setting).unwrap_or_default();
-    let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let icon_w = crate::layout::LINK_ICON_W;
+    let text = if row.setting == Setting::Version {
+        let room = (row.control.w - icon_w - crate::layout::VALUE_PADDING).max(0.0);
+        truncate_end(frame, &text, app.fonts.ui, room)
+    } else {
+        Cow::Borrowed(text.as_str())
+    };
+    let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let area = crate::layout::value_area(row.control, text_w + icon_w);
     if widgets::hovered_rect(app, area, clip, None) {
         frame.rect_clipped(area, p.hover_fill(), RADIUS_ROW, clip);

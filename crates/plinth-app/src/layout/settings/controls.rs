@@ -153,6 +153,12 @@ pub(super) fn control_rect(
                 return popup_rect(row, value_w, label_w);
             }
         }
+        SettingControl::CopyValue if setting == Setting::Version => {
+            let version = about_value(setting).unwrap_or_default();
+            let text = measure(SettingsMeasure::UiText(&version));
+            let width = (text + LINK_ICON_W + VALUE_PADDING).ceil();
+            (width.max(SETTINGS_FIELD_W), SETTINGS_CONTROL_H)
+        }
         SettingControl::Font
         | SettingControl::Text
         | SettingControl::Link

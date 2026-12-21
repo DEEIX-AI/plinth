@@ -618,7 +618,8 @@ fn language_pack_is_a_reviewed_l0_resource_and_survives_zip() {
         assert!(pkg.can_activate() && pkg.grant.is_none() && pkg.warnings.is_empty());
         let (lang, coverage) = &pkg.localizations[0];
         assert_eq!(lang.locale, tag);
-        assert!(coverage.translated >= 832 && coverage.translated <= coverage.total);
+        // v0.2.2 ships 832 entries, including four retired update-channel labels.
+        assert!((832 - 4..=coverage.total).contains(&coverage.translated));
         assert_eq!(*total.get_or_insert(coverage.total), coverage.total);
         assert!(coverage.unknown.is_empty());
     }

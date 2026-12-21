@@ -29,8 +29,8 @@ pub use config::{
     LinkClickBehavior, LinkUpdatePolicy, MathAlign, Motion, MotionPreferences, OptionAsMeta,
     OutlineSide, PdfPageSize, RenderWhitespace, Saved, StartupBehavior, StatusBarDateFormat,
     StatusBarMode, SurfaceStyle, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection,
-    TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle, UiDensity, UpdateChannel,
-    WordCountUnit, config_json_schema, config_path, config_schema_entries,
+    TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle, UiDensity, WordCountUnit,
+    config_json_schema, config_path, config_schema_entries,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
@@ -42,7 +42,7 @@ pub use state::{
     state_path,
 };
 pub use sync::e2ee::sha256_hex;
-pub use version::{compare_versions, compare_versions_for_channel};
+pub use version::{compare_stable_versions, compare_versions};
 pub use workspace::{
     DEFAULT_GITIGNORE, WORKSPACE_DIR, WORKSPACE_SPEC_VERSION, WorkspaceLayout, WorkspaceLock,
 };

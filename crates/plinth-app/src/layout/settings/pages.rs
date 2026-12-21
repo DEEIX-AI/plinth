@@ -40,7 +40,6 @@ pub struct Modules {
     pub icon_packs: bool,
     pub extensions: bool,
     pub updates: bool,
-    pub update_channels: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -125,7 +124,6 @@ impl SettingsPage {
             for section in &mut sections {
                 section.items.retain(|setting| match setting {
                     Setting::CheckUpdates => modules.updates,
-                    Setting::UpdateChannel => modules.updates && modules.update_channels,
                     Setting::ExtensionsDirectory | Setting::ExtensionsReload => modules.extensions,
                     _ => true,
                 });
@@ -181,7 +179,6 @@ impl SettingsPage {
                         t!("settings-section-updates"),
                         vec![
                             Setting::CheckUpdates,
-                            Setting::UpdateChannel,
                             Setting::Updates,
                             Setting::NetworkProxy,
                         ],
@@ -865,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn update_channel_setting_is_hidden_in_single_channel_builds() {
+    fn automatic_update_checks_are_only_shown_when_supported() {
         let mut modules = Modules {
             terminal: false,
             theme_tools: false,
@@ -874,23 +871,9 @@ mod tests {
             icon_packs: false,
             extensions: false,
             updates: true,
-            update_channels: false,
         };
-        let hidden: Vec<Setting> = SettingsPage::General
-            .visible_sections(modules)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        assert!(!hidden.contains(&Setting::UpdateChannel));
-        assert!(!Setting::all(modules).contains(&Setting::UpdateChannel));
-
-        modules.update_channels = true;
-        let shown: Vec<Setting> = SettingsPage::General
-            .visible_sections(modules)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        assert!(shown.contains(&Setting::UpdateChannel));
-        assert!(Setting::all(modules).contains(&Setting::UpdateChannel));
+        assert!(Setting::all(modules).contains(&Setting::CheckUpdates));
+        modules.updates = false;
+        assert!(!Setting::all(modules).contains(&Setting::CheckUpdates));
     }
 }

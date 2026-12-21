@@ -95,7 +95,7 @@ pub(super) fn prepare(
         .map(|base| base.join("updates"))
         .ok_or(PackageError::Storage)?;
     plinth_config::files::ensure_private_dir(&root).map_err(|_| PackageError::Storage)?;
-    // 通道切换后，旧下载可能仍在收尾。各自清理自己的目录，避免误删本进程的新任务。
+    // 旧下载可能仍在收尾。各自清理自己的目录，避免误删本进程的新任务。
     let own_prefix = format!("run-{}-", std::process::id());
     if let Ok(entries) = std::fs::read_dir(&root) {
         for entry in entries.flatten() {

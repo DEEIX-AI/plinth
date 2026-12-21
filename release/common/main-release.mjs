@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { appendFileSync } from "node:fs";
-import { isPrerelease, workspaceVersion } from "./version.mjs";
+import { requireStableVersion, workspaceVersion } from "./version.mjs";
 
 // Source inputs describe the run's commit; they must never select another ref
 // whose code would execute with this run's cache and signing capabilities.
@@ -23,6 +23,7 @@ export function currentReleaseSource(env = process.env) {
 }
 
 export function mainReleaseTag({ ref, event, sha, version, expectedSha, expectedVersion, existingTag }) {
+  requireStableVersion(version);
   if (!expectedSha && !expectedVersion) return "";
   const allowedRef = ref === "refs/heads/main" || (typeof ref === "string" && ref.startsWith("refs/heads/release/"));
   if (!allowedRef || event !== "workflow_dispatch" || existingTag) {
@@ -56,7 +57,8 @@ function readPages(endpoint) {
 }
 
 export function requireReleaseCI({ repository, sha, version, draft = false, read = readPages }) {
-  if (draft || isPrerelease(version)) return;
+  requireStableVersion(version);
+  if (draft) return;
   if (!repository || !/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("missing repository or release SHA");
   const actions = `repos/${repository}/actions`;
   const runs = read(`${actions}/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${sha}&per_page=100`);

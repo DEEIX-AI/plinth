@@ -8,8 +8,12 @@ import { frozenFile, releaseAssets, releasePlatforms } from "../common/collect-a
 import { betaBranchHead, releaseNotes } from "../common/publish.mjs";
 import { checkSigner, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
 
-test("RC and future builds require only the independently backed-up signer", () => {
-  for (const version of ["0.1.0-rc.1", "0.1.0", "0.1.1", "0.2.0-beta.1"]) {
+test("new builds use only the stable address and the current production signer", () => {
+  for (const version of ["0.1.0-rc.1", "0.2.0-beta.1"]) {
+    assert.equal(signingGroup(version), "unified");
+    assert.throws(() => checkSigner(version, pinnedKeys.unified), /Only stable/);
+  }
+  for (const version of ["0.1.0", "0.1.1"]) {
     assert.equal(signingGroup(version), "unified");
     checkSigner(version, pinnedKeys.unified);
     for (const wrong of [undefined, pinnedKeys.legacy, pinnedKeys.current]) {
@@ -17,7 +21,7 @@ test("RC and future builds require only the independently backed-up signer", () 
     }
     const channels = updateChannels(version);
     assert.ok(channels.includes("/unified-{feed}"));
-    assert.ok(channels.includes("/update-channels-c/beta"));
+    assert.equal(channels, `stable=${STABLE_CHANNEL_BASE}/unified-{feed}`);
     assert.doesNotMatch(channels, /stable-legacy|current-|\/update-channels\//);
   }
   const digest = createHash("sha256").update(Buffer.from(pinnedKeys.unified, "base64")).digest("hex");

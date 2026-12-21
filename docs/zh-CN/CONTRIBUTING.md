@@ -138,6 +138,8 @@ Windows 测试使用 `cargo test --locked --workspace --no-fail-fast`。PowerShe
 
 ## 提交与评审
 
+每次合入 `dev`，[Development build](../../.github/workflows/dev-build.yml) 都会记录构建号和完整提交标识。构建号按 `git rev-list --first-parent --count HEAD` 计算。合并提交和压缩合并各增加一次，同一提交重跑时编号不变。开发版可在「设置 → 关于」查看编号，复制版本信息或运行 `plinth --version` 可获取完整提交标识。反馈问题时请附上这两项。日常 PR 无需修改 `VERSION`，维护者按需手动发布正式版。
+
 标题遵循 Conventional Commits，使用可打印 ASCII 和英文祈使句，例如 `fix(markdown): preserve blank lines when splitting a paragraph`。PR 以 `dev` 为目标，在 **Change** 一栏链接讨论过范围的 Issue。小修复和文档改动如已有相关 Issue，也请附上链接。
 
 按照 [PR 模板](../../.github/pull_request_template.md)写明原来的表现、期望结果和验证方式。界面变化附前后截图。涉及用户文件时，说明操作中断后各文件的位置、用户能看到什么，以及如何恢复。分别列出已验证、跳过和受阻的平台。

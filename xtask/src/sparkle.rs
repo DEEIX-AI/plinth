@@ -137,10 +137,8 @@ impl UpdateConfig {
                     .unwrap_or_default()
             })
         };
-        let channels = value("PLINTH_UPDATE_CHANNELS")
-            .split_whitespace()
-            .filter_map(|pair| pair.split_once('='))
-            .map(|(name, base)| (name.to_owned(), base.trim_end_matches('/').to_owned()))
+        let channels = plinth_update::stable_mirrors(&value("PLINTH_UPDATE_CHANNELS"))
+            .map(|(name, base)| (name.to_owned(), base.to_owned()))
             .collect();
         UpdateConfig {
             channels,
@@ -155,8 +153,8 @@ impl UpdateConfig {
 
     /// 返回写进 `Info.plist` 的更新配置项；更新未启用时返回空字符串。
     ///
-    /// 应用按时自行检查（`SUEnableAutomaticChecks` 为 false），检查时按当前选择的发布通道并发请求
-    /// 该通道下的 appcast 镜像。只安装与公钥签名匹配的更新，appcast 本身也必须签名
+    /// 应用按时自行检查（`SUEnableAutomaticChecks` 为 false），检查时并发请求
+    /// 正式版的 appcast 镜像。只安装与公钥签名匹配的更新，appcast 本身也必须签名
     /// （`SURequireSignedFeed`），解压前校验（`SUVerifyUpdateBeforeExtraction`），不提供自动下载并安装的选项
     /// （`SUAllowsAutomaticUpdates`）。
     ///
@@ -165,43 +163,16 @@ impl UpdateConfig {
         if !self.enabled() {
             return String::new();
         }
-        let format_feeds = |items: &[(&String, &String)]| -> String {
-            items
-                .iter()
-                .map(|(_, base)| {
-                    format!(
-                        "\t\t<string>{}</string>\n",
-                        xml_escape(&feed_url(base, arch))
-                    )
-                })
-                .collect()
-        };
-        let stable: Vec<_> = self
+        let feeds: String = self
             .channels
             .iter()
-            .filter(|(name, _)| !plinth_update::is_beta_channel_name(name))
-            .map(|(name, base)| (name, base))
+            .map(|(_, base)| {
+                format!(
+                    "\t\t<string>{}</string>\n",
+                    xml_escape(&feed_url(base, arch))
+                )
+            })
             .collect();
-        let beta: Vec<_> = self
-            .channels
-            .iter()
-            .filter(|(name, _)| plinth_update::is_beta_channel_name(name))
-            .map(|(name, base)| (name, base))
-            .collect();
-        let primary_feeds: Vec<_> = if stable.is_empty() {
-            self.channels.iter().map(|(n, b)| (n, b)).collect()
-        } else {
-            stable
-        };
-        let feeds = format_feeds(&primary_feeds);
-        let beta_entry = if beta.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "\t<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n{}\t</array>\n",
-                format_feeds(&beta)
-            )
-        };
         let first = feed_url(&self.channels[0].1, arch);
         format!(
             "\t<key>SUAllowsAutomaticUpdates</key>\n\t<false/>\n\
@@ -210,7 +181,7 @@ impl UpdateConfig {
              \t<key>SUPublicEDKey</key>\n\t<string>{}</string>\n\
              \t<key>SURequireSignedFeed</key>\n\t<true/>\n\
              \t<key>SUVerifyUpdateBeforeExtraction</key>\n\t<true/>\n\
-             \t<key>PlinthUpdateFeeds</key>\n\t<array>\n{feeds}\t</array>\n{beta_entry}",
+             \t<key>PlinthUpdateFeeds</key>\n\t<array>\n{feeds}\t</array>\n",
             xml_escape(&first),
             xml_escape(&self.public_key),
         )

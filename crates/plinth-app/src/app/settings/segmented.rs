@@ -195,10 +195,6 @@ impl App {
             Setting::TerminalTabPosition => {
                 usize::from(self.config.terminal_vertical_tabs == Some(true))
             }
-            Setting::UpdateChannel => match self.effective_update_channel() {
-                plinth_config::UpdateChannel::Stable => 0,
-                plinth_config::UpdateChannel::Beta => 1,
-            },
             Setting::SidebarDensity => match self.config.ui_sidebar_density.unwrap_or_default() {
                 plinth_config::UiDensity::Compact => 0,
                 plinth_config::UiDensity::Comfortable => 1,
@@ -398,11 +394,6 @@ impl App {
             }
             Setting::TerminalPosition => self.set_terminal_position(index == 1),
             Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
-            Setting::UpdateChannel => {
-                if let Some(&choice) = plinth_config::UpdateChannel::ALL.get(index) {
-                    self.set_update_channel(choice);
-                }
-            }
             Setting::SidebarDensity => {
                 let density = if index == 1 {
                     plinth_config::UiDensity::Comfortable

@@ -160,7 +160,6 @@ impl App {
             self.config.system_proxy,
             self.config.network_proxy.as_deref(),
         ));
-        self.sync_update_channel();
         if images {
             self.preview.markdown.forget_images();
         }
