@@ -171,12 +171,17 @@ impl App {
             message.push(' ');
             message.push_str(&reason);
         }
+        use std::io::ErrorKind;
         let can_save_as = offer_save_as
-            && error.kind() == std::io::ErrorKind::PermissionDenied
-            && self
-                .editor
-                .document(id)
-                .is_some_and(|doc| doc.unwritable_reason().is_none());
+            && self.editor.document(id).is_some_and(|doc| {
+                let remote_failure = doc.path.as_deref().is_some_and(plinth_backend::is_remote)
+                    && matches!(
+                        error.kind(),
+                        ErrorKind::Unsupported | ErrorKind::BrokenPipe | ErrorKind::NotConnected
+                    );
+                (error.kind() == ErrorKind::PermissionDenied || remote_failure)
+                    && doc.unwritable_reason().is_none()
+            });
         if can_save_as {
             self.notify_with(NoticeKind::Error, message, NoticeAction::SaveAs(id));
         } else {

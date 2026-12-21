@@ -453,6 +453,22 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
 }
 
 #[test]
+fn remote_commit_unsupported_or_lost_save_offers_save_as() {
+    use std::io::{Error, ErrorKind};
+    let dir = sample_folder("remote-save-failed");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let doc = app.editor.active_mut().unwrap();
+    let id = doc.id;
+    let target = plinth_backend::Target::new("remote-save-unsupported").unwrap();
+    doc.path = Some(plinth_backend::virtual_path(&target, b"/work/note.md"));
+    for kind in [ErrorKind::Unsupported, ErrorKind::BrokenPipe] {
+        app.save_failed(id, "note.md", &Error::from(kind));
+        assert_eq!(app.notice.action, Some(NoticeAction::SaveAs(id)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
     let dir = sample_folder("watch-readonly-save-as");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();

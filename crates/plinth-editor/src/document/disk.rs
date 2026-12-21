@@ -1469,6 +1469,18 @@ pub(super) fn write_atomic(
             path = path.display().to_string(),
             error = error.to_string()
         ))),
+        Err(SaveError::Unconfirmed(_)) => Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            t!("editor-remote-save-unconfirmed"),
+        )),
+        Err(SaveError::Io(error))
+            if plinth_backend::is_remote(path) && error.kind() == io::ErrorKind::Unsupported =>
+        {
+            Err(io::Error::new(
+                error.kind(),
+                t!("editor-remote-save-unsupported"),
+            ))
+        }
         Err(SaveError::Io(error)) => Err(error),
     }
 }
@@ -1543,6 +1555,12 @@ struct SaveDestination<'a> {
 }
 
 impl SaveDestination<'_> {
+    fn remote_version(self) -> Option<(Metadata, [u8; 32])> {
+        self.metadata
+            .zip(self.revision)
+            .map(|(meta, rev)| (meta, rev.sha256()))
+    }
+
     fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
         checked_metadata(plinth_backend::fs::symlink_metadata(path))
     }
@@ -1602,6 +1620,7 @@ fn write_large(
     let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
         create_new: destination.create_new,
+        remote_version: destination.remote_version(),
         bom: encoding == Encoding::Utf8Bom,
         before_publish: Some(&validate),
         ..SaveOptions::default()
@@ -1639,6 +1658,7 @@ fn write_rope(
     let validate = |path: &Path| destination.before_publish(path, recovery.as_ref());
     let options = SaveOptions {
         create_new: destination.create_new,
+        remote_version: destination.remote_version(),
         bom: encoding == Encoding::Utf8Bom,
         in_memory: true,
         before_publish: Some(&validate),

@@ -117,6 +117,8 @@ editor-encoding-unencodable = “{ $char }” can’t be saved in { $encoding };
 ## Reading and writing files.
 
 editor-file-no-path = The file has no path yet
+editor-remote-save-unconfirmed = The remote save is unconfirmed. Check the file on the server before retrying or save a copy.
+editor-remote-save-unsupported = The server cannot verify file versions. Reconnect to an updated server or save a copy.
 editor-original-changed = The file on disk was changed by another program after it was opened
 editor-disk-not-file = The path now points to a directory, a link, or another special file
 editor-disk-offline = Download the file from cloud storage and try again

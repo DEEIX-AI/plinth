@@ -102,6 +102,8 @@ editor-encoding-unencodable = 「{ $char }」无法以 { $encoding } 编码保�
 ## 读写文件。
 
 editor-file-no-path = 文件尚无路径
+editor-remote-save-unconfirmed = 远端保存结果尚未确认。请先核对远端文件再重试，或另存副本。
+editor-remote-save-unsupported = 远端服务不支持文件版本复核。请更新服务后重新连接，或另存副本。
 editor-original-changed = 磁盘上的文件在打开后已被其他程序修改
 editor-disk-not-file = 路径已变成目录、链接或其他特殊文件
 editor-disk-offline = 文件尚未从云端下载，请先下载再重试

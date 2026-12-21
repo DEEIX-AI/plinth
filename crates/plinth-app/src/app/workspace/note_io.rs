@@ -64,6 +64,9 @@ impl LoadedNote {
         validate_source(path)?;
         let snapshot = record_pre_write_snapshot(history_root, path, &self.text, self.revision)?;
         let options = SaveOptions {
+            remote_version: self
+                .source
+                .map(|metadata| (metadata, self.revision.sha256())),
             before_publish: Some(&|path| {
                 check_path(path)?;
                 snapshot.verify().map_err(history_error)?;

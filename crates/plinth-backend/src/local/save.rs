@@ -28,6 +28,9 @@ pub type BeforePublish<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
 pub struct SaveOptions<'a> {
     /// 仅创建新文件，最终发布时仍须拒绝所有已有目录项，包括链接。
     pub create_new: bool,
+    /// 远端覆盖所依据的元数据和原始字节 SHA-256。未指定时由服务端在上传前采集。
+    /// 本机仍使用发布前的回调复核版本，排他新建不接受已有版本。
+    pub remote_version: Option<(Metadata, [u8; 32])>,
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
     /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
@@ -59,6 +62,8 @@ pub enum SaveError {
         /// 首次写入错误。
         error: io::Error,
     },
+    /// 已尝试提交远端写入，但没有得到可确认结果的回执。不能据此认定原件未变。
+    Unconfirmed(io::Error),
     /// 输入输出错误。
     Io(io::Error),
 }
@@ -75,6 +80,10 @@ impl fmt::Display for SaveError {
             Self::Recovery { path, error } => {
                 write!(f, "{error}. Original saved at {}", path.display())
             }
+            Self::Unconfirmed(error) => write!(
+                f,
+                "Remote save unconfirmed. Recheck the file before retrying: {error}"
+            ),
             Self::Io(error) => error.fmt(f),
         }
     }
@@ -83,7 +92,9 @@ impl fmt::Display for SaveError {
 impl std::error::Error for SaveError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) | Self::Recovery { error, .. } => Some(error),
+            Self::Io(error) | Self::Unconfirmed(error) | Self::Recovery { error, .. } => {
+                Some(error)
+            }
             _ => None,
         }
     }

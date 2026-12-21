@@ -8,6 +8,12 @@ use sha2::{Digest, Sha256};
 pub struct FileRevision([u8; 32]);
 
 impl FileRevision {
+    /// 传给远端服务端复核的原始字节摘要。
+    #[must_use]
+    pub fn sha256(self) -> [u8; 32] {
+        self.0
+    }
+
     pub(crate) fn from_sha256(digest: [u8; 32]) -> Self {
         Self(digest)
     }
@@ -458,7 +464,9 @@ impl Document {
         };
         Ok(SaveDestination {
             extra_check: None,
-            create_new: false,
+            // 远端将“目标缺失”传到发布端。本机保留确认后重建父目录的流程，
+            // 临时文件仍经 rename_no_replace 排他发布。
+            create_new: metadata.is_none() && plinth_backend::is_remote(path),
             preserve: matches!(intent, SaveTarget::Overwrite(_)),
             metadata,
             revision,

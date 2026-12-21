@@ -81,3 +81,141 @@ fn a_command_that_outlives_its_limit_is_stopped() {
     assert_eq!(output_within(&mut sh("exec sleep 30"), brief), None);
     assert!(started.elapsed() < limit);
 }
+
+#[cfg(unix)]
+#[test]
+fn remote_commit_legacy_peer_never_receives_an_unconditional_overwrite() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = crate::test_scratch("plinth-save", "legacy");
+    let local = dir.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let (mut input, to_peer) = io::pipe().unwrap();
+    let (from_peer, mut output) = io::pipe().unwrap();
+    let other = local.clone();
+    let peer = thread::spawn(move || {
+        while let Some(frame) = wire::read_frame(&mut input).unwrap() {
+            let (kind, body) = match frame.kind {
+                kind::HELLO => (kind::OK, frame.payload),
+                kind::SAVE_BEGIN | kind::SAVE_DATA => continue,
+                kind::SAVE_END => {
+                    if frame.payload == [1] {
+                        std::fs::write(&other, b"mine").unwrap();
+                    }
+                    (
+                        kind::OK,
+                        wire::write_metadata(
+                            Writer::default().u8(kind::SAVED),
+                            &crate::fs::metadata(&other).unwrap(),
+                        )
+                        .finish(),
+                    )
+                }
+                _ => (
+                    kind::ERROR,
+                    wire::encode_error(&io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "unknown request",
+                    )),
+                ),
+            };
+            wire::write_frame(&mut output, kind, frame.id, &body).unwrap();
+        }
+    });
+    let target = Target::new("legacy-save").unwrap();
+    register(
+        target.clone(),
+        Connection::over(from_peer, to_peer).unwrap(),
+    );
+    let path = crate::virtual_path(&target, local.as_os_str().as_bytes());
+    let result = crate::fs::save(path, &Default::default(), |out| out.write_all(b"mine"));
+    disconnect(&target);
+    peer.join().unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), b"original");
+    assert!(matches!(result,Err(SaveError::Io(e)) if e.kind()==io::ErrorKind::Unsupported));
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_commit_lost_receipt_is_explicitly_unconfirmed_and_not_replayed() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = crate::test_scratch("plinth-save", "lost-receipt");
+    let local = dir.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let (requests, to_server) = io::pipe().unwrap();
+    let (mut responses, from_server) = io::pipe().unwrap();
+    let (replies, mut to_client) = io::pipe().unwrap();
+    let server = thread::spawn(move || serve(requests, from_server));
+    let forward = thread::spawn(move || {
+        while let Some(frame) = wire::read_frame(&mut responses).unwrap() {
+            if frame.kind == kind::OK
+                && frame.payload.first() == Some(&kind::SAVED)
+                && frame.payload.len() > 4
+            {
+                break; // 服务器已落盘，丢弃最终回执。
+            }
+            wire::write_frame(&mut to_client, frame.kind, frame.id, &frame.payload).unwrap();
+        }
+    });
+    let target = Target::new("lost-save-reply").unwrap();
+    register(
+        target.clone(),
+        Connection::over(replies, to_server).unwrap(),
+    );
+    let path = crate::virtual_path(&target, local.as_os_str().as_bytes());
+    let error =
+        crate::fs::save(&path, &Default::default(), |out| out.write_all(b"mine")).unwrap_err();
+    disconnect(&target);
+    forward.join().unwrap();
+    server.join().unwrap().unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), b"mine");
+    assert!(matches!(error, SaveError::Unconfirmed(_)), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_commit_uses_the_client_original_not_a_new_snapshot_at_upload() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::ffi::OsStrExt;
+    let dir = crate::test_scratch("plinth-save", "expected-version");
+    let local = dir.join("note.md");
+    std::fs::write(&local, b"original").unwrap();
+    let expected = crate::fs::symlink_metadata(&local).unwrap();
+    let stamp = local.metadata().unwrap().modified().unwrap();
+    let (requests, to_server) = io::pipe().unwrap();
+    let (replies, from_server) = io::pipe().unwrap();
+    let server = thread::spawn(move || serve(requests, from_server));
+    let target = Target::new("expected-version").unwrap();
+    register(
+        target.clone(),
+        Connection::over(replies, to_server).unwrap(),
+    );
+    let path = crate::virtual_path(&target, local.as_os_str().as_bytes());
+    std::fs::write(&local, b"external").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&local)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(crate::fs::symlink_metadata(&local).unwrap(), expected);
+    let options = crate::fs::SaveOptions {
+        remote_version: Some((expected, Sha256::digest(b"original").into())),
+        ..Default::default()
+    };
+    let result = crate::fs::save(&path, &options, |out| out.write_all(b"mine"));
+    assert!(matches!(result, Err(SaveError::Changed)));
+    assert_eq!(std::fs::read(&local).unwrap(), b"external");
+    // 在提交意图发出前断开，服务端必须丢弃已经收到的分段。
+    let options = crate::fs::SaveOptions {
+        before_publish: Some(&|_| {
+            connection(&target)?.link.close();
+            Ok(())
+        }),
+        ..Default::default()
+    };
+    let result = crate::fs::save(&path, &options, |out| out.write_all(b"not committed"));
+    assert!(matches!(result,Err(SaveError::Io(e)) if e.kind()==io::ErrorKind::BrokenPipe));
+    disconnect(&target);
+    server.join().unwrap().unwrap();
+    assert_eq!(std::fs::read(&local).unwrap(), b"external");
+}
