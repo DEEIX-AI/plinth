@@ -376,10 +376,7 @@ pub fn plan_rule_enter_rule(
     if marker == '-' && line > 0 && !line_text(rope, line - 1).trim().is_empty() {
         return None;
     }
-    if line + 1 < rope.len_lines() && line_text(rope, line + 1).trim().is_empty() {
-        return None;
-    }
-
+    // 后文已有的分隔行属于原文。本次回车产生独立的正文段，撤销时也只收回新增换行。
     let ending = line_ending.as_str().to_owned();
     let step = ending.chars().count();
     let after_raw = caret_char + step;

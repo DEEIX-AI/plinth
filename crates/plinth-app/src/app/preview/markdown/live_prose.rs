@@ -24,9 +24,16 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        // 闭围栏末尾已经是正文边界，块内及开围栏仍走围栏编辑规则。
+        let after_fence = !shift
+            && doc.selection.is_empty()
+            && leaf.as_ref().is_some_and(|l| !l.prose)
+            && self.live_fenced().is_some_and(|f| {
+                f.closed && doc.selection.head == plinth_richtext::line_end(rope, f.last)
+            });
         let Some(plan) = commands::plan_enter(
             rope,
-            leaf.as_ref(),
+            leaf.as_ref().filter(|_| !after_fence),
             doc.selection,
             operation,
             shift,
@@ -34,10 +41,19 @@ impl App {
         ) else {
             return false;
         };
+        self.apply_enter_plan(plan)
+    }
+
+    /// 正文回车和退出结构共享同一条提交路径，避免丢失空段或修改撤销前的选区。
+    pub(super) fn apply_enter_plan(&mut self, mut plan: commands::EnterPlan) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
         let previous_revision = doc.revision;
         let start = plan.replace.start;
         let opens_empty = plan.opens_empty_paragraph;
         let trailing = plan.trailing_len;
+        let paragraph_starts = std::mem::take(&mut plan.paragraph_starts);
         if plan.explicit_transaction {
             if !doc.fits_edit(plan.replace.start, plan.replace.end)
                 || plan
@@ -47,6 +63,9 @@ impl App {
             {
                 return true;
             }
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
             let transaction = plan.into_transaction(rope, doc.selection, doc.line_ending);
             self.commit_live_transaction(transaction, false);
             self.reset_blink();
@@ -58,11 +77,22 @@ impl App {
             }
             self.run_source_edit(plinth_editor::Command::Insert(plan.text));
         }
+        for pos in paragraph_starts {
+            self.record_paragraph(previous_revision, pos);
+        }
         if opens_empty {
             self.remember_empty_paragraph(previous_revision, start, trailing);
         }
         self.finish_live_edit();
         true
+    }
+
+    fn record_paragraph(&mut self, previous_revision: u64, pos: usize) {
+        if let Some(doc) = self.editor.active_mut()
+            && doc.revision != previous_revision
+        {
+            doc.remember_paragraph_start(pos);
+        }
     }
 
     /// 独立分隔线末尾按回车：先提交回车，再提交可独立撤销的空段分隔事务。
@@ -85,7 +115,11 @@ impl App {
         else {
             return false;
         };
-        self.apply_input_rule(rule)
+        let revision = doc.revision;
+        let pos = rule.transform.after.head;
+        let handled = self.apply_input_rule(rule);
+        self.record_paragraph(revision, pos);
+        handled
     }
 
     /// 快捷表头行 `| 列1 | 列2 |` 末尾按回车：先提交回车，再生成分隔行与首数据行。
@@ -187,7 +221,7 @@ impl App {
         {
             return true;
         }
-        if self.backspace_empty_paragraph() {
+        if self.backspace_empty_paragraph() || self.delete_paragraph_break(false) {
             return true;
         }
         if let Some(done) = self.live_fenced_backspace() {
@@ -305,9 +339,28 @@ impl App {
         true
     }
 
+    /// 移动光标或重做之后，仍能按原来的正文回车单位退格和向前删除。
+    fn delete_paragraph_break(&mut self, forward: bool) -> bool {
+        let Some(doc) = self.editor.active().filter(|doc| {
+            doc.selection.is_empty() && !doc.has_cursors() && !doc.paragraph_starts().is_empty()
+        }) else {
+            return false;
+        };
+        let Some(bridge) = self.live_source() else {
+            return false;
+        };
+        let Some(action) =
+            commands::plan_delete_paragraph_break(&bridge, doc.selection.head, forward)
+        else {
+            return false;
+        };
+        self.apply_backspace_action(action);
+        true
+    }
+
     /// 处理正文末尾的向前删除键。
     pub(super) fn live_delete(&mut self) -> bool {
-        if self.live_fenced_delete() {
+        if self.delete_paragraph_break(true) || self.live_fenced_delete() {
             return true;
         }
         if self.seamless_delete() || self.delete_adjacent_image(true) {

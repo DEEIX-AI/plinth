@@ -111,7 +111,7 @@ fn arrow_keys_on_blank_line_between_list_and_heading_move_adjacent_not_doc_edges
         "从空行按 ↑ 应落在上方列表附近，不应跳回文档顶部: after_up={after_up}, list_end={list_end}"
     );
 
-    // 回到空行再连续按 ↓，应顺次落入空行第二行与下方「有序列表」标题，而不是跳到文末。
+    // 重新打开后多余的分隔行折叠，连续按 ↓ 应依次到达标题和第一项。
     {
         let active = app.editor.active_mut().unwrap();
         let ch = active.text().rope().unwrap().byte_to_char(list_end);
@@ -124,16 +124,14 @@ fn arrow_keys_on_blank_line_between_list_and_heading_move_adjacent_not_doc_edges
     settle(&mut app);
     let step1 = app.live_caret_source().unwrap();
     assert!(
-        step1 >= list_end && step1 < heading_at + "#### 有序列表".len(),
-        "从空行第 1 行按 ↓ 不应跳到底部: step1={step1}"
+        (heading_at..=heading_at + "#### 有序列表".len()).contains(&step1),
+        "从折叠分隔行按 ↓ 应落在相邻标题: step1={step1}, heading_at={heading_at}"
     );
 
     assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
     settle(&mut app);
     let step2 = app.live_caret_source().unwrap();
-    assert!(
-        step2 > list_end && step2 <= heading_at + "#### 有序列表".len(),
-        "继续按 ↓ 应落在「有序列表」附近而非文末: step2={step2}, heading_at={heading_at}"
-    );
+    assert_eq!(step2, doc.find("1. 第一项").unwrap() + "1. ".len());
+    assert_eq!(doc_text(&app), doc);
     let _ = std::fs::remove_dir_all(&dir);
 }

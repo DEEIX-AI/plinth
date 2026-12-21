@@ -743,6 +743,7 @@ impl Document {
         let (line, col) = self.text.pos_to_line_col(self.selection.head);
         self.set_content(loaded);
         self.history.clear();
+        self.paragraphs = Default::default();
         self.selection = Selection::point(self.text.line_col_to_pos(line, col));
         self.goal_cell = None;
         self.after_change(0);

@@ -18,7 +18,8 @@ impl App {
         }
         let parsed = preview.session.parsed.as_ref()?;
         let checked = preview.checked;
-        let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked);
+        let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked)
+            .with_paragraph_starts(doc.paragraph_starts());
         if let Some(revision) = checked.filter(|&v| v != doc.revision)
             && let Some(steps) = doc.byte_changes_since(revision)
         {

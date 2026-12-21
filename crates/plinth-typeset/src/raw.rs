@@ -5,6 +5,8 @@ use super::*;
 /// 要显示原文的叶子块（可编辑的预览中光标所在的块）。
 #[derive(Clone)]
 pub struct Raw {
+    /// 解析尚未追上输入时，当前空行上方由本次编辑创建的连续空段数。
+    pub empty_paragraphs: usize,
     /// 所在顶层块现在的原文（从块的起点起，含解析之后的修改）。
     pub block: Arc<str>,
     /// 叶子块在 `block` 中的范围。
@@ -75,6 +77,7 @@ impl Raw {
             quote_depth: 0,
             in_callout: false,
             blank_quote_x: None,
+            empty_paragraphs: 0,
             preserve_line_breaks: false,
             parse_options: plinth_markdown::ParseOptions::default(),
             hide_syntax: false,

@@ -514,6 +514,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     let mut laid = None;
     renderer.draw(|frame| {
         let input = LayoutInput {
+            paragraph_starts: &[],
             style: &style,
             rope: Some(&rope),
             preedit: "",
@@ -576,6 +577,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
     });
     renderer.draw(|frame| {
         let input = LayoutInput {
+            paragraph_starts: &[],
             style: &style,
             rope: Some(&rope),
             preedit: "",

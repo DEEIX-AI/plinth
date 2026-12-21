@@ -250,6 +250,7 @@ pub struct Fenced {
 /// 统一处理字符偏移 ↔ UTF-8 字节偏移 ↔ 上一版解析范围的位移对齐，以及叶子块定位、
 /// 正文判定、隐藏块前缀长度与围栏边界查询。
 pub struct SourceBridge<'a> {
+    pub(crate) paragraph_starts: &'a [usize],
     pub(crate) rope: &'a Rope,
     pub(crate) parsed: &'a Markdown,
     revision: u64,
@@ -261,6 +262,7 @@ impl<'a> SourceBridge<'a> {
     /// 基于当前原文 `rope`、最新解析结果 `parsed` 及对应版本号构造坐标桥。
     pub fn new(rope: &'a Rope, parsed: &'a Markdown, revision: u64, checked: Option<u64>) -> Self {
         Self {
+            paragraph_starts: &[],
             rope,
             parsed,
             revision,
@@ -272,6 +274,12 @@ impl<'a> SourceBridge<'a> {
     /// 只读查询当前原文和由它直接解析得到的语法树。
     pub fn current(rope: &'a Rope, parsed: &'a Markdown) -> Self {
         Self::new(rope, parsed, 0, Some(0))
+    }
+
+    /// 按键导航和排版共用当前文档的可编辑段首。
+    pub fn with_paragraph_starts(mut self, starts: &'a [usize]) -> Self {
+        self.paragraph_starts = starts;
+        self
     }
 
     /// 编辑日志可用时，按各次替换实际发生的位置映射解析边界。

@@ -251,7 +251,9 @@ impl Laid {
             || input.properties.is_some()
             || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n
-            || !self.blanks.matches_layout(&parsed.blank_rows)
+            || !self
+                .blanks
+                .matches_layout(&parsed.blank_rows, input.paragraph_starts)
         {
             return None;
         }
@@ -259,8 +261,8 @@ impl Laid {
         if live.is_some_and(|l| l.blank) {
             return None;
         }
-        let checked = input.editable && input.checked;
-        if live_on_blank_gap(parsed, live, checked) {
+        if input.editable && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live))
+        {
             return None;
         }
 

@@ -76,7 +76,7 @@ impl App {
         }
     }
 
-    /// 记录刚插入的可编辑空段，供光标移出时自动收回。
+    /// 记录这次事务实际插入的范围，供紧接着的退格恢复原文。
     pub(super) fn remember_empty_paragraph(
         &mut self,
         previous_revision: u64,
@@ -225,7 +225,9 @@ impl App {
         else {
             return false;
         };
-        self.apply_edit_plan(plan, false);
+        if !self.apply_enter_plan(plan) {
+            return false;
+        }
         let doc = self.editor.active().map(|d| d.id);
         self.preview.markdown.session.live.finish_edit(doc, true);
         self.reset_blink();

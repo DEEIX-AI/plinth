@@ -297,8 +297,15 @@ impl App {
                 VirtualTailKeyAction::Consume => return true,
                 VirtualTailKeyAction::PassThrough => return false,
                 VirtualTailKeyAction::InsertNewline => {
-                    self.run(plinth_editor::Command::Insert("\n".to_owned()));
-                    return true;
+                    let plan = self.editor.active().and_then(|doc| {
+                        plinth_richtext::commands::plan_virtual_tail_enter(
+                            doc.text().rope()?,
+                            doc.selection,
+                            doc.line_ending == plinth_core::LineEnding::CrLf,
+                        )
+                    });
+                    self.clear_virtual_tail();
+                    return plan.is_some_and(|plan| self.apply_enter_plan(plan));
                 }
                 VirtualTailKeyAction::ClearAndFallback => self.clear_virtual_tail(),
             }
