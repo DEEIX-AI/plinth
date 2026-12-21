@@ -816,3 +816,105 @@ fn body_results_jump_to_visible_markdown_in_both_open_modes() {
         app.go_to(0, 0, 0);
     }
 }
+
+fn ranked_garden(root: &Path) -> App {
+    let mut app = app_with(root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_picker();
+    app
+}
+
+fn first_file<'a>(app: &'a mut App, text: &str) -> Option<&'a str> {
+    app.overlays.picker.input.set_text(text);
+    app.picker_refresh();
+    let p = &app.overlays.picker;
+    Some(p.index.file(p.quick_file(0)?)?.name)
+}
+
+#[test]
+fn ranked_garden_recovers_dual_matches_past_the_name_cutoff() {
+    let root = sample_folder("quick-deep-merge");
+    for n in 0..=plinth_editor::PICKER_MAX_RESULTS {
+        std::fs::write(root.join(format!("Icon-{n}.md")), "unrelated").unwrap();
+    }
+    let target = "It's hard to justify Tahoe icons.md";
+    std::fs::write(
+        root.join(target),
+        "# Tahoe 的图标令人难评\nMenu icons and toolbar icons.",
+    )
+    .unwrap();
+    let mut app = ranked_garden(&root);
+    app.overlays.picker.show_preview = true;
+    assert_eq!(first_file(&mut app, "icon"), Some(target));
+    assert_eq!(app.overlays.picker.selected, 0);
+    assert!(!app.picker_matched(0).is_empty());
+}
+
+#[test]
+fn ranked_garden_scores_density_and_multiword_proximity() {
+    let root = sample_folder("quick-density");
+    std::fs::write(root.join("Icon A.md"), "icon xxxxxx xxxxxx xxxxxx").unwrap();
+    std::fs::write(root.join("Icon B.md"), "icon icon icon icon icon").unwrap();
+    std::fs::write(
+        root.join("far.md"),
+        format!("alpha {} beta", "words ".repeat(150)),
+    )
+    .unwrap();
+    std::fs::write(root.join("near.md"), "A short passage with alpha and beta").unwrap();
+    let mut app = ranked_garden(&root);
+    assert_eq!(first_file(&mut app, "icon"), Some("Icon B.md"));
+    assert_eq!(first_file(&mut app, "alpha beta"), Some("near.md"));
+}
+
+#[test]
+fn ranked_garden_body_respects_literals_and_scope() {
+    use crate::app::PickerPart;
+    let root = sample_folder("quick-literal");
+    std::fs::create_dir_all(root.join("in")).unwrap();
+    for path in ["outside.md", "in/reading.md"] {
+        std::fs::write(
+            root.join(path),
+            "Meeting 12:30 and C# with @someone, a > b.",
+        )
+        .unwrap();
+    }
+    let mut app = ranked_garden(&root);
+    app.overlays.picker.scope_folder = Some("in".into());
+    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    for q in ["12:30", "C#", "@someone", "> b", ":30"] {
+        assert_eq!(first_file(&mut app, q), Some("reading.md"), "{q}");
+        assert_eq!(app.overlays.picker.quick_hits().len(), 1);
+    }
+}
+
+#[test]
+fn ranked_garden_prioritizes_explicit_paths_and_surfaces_exact_actions() {
+    use crate::app::workspace::picker::QuickHit;
+    use crate::keymap::Action;
+    let root = sample_folder("quick-intent");
+    std::fs::create_dir_all(root.join("品牌素材")).unwrap();
+    std::fs::write(root.join("品牌素材/icon.svg"), "<svg/>").unwrap();
+    for i in 0..32 {
+        std::fs::write(
+            root.join(format!("doc{i}.md")),
+            "品牌素材/icon.svg 自动保存 New Window",
+        )
+        .unwrap();
+    }
+    let mut app = ranked_garden(&root);
+    assert_eq!(first_file(&mut app, "品牌素材/icon.svg"), Some("icon.svg"));
+    for (text, expected) in [
+        ("自动保存", QuickHit::Setting(Setting::AutoSave)),
+        ("New Window", QuickHit::Command(Action::NewWindow)),
+    ] {
+        first_file(&mut app, text);
+        assert!(
+            app.overlays
+                .picker
+                .quick_hits()
+                .take(5)
+                .any(|h| h == expected),
+            "{text}"
+        );
+    }
+}

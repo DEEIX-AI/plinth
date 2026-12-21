@@ -3,10 +3,8 @@
 use super::articles::{self, ContentMatch};
 use super::rank::Candidate;
 use super::*;
-use crate::app::workspace::note_search::SearchNote;
 use plinth_editor::{MatchKind, MatchRank};
 use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::path::Path;
 
 impl SearchGroup {
@@ -40,7 +38,7 @@ impl Picker {
 
     pub(super) fn accepts_file(&self, i: usize) -> bool {
         self.index.file(i).is_some_and(|f| {
-            self.file_in_picker_scope(f.path)
+            Self::file_in_picker_scope(f.path, self.scope_folder.as_deref())
                 && self
                     .effective_type()
                     .is_none_or(|kind| kind == SearchGroup::file(f.name))
@@ -48,22 +46,41 @@ impl Picker {
     }
 }
 
-struct Item<'a> {
+pub(super) struct Item {
     hit: QuickHit,
     name: Option<MatchRank>,
     recent: usize,
-    note: Option<&'a SearchNote>,
     content: Option<ContentMatch>,
 }
 
-impl Item<'_> {
+impl Item {
     fn from_file(c: Candidate) -> Self {
         Self {
             hit: c.hit,
             name: Some(c.rank),
             recent: c.recency,
-            note: None,
             content: None,
+        }
+    }
+
+    pub(super) fn article(
+        file: usize,
+        name: Option<MatchRank>,
+        recent: usize,
+        content: ContentMatch,
+    ) -> Self {
+        Self {
+            hit: QuickHit::File(file),
+            name,
+            recent,
+            content: Some(content),
+        }
+    }
+
+    pub(super) fn keep_best(items: &mut Vec<Self>, limit: usize) {
+        if items.len() > limit {
+            items.select_nth_unstable_by_key(limit, Item::order);
+            items.truncate(limit);
         }
     }
 
@@ -73,23 +90,25 @@ impl Item<'_> {
 
     // A second independent match in the article can beat a short prefix.
     // A directory match alone never outranks a visible passage.
-    fn order(&self) -> (Reverse<u8>, u32, usize, usize, Option<usize>) {
+    fn order(&self) -> (Reverse<u16>, u32, usize, usize, Option<usize>) {
         use MatchKind::*;
         let name = self.name.map_or(0, |r| match r.kind {
-            Exact => 125,
-            Prefix => 80,
-            Contains => 69,
-            Pinyin => 65,
-            Words => 62,
-            Fuzzy => 48,
-            Typo => 43,
+            Exact => 2000,
+            Prefix => 800,
+            Contains => 745,
+            Pinyin => 710,
+            Words => 680,
+            Fuzzy => 450,
+            Typo => 400,
             Path => 10,
             Extension => 1,
         });
         let content = self.content.map_or(0, |m| m.score);
+        // Reward independent evidence without flattening all body matches to
+        // the same bonus. Exact filenames outrank even a combined H1 match.
         let score = name.max(content)
-            + if self.name_hit() && content > 0 {
-                18
+            + if self.name_hit() {
+                name.min(content) / 2
             } else {
                 0
             };
@@ -103,66 +122,23 @@ impl Item<'_> {
     }
 }
 
-fn merge_notes<'a>(p: &'a Picker, docs: &mut Vec<Item<'a>>, phrase: &str, words: &[&str]) {
-    let Some(index) = p.notebook_cache.index.as_deref() else {
-        return;
-    };
-    if p.search_field == SearchField::Name {
-        for item in docs {
-            item.note = item
-                .hit
-                .file()
-                .and_then(|i| index.note(&p.index.absolute(i)?));
-        }
-        return;
-    }
-    let names: HashMap<_, _> = docs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, d)| Some((p.index.absolute(d.hit.file()?)?, i)))
-        .collect();
-    let mut frequency = 0;
-    for note in &index.notes {
-        let content = articles::find(note, p.search_field, phrase, words);
-        frequency += usize::from(content.is_some_and(|hit| hit.frequency > 0));
-        if let Some(&i) = names.get(&note.path) {
-            docs[i].content = content;
-            docs[i].note = Some(note);
-        } else if content.is_some()
-            && let Some(i) = p.index.position_of(&note.path)
-            && p.accepts_file(i)
-        {
-            docs.push(Item {
-                hit: QuickHit::File(i),
-                name: None,
-                recent: usize::MAX,
-                note: Some(note),
-                content,
-            });
-        }
-    }
-    articles::rank_phrases(
-        docs.iter_mut()
-            .filter_map(|item| Some((item.note?.chars, item.content.as_mut()?))),
-        index.text_count,
-        index.total_chars,
-        frequency,
-    );
-}
-
 impl App {
     pub(super) fn grouped_search(
         &mut self,
         text: &str,
         search: &mut Search,
-        candidates: Vec<Candidate>,
+        candidates: &[Candidate],
+        mut docs: Vec<Item>,
     ) -> Vec<QuickRow> {
         use SearchGroup::*;
         let p = &self.overlays.picker;
-        let mut docs = Vec::new();
+        let merged: HashSet<_> = docs.iter().filter_map(|item| item.hit.file()).collect();
         let mut attachments = Vec::new();
         let mut others = Vec::new();
-        for candidate in candidates {
+        for &candidate in candidates {
+            if candidate.hit.file().is_some_and(|i| merged.contains(&i)) {
+                continue;
+            }
             let group = match candidate.hit {
                 QuickHit::File(i) => p.index.file(i).map(|file| SearchGroup::file(file.name)),
                 QuickHit::Open(id) => self
@@ -184,21 +160,15 @@ impl App {
             }
         }
         let lower = text.to_lowercase();
-        let words: Vec<_> = lower.split_whitespace().collect();
-        if p.effective_type() != Some(Attachments) {
-            merge_notes(p, &mut docs, &lower, &words);
-            if p.filter == PickerFilter::Recent {
-                let recent: HashSet<_> = self
-                    .history
-                    .files
-                    .iter()
-                    .filter_map(|path| p.index.position_of(path))
-                    .collect();
-                docs.retain(|d| d.hit.file().is_some_and(|i| recent.contains(&i)));
-            }
-        }
+        let words = relevance::terms(&lower);
+        let exact: Vec<_> = others
+            .iter()
+            .filter(|c| c.rank.kind == MatchKind::Exact)
+            .map(|c| c.hit)
+            .collect();
         let other = RankedHits::select(others);
-        let other: Vec<_> = other.primary.into_iter().chain(other.paths).collect();
+        let mut other: Vec<_> = other.primary.into_iter().chain(other.paths).collect();
+        other.sort_by_key(|hit| !exact.contains(hit));
         if docs
             .iter()
             .chain(&attachments)
@@ -214,13 +184,11 @@ impl App {
             || text
                 .rsplit_once('.')
                 .is_some_and(|(_, ext)| !ext.is_empty());
-        let assets_first = explicit
-            && attachments.iter().any(|item| {
-                item.hit
-                    .file()
-                    .and_then(|i| p.index.file(i))
-                    .is_some_and(|f| f.name.to_lowercase().ends_with(&lower))
-            });
+        // The file matcher already checks every supplied directory component
+        // and the extension. A partial suffix like "myicon.svg" is not exact.
+        let exact_file = |item: &Item| item.name.is_some_and(|r| r.kind == MatchKind::Exact);
+        let assets_first =
+            explicit && attachments.iter().any(exact_file) && !docs.iter().any(exact_file);
         let mixed = !docs.is_empty() && !attachments.is_empty();
         let mut sections = Vec::new();
         let mut rows = Vec::new();
@@ -233,7 +201,14 @@ impl App {
                 continue;
             }
             let count = items.len();
-            let limit = if mixed && !explicit {
+            let limit = if !exact.is_empty() && !explicit {
+                // Reserve a first-screen slot for a literal action or workspace.
+                if mixed {
+                    if group == Documents { 2 } else { 1 }
+                } else {
+                    3
+                }
+            } else if mixed && !explicit {
                 if group == Documents { 3 } else { 2 }
             } else if p.effective_type().is_some() {
                 plinth_editor::PICKER_MAX_RESULTS
@@ -253,10 +228,7 @@ impl App {
                     !dir.ends_with(".asset") || seen.insert(dir)
                 });
             } else {
-                if items.len() > limit {
-                    items.select_nth_unstable_by_key(limit, Item::order);
-                    items.truncate(limit);
-                }
+                Item::keep_best(&mut items, limit);
                 items.sort_by_key(Item::order);
             }
             let more = count > items.len().min(limit) && p.effective_type().is_none();
@@ -271,8 +243,11 @@ impl App {
                 } else {
                     QuickRow::plain(item.hit)
                 };
-                if let Some(note) = item.note
+                if group == Documents
                     && (item.name_hit() || item.content.is_some())
+                    && let Some(index) = p.notebook_cache.index.as_ref()
+                    && let Some(path) = item.hit.file().and_then(|i| p.index.absolute(i))
+                    && let Some(note) = index.note(&path)
                 {
                     let highlights = if p.search_field == SearchField::Name {
                         &[][..]

@@ -1,5 +1,5 @@
 //! Rank an article once, then extract text only for rows that survived selection.
-use super::{SearchField, dialog::BodySnippet};
+use super::dialog::BodySnippet;
 use crate::app::workspace::note_search::SearchNote;
 
 pub(super) struct Preview {
@@ -16,78 +16,9 @@ pub(crate) struct Detail {
 
 #[derive(Clone, Copy)]
 pub(super) struct ContentMatch {
-    pub score: u8,
-    pub frequency: u8,
+    pub score: u16,
     pub at: usize,
-    heading: bool,
-}
-
-pub(super) fn find(
-    note: &SearchNote,
-    field: SearchField,
-    phrase: &str,
-    words: &[&str],
-) -> Option<ContentMatch> {
-    if field == SearchField::Name {
-        return None;
-    }
-    // In body mode a word in the file name cannot satisfy part of a query.
-    let name = if field == SearchField::Body {
-        ""
-    } else {
-        &note.title_key
-    };
-    let (split, at) = body_match(&note.body, name, phrase, words)?;
-    let title = note.heading.to_lowercase();
-    let heading = title.contains(phrase);
-    let score = if title == phrase {
-        105
-    } else if heading {
-        92
-    } else if split {
-        38
-    } else {
-        50
-    };
-    let frequency = if split {
-        0
-    } else {
-        // Reuse the first occurrence and stop once additional matches have little effect.
-        1 + note.body[at + phrase.len()..]
-            .match_indices(phrase)
-            .take(15)
-            .count() as u8
-    };
-    Some(ContentMatch {
-        score,
-        frequency,
-        at,
-        heading,
-    })
-}
-
-/// Use the literal phrase as one term, including for unsegmented CJK queries.
-/// Bound BM25's contribution so a body match cannot overtake an exact name or H1.
-pub(super) fn rank_phrases<'a>(
-    matches: impl Iterator<Item = (usize, &'a mut ContentMatch)>,
-    documents: usize,
-    total_chars: usize,
-    frequency: usize,
-) {
-    if frequency == 0 || documents == 0 {
-        return;
-    }
-    let average = total_chars as f32 / documents as f32;
-    let idf = ((documents as f32 + 1.0) / (frequency as f32 + 0.5)).ln();
-    for (chars, hit) in matches {
-        if hit.heading || hit.frequency == 0 {
-            continue;
-        }
-        let tf = f32::from(hit.frequency);
-        let norm = 1.2 * (0.25 + 0.75 * chars as f32 / average);
-        let bm25 = idf * 2.2 * tf / (tf + norm);
-        hit.score += (16.0 * bm25 / (1.0 + bm25)).round() as u8;
-    }
+    pub heading: bool,
 }
 
 pub(super) fn preview(
@@ -150,7 +81,7 @@ pub(super) fn preview(
 /// Show the first readable paragraph for a title hit. For a body hit keep
 /// the surrounding passage, even when the list row used the translated H1.
 pub(super) fn detail(note: &SearchNote, at: Option<usize>, query: &str) -> Detail {
-    let words: Vec<_> = query.split_whitespace().collect();
+    let words = super::relevance::terms(query);
     let heading = note.heading.trim();
     let title = if heading.is_empty() {
         &note.title
@@ -225,23 +156,6 @@ fn marked(text: String, words: &[&str]) -> BodySnippet {
     marks.sort_unstable();
     marks.dedup();
     BodySnippet { text, marks }
-}
-fn body_match(body: &str, title: &str, phrase: &str, words: &[&str]) -> Option<(bool, usize)> {
-    if let Some(at) = body.find(phrase) {
-        return Some((false, at));
-    }
-    if words.len() < 2 {
-        return None;
-    }
-    let mut first = usize::MAX;
-    for word in words {
-        if let Some(at) = body.find(word) {
-            first = first.min(at);
-        } else if !title.contains(word) {
-            return None;
-        }
-    }
-    (first != usize::MAX).then_some((true, first))
 }
 
 /// 匹配位置是小写索引中的字节偏移，显示时尽量还原大小写。

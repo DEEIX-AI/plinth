@@ -497,6 +497,26 @@ impl FileIndex {
         self.receiver.is_none()
     }
 
+    /// Share immutable file data with a search worker without copying the live
+    /// watcher, its queue or the cancellation guard.
+    pub fn search_snapshot(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            extra: Arc::clone(&self.extra),
+            files: Arc::clone(&self.files),
+            excludes: self.excludes.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// A search result contains file indices valid only for this exact table and scope.
+    pub fn same_search_snapshot(&self, snapshot: &Self) -> bool {
+        Arc::ptr_eq(&self.files, &snapshot.files)
+            && self.root == snapshot.root
+            && self.extra == snapshot.extra
+            && self.excludes.patterns == snapshot.excludes.patterns
+    }
+
     /// 停止后台任务（换了工作区或关闭窗口时调用）。
     pub fn cancel(&self) {
         if let Some(cancel) = &self.cancel {

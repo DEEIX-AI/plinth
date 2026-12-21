@@ -271,6 +271,7 @@ impl App {
         picker.input = TextField::default();
         picker.hits.clear();
         picker.quick.clear();
+        picker.body_search = None;
         picker.default = None;
         picker.goto = None;
         picker.filter = PickerFilter::All;
@@ -566,6 +567,7 @@ impl App {
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !text.trim_start().starts_with(':')
+            && !p.literal_body()
             && text.contains('#')
     }
 
@@ -624,6 +626,7 @@ impl App {
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
+        self.overlays.picker.body_search = None;
         self.overlays.picker.sections.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
@@ -690,7 +693,7 @@ impl App {
         }
 
         let input_text = self.overlays.picker.input.text().to_owned();
-        let (query, goto) = split_goto(&input_text);
+        let (query, goto) = self.overlays.picker.search_query(&input_text);
         self.overlays.picker.goto = goto.map(str::to_owned);
 
         // 只写了 `:行` 时在当前文件内跳转，不列出结果。
@@ -801,6 +804,9 @@ impl App {
         let moved = picker.selected > 0;
         let scroll = picker.scroll;
         self.picker_refresh();
+        if moved && let Some(pending) = &mut self.overlays.picker.body_search {
+            pending.wanted = wanted;
+        }
         if moved
             && let Some(at) = wanted.and_then(|target| {
                 self.overlays
@@ -846,7 +852,7 @@ impl App {
             false,
             |_| false,
         ) {
-            self.overlays.picker.selected = next;
+            self.overlays.picker.select_quick_row(next);
         }
 
         self.picker_reveal();
@@ -975,7 +981,9 @@ impl App {
             return;
         }
         let input = self.overlays.picker.input.text().trim();
-        if self.overlays.picker.filter != PickerFilter::Recent {
+        if self.overlays.picker.filter != PickerFilter::Recent
+            && !self.overlays.picker.literal_body()
+        {
             let (path, goto) = split_goto(input);
             let direct = absolute_picker_path(input)
                 .filter(|p| self.may_be_file(p))
@@ -1131,6 +1139,30 @@ pub(in crate::app) enum PickerMode {
 }
 
 impl Picker {
+    pub(in crate::app) fn select_quick_row(&mut self, row: usize) {
+        self.selected = row;
+        let hit = self.quick_hit(row);
+        if let Some(pending) = &mut self.body_search {
+            pending.wanted = hit;
+        }
+    }
+
+    pub(crate) fn literal_body(&self) -> bool {
+        self.search_field == SearchField::Body
+    }
+
+    fn search_query<'a>(&self, input: &'a str) -> (&'a str, Option<&'a str>) {
+        if self.literal_body() {
+            (input, None)
+        } else {
+            split_goto(input)
+        }
+    }
+
+    pub(crate) fn body_search_pending(&self) -> bool {
+        self.body_search.is_some()
+    }
+
     pub(crate) fn is_search(&self) -> bool {
         matches!(self.mode, PickerMode::Search)
     }
@@ -1178,6 +1210,7 @@ pub struct Picker {
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
     quick: Vec<quick::QuickRow>,
+    body_search: Option<quick::PendingBody>,
     /// 本次搜索的最近项目快照。
     pub(crate) locations: Vec<Recent<PathBuf>>,
     /// 危险操作二次回车确认已解锁的行号。
@@ -1253,6 +1286,7 @@ impl Default for Picker {
             property: None,
             hits: Vec::new(),
             quick: Vec::new(),
+            body_search: None,
             locations: Vec::new(),
             armed_confirm: None,
             search_field: SearchField::All,

@@ -1,6 +1,8 @@
 //! Notebook-only search. Use the existing picker for keyboard, IME and scrolling,
 //! but never expose project files or command/symbol prefixes in this dialog.
 
+mod grams;
+
 use std::collections::{HashMap, VecDeque};
 use std::io::Read as _;
 use std::path::Path;
@@ -39,8 +41,7 @@ impl SearchNote {
 pub(crate) struct NoteIndex {
     pub(crate) notes: Vec<SearchNote>,
     by_path: HashMap<PathBuf, usize>,
-    pub(super) text_count: usize,
-    pub(super) total_chars: usize,
+    pub(super) grams: grams::Postings,
     pub(crate) limited: bool,
 }
 
@@ -149,8 +150,7 @@ pub(in crate::app) fn index_notes_in(folders: &[PathBuf], excludes: &[String]) -
                 let plain = plinth_preview::markdown::search_text(&text);
                 let chars = plain.text.chars().count();
                 let body = plain.text.to_lowercase();
-                out.total_chars += chars;
-                out.text_count += usize::from(chars > 0);
+                out.grams.insert(out.notes.len(), &body);
                 out.by_path.insert(entry.path.clone(), out.notes.len());
                 out.notes.push(SearchNote {
                     title_key: title.to_lowercase(),

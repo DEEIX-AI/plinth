@@ -244,7 +244,7 @@ impl App {
             && self.overlays.picker.type_menu.is_none()
             && self.overlays.picker.selected != row
         {
-            self.overlays.picker.selected = row;
+            self.overlays.picker.select_quick_row(row);
             self.overlays.picker.armed_confirm = None;
             self.overlays.picker.default = None;
             self.request_overlay_redraw();

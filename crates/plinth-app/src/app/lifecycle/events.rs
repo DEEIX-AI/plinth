@@ -620,6 +620,7 @@ impl App {
             done @ (UserEvent::Reread
             | UserEvent::TreeScanned
             | UserEvent::NotebookSearchScanned
+            | UserEvent::QuickBodySearched
             | UserEvent::NoteLinksScanned
             | UserEvent::BaseScanned
             | UserEvent::BaseCoverDecoded

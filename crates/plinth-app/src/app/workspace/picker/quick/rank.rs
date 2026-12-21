@@ -12,6 +12,7 @@ pub(super) enum Source {
     Command,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Candidate {
     pub hit: QuickHit,
     pub rank: MatchRank,

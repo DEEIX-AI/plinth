@@ -417,6 +417,14 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
             });
         let msg = match goto {
             Some(goto) if app.editor.active.is_some() => goto,
+            _ if app.overlays.picker.body_search_pending() => {
+                t!("workspace-search-searching").to_owned()
+            }
+            _ if app.overlays.picker.literal_body()
+                && app.overlays.picker.notebook_cache.response.is_some() =>
+            {
+                t!("workspace-search-dialog-indexing").to_owned()
+            }
             _ if !app.overlays.picker.input.text().trim().is_empty() => {
                 t!("workspace-picker-no-results").to_owned()
             }
@@ -625,6 +633,8 @@ fn draw_footer(
     {
         if picker.notebook_cache.response.is_some() {
             Some(t!("workspace-search-dialog-indexing"))
+        } else if picker.body_search_pending() {
+            Some(t!("workspace-search-searching"))
         } else if picker
             .notebook_cache
             .index

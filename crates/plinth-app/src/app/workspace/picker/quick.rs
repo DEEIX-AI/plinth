@@ -1,6 +1,9 @@
 //! 文件优先的快速搜索。每类结果独立处理打开、复制路径和行号跳转等操作。
 
 mod articles;
+mod body;
+mod relevance;
+pub(super) use body::PendingBody;
 mod grouped;
 mod rank;
 mod search;
@@ -114,7 +117,7 @@ impl Picker {
         let row = self.quick.get(row)?;
         let note = self.indexed_note(row)?;
         Some(row.detail.get_or_init(|| {
-            let query = split_goto(self.input.text()).0.to_lowercase();
+            let query = self.search_query(self.input.text()).0.to_lowercase();
             let at = row.preview.as_ref().and_then(|preview| preview.at);
             articles::detail(note, at, &query)
         }))
@@ -201,14 +204,22 @@ impl App {
     pub(super) fn refresh_quick_open(&mut self, text: &str) {
         let text = text.trim();
         let recent_only = self.overlays.picker.filter == PickerFilter::Recent;
-        let rows = if recent_only && self.overlays.picker.search_field != SearchField::Body {
+        let rows = if recent_only && (text.is_empty() || !self.overlays.picker.literal_body()) {
             self.quick_recent_files(text)
         } else if text.is_empty() {
             self.quick_defaults()
+        } else if self.product_search_shows_filters() && self.overlays.picker.goto.is_none() {
+            self.refresh_grouped(text);
+            return;
         } else {
             self.quick_search(text)
         };
+        self.install_quick_rows(rows, text);
+    }
+
+    fn install_quick_rows(&mut self, rows: Vec<QuickRow>, text: &str) {
         let picker = &mut self.overlays.picker;
+        let recent_only = picker.filter == PickerFilter::Recent;
         if recent_only {
             picker.recent = rows.len();
         }
@@ -312,9 +323,6 @@ impl App {
     fn quick_search(&mut self, text: &str) -> Vec<QuickRow> {
         let mut search = Search::new(text);
         let candidates = search.candidates(self);
-        if self.product_search_shows_filters() && self.overlays.picker.goto.is_none() {
-            return self.grouped_search(text, &mut search, candidates);
-        }
         let ranked = RankedHits::select(candidates);
         let mut rows: Vec<_> = ranked
             .primary

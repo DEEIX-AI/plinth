@@ -41,15 +41,27 @@ impl Search {
         ranked
     }
 
-    fn workspace_files(&self, app: &mut App, ranked: &mut Vec<Candidate>) {
+    pub(super) fn recent_indices(app: &App) -> Vec<usize> {
         let p = &app.overlays.picker;
-        let recent: Vec<_> = if app.config.remember_recent_files == Some(false) {
+        if p.filter == super::PickerFilter::Recent {
+            return app
+                .history
+                .files
+                .iter()
+                .filter_map(|path| p.index.position_of(path))
+                .collect();
+        }
+        if app.config.remember_recent_files == Some(false) {
             Vec::new()
         } else {
             app.recent_file_paths()
                 .filter_map(|path| p.index.position_of(path))
                 .collect()
-        };
+        }
+    }
+
+    fn workspace_files(&self, app: &mut App, ranked: &mut Vec<Candidate>) {
+        let recent = Self::recent_indices(app);
         let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
         let (mut hits, attachments) = p.index.ranked_partitions(

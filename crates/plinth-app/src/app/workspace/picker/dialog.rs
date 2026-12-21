@@ -248,8 +248,8 @@ pub(crate) struct BodySnippet {
 
 impl super::Picker {
     /// 工作区相对路径 `rel_path` 是否落入当前选定的子文件夹范围内。
-    pub(super) fn file_in_picker_scope(&self, rel_path: &str) -> bool {
-        let Some(scope) = self.scope_folder.as_deref() else {
+    pub(super) fn file_in_picker_scope(rel_path: &str, scope: Option<&str>) -> bool {
+        let Some(scope) = scope else {
             return true;
         };
         let norm_storage;
