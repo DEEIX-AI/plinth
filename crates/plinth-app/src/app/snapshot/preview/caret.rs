@@ -98,6 +98,210 @@ fn session_paragraph_enter_adds_one_row_and_reopen_folds_only_the_view() {
 }
 
 #[test]
+fn session_paragraph_exit_list_reserves_the_row_until_reopen() {
+    use plinth_editor::Command;
+    use winit::{event::Ime, keyboard::NamedKey};
+
+    for (list, marker) in [
+        ("- 1\n- 2\n- 3", "- "),
+        ("1. 1\n2. 2\n3. 3", "4. "),
+        ("- [x] 3", "- [ ] "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let list = list.replace('\n', eol);
+            let suffix = format!("{eol}{eol}正文");
+            let (mut app, dir) = live_doc("paragraph-list", &format!("{list}{suffix}"));
+            put_caret(&mut app, &list, true);
+            app.start_live_editing();
+            let initial_top = last_top(&app);
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let top = last_top(&app);
+            assert!(top > initial_top);
+            let empty_item = format!("{list}{eol}{marker}|{suffix}");
+            assert_eq!(with_caret(&app), empty_item);
+            named_key(&mut app, NamedKey::Enter);
+            paint_once(&mut app);
+            let first = last_top(&app);
+            settle(&mut app);
+            let exit = format!("{list}{eol}{eol}|{suffix}");
+            assert_eq!(with_caret(&app), exit);
+            assert!(
+                (last_top(&app) - top).abs() < 0.5 && (first - top).abs() < 0.5,
+                "{list:?} next block: {top} -> {first} -> {}",
+                last_top(&app)
+            );
+            let y = caret_screen_y(&app);
+            app.run(Command::Undo);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), empty_item);
+            app.run(Command::Redo);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), exit);
+            assert!((last_top(&app) - top).abs() < 0.5);
+            app.on_ime(Ime::Preedit("zi".into(), Some((2, 2))));
+            paint_once(&mut app);
+            assert!((last_top(&app) - top).abs() < 0.5);
+            app.on_ime(Ime::Preedit(String::new(), None));
+            app.on_ime(Ime::Commit("字".into()));
+            settle(&mut app);
+            assert_eq!(with_caret(&app), exit.replace('|', "字|"));
+            assert!((last_top(&app) - top).abs() < 0.5);
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), exit);
+            assert!((last_top(&app) - top).abs() < 0.5);
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let step = top - initial_top;
+            assert!((caret_screen_y(&app) - y - step).abs() < 0.5);
+            assert!((last_top(&app) - top - step).abs() < 0.5);
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), exit);
+            assert!((last_top(&app) - top).abs() < 0.5);
+            app.save_active();
+            settle(&mut app);
+            let path = dir.join("LIVE.md");
+            app.close_tab(app.editor.active.unwrap());
+            app.open_path(&path);
+            app.set_preview_mode(PreviewMode::Preview);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), exit.replace('|', ""));
+            assert!((last_top(&app) - initial_top).abs() < 0.5);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn session_paragraph_exit_at_eof_keeps_moving_on_each_prose_enter() {
+    use winit::keyboard::NamedKey;
+    for source in ["- 1\n- 2\n- 3", "> 引用", "- [x] 任务", "1. 编号"] {
+        let (mut app, dir) = live_doc("paragraph-list-tail", source);
+        put_caret(&mut app, source, true);
+        app.start_live_editing();
+        for _ in 0..2 {
+            named_key(&mut app, NamedKey::Enter);
+        }
+        settle(&mut app);
+        let start = caret_screen_y(&app);
+        named_key(&mut app, NamedKey::Enter);
+        settle(&mut app);
+        let step = caret_screen_y(&app) - start;
+        assert!(step > 1., "{source}: {:?}", with_caret(&app));
+        named_key(&mut app, NamedKey::Enter);
+        settle(&mut app);
+        assert!((caret_screen_y(&app) - start - 2. * step).abs() < 0.5);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn session_paragraph_exit_in_middle_of_list_keeps_structural_backspace() {
+    use winit::keyboard::NamedKey;
+    let (mut app, dir) = live_doc("exit-middle", "- 甲\n- 乙");
+    put_caret(&mut app, "甲", true);
+    app.start_live_editing();
+    for _ in 0..2 {
+        named_key(&mut app, NamedKey::Enter);
+    }
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 甲\n\n|\n\n- 乙");
+    named_key(&mut app, NamedKey::Backspace);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 甲|\n- 乙");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn session_paragraph_exit_block_stays_above_following_text() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    for (block, anchor, cmd, shift) in [
+        ("> 引用\n> ", "\n> ", false, false),
+        ("~~~sh\napt\n~~~", "apt", true, false),
+        ("| A | B |\n| --- | --- |\n| cell | x |", "cell", true, true),
+        ("***", "***", false, false),
+    ] {
+        let (mut app, dir) = live_doc("paragraph-exit", &format!("{block}\n\n正文"));
+        put_caret(&mut app, anchor, true);
+        app.start_live_editing();
+        let top = last_top(&app);
+        app.pointer.modifiers.set(ModifiersState::SHIFT, shift);
+        assert!(
+            app.markdown_key(&Key::Named(NamedKey::Enter), cmd),
+            "{block}"
+        );
+        app.pointer.modifiers = ModifiersState::empty();
+        settle(&mut app);
+        let new_top = last_top(&app);
+        let exit = with_caret(&app);
+        app.run(plinth_editor::Command::Insert("字".into()));
+        settle(&mut app);
+        assert!(
+            (last_top(&app) - new_top).abs() < 0.5,
+            "{exit:?}: {top} -> {new_top} -> {}",
+            last_top(&app)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn session_paragraph_exit_virtual_tail_reserves_both_rows() {
+    use winit::keyboard::NamedKey;
+    let (mut app, dir) = live_doc("paragraph-tail-enter", "正文");
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let x = laid.column_bounds().0 + 10.;
+    let y = app.preview.markdown.area.y + laid.height() - app.preview.markdown.scroll() + 20.;
+    app.on_mouse_move(x, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert!(app.virtual_tail_active());
+    let start = app.ime.cursor.unwrap().y;
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    let next = app.ime.cursor.unwrap().y;
+    assert!(
+        next > start + 1.,
+        "{start} -> {next}, {:?}",
+        with_caret(&app)
+    );
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    assert!((app.ime.cursor.unwrap().y - next - (next - start)).abs() < 0.5);
+    for expected in ["正文\n\n\n|", "正文\n\n|", "正文|"] {
+        named_key(&mut app, NamedKey::Backspace);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), expected);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn session_paragraph_exit_rule_can_undo_and_redo_the_empty_paragraph() {
+    use plinth_editor::Command;
+    use winit::keyboard::NamedKey;
+    let (mut app, dir) = live_doc("paragraph-rule", "前文\n\n***");
+    put_caret(&mut app, "***", true);
+    app.start_live_editing();
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "前文\n\n***\n\n|");
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "前文\n\n***\n|");
+    app.run(Command::Redo);
+    settle(&mut app);
+    let y = caret_screen_y(&app);
+    named_key(&mut app, NamedKey::Enter);
+    settle(&mut app);
+    assert!(caret_screen_y(&app) > y + 1.);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn session_paragraph_at_document_start_and_empty_file() {
     use winit::keyboard::NamedKey;
     for source in ["", "乙", "甲\n\n乙", "甲"] {

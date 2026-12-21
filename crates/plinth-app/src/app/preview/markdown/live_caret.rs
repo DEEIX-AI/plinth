@@ -225,7 +225,9 @@ impl App {
         else {
             return false;
         };
-        self.apply_edit_plan(plan, false);
+        if !self.apply_enter_plan(plan) {
+            return false;
+        }
         let doc = self.editor.active().map(|d| d.id);
         self.preview.markdown.session.live.finish_edit(doc, true);
         self.reset_blink();

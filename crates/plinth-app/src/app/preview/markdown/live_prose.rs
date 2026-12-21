@@ -41,11 +41,19 @@ impl App {
         ) else {
             return false;
         };
+        self.apply_enter_plan(plan)
+    }
+
+    /// 正文回车和退出结构共享同一条提交路径，避免丢失空段或修改撤销前的选区。
+    pub(super) fn apply_enter_plan(&mut self, mut plan: commands::EnterPlan) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
         let previous_revision = doc.revision;
         let start = plan.replace.start;
         let opens_empty = plan.opens_empty_paragraph;
         let trailing = plan.trailing_len;
-        let paragraph_start = plan.paragraph_start;
+        let paragraph_starts = std::mem::take(&mut plan.paragraph_starts);
         if plan.explicit_transaction {
             if !doc.fits_edit(plan.replace.start, plan.replace.end)
                 || plan
@@ -55,6 +63,9 @@ impl App {
             {
                 return true;
             }
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
             let transaction = plan.into_transaction(rope, doc.selection, doc.line_ending);
             self.commit_live_transaction(transaction, false);
             self.reset_blink();
@@ -66,17 +77,22 @@ impl App {
             }
             self.run_source_edit(plinth_editor::Command::Insert(plan.text));
         }
-        if let Some(pos) = paragraph_start
-            && let Some(doc) = self.editor.active_mut()
-            && doc.revision != previous_revision
-        {
-            doc.remember_paragraph_start(pos);
+        for pos in paragraph_starts {
+            self.record_paragraph(previous_revision, pos);
         }
         if opens_empty {
             self.remember_empty_paragraph(previous_revision, start, trailing);
         }
         self.finish_live_edit();
         true
+    }
+
+    fn record_paragraph(&mut self, previous_revision: u64, pos: usize) {
+        if let Some(doc) = self.editor.active_mut()
+            && doc.revision != previous_revision
+        {
+            doc.remember_paragraph_start(pos);
+        }
     }
 
     /// 独立分隔线末尾按回车：先提交回车，再提交可独立撤销的空段分隔事务。
@@ -99,7 +115,11 @@ impl App {
         else {
             return false;
         };
-        self.apply_input_rule(rule)
+        let revision = doc.revision;
+        let pos = rule.transform.after.head;
+        let handled = self.apply_input_rule(rule);
+        self.record_paragraph(revision, pos);
+        handled
     }
 
     /// 快捷表头行 `| 列1 | 列2 |` 末尾按回车：先提交回车，再生成分隔行与首数据行。
@@ -326,34 +346,15 @@ impl App {
         }) else {
             return false;
         };
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return false;
         };
-        let at = doc.selection.head;
-        let line = rope.char_to_line(at);
-        let end = if forward { line + 2 } else { line };
-        if end < 2
-            || end >= rope.len_lines()
-            || doc
-                .paragraph_starts()
-                .binary_search(&rope.line_to_byte(end))
-                .is_err()
-        {
+        let Some(action) =
+            commands::plan_delete_paragraph_break(&bridge, doc.selection.head, forward)
+        else {
             return false;
-        }
-        let a = plinth_richtext::line_end(rope, end - 2);
-        let b = rope.line_to_char(end);
-        if b != plinth_richtext::line_end(rope, end)
-            || at != (if forward { a } else { b })
-            || rope.line_to_char(end - 1) != plinth_richtext::line_end(rope, end - 1)
-        {
-            return false;
-        }
-        self.apply_backspace_action(BackspaceAction::Replace {
-            range: a..b,
-            insert: String::new(),
-            caret: Some(a),
-        });
+        };
+        self.apply_backspace_action(action);
         true
     }
 

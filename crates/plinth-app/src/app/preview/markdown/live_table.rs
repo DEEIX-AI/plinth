@@ -506,8 +506,6 @@ impl App {
         let Some(plan) = commands::plan_leave_table(rope, &leaf, crlf) else {
             return false;
         };
-        self.apply_edit_plan(plan, false);
-        self.finish_live_edit();
-        true
+        self.apply_enter_plan(plan)
     }
 }
