@@ -171,6 +171,29 @@ fn layout_at(doc: &str, at: usize) -> Laid {
 }
 
 #[test]
+fn empty_continuations_follow_the_parsed_break_without_moving_the_next_block() {
+    for (prefix, separate) in [
+        ("正文\n", false),
+        ("English\r\n", false),
+        ("正文  \n", true),
+        ("正文\\\n", true),
+        ("正文\\\\\n", false),
+    ] {
+        for suffix in ["", "\n", "\n\n下段"] {
+            let at = prefix.len();
+            let before = layout_at(&format!("{prefix}{suffix}"), at);
+            let after = layout_at(&format!("{prefix}字{suffix}"), at);
+            let (_, y, h) = before.caret_point(at).unwrap();
+            let (_, typed, typed_h) = after.caret_point(at).unwrap();
+            let (_, first, _) = before.caret_point(0).unwrap();
+            assert_eq!(y > first + 1.0, separate, "{prefix:?} | {suffix:?}");
+            assert!((y - typed).abs() < 0.5 && (h - typed_h).abs() < 0.5);
+            assert!((before.body_bottom() - after.body_bottom()).abs() < 0.5);
+        }
+    }
+}
+
+#[test]
 fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
     for nl in ["\n", "\r\n"] {
         for count in [2, 3, 4] {

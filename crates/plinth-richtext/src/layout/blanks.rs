@@ -13,7 +13,7 @@ use super::types::{Point, line_box};
 pub(super) enum GapOwner {
     BeforeBlock(usize),
     InBlock(usize),
-    AfterFence(usize),
+    ActiveRow(usize),
     BeforeTail,
     Trailing,
 }
@@ -182,8 +182,8 @@ impl BlankGaps {
         let mut in_counts: Vec<(usize, usize)> = Vec::new();
         for gap in &self.gaps {
             match gap.owner {
-                // 该行只在光标紧邻闭围栏时单独排版，输入后需要重新按块分配。
-                GapOwner::AfterFence(_) => return false,
+                // 该行只在光标所在的空行单独排版，输入后需要重新按块分配。
+                GapOwner::ActiveRow(_) => return false,
                 GapOwner::BeforeBlock(b) => {
                     if gap.offsets != blank.before(b) {
                         return false;
@@ -231,7 +231,7 @@ impl BlankGaps {
                 for gap in &mut self.gaps {
                     let after = match gap.owner {
                         GapOwner::BeforeBlock(b) | GapOwner::InBlock(b) => b > block,
-                        GapOwner::AfterFence(b) => b >= block,
+                        GapOwner::ActiveRow(b) => b >= block,
                         GapOwner::BeforeTail | GapOwner::Trailing => true,
                     };
                     if after {
@@ -295,18 +295,18 @@ impl BlankGaps {
         let (_, body_height) = line_box(0.0, base);
         // 空行光标与正文光标保持一致高度；在整段空行槽内居中并留出上下 1px 间隙，
         // 既不会因为单行槽高偏窄而变短，也不会侵入上下相邻段落。
-        let (caret_y, caret_h) =
-            if matches!(gap.owner, GapOwner::Trailing | GapOwner::AfterFence(_)) {
-                (gap.top, body_height)
-            } else {
-                let min_y = gap.top + 1.0;
-                let max_bottom = gap.bottom() - 1.0;
-                let available = (max_bottom - min_y).max(0.0);
-                let h = body_height.min(available).max(12.0);
-                let ideal = center - h / 2.0;
-                let y = ideal.clamp(min_y, (max_bottom - h).max(min_y));
-                (y, h)
-            };
+        let (caret_y, caret_h) = if matches!(gap.owner, GapOwner::Trailing | GapOwner::ActiveRow(_))
+        {
+            (gap.top, body_height)
+        } else {
+            let min_y = gap.top + 1.0;
+            let max_bottom = gap.bottom() - 1.0;
+            let available = (max_bottom - min_y).max(0.0);
+            let h = body_height.min(available).max(12.0);
+            let ideal = center - h / 2.0;
+            let y = ideal.clamp(min_y, (max_bottom - h).max(min_y));
+            (y, h)
+        };
         Some((x, pad + caret_y, caret_h))
     }
 

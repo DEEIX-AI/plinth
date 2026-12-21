@@ -3,6 +3,67 @@
 use super::*;
 
 #[test]
+fn a_single_line_break_keeps_the_live_caret_on_the_typed_row() {
+    use winit::{event::Ime, keyboard::NamedKey};
+
+    for (name, keep, prefix, suffix) in [
+        ("keep", true, "正文\n", ""),
+        ("join", false, "正文\n", ""),
+        ("keep-mid", true, "正文\r\n", "\r\n\r\n下段"),
+        ("join-mid", false, "正文\r\n", "\r\n\r\n下段"),
+        ("hard", false, "正文  \n", ""),
+    ] {
+        let source = format!("{prefix}{suffix}");
+        let (mut app, dir) = live_doc(&format!("single-break-{name}"), &source);
+        app.config.markdown_custom_font_size = Some(true);
+        app.config.markdown_font_size = Some(20.0);
+        app.config.markdown_line_height = Some(1.8);
+        app.config.markdown_first_line_indent = Some(2);
+        app.config.markdown_typewriter = Some(true);
+        if app.markdown_preserve_line_breaks() != keep {
+            app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+        }
+        put_caret(&mut app, prefix, true);
+        app.start_live_editing();
+        settle(&mut app);
+        let empty = app.ime.cursor.unwrap();
+        assert_eq!(with_caret(&app), format!("{prefix}|{suffix}"));
+        app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+        paint_once(&mut app);
+        let preedit = app.ime.cursor.unwrap();
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.on_ime(Ime::Commit("你".into()));
+        paint_once(&mut app);
+        let first = app.ime.cursor.unwrap();
+        settle(&mut app);
+        let typed = app.ime.cursor.unwrap();
+        assert_eq!(with_caret(&app), format!("{prefix}你|{suffix}"));
+        super::combination_matrix::assert_parsed_matches_full(&app);
+        put_caret(&mut app, "你", false);
+        let start = app.ime.cursor.unwrap();
+        named_key(&mut app, NamedKey::ArrowRight);
+        named_key(&mut app, NamedKey::Backspace);
+        paint_once(&mut app);
+        let removed = app.ime.cursor.unwrap();
+        settle(&mut app);
+        let deleted = app.ime.cursor.unwrap();
+        assert_eq!(doc_text(&app), source);
+        super::combination_matrix::assert_parsed_matches_full(&app);
+        for rect in [empty, preedit, first, start, removed, deleted] {
+            assert!(
+                (rect.y - typed.y).abs() < 1.0,
+                "{name}: {rect:?} -> {typed:?}"
+            );
+        }
+        assert!(
+            (empty.x - start.x).abs() < 1.0,
+            "{name}: {empty:?} vs {start:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn a_new_paragraph_before_existing_breaks_keeps_its_indent_and_baseline() {
     use winit::{event::Ime, keyboard::NamedKey};
 

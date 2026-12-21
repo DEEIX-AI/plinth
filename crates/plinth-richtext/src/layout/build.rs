@@ -17,6 +17,22 @@ use super::types::{
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
 use super::{Laid, LaidWidget, block_table_hash};
 
+/// 光标所在的空行在输入首字之后会如何排版。
+#[derive(Clone, Copy)]
+enum PendingLine {
+    Continuation,
+    Paragraph,
+}
+
+/// 正文行末尚无后文时，解析结果中还没有换行事件。只预测编辑光标的位置，
+/// 保留换行选项、行末两个空格和未转义的反斜杠都会让下一字另起一行。
+fn visible_break(before: &str, preserve: bool) -> bool {
+    let line = before.trim_end_matches(['\r', '\n']);
+    preserve
+        || line.ends_with("  ")
+        || line.bytes().rev().take_while(|&c| c == b'\\').count() % 2 == 1
+}
+
 /// 判断实时光标是否落在块间、段内或文末的可编辑空行槽位中。
 pub(super) fn live_on_blank_gap(
     parsed: &plinth_markdown::Markdown,
@@ -165,32 +181,52 @@ impl Laid {
         );
         let after = blank.after();
         let mapped = live_on_blank_gap(parsed, live, checked);
-        // 围栏后的第一行取决于围栏是否闭合。未闭合时仍在代码框内，
-        // 已闭合时直接开始正文。两种情况都不能再把它当作段落分隔符。
-        let mut fence_row = None;
-        let mut after_fence = None;
+        // 输入中的首行若已归入前一段、代码框或独立正文行，不再当作段落分隔符。
+        let mut consumed = None;
+        let mut pending = None;
         let raw = raw.and_then(|(i, mut raw)| {
-            let Some(plinth_markdown::Block::Code { fence: Some(_), .. }) = parsed.blocks.get(i)
-            else {
+            let block = parsed.blocks.get(i)?;
+            let continuation = checked
+                && live.is_some_and(|leaf| leaf.blank)
+                && matches!(block, plinth_markdown::Block::Paragraph(_));
+            if !continuation
+                && !matches!(block, plinth_markdown::Block::Code { fence: Some(_), .. })
+            {
                 return (!mapped).then_some((i, raw));
-            };
+            }
             let range = ranges.get(i)?;
             let at = range.start + raw.caret;
             let single_final_break = checked
                 && after.len() == 2
                 && at >= blank.offsets()[after.start]
                 && matches!(raw.kind, plinth_typeset::RawKind::Prose);
-            if !mapped && !single_final_break {
+            if !mapped && !single_final_break && !continuation {
                 return Some((i, raw));
             }
-            let gap = [blank.before(i + 1), after.clone()].into_iter().find(|r| {
+            let Some(gap) = [blank.before(i + 1), after.clone()].into_iter().find(|r| {
                 r.len() > 1 && (blank.offsets()[r.start]..blank.offsets()[r.end - 1]).contains(&at)
-            })?;
+            }) else {
+                return (!mapped).then_some((i, raw));
+            };
+            let first = at < blank.offsets()[gap.start + 1];
+            if continuation {
+                if !first {
+                    return (!mapped).then_some((i, raw));
+                }
+                let start = blank.offsets()[gap.start].checked_sub(range.start)?;
+                let before = raw.block.get(..start)?;
+                consumed = Some(gap.start);
+                // 合并软换行时沿用上一行末尾的文字坐标，无需额外的空行。
+                if visible_break(before, raw.preserve_line_breaks) {
+                    pending = Some((i, gap.start, PendingLine::Continuation));
+                }
+                return None;
+            }
             let closed = crate::mapping::fenced_lines(rope?, range.clone())?.closed;
-            if at < blank.offsets()[gap.start + 1] {
-                fence_row = Some(gap.start);
+            if first {
+                consumed = Some(gap.start);
                 if closed {
-                    after_fence = Some((i, gap.start));
+                    pending = Some((i, gap.start, PendingLine::Paragraph));
                     return None;
                 }
                 // 输入首字后解析器仍保留后续换行，提前截短会让行号和代码框高度跳动。
@@ -204,7 +240,7 @@ impl Laid {
             Some((i, raw))
         });
         let remaining = |mut offsets: std::ops::Range<usize>| {
-            if offsets.len() > 1 && fence_row == Some(offsets.start) {
+            if offsets.len() > 1 && consumed == Some(offsets.start) {
                 offsets.start += 1;
             }
             offsets
@@ -388,19 +424,23 @@ impl Laid {
                 &mut widgets,
             );
             below = Some(margin_bottom);
-            if let Some((owner, start)) = after_fence
+            if let Some((owner, start, kind)) = pending
                 && owner == i
             {
-                y += margin_bottom;
+                let (margin, x, advance) = match kind {
+                    PendingLine::Continuation => (0.0, 0.0, (key.base * key.line_height).round()),
+                    PendingLine::Paragraph => (margin_bottom, indent, blank_row),
+                };
+                y += margin;
                 blanks.push(
                     start..start + 2,
                     rope,
                     y + offset,
                     height,
-                    indent,
-                    GapOwner::AfterFence(i),
+                    x,
+                    GapOwner::ActiveRow(i),
                 );
-                y += blank_row;
+                y += advance;
             }
             blocks.push((hash, laid));
         }
