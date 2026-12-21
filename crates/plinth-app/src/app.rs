@@ -14,6 +14,7 @@ pub(crate) mod file_icons;
 pub(crate) mod hits;
 pub(crate) mod import;
 mod input;
+pub(crate) mod inspector;
 mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 mod plugins;
@@ -21,6 +22,7 @@ mod plugins;
 pub(crate) use plugins::catalog::CatalogView;
 pub(crate) mod preview;
 mod release_notes;
+pub(crate) mod review;
 pub(crate) mod scroll;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -50,8 +52,6 @@ pub(crate) use editor::navigation::HistoryStep;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
-#[cfg(not(target_arch = "wasm32"))]
-pub use export::ExportEvent;
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
@@ -65,8 +65,6 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
 pub use lifecycle::ShellEvent;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
-#[cfg(not(target_arch = "wasm32"))]
-use lifecycle::appearance::forced_theme;
 pub(crate) use lifecycle::appearance::to_typeset_text_direction;
 use lifecycle::appearance::unusable_font;
 #[cfg(test)]
@@ -76,20 +74,10 @@ pub(crate) use lifecycle::backup::{
 };
 pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
-#[cfg(not(target_arch = "wasm32"))]
-pub use lifecycle::recovery::RecoveryEvent;
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
-#[cfg(not(target_arch = "wasm32"))]
-use lifecycle::window::frame_interval;
-#[cfg(not(target_arch = "wasm32"))]
-pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
-#[cfg(not(target_arch = "wasm32"))]
-pub use settings::events::SettingsEvent;
 pub(crate) use settings::shortcuts::KeyEdit;
-#[cfg(not(target_arch = "wasm32"))]
-pub use settings::themes::{ThemeEvent, ThemeInstallSource};
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
@@ -98,8 +86,6 @@ pub use terminal::TerminalEvent;
 #[allow(unused_imports, reason = "re-exports items to app submodules")]
 pub use workspace::WorkspaceEvent;
 pub use workspace::file_drop::DropZone;
-#[cfg(not(target_arch = "wasm32"))]
-pub use workspace::files::DesktopPick;
 pub use workspace::files::{Pick, PickEvent, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
@@ -120,6 +106,19 @@ pub(crate) use workspace::tree::TreeSlot;
 pub use workspace::tree::{NameInput, TreeMotion};
 pub use workspace::tree_drag::TreeDrag;
 pub use workspace::tree_label::{LabelCause, LabelView, TreeLabels};
+#[cfg(not(target_arch = "wasm32"))]
+pub use {
+    export::ExportEvent,
+    lifecycle::recovery::RecoveryEvent,
+    plugins::PluginEvent,
+    settings::events::SettingsEvent,
+    settings::themes::{ThemeEvent, ThemeInstallSource},
+    workspace::files::DesktopPick,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    lifecycle::appearance::forced_theme, lifecycle::window::frame_interval, winit::dpi::LogicalSize,
+};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -131,8 +130,6 @@ use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -279,6 +276,18 @@ pub enum BackgroundJob {
     ImageReady,
     /// Background diff tab recomputation finished.
     Rediffed,
+    /// Background inline review calculation finished.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    ReviewReady,
+    /// Background history inspector load finished.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not called on wasm32")
+    )]
+    InspectorReady,
     /// Background outline symbol extraction finished.
     Outline,
     /// File watcher reported external modifications in the workspace.
@@ -748,6 +757,8 @@ impl App {
     fn finished(&mut self, done: BackgroundJob) {
         match done {
             BackgroundJob::Reread => self.poll_rereads(),
+            BackgroundJob::ReviewReady => self.poll_review(),
+            BackgroundJob::InspectorReady => self.poll_inspector(),
             BackgroundJob::TreeScanned => self.poll_tree_scans(),
             #[cfg(target_os = "macos")]
             BackgroundJob::CloudRows => self.poll_cloud_rows(),

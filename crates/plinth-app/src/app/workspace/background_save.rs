@@ -14,10 +14,19 @@ use plinth_editor::{SaveConfirmation, SaveJob, Saved};
 use super::files::SaveReport;
 use super::*;
 
-struct Done {
+enum Done {
+    Write(WriteDone),
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
+    Checkpoint(DocumentId, std::io::Result<()>),
+}
+
+struct WriteDone {
     id: DocumentId,
     report: SaveReport,
-    saved: Saved,
+    saved: Box<Saved>,
 }
 
 /// 在后台保存的文档。
@@ -64,10 +73,26 @@ impl App {
     ) {
         self.disk.saves.running.insert(id);
         let sender = self.disk.saves.results.0.clone();
+        let record_checkpoint = self.take_save_checkpoint_budget(id, report.quiet);
+        let history = self
+            .editor
+            .document(id)
+            .filter(|doc| doc.is_large())
+            .and_then(|doc| self.history_target(doc.path.as_deref()?));
         let save = move || {
+            let checkpoint = history.zip(job.large_review_hashes());
             let saved = job.run();
             drop(lock);
-            let _ = sender.send(Done { id, report, saved });
+            if saved.published()
+                && let Some((target, (prior, expected))) = checkpoint
+            {
+                target.record_whole_with_checkpoint(Some(&prior), &expected, record_checkpoint);
+            }
+            let _ = sender.send(Done::Write(WriteDone {
+                id,
+                report,
+                saved: Box::new(saved),
+            }));
         };
         self.spawn_then(BackgroundJob::Saved, save);
     }
@@ -100,24 +125,69 @@ impl App {
         }
     }
 
-    fn saved_in_background(&mut self, Done { id, report, saved }: Done) {
-        self.disk.saves.running.remove(&id);
-        let Some(doc) = self.editor.document_mut(id) else {
-            return;
-        };
-        let name = doc.name().into_owned();
-        let path = doc.path.clone();
-        let ok = match doc.finish_save(saved) {
-            Ok(()) => {
-                self.document_saved(id, &name, report);
-                self.request_redraw();
-                true
+    // Reuse the save queue so rapid edits, closing a tab and quitting cannot
+    // overtake a checkpoint. The workspace writer lock is not held while waiting.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
+    pub(super) fn checkpoint_in_background(
+        &mut self,
+        id: DocumentId,
+        checkpoint: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    ) {
+        self.disk.saves.running.insert(id);
+        let sender = self.disk.saves.results.0.clone();
+        let proxy = self.link.proxy.clone();
+        plinth_editor::background::spawn(move || {
+            let _ = sender.send(Done::Checkpoint(id, checkpoint()));
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(UserEvent::Background(BackgroundJob::Saved));
             }
-            Err(e) => {
-                self.save_failed(id, &name, &e);
-                false
+        });
+    }
+
+    fn saved_in_background(&mut self, done: Done) {
+        let (id, ok) = match done {
+            Done::Write(WriteDone { id, report, saved }) => {
+                self.disk.saves.running.remove(&id);
+                let Some(doc) = self.editor.document_mut(id) else {
+                    return;
+                };
+                let name = doc.name().into_owned();
+                let ok = match doc.finish_save(*saved) {
+                    Ok(()) => {
+                        self.document_saved(id, &name, report);
+                        self.request_redraw();
+                        true
+                    }
+                    Err(e) => {
+                        self.save_failed(id, &name, &e);
+                        false
+                    }
+                };
+                (id, ok)
+            }
+            Done::Checkpoint(id, result) => {
+                self.history_saved(id);
+                self.disk.saves.running.remove(&id);
+                if let Err(error) = result {
+                    self.notify(
+                        NoticeKind::Warning,
+                        plinth_i18n::t!("workspace-review-error", error = error.to_string()),
+                    );
+                }
+                // A watcher scan can finish before the projection is committed.
+                if self.link.proxy.is_some()
+                    && self.editor.document(id).is_some()
+                    && let Some(root) = self.editor.root()
+                {
+                    self.queue_review(root.to_owned(), Some(&plinth_editor::Changes::default()));
+                }
+                (id, true)
             }
         };
+        let path = self.editor.document(id).and_then(|d| d.path.clone());
         // 后台保存期间没有同步磁盘：现在补一次，期间其他程序确实修改过就报冲突。
         if let Some(path) = path {
             self.sync_documents(Some(std::slice::from_ref(&path)));
@@ -190,48 +260,107 @@ impl App {
     }
 }
 
-#[test]
-fn io_policy_queued_format_change_is_written_before_close() {
-    use crate::app::snapshot::blank_app;
-    use plinth_editor::Encoding;
-    use std::fs;
-    let dir = tempfile::tempdir().unwrap();
-    let note = dir.path().join("large.txt");
-    let original = b"line of text\n".repeat(1_350_000);
-    fs::write(&note, &original).unwrap();
-    let mut app = blank_app(false);
-    app.open_path(&note);
-    let id = app.editor.active().unwrap().id;
-    assert!(app.editor.active().unwrap().is_large());
-    // 测试的事件循环会立即收取结果，手动延迟同一份回执到连续请求排队后。
-    let job = app
-        .editor
-        .active_mut()
-        .unwrap()
-        .begin_save()
-        .unwrap()
-        .unwrap();
-    app.disk.saves.running.insert(id);
-    for encoding in [Encoding::Utf8Bom, Encoding::Utf8, Encoding::Utf8Bom] {
-        assert!(app.editor.active_mut().unwrap().set_save_encoding(encoding));
-        app.save_by_id(id);
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn io_policy_queued_format_change_is_written_before_close() {
+        use crate::app::snapshot::blank_app;
+        use plinth_editor::Encoding;
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("large.txt");
+        let original = b"line of text\n".repeat(1_350_000);
+        fs::write(&note, &original).unwrap();
+        let mut app = blank_app(false);
+        app.open_path(&note);
+        let id = app.editor.active().unwrap().id;
+        assert!(app.editor.active().unwrap().is_large());
+        // 测试的事件循环会立即收取结果，手动延迟同一份回执到连续请求排队后。
+        let job = app
+            .editor
+            .active_mut()
+            .unwrap()
+            .begin_save()
+            .unwrap()
+            .unwrap();
+        app.disk.saves.running.insert(id);
+        for encoding in [Encoding::Utf8Bom, Encoding::Utf8, Encoding::Utf8Bom] {
+            assert!(app.editor.active_mut().unwrap().set_save_encoding(encoding));
+            app.save_by_id(id);
+        }
+        assert!(app.disk.saves.again.contains_key(&id));
+        app.saved_in_background(Done::Write(WriteDone {
+            id,
+            report: SaveReport {
+                quiet: false,
+                edited: false,
+            },
+            saved: Box::new(job.run()),
+        }));
+        app.wait_for_saves();
+        let bytes = fs::read(&note).unwrap();
+        assert!(bytes.starts_with(b"\xef\xbb\xbf"));
+        assert!(bytes[3..] == original);
+        assert!(!app.editor.active().unwrap().is_dirty());
+        assert_eq!(
+            plinth_editor::Document::open(id, note).unwrap().encoding,
+            Encoding::Utf8Bom
+        );
     }
-    assert!(app.disk.saves.again.contains_key(&id));
-    app.saved_in_background(Done {
-        id,
-        report: SaveReport {
-            quiet: false,
-            edited: false,
-        },
-        saved: job.run(),
-    });
-    app.wait_for_saves();
-    let bytes = fs::read(&note).unwrap();
-    assert!(bytes.starts_with(b"\xef\xbb\xbf"));
-    assert!(bytes[3..] == original);
-    assert!(!app.editor.active().unwrap().is_dirty());
-    assert_eq!(
-        plinth_editor::Document::open(id, note).unwrap().encoding,
-        Encoding::Utf8Bom
-    );
+
+    #[test]
+    fn checkpoint_waits_for_the_history_lock_without_blocking_the_editor() {
+        use plinth_config::review::ReviewStore;
+        use std::fs;
+        use std::time::Duration;
+        let base = std::env::temp_dir().join(format!("plinth-save-worker-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (one, two, data) = (base.join("one"), base.join("two"), base.join("history"));
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        let guard = ReviewStore::open_at(&data, &one).unwrap();
+        let store = ReviewStore::open_at(&data, &two).unwrap();
+        let path = store.workspace().join("note.md");
+        fs::write(&path, "old").unwrap();
+        store.reconcile(None).unwrap();
+        fs::write(&path, "saved").unwrap();
+        guard.reconcile(None).unwrap();
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&path);
+        let id = app.editor.active().unwrap().id;
+        let (held, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            guard
+                .with_restore_guard(&[], || {
+                    held.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5))
+                        .expect("editor blocked on history");
+                    Ok(())
+                })
+                .unwrap();
+        });
+        ready.recv().unwrap();
+        let worker = store.clone();
+        let file = path.clone();
+        app.checkpoint_in_background(id, move || worker.saved(&file, Some("old"), "saved"));
+        assert!(app.saving(id));
+        // The editor remains usable while another workspace holds the lock.
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(2);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        app.wait_for_save(id);
+        assert!(!app.saving(id));
+        assert!(store.reconcile(None).unwrap().changes.is_empty());
+        assert!(
+            store
+                .revisions(&path)
+                .unwrap()
+                .iter()
+                .any(|r| r.kind == plinth_config::review::RevisionKind::Save)
+        );
+        let _ = fs::remove_dir_all(base);
+    }
 }

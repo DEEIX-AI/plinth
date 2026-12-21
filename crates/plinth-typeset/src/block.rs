@@ -1271,6 +1271,8 @@ pub struct LaidBlock {
     pub(crate) scrolls: Vec<Scroller>,
     /// 按原文顺序保存空段和续行的块内位置。
     blank_slots: Vec<BlockGap>,
+    list_gaps: Box<[(usize, f32)]>,
+    list_tops: Box<[f32]>,
     /// 显示原文的块中渲染结果的第一项和上边缘（见 [`Out::preview`]）。
     preview: Option<(u32, f32)>,
     /// 块级悬停源码按钮与顶部源码抽屉目标（坐标相对顶层块左上角）。
@@ -1343,6 +1345,8 @@ impl LaidBlock {
             preedit: false,
             scrolls: Vec::new(),
             blank_slots: Vec::new(),
+            list_gaps: Box::default(),
+            list_tops: Box::default(),
             preview: None,
             source_targets: Vec::new(),
             shed: None,
@@ -1364,6 +1368,8 @@ impl LaidBlock {
         laid.editing_blank_height = out.editing_blank_height;
         laid.scrolls = out.scrolls;
         laid.blank_slots = out.blank_slots;
+        laid.list_gaps = out.list_gaps.into_boxed_slice();
+        laid.list_tops = out.list_tops.into_boxed_slice();
         laid.preview = out.preview;
         laid.source_targets = out.source_targets;
         laid.patch = out.patch;
@@ -1391,6 +1397,8 @@ impl LaidBlock {
             height: self.height,
             editing_blank_height: self.editing_blank_height,
             blank_slots: self.blank_slots.clone(),
+            list_gaps: self.list_gaps.clone(),
+            list_tops: self.list_tops.clone(),
             anchors: self.anchors.clone(),
             text: self.text.clone(),
             chars: self.chars,
@@ -1473,6 +1481,16 @@ impl LaidBlock {
     /// 按原文顺序保存空段和续行的块内位置。
     pub fn blank_slots(&self) -> &[BlockGap] {
         &self.blank_slots
+    }
+
+    /// Reserved `(item_index, height)` slots before top-level list items.
+    pub fn list_gaps(&self) -> &[(usize, f32)] {
+        &self.list_gaps
+    }
+
+    /// Y coordinates of the reserved slots before top-level list items.
+    pub fn list_gap_tops(&self) -> &[f32] {
+        &self.list_tops
     }
 
     /// 返回第 `index` 个可横向滚动的表格。

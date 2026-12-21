@@ -34,6 +34,22 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    fn target(&self, root: &Path, source: &Path, link: &Citation) -> Option<PathBuf> {
+        match link.syntax {
+            LinkSyntax::Markdown => local_target(Some(source), &link.target)
+                .as_deref()
+                .and_then(normalize_path)
+                .filter(|target| self.notes.contains_key(target)),
+            LinkSyntax::Wiki => match wiki_target(&link.target) {
+                Wiki::Note(name, _) => match self.resolve_wiki(root, source, name) {
+                    WikiResult::Found(path) => Some(path.to_path_buf()),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
+
     pub(crate) fn has_note(&self, path: &Path) -> bool {
         self.notes.contains_key(path)
     }
@@ -200,20 +216,10 @@ fn update(root: &Path, previous: Option<&Arc<Index>>, changes: Changes) -> Arc<I
     }
     for (source, links) in &index.notes {
         for link in links.iter() {
-            let target = match link.syntax {
-                LinkSyntax::Markdown => local_target(Some(source), &link.target)
-                    .as_deref()
-                    .and_then(normalize_path)
-                    .filter(|target| index.notes.contains_key(target)),
-                LinkSyntax::Wiki => match wiki_target(&link.target) {
-                    Wiki::Note(name, _) => match index.resolve_wiki(root, source, name) {
-                        WikiResult::Found(path) => Some(path.to_path_buf()),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-            };
-            if let Some(target) = target.filter(|target| target != source) {
+            if let Some(target) = index
+                .target(root, source, link)
+                .filter(|target| target != source)
+            {
                 index
                     .incoming
                     .entry(target)
@@ -361,6 +367,7 @@ impl App {
                 return;
             }
             self.note_links.index = Some(index);
+            self.refresh_inspector_links();
             // 只有嵌入解析结果发生改变时，预探测才会使旧排版失效。
             self.preview.markdown.preprobed_key = None;
             self.preview.markdown.links.clear();
@@ -402,6 +409,37 @@ impl App {
             }
         })?;
         Some((root.to_path_buf(), normalized))
+    }
+
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
+    pub(crate) fn inspector_links(&self, path: &Path, incoming: bool) -> Option<Vec<PathBuf>> {
+        let root = self.note_links.root.as_deref()?;
+        if self.editor.root() != Some(root) {
+            return None;
+        }
+        let index = self.note_links.index.as_ref()?;
+        if incoming {
+            return Some(
+                index
+                    .backlinks(path)
+                    .into_iter()
+                    .flat_map(|m| m.keys().cloned())
+                    .collect(),
+            );
+        }
+        // Only resolve outgoing targets for the inspected note. Keeping a
+        // second graph of full paths would charge every workspace for this UI.
+        let paths: BTreeSet<_> = index
+            .notes
+            .get(path)?
+            .iter()
+            .filter_map(|link| index.target(root, path, link))
+            .filter(|p| p != path)
+            .collect();
+        Some(paths.into_iter().collect())
     }
 
     /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.

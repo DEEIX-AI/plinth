@@ -1371,6 +1371,7 @@ impl Cx<'_, '_> {
             && x == 0.0
             && y == 0.0
             && items.len() >= block::HUGE_LIST_ITEMS
+            && out.list_gaps.is_empty()
             && out.items.is_empty();
         let mut entries = if record {
             Vec::with_capacity(items.len())
@@ -1384,6 +1385,16 @@ impl Cx<'_, '_> {
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
                 top += out.item_gap(item, top).unwrap_or(base * list_gap);
+            }
+            // Reserve space in the flow so markers, caret positions, hit
+            // boxes and subsequent list numbers share the same coordinates.
+            if env.depth == 0 {
+                while let Some(&(index, height)) = out.list_gaps.get(out.list_tops.len())
+                    && index == i
+                {
+                    out.list_tops.push(top);
+                    top += height;
+                }
             }
             let item_top = top;
             let item_start = out.items.len() as u32;

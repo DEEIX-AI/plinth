@@ -89,13 +89,15 @@ pub enum MarkdownHover {
     BlockHandle,
 }
 
-/// Hover targets in structured previews (JSON, Bases, PDF, and Diff).
+/// Hover targets in structured previews (JSON, Bases, PDF, Diff, Review, and Inspector).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewHover {
     Json(preview::json::Target),
     Base(preview::base::Target),
     PdfTool(crate::app::preview::pdf::PdfTool),
     Diff(DiffTarget),
+    Review(crate::app::review::Action),
+    Inspector(crate::app::inspector::Action),
 }
 
 /// Hover targets in the integrated terminal panel.
@@ -193,6 +195,20 @@ impl MarkdownHover {
 
 impl PreviewHover {
     pub fn has_tooltip(self) -> bool {
+        if matches!(self, Self::Inspector(_)) {
+            return true;
+        }
+        if let Self::Review(action) = self {
+            return matches!(
+                action,
+                crate::app::review::Action::Open(_)
+                    | crate::app::review::Action::PrevHunk
+                    | crate::app::review::Action::NextHunk
+                    | crate::app::review::Action::ToggleInline
+                    | crate::app::review::Action::RestoreHunk
+                    | crate::app::review::Action::KeepHunk
+            );
+        }
         matches!(
             self,
             Self::Diff(
@@ -249,6 +265,13 @@ impl StatusHover {
 }
 
 impl Hover {
+    pub(crate) fn is_review(self) -> bool {
+        matches!(
+            self,
+            Self::Preview(PreviewHover::Review(_) | PreviewHover::Inspector(_))
+        )
+    }
+
     /// Whether this hover target shows a delayed tooltip.
     pub fn has_tooltip(self) -> bool {
         match self {

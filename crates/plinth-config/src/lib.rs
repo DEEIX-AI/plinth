@@ -15,6 +15,8 @@ pub mod recovery;
 mod run;
 pub use run::{RunConfig, split_tool_command};
 pub mod local_history;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod review;
 mod state;
 pub mod sync;
 mod version;
@@ -35,6 +37,8 @@ pub use config::{
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use history::WorkspaceHistory;
+/// Maximum size of a local review object, independent of the legacy v1 limit.
+pub const MAX_HISTORY_BLOB_BYTES: usize = 64 << 20;
 pub use json::Json;
 pub use state::{
     BADGE_COLORS, MAX_COMMIT_MESSAGES, MAX_FOLDED_HEADING_DOCS, MAX_RECENT, MAX_RECENT_FILES,

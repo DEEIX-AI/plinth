@@ -237,6 +237,9 @@ impl Laid {
         let live_key_for_hash = live.map(|l| l.key(preedit));
         for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
             if key.hide_front_matter && i == 0 && parsed.properties.is_some() {
+                // Read-only review slots remain navigable when the editable panel is hidden.
+                y = widget_buckets.place(WidgetPosition::Before(i), key.width, y, &mut widgets);
+                y = widget_buckets.place(WidgetPosition::After(i), key.width, y, &mut widgets);
                 starts.push(chars);
                 tops.push(0.0);
                 blocks.push((0, Arc::new(LaidBlock::default())));
@@ -332,18 +335,6 @@ impl Laid {
             let (slots, projected) =
                 block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
             let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
-            let kept = later.as_ref().and_then(|later| {
-                let (old, block) = later.old.get(i)?;
-                let keep = *old == hash
-                    && !later.window.contains(&i)
-                    && !reuse.contains_key(&hash)
-                    && web_time::Instant::now() >= later.deadline;
-                keep.then(|| Arc::clone(block))
-            });
-            if kept.is_some() {
-                stale.resize(parsed.blocks.len(), false);
-                stale[i] = true;
-            }
             // 沿用的结果已经释放了要画的项，而这一块在需要保留的范围内：重新排版。
             let (margin, margin_bottom) =
                 themed_margins(block, key.base, key.paragraph_gap, false, cx.style);
@@ -385,12 +376,42 @@ impl Laid {
                     y,
                 )
             };
-            let top = widget_buckets.place(
+            let first_widget = widgets.len();
+            let mut top = widget_buckets.place(
                 WidgetPosition::Before(i),
                 key.width,
                 y + space,
                 &mut widgets,
             );
+            let gaps = super::widgets::list_gaps(
+                &mut widgets[first_widget..],
+                block,
+                ranges.get(i).map_or(0, |r| r.start),
+                &mut top,
+            );
+            let hash = if gaps.is_empty() {
+                hash
+            } else {
+                plinth_typeset::memo_key(|h| {
+                    use std::hash::Hash;
+                    (hash, "list-gaps").hash(h);
+                    for (index, height) in &gaps {
+                        (index, height.to_bits()).hash(h);
+                    }
+                })
+            };
+            let kept = later.as_ref().and_then(|later| {
+                let (old, block) = later.old.get(i)?;
+                let keep = *old == hash
+                    && !later.window.contains(&i)
+                    && !reuse.contains_key(&hash)
+                    && web_time::Instant::now() >= later.deadline;
+                keep.then(|| Arc::clone(block))
+            });
+            if kept.is_some() {
+                stale.resize(parsed.blocks.len(), false);
+                stale[i] = true;
+            }
             let wanted = |laid: &LaidBlock| {
                 let needed = near
                     .as_ref()
@@ -407,18 +428,25 @@ impl Laid {
                 }
                 cx.table_widths = custom_widths;
                 cx.drawer = drawer_i.clone();
-                let laid = Arc::new(cx.layout_block_with_gaps(
+                let laid = Arc::new(cx.layout_block_with_list_gaps(
                     block,
                     key.width,
                     env,
                     raw.map(|(_, r)| r),
                     key.block_options(),
-                    slots,
+                    (slots, gaps),
                 ));
                 cx.drawer = None;
                 cx.table_widths = None;
                 laid
             });
+            for (w, offset) in widgets[first_widget..]
+                .iter_mut()
+                .rev()
+                .zip(laid.list_gap_tops().iter().rev())
+            {
+                w.rect.y = top + offset;
+            }
             // 不在需要保留的范围内的块释放要画的项；显示原文或打开抽屉的块总是保留。
             let far = near
                 .as_ref()

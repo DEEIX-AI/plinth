@@ -675,12 +675,13 @@ impl App {
                 if original.text.contains("\r\n") {
                     updated = updated.replace('\n', "\r\n");
                 }
-                if let Err(error) = original.write_if_unchanged(
-                    note_path,
-                    &updated,
-                    self.local_history_root().as_deref(),
-                    |_| Ok(()),
-                ) {
+                let history = note_io::BatchHistory::open(
+                    owner.as_deref().or_else(|| note_path.parent()),
+                    self.history.local_history_root.as_deref(),
+                );
+                if let Err(error) =
+                    original.write_if_unchanged(note_path, &updated, &history, |_| Ok(()))
+                {
                     self.notify(
                         NoticeKind::Error,
                         t!(
@@ -799,6 +800,7 @@ impl App {
             self.notify(NoticeKind::Error, err.to_string());
             return;
         }
+        self.note_internal_create(&path, content.as_bytes());
         if let Some(ws) = &mut self.editor.workspace {
             ws.created(&path);
         }
@@ -828,6 +830,7 @@ impl App {
             self.notify(NoticeKind::Error, err.to_string());
             return;
         }
+        self.note_internal_create(&path, starter.as_bytes());
         if let Some(ws) = &mut self.editor.workspace {
             ws.created(&path);
         }

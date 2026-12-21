@@ -107,10 +107,10 @@ python3 -B xtask/scripts/affected-crates.py --self-test
 
 Both Rust modules run on Unix. The package selector includes each fixture’s crate, registered readers and their dependents. If the crate is gone or a registered reader is missing, it selects the whole workspace.
 
-Use `cargo xtask check-save-failures` on Unix to test interrupted writes with disposable files. By default `cargo xtask check-data-compat` tests `v0.0.8` → committed `HEAD` → `v0.0.8`. To test the index before a commit against all three baselines, run the following command with the corresponding tags available locally.
+Use `cargo xtask check-save-failures` on Unix to test interrupted writes with disposable files. By default `cargo xtask check-data-compat` tests `v0.0.8` → committed `HEAD` → `v0.0.8` → `HEAD`. The last step checks that the new history survives a rollback and picks up snapshots added by the old client. Use local source tags matching each baseline. The public distribution tags for `v0.0.11` and `v0.1.0-beta.7` point to a release stub. Use an existing source checkout for those versions.
 
 ```sh
-cargo xtask check-data-compat --staged --from v0.0.8 v0.0.11 v0.1.0-beta.7
+cargo xtask check-data-compat --staged --from v0.0.8 v0.1.0
 ```
 
 Each tag gets separate temporary data. The command checks drafts, original note bytes, local history and settings. It prints the candidate Git tree so you can compare it with `git write-tree`. Unstaged changes are excluded.

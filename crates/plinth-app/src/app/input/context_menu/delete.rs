@@ -363,6 +363,7 @@ impl App {
             .filter(|draft| plan.destination == Permanent || !plan.drafts.contains(draft))
             .map(|(_, _, path)| path)
             .collect();
+        let history_root = self.history.local_history_root.clone();
         let trash = self.trash;
         let run = move || {
             let destination = plan.destination;
@@ -378,6 +379,7 @@ impl App {
             for (root, paths) in groups {
                 let lock =
                     crate::app::workspace::note_io::acquire_workspace_write_lock(Some(&root));
+                let mut history = None;
                 for (path, confirmed) in paths {
                     let canonical = plinth_editor::canonical_path(&path);
                     let result = lock
@@ -406,6 +408,16 @@ impl App {
                             }
                             SystemTrash => trash(&path),
                         });
+                    // Use the owner captured by the plan, even if the window switches folders.
+                    if result.is_ok() {
+                        let batch = history.get_or_insert_with(|| {
+                            crate::app::workspace::note_io::BatchHistory::open(
+                                Some(&root),
+                                history_root.as_deref(),
+                            )
+                        });
+                        batch.deleted(&path);
+                    }
                     targets.push((path, canonical));
                     results.push(result);
                 }

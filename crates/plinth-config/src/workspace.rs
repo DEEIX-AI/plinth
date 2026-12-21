@@ -86,6 +86,11 @@ impl WorkspaceLayout {
         hex_fnv(self.root.to_string_lossy().as_bytes())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn doc_id(relative: &str) -> String {
+        hex_fnv(relative.as_bytes())
+    }
+
     /// 把工作区内的绝对或相对路径归一化为 POSIX 风格相对路径（如 `notes/draft.md`）。
     ///
     /// 拒绝工作区外部路径、包含 `..` 的路径、空路径以及指向 `.plinth/` 内部的路径。

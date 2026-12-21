@@ -203,3 +203,58 @@ fn batch_output_splits_into_contents() {
     );
     assert!(parse_batch(b"aaaa blob 9\nshort\n", 1).is_err());
 }
+
+#[test]
+fn unified_timeline_keeps_external_approval_and_git_independent() {
+    use super::super::revisions::{FileDiff, Source, reconcile, timeline};
+    use plinth_config::review::ReviewStore;
+    let Some(git) = real_git() else {
+        return;
+    };
+    plinth_config::files::isolate_test_storage();
+    let temp = crate::test_util::scratch("unified-timeline");
+    let root = temp.join("notes");
+    std::fs::create_dir(&root).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    let run = |args: &[&str]| {
+        let out = fixture_command(&root).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let file = root.join("note.md");
+    std::fs::write(&file, "git\n").unwrap();
+    run(&["add", "note.md"]);
+    run(&["commit", "-q", "-m", "initial"]);
+    std::fs::write(&file, "accepted\n").unwrap();
+    let store = ReviewStore::open_at(&temp.join("history"), &root).unwrap();
+    assert!(reconcile(&store).unwrap().initialized);
+    std::fs::write(&file, "external\n").unwrap();
+    let before = run(&["status", "--porcelain"]);
+    let cancel = Cancel::default();
+    let changes = reconcile(&store).unwrap().changes;
+    let external = FileDiff::external(&store, &changes[0]).unwrap();
+    assert_eq!(external.before.as_deref(), Some("accepted\n"));
+    let head = FileDiff::head(&git, &file, external.after, &cancel).unwrap();
+    assert_eq!(head.before.as_deref(), Some("git\n"));
+    let entries = timeline(&store, &file, Some(&git), 10, &cancel).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].timestamp_ms >= entries[1].timestamp_ms);
+    let commit = entries
+        .iter()
+        .find(|e| matches!(e.source, Source::Git(..)))
+        .unwrap();
+    assert_eq!(
+        commit
+            .preview(&store, Some(&git), &cancel)
+            .unwrap()
+            .as_deref(),
+        Some("git\n")
+    );
+    assert_eq!(before, run(&["status", "--porcelain"]));
+    run(&["checkout", "-q", "-b", "other"]);
+    let report = reconcile(&store).unwrap();
+    assert!(report.head_changed);
+    assert_eq!(report.changes, changes);
+    assert!(FileDiff::between(None, Some("a".repeat((1 << 20) + 1))).whole_file);
+}

@@ -1057,6 +1057,7 @@ impl App {
         });
         match created {
             Ok(path) => {
+                self.note_internal_create(&path, &[]);
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&path);
                 }
@@ -1607,6 +1608,14 @@ impl App {
             return false;
         };
         let edited = doc.is_dirty();
+        let large = (mode != SaveMode::Background)
+            .then(|| doc.large_review_hashes())
+            .flatten();
+        let prior_disk = if saved_as {
+            None
+        } else {
+            doc.loaded_text().map(str::to_owned)
+        };
         let result = match (to, mode) {
             (Some(path), _) => doc.save_as(path).map(|()| None),
             (None, SaveMode::Recreate) => doc.recreate(),
@@ -1617,6 +1626,7 @@ impl App {
             },
         };
         let name = doc.name().into_owned();
+        let saved_path = doc.path.clone();
 
         let report = SaveReport { quiet, edited };
         match result {
@@ -1625,7 +1635,26 @@ impl App {
                 true
             }
             Ok(None) => {
+                let record_checkpoint = self.take_save_checkpoint_budget(id, quiet);
+                if let Some((prior, expected)) = large
+                    && let Some(path) = saved_path
+                    && let Some(target) = self.history_target(&path)
+                {
+                    target.record_whole_with_checkpoint(
+                        (!saved_as).then_some(prior.as_str()),
+                        &expected,
+                        record_checkpoint,
+                    );
+                }
                 self.document_saved(id, &name, report);
+                self.record_local_history(
+                    id,
+                    super::local_history::Checkpoint::Save {
+                        prior: prior_disk,
+                        record_checkpoint,
+                    },
+                    mode == SaveMode::Background && !saved_as,
+                );
                 drop(lock);
                 if saved_as {
                     if let Some(other) = other {
@@ -1668,8 +1697,8 @@ impl App {
         let SaveReport { quiet, edited } = report;
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
             self.auto_save_watch.forget(id);
-            self.record_local_history(id, quiet);
         }
+        self.history_saved(id);
         self.note_edit_saved(id, edited);
         self.mark_document_saved(id);
         if let Some(copy) = self
@@ -1730,6 +1759,17 @@ impl App {
             .as_ref()
             .is_some_and(plinth_editor::Watcher::reliable);
 
+        if self.link.proxy.is_some()
+            && let Some(root) = self.editor.root()
+        {
+            // Also catches a linked HEAD that could not be watched, and retries
+            // after an incomplete scan. An empty batch rechecks the fingerprint.
+            let changes = plinth_editor::Changes {
+                rescan: !live,
+                ..Default::default()
+            };
+            self.queue_review(root.to_owned(), Some(&changes));
+        }
         if !live {
             self.invalidate_flat_notes();
             if let Some(ws) = self.editor.workspace.as_mut() {

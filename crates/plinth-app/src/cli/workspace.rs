@@ -249,9 +249,27 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
             )
         );
     }
+    // A plain move in an untracked folder must not initialize history or
+    // take its lock. Existing bindings still follow the move without backlinks.
+    let needs_history = !edits.is_empty()
+        || plinth_config::files::history_dir()
+            .is_some_and(|dir| fs::is_dir(dir.join("workspaces").join(layout.workspace_id())));
+    let history = crate::app::workspace::note_io::BatchHistory::open(
+        needs_history.then_some(layout.root()),
+        None,
+    );
+    if let Err(error) = history.relocated(&from, &to) {
+        eprintln!(
+            "{}",
+            t!(
+                "workspace-local-history-move-failed",
+                error = error.to_string()
+            )
+        );
+    }
     let mut failed = false;
     for edit in edits {
-        if let Err(error) = edit.write_if_unchanged(history_root.as_deref(), recheck) {
+        if let Err(error) = edit.write_if_unchanged(&history, recheck) {
             eprintln!("{}: {error}", edit.path.display());
             failed = true;
         }

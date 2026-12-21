@@ -134,6 +134,7 @@ pub(in crate::app) struct TextScrollSnapshot {
 /// 上一帧 Markdown 全文预览的视图快照，用于判定下一帧是否符合整块像素滚动搬运条件。
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) struct MarkdownScrollSnapshot {
+    pub(in crate::app) review: Option<super::review::ReviewScroll>,
     pub(in crate::app) doc_id: plinth_editor::DocumentId,
     pub(in crate::app) revision: u64,
     pub(in crate::app) parse_serial: usize,

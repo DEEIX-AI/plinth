@@ -103,6 +103,8 @@ impl App {
             }),
             Target::Placeholder(action) => Hover::Overlay(OverlayHover::Placeholder(action)),
             Target::Diff(target) => Hover::Preview(PreviewHover::Diff(target)),
+            Target::Review(action) => Hover::Preview(PreviewHover::Review(action)),
+            Target::Inspector(action) => Hover::Preview(PreviewHover::Inspector(action)),
             Target::Start(action) => Hover::Overlay(OverlayHover::Start(action)),
             Target::Sticky(row) => Hover::Editor(EditorHover::Sticky(row.depth)),
             Target::Folded(line) => Hover::Editor(EditorHover::Folded(line)),
@@ -477,6 +479,7 @@ impl App {
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 ))
         ) || self.terminal.link.is_some()
+            || self.pointer.hover.is_review()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
@@ -526,9 +529,16 @@ impl App {
                 CursorIcon::Text
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => CursorIcon::Pointer,
+            Some(part @ (SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_))) => {
+                if matches!(
+                    part,
+                    SettingsPart::Plugin(crate::layout::PluginAction::Search)
+                ) {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Pointer
+                }
+            }
             Some(
                 SettingsPart::KeySearch
                 | SettingsPart::SearchField

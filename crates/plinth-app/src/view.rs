@@ -37,12 +37,14 @@ mod diff;
 mod drag_overlay;
 mod editor;
 mod fields;
+mod inspector;
 mod note_property;
 mod overlays;
 mod performance;
 mod popup_menu;
 pub(crate) mod preview;
 mod primitives;
+mod review;
 pub(crate) mod settings;
 mod status;
 mod suggest;
@@ -166,6 +168,11 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
     editor::draw_split(app, frame);
+    if front {
+        review::draw_bar(app, frame);
+        let nav = preview::markdown::review::navigation(app, frame);
+        app.apply_review_nav(nav);
+    }
     if app.panes.card.is_some() {
         draw_pane_top_border(app, frame);
     }
@@ -396,6 +403,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         workspace::doc_chrome::draw_doc_actions(app, frame);
     }
     workspace::outline::draw_outline(app, frame);
+    let inspector_out = inspector::draw(app, frame);
+    app.apply_inspector_frame(inspector_out);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();

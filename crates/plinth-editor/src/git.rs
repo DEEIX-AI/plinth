@@ -8,6 +8,7 @@
 pub mod log;
 pub mod merge;
 pub mod recent;
+pub mod revisions;
 
 mod blame;
 mod branch;

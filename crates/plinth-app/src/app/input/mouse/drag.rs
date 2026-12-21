@@ -110,6 +110,9 @@ impl App {
         {
             self.request_redraw();
         }
+        if !self.dragging() {
+            self.hover_review_hunk(x, y);
+        }
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }

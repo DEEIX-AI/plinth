@@ -672,6 +672,7 @@ impl App {
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.quick_body_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
+        earliest(&mut wake, self.history_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));
         earliest(&mut wake, self.status_fade_tick(now));
         let copying = self.copy_tick(now);
@@ -852,6 +853,7 @@ impl App {
     pub(crate) fn prepare_exit(&mut self) {
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
+        self.finish_history_session(true);
         // 等待后台写入完成，只接受已确认的快照。
         self.collect_backups(true);
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前

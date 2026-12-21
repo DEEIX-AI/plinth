@@ -197,9 +197,12 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        // 历史按钮固定在窗口右端。终端显隐只移动左边的工具，避免抢走原位点击。
+        self.place_history_button();
         self.place_terminal_button();
+        self.place_history_panel();
         self.place_panes();
-        self.place_editor_parts();
+        self.place_editor_parts(true);
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_property_picker();
@@ -276,8 +279,11 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：二级导航条（`view_header`）、右上角文档操作、分栏预览、
     /// 合并的两侧、缩略图。
-    pub(in crate::app) fn place_editor_parts(&mut self) {
+    pub(in crate::app) fn place_editor_parts(&mut self, front: bool) {
         self.place_view_header();
+        if front {
+            self.place_review_bar();
+        }
         self.place_outline();
         self.place_preview_button();
         self.place_browser_button();
@@ -458,6 +464,12 @@ impl App {
             l.controls.x - 12.0
         } else {
             l.top_bar.right() - 8.0
+        };
+        let history = self.history.inspector.panel.button;
+        let right = if history.w > 0.0 {
+            right.min(history.x - BUTTON_GAP)
+        } else {
+            right
         };
         if right - l.tabs.x >= actions_w + BUTTON {
             let x = right - actions_w;

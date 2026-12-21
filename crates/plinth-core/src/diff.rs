@@ -662,6 +662,8 @@ fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
 }
 
 mod merge3;
+mod review;
+pub use review::{advance_review, try_advance_review};
 mod staging;
 
 pub use merge3::{Merge3Result, merge3};

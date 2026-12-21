@@ -80,6 +80,9 @@ fn recognized(name: &str) -> bool {
         return false;
     };
     (key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit()))
+        || key
+            .strip_prefix("history-")
+            .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
         || key == "empty"
         || numbered_slot(key)
 }
@@ -143,6 +146,7 @@ fn reap(dir: &Path, eligible: impl Fn(&Path) -> bool) {
 /// 在启动时修正现存敏感目录的权限，并尽力回收空锁。不创建未使用的目录。
 pub fn maintain_storage() {
     for dir in [
+        super::history_dir(),
         super::local_history_dir(),
         super::discarded_drafts_dir(),
         super::logs_dir(),

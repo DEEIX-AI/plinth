@@ -26,6 +26,38 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
     }
 }
 
+fn initial_recent_files(editor: &Editor) -> Vec<PathBuf> {
+    let active = editor.active().and_then(|d| d.path.clone());
+    let mut files: Vec<PathBuf> = editor
+        .documents
+        .iter()
+        .rev()
+        .filter_map(|d| d.path.clone())
+        .collect();
+    if let Some(active) = active {
+        files.retain(|p| *p != active);
+        files.insert(0, active);
+    }
+    files
+}
+
+fn load_registries() -> crate::app::settings::Registries {
+    crate::app::settings::Registries {
+        #[cfg(any(test, target_arch = "wasm32"))]
+        export_presets: plinth_config::ExportPresets::defaults(),
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        export_presets: plinth_config::ExportPresets::load(),
+        #[cfg(any(test, target_arch = "wasm32"))]
+        sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        sync_profiles: plinth_config::sync::SyncProfiles::load(),
+        #[cfg(any(test, target_arch = "wasm32"))]
+        workspaces: plinth_config::WorkspaceRegistry::default(),
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        workspaces: plinth_config::WorkspaceRegistry::load(),
+    }
+}
+
 impl App {
     /// 创建应用状态：窗口、渲染器和字体度量在窗口创建后才会填入。
     ///
@@ -53,20 +85,7 @@ impl App {
             ws.set_excludes(excludes);
         }
         // 启动时恢复的标签同样计入最近打开的文件，当前标签排在最前。
-        let recent_files = {
-            let active = editor.active().and_then(|d| d.path.clone());
-            let mut files: Vec<PathBuf> = editor
-                .documents
-                .iter()
-                .rev()
-                .filter_map(|d| d.path.clone())
-                .collect();
-            if let Some(active) = active {
-                files.retain(|p| *p != active);
-                files.insert(0, active);
-            }
-            files
-        };
+        let recent_files = initial_recent_files(&editor);
         let fonts = ViewFonts::of(&config);
         // 实际度量值（逻辑像素）要在创建窗口、加载字体之后才能得到，此前使用占位值。
         let placeholder = Metrics {
@@ -92,20 +111,7 @@ impl App {
                 config_watcher: None,
             },
             config,
-            registries: crate::app::settings::Registries {
-                #[cfg(any(test, target_arch = "wasm32"))]
-                export_presets: plinth_config::ExportPresets::defaults(),
-                #[cfg(not(any(test, target_arch = "wasm32")))]
-                export_presets: plinth_config::ExportPresets::load(),
-                #[cfg(any(test, target_arch = "wasm32"))]
-                sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
-                #[cfg(not(any(test, target_arch = "wasm32")))]
-                sync_profiles: plinth_config::sync::SyncProfiles::load(),
-                #[cfg(any(test, target_arch = "wasm32"))]
-                workspaces: plinth_config::WorkspaceRegistry::default(),
-                #[cfg(not(any(test, target_arch = "wasm32")))]
-                workspaces: plinth_config::WorkspaceRegistry::load(),
-            },
+            registries: load_registries(),
             state: State::default(),
             backup: backup::BackupState::default(),
             opened_terminal: None,
@@ -241,7 +247,6 @@ impl App {
             disk: crate::app::workspace::DiskState {
                 watcher: None,
                 extra_watchers: Vec::new(),
-                #[cfg(not(target_arch = "wasm32"))]
                 single_watch: None,
                 solo: false,
                 open_alone: None,

@@ -1305,6 +1305,9 @@ impl App {
     fn entry_created(&mut self, mut entry: NameInput, created: std::io::Result<PathBuf>) {
         match created {
             Ok(path) => {
+                if entry.kind == EntryKind::File {
+                    self.note_internal_create(&path, entry.contents.as_deref().unwrap_or_default());
+                }
                 if let Some(ws) = self.sidebar_tree_mut() {
                     ws.created(&path);
                     if let Some(index) = ws.selected {

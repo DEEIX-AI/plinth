@@ -479,6 +479,7 @@ impl App {
             plinth_editor::create_at(&root, &dir, &name, EntryKind::File, merged.as_bytes())
         }) {
             Ok(dest) => {
+                self.note_internal_create(&dest, merged.as_bytes());
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&dest);
                     if let Some(row) = ws.selected {

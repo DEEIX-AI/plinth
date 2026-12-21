@@ -318,6 +318,11 @@ impl App {
                     .copied()
                     .filter(|id| !dirty.iter().any(|entry| entry.id == *id))
                     .collect();
+                // Clean tabs leave here, before the save prompt. Dirty tabs
+                // are checkpointed only by a successful save, never by discard.
+                for &id in &clean {
+                    self.checkpoint_closing_tab(id);
+                }
                 self.remove_tabs(&clean);
                 CloseRequest::Tabs(dirty.iter().map(|entry| entry.id).collect())
             }

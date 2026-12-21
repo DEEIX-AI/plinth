@@ -340,7 +340,7 @@ impl App {
         };
         let saved = self.layout;
         self.use_pane_rects(rects);
-        self.place_editor_parts();
+        self.place_editor_parts(false);
         self.sync_wrap();
         let result = f(self);
         self.exchange_pane(back);
@@ -459,6 +459,10 @@ impl App {
     /// `(x, y)` 所在的前台以外的窗格；被浮层或窗口级顶栏按钮盖住时为 `None`。
     pub(in crate::app) fn background_pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
         if self.overlay_covers(x, y) {
+            return None;
+        }
+        let panel = &self.history.inspector.panel;
+        if panel.button.contains(x, y) || (panel.open && panel.area.contains(x, y)) {
             return None;
         }
         let l = &self.layout;

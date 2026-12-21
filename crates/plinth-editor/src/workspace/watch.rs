@@ -49,6 +49,8 @@ impl Changes {
 struct Pending {
     paths: HashSet<PathBuf>,
     rescan: bool,
+    // Wake review without requesting a whole-tree rescan on a commit.
+    refs_changed: bool,
     /// 是否超出了系统允许的监视数量且尚未告知用户。
     limit: bool,
     /// 收集到第一条变化后是否已唤醒过界面线程；在 [`Watcher::take`] 取走之前不再重复唤醒。
@@ -59,11 +61,14 @@ struct Pending {
 impl Pending {
     /// 记录发生变化的路径 `paths`（`base` 是打开的目录）。
     fn add_paths(&mut self, base: &Path, paths: impl IntoIterator<Item = PathBuf>) {
-        if self.rescan {
-            return;
-        }
         for path in paths {
-            if !hidden(base, &path) {
+            if path
+                .strip_prefix(base)
+                .is_ok_and(|rel| rel == Path::new(".git/HEAD"))
+            {
+                // Reconcile branch changes even when the tree itself is unchanged.
+                self.rescan = true;
+            } else if !hidden(base, &path) {
                 self.paths.insert(path);
             }
         }
@@ -75,7 +80,8 @@ impl Pending {
 
     /// 是否该唤醒界面线程：有内容且这一批还没有唤醒过；返回 `true` 时记为已唤醒。
     fn wake_due(&mut self) -> bool {
-        let due = !self.woken && (self.rescan || self.limit || !self.paths.is_empty());
+        let due = !self.woken
+            && (self.rescan || self.refs_changed || self.limit || !self.paths.is_empty());
         self.woken |= due;
         due
     }
@@ -255,6 +261,21 @@ impl Watcher {
                 });
             }
             let base = root.to_path_buf();
+            // Linked worktrees and repository subfolders have their HEAD
+            // outside the watched tree. Watch its parent to survive replacement
+            // by an atomic HEAD.lock rename. Ignore all other Git metadata.
+            let extra_head = (!single)
+                .then(|| crate::git::revisions::head_path(root))
+                .flatten()
+                .filter(|head| head != &root.join(".git/HEAD"))
+                .and_then(|head| plinth_config::files::canonicalize(head.parent()?).ok())
+                .map(|dir| dir.join("HEAD"));
+            let head_path = extra_head.clone();
+            let common = (!single)
+                .then(|| crate::git::revisions::common_dir(root))
+                .flatten()
+                .and_then(|dir| plinth_config::files::canonicalize(&dir).ok());
+            let refs = common.clone();
 
             let mut inner =
                 notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -268,7 +289,30 @@ impl Watcher {
                                 pending.paths.insert(base.clone());
                             }
                         }
-                        Ok(event) => pending.add_paths(&base, event.paths),
+                        Ok(event) => {
+                            if head_path
+                                .as_ref()
+                                .is_some_and(|head| event.paths.contains(head))
+                            {
+                                pending.rescan = true;
+                            }
+                            if let Some(dir) = &refs {
+                                pending.refs_changed |= event.paths.iter().any(|p| {
+                                    p.strip_prefix(dir).is_ok_and(|rel| {
+                                        rel == Path::new("packed-refs")
+                                            || rel.starts_with("refs/heads")
+                                                && p.extension().is_none_or(|e| e != "lock")
+                                    })
+                                });
+                            }
+                            pending.add_paths(
+                                &base,
+                                event.paths.into_iter().filter(|path| {
+                                    path.starts_with(&base)
+                                        && !head_path.as_ref().is_some_and(|head| head == path)
+                                }),
+                            );
+                        }
                         Err(err) if matches!(err.kind, notify::ErrorKind::MaxFilesWatch) => {
                             pending.limit = true;
                             pending.rescan = true;
@@ -287,6 +331,21 @@ impl Watcher {
                 (root, RecursiveMode::Recursive)
             };
             inner.watch(path, mode).map_err(|e| e.to_string())?;
+            if let Some(dir) = extra_head.as_deref().and_then(Path::parent)
+                && !dir.starts_with(root)
+                && inner.watch(dir, RecursiveMode::NonRecursive).is_err()
+            {
+                // Keep the primary watcher live. Focus checks can retry HEAD.
+                pending.lock().unwrap_or_else(PoisonError::into_inner).limit = true;
+            }
+            if let Some(dir) = common.filter(|dir| !dir.starts_with(root)) {
+                // Shared refs of linked worktrees live outside both the notes
+                // and the worktree-specific Git directory.
+                if extra_head.as_deref().and_then(Path::parent) != Some(dir.as_path()) {
+                    let _ = inner.watch(&dir, RecursiveMode::NonRecursive);
+                }
+                let _ = inner.watch(&dir.join("refs/heads"), RecursiveMode::Recursive);
+            }
             Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
@@ -330,6 +389,7 @@ impl Watcher {
             let mut paths: Vec<PathBuf> = pending.paths.drain().collect();
             paths.sort();
             let rescan = std::mem::take(&mut pending.rescan);
+            pending.refs_changed = false;
             pending.woken = false;
             Changes { paths, rescan }
         }

@@ -186,6 +186,16 @@ impl App {
             self.pace_wheel_frame();
             return;
         }
+        if !self.overlays.picker.open && self.history.inspector.panel.wheel(self.pointer.mouse, dy)
+        {
+            self.request_redraw();
+            return;
+        }
+        if !self.overlays.picker.open && self.history.changes.wheel(self.pointer.mouse, dy) {
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         // 先把位移交给浮层，避免触发下层文档的原生滚动、回弹或连续重绘。
         let origin = self.pointer.mouse;
         if self.hits.suggest_card().is_some()

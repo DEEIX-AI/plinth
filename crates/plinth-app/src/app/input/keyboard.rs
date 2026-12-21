@@ -73,6 +73,14 @@ impl App {
         self.motion.caret_glide = None;
         self.cancel_elastic();
         self.track_tap_key(event.state, &event.logical_key, event.repeat);
+        if let Key::Named(key) = event.logical_key
+            && self.history.changes.held_review_key == Some(key)
+        {
+            if event.state == ElementState::Pressed && event.repeat {
+                return;
+            }
+            self.history.changes.held_review_key = None;
+        }
         if event.state != ElementState::Pressed {
             return;
         }
@@ -161,6 +169,24 @@ impl App {
 
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
+            return;
+        }
+
+        if m.control_key()
+            && m.alt_key()
+            && !m.super_key()
+            && !m.shift_key()
+            && let Key::Named(key @ (NamedKey::Enter | NamedKey::Backspace)) = event.logical_key
+            && self.review_shortcut(
+                if key == NamedKey::Enter {
+                    crate::app::review::Action::KeepHunk
+                } else {
+                    crate::app::review::Action::RestoreHunk
+                },
+                event.repeat,
+            )
+        {
+            self.history.changes.held_review_key = Some(key);
             return;
         }
 

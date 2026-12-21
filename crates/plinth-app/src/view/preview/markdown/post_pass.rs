@@ -215,4 +215,8 @@ pub(super) fn draw_post_overlays(
         owner,
         app.preview.markdown.drawn,
     );
+    if live && !app.panes.drawing_background {
+        let overlay = super::review::draw(app, frame, area, left, origin_y);
+        app.apply_review_overlay(overlay);
+    }
 }

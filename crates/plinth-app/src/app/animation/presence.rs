@@ -205,6 +205,10 @@ impl App {
             bar.right() - 8.0
         };
         let mut hot_left = right_anchor - 80.0;
+        // 固定的历史按钮让工具左移，但窗口右上角仍应触发展开。
+        if self.history.inspector.panel.button.w > 0.0 {
+            hot_left -= BUTTON + TAB_GAP;
+        }
         if self.motion.module_fx.terminal_hover.shown {
             // 让位一个按钮后，还要能跟到同一按钮的最左缘（包括分段间的命中区）。
             hot_left -= 2.0 * (BUTTON + TAB_GAP);

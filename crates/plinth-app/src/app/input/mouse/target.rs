@@ -146,6 +146,16 @@ impl App {
             }
             return Target::Picker;
         }
+        let panel = &self.history.inspector.panel;
+        if let Some(action) = panel.hit(x, y) {
+            return Target::Inspector(action);
+        }
+        if panel.open && panel.area.contains(x, y) {
+            return Target::Blocked;
+        }
+        if let Some(action) = self.history.changes.hit(x, y) {
+            return action.map_or(Target::Blocked, Target::Review);
+        }
         if self.panels.sidebar.peek
             && !self.sidebar_open()
             && l.sidebar.right() > 0.0
@@ -747,6 +757,8 @@ pub(super) enum Target {
     TreeDisclosure(usize),
     Placeholder(crate::app::PlaceholderAction),
     Diff(crate::app::DiffTarget),
+    Review(crate::app::review::Action),
+    Inspector(crate::app::inspector::Action),
     Start(crate::app::StartAction),
     Sticky(crate::app::editor::sticky::StickyRow),
     /// 折叠处，参数为行号（从 0 起）。

@@ -614,6 +614,8 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
+        Hover::Preview(PreviewHover::Review(action)) => super::review::tooltip(app, action),
+        Hover::Preview(PreviewHover::Inspector(action)) => super::inspector::tooltip(app, action),
         Hover::Preview(PreviewHover::Diff(target)) => {
             let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {

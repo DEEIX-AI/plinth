@@ -75,6 +75,12 @@ pub enum WorkspaceEvent {
     /// Background batch import completed.
     #[cfg(not(target_arch = "wasm32"))]
     ImportDone(Box<crate::app::import::ImportOutcome>),
+    /// Confirmed destructive external-change review decision.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; not constructed on wasm32")
+    )]
+    ReviewConfirm(Box<crate::app::review::Ticket>),
 }
 
 impl From<WorkspaceEvent> for UserEvent {
@@ -97,6 +103,7 @@ impl App {
             WorkspaceEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             WorkspaceEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+            WorkspaceEvent::ReviewConfirm(ticket) => self.execute_decision(&ticket),
         }
     }
 }
@@ -177,7 +184,10 @@ pub(crate) struct DiskState {
     /// 各个附加目录的文件监视器。
     pub(in crate::app) extra_watchers: Vec<plinth_editor::Watcher>,
     /// 工作区之外当前关注的文件。记录启动失败的路径，避免每帧重试。
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
     pub(in crate::app) single_watch: Option<(PathBuf, Option<plinth_editor::Watcher>)>,
     /// 打开的目录属于一组目录，但这个窗口单独打开了它，没有恢复附加的目录。
     pub(in crate::app) solo: bool,
@@ -231,7 +241,18 @@ pub(crate) struct History {
     /// 测试覆盖本地版本历史目录时使用的临时根目录；运行时为 `None`。
     pub(crate) local_history_root: Option<PathBuf>,
     /// Successful checkpoints in this window, keyed by file even across tab switches.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
     pub(in crate::app) recent_snapshots: HashMap<PathBuf, web_time::Instant>,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "desktop-only; unused on wasm32")
+    )]
+    pub(super) review: std::sync::Arc<std::sync::Mutex<watch::ReviewQueue>>,
+    pub(crate) changes: crate::app::review::ReviewState,
+    pub(crate) inspector: crate::app::inspector::Inspector,
 }
 
 impl History {
@@ -244,6 +265,9 @@ impl History {
             closed: Vec::new(),
             local_history_root: None,
             recent_snapshots: HashMap::new(),
+            review: Default::default(),
+            changes: Default::default(),
+            inspector: Default::default(),
         }
     }
 }

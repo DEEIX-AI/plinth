@@ -190,6 +190,7 @@ impl App {
     }
 
     pub(crate) fn place_notebook_sidebar(&mut self) {
+        self.history.changes.clear_panel();
         let notebook = self.notebook_sidebar();
         let hidden = self.tree_hidden_entries();
         let (supported_only, excludes) = {
@@ -232,6 +233,7 @@ impl App {
                     + 34.0
             })
         });
+        let active = self.editor.active().map(|d| d.id);
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
@@ -276,6 +278,11 @@ impl App {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
                     let mut y = nav.folder_menu.bottom();
+                    y += self.history.changes.place_sidebar(
+                        Rect::new(row_x, y, row_w, (footer.y - y).max(0.0) * 0.44),
+                        active,
+                        self.fonts.ui_small,
+                    );
                     if !pinned_items.is_empty() {
                         let head = Rect::new(row_x, y, row_w, SECTION_H).intersect(side);
                         nav.sections.push((head, SidebarSection::Pinned));

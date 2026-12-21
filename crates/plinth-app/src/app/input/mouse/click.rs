@@ -418,7 +418,10 @@ impl App {
                     self.pointer.drag = Drag::Markdown(MarkdownDrag::TableColResize);
                 }
             }
-            Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
+            Target::MarkdownText(_) => {
+                self.select_review_band(x, y);
+                self.click_markdown(x, y, native_click_count);
+            }
             Target::RemoteImage(index) => self.remote_image_action(index),
             Target::SourceButton(_) => {
                 if let Some(btn) = self.source_button_at(x, y) {
@@ -508,6 +511,8 @@ impl App {
             Target::Diff(crate::app::DiffTarget::Resolve(..))
                 if native_click_count.unwrap_or_else(|| self.click_count(x, y)) > 1 => {}
             Target::Diff(target) => self.press_diff(target),
+            Target::Review(action) => self.press_review(action),
+            Target::Inspector(action) => self.press_history(action),
             // 按住 `⌥` 点击最近的目录时在新窗口中打开，与项目菜单中 `⌥` 的含义保持统一。
             Target::Start(crate::app::StartAction::Recent(i))
                 if self.pointer.modifiers.alt_key() =>

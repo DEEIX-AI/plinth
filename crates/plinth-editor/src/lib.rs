@@ -48,6 +48,14 @@ pub(crate) fn process_id() -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(pub u64);
 
+/// Prepared off-thread for one read-only history preview.
+pub enum RevisionView {
+    /// A complete immutable version.
+    Text(ropey::Rope),
+    /// A pair of immutable versions.
+    Compare(Box<diff_view::DiffView>),
+}
+
 /// 窗格编号，在同一个 [`Editor`] 内唯一。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u32);
@@ -461,6 +469,29 @@ impl Editor {
         self.show_readonly(title, source, |id| Document::diff(id, title, view))
     }
 
+    /// Show a read-only historical text or comparison in one private preview tab.
+    /// Never replace a tab based on its display name.
+    pub fn show_revision(
+        &mut self,
+        slot: Option<DocumentId>,
+        title: &str,
+        preview: RevisionView,
+    ) -> usize {
+        let existing = slot.and_then(|id| {
+            self.documents.iter().position(|d| {
+                d.id == id && d.path.is_none() && !d.is_dirty() && (d.diff.is_some() || d.readonly)
+            })
+        });
+        self.present_readonly(existing, |id| match preview {
+            RevisionView::Compare(view) => Document::diff(id, title, *view),
+            RevisionView::Text(text) => {
+                let mut doc = Document::snapshot(id, text);
+                doc.title = Some(title.to_owned());
+                doc
+            }
+        })
+    }
+
     /// 在没有对应文件、标题为 `title` 的标签中显示 `make` 创建的文档并切换到该标签。
     ///
     /// 已有这样的标签时替换内容、保留文档标识，没有时新建。返回标签序号（从 0 起）。
@@ -483,6 +514,14 @@ impl Editor {
                 d.path.is_none() && d.title.as_deref() == Some(title)
             }
         });
+        self.present_readonly(existing, make)
+    }
+
+    fn present_readonly(
+        &mut self,
+        existing: Option<usize>,
+        make: impl FnOnce(DocumentId) -> Document,
+    ) -> usize {
         let index = match existing {
             Some(index) => {
                 let slot = &mut self.documents[index];

@@ -297,6 +297,11 @@ pub fn data_dir() -> Option<PathBuf> {
     Layer::Data.dir()
 }
 
+/// 统一版本历史与审阅基线。旧快照继续从状态目录读取。
+pub fn history_dir() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("history"))
+}
+
 /// 私有字体库的唯一读写位置。Linux 旧版把下载、导入字体和标签一起放在状态目录。
 pub fn fonts_dir() -> Option<PathBuf> {
     let data = data_dir()?.join("fonts");

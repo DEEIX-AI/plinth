@@ -151,6 +151,26 @@ fn preview_source(name: &str) -> App {
 }
 
 #[test]
+fn history_button_stays_fixed_while_terminal_reveals() {
+    let mut app = json_source();
+    let button = app.history.inspector.panel.button;
+    assert!(button.w > 0.0);
+    let split = crate::layout::preview_segments(app.layout.preview)[1];
+    mid_transition(
+        &mut app,
+        split,
+        Hover::Chrome(ChromeHover::Preview(PreviewMode::Split)),
+        105,
+    );
+    assert!(app.motion.module_fx.terminal_hover.moving());
+    assert_eq!(button, app.history.inspector.panel.button);
+    assert!(app.layout.terminal_button.right() <= button.x);
+    click(&mut app, center(button));
+    assert!(app.history.inspector.panel.open);
+    assert!(!app.terminal.open);
+}
+
+#[test]
 fn split_preview_remains_reachable_after_terminal_reveal() {
     let mut app = json_source();
     follow_and_click(

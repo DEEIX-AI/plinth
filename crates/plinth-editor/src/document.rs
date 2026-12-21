@@ -1188,6 +1188,11 @@ impl Document {
                 && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0))
     }
 
+    /// 最近一次读取或保存成功的正文，供保存前区分本地编辑与已载入的外部修改。
+    pub fn loaded_text(&self) -> Option<&str> {
+        self.disk_base.as_deref()
+    }
+
     /// 最近观察到的修改时间。冲突时它可能比编辑基线新。
     pub fn disk_mtime(&self) -> Option<Stamp> {
         self.disk_mtime
