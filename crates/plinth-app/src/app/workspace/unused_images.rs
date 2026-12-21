@@ -424,10 +424,7 @@ impl ImageVersion {
         if !metadata.is_file() || metadata.cloud_placeholder {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let content = FileRevision::read(path, metadata.len)?;
-        if plinth_backend::fs::symlink_metadata(path)? != metadata {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
+        let content = FileRevision::read_at(path, metadata)?;
         Ok(Self { metadata, content })
     }
 }

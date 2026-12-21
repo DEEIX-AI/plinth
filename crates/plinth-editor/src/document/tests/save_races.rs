@@ -160,3 +160,77 @@ fn a_completed_background_save_must_not_adopt_someone_elses_later_bytes() {
     let result = doc.save();
     assert_blocked(&doc, &path, &expected, result);
 }
+
+#[test]
+fn convergence_handed_success_requires_the_actual_encoded_output() {
+    let (mut doc, path) = edited("handed-wrong-output", 32);
+    let copy = path.with_extension("copy");
+    let job = doc.begin_handed_save(&copy).unwrap();
+    fs::write(&path, b"other").unwrap();
+    let result = doc.finish_save(job.finish(Ok(())));
+    assert!(result.is_err());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(fs::read(&path).unwrap(), b"other");
+    assert_eq!(
+        fs::read(&copy).unwrap(),
+        doc.text().rope().unwrap().to_string().as_bytes()
+    );
+}
+
+#[test]
+fn convergence_handed_success_advances_only_the_saved_baseline() {
+    let (mut doc, path) = edited("handed-new-base", 32);
+    let copy = path.with_extension("copy");
+    let job = doc.begin_handed_save(&copy).unwrap();
+    doc.execute(Command::Insert("later ".into()), 10, 4);
+    fs::copy(&copy, &path).unwrap();
+    doc.finish_save(job.finish(Ok(()))).unwrap();
+    assert!(doc.is_dirty());
+    assert!(doc.can_save_quietly());
+    doc.save().unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        doc.text().rope().unwrap().to_string()
+    );
+}
+
+#[test]
+fn convergence_handed_save_does_not_export_an_unreviewed_overwrite() {
+    let (mut doc, path) = edited("handed-stale-base", 32);
+    change_middle(&path, b'!', false);
+    let copy = path.with_extension("copy");
+    assert!(doc.begin_handed_save(&copy).is_err());
+    assert!(!copy.exists());
+    assert!(doc.is_dirty());
+    assert_eq!(fs::read(&path).unwrap()[16], b'!');
+}
+
+#[test]
+fn convergence_a_same_path_receipt_cannot_clean_another_document() {
+    let (mut first, path) = edited("handed-owner", 32);
+    let mut second = Document::open(DocumentId(2), path.clone()).unwrap();
+    second.execute(Command::Insert("other ".into()), 10, 4);
+    let copy = path.with_extension("copy");
+    let job = first.begin_handed_save(&copy).unwrap();
+    fs::copy(&copy, &path).unwrap();
+    assert!(second.finish_save(job.finish(Ok(()))).is_err());
+    assert!(second.is_dirty());
+    assert_eq!(second.text_range(0, 6).unwrap(), "other ");
+}
+
+#[test]
+fn convergence_delayed_receipt_cannot_rewind_an_already_saved_document() {
+    let (mut doc, path) = edited("handed-stale-receipt", 32);
+    let copy = path.with_extension("copy");
+    let first = doc.begin_handed_save(&copy).unwrap();
+    doc.execute(Command::Insert("later ".into()), 10, 4);
+    let second = doc
+        .begin_handed_save(&path.with_extension("second"))
+        .unwrap();
+    fs::copy(&copy, &path).unwrap();
+    let late = first.finish(Ok(()));
+    fs::copy(path.with_extension("second"), &path).unwrap();
+    doc.finish_save(second.finish(Ok(()))).unwrap();
+    assert!(doc.finish_save(late).is_err());
+    assert!(!doc.is_dirty() && doc.can_save_quietly());
+}

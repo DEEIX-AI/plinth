@@ -10,15 +10,16 @@ use std::sync::Mutex;
 
 use plinth_backend::fs;
 use plinth_core::diff::{Merge3Result, merge3};
+use sha2::{Digest, Sha256};
 use std::io;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::WorkspaceLayout;
 use crate::config::SyncConflictPolicy;
-use crate::files::{ensure_private_dir, write_atomic_bytes};
+use crate::files::{ensure_private_dir, write_atomic_bytes_if};
 mod apply;
 use crate::json::Json;
-use apply::{Action, Target};
+use apply::{Action, PrepareError, Target};
 
 use super::e2ee::{decrypt_blob, encrypt_blob, hex_encode, hmac_sha256, sha256_hex};
 
@@ -310,10 +311,21 @@ pub fn sync_workspace_guarded(
     policy: SyncConflictPolicy,
     allowed: &dyn Fn(&Path) -> bool,
 ) -> Result<SyncSummary, String> {
+    let workspace = WorkspaceLayout::new(root);
+    if workspace.contains_path(state_dir)
+        || ["sync-state", "sync-recovery"]
+            .iter()
+            .any(|name| WorkspaceLayout::new(state_dir.join(name)).contains_path(workspace.root()))
+    {
+        return Err("Workspace overlaps private sync state".into());
+    }
     let mut summary = SyncSummary::default();
     let id = sha256_hex(root.to_string_lossy().as_bytes());
     let baseline_path = state_dir.join("sync-state").join(format!("{id}.json"));
-    let baseline = load_baseline(&baseline_path)?;
+    let (baseline, version) = {
+        let _lock = workspace_lock(root)?;
+        load_baseline(&baseline_path)?
+    };
     let scanned = scan_local_workspace(root, key, &mut summary)?;
     let manifest_key = if key.is_some() {
         "manifest.enc"
@@ -353,9 +365,6 @@ pub fn sync_workspace_guarded(
         let local = scanned.files.get(rel);
         let base = baseline.files.get(rel);
         let other = manifest.files.get(rel);
-        if local.map(|f| &f.entry.blob_hash) == other.map(|e| &e.blob_hash) && base == other {
-            continue;
-        }
         if Path::new(rel).ancestors().any(|p| scanned.gaps.contains(p)) {
             summary
                 .pending
@@ -367,9 +376,33 @@ pub fn sync_workspace_guarded(
             summary.pending.push(format!("{rel}: {e}"));
             continue;
         }
-        let action = Action::prepare(local, other, base, remote, key, policy)?;
-        if let Some((entry, bytes)) = action.upload() {
-            upload_blob_if_needed(remote, key, entry, bytes, &mut uploaded)?;
+        if local.map(|f| &f.entry.blob_hash) == other.map(|e| &e.blob_hash) && base == other {
+            continue;
+        }
+        let action = match Action::prepare(local, other, base, remote, key, policy) {
+            Ok(action) => action,
+            Err(PrepareError::Local(e)) => {
+                summary.pending.push(format!("{rel}: {e}"));
+                continue;
+            }
+            Err(PrepareError::Remote(e)) => return Err(e),
+        };
+        if let Some(entry) = action.upload()
+            && !uploaded.contains(&entry.blob_hash)
+        {
+            let obj_key = object_key(&entry.blob_hash, key.is_some())?;
+            let stored = remote.get_object(&obj_key)?;
+            // 查询是否已有对象也要等待网络。只向远端传送这次复核过的内容。
+            let _upload_lock = stored.is_none().then(|| workspace_lock(root)).transpose()?;
+            let bytes = match target.upload_bytes(&action) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    summary.pending.push(format!("{rel}: {e}"));
+                    continue;
+                }
+            };
+            upload_blob_if_needed(remote, key, &obj_key, stored, &bytes)?;
+            uploaded.insert(entry.blob_hash.clone());
         }
         plan.push((target, action));
     }
@@ -380,9 +413,8 @@ pub fn sync_workspace_guarded(
         return Err("Remote manifest changed during sync".into());
     }
     let _lock = workspace_lock(root)?;
-    if load_baseline(&baseline_path)? != baseline {
-        return Err("Local sync baseline changed concurrently".into());
-    }
+    let check_baseline = || verify_baseline(&baseline_path, version);
+    check_baseline()?;
     let recovery = state_dir.join("sync-recovery").join(id);
     let mut next = manifest.clone();
     plan.retain(|(target, action)| {
@@ -390,7 +422,7 @@ pub fn sync_workspace_guarded(
             summary.pending.push(format!("{}: {e}", target.rel));
             return false;
         }
-        if let Some((entry, _)) = action.upload() {
+        if let Some(entry) = action.upload() {
             next.files.insert(target.rel.into(), entry.clone());
         } else if matches!(action, Action::DeleteRemote) {
             next.files.remove(target.rel);
@@ -418,6 +450,7 @@ pub fn sync_workspace_guarded(
         {
             return Err("Could not confirm published manifest".into());
         }
+        check_baseline()?;
     }
 
     // 从上次共同基线逐项前进。跳过与失败项不能从远端清单直接复制到基线。
@@ -435,24 +468,87 @@ pub fn sync_workspace_guarded(
         }
     }
     if confirmed != baseline {
-        write_atomic_bytes(&baseline_path, &confirmed.to_json_bytes())
-            .map_err(|e| format!("Failed saving local sync baseline: {e}"))?;
+        let saved = write_atomic_bytes_if(&baseline_path, &confirmed.to_json_bytes(), || {
+            check_baseline().is_ok()
+        })
+        .map_err(|e| format!("Failed saving local sync baseline: {e}"))?;
+        if !saved {
+            return Err("Local sync baseline changed concurrently".into());
+        }
     }
     Ok(summary)
 }
 
 fn workspace_lock(root: &Path) -> Result<crate::WorkspaceLock, String> {
     WorkspaceLayout::new(root)
-        .try_acquire_lock()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("Workspace busy: {}", root.display()))
+        .try_write_lock()
+        .map_err(|e| format!("{}: {e}", root.display()))
 }
 
 struct LocalScanned {
-    meta: fs::Metadata,
+    version: LocalVersion,
     abs_path: PathBuf,
     entry: ManifestEntry,
-    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+struct LocalVersion {
+    meta: fs::Metadata,
+    // 本地复核只需要固定长度的指纹。加密工作区的远端清单仍使用原有的带密钥地址。
+    digest: [u8; 32],
+}
+
+impl LocalVersion {
+    fn verify(self, path: &Path) -> io::Result<()> {
+        if local_digest(path, self.meta)? != self.digest {
+            return Err(io::Error::other("Local content changed during sync"));
+        }
+        Ok(())
+    }
+}
+
+fn local_digest(path: &Path, meta: fs::Metadata) -> io::Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    fs::read_checked(path, meta, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+impl LocalScanned {
+    fn scan(path: PathBuf, meta: fs::Metadata, key: Option<&[u8; 32]>) -> io::Result<Self> {
+        let modified_unix = meta.modified.map_or(0, |s| s.secs.max(0) as u64);
+        let (entry, digest) = if key.is_some() {
+            let mut bytes = Vec::new();
+            fs::read_checked(&path, meta, &mut bytes)?;
+            (
+                build_local_entry(key, &bytes, modified_unix),
+                Sha256::digest(&bytes).into(),
+            )
+        } else {
+            let digest = local_digest(&path, meta)?;
+            (
+                ManifestEntry {
+                    blob_hash: hex_encode(&digest),
+                    size: meta.len,
+                    modified_unix,
+                },
+                digest,
+            )
+        };
+        Ok(Self {
+            version: LocalVersion { meta, digest },
+            abs_path: path,
+            entry,
+        })
+    }
+
+    fn read(&self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        fs::read_checked(&self.abs_path, self.version.meta, &mut bytes)?;
+        if <[u8; 32]>::from(Sha256::digest(&bytes)) != self.version.digest {
+            return Err(io::Error::other("Local content changed during sync"));
+        }
+        Ok(bytes)
+    }
 }
 
 struct ScannedWorkspace {
@@ -524,19 +620,9 @@ fn walk_sync_dir(
                 continue;
             }
             lower_seen.insert(lower, rel.clone());
-            let bytes = plinth_backend::fs::read(&path)
-                .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-            let modified_unix = meta.modified.map_or(0, |s| s.secs.max(0) as u64);
-            let entry = build_local_entry(key, &bytes, modified_unix);
-            out.files.insert(
-                rel,
-                LocalScanned {
-                    meta,
-                    abs_path: path,
-                    entry,
-                    bytes,
-                },
-            );
+            let file = LocalScanned::scan(path, meta, key)
+                .map_err(|e| format!("Failed reading {rel}: {e}"))?;
+            out.files.insert(rel, file);
         }
     }
     Ok(())
@@ -626,25 +712,21 @@ fn object_key(blob_hash: &str, encrypted: bool) -> Result<String, String> {
 fn upload_blob_if_needed(
     remote: &dyn RemoteStore,
     key: Option<&[u8; 32]>,
-    entry: &ManifestEntry,
+    obj_key: &str,
+    stored: Option<RemoteObject>,
     bytes: &[u8],
-    uploaded: &mut HashSet<String>,
 ) -> Result<(), String> {
-    if !uploaded.insert(entry.blob_hash.clone()) {
-        return Ok(());
-    }
-    let obj_key = object_key(&entry.blob_hash, key.is_some())?;
-    if let Some((stored, _)) = remote.get_object(&obj_key)? {
+    if let Some((stored, _)) = stored {
         if plaintext(key, &stored)? != bytes {
             return Err(format!("Content mismatch for {obj_key}"));
         }
         return Ok(());
     }
-    let payload = match key {
-        Some(k) => encrypt_blob(k, bytes)?,
-        None => bytes.to_vec(),
-    };
-    remote.put_object(&obj_key, &payload, None)?;
+    if let Some(k) = key {
+        remote.put_object(obj_key, &encrypt_blob(k, bytes)?, None)?;
+    } else {
+        remote.put_object(obj_key, bytes, None)?;
+    }
     Ok(())
 }
 
@@ -734,10 +816,45 @@ fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<
     Err(io::Error::other("No available conflict copy name"))
 }
 
-fn load_baseline(path: &Path) -> Result<WorkspaceManifest, String> {
-    match fs::read(path) {
-        Ok(bytes) => WorkspaceManifest::from_json_bytes(&bytes),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(WorkspaceManifest::default()),
-        Err(e) => Err(format!("Failed reading {}: {e}", path.display())),
+// 应用状态目录由用户指定，其下的基线、冲突和恢复目录必须是私有的真实目录。
+fn private_dir(dir: &Path) -> io::Result<()> {
+    if fs::is_symlink(dir) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    ensure_private_dir(dir)
+}
+
+fn baseline_metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    private_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !meta.cloud_placeholder => Ok(Some(meta)),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn load_baseline(path: &Path) -> Result<(WorkspaceManifest, Option<LocalVersion>), String> {
+    let failure = |e| format!("Failed reading {}: {e}", path.display());
+    let Some(meta) = baseline_metadata(path).map_err(failure)? else {
+        return Ok((WorkspaceManifest::default(), None));
+    };
+    let mut bytes = Vec::new();
+    fs::read_checked(path, meta, &mut bytes).map_err(failure)?;
+    let version = LocalVersion {
+        meta,
+        digest: Sha256::digest(&bytes).into(),
+    };
+    Ok((WorkspaceManifest::from_json_bytes(&bytes)?, Some(version)))
+}
+
+fn verify_baseline(path: &Path, expected: Option<LocalVersion>) -> Result<(), String> {
+    match (expected, baseline_metadata(path)) {
+        (None, Ok(None)) => Ok(()),
+        (Some(version), Ok(Some(meta))) if version.meta == meta => {
+            version.verify(path).map_err(|e| e.to_string())
+        }
+        (_, Err(e)) => Err(format!("Failed reading {}: {e}", path.display())),
+        _ => Err("Local sync baseline changed concurrently".into()),
     }
 }

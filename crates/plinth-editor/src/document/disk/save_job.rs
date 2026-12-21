@@ -11,8 +11,7 @@ use plinth_i18n::t;
 
 /// 一次要在后台做的保存，由 [`Document::begin_save`] 创建。
 pub struct SaveJob {
-    /// 发起时文档的路径。
-    path: PathBuf,
+    origin: SaveOrigin,
     /// 写给哪个文件：路径是符号链接时取链接指向的文件。
     target: PathBuf,
     destination: SaveDestination,
@@ -20,10 +19,33 @@ pub struct SaveJob {
     text: Snapshot,
     /// 保存时使用的编码。
     encoding: Encoding,
-    /// 发起时的撤销版本，即 [`plinth_core::History::seal`] 的返回值。
+}
+
+/// 允许保存期间继续编辑，但不允许另一个标签、路径或更新的磁盘基线接收旧回执。
+struct SaveOrigin {
+    id: DocumentId,
+    path: PathBuf,
+    baseline: Option<DiskVersion>,
     version: u64,
-    /// 发起时的文档版本号（`revision`）。
     revision: u64,
+}
+
+impl SaveOrigin {
+    fn capture(doc: &mut Document, path: PathBuf) -> Self {
+        Self {
+            id: doc.id,
+            path,
+            baseline: doc.disk_version,
+            version: doc.history.seal(),
+            revision: doc.revision,
+        }
+    }
+
+    fn accepts(&self, doc: &Document) -> bool {
+        self.id == doc.id
+            && doc.path.as_ref() == Some(&self.path)
+            && self.baseline == doc.disk_version
+    }
 }
 
 enum Snapshot {
@@ -34,9 +56,7 @@ enum Snapshot {
 
 /// 后台保存的结果，交给 [`Document::finish_save`]。
 pub struct Saved {
-    path: PathBuf,
-    version: u64,
-    revision: u64,
+    origin: SaveOrigin,
     result: io::Result<Written>,
     /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
     changed: Option<(Metadata, Option<FileRevision>)>,
@@ -45,10 +65,10 @@ pub struct Saved {
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
 /// 按文档的编码写进一个临时文件，那个进程把它写进 [`HandedSave::target`]。
 pub struct HandedSave {
-    path: PathBuf,
+    origin: SaveOrigin,
     target: PathBuf,
-    version: u64,
-    revision: u64,
+    expected: FileRevision,
+    base: Rope,
 }
 
 impl HandedSave {
@@ -60,21 +80,25 @@ impl HandedSave {
     /// 那个进程写完，结果为 `result`：读取文件此刻的状态，得到交给 [`Document::finish_save`] 的
     /// 结果。在后台线程上调用。
     pub fn finish(self, result: io::Result<()>) -> Saved {
+        let mut changed = None;
         let result = result.and_then(|()| {
-            let metadata = plinth_backend::fs::metadata(&self.target)?;
+            let metadata = SaveDestination::metadata(&self.target)?.ok_or_else(version::changed)?;
+            let actual = FileRevision::read_at(&self.target, metadata)?;
+            if actual != self.expected {
+                changed = Some((metadata, Some(actual)));
+                return Err(version::changed());
+            }
             Ok(Written {
                 fresh: None,
-                base: None,
-                disk_revision: None,
+                base: Some(self.base),
+                disk_revision: actual,
                 metadata,
             })
         });
         Saved {
-            path: self.path,
-            version: self.version,
-            revision: self.revision,
+            origin: self.origin,
             result,
-            changed: None,
+            changed,
         }
     }
 }
@@ -84,7 +108,7 @@ struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
     base: Option<Rope>,
-    disk_revision: Option<FileRevision>,
+    disk_revision: FileRevision,
     metadata: Metadata,
 }
 
@@ -98,7 +122,7 @@ impl SaveJob {
                 write_large(&self.target, large, self.encoding, self.destination).map(
                     |(written, revision)| Written {
                         base: None,
-                        disk_revision: Some(revision),
+                        disk_revision: revision,
                         fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
                             .then(|| {
                                 plinth_backend::fs::open(&self.target, 0)
@@ -117,7 +141,7 @@ impl SaveJob {
                     |(meta, revision)| Written {
                         fresh: None,
                         base: Some(rope.clone()),
-                        disk_revision: Some(revision),
+                        disk_revision: revision,
                         metadata: meta,
                     },
                 )
@@ -137,9 +161,7 @@ impl SaveJob {
             None
         };
         Saved {
-            path: self.path,
-            version: self.version,
-            revision: self.revision,
+            origin: self.origin,
             result,
             changed,
         }
@@ -187,13 +209,11 @@ impl Document {
             .save_guard(&target, intent)
             .inspect_err(|_| self.check_failed_save(&target))?;
         Ok(Some(SaveJob {
-            path,
+            origin: SaveOrigin::capture(self, path),
             target,
             destination,
             text,
             encoding: self.encoding,
-            version: self.history.seal(),
-            revision: self.revision,
         }))
     }
 
@@ -216,12 +236,25 @@ impl Document {
         if let Some(reason) = self.unwritable_reason() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
-        self.write_copy(copy)?;
+        let target = crate::canonical_path(&path);
+        let copy = crate::canonical_path(copy);
+        if copy == target {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let base = self.text.rope().ok_or_else(version::changed)?.clone();
+        let destination = self.save_guard(&target, SaveTarget::Original)?;
+        destination
+            .check(&target)
+            .inspect_err(|_| self.check_failed_save(&target))?;
+        let (_, expected) = self.write_content(&copy, SaveTarget::Other)?;
+        destination
+            .check(&target)
+            .inspect_err(|_| self.check_failed_save(&target))?;
         Ok(HandedSave {
-            target: plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone()),
-            path,
-            version: self.history.seal(),
-            revision: self.revision,
+            target,
+            expected,
+            base,
+            origin: SaveOrigin::capture(self, path),
         })
     }
 
@@ -233,9 +266,10 @@ impl Document {
     /// 返回错误且文档不变：写入的是原来的路径，新路径上的文件没有保存。
     pub fn finish_save(&mut self, saved: Saved) -> io::Result<()> {
         // 文件已被其他程序修改：记下它当前的状态并标记冲突，由用户决定保留哪一边。
-        if let Some((found, reviewed)) = saved.changed
-            && self.path.as_deref() == Some(saved.path.as_path())
-        {
+        if !saved.origin.accepts(self) {
+            return Err(io::Error::other(t!("editor-moved-while-saving")));
+        }
+        if let Some((found, reviewed)) = saved.changed {
             (self.disk_mtime, self.disk_len) = (found.modified, found.len);
             if !self.conflict && self.reviewed.is_none() {
                 self.reviewed = reviewed.map(|revision| DiskVersion::new(&found, revision));
@@ -243,22 +277,17 @@ impl Document {
             self.conflict = true;
         }
         let written = saved.result?;
-        if self.path.as_deref() != Some(saved.path.as_path()) {
-            return Err(io::Error::other(t!("editor-moved-while-saving")));
-        }
-        if self.revision == saved.revision {
+        if self.revision == saved.origin.revision {
             // 期间没改过：和 `save` 一样封口，之后的键入另起一个撤销单元。
             self.history.mark_saved();
             if let Some(fresh) = written.fresh {
                 self.text = Content::Large(Box::new(fresh));
             }
         } else {
-            self.history.mark_saved_version(saved.version);
+            self.history.mark_saved_version(saved.origin.version);
         }
-        if let Some(revision) = written.disk_revision {
-            self.disk_version = Some(DiskVersion::new(&written.metadata, revision));
-            self.disk_base = written.base.map(|rope| rope.to_string());
-        }
+        self.disk_version = Some(DiskVersion::new(&written.metadata, written.disk_revision));
+        self.disk_base = written.base.map(|rope| rope.to_string());
         self.finish_disk_sync(written.metadata.modified, written.metadata.len);
         Ok(())
     }

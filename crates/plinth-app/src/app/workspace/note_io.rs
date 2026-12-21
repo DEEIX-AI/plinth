@@ -22,6 +22,8 @@ pub(crate) struct LoadedNote {
     pub(crate) encoding: Encoding,
     /// 磁盘原始字节（包含原编码与 BOM）的版本摘要。
     pub(crate) revision: FileRevision,
+    /// 仅磁盘扫描可以授权关闭文件的写回。内存稿件关闭后必须重新扫描。
+    pub(super) source: Option<plinth_backend::fs::Metadata>,
 }
 
 impl LoadedNote {
@@ -53,13 +55,11 @@ impl LoadedNote {
         })?;
         let validate = |path: &Path| {
             check_path(path)?;
-            if !plinth_backend::fs::symlink_metadata(path)?.is_file() {
+            let info = plinth_backend::fs::symlink_metadata(path)?;
+            if Some(info) != self.source {
                 return Err(io::Error::other(t!("editor-original-changed")));
             }
-            if FileRevision::read(path, plinth_editor::LARGE_FILE)? != self.revision {
-                return Err(std::io::Error::other(t!("editor-original-changed")));
-            }
-            Ok(())
+            self.revision.verify_at(path, info)
         };
         validate(path)?;
         record_pre_write_snapshot(history_root, path, &self.text)?;
@@ -99,10 +99,8 @@ pub(crate) fn read_note_file(path: &Path, max_bytes: u64) -> Result<LoadedNote, 
     if meta.len > max_bytes {
         return Err(NoteReadError::TooLarge);
     }
-    let bytes = plinth_backend::fs::read(path).map_err(NoteReadError::Io)?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(NoteReadError::TooLarge);
-    }
+    let mut bytes = Vec::with_capacity(meta.len.min(max_bytes) as usize);
+    plinth_backend::fs::read_checked(path, meta, &mut bytes).map_err(NoteReadError::Io)?;
     if plinth_editor::looks_binary(&bytes) {
         return Err(NoteReadError::Binary);
     }
@@ -114,6 +112,7 @@ pub(crate) fn read_note_file(path: &Path, max_bytes: u64) -> Result<LoadedNote, 
         text,
         encoding,
         revision: FileRevision::of(&bytes),
+        source: Some(meta),
     })
 }
 
@@ -131,15 +130,28 @@ pub(crate) fn read_complete_note(path: &Path) -> Result<LoadedNote, NoteReadErro
 pub(crate) fn acquire_workspace_write_lock(
     workspace_root: Option<&Path>,
 ) -> Result<Option<plinth_config::WorkspaceLock>, String> {
-    let Some(root) = workspace_root else {
-        return Ok(None);
-    };
-    let layout = plinth_config::WorkspaceLayout::new(root);
-    match layout.try_acquire_lock() {
-        Ok(Some(lock)) => Ok(Some(lock)),
-        Ok(None) => Err(t!("workspace-save-locked").to_owned()),
-        Err(error) => Err(error.to_string()),
+    lock_for_save(workspace_root, None).map_err(lock_message)
+}
+
+fn lock_message(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        t!("workspace-save-locked").to_owned()
+    } else {
+        error.to_string()
     }
+}
+
+/// 没有所属工作区或调用方持有对应的写锁时，无须重复加锁。
+pub(super) fn lock_for_save(
+    root: Option<&Path>,
+    held: Option<&plinth_config::WorkspaceLock>,
+) -> io::Result<Option<plinth_config::WorkspaceLock>> {
+    let Some(root) = root else { return Ok(None) };
+    let layout = plinth_config::WorkspaceLayout::new(root);
+    if held.is_some_and(|lock| layout.lock_path().as_deref() == Some(lock.path())) {
+        return Ok(None);
+    }
+    layout.try_write_lock().map(Some)
 }
 
 /// 文件树操作只在持锁期间触碰磁盘，返回后可安全进入改链等后续操作。
@@ -148,11 +160,8 @@ pub(in crate::app) fn with_write_locks<'a, T>(
     roots: impl IntoIterator<Item = &'a Path>,
     write: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
-    let roots: std::collections::BTreeSet<_> = roots.into_iter().collect();
-    let _locks = roots
-        .into_iter()
-        .map(|root| acquire_workspace_write_lock(Some(root)).map_err(io::Error::other))
-        .collect::<io::Result<Vec<_>>>()?;
+    let _locks = plinth_config::WorkspaceLayout::try_write_locks(roots)
+        .map_err(|e| io::Error::other(lock_message(e)))?;
     write()
 }
 
@@ -168,7 +177,7 @@ pub(crate) fn acquire_path_write_lock(
     if layout.normalize_relative(path).is_none() {
         return Err(t!("workspace-replace-all-changed").to_owned());
     }
-    acquire_workspace_write_lock(Some(root))
+    layout.try_write_lock().map(Some).map_err(lock_message)
 }
 
 /// 覆盖未打开的笔记前必须能从本机历史读回原文。
@@ -249,6 +258,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         plinth_config::files::canonicalize(dir).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn convergence_aliases_share_one_lock_and_release_it_after_a_failed_operation() {
+        let parent = temp_dir("alias");
+        let root = parent.join("real");
+        let alias = parent.join("alias");
+        std::fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let held = plinth_config::WorkspaceLayout::new(&root);
+        let result = with_write_locks([root.as_path(), alias.as_path()], || {
+            assert!(held.try_acquire_lock()?.is_none());
+            Err::<(), _>(io::Error::other("operation failed"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "operation failed");
+        assert!(held.try_acquire_lock().unwrap().is_some());
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn convergence_rewrite_rejects_same_bytes_on_a_replaced_file() {
+        let root = temp_dir("replace-identity");
+        let path = root.join("note.md");
+        std::fs::write(&path, "before").unwrap();
+        let note = read_complete_note(&path).unwrap();
+        std::fs::rename(&path, root.join("earlier.md")).unwrap();
+        std::fs::write(&path, "before").unwrap();
+        let result =
+            note.write_if_unchanged(&path, "after", Some(&root.join("history")), |_| Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"before");
+        assert!(result.is_err());
+        assert!(!root.join("history").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

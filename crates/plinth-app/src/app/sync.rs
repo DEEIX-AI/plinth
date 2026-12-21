@@ -39,7 +39,7 @@ pub(crate) struct SyncOutcome {
 enum SyncOutcomeKind {
     Git(Result<String, String>),
     Remote {
-        profile: Box<FolderSyncProfile>,
+        guard: std::sync::Weak<SyncGuard>,
         result: Result<SyncSummary, String>,
     },
 }
@@ -110,10 +110,7 @@ fn run_sync_job(job: SyncJob) -> SyncOutcome {
             };
             SyncOutcome {
                 root,
-                kind: SyncOutcomeKind::Remote {
-                    profile: Box::new(profile),
-                    result,
-                },
+                kind: SyncOutcomeKind::Remote { guard, result },
             }
         }
     }
@@ -289,66 +286,72 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn finish_sync_workspace(&mut self, outcome: SyncOutcome) {
+        if let SyncOutcomeKind::Remote { guard, .. } = &outcome.kind
+            && let Some(current) = &self.tasks.sync_guard
+            && !guard.ptr_eq(&std::sync::Arc::downgrade(current))
+        {
+            // 迟到的回执不能清掉下一轮的在途标记。
+            return;
+        }
         self.tasks.syncing = false;
-        self.tasks.sync_guard = None;
-        let same_root = self.editor.root() == Some(outcome.root.as_path());
+        let active = self.tasks.sync_guard.take();
+        if self.editor.root() != Some(outcome.root.as_path()) {
+            return;
+        }
         match outcome.kind {
             SyncOutcomeKind::Git(Ok(msg)) => {
+                self.after_workspace_sync();
                 self.flash(msg);
-                if same_root {
-                    self.after_workspace_sync();
-                }
             }
             SyncOutcomeKind::Git(Err(error)) => {
                 self.notify(NoticeKind::Error, t!("sync-failed", error = error));
             }
-            SyncOutcomeKind::Remote {
-                profile,
-                result: Ok(summary),
-            } => {
-                let mut profile = *profile;
-                if self.sync_profiles.for_folder(&outcome.root) != Some(&profile) {
-                    if same_root {
-                        self.after_workspace_sync();
+            SyncOutcomeKind::Remote { result, .. } => {
+                // 部分成功后也可能发生错误，仍要核对已打开文档。
+                self.after_workspace_sync();
+                let Some(active) = active
+                    .filter(|g| self.sync_profiles.for_folder(&outcome.root) == Some(&g.profile))
+                else {
+                    self.notify(NoticeKind::Warning, t!("sync-expired"));
+                    return;
+                };
+                let summary = match result {
+                    Ok(summary) => summary,
+                    Err(error) => {
+                        self.notify(NoticeKind::Error, t!("sync-failed", error = error));
+                        return;
                     }
+                };
+                if summary.complete() && !self.record_sync_time(active.profile.clone()) {
                     self.notify(NoticeKind::Warning, t!("sync-expired"));
                     return;
                 }
-                if summary.complete() {
-                    profile.last_synced_unix = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .ok()
-                        .map(|d| d.as_secs());
-                    let previous = self.sync_profiles.clone();
-                    self.sync_profiles.upsert(profile);
-                    if let Some(path) = plinth_config::sync::sync_profiles_path() {
-                        // 设置页或另一窗口可能已修改同一文件，过期结果不得覆盖。
-                        let saved = plinth_config::files::write_atomic_bytes_if(
-                            &path,
-                            self.sync_profiles.to_json().as_bytes(),
-                            || plinth_config::sync::SyncProfiles::load() == previous,
-                        );
-                        if !matches!(saved, Ok(true)) {
-                            self.sync_profiles = previous;
-                            if same_root {
-                                self.after_workspace_sync();
-                            }
-                            self.notify(NoticeKind::Warning, t!("sync-expired"));
-                            return;
-                        }
-                    }
-                }
                 self.report_sync_summary(&summary);
-                if same_root {
-                    self.after_workspace_sync();
-                }
-            }
-            SyncOutcomeKind::Remote {
-                result: Err(error), ..
-            } => {
-                self.notify(NoticeKind::Error, t!("sync-failed", error = error));
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn record_sync_time(&mut self, mut profile: FolderSyncProfile) -> bool {
+        profile.last_synced_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs());
+        let mut next = self.sync_profiles.clone();
+        next.upsert(profile);
+        if let Some(path) = plinth_config::sync::sync_profiles_path() {
+            // 设置页或另一窗口可能已修改同一文件，过期结果不得覆盖。
+            let saved = plinth_config::files::write_atomic_bytes_if(
+                &path,
+                next.to_json().as_bytes(),
+                || plinth_config::sync::SyncProfiles::load() == self.sync_profiles,
+            );
+            if !matches!(saved, Ok(true)) {
+                return false;
+            }
+        }
+        self.sync_profiles = next;
+        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -471,13 +474,14 @@ mod tests {
         app.open_path(&root);
         let root = app.editor.root().unwrap().to_path_buf();
         let profile = profile(&root);
+        let guard = app.begin_remote_sync(&profile);
         let mut latest = profile.clone();
         latest.enabled = false;
         app.sync_profiles.upsert(latest.clone());
         app.finish_sync_workspace(SyncOutcome {
             root: root.clone(),
             kind: SyncOutcomeKind::Remote {
-                profile: Box::new(profile),
+                guard,
                 result: Ok(SyncSummary::default()),
             },
         });
@@ -507,6 +511,29 @@ mod tests {
     }
 
     #[test]
+    fn convergence_switched_root_never_accepts_an_old_success() {
+        let root = crate::app::snapshot::sample_folder("sync-old-root");
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.open_path(&root);
+        let root = app.editor.root().unwrap().to_owned();
+        let profile = profile(&root);
+        app.sync_profiles.upsert(profile.clone());
+        let guard = app.begin_remote_sync(&profile);
+        app.open_path(&crate::app::snapshot::sample_folder("sync-new-root"));
+        assert_ne!(app.editor.root(), Some(root.as_path()));
+        let previous = app.notice.text.clone();
+        app.finish_sync_workspace(SyncOutcome {
+            root: root.clone(),
+            kind: SyncOutcomeKind::Remote {
+                guard,
+                result: Ok(SyncSummary::default()),
+            },
+        });
+        assert_eq!(app.sync_profiles.for_folder(&root), Some(&profile));
+        assert_eq!(app.notice.text, previous);
+    }
+
+    #[test]
     fn consistency_partial_sync_cannot_claim_the_entire_workspace_is_current() {
         let root = crate::app::snapshot::sample_folder("sync-partial");
         let mut app = crate::app::snapshot::blank_app(false);
@@ -514,6 +541,7 @@ mod tests {
         let root = app.editor.root().unwrap().to_path_buf();
         let profile = profile(&root);
         app.sync_profiles.upsert(profile.clone());
+        let guard = app.begin_remote_sync(&profile);
         let summary = SyncSummary {
             downloaded: 1,
             pending: vec!["pending.md".into()],
@@ -522,7 +550,7 @@ mod tests {
         app.finish_sync_workspace(SyncOutcome {
             root: root.clone(),
             kind: SyncOutcomeKind::Remote {
-                profile: Box::new(profile.clone()),
+                guard,
                 result: Ok(summary),
             },
         });

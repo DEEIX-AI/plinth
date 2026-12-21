@@ -1408,17 +1408,13 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
-        let layout = to
+        let root = to
             .as_deref()
             .or(doc.path.as_deref())
-            .and_then(|path| self.workspace_folder_of(path))
-            .map(plinth_config::WorkspaceLayout::new)
-            .filter(|layout| {
-                !held.is_some_and(|lock| layout.lock_path().as_deref() == Some(lock.path()))
-            });
-        let lock = match layout.as_ref().map(|layout| layout.try_acquire_lock()) {
-            Some(Ok(Some(lock))) => Some(lock),
-            Some(Ok(None)) => {
+            .and_then(|path| self.workspace_folder_of(path));
+        let lock = match super::note_io::lock_for_save(root.as_deref(), held) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if let Some(reason) = self.back_up_after_save_error(id) {
                     self.notify(
                         NoticeKind::Error,
@@ -1429,12 +1425,11 @@ impl App {
                 }
                 return false;
             }
-            Some(Err(error)) => {
+            Err(error) => {
                 let name = doc.name().into_owned();
                 self.save_failed(id, &name, &error);
                 return false;
             }
-            None => None,
         };
         let Some(doc) = self.editor.document_mut(id) else {
             return false;

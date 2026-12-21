@@ -76,17 +76,35 @@ impl FileRevision {
     ///
     /// Returns an error if the file cannot be read in full within the supplied limit.
     pub fn read(path: &Path, limit: u64) -> io::Result<Self> {
-        let mut opened = plinth_backend::fs::open(path, 0)?;
-        let size = opened.metadata.len;
-        if size > limit || !opened.metadata.is_file() {
+        let info = plinth_backend::fs::symlink_metadata(path)?;
+        if info.len > limit {
             return Err(changed());
         }
-        let mut hasher = Sha256::new();
-        let mut input = opened.reader()?.take(size.saturating_add(1));
-        if io::copy(&mut input, &mut hasher)? != size {
+        Self::read_at(path, info)
+    }
+
+    /// 对扫描时已经取得的文件版本取摘要，避免再次解析路径后接受另一份内容。
+    ///
+    /// # Errors
+    ///
+    /// 读取不完整、不是可用的普通文件或身份变化时返回错误。
+    pub fn read_at(path: &Path, info: Metadata) -> io::Result<Self> {
+        regular_file(&info)?;
+        let mut hash = Sha256::new();
+        plinth_backend::fs::read_checked(path, info, &mut hash)?;
+        Ok(Self::from_digest(hash))
+    }
+
+    /// 核对包含原始编码、换行与 BOM 的完整版本。
+    ///
+    /// # Errors
+    ///
+    /// 目标不可用、被替换或内容变化时返回错误。
+    pub fn verify_at(self, path: &Path, info: Metadata) -> io::Result<()> {
+        if Self::read_at(path, info)? != self {
             return Err(changed());
         }
-        Ok(Self(hasher.finalize().into()))
+        Ok(())
     }
 
     pub(crate) fn hex(self) -> String {
@@ -120,15 +138,10 @@ impl DiskVersion {
     /// 复核实际文件，既不跟随同名链接，也不以时间戳代替内容。
     pub(super) fn verify(self, path: &Path, len: u64) -> io::Result<()> {
         let info = plinth_backend::fs::symlink_metadata(path)?;
-        regular_file(&info)?;
-        if info.len != len
-            || !self.same_file(&info)
-            || FileRevision::read(path, len)? != self.revision
-            || plinth_backend::fs::symlink_metadata(path)? != info
-        {
+        if info.len != len || !self.same_file(&info) {
             return Err(changed());
         }
-        Ok(())
+        self.revision.verify_at(path, info)
     }
 }
 
@@ -291,7 +304,7 @@ impl Document {
             };
             if self.disk_differs(&metadata)
                 || !reviewed.same_file(&metadata)
-                || FileRevision::read(path, OPEN_LIMIT).ok() != Some(reviewed.revision)
+                || reviewed.revision.verify_at(path, metadata).is_err()
             {
                 self.reviewed = None;
                 return false;
@@ -379,7 +392,9 @@ impl Document {
                 None
             }
             (SaveTarget::Recreate | SaveTarget::Other, None) => None,
-            (SaveTarget::Other, Some(_)) => Some(FileRevision::read(path, OPEN_LIMIT)?),
+            (SaveTarget::Other, Some(info)) if info.len <= OPEN_LIMIT => {
+                Some(FileRevision::read_at(path, info)?)
+            }
             _ => return Err(changed()),
         };
         Ok(SaveDestination {

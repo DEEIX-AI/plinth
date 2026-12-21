@@ -1,6 +1,12 @@
 //! A prepared action can only acknowledge its own version of a single path.
 use super::*;
 
+/// 本地变更只推迟当前文件，远端对象不可信时不能发布整份清单。
+pub(super) enum PrepareError {
+    Local(io::Error),
+    Remote(String),
+}
+
 pub(super) enum Action<'a> {
     Agree,
     Upload(&'a LocalScanned),
@@ -19,7 +25,7 @@ impl<'a> Action<'a> {
         remote: &dyn RemoteStore,
         key: Option<&[u8; 32]>,
         policy: SyncConflictPolicy,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, PrepareError> {
         let ours = local.map(|f| &f.entry.blob_hash);
         let theirs = other.map(|e| &e.blob_hash);
         let original = base.map(|e| &e.blob_hash);
@@ -35,16 +41,17 @@ impl<'a> Action<'a> {
                 _ => Self::DeleteLocal,
             });
         };
-        let incoming = fetch_remote_blob(remote, key, entry)?;
+        let incoming = fetch_remote_blob(remote, key, entry).map_err(PrepareError::Remote)?;
         let Some(local) = local.filter(|_| ours != original) else {
             return Ok(Self::Download(incoming));
         };
         if policy == SyncConflictPolicy::AutoMerge
             && let Some(base) = base
         {
-            let original = fetch_remote_blob(remote, key, base)?;
+            let original = fetch_remote_blob(remote, key, base).map_err(PrepareError::Remote)?;
+            let ours = local.read().map_err(PrepareError::Local)?;
             if let (Some(old), Some(left), Some(right)) =
-                (text(&original), text(&local.bytes), text(&incoming))
+                (text(&original), text(&ours), text(&incoming))
                 && let Merge3Result::Clean(merged) = merge3(old, left, right)
             {
                 let entry = build_local_entry(key, merged.as_bytes(), entry.modified_unix);
@@ -54,10 +61,10 @@ impl<'a> Action<'a> {
         Ok(Self::Conflict(incoming))
     }
 
-    pub(super) fn upload(&self) -> Option<(&ManifestEntry, &[u8])> {
+    pub(super) fn upload(&self) -> Option<&ManifestEntry> {
         match self {
-            Self::Upload(f) => Some((&f.entry, &f.bytes)),
-            Self::Merge(entry, bytes) => Some((entry, bytes)),
+            Self::Upload(f) => Some(&f.entry),
+            Self::Merge(entry, _) => Some(entry),
             _ => None,
         }
     }
@@ -97,7 +104,32 @@ impl<'a> Target<'a> {
         }
     }
 
+    pub(super) fn upload_bytes<'b>(
+        &self,
+        action: &'b Action<'_>,
+    ) -> io::Result<std::borrow::Cow<'b, [u8]>> {
+        match action {
+            Action::Upload(local) => {
+                self.check_path()?;
+                local.read().map(std::borrow::Cow::Owned)
+            }
+            Action::Merge(_, bytes) => {
+                self.check()?;
+                Ok(std::borrow::Cow::Borrowed(bytes))
+            }
+            _ => Err(io::ErrorKind::InvalidInput.into()),
+        }
+    }
+
     pub(super) fn check(&self) -> io::Result<()> {
+        self.check_path()?;
+        if let Some(f) = self.local {
+            f.version.verify(&self.path)?;
+        }
+        Ok(())
+    }
+
+    fn check_path(&self) -> io::Result<()> {
         if !(self.allowed)(&self.path) {
             return Err(io::Error::other("Unsaved document or expired sync request"));
         }
@@ -129,7 +161,7 @@ impl<'a> Target<'a> {
         }
         match (self.local, fs::symlink_metadata(&self.path)) {
             (None, Err(e)) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            (Some(f), Ok(meta)) if meta == f.meta && fs::read(&self.path)? == f.bytes => Ok(()),
+            (Some(f), Ok(meta)) if meta == f.version.meta => Ok(()),
             (_, Err(e)) => Err(e),
             _ => Err(io::Error::other("Local version changed or unavailable")),
         }
@@ -152,21 +184,32 @@ impl<'a> Target<'a> {
                 let dir = baseline
                     .with_extension("conflicts")
                     .join(Path::new(dir).parent().unwrap_or(Path::new("")));
-                ensure_private_dir(&dir)?;
-                return write_sync_conflict_copy(&dir, file, &local.bytes);
+                private_parents(&baseline.with_extension("conflicts"), &dir)?;
+                return write_sync_conflict_copy(&dir, file, &local.read()?);
             }
-            return write_sync_conflict_copy(self.root, self.rel, &local.bytes);
+            return write_sync_conflict_copy(self.root, self.rel, &local.read()?);
         }
         self.backup(local, recovery)
     }
 
     fn backup(&self, local: &LocalScanned, recovery: &Path) -> io::Result<PathBuf> {
-        let dir = recovery.join(&local.entry.blob_hash);
-        ensure_private_dir(&dir)?;
-        let copy = dir.join(self.rel);
-        if !fs::exists(&copy) {
-            save_checked(&copy, &local.bytes, true, &|_| Ok(()))?;
-        } else if !fs::symlink_metadata(&copy)?.is_file() || fs::read(&copy)? != local.bytes {
+        let copy = recovery.join(&local.entry.blob_hash).join(self.rel);
+        private_parents(
+            recovery.parent().ok_or(io::ErrorKind::InvalidInput)?,
+            copy.parent().ok_or(io::ErrorKind::InvalidInput)?,
+        )?;
+        match fs::symlink_metadata(&copy) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                crate::local_history::create_snapshot(&copy, &local.read()?)?;
+            }
+            Err(e) => return Err(e),
+        }
+        let info = fs::symlink_metadata(&copy)?;
+        if !info.is_file()
+            || info.len != local.version.meta.len
+            || local_digest(&copy, info)? != local.version.digest
+        {
             return Err(io::Error::other("Invalid sync recovery copy"));
         }
         Ok(copy)
@@ -238,4 +281,16 @@ impl<'a> Target<'a> {
         }
         Ok(())
     }
+}
+
+/// 每一层都必须是本机私有目录，不能借用中间目录的链接写到其他位置。
+fn private_parents(base: &Path, dir: &Path) -> io::Result<()> {
+    let relative = dir.strip_prefix(base).map_err(io::Error::other)?;
+    private_dir(base)?;
+    let mut parent = base.to_path_buf();
+    for name in relative {
+        parent.push(name);
+        private_dir(&parent)?;
+    }
+    Ok(())
 }

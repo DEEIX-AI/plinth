@@ -28,7 +28,14 @@ impl RemoteStore for Interleave<'_> {
         data: &[u8],
         expected: Option<&str>,
     ) -> Result<Option<String>, String> {
-        self.remote.put_object(key, data, expected)
+        let result = self.remote.put_object(key, data, expected)?;
+        if self.trigger == "after-manifest-put"
+            && key == MANIFEST
+            && let Some(action) = self.action.borrow_mut().take()
+        {
+            action();
+        }
+        Ok(result)
     }
 
     fn delete_object(&self, key: &str) -> Result<(), String> {
@@ -438,4 +445,180 @@ fn actual_recovery_paths_contain_exact_original_bytes_and_remain_private() {
     assert_eq!(fs::read(copy).unwrap(), REMOTE);
     assert_eq!(result.deleted_local, 1);
     assert!(fs::read_dir(&pair.b).unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn convergence_recovery_rejects_an_indirect_parent_before_deleting() {
+    let pair = Pair::new();
+    pair.publish(None);
+    let outside = pair.dir.join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, pair.dir.join("state/sync-recovery")).unwrap();
+    let result = pair.sync(&pair.b).unwrap();
+    assert_eq!(fs::read(pair.b.join("note.md")).ok().as_deref(), Some(BASE));
+    assert!(fs::read_dir(outside).unwrap().next().is_none());
+    assert!(!result.complete());
+    assert_eq!(result.deleted_local, 0);
+}
+
+#[test]
+fn convergence_blocked_workspace_does_not_upload_even_an_unreferenced_blob() {
+    let pair = Pair::new();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let _lock = crate::WorkspaceLayout::new(&pair.b)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    let before = pair.manifest();
+    assert!(pair.sync(&pair.b).is_err());
+    assert_eq!(pair.manifest(), before);
+    let object = format!("objects/{}.bin", sha256_hex(LATE));
+    assert!(pair.store.get_object(&object).unwrap().is_none());
+}
+
+#[test]
+fn convergence_expired_upload_cannot_transfer_edited_bytes_or_publish() {
+    let pair = Pair::new();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let before = pair.manifest();
+    let remote = Interleave {
+        remote: &pair.store,
+        trigger: "objects/",
+        action: RefCell::new(Some(Box::new(|| {
+            fs::write(pair.b.join("note.md"), REMOTE).unwrap()
+        }))),
+    };
+    let summary = sync_workspace(
+        &pair.b,
+        &pair.dir.join("state"),
+        &remote,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert!(!summary.complete());
+    assert_eq!(pair.manifest(), before);
+    let object = format!("objects/{}.bin", sha256_hex(LATE));
+    assert!(pair.store.get_object(&object).unwrap().is_none());
+}
+
+#[test]
+fn convergence_unchanged_during_scan_but_edited_during_fetch_is_pending() {
+    let pair = Pair::new();
+    let before = pair.manifest();
+    let summary = pair
+        .during(MANIFEST, || {
+            fs::write(pair.b.join("note.md"), LATE).unwrap()
+        })
+        .unwrap();
+    assert!(!summary.complete());
+    assert_eq!(pair.manifest(), before);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), LATE);
+    assert_eq!(pair.sync(&pair.b).unwrap().uploaded, 1);
+}
+
+#[test]
+fn convergence_merge_edit_during_fetch_does_not_cancel_an_independent_download() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("sibling.md"), REMOTE).unwrap();
+    pair.publish(Some(REMOTE));
+    let note = pair.b.join("note.md");
+    fs::write(&note, LATE).unwrap();
+    let before = pair.manifest();
+    let result = pair
+        .during("objects/", || fs::write(&note, b"late edit").unwrap())
+        .unwrap();
+    assert_eq!(result.downloaded, 1);
+    assert_eq!(result.pending.len(), 1);
+    assert_eq!(fs::read(pair.b.join("sibling.md")).unwrap(), REMOTE);
+    assert_eq!(fs::read(note).unwrap(), b"late edit");
+    assert_eq!(pair.manifest(), before);
+}
+
+#[test]
+fn convergence_lock_acquired_during_object_lookup_blocks_the_upload() {
+    let pair = Pair::new();
+    let mut lock = None;
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let before = pair.manifest();
+    let result = pair.during("objects/", || {
+        lock = crate::WorkspaceLayout::new(&pair.b)
+            .try_acquire_lock()
+            .unwrap();
+    });
+    assert!(lock.is_some() && result.is_err());
+    assert_eq!(pair.manifest(), before);
+    let object = format!("objects/{}.bin", sha256_hex(LATE));
+    assert!(pair.store.get_object(&object).unwrap().is_none());
+}
+
+#[test]
+fn convergence_private_recovery_inside_the_selected_root_never_uploads() {
+    let pair = Pair::new();
+    let state = pair.b.join("local-state");
+    let private = state.join("sync-recovery/vault/draft.md");
+    fs::create_dir_all(private.parent().unwrap()).unwrap();
+    fs::write(&private, b"local-only").unwrap();
+    let before = pair.manifest();
+    let result = sync_workspace(
+        &pair.b,
+        &state,
+        &pair.store,
+        None,
+        SyncConflictPolicy::AutoMerge,
+    );
+    assert!(result.unwrap_err().contains("overlaps"));
+    let object = format!("objects/{}.bin", sha256_hex(b"local-only"));
+    assert!(pair.store.get_object(&object).unwrap().is_none());
+    assert_eq!(pair.manifest(), before);
+    assert_eq!(fs::read(private).unwrap(), b"local-only");
+}
+
+#[cfg(unix)]
+fn check_redirected_baseline(parent: bool) {
+    let pair = Pair::new();
+    let baseline = pair.baseline();
+    let original = fs::read(&baseline).unwrap();
+    let redirected = if parent {
+        baseline.parent().unwrap()
+    } else {
+        &baseline
+    };
+    let outside = pair.dir.join("outside");
+    fs::rename(redirected, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, redirected).unwrap();
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let before = pair.manifest();
+    let result = pair.sync(&pair.b);
+    assert_eq!(fs::read(&baseline).unwrap(), original);
+    assert_eq!(pair.manifest(), before);
+    assert!(result.is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn convergence_baseline_cannot_write_through_a_link() {
+    check_redirected_baseline(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn convergence_baseline_cannot_write_through_a_linked_directory() {
+    check_redirected_baseline(true);
+}
+
+#[test]
+fn convergence_post_publish_baseline_change_survives_late_acknowledgement() {
+    let pair = Pair::new();
+    let note = pair.b.join("note.md");
+    fs::write(&note, LATE).unwrap();
+    let before = pair.manifest();
+    let result = pair.during("after-manifest-put", || {
+        fs::write(pair.baseline(), b"concurrent change").unwrap()
+    });
+    assert_ne!(pair.manifest(), before);
+    assert_eq!(fs::read(pair.baseline()).unwrap(), b"concurrent change");
+    assert_eq!(fs::read(note).unwrap(), LATE);
+    assert!(result.is_err());
 }

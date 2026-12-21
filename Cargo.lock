@@ -2334,6 +2334,7 @@ dependencies = [
  "plinth-syntax",
  "regex",
  "rustix 1.1.6",
+ "sha2",
  "tempfile",
  "unicode-normalization",
 ]

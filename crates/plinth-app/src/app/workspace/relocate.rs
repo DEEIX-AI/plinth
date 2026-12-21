@@ -141,6 +141,7 @@ impl App {
                 text,
                 encoding: doc.encoding,
                 revision,
+                source: None,
             });
         }
         disk_note(note_path)

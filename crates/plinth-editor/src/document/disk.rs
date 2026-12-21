@@ -56,7 +56,7 @@ impl DiskCheck {
                 (Some(info), Some(probe))
                     if probe.len == info.len && probe.base.same_file(&info) =>
                 {
-                    Some(FileRevision::read(path, info.len)?)
+                    Some(FileRevision::read_at(path, info)?)
                 }
                 _ => None,
             };
@@ -510,7 +510,7 @@ impl Document {
         // 访问失败时让写入前的复核报告具体错误，不能锁定一个从未读到的冲突版本。
         if let Ok(Some(metadata)) = SaveDestination::metadata(path) {
             if !self.is_large() && metadata.len == self.disk_len {
-                let Ok(revision) = FileRevision::read(path, metadata.len) else {
+                let Ok(revision) = FileRevision::read_at(path, metadata) else {
                     return false;
                 };
                 if self.same_saved_content(&metadata, Some(revision)) {
@@ -1462,12 +1462,11 @@ impl SaveDestination {
         if Self::metadata(path)? != self.metadata {
             return Err(version::changed());
         }
-        if let Some(metadata) = self.metadata
-            && Some(FileRevision::read(path, metadata.len)?) != self.revision
-        {
-            return Err(version::changed());
+        match (self.revision, self.metadata) {
+            (Some(revision), Some(metadata)) => revision.verify_at(path, metadata),
+            (None, None) => Ok(()),
+            _ => Err(version::changed()),
         }
-        Ok(())
     }
 }
 

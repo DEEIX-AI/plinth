@@ -65,7 +65,7 @@ struct DeleteVersion {
 impl DeleteVersion {
     fn read(path: &Path, meta: fs::Metadata) -> io::Result<Self> {
         let revision = (meta.is_file() && !meta.cloud_placeholder)
-            .then(|| plinth_editor::FileRevision::read(path, meta.len))
+            .then(|| plinth_editor::FileRevision::read_at(path, meta))
             .transpose()?;
         let id = if let Some(unix) = meta.unix {
             Some(format!("{}:{}", unix.dev, unix.ino))
