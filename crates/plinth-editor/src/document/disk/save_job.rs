@@ -14,7 +14,7 @@ pub struct SaveJob {
     origin: SaveOrigin,
     /// 写给哪个文件：路径是符号链接时取链接指向的文件。
     target: PathBuf,
-    destination: SaveDestination,
+    destination: SaveDestination<'static>,
     /// 大文件片段表或远端文档的不可变快照。
     text: Snapshot,
     /// 保存时使用的编码。
@@ -258,7 +258,7 @@ impl Document {
             .check(&target)
             .inspect_err(|_| self.check_failed_save(&target))?;
         let recovery = destination.protect(&target)?;
-        let (_, expected, _) = self.write_content(&copy, SaveTarget::Other)?;
+        let (_, expected, _) = self.write_content(&copy, SaveTarget::Other, None)?;
         destination
             .before_publish(&target, recovery.as_ref())
             .inspect_err(|_| self.check_failed_save(&target))?;

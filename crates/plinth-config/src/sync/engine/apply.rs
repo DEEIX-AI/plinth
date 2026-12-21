@@ -90,6 +90,8 @@ pub(super) struct Target<'a> {
     pub(super) rel: &'a str,
     path: PathBuf,
     local: Option<&'a LocalScanned>,
+    // 发布合并结果和本地落盘必须依赖同一份副本。
+    merge_backup: Option<Box<RecoveryCopy>>,
     allowed: &'a dyn Fn(&Path) -> bool,
 }
 
@@ -108,6 +110,7 @@ impl<'a> Target<'a> {
             rel,
             path,
             local,
+            merge_backup: None,
             allowed,
         }
     }
@@ -130,7 +133,14 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn check(&self) -> io::Result<()> {
+        self.check_with_recovery(None)
+    }
+
+    fn check_with_recovery(&self, copy: Option<&RecoveryCopy>) -> io::Result<()> {
         self.check_path()?;
+        if let Some(copy) = copy {
+            copy.verify()?;
+        }
         if let Some(f) = self.local {
             f.version.verify(&self.path)?;
         }
@@ -167,37 +177,10 @@ impl<'a> Target<'a> {
         }
     }
 
-    fn preserve(
-        &self,
-        local: &LocalScanned,
-        baseline: &Path,
-        recovery: &Path,
-        conflict: bool,
-    ) -> io::Result<PathBuf> {
-        if conflict {
-            if let Some((dir, file)) = self.rel.rsplit_once('/')
-                && dir
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(".plinth"))
-            {
-                let dir = baseline
-                    .with_extension("conflicts")
-                    .join(Path::new(dir).parent().unwrap_or(Path::new("")));
-                private_parents(&baseline.with_extension("conflicts"), &dir)?;
-                return write_sync_conflict_copy(&dir, file, &local.read()?);
-            }
-            return write_sync_conflict_copy(self.root, self.rel, &local.read()?);
-        }
-        self.backup(local, recovery)
-    }
-
-    fn backup(&self, local: &LocalScanned, recovery: &Path) -> io::Result<PathBuf> {
+    fn backup(&self, local: &LocalScanned, recovery: &Path) -> io::Result<RecoveryCopy> {
         let copy = recovery.join(&local.entry.blob_hash).join(self.rel);
-        private_parents(
-            recovery.parent().ok_or(io::ErrorKind::InvalidInput)?,
-            copy.parent().ok_or(io::ErrorKind::InvalidInput)?,
-        )?;
+        let root = recovery.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        private_parents(root, copy.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
         match fs::symlink_metadata(&copy) {
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -205,46 +188,54 @@ impl<'a> Target<'a> {
             }
             Err(e) => return Err(e),
         }
-        let info = fs::symlink_metadata(&copy)?;
-        if !info.is_file()
-            || info.len != local.version.meta.len
-            || local_digest(&copy, info)? != local.version.digest
-        {
-            return Err(io::Error::other("Invalid sync recovery copy"));
-        }
-        Ok(copy)
+        RecoveryCopy::from_digest(root, &copy, local.version.meta.len, local.version.digest)
     }
 
-    pub(super) fn preflight(&self, action: &Action<'_>, recovery: &Path) -> io::Result<()> {
-        self.check_path()?;
-        // 合并会同时改变两端。先确认能恢复本地原稿，再让其他设备看到合并版本。
-        if matches!(action, Action::Merge(..))
-            && let Some(local) = self.local
+    fn conflict_copy(&self, local: &LocalScanned, baseline: &Path) -> io::Result<RecoveryCopy> {
+        let private = baseline.with_extension("conflicts");
+        let (root, copy) = if let Some((dir, file)) = self.rel.rsplit_once('/')
+            && dir
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(".plinth"))
         {
-            self.backup(local, recovery)?;
+            let dir = private.join(Path::new(dir).parent().unwrap_or(Path::new("")));
+            private_parents(&private, &dir)?;
+            (
+                private.as_path(),
+                write_sync_conflict_copy(&dir, file, &local.read()?)?,
+            )
+        } else {
+            (
+                self.root,
+                write_sync_conflict_copy(self.root, self.rel, &local.read()?)?,
+            )
+        };
+        RecoveryCopy::from_digest(root, &copy, local.version.meta.len, local.version.digest)
+    }
+
+    pub(super) fn preflight(&mut self, action: &Action<'_>, recovery: &Path) -> io::Result<()> {
+        self.check_path()?;
+        if matches!(action, Action::Merge(..)) {
+            let local = self.local.ok_or(io::ErrorKind::InvalidInput)?;
+            self.merge_backup = Some(Box::new(self.backup(local, recovery)?));
         }
         Ok(())
     }
 
     /// 最后一次远端读取后，重新确认能恢复合并原稿，且仍可发布这一版文件或删除。
-    pub(super) fn before_publish(
-        &self,
-        action: &Action<'_>,
-        recovery: &Path,
-        summary: &mut SyncSummary,
-    ) -> io::Result<()> {
+    pub(super) fn before_publish(&self, action: &Action<'_>) -> io::Result<()> {
         match action {
-            Action::Merge(..) => {
-                let local = self.local.ok_or(io::ErrorKind::InvalidInput)?;
-                self.check_path()?;
-                let copy = self.backup(local, recovery)?;
-                self.check()?;
-                summary.recovery.push(copy);
-            }
-            Action::Upload(_) | Action::DeleteRemote => self.check()?,
-            _ => {} // 只影响本地的操作由 apply 在落盘时核对。
+            Action::Merge(..) => self.check_with_recovery(Some(self.merge_copy()?)),
+            Action::Upload(_) | Action::DeleteRemote => self.check(),
+            _ => Ok(()), // 只影响本地的操作由 apply 在落盘时核对。
         }
-        Ok(())
+    }
+
+    fn merge_copy(&self) -> io::Result<&RecoveryCopy> {
+        self.merge_backup
+            .as_deref()
+            .ok_or_else(|| io::ErrorKind::InvalidInput.into())
     }
 
     pub(super) fn apply(
@@ -255,29 +246,47 @@ impl<'a> Target<'a> {
         summary: &mut SyncSummary,
     ) -> io::Result<()> {
         self.check()?;
-        if matches!(
-            action,
-            Action::Download(_) | Action::DeleteLocal | Action::Merge(..) | Action::Conflict(_)
-        ) && let Some(local) = self.local
-        {
-            let saved = self.preserve(
-                local,
-                baseline,
-                recovery,
-                matches!(action, Action::Conflict(_)),
-            )?;
-            if !matches!(action, Action::Merge(..)) {
-                summary.recovery.push(saved);
+        let saved;
+        let copy = match (&action, self.local) {
+            (Action::Merge(..), _) => Some(self.merge_copy()?),
+            (Action::Download(_) | Action::DeleteLocal | Action::Conflict(_), Some(local)) => {
+                saved = if matches!(action, Action::Conflict(_)) {
+                    self.conflict_copy(local, baseline)?
+                } else {
+                    self.backup(local, recovery)?
+                };
+                Some(&saved)
             }
-            self.check()?;
+            _ => None,
+        };
+        let result = self.commit_local(action, copy, summary);
+        if let Some(copy) = copy
+            && (result.is_ok() || copy.verify().is_ok())
+        {
+            summary.recovery.push(copy.path().to_owned());
         }
-        let write =
-            |bytes: &[u8]| save_checked(&self.path, bytes, self.local.is_none(), &|_| self.check());
+        result
+    }
+
+    fn commit_local(
+        &self,
+        action: Action<'_>,
+        copy: Option<&RecoveryCopy>,
+        summary: &mut SyncSummary,
+    ) -> io::Result<()> {
+        let validate = || self.check_with_recovery(copy);
+        let write = |bytes: &[u8]| {
+            if copy.is_some() {
+                self.check()?;
+            }
+            save_checked(&self.path, bytes, self.local.is_none(), &|_| validate())
+        };
         match action {
             Action::Agree => {}
             Action::Upload(_) => summary.uploaded += 1,
             Action::DeleteRemote => summary.deleted_remote += 1,
             Action::DeleteLocal => {
+                validate()?;
                 fs::remove_file(&self.path)?;
                 summary.deleted_local += 1;
             }

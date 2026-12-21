@@ -51,6 +51,7 @@ fn create(
     origin: &SaveConfirmation,
 ) -> io::Result<SavedCopy> {
     let destination = SaveDestination {
+        extra_check: None,
         create_new: true,
         preserve: false,
         metadata: None,
@@ -139,7 +140,7 @@ fn recover(
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-impl SaveDestination {
+impl SaveDestination<'_> {
     /// 保留用户确认覆盖的原始字节，包括 BOM、旧编码和无法解码的内容。
     pub(super) fn protect(self, source: &Path) -> io::Result<Option<SavedCopy>> {
         if !self.preserve {
@@ -173,6 +174,9 @@ impl SaveDestination {
     }
 
     pub(super) fn before_publish(self, path: &Path, copy: Option<&SavedCopy>) -> io::Result<()> {
+        if let Some(check) = self.extra_check {
+            check(path)?;
+        }
         if self.preserve {
             copy.ok_or_else(version::changed)?.verify()?;
         }

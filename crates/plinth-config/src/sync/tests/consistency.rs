@@ -986,3 +986,195 @@ fn lifecycle_download_reads_each_distinct_object_once_per_sync() {
     }
     assert_eq!(remote.1.get(), 2);
 }
+
+impl Pair {
+    fn recovery_path(&self, original: &[u8]) -> PathBuf {
+        self.dir
+            .join("state/sync-recovery")
+            .join(sha256_hex(self.b.to_string_lossy().as_bytes()))
+            .join(sha256_hex(original))
+            .join("note.md")
+    }
+
+    fn after_copy(&self, disturb: impl FnMut() -> bool) -> SyncSummary {
+        let disturb = RefCell::new(disturb);
+        let done = std::cell::Cell::new(false);
+        let result = crate::sync::engine::sync_workspace_guarded(
+            &self.b,
+            &self.dir.join("state"),
+            &self.store,
+            None,
+            SyncConflictPolicy::AutoMerge,
+            &|path| {
+                if path == self.b.join("note.md") && !done.get() {
+                    done.set(disturb.borrow_mut()());
+                }
+                true
+            },
+        )
+        .unwrap();
+        assert!(done.get(), "未在本地落盘前触发副本变化");
+        result
+    }
+
+    fn assert_deferred(&self, result: &SyncSummary, local: &[u8]) {
+        assert_eq!(fs::read(self.b.join("note.md")).unwrap(), local);
+        assert!(
+            result.pending.iter().any(|p| p.starts_with("note.md:")),
+            "{result:?}"
+        );
+        assert!(result.recovery.is_empty(), "{result:?}");
+        assert_eq!(
+            (result.deleted_local, result.merged, result.conflicts),
+            (0, 0, 0)
+        );
+        let base =
+            crate::sync::WorkspaceManifest::from_json_bytes(&fs::read(self.baseline()).unwrap())
+                .unwrap();
+        assert_eq!(base.files["note.md"].blob_hash, sha256_hex(BASE));
+    }
+}
+
+#[test]
+fn acceptance_download_rechecks_recovery_at_publish_and_retries_only_that_file() {
+    let pair = Pair::new();
+    fs::write(pair.a.join("z.md"), b"other").unwrap();
+    pair.publish(Some(REMOTE));
+    let copy = pair.recovery_path(BASE);
+    let mut prepared = false;
+    let result = pair.after_copy(|| {
+        if !copy.exists() {
+            return false;
+        }
+        // 先让准备阶段的校验成功，在原子替换前的回调才修改副本。
+        if !std::mem::replace(&mut prepared, true) {
+            return false;
+        }
+        let stamp = copy.metadata().unwrap().modified().unwrap();
+        fs::write(&copy, vec![b'!'; BASE.len()]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&copy)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        true
+    });
+    pair.assert_deferred(&result, BASE);
+    assert_eq!(result.downloaded, 1);
+    assert_eq!(fs::read(pair.b.join("z.md")).unwrap(), b"other");
+    assert_eq!(fs::read(&copy).unwrap(), vec![b'!'; BASE.len()]);
+    fs::rename(&copy, pair.dir.join("damaged")).unwrap();
+    let retry = pair.sync(&pair.b).unwrap();
+    assert!(retry.complete());
+    assert_eq!(retry.downloaded, 1);
+    assert_eq!(fs::read(&copy).unwrap(), BASE);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), REMOTE);
+}
+
+#[test]
+fn acceptance_delete_stops_if_the_recovery_was_moved() {
+    let pair = Pair::new();
+    pair.publish(None);
+    let copy = pair.recovery_path(BASE);
+    let result = pair.after_copy(|| {
+        if !copy.exists() {
+            return false;
+        }
+        fs::rename(&copy, pair.dir.join("moved")).unwrap();
+        true
+    });
+    pair.assert_deferred(&result, BASE);
+    assert_eq!(pair.sync(&pair.b).unwrap().deleted_local, 1);
+    assert_eq!(fs::read(copy).unwrap(), BASE);
+}
+
+#[test]
+fn acceptance_conflict_keeps_local_changes_if_the_conflict_copy_was_corrupted() {
+    let pair = Pair::new();
+    pair.publish(Some(REMOTE));
+    let ours = b"one\ntwo\nours\n";
+    fs::write(pair.b.join("note.md"), ours).unwrap();
+    let result = pair.after_copy(|| {
+        let Some(copy) = fs::read_dir(&pair.b)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().contains(".sync-conflict-"))
+        else {
+            return false;
+        };
+        assert_eq!(fs::read(&copy).unwrap(), ours);
+        fs::write(copy, vec![b'!'; ours.len()]).unwrap();
+        true
+    });
+    pair.assert_deferred(&result, ours);
+    let retry = pair.sync(&pair.b).unwrap();
+    assert_eq!(retry.conflicts, 1);
+    assert_eq!(fs::read(&retry.recovery[0]).unwrap(), ours);
+    assert_eq!(fs::read(pair.b.join("note.md")).unwrap(), REMOTE);
+}
+
+#[test]
+fn acceptance_merge_keeps_the_same_recovery_identity_through_local_apply() {
+    let pair = Pair::new();
+    pair.publish(Some(REMOTE));
+    fs::write(pair.b.join("note.md"), LATE).unwrap();
+    let copy = pair.recovery_path(LATE);
+    let result = pair
+        .during("after-manifest-put", || {
+            let stamp = copy.metadata().unwrap().modified().unwrap();
+            fs::rename(&copy, pair.dir.join("old-copy")).unwrap();
+            fs::write(&copy, LATE).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&copy)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+        })
+        .unwrap();
+    assert!(pair.dir.join("old-copy").exists());
+    pair.assert_deferred(&result, LATE);
+    let retry = pair.sync(&pair.b).unwrap();
+    assert!(retry.complete(), "{retry:?}");
+    assert_eq!(retry.conflicts, 1, "{retry:?}");
+    assert_eq!(fs::read(&retry.recovery[0]).unwrap(), LATE);
+    assert_eq!(
+        fs::read(pair.b.join("note.md")).unwrap(),
+        b"one\nnew\nthird\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn acceptance_recovery_must_be_independent_of_the_file_being_deleted() {
+    let pair = Pair::new();
+    pair.publish(None);
+    let copy = pair.recovery_path(BASE);
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let note = pair.b.join("note.md");
+    fs::hard_link(&note, &copy).unwrap();
+    let result = pair.sync(&pair.b).unwrap();
+    pair.assert_deferred(&result, BASE);
+    assert_eq!(fs::read(&copy).unwrap(), BASE);
+}
+
+#[cfg(unix)]
+#[test]
+fn acceptance_recovery_does_not_follow_a_redirected_parent_at_apply() {
+    let pair = Pair::new();
+    pair.publish(None);
+    let copy = pair.recovery_path(BASE);
+    let result = pair.after_copy(|| {
+        if !copy.exists() {
+            return false;
+        }
+        let parent = copy.parent().unwrap();
+        let moved = pair.dir.join("moved");
+        fs::rename(parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, parent).unwrap();
+        true
+    });
+    pair.assert_deferred(&result, BASE);
+    assert_eq!(fs::read(copy).unwrap(), BASE);
+}

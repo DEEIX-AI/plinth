@@ -1,0 +1,137 @@
+//! 将恢复副本绑定到原始字节和具体文件。复核只读，不得重新创建或重新认领同名文件。
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use plinth_backend::fs;
+use sha2::{Digest, Sha256};
+
+// Unix 文件身份已随 Metadata 传入 read_checked。Windows 还要核对卷和文件索引。
+#[cfg(windows)]
+pub(crate) fn windows_instance(path: &Path) -> io::Result<Option<String>> {
+    if plinth_backend::is_remote(path) {
+        return Ok(None);
+    }
+    crate::files::instance_id(path)
+}
+
+pub(crate) struct LocalVersion {
+    pub(crate) meta: fs::Metadata,
+    #[cfg(windows)]
+    pub(crate) instance: Option<String>,
+    // 本地复核只需要固定长度的指纹。加密工作区的远端清单仍使用原有的带密钥地址。
+    pub(crate) digest: [u8; 32],
+}
+
+impl LocalVersion {
+    pub(crate) fn verify(&self, path: &Path) -> io::Result<()> {
+        #[cfg(windows)]
+        if self.instance != windows_instance(path)? {
+            return Err(io::Error::other("Local file replaced"));
+        }
+        if local_digest(path, self.meta)? != self.digest {
+            return Err(io::Error::other("Local content changed"));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn local_digest(path: &Path, meta: fs::Metadata) -> io::Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    fs::read_checked(path, meta, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+/// 已核验的独立副本。写入之前必须再调用 [`Self::verify`]。
+pub struct RecoveryCopy {
+    root: PathBuf,
+    path: PathBuf,
+    version: LocalVersion,
+}
+
+impl RecoveryCopy {
+    /// 确认路径指向原始字节的完整副本。
+    ///
+    /// # Errors
+    /// 路径、文件类型、长度或内容不符时拒绝使用该副本。
+    pub fn capture(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<Self> {
+        Self::from_digest(root, path, bytes.len() as u64, Sha256::digest(bytes).into())
+    }
+
+    pub(crate) fn from_digest(
+        root: &Path,
+        path: &Path,
+        len: u64,
+        digest: [u8; 32],
+    ) -> io::Result<Self> {
+        check_parents(root, path)?;
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file()
+            || meta.cloud_placeholder
+            || meta.len != len
+            || meta.unix.is_some_and(|u| u.nlink > 1)
+        {
+            return Err(io::Error::other("Invalid recovery copy"));
+        }
+        let version = LocalVersion {
+            meta,
+            digest,
+            #[cfg(windows)]
+            instance: windows_instance(path)?,
+        };
+        version.verify(path)?;
+        Ok(Self {
+            root: root.into(),
+            path: path.into(),
+            version,
+        })
+    }
+
+    /// 供用户找回原稿的实际位置。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 在删除或发布替换之前复核副本，避免将同名文件当作原副本。
+    ///
+    /// # Errors
+    /// 父目录被重定向、文件被替换或字节不一致时返回错误。
+    pub fn verify(&self) -> io::Result<()> {
+        check_parents(&self.root, &self.path)
+            .and_then(|()| {
+                if fs::symlink_metadata(&self.path)? != self.version.meta {
+                    return Err(io::Error::other("Recovery copy changed"));
+                }
+                self.version.verify(&self.path)
+            })
+            .map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("Recovery copy unavailable ({}): {e}", self.path.display()),
+                )
+            })
+    }
+}
+
+fn check_parents(root: &Path, path: &Path) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let relative = parent.strip_prefix(root).map_err(io::Error::other)?;
+    let mut dir = root.to_path_buf();
+    let check = |p: &Path| -> io::Result<()> {
+        let meta = fs::symlink_metadata(p)?;
+        if meta.is_dir() && !meta.cloud_placeholder {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::NotADirectory.into())
+        }
+    };
+    check(&dir)?;
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        dir.push(name);
+        check(&dir)?;
+    }
+    Ok(())
+}

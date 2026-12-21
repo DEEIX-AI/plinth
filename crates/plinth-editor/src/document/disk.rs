@@ -295,7 +295,23 @@ impl Document {
     /// 文档没有路径或只读、文本含当前编码无法表示的字符、原文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
-        self.save_current(SaveTarget::Original)
+        self.save_current(SaveTarget::Original, None)
+    }
+
+    /// 当前磁盘基线的原始字节版本，编辑内存稿件不会改变它。
+    pub fn disk_revision(&self) -> Option<FileRevision> {
+        self.disk_version.map(|v| v.revision)
+    }
+
+    /// 使用常规保存流程，发布之前额外复核调用方持有的恢复材料。
+    ///
+    /// # Errors
+    /// 与 [`Self::save`] 相同。额外复核失败时不发布新内容。
+    pub fn save_with_check(
+        &mut self,
+        check: impl Fn(&Path) -> io::Result<()> + Sync,
+    ) -> io::Result<()> {
+        self.save_current(SaveTarget::Original, Some(&check))
     }
 
     /// 用户确认重建后调用。只允许创建，不覆盖后来出现的同名文件。
@@ -307,12 +323,16 @@ impl Document {
     pub fn recreate(&mut self) -> io::Result<Option<SaveJob>> {
         let job = self.prepare_save(SaveTarget::Recreate)?;
         if job.is_none() {
-            self.save_current(SaveTarget::Recreate)?;
+            self.save_current(SaveTarget::Recreate, None)?;
         }
         Ok(job)
     }
 
-    fn save_current(&mut self, intent: SaveTarget) -> io::Result<()> {
+    fn save_current(
+        &mut self,
+        intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
+    ) -> io::Result<()> {
         let intent = self.consume_overwrite(intent);
         let Some(path) = &self.path else {
             return Err(io::Error::new(
@@ -327,11 +347,16 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        self.save_to(&target, intent)
+        self.save_to(&target, intent, check)
     }
 
-    fn save_to(&mut self, target: &Path, intent: SaveTarget) -> io::Result<()> {
-        let result = self.write_content(target, intent);
+    fn save_to(
+        &mut self,
+        target: &Path,
+        intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
+    ) -> io::Result<()> {
+        let result = self.write_content(target, intent, check);
         if intent != SaveTarget::Other && result.is_err() {
             self.check_failed_save(target);
         }
@@ -353,7 +378,8 @@ impl Document {
     pub fn write_copy(&self, path: &Path) -> io::Result<()> {
         let target =
             plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target, SaveTarget::Other).map(drop)
+        self.write_content(&target, SaveTarget::Other, None)
+            .map(drop)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
@@ -361,8 +387,12 @@ impl Document {
         &self,
         target: &Path,
         intent: SaveTarget,
+        check: Option<PublishCheck<'_>>,
     ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
-        let destination = self.save_guard(target, intent)?;
+        let destination = SaveDestination {
+            extra_check: check,
+            ..self.save_guard(target, intent)?
+        };
         Self::write_snapshot(&self.text, self.encoding, target, destination)
     }
 
@@ -370,7 +400,7 @@ impl Document {
         text: &Content,
         encoding: Encoding,
         target: &Path,
-        destination: SaveDestination,
+        destination: SaveDestination<'_>,
     ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
         match text {
             Content::Rope(rope) => write_rope(target, rope, encoding, destination),
@@ -406,7 +436,7 @@ impl Document {
         } else {
             SaveTarget::Other
         };
-        self.save_to(&target, intent)?;
+        self.save_to(&target, intent, None)?;
         self.set_path(path);
         self.show_markdown_after_path_change();
         Ok(())
@@ -1500,16 +1530,19 @@ fn loaded_large(
     }
 }
 
+type PublishCheck<'a> = &'a (dyn Fn(&Path) -> io::Result<()> + Sync);
+
 /// 目标身份取自准备保存时。覆盖所依据的字节必须来自打开、上次保存或明确确认。
 #[derive(Clone, Copy)]
-struct SaveDestination {
+struct SaveDestination<'a> {
+    extra_check: Option<PublishCheck<'a>>,
     create_new: bool,
     preserve: bool,
     metadata: Option<Metadata>,
     revision: Option<FileRevision>,
 }
 
-impl SaveDestination {
+impl SaveDestination<'_> {
     fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
         checked_metadata(plinth_backend::fs::symlink_metadata(path))
     }
@@ -1545,7 +1578,7 @@ fn write_large(
     target: &Path,
     large: &LargeText,
     encoding: Encoding,
-    destination: SaveDestination,
+    destination: SaveDestination<'_>,
 ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
     use sha2::{Digest, Sha256};
 
@@ -1594,7 +1627,7 @@ fn write_rope(
     target: &Path,
     rope: &Rope,
     encoding: Encoding,
-    destination: SaveDestination,
+    destination: SaveDestination<'_>,
 ) -> io::Result<(Metadata, FileRevision, Option<SavedCopy>)> {
     // 旧编码可能无法表示新稿。先确认能编码，避免每次重试都留下无用的恢复副本。
     let encoded = if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {

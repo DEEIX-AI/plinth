@@ -426,7 +426,7 @@ impl Document {
         &self,
         path: &Path,
         intent: SaveTarget,
-    ) -> io::Result<SaveDestination> {
+    ) -> io::Result<SaveDestination<'static>> {
         if matches!(intent, SaveTarget::Original | SaveTarget::Recreate) && self.in_conflict() {
             return Err(changed());
         }
@@ -457,6 +457,7 @@ impl Document {
             _ => return Err(changed()),
         };
         Ok(SaveDestination {
+            extra_check: None,
             create_new: false,
             preserve: matches!(intent, SaveTarget::Overwrite(_)),
             metadata,

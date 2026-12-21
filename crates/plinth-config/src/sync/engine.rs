@@ -21,6 +21,9 @@ mod apply;
 mod publication;
 mod transfers;
 use crate::json::Json;
+#[cfg(windows)]
+use crate::recovery::windows_instance;
+use crate::recovery::{LocalVersion, RecoveryCopy, local_digest};
 use apply::{Action, PrepareError, Target};
 use publication::Publication;
 use transfers::{Payload, Transfers};
@@ -419,7 +422,7 @@ pub fn sync_workspace_guarded(
     if !plan.is_empty() {
         let _lock = workspace_lock(root)?;
         check_baseline()?;
-        plan.retain(|(target, action)| {
+        plan.retain_mut(|(target, action)| {
             if let Err(e) = target.preflight(action, &recovery) {
                 summary.pending.push(format!("{}: {e}", target.rel));
                 return false;
@@ -440,7 +443,7 @@ pub fn sync_workspace_guarded(
     let mut next = manifest.clone();
     plan.retain(|(target, action)| {
         // 先前逐项预检期间，较早的来源仍可能被其他程序替换。仅将仍有效的变更写入清单。
-        if let Err(e) = target.before_publish(action, &recovery, &mut summary) {
+        if let Err(e) = target.before_publish(action) {
             summary.pending.push(format!("{}: {e}", target.rel));
             return false;
         }
@@ -504,42 +507,6 @@ struct LocalScanned {
     version: LocalVersion,
     abs_path: PathBuf,
     entry: ManifestEntry,
-}
-
-// Unix 文件身份已随 Metadata 传入 read_checked。Windows 还要核对卷和文件索引。
-#[cfg(windows)]
-fn windows_instance(path: &Path) -> io::Result<Option<String>> {
-    if plinth_backend::is_remote(path) {
-        return Ok(None);
-    }
-    crate::files::instance_id(path)
-}
-
-struct LocalVersion {
-    meta: fs::Metadata,
-    #[cfg(windows)]
-    instance: Option<String>,
-    // 本地复核只需要固定长度的指纹。加密工作区的远端清单仍使用原有的带密钥地址。
-    digest: [u8; 32],
-}
-
-impl LocalVersion {
-    fn verify(&self, path: &Path) -> io::Result<()> {
-        #[cfg(windows)]
-        if self.instance != windows_instance(path)? {
-            return Err(io::Error::other("Local file replaced during sync"));
-        }
-        if local_digest(path, self.meta)? != self.digest {
-            return Err(io::Error::other("Local content changed during sync"));
-        }
-        Ok(())
-    }
-}
-
-fn local_digest(path: &Path, meta: fs::Metadata) -> io::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    fs::read_checked(path, meta, &mut hash)?;
-    Ok(hash.finalize().into())
 }
 
 impl LocalScanned {
